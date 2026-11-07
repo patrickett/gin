@@ -64,8 +64,7 @@ fn checked(
     text: &str,
     dependencies: &[&CheckedSourceModule],
 ) -> std::result::Result<CheckedSourceModule, SourceCheckError> {
-    let source =
-        parser::parse_strict(text).unwrap_or_else(|error| panic!("{text}\n{error:?}"));
+    let source = parser::parse_strict(text).unwrap_or_else(|error| panic!("{text}\n{error:?}"));
     check_module(name, &source, dependencies, crate::Limits::default())
 }
 
@@ -676,7 +675,7 @@ fn layouts_the_checker_makes_have_their_own_module_origin() {
         names.contains(&"Code") && names.iter().filter(|name| **name == "Code").count() == 1,
         "{names:?}"
     );
-    assert!(c.layouts.len() >= 1 + made.len(), "{names:?}");
+    assert!(c.layouts.len() > made.len(), "{names:?}");
     // `b`'s artifact names them by their recorded keys.
     let bytes = write_artifact(&b, &identity(id("b-pkg", "b", 7), &[id("a-pkg", "a", 6)])).unwrap();
     let dump = dump_artifact(&bytes).unwrap();

@@ -1545,9 +1545,9 @@ fn artifact_nodes(
         })
         .collect();
     let mut payloads = Vec::with_capacity(own);
-    for index in 0..own {
-        let private = (!exported[index])
-            .then(|| inst.function(&callees.own[index], &module.functions[index]));
+    for (index, is_exported) in exported.iter().copied().enumerate().take(own) {
+        let private =
+            (!is_exported).then(|| inst.function(&callees.own[index], &module.functions[index]));
         payloads.push(inst.payload(&callees, index, private)?);
     }
     let entry = match module.checked.entry {

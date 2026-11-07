@@ -78,11 +78,10 @@ fn unlocated_flaw(path: &Path, message: &str) -> Flaw {
 pub fn without_flawed(file: &str, text: &str, checked: &Checked) -> Checked {
     let mut spans: Vec<(usize, usize)> = Vec::new();
     for flaw in &checked.flaws {
-        if let Some(span) = &flaw.span {
-            if let Some(decl) = checked.decls.iter().find(|d| d.start <= span.byte_start && span.byte_end <= d.end) {
+        if let Some(span) = &flaw.span
+            && let Some(decl) = checked.decls.iter().find(|d| d.start <= span.byte_start && span.byte_end <= d.end) {
                 spans.push((decl.start, decl.end));
             }
-        }
     }
     spans.sort_unstable();
     spans.dedup();

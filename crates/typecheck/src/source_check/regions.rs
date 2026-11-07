@@ -15,28 +15,43 @@ pub fn lazy_arms(
     id: usize,
     guarded: &dyn Fn(&CheckedSourceBodyKind) -> bool,
 ) -> Option<(Range<usize>, Range<usize>)> {
-    let any_guarded = |range: Range<usize>| range.into_iter().any(|node| guarded(&body.expressions[node].kind));
+    let any_guarded = |range: Range<usize>| {
+        range
+            .into_iter()
+            .any(|node| guarded(&body.expressions[node].kind))
+    };
     match &body.expressions[id].kind {
-        CheckedSourceBodyKind::Select { region: Some(region), .. }
-            if region.exclusive && any_guarded(region.then_start as usize..id) =>
-        {
-            Some((region.then_start as usize..region.else_start as usize, region.else_start as usize..id))
-        }
-        CheckedSourceBodyKind::Match { region: Some(region), .. } if any_guarded(region.member_start as usize..id) => {
-            Some((region.member_start as usize..region.other_start as usize, region.other_start as usize..id))
-        }
+        CheckedSourceBodyKind::Select {
+            region: Some(region),
+            ..
+        } if region.exclusive && any_guarded(region.then_start as usize..id) => Some((
+            region.then_start as usize..region.else_start as usize,
+            region.else_start as usize..id,
+        )),
+        CheckedSourceBodyKind::Match {
+            region: Some(region),
+            ..
+        } if any_guarded(region.member_start as usize..id) => Some((
+            region.member_start as usize..region.other_start as usize,
+            region.other_start as usize..id,
+        )),
         _ => None,
     }
 }
 
 /// How many loop bodies and lazy arms each node sits in. A node at depth 0 runs whenever the body
 /// does.
-pub fn nesting(body: &CheckedSourceBody, guarded: &dyn Fn(&CheckedSourceBodyKind) -> bool) -> Vec<u32> {
+pub fn nesting(
+    body: &CheckedSourceBody,
+    guarded: &dyn Fn(&CheckedSourceBodyKind) -> bool,
+) -> Vec<u32> {
     let mut nesting = vec![0u32; body.expressions.len()];
     for (id, expr) in body.expressions.iter().enumerate() {
-        if let CheckedSourceBodyKind::Loop { body_start, .. } | CheckedSourceBodyKind::While { body_start, .. } = &expr.kind {
-            for inside in *body_start as usize..id {
-                nesting[inside] += 1;
+        if let CheckedSourceBodyKind::Loop { body_start, .. }
+        | CheckedSourceBodyKind::While { body_start, .. } = &expr.kind
+        {
+            for depth in nesting.iter_mut().take(id).skip(*body_start as usize) {
+                *depth += 1;
             }
         }
         if let Some((first, second)) = lazy_arms(body, id, guarded) {

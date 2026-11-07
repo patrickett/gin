@@ -105,7 +105,8 @@ fn unnamed_result_may_open_a_claim_with_a_comparison() {
 
 #[test]
 fn return_postcondition_is_a_diagnostic_and_later_items_still_parse() {
-    for source in ["f(x Int) Int: return x thus x >= 0\nlater := 2\n"] {
+    {
+        let source = "f(x Int) Int: return x thus x >= 0\nlater := 2\n";
         let output = parser::parse(source).unwrap();
         assert!(output.has_errors());
         assert!(parser::parse_strict(source).is_err());

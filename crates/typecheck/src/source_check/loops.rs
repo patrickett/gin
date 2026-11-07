@@ -3,6 +3,7 @@
 use super::*;
 use aggregates::EvalTask;
 use contracts::Constraint;
+use num_traits::ConstOne;
 
 /// A finite-range loop whose bounds are being evaluated.
 pub(super) struct RangeFrame<'a> {

@@ -94,7 +94,13 @@ pub(super) enum EvalTask<'a> {
     /// `when c then <block ending in return>` at the start of a function's body: the statement,
     /// its span, the declared result, the length `pending` had when the body began, and whether
     /// which comparison of the condition is next and whether its operands are evaluated.
-    Guard(&'a WhenStatement, SpanId, Option<SourceType>, usize, guards::GuardStage),
+    Guard(
+        &'a WhenStatement,
+        SpanId,
+        Option<SourceType>,
+        usize,
+        guards::GuardStage,
+    ),
     /// `when c then ...` whose branches fall through: the statement, its span, the declared
     /// result and whether the operands of the comparison are evaluated.
     Join(&'a WhenStatement, SpanId, Option<SourceType>, bool),
@@ -155,8 +161,13 @@ impl<'a> Checker<'a> {
         pending: &mut Markers,
     ) -> Result<bool> {
         if let Item::Load | Item::Store = item.value {
-            let op = if item.value == Item::Load { MemoryOp::Load } else { MemoryOp::Store };
-            if pending.instruction.is_some() || pending.memory.replace((item.span_id, op)).is_some() {
+            let op = if item.value == Item::Load {
+                MemoryOp::Load
+            } else {
+                MemoryOp::Store
+            };
+            if pending.instruction.is_some() || pending.memory.replace((item.span_id, op)).is_some()
+            {
                 return Err(SourceCheckError::Duplicate);
             }
             return Ok(true);
@@ -280,7 +291,10 @@ impl<'a> Checker<'a> {
                 return Err(SourceCheckError::UnrestrictedTarget);
             }
             // The `has` block of a generic union or domain names the same parameters.
-            let declared = self.module.schemas[schema].parameters.as_ref().map(|p| p.value.len());
+            let declared = self.module.schemas[schema]
+                .parameters
+                .as_ref()
+                .map(|p| p.value.len());
             if declared != declaration.parameters.as_ref().map(|p| p.value.len()) {
                 return Err(SourceCheckError::Type);
             }
@@ -491,7 +505,11 @@ impl<'a> Checker<'a> {
         let Some(parameters) = self.module.schemas[schema].parameters.as_ref() else {
             return Ok(Vec::new());
         };
-        if parameters.value.iter().all(|parameter| parameter.value.default.is_none()) {
+        if parameters
+            .value
+            .iter()
+            .all(|parameter| parameter.value.default.is_none())
+        {
             return Ok(Vec::new());
         }
         let mut defaults = Vec::new();
@@ -548,8 +566,6 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// The trait each parameter of `schema` must provide, by name.
-
     pub(super) fn parameter_bounds(&self, schema: usize) -> Vec<Option<String>> {
         let Some(parameters) = self.module.schemas[schema].parameters.as_ref() else {
             return Vec::new();
@@ -557,10 +573,14 @@ impl<'a> Checker<'a> {
         let bounds: Vec<Option<String>> = parameters
             .value
             .iter()
-            .map(|parameter| match parameter.value.annotation.as_ref().map(|a| &a.value) {
-                Some(Annotation::Bound { bound, .. }) => bound_trait_name(bound).map(str::to_owned),
-                _ => None,
-            })
+            .map(
+                |parameter| match parameter.value.annotation.as_ref().map(|a| &a.value) {
+                    Some(Annotation::Bound { bound, .. }) => {
+                        bound_trait_name(bound).map(str::to_owned)
+                    }
+                    _ => None,
+                },
+            )
             .collect();
         if bounds.iter().all(Option::is_none) {
             return Vec::new();
@@ -603,9 +623,11 @@ impl<'a> Checker<'a> {
             // `Self` of a trait's own signature stands for each provider in turn, and the provider is
             // checked against what the signature asks of it (`Copy`'s `CopyResult(Self)` needs `Release`).
             SourceType::Generic { index: 0 } if self.proof.abstract_trait.is_some() => Ok(true),
-            SourceType::Generic { index } => Ok(self.proof.bounds.iter().any(|(generic, bound)| {
-                *generic == index && bound_trait_name(bound) == Some(trait_name)
-            })),
+            SourceType::Generic { index } => {
+                Ok(self.proof.bounds.iter().any(|(generic, bound)| {
+                    *generic == index && bound_trait_name(bound) == Some(trait_name)
+                }))
+            }
             SourceType::Aggregate { id } | SourceType::Sum { id } => {
                 let schema = self.module.instances[id as usize].schema();
                 // A type of this module is read from its declaration: a field of another type
@@ -781,7 +803,8 @@ impl<'a> Checker<'a> {
                 self.child(annotation.span_id, expression.span_id)?;
                 match self.resolve_type(expression, scope) {
                     Err(SourceCheckError::UnknownName) => {
-                        let detail = "a name in this type annotation is not defined or imported".to_owned();
+                        let detail =
+                            "a name in this type annotation is not defined or imported".to_owned();
                         Err(self.explain(SourceCheckError::Unsupported, detail))
                     }
                     other => other,
@@ -796,7 +819,8 @@ impl<'a> Checker<'a> {
                 self.child(start, end)?;
                 match self.resolve_type(base, scope) {
                     Err(SourceCheckError::UnknownName) => {
-                        let detail = "a name in this type annotation is not defined or imported".to_owned();
+                        let detail =
+                            "a name in this type annotation is not defined or imported".to_owned();
                         Err(self.explain(SourceCheckError::Unsupported, detail))
                     }
                     other => other,
@@ -1388,7 +1412,11 @@ impl<'a> Checker<'a> {
                 .iter()
                 // A `ref` field holds no value, so it never stops its record being unrestricted.
                 .map(|field| {
-                    let ty = if field.borrow.is_some() { SourceType::Unit } else { field.ty };
+                    let ty = if field.borrow.is_some() {
+                        SourceType::Unit
+                    } else {
+                        field.ty
+                    };
                     (format!("`{}`", field.name), ty)
                 })
                 .chain(
@@ -1403,15 +1431,24 @@ impl<'a> Checker<'a> {
             let offender = offender.or_else(|| {
                 let layout = &self.module.layouts[schema].schema;
                 layout.variants.iter().find_map(|variant| {
-                    let SourceType::Aggregate { id } = *variant else { return None };
+                    let SourceType::Aggregate { id } = *variant else {
+                        return None;
+                    };
                     let variant_schema = self.module.instances.get(id as usize)?.schema();
                     if !self.is_declared_variant(variant_schema) {
                         return None;
                     }
                     let variant_layout = &self.module.layouts[variant_schema].schema;
-                    variant_layout.fields.iter().find(|field| !holds(field.ty)).map(|field| {
-                        (format!("the payload of `{}`", variant_layout.name), field.ty)
-                    })
+                    variant_layout
+                        .fields
+                        .iter()
+                        .find(|field| !holds(field.ty))
+                        .map(|field| {
+                            (
+                                format!("the payload of `{}`", variant_layout.name),
+                                field.ty,
+                            )
+                        })
                 })
             });
             if let Some((name, ty)) = offender {
@@ -1517,8 +1554,8 @@ impl<'a> Checker<'a> {
         values: &mut Vec<Value>,
     ) -> Result<()> {
         // A condition of several comparisons (`a < 0 or a >= b`) is tried term by term.
-        let several = guards::conditions(&case.condition)
-            .is_some_and(|(_, leaves)| leaves.len() > 1);
+        let several =
+            guards::conditions(&case.condition).is_some_and(|(_, leaves)| leaves.len() > 1);
         if guards::variant_test(&case.condition).is_none()
             && (several || chains::mentions_variant(&case.condition))
         {
@@ -1690,10 +1727,13 @@ impl<'a> Checker<'a> {
                 // directive must have been used by it, or it accepts nothing.
                 Expr::Call { .. } if is_unchecked(expression) => {
                     if visited {
-                        let value = unchecked_operand(expression).ok_or(SourceCheckError::Malformed)?;
+                        let value =
+                            unchecked_operand(expression).ok_or(SourceCheckError::Malformed)?;
                         let used = self.release_acceptance(value.span_id)?;
                         if !used {
-                            let detail = "`#unchecked(...)` wraps an operation that is checked; remove it".to_owned();
+                            let detail =
+                                "`#unchecked(...)` wraps an operation that is checked; remove it"
+                                    .to_owned();
                             return Err(self.explain(SourceCheckError::UnneededAcceptance, detail));
                         }
                     } else {
@@ -1704,8 +1744,7 @@ impl<'a> Checker<'a> {
                         pending.push(EvalTask::Expression(value, expected, false));
                     }
                 }
-                Expr::Call { callee, arguments }
-                    if matches!(&callee.value, Expr::Query { name, .. } if matches!(name.value.as_str(), "lower" | "upper" | "size" | "alignment")) =>
+                Expr::Call { callee, arguments } if matches!(&callee.value, Expr::Query { name, .. } if matches!(name.value.as_str(), "lower" | "upper" | "size" | "alignment")) =>
                 {
                     let value = self.bound_query(expression, callee, arguments)?;
                     // A query that is one number is a constant to whoever records the body. One
@@ -1713,7 +1752,7 @@ impl<'a> Checker<'a> {
                     // world checked here, not in every instance, so it is not.
                     let generic = arguments.value.iter().any(|argument| {
                         matches!(&argument.value, Argument::Positional(Spanned { value: Expr::Name(name), .. })
-                            if self.proof.generics.iter().any(|generic| *generic == name.as_str()))
+                            if self.proof.generics.contains(&name.as_str()))
                     });
                     if value.lower == value.upper && !generic {
                         self.query_values.push((expression.span_id, value.lower));
@@ -1739,7 +1778,9 @@ impl<'a> Checker<'a> {
                         values.push(self.reconstruct(expression.span_id, value, target)?);
                     } else if let Some(view) = self.view_cast(expression, value, target)? {
                         values.push(view);
-                    } else if let Some(address) = self.address_cast(expression.span_id, value, target)? {
+                    } else if let Some(address) =
+                        self.address_cast(expression.span_id, value, target)?
+                    {
                         values.push(address);
                     } else {
                         self.charge(2)?;
@@ -1795,7 +1836,10 @@ impl<'a> Checker<'a> {
                             && self.is_open_domain(left_value.ty)
                             && self.find_infix(left_value.ty, infix)?.is_none();
                         let (left_value, right_value) = if open {
-                            (self.open_number(left_value)?, self.open_number(right_value)?)
+                            (
+                                self.open_number(left_value)?,
+                                self.open_number(right_value)?,
+                            )
                         } else {
                             (left_value, right_value)
                         };
@@ -1940,7 +1984,9 @@ impl<'a> Checker<'a> {
                     pending.push(EvalTask::Expression(value, declared, false));
                 }
                 // `level.value` on a union whose variants have values: derived, see `sums.rs`.
-                Expr::Member { base, name } if name.value == "value" && self.discriminant_union(base).is_some() => {
+                Expr::Member { base, name }
+                    if name.value == "value" && self.discriminant_union(base).is_some() =>
+                {
                     values.push(self.discriminant_value(expression, base, name)?);
                 }
                 Expr::Member { .. } if self.bound_target(expression)?.is_some() => {
@@ -1961,7 +2007,9 @@ impl<'a> Checker<'a> {
                 }
                 // `rest.origin` with `origin(self ref) T: return self.base`: reading the accessor
                 // is reading the field, so the number keeps its identity and what is known of it.
-                Expr::Member { base, name } if !visited && self.plain_accessor_read(expression, base, name)?.is_some() => {
+                Expr::Member { base, name }
+                    if !visited && self.plain_accessor_read(expression, base, name)?.is_some() =>
+                {
                     let value = self
                         .plain_accessor_read(expression, base, name)?
                         .ok_or(SourceCheckError::Malformed)?;
@@ -2041,7 +2089,10 @@ impl<'a> Checker<'a> {
                     ) && prefixed.group.is_none() =>
                 {
                     let exclusive = prefixed.keyword.value == TypePrefixKind::Mut;
-                    self.keyword(prefixed.keyword.span_id, if exclusive { "mut" } else { "ref" })?;
+                    self.keyword(
+                        prefixed.keyword.span_id,
+                        if exclusive { "mut" } else { "ref" },
+                    )?;
                     self.child(expression.span_id, prefixed.keyword.span_id)?;
                     self.child(expression.span_id, prefixed.target.span_id)?;
                     self.charge(2)?;
@@ -2181,7 +2232,11 @@ impl<'a> Checker<'a> {
                 (index as usize, Some(&**base))
             }
             None => {
-                let Some(index) = self.proof.generics.iter().position(|name| *name == head.as_str())
+                let Some(index) = self
+                    .proof
+                    .generics
+                    .iter()
+                    .position(|name| *name == head.as_str())
                 else {
                     return Ok(None);
                 };
@@ -2214,10 +2269,17 @@ impl<'a> Checker<'a> {
                 .iter()
                 .enumerate()
                 .map(|(position, name)| {
-                    (*name, SourceType::Generic { index: position as u32 })
+                    (
+                        *name,
+                        SourceType::Generic {
+                            index: position as u32,
+                        },
+                    )
                 })
                 .collect();
-            let mut types = vec![SourceType::Generic { index: index as u32 }];
+            let mut types = vec![SourceType::Generic {
+                index: index as u32,
+            }];
             for argument in arguments {
                 let Argument::Positional(written) = &argument.value else {
                     return Err(SourceCheckError::Type);
@@ -2309,7 +2371,11 @@ impl<'a> Checker<'a> {
             (Some(variants), None) => self.resolve_variant(variants, name)?,
             (None, None) => match self.schema(name) {
                 Err(SourceCheckError::UnknownName)
-                    if self.module.union_variants.iter().any(|(_, variant, _)| variant == name) =>
+                    if self
+                        .module
+                        .union_variants
+                        .iter()
+                        .any(|(_, variant, _)| variant == name) =>
                 {
                     let unions: Vec<String> = self
                         .module
@@ -2365,7 +2431,9 @@ impl<'a> Checker<'a> {
             }
             // A generic record with no expected type: its arguments may be read from the payload
             // of a variant given to one of its fields (`Buffer(target: Full(n), rest: Empty)`).
-            None if !self.is_declared_variant(schema) => self.infer_from_variant_payloads(schema, &resolved)?,
+            None if !self.is_declared_variant(schema) => {
+                self.infer_from_variant_payloads(schema, &resolved)?
+            }
             other => other,
         };
         let types = match context {
@@ -2398,20 +2466,51 @@ impl<'a> Checker<'a> {
         let count = self.module.layouts[schema].schema.parameters.len();
         let mut bound: Vec<Option<SourceType>> = vec![None; count];
         for (index, value) in resolved {
-            let Expr::Call { callee, arguments } = &value.value else { continue };
-            let (Expr::Name(variant), [first]) = (&callee.value, arguments.value.as_slice()) else { continue };
-            let Argument::Positional(payload) = &first.value else { continue };
-            let Expr::Name(local) = &payload.value else { continue };
-            let SourceType::Sum { id } = self.module.layouts[schema].schema.fields[*index].ty else { continue };
+            let Expr::Call { callee, arguments } = &value.value else {
+                continue;
+            };
+            let (Expr::Name(variant), [first]) = (&callee.value, arguments.value.as_slice()) else {
+                continue;
+            };
+            let Argument::Positional(payload) = &first.value else {
+                continue;
+            };
+            let Expr::Name(local) = &payload.value else {
+                continue;
+            };
+            let SourceType::Sum { id } = self.module.layouts[schema].schema.fields[*index].ty
+            else {
+                continue;
+            };
             let union = self.module.instances[id as usize].schema();
             let union_arguments = self.module.instances[id as usize].arguments.clone();
-            let Some(layout) = self.module.union_variants.iter().find(|(owner, name, _)| {
-                self.module.layouts[*owner].schema.name == self.module.layouts[union].schema.name && name == variant
-            }).map(|(_, _, layout)| *layout) else { continue };
-            let Some(field) = self.module.layouts[layout].schema.fields.first() else { continue };
-            let SourceType::Generic { index: parameter } = field.ty else { continue };
-            let Some(SourceType::Generic { index: slot }) = union_arguments.get(parameter as usize).copied() else { continue };
-            let Some(position) = self.local_position(local)? else { continue };
+            let Some(layout) = self
+                .module
+                .union_variants
+                .iter()
+                .find(|(owner, name, _)| {
+                    self.module.layouts[*owner].schema.name
+                        == self.module.layouts[union].schema.name
+                        && name == variant
+                })
+                .map(|(_, _, layout)| *layout)
+            else {
+                continue;
+            };
+            let Some(field) = self.module.layouts[layout].schema.fields.first() else {
+                continue;
+            };
+            let SourceType::Generic { index: parameter } = field.ty else {
+                continue;
+            };
+            let Some(SourceType::Generic { index: slot }) =
+                union_arguments.get(parameter as usize).copied()
+            else {
+                continue;
+            };
+            let Some(position) = self.local_position(local)? else {
+                continue;
+            };
             let ty = self.proof.names[position].1.ty;
             if let Some(entry) = bound.get_mut(slot as usize) {
                 entry.get_or_insert(ty);
@@ -2753,7 +2852,9 @@ impl<'a> Checker<'a> {
             if let Some(parameters) = declaration.parameters.as_ref() {
                 self.charge(parameters.value.len())?;
                 for parameter in &parameters.value {
-                    self.proof.generics.push(parameter.value.name.value.as_str());
+                    self.proof
+                        .generics
+                        .push(parameter.value.name.value.as_str());
                     self.proof.parameter_roles.push(calls::Parameter::Type);
                     self.proof.parameter_passing.push(calls::Passing::Owner);
                 }
@@ -2767,7 +2868,8 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         // Method bodies use the names the `has` block of the type writes.
-        let declaration = self.module.schema_domain_has[schema].unwrap_or(self.module.schemas[schema]);
+        let declaration =
+            self.module.schema_domain_has[schema].unwrap_or(self.module.schemas[schema]);
         let Some(parameters) = declaration.parameters.as_ref() else {
             return Ok(());
         };
@@ -2783,7 +2885,9 @@ impl<'a> Checker<'a> {
             {
                 self.proof.bounds.push((index, bound));
             }
-            self.proof.generics.push(parameter.value.name.value.as_str());
+            self.proof
+                .generics
+                .push(parameter.value.name.value.as_str());
             self.proof.parameter_roles.push(calls::Parameter::Type);
             self.proof.parameter_passing.push(calls::Passing::Owner);
         }
@@ -2988,7 +3092,9 @@ impl<'a> Checker<'a> {
             Err(_) => return Ok(None),
         };
         let copyable = matches!(child.ty, SourceType::Integer { .. })
-            || child.owner.is_some_and(|owner| self.proof.owners[owner].unrestricted);
+            || child
+                .owner
+                .is_some_and(|owner| self.proof.owners[owner].unrestricted);
         if !copyable {
             return Ok(None);
         }

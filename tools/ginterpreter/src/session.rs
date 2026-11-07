@@ -310,11 +310,10 @@ impl Session {
 pub(crate) fn derive(checked: &Checked, name: &str) -> Json {
     let head = name.split('(').next().unwrap_or(name).trim();
     let mut fresh = crate::inspect::inspect(checked, name);
-    if fresh["kind"] == "function" {
-        if let Some(value) = crate::inspect::value_of_function(checked, head) {
+    if fresh["kind"] == "function"
+        && let Some(value) = crate::inspect::value_of_function(checked, head) {
             fresh["value"] = value;
         }
-    }
     fresh
 }
 
@@ -372,9 +371,9 @@ fn synthesize_inner(base: &str, expression: &str) -> Result<(CheckedSourceModule
     if first_flaws.iter().any(|f| f.code != "source-check-type") {
         return Err(first_flaws);
     }
-    let names: Vec<String> = match check_once(base) {
-        Ok(module) => module.checked().aggregates.iter().filter(|a| a.parameters.is_empty() && !a.name.contains('.')).map(|a| a.name.clone()).collect(),
-        Err(flaws) => return Err(flaws),
+    let names: Vec<String> = {
+        let module = check_once(base)?;
+        module.checked().aggregates.iter().filter(|a| a.parameters.is_empty() && !a.name.contains('.')).map(|a| a.name.clone()).collect()
     };
     for name in names {
         if let Ok(module) = attempt(&name) {
@@ -400,13 +399,11 @@ pub fn check_once(text: &str) -> Result<CheckedSourceModule, Vec<Flaw>> {
 fn result_type(module: &CheckedSourceModule) -> String {
     let file = module.checked();
     let Some(index) = file.functions.iter().position(|f| f.name == "__gin_eval") else { return "?".to_owned() };
-    if let Some(body) = &file.bodies[index] {
-        if let Some(CheckedSourceBodyKind::Block { result, .. }) = body.expressions.get(body.root as usize).map(|e| &e.kind) {
-            if let Some(CheckedSourceBodyKind::Return { value }) = body.expressions.get(*result as usize).map(|e| &e.kind) {
+    if let Some(body) = &file.bodies[index]
+        && let Some(CheckedSourceBodyKind::Block { result, .. }) = body.expressions.get(body.root as usize).map(|e| &e.kind)
+            && let Some(CheckedSourceBodyKind::Return { value }) = body.expressions.get(*result as usize).map(|e| &e.kind) {
                 return show_type(file, body.expressions[*value as usize].ty, &[]);
             }
-        }
-    }
     show_type(file, file.functions[index].result, &[])
 }
 

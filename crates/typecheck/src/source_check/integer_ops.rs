@@ -6,6 +6,8 @@
 //! not be defined is refused rather than guessed: a divisor that may be zero and a shift by a
 //! negative or by too many bits are `Unproved`, a result outside the checker's width `Overflow`.
 //! The guards that make them defined are the program's (`when rhs = 0 then return ...`).
+use num_traits::ConstOne;
+
 use super::*;
 
 const SHIFT_MAX: i32 = 255;
@@ -91,7 +93,9 @@ pub(super) fn result_domain(
                 remainder(l, r)
             }
         }
-        InfixOperator::BitAnd | InfixOperator::BitOr | InfixOperator::BitXor => bitwise(operator, l, r),
+        InfixOperator::BitAnd | InfixOperator::BitOr | InfixOperator::BitXor => {
+            bitwise(operator, l, r)
+        }
         InfixOperator::ShiftLeft | InfixOperator::ShiftRight => {
             if r.0 < I256::ZERO || r.1 > I256::from(SHIFT_MAX) {
                 return Err(DomainFailure::ShiftRange);
@@ -115,7 +119,9 @@ pub(super) fn recorded_domain(
         InfixOperator::Divide | InfixOperator::Remainder => nonzero_divisor_domain(operator, l, r),
         InfixOperator::ShiftLeft | InfixOperator::ShiftRight => {
             let amounts = (r.0.max(I256::ZERO), r.1.min(I256::from(SHIFT_MAX)));
-            (amounts.0 <= amounts.1).then(|| result_domain(operator, l, amounts).ok()).flatten()
+            (amounts.0 <= amounts.1)
+                .then(|| result_domain(operator, l, amounts).ok())
+                .flatten()
         }
         _ => result_domain(operator, l, r).ok(),
     }
@@ -162,10 +168,21 @@ fn remainder(l: (I256, I256), r: (I256, I256)) -> (I256, I256) {
         let exact = l.0.checked_rem(r.0).unwrap_or(I256::ZERO);
         return (exact, exact);
     }
-    let widest = r.0.checked_abs().unwrap_or(r.0).max(r.1.checked_abs().unwrap_or(r.1));
+    let widest =
+        r.0.checked_abs()
+            .unwrap_or(r.0)
+            .max(r.1.checked_abs().unwrap_or(r.1));
     let below = widest - I256::ONE;
-    let lower = if l.0 >= I256::ZERO { I256::ZERO } else { l.0.max(-below) };
-    let upper = if l.1 <= I256::ZERO { I256::ZERO } else { l.1.min(below) };
+    let lower = if l.0 >= I256::ZERO {
+        I256::ZERO
+    } else {
+        l.0.max(-below)
+    };
+    let upper = if l.1 <= I256::ZERO {
+        I256::ZERO
+    } else {
+        l.1.min(below)
+    };
     (lower, upper)
 }
 
@@ -200,7 +217,11 @@ fn bitwise(operator: InfixOperator, l: (I256, I256), r: (I256, I256)) -> (I256, 
         return (I256::ZERO, bound);
     }
     // Otherwise the result fits in as many bits as the widest operand, sign included.
-    let bits = [l.0, l.1, r.0, r.1].into_iter().map(magnitude_bits).max().unwrap_or(0);
+    let bits = [l.0, l.1, r.0, r.1]
+        .into_iter()
+        .map(magnitude_bits)
+        .max()
+        .unwrap_or(0);
     let edge = I256::ONE << I256::from(bits);
     (-edge, edge - I256::ONE)
 }
@@ -215,7 +236,9 @@ fn shift(operator: InfixOperator, l: (I256, I256), r: (I256, I256)) -> Result<(I
             } else {
                 let mut value = x;
                 for _ in 0..amount {
-                    value = value.checked_mul(I256::from(2)).ok_or(SourceCheckError::Overflow)?;
+                    value = value
+                        .checked_mul(I256::from(2))
+                        .ok_or(SourceCheckError::Overflow)?;
                 }
                 value
             });

@@ -5,7 +5,7 @@ use std::process::Command;
 
 fn build(source: &str) -> Result<(tempfile::TempDir, PathBuf), String> {
     let directory = tempfile::tempdir().unwrap();
-    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/core");
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     std::os::unix::fs::symlink(core.canonicalize().unwrap(), directory.path().join("core"))
         .unwrap();
     std::fs::write(
@@ -498,7 +498,7 @@ fn guarded_arms_out_of_order_are_refused() {
 
 fn build_files(files: &[(&str, &str)], main: &str) -> Result<(tempfile::TempDir, PathBuf), String> {
     let directory = tempfile::tempdir().unwrap();
-    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/core");
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     std::os::unix::fs::symlink(core.canonicalize().unwrap(), directory.path().join("core"))
         .unwrap();
     std::fs::write(

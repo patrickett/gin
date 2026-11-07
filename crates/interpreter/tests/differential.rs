@@ -59,7 +59,7 @@ fn numeric_cases_unbounded() -> Vec<Numeric> {
             name: "or guard",
             source: "edge(n in 0 to 9) in 0 to 5:\n    when n < 2 or n > 7 then return 0\n    return n - 2\n",
             function: "edge",
-            oracle: |n| if n < 2 || n > 7 { 0 } else { n - 2 },
+            oracle: |n| if !(2..=7).contains(&n) { 0 } else { n - 2 },
             max: 9,
         },
         Numeric {
@@ -257,7 +257,10 @@ fn numeric_cases_unbounded() -> Vec<Numeric> {
 #[test]
 fn the_interpreter_agrees_with_the_oracles_of_the_compiler_tests() {
     for case in numeric_cases() {
-        for (n, result) in interpreted_inputs(case.source, case.function).into_iter().enumerate() {
+        for (n, result) in interpreted_inputs(case.source, case.function)
+            .into_iter()
+            .enumerate()
+        {
             let n = n as i32;
             if n > case.max {
                 // Negative control: an argument outside the parameter's domain is refused,
@@ -270,21 +273,38 @@ fn the_interpreter_agrees_with_the_oracles_of_the_compiler_tests() {
                 );
                 continue;
             }
-            let value = result.unwrap_or_else(|e| panic!("{}: {}({n}): {e}", case.name, case.function));
-            assert_eq!(value, i128::from((case.oracle)(n)), "{}: {}({n})", case.name, case.function);
+            let value =
+                result.unwrap_or_else(|e| panic!("{}: {}({n}): {e}", case.name, case.function));
+            assert_eq!(
+                value,
+                i128::from((case.oracle)(n)),
+                "{}: {}({n})",
+                case.name,
+                case.function
+            );
         }
     }
 }
 
 #[test]
 fn the_interpreter_agrees_with_the_compiled_program_for_every_input() {
-    let Some(ginc) = compiler_or_skip("numeric differential") else { return };
+    let Some(ginc) = compiler_or_skip("numeric differential") else {
+        return;
+    };
     for case in numeric_cases() {
         let compiled = compiled_inputs(&ginc, case.source, case.function);
         let interpreted = interpreted_inputs(case.source, case.function);
         for n in 0..=case.max as usize {
-            let value = interpreted[n].clone().unwrap_or_else(|e| panic!("{}({n}): {e}", case.name));
-            assert_eq!(value, i128::from(compiled[n]), "{}: {}({n}) interpreted vs lli", case.name, case.function);
+            let value = interpreted[n]
+                .clone()
+                .unwrap_or_else(|e| panic!("{}({n}): {e}", case.name));
+            assert_eq!(
+                value,
+                i128::from(compiled[n]),
+                "{}: {}({n}) interpreted vs lli",
+                case.name,
+                case.function
+            );
         }
     }
 }
@@ -316,7 +336,11 @@ weigh(element has Measure, item element) in 0 to 100:
 ";
 
 fn entry_cases() -> Vec<Entry> {
-    let case = |name, source: String, expected| Entry { name, source, expected };
+    let case = |name, source: String, expected| Entry {
+        name,
+        source,
+        expected,
+    };
     vec![
         case(
             "generic identity",
@@ -380,19 +404,28 @@ fn entry_cases() -> Vec<Entry> {
 fn entry_programs_agree_with_the_compiler_tests_expected_exit_status() {
     for case in entry_cases() {
         let directory = package(&case.source);
-        let value = interpreted_entry(directory.path()).unwrap_or_else(|e| panic!("{}: {e}", case.name));
+        let value =
+            interpreted_entry(directory.path()).unwrap_or_else(|e| panic!("{}: {e}", case.name));
         assert_eq!(value, i128::from(case.expected), "{}", case.name);
     }
 }
 
 #[test]
 fn entry_programs_agree_with_the_native_executable() {
-    let Some(ginc) = compiler_or_skip("entry differential") else { return };
+    let Some(ginc) = compiler_or_skip("entry differential") else {
+        return;
+    };
     for case in entry_cases() {
         let directory = package(&case.source);
-        let value = interpreted_entry(directory.path()).unwrap_or_else(|e| panic!("{}: {e}", case.name));
+        let value =
+            interpreted_entry(directory.path()).unwrap_or_else(|e| panic!("{}: {e}", case.name));
         let compiled = compiled_entry(&ginc, directory.path());
-        assert_eq!(Some((value & 0xff) as i32), compiled, "{}: interpreted vs native", case.name);
+        assert_eq!(
+            Some((value & 0xff) as i32),
+            compiled,
+            "{}: interpreted vs native",
+            case.name
+        );
     }
 }
 

@@ -1,4 +1,6 @@
 //! Finite literal cases and identity-keyed, body-derived scalar guards.
+use num_traits::ConstOne;
+
 use super::*;
 
 impl<'a> Checker<'a> {
@@ -25,12 +27,15 @@ impl<'a> Checker<'a> {
         // Adding or subtracting a constant keeps the exact relation to an input.
         let constant = |value: Value| (value.lower == value.upper).then_some(value.lower);
         result.affine = match operator {
-            CheckedArithmetic::Add => match (left.affine, constant(left), right.affine, constant(right)) {
-                (Some((base, offset)), _, _, Some(c)) | (_, Some(c), Some((base, offset)), _) => {
-                    offset.checked_add(c).map(|offset| (base, offset))
+            CheckedArithmetic::Add => {
+                match (left.affine, constant(left), right.affine, constant(right)) {
+                    (Some((base, offset)), _, _, Some(c))
+                    | (_, Some(c), Some((base, offset)), _) => {
+                        offset.checked_add(c).map(|offset| (base, offset))
+                    }
+                    _ => None,
                 }
-                _ => None,
-            },
+            }
             CheckedArithmetic::Subtract => match (left.affine, constant(right), right.affine) {
                 (Some((base, offset)), Some(c), _) => {
                     offset.checked_sub(c).map(|offset| (base, offset))

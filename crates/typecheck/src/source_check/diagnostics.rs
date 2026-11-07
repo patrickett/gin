@@ -225,11 +225,10 @@ impl Checker<'_> {
             } else {
                 facts.push(SourceFact::Interval { name: (*name).to_owned(), lower, upper });
             }
-            if let Some((base, offset)) = value.affine {
-                if let Some(base) = name_of(base).filter(|b| b != name) {
+            if let Some((base, offset)) = value.affine
+                && let Some(base) = name_of(base).filter(|b| b != name) {
                     facts.push(SourceFact::Offset { name: (*name).to_owned(), base, offset });
                 }
-            }
         }
         for (left, operator, right) in &self.proof.facts {
             let symbol = match operator {

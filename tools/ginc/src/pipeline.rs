@@ -362,7 +362,7 @@ fn load_and_check(
     let target = resolve_target_in(args, None).map_err(invalid)?;
     let limits = typecheck::Limits {
         target,
-        // Migration: flip to `Wrapped` when `modules/core` has no bare type member left in an `or` list.
+        // Migration: flip to `Wrapped` when `core` has no bare type member left in an `or` list.
         ..typecheck::Limits::default()
     };
     match typecheck::check_file_diagnostic(&file, limits) {
@@ -421,7 +421,7 @@ fn load_and_check_package(
         // 4096 a single file is given. A package is allowed what its imports bring.
         definitions_max: 65536,
         target,
-        // Migration: flip to `Wrapped` when `modules/core` has no bare type member left in an `or` list.
+        // Migration: flip to `Wrapped` when `core` has no bare type member left in an `or` list.
         ..typecheck::Limits::default()
     };
     // A library with nothing at its root is checked as every module it holds.

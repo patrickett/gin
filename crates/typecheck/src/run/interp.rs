@@ -17,11 +17,12 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use i256::I256;
 use crate::{
     CheckedSourceBody, CheckedSourceBodyKind as Kind, CheckedSourceCallee, CheckedSourceFunction,
     CheckedSourceInstanceHead, CheckedSourceModule, SourceType, apply, wrap_into,
 };
+use i256::I256;
+use num_traits::ConstOne;
 
 use super::{Error, RtType, Tag, Value};
 
@@ -36,7 +37,10 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { fuel: 50_000_000, calls: 256 }
+        Self {
+            fuel: 50_000_000,
+            calls: 256,
+        }
     }
 }
 
@@ -81,8 +85,18 @@ impl<'p> Interpreter<'p> {
         Self::with_limits(modules, Limits::default())
     }
 
-    pub fn with_limits<M: AsRef<[CheckedSourceModule]> + ?Sized>(modules: &'p M, limits: Limits) -> Self {
-        Self { modules: modules.as_ref(), limits, spent: 0, depth: 0, stack: Vec::new(), tags: HashMap::new() }
+    pub fn with_limits<M: AsRef<[CheckedSourceModule]> + ?Sized>(
+        modules: &'p M,
+        limits: Limits,
+    ) -> Self {
+        Self {
+            modules: modules.as_ref(),
+            limits,
+            spent: 0,
+            depth: 0,
+            stack: Vec::new(),
+            tags: HashMap::new(),
+        }
     }
 
     /// Nodes evaluated so far.
@@ -102,7 +116,12 @@ impl<'p> Interpreter<'p> {
 
     /// Run the function the root module defines under `name` (`Type.method` for a method) on
     /// `arguments`; `types` are the type arguments of a generic function.
-    pub fn call(&mut self, name: &str, types: &[RtType], arguments: &[Value]) -> Result<Outcome, Error> {
+    pub fn call(
+        &mut self,
+        name: &str,
+        types: &[RtType],
+        arguments: &[Value],
+    ) -> Result<Outcome, Error> {
         let root = self.modules.len() - 1;
         let module = &self.modules[root];
         let index = module
@@ -170,7 +189,9 @@ impl<'p> Interpreter<'p> {
         };
         self.depth += 1;
         self.stack.push(function.name.clone());
-        let result = self.start(&mut frame).and_then(|()| self.finish(&mut frame));
+        let result = self
+            .start(&mut frame)
+            .and_then(|()| self.finish(&mut frame));
         self.stack.pop();
         self.depth -= 1;
         result
@@ -194,10 +215,20 @@ impl<'p> Interpreter<'p> {
     /// Run the effectful nodes of `range` that sit exactly `level` regions deep, in order, whether
     /// or not a value depends on them. An instruction among them is an error, so is a call that
     /// reaches one; calls that turn out pure just run.
-    fn run_effects(&mut self, frame: &mut Frame<'p>, range: std::ops::Range<usize>, level: u32) -> Result<(), Error> {
-        let Some(nesting) = &frame.nesting else { return Ok(()) };
+    fn run_effects(
+        &mut self,
+        frame: &mut Frame<'p>,
+        range: std::ops::Range<usize>,
+        level: u32,
+    ) -> Result<(), Error> {
+        let Some(nesting) = &frame.nesting else {
+            return Ok(());
+        };
         let due: Vec<u32> = range
-            .filter(|&id| nesting[id] == level && self.effectful(frame.module, &frame.body.expressions[id].kind))
+            .filter(|&id| {
+                nesting[id] == level
+                    && self.effectful(frame.module, &frame.body.expressions[id].kind)
+            })
             .map(|id| id as u32)
             .collect();
         for id in due {
@@ -208,12 +239,17 @@ impl<'p> Interpreter<'p> {
 
     fn effectful(&self, module: usize, kind: &Kind) -> bool {
         match kind {
-            Kind::Instruction { .. } | Kind::Load { .. } | Kind::Store { .. } | Kind::BoundCall { .. } => true,
+            Kind::Instruction { .. }
+            | Kind::Load { .. }
+            | Kind::Store { .. }
+            | Kind::BoundCall { .. } => true,
             Kind::Call { callee, .. } => {
                 self.resolve(module, *callee).is_none_or(|(home, index)| {
                     let checked = self.modules[home].checked();
                     checked.functions[index].instruction.is_some()
-                        || checked.bodies[index].as_ref().is_none_or(|body| body.effects)
+                        || checked.bodies[index]
+                            .as_ref()
+                            .is_none_or(|body| body.effects)
                 })
             }
             _ => false,
@@ -241,13 +277,21 @@ impl<'p> Interpreter<'p> {
     }
 
     fn inconsistent(frame: &Frame<'_>, node: u32, what: impl Into<String>) -> Error {
-        Error::Inconsistent { function: frame.function.name.clone(), node, what: what.into() }
+        Error::Inconsistent {
+            function: frame.function.name.clone(),
+            node,
+            what: what.into(),
+        }
     }
 
     fn integer(&mut self, frame: &mut Frame<'p>, node: u32) -> Result<I256, Error> {
         match self.eval(frame, node)? {
             Value::Integer(value) => Ok(value),
-            other => Err(Self::inconsistent(frame, node, format!("expected an integer, found {other}"))),
+            other => Err(Self::inconsistent(
+                frame,
+                node,
+                format!("expected an integer, found {other}"),
+            )),
         }
     }
 
@@ -266,15 +310,15 @@ impl<'p> Interpreter<'p> {
             Kind::Block { result, .. } => self.eval(frame, *result)?,
             Kind::Parameter { index } => {
                 let value = frame.arguments[*index as usize].clone();
-                if let (SourceType::Integer { lower, upper }, Value::Integer(n)) = (expr.ty, &value) {
-                    if *n < lower || *n > upper {
-                        return Err(Error::ArgumentOutOfDomain {
-                            function: frame.function.name.clone(),
-                            value: *n,
-                            lower,
-                            upper,
-                        });
-                    }
+                if let (SourceType::Integer { lower, upper }, Value::Integer(n)) = (expr.ty, &value)
+                    && (*n < lower || *n > upper)
+                {
+                    return Err(Error::ArgumentOutOfDomain {
+                        function: frame.function.name.clone(),
+                        value: *n,
+                        lower,
+                        upper,
+                    });
                 }
                 value
             }
@@ -282,10 +326,16 @@ impl<'p> Interpreter<'p> {
             Kind::Text(text) => Value::Text(text.clone()),
             Kind::Unit => Value::Unit,
             Kind::TextBytes { .. } | Kind::SubArray { .. } | Kind::RepeatArray { .. } => {
-                return Err(Error::Unsupported { what: "text as bytes in memory", function: frame.function.name.clone() });
+                return Err(Error::Unsupported {
+                    what: "text as bytes in memory",
+                    function: frame.function.name.clone(),
+                });
             }
             Kind::Layout { .. } => {
-                return Err(Error::Unsupported { what: "a size that depends on a type parameter", function: frame.function.name.clone() });
+                return Err(Error::Unsupported {
+                    what: "a size that depends on a type parameter",
+                    function: frame.function.name.clone(),
+                });
             }
             Kind::Hole => {
                 return Err(Error::HoleReached {
@@ -294,20 +344,30 @@ impl<'p> Interpreter<'p> {
                     stack: self.stack.clone(),
                 });
             }
-            Kind::Binary { operator, left, right } => {
+            Kind::Binary {
+                operator,
+                left,
+                right,
+            } => {
                 let left = self.integer(frame, *left)?;
                 let right = self.integer(frame, *right)?;
-                let result = apply(*operator, left, right)
-                    .ok_or_else(|| Self::inconsistent(frame, id, "arithmetic left the checker's integer width"))?;
+                let result = apply(*operator, left, right).ok_or_else(|| {
+                    Self::inconsistent(frame, id, "arithmetic left the checker's integer width")
+                })?;
                 Value::Integer(result)
             }
             Kind::Wrap { operand } => {
                 let SourceType::Integer { lower, upper } = expr.ty else {
-                    return Err(Self::inconsistent(frame, id, "a wrap into a type that is not an integer domain"));
+                    return Err(Self::inconsistent(
+                        frame,
+                        id,
+                        "a wrap into a type that is not an integer domain",
+                    ));
                 };
                 let operand = self.integer(frame, *operand)?;
-                let wrapped = wrap_into(operand, lower, upper)
-                    .ok_or_else(|| Self::inconsistent(frame, id, "a wrap wider than the checker's integers"))?;
+                let wrapped = wrap_into(operand, lower, upper).ok_or_else(|| {
+                    Self::inconsistent(frame, id, "a wrap wider than the checker's integers")
+                })?;
                 Value::Integer(wrapped)
             }
             Kind::Widen { operand } => self.eval(frame, *operand)?,
@@ -317,47 +377,87 @@ impl<'p> Interpreter<'p> {
                 for field in fields {
                     values.push(self.eval(frame, *field)?);
                 }
-                Value::Record { tag, fields: values }
+                Value::Record {
+                    tag,
+                    fields: values,
+                }
             }
-            Kind::Undefined => return Err(Self::inconsistent(frame, id, "a value that is never read was read")),
+            Kind::Undefined => {
+                return Err(Self::inconsistent(
+                    frame,
+                    id,
+                    "a value that is never read was read",
+                ));
+            }
             // A bundle is an untagged record of its parts.
             Kind::Bundle { parts } => {
                 let mut values = Vec::with_capacity(parts.len());
                 for part in parts {
                     values.push(self.eval(frame, *part)?);
                 }
-                Value::Record { tag: Tag { home: "".into(), name: "(bundle)".into() }, fields: values }
+                Value::Record {
+                    tag: Tag {
+                        home: "".into(),
+                        name: "(bundle)".into(),
+                    },
+                    fields: values,
+                }
             }
             Kind::Part { bundle, index } => match self.eval(frame, *bundle)? {
                 Value::Record { mut fields, .. } if (*index as usize) < fields.len() => {
                     fields.swap_remove(*index as usize)
                 }
-                other => return Err(Self::inconsistent(frame, id, format!("no part {index} in {other}"))),
+                other => {
+                    return Err(Self::inconsistent(
+                        frame,
+                        id,
+                        format!("no part {index} in {other}"),
+                    ));
+                }
             },
             Kind::Field { record, index } => match self.eval(frame, *record)? {
                 Value::Record { mut fields, .. } if (*index as usize) < fields.len() => {
                     fields.swap_remove(*index as usize)
                 }
-                other => return Err(Self::inconsistent(frame, id, format!("no field {index} in {other}"))),
+                other => {
+                    return Err(Self::inconsistent(
+                        frame,
+                        id,
+                        format!("no field {index} in {other}"),
+                    ));
+                }
             },
-            Kind::VariantField { subject, schema, index } => {
+            Kind::VariantField {
+                subject,
+                schema,
+                index,
+            } => {
                 let expected = self.tag_of(frame.module, *schema)?;
                 match self.eval(frame, *subject)? {
-                    Value::Record { tag, mut fields } if tag == expected && (*index as usize) < fields.len() => {
+                    Value::Record { tag, mut fields }
+                        if tag == expected && (*index as usize) < fields.len() =>
+                    {
                         fields.swap_remove(*index as usize)
                     }
                     other => {
                         return Err(Self::inconsistent(
                             frame,
                             id,
-                            format!("payload field {index} of {} read from {other}", expected.name),
+                            format!(
+                                "payload field {index} of {} read from {other}",
+                                expected.name
+                            ),
                         ));
                     }
                 }
             }
             Kind::Match { subject, arms, .. } => {
                 let Value::Record { tag, .. } = self.eval(frame, *subject)? else {
-                    return Err(Self::inconsistent(frame, id, "a match over something that is not a record"));
+                    return Err(Self::inconsistent(
+                        frame,
+                        id,
+                        "a match over something that is not a record",
+                    ));
                 };
                 let mut chosen = None;
                 for arm in arms {
@@ -367,40 +467,57 @@ impl<'p> Interpreter<'p> {
                     }
                 }
                 let Some(arm) = chosen else {
-                    return Err(Self::inconsistent(frame, id, format!("no arm for member {}", tag.name)));
+                    return Err(Self::inconsistent(
+                        frame,
+                        id,
+                        format!("no arm for member {}", tag.name),
+                    ));
                 };
-                if let (Some(nesting), Some(region)) = (&frame.nesting, Self::match_region(body, id)) {
-                    if self.lazy_arms(frame.module, body, id as usize).is_some() {
-                        let range = if arm == region.member_body {
-                            region.member_start as usize..region.other_start as usize
-                        } else {
-                            region.other_start as usize..id as usize
-                        };
-                        let level = nesting[id as usize] + 1;
-                        self.run_effects(frame, range, level)?;
-                    }
+                if let (Some(nesting), Some(region)) =
+                    (&frame.nesting, Self::match_region(body, id))
+                    && self.lazy_arms(frame.module, body, id as usize).is_some()
+                {
+                    let range = if arm == region.member_body {
+                        region.member_start as usize..region.other_start as usize
+                    } else {
+                        region.other_start as usize..id as usize
+                    };
+                    let level = nesting[id as usize] + 1;
+                    self.run_effects(frame, range, level)?;
                 }
                 self.eval(frame, arm)?
             }
-            Kind::Select { comparison, left, right, then_branch, else_branch, region } => {
+            Kind::Select {
+                comparison,
+                left,
+                right,
+                then_branch,
+                else_branch,
+                region,
+            } => {
                 let left = self.integer(frame, *left)?;
                 let right = self.integer(frame, *right)?;
-                let holds = crate::compare(*comparison, left, right)
-                    .ok_or_else(|| Self::inconsistent(frame, id, "a selection by a non-comparison"))?;
-                if let (Some(nesting), Some(region)) = (&frame.nesting, region) {
-                    if self.lazy_arms(frame.module, body, id as usize).is_some() {
-                        let range = if holds {
-                            region.then_start as usize..region.else_start as usize
-                        } else {
-                            region.else_start as usize..id as usize
-                        };
-                        let level = nesting[id as usize] + 1;
-                        self.run_effects(frame, range, level)?;
-                    }
+                let holds = crate::compare(*comparison, left, right).ok_or_else(|| {
+                    Self::inconsistent(frame, id, "a selection by a non-comparison")
+                })?;
+                if let (Some(nesting), Some(region)) = (&frame.nesting, region)
+                    && self.lazy_arms(frame.module, body, id as usize).is_some()
+                {
+                    let range = if holds {
+                        region.then_start as usize..region.else_start as usize
+                    } else {
+                        region.else_start as usize..id as usize
+                    };
+                    let level = nesting[id as usize] + 1;
+                    self.run_effects(frame, range, level)?;
                 }
                 self.eval(frame, if holds { *then_branch } else { *else_branch })?
             }
-            Kind::Call { callee, arguments, type_arguments } => {
+            Kind::Call {
+                callee,
+                arguments,
+                type_arguments,
+            } => {
                 let mut values = Vec::with_capacity(arguments.len());
                 for argument in arguments {
                     values.push(self.eval(frame, *argument)?);
@@ -416,7 +533,12 @@ impl<'p> Interpreter<'p> {
                 frame.outs[id as usize] = Some(outcome.mutated);
                 outcome.value
             }
-            Kind::BoundCall { generic, method, arguments, .. } => {
+            Kind::BoundCall {
+                generic,
+                method,
+                arguments,
+                ..
+            } => {
                 let mut values = Vec::with_capacity(arguments.len());
                 for argument in arguments {
                     values.push(self.eval(frame, *argument)?);
@@ -424,7 +546,10 @@ impl<'p> Interpreter<'p> {
                 let given = frame.env.get(*generic as usize).cloned();
                 let Some(RtType::Nominal { home, name, args }) = given else {
                     return Err(Error::BoundNotSatisfied {
-                        ty: frame.env.get(*generic as usize).map_or("?".to_owned(), RtType::spell),
+                        ty: frame
+                            .env
+                            .get(*generic as usize)
+                            .map_or("?".to_owned(), RtType::spell),
                         method: method.clone(),
                     });
                 };
@@ -435,7 +560,10 @@ impl<'p> Interpreter<'p> {
                     .position(|module| module.name() == home)
                     .and_then(|module| {
                         let table = &self.modules[module].checked().functions;
-                        Some((module, table.iter().position(|function| function.name == wanted)?))
+                        Some((
+                            module,
+                            table.iter().position(|function| function.name == wanted)?,
+                        ))
                     });
                 let Some((module, index)) = found else {
                     return Err(Error::BoundNotSatisfied {
@@ -444,7 +572,11 @@ impl<'p> Interpreter<'p> {
                     });
                 };
                 let provider = &self.modules[module].checked().functions[index];
-                let implicit = if provider.type_parameters.is_empty() { Vec::new() } else { args };
+                let implicit = if provider.type_parameters.is_empty() {
+                    Vec::new()
+                } else {
+                    args
+                };
                 let outcome = self.invoke(module, index, implicit, values)?;
                 frame.outs[id as usize] = Some(outcome.mutated);
                 outcome.value
@@ -454,10 +586,22 @@ impl<'p> Interpreter<'p> {
                 let outs = frame.outs[*call as usize].as_ref();
                 match outs.and_then(|outs| outs.get(*index as usize)) {
                     Some(value) => value.clone(),
-                    None => return Err(Self::inconsistent(frame, id, "a call out that the call did not give")),
+                    None => {
+                        return Err(Self::inconsistent(
+                            frame,
+                            id,
+                            "a call out that the call did not give",
+                        ));
+                    }
                 }
             }
-            Kind::Loop { start, end, counter, body_start, carried } => {
+            Kind::Loop {
+                start,
+                end,
+                counter,
+                body_start,
+                carried,
+            } => {
                 let first = self.integer(frame, *start)?;
                 let last = self.integer(frame, *end)?;
                 let mut carry = Vec::with_capacity(carried.len());
@@ -484,14 +628,23 @@ impl<'p> Interpreter<'p> {
                         next.push(self.eval(frame, slot.next)?);
                     }
                     carry = next;
-                    number = number
-                        .checked_add(I256::ONE)
-                        .ok_or_else(|| Self::inconsistent(frame, id, "a loop counter left the checker's width"))?;
+                    number = number.checked_add(I256::ONE).ok_or_else(|| {
+                        Self::inconsistent(frame, id, "a loop counter left the checker's width")
+                    })?;
                 }
                 frame.finals[id as usize] = Some(carry);
                 Value::Unit
             }
-            Kind::While { comparison, negated, left, right, body_start, split: _, carried, exit } => {
+            Kind::While {
+                comparison,
+                negated,
+                left,
+                right,
+                body_start,
+                split: _,
+                carried,
+                exit,
+            } => {
                 let mut carry = Vec::with_capacity(carried.len());
                 for slot in carried {
                     carry.push(self.eval(frame, slot.initial)?);
@@ -507,8 +660,9 @@ impl<'p> Interpreter<'p> {
                     }
                     let left = self.integer(frame, *left)?;
                     let right = self.integer(frame, *right)?;
-                    let holds = crate::compare(*comparison, left, right)
-                        .ok_or_else(|| Self::inconsistent(frame, id, "a while over a non-comparison"))?;
+                    let holds = crate::compare(*comparison, left, right).ok_or_else(|| {
+                        Self::inconsistent(frame, id, "a while over a non-comparison")
+                    })?;
                     let mut go = holds != *negated;
                     if let Some(flag) = exit {
                         go &= carry.get(*flag as usize) == Some(&Value::integer(0));
@@ -530,13 +684,26 @@ impl<'p> Interpreter<'p> {
                 Value::Unit
             }
             Kind::LoopCounter | Kind::LoopCarried => {
-                return Err(Self::inconsistent(frame, id, "a loop value read outside its pass"));
+                return Err(Self::inconsistent(
+                    frame,
+                    id,
+                    "a loop value read outside its pass",
+                ));
             }
             Kind::LoopResult { looped, index } => {
                 self.eval(frame, *looped)?;
-                match frame.finals[*looped as usize].as_ref().and_then(|f| f.get(*index as usize)) {
+                match frame.finals[*looped as usize]
+                    .as_ref()
+                    .and_then(|f| f.get(*index as usize))
+                {
                     Some(value) => value.clone(),
-                    None => return Err(Self::inconsistent(frame, id, "a loop result the loop did not carry")),
+                    None => {
+                        return Err(Self::inconsistent(
+                            frame,
+                            id,
+                            "a loop result the loop did not carry",
+                        ));
+                    }
                 }
             }
             Kind::Load { .. } | Kind::Store { .. } => {
@@ -554,16 +721,16 @@ impl<'p> Interpreter<'p> {
             }
         };
         // The checker proved every integer node inside its domain. Re-check that claim.
-        if let (SourceType::Integer { lower, upper }, Value::Integer(n)) = (expr.ty, &value) {
-            if *n < lower || *n > upper {
-                return Err(Error::DomainViolated {
-                    function: frame.function.name.clone(),
-                    node: id,
-                    value: *n,
-                    lower,
-                    upper,
-                });
-            }
+        if let (SourceType::Integer { lower, upper }, Value::Integer(n)) = (expr.ty, &value)
+            && (*n < lower || *n > upper)
+        {
+            return Err(Error::DomainViolated {
+                function: frame.function.name.clone(),
+                node: id,
+                value: *n,
+                lower,
+                upper,
+            });
         }
         frame.values[id as usize] = Some(value.clone());
         Ok(value)
@@ -590,7 +757,10 @@ impl<'p> Interpreter<'p> {
         let frame = &self.modules[module];
         let (home, index) = match callee {
             CheckedSourceCallee::Local { function } => frame.function_home(function as usize)?,
-            CheckedSourceCallee::Dependency { dependency, function } => {
+            CheckedSourceCallee::Dependency {
+                dependency,
+                function,
+            } => {
                 let name = frame.dependency_name(dependency as usize)?;
                 let dependency = self.modules.iter().find(|m| m.name() == name)?;
                 dependency.function_home(function as usize)?
@@ -605,22 +775,32 @@ impl<'p> Interpreter<'p> {
             return Ok(tag.clone());
         }
         let frame = &self.modules[module];
-        let (Some(home), Some(aggregate)) =
-            (frame.layout_home(layout as usize), frame.checked().aggregates.get(layout as usize))
-        else {
+        let (Some(home), Some(aggregate)) = (
+            frame.layout_home(layout as usize),
+            frame.checked().aggregates.get(layout as usize),
+        ) else {
             return Err(Error::Inconsistent {
                 function: frame.name().to_owned(),
                 node: layout,
                 what: "a layout the module does not have".to_owned(),
             });
         };
-        let tag = Tag { home: home.into(), name: aggregate.name.as_str().into() };
+        let tag = Tag {
+            home: home.into(),
+            name: aggregate.name.as_str().into(),
+        };
         self.tags.insert((module, layout), tag.clone());
         Ok(tag)
     }
 
     /// `ty`, written in `module` with its type parameters standing for `env`, as a concrete type.
-    fn canonical(&self, module: usize, ty: SourceType, env: &[RtType], depth: u32) -> Result<RtType, Error> {
+    fn canonical(
+        &self,
+        module: usize,
+        ty: SourceType,
+        env: &[RtType],
+        depth: u32,
+    ) -> Result<RtType, Error> {
         let unsupported = |what: &str| Error::Inconsistent {
             function: self.modules[module].name().to_owned(),
             node: 0,
@@ -634,7 +814,10 @@ impl<'p> Interpreter<'p> {
             SourceType::Text => return Err(unsupported("text as a type argument")),
             SourceType::Integer { .. } => return Ok(RtType::Integer(ty)),
             SourceType::Generic { index } => {
-                return env.get(index as usize).cloned().ok_or_else(|| unsupported("a type parameter with no argument"));
+                return env
+                    .get(index as usize)
+                    .cloned()
+                    .ok_or_else(|| unsupported("a type parameter with no argument"));
             }
             SourceType::Aggregate { id }
             | SourceType::Sum { id }
@@ -644,7 +827,10 @@ impl<'p> Interpreter<'p> {
         };
         let frame = &self.modules[module];
         let file = frame.checked();
-        let instance = file.instances.get(id as usize).ok_or_else(|| unsupported("an unknown type"))?;
+        let instance = file
+            .instances
+            .get(id as usize)
+            .ok_or_else(|| unsupported("an unknown type"))?;
         let mut args = Vec::with_capacity(instance.arguments.len());
         for argument in &instance.arguments {
             args.push(self.canonical(module, *argument, env, depth + 1)?);
@@ -658,11 +844,14 @@ impl<'p> Interpreter<'p> {
                 name: file.aggregates[schema as usize].name.clone(),
                 args,
             },
-            CheckedSourceInstanceHead::Array { extent } if args.len() == 1 => {
-                RtType::Array { extent, element: Box::new(args.remove(0)) }
-            }
+            CheckedSourceInstanceHead::Array { extent } if args.len() == 1 => RtType::Array {
+                extent,
+                element: Box::new(args.remove(0)),
+            },
             CheckedSourceInstanceHead::Sequence => RtType::Sequence(args),
-            CheckedSourceInstanceHead::Pointer if args.len() == 1 => RtType::Pointer(Box::new(args.remove(0))),
+            CheckedSourceInstanceHead::Pointer if args.len() == 1 => {
+                RtType::Pointer(Box::new(args.remove(0)))
+            }
             _ => return Err(unsupported("a type with no run-time form")),
         })
     }
@@ -671,8 +860,9 @@ impl<'p> Interpreter<'p> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ast::SpanId;
     use crate::{CheckedSourceBodyExpr, Limits as CheckLimits, check_module};
+    use ast::SpanId;
+    use num_traits::ConstZero;
 
     /// The one thing the interpreter re-checks: a node whose value leaves the domain the
     /// checker recorded for it. The checker never produces such a body, so this one is forged.
@@ -685,7 +875,10 @@ mod tests {
             effects: false,
             expressions: vec![CheckedSourceBodyExpr {
                 span: SpanId::from(0),
-                ty: SourceType::Integer { lower: I256::ZERO, upper: I256::from(3) },
+                ty: SourceType::Integer {
+                    lower: I256::ZERO,
+                    upper: I256::from(3),
+                },
                 kind: Kind::Integer(I256::from(5)),
             }],
             root: 0,
@@ -704,6 +897,9 @@ mod tests {
         };
         let mut interpreter = Interpreter::new(&program);
         let error = interpreter.eval(&mut frame, 0).unwrap_err();
-        assert!(matches!(error, Error::DomainViolated { node: 0, .. }), "{error:?}");
+        assert!(
+            matches!(error, Error::DomainViolated { node: 0, .. }),
+            "{error:?}"
+        );
     }
 }

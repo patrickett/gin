@@ -1,5 +1,6 @@
 //! Bounded numeric dispatch and its correlation through checked interfaces.
 use i256::I256;
+use num_traits::ConstOne;
 use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_module};
 
 const CLASSIFIER: &str = "Bit is Zero or One

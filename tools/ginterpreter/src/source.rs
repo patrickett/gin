@@ -61,7 +61,7 @@ pub enum Split {
     Expression(String),
 }
 
-fn text<'a>(file: &'a SourceFile, id: ast::SpanId) -> &'a str {
+fn text(file: &SourceFile, id: ast::SpanId) -> &str {
     let span = file.span_table.get(id);
     file.text.get(span.start()..span.end()).unwrap_or("")
 }

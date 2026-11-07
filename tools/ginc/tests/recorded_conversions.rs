@@ -159,7 +159,7 @@ fn a_mut_call_rebinds_an_owned_record_parameter() {
 /// A program over the core library, built for the host; its standard output and status.
 fn run_with_core(main: &str) -> (String, Option<i32>) {
     let directory = tempfile::tempdir().unwrap();
-    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/core");
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     std::os::unix::fs::symlink(core.canonicalize().unwrap(), directory.path().join("core"))
         .unwrap();
     std::fs::write(

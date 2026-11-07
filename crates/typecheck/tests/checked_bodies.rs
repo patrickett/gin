@@ -1,5 +1,6 @@
 //! Executable-body recording through the public source interface.
 use i256::I256;
+use num_traits::ConstZero;
 use typecheck::{CheckedSourceBodyKind, Limits, SourceType, check_file};
 
 fn check(text: &str) -> typecheck::CheckedSourceFile {
@@ -18,8 +19,7 @@ fn body(text: &str) -> typecheck::CheckedSourceBody {
 
 #[test]
 fn parameter_echo_body_is_recorded() {
-    let body =
-        body("echo(value in 0 to 16) out in 0 to 16 where out >= value: return value\n");
+    let body = body("echo(value in 0 to 16) out in 0 to 16 where out >= value: return value\n");
     let root = &body.expressions[body.root as usize];
     let CheckedSourceBodyKind::Block { statements, result } = &root.kind else {
         panic!("echo root is a block");
@@ -87,5 +87,8 @@ fn bare_return_body_is_recorded_as_unit() {
 fn an_integer_range_local_is_recorded_as_its_value() {
     let checked = check("answer() in 0 to 5:\n  x in 0 to 5: 3\n  return x\n");
     assert_eq!(checked.functions.len(), 1);
-    assert!(checked.bodies[0].is_some(), "a range annotation needs no conversion");
+    assert!(
+        checked.bodies[0].is_some(),
+        "a range annotation needs no conversion"
+    );
 }

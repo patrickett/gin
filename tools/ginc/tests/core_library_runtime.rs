@@ -6,7 +6,7 @@ use std::process::Command;
 /// Build `main` against the core library; the compiler's stderr and the program path.
 fn build(name: &str, main: &str) -> (tempfile::TempDir, PathBuf, std::process::Output) {
     let directory = tempfile::tempdir().unwrap();
-    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/core");
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     std::os::unix::fs::symlink(core.canonicalize().unwrap(), directory.path().join("core"))
         .unwrap();
     std::fs::write(

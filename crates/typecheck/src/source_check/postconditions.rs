@@ -76,7 +76,11 @@ impl<'a> Checker<'a> {
     }
 
     /// The `mut` parameter and fields a place expression names.
-    pub(super) fn clause_place(&mut self, place: &Expression, parameter_count: usize) -> Result<PlacePath> {
+    pub(super) fn clause_place(
+        &mut self,
+        place: &Expression,
+        parameter_count: usize,
+    ) -> Result<PlacePath> {
         let (root, fields) = assign::split_place(place).ok_or(SourceCheckError::Malformed)?;
         let parameter = self.proof.names[..parameter_count]
             .iter()
@@ -177,7 +181,11 @@ impl<'a> Checker<'a> {
                     .ok_or(SourceCheckError::Unsupported)?;
                 let left = self.compile_clause(left, parameter_count)?;
                 let right = self.compile_clause(right, parameter_count)?;
-                Ok(ClauseExpr::Binary(arithmetic, Box::new(left), Box::new(right)))
+                Ok(ClauseExpr::Binary(
+                    arithmetic,
+                    Box::new(left),
+                    Box::new(right),
+                ))
             }
             Expr::Conditional(case) => {
                 let Expr::Binary {
@@ -265,9 +273,15 @@ impl<'a> Checker<'a> {
         // A result written as variants: each variant's transitions hold where it is returned
         // (`variant_clauses`, by variant), and a caller learns them where that variant is matched.
         if !binding.alternatives.is_empty() {
-            let contracts: Vec<Option<&'a Spanned<Contract>>> = std::iter::once(binding.contract.as_ref())
-                .chain(binding.alternatives.iter().map(|alt| alt.value.contract.as_ref()))
-                .collect();
+            let contracts: Vec<Option<&'a Spanned<Contract>>> =
+                std::iter::once(binding.contract.as_ref())
+                    .chain(
+                        binding
+                            .alternatives
+                            .iter()
+                            .map(|alt| alt.value.contract.as_ref()),
+                    )
+                    .collect();
             for contract in contracts {
                 let mut clauses = Vec::new();
                 if let Some(contract) = contract {
@@ -302,7 +316,7 @@ impl<'a> Checker<'a> {
             };
             let transition = item;
             self.child(transition.span_id, clause.place.span_id)?;
-            self.child(transition.span_id, clause.operator.clone())?;
+            self.child(transition.span_id, clause.operator)?;
             self.child(transition.span_id, clause.value.span_id)?;
             self.token(clause.operator, "::")?;
             let path = self.clause_place(&clause.place, parameter_count)?;
@@ -313,7 +327,10 @@ impl<'a> Checker<'a> {
             // The value at entry is read from the parameters by path, not by evaluating the
             // clause as an expression: an accessor in it (`self.length`) would be a call, and a
             // call on a `mut` parameter forgets what is known of it.
-            let entry: Vec<Value> = self.proof.names[..parameter_count].iter().map(|(_, value)| *value).collect();
+            let entry: Vec<Value> = self.proof.names[..parameter_count]
+                .iter()
+                .map(|(_, value)| *value)
+                .collect();
             let expected = self.clause_value(&expr, &entry)?;
             if !matches!(expected.ty, SourceType::Integer { .. }) {
                 return Err(SourceCheckError::Unsupported);
@@ -336,7 +353,9 @@ impl<'a> Checker<'a> {
         parameter_count: usize,
     ) -> Result<Vec<(PlacePath, ClauseExpr)>> {
         let mut output = Vec::new();
-        let Some(contract) = contract else { return Ok(output) };
+        let Some(contract) = contract else {
+            return Ok(output);
+        };
         for item in &contract.value.items {
             if let ClauseItem::Transition(clause) = &item.value {
                 let path = self.clause_place(&clause.place, parameter_count)?;
@@ -363,7 +382,10 @@ impl<'a> Checker<'a> {
             binding.contract.as_ref()
         } else {
             let mut at = returned.and_then(|value| {
-                self.proof.variants.iter().position(|member| *member == value.ty)
+                self.proof
+                    .variants
+                    .iter()
+                    .position(|member| *member == value.ty)
             });
             // A member of a sum alternative (`AllocError.OutOfMemory` for `or AllocError`) is
             // that alternative.
@@ -386,7 +408,10 @@ impl<'a> Checker<'a> {
                 // A value already typed as the sum has no variant to take claims from.
                 None => {
                     let claims = binding.contract.iter().chain(
-                        binding.alternatives.iter().filter_map(|alt| alt.value.contract.as_ref()),
+                        binding
+                            .alternatives
+                            .iter()
+                            .filter_map(|alt| alt.value.contract.as_ref()),
                     );
                     if claims.count() > 0 {
                         return Err(SourceCheckError::Unsupported);
@@ -426,8 +451,13 @@ impl<'a> Checker<'a> {
                     if name.is_empty() {
                         continue;
                     }
-                    if self.proof.names[..names].iter().any(|(other, _)| *other == name) {
-                        let detail = format!("the payload field `{name}` has the name of a parameter; rename one");
+                    if self.proof.names[..names]
+                        .iter()
+                        .any(|(other, _)| *other == name)
+                    {
+                        let detail = format!(
+                            "the payload field `{name}` has the name of a parameter; rename one"
+                        );
                         return Err(self.explain(SourceCheckError::Duplicate, detail));
                     }
                     let child = self.proof.owners[owner].children[index];
@@ -520,19 +550,30 @@ impl<'a> Checker<'a> {
         let mut clauses = self.proof.clauses.clone();
         // The transitions of the variant returned; a value of the sum itself names none, which
         // `claims_exit` refused already when any variant writes a `where`.
-        if self.proof.variant_clauses.iter().any(|clauses| !clauses.is_empty()) {
-            let at = self.proof.exit_variant.ok_or(SourceCheckError::Unsupported)?;
-            clauses.extend(self.proof.variant_clauses.get(at).cloned().unwrap_or_default());
+        if self
+            .proof
+            .variant_clauses
+            .iter()
+            .any(|clauses| !clauses.is_empty())
+        {
+            let at = self
+                .proof
+                .exit_variant
+                .ok_or(SourceCheckError::Unsupported)?;
+            clauses.extend(
+                self.proof
+                    .variant_clauses
+                    .get(at)
+                    .cloned()
+                    .unwrap_or_default(),
+            );
         }
         for clause in clauses {
             // The place is read by its path, so an accessor written in the clause reads the
             // field it returns.
             let mut base = clause.place;
-            loop {
-                match &base.value {
-                    Expr::Member { base: inner, .. } | Expr::Group(inner) => base = inner,
-                    _ => break,
-                }
+            while let Expr::Member { base: inner, .. } | Expr::Group(inner) = &base.value {
+                base = inner;
             }
             let root = self.local_place_at(base, &clause.path.fields)?;
             // The path was resolved through accessors already: it is read by position, as the
@@ -547,9 +588,7 @@ impl<'a> Checker<'a> {
             let mut equal = (exact(actual) && exact(expected) && actual.lower == expected.lower)
                 || (actual.affine.is_some() && actual.affine == expected.affine);
             // `first + n` written and `first + n` promised: equal by their definitions.
-            if !equal
-                && let (Some(left), Some(right)) = (actual.identity, expected.identity)
-            {
+            if !equal && let (Some(left), Some(right)) = (actual.identity, expected.identity) {
                 equal = self.linear_entails(BinaryOperator::Equal, left, right)?;
             }
             if !equal {
@@ -592,7 +631,12 @@ impl<'a> Checker<'a> {
             .map(|clause| Effect::Set(clause.path.clone(), clause.expr.clone()))
             .collect();
         for write in &self.proof.writes {
-            if !self.proof.clauses.iter().any(|clause| clause.path == *write) {
+            if !self
+                .proof
+                .clauses
+                .iter()
+                .any(|clause| clause.path == *write)
+            {
                 effects.push(Effect::Forgotten(write.clone()));
             }
         }
@@ -608,10 +652,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Callers apply the effects of every world the callee was verified in.
-    pub(super) fn merge_effects(
-        into: &mut Option<Vec<Effect>>,
-        other: Option<Vec<Effect>>,
-    ) {
+    pub(super) fn merge_effects(into: &mut Option<Vec<Effect>>, other: Option<Vec<Effect>>) {
         match (into.as_mut(), other) {
             (Some(known), Some(other)) => {
                 for effect in other {

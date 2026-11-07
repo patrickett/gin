@@ -15,6 +15,7 @@ use super::body::{
     CheckedSourceLoopCarry, InfixOperator,
 };
 use i256::I256;
+use num_traits::{ConstOne, ConstZero};
 
 /// A value the evaluator can hold: an exact integer, or a record of values in schema
 /// field order. Records are what Gin machine models are made of, so they are evaluated
@@ -247,8 +248,8 @@ fn nesting(body: &CheckedSourceBody) -> Vec<u32> {
         if let CheckedSourceBodyKind::Loop { body_start, .. }
         | CheckedSourceBodyKind::While { body_start, .. } = &expression.kind
         {
-            for inside in *body_start as usize..id {
-                nesting[inside] += 1;
+            for depth in nesting.iter_mut().take(id).skip(*body_start as usize) {
+                *depth += 1;
             }
         }
     }
@@ -289,7 +290,12 @@ impl Run<'_> {
         {
             return self.run_loop(id, (*start, *end, *counter, *body_start), carried, fuel);
         }
-        if let CheckedSourceBodyKind::Call { callee, arguments: ids, .. } = &expression.kind {
+        if let CheckedSourceBodyKind::Call {
+            callee,
+            arguments: ids,
+            ..
+        } = &expression.kind
+        {
             let known: Option<Vec<Evaluated>> = ids
                 .iter()
                 .map(|id| known(&self.values, *id).cloned())
@@ -320,7 +326,7 @@ impl Run<'_> {
                 operator,
                 left,
                 right,
-            } => match (known(&values, *left)?, known(&values, *right)?) {
+            } => match (known(values, *left)?, known(values, *right)?) {
                 (Evaluated::Integer(left), Evaluated::Integer(right)) => {
                     apply(*operator, *left, *right)
                         .map(Evaluated::Integer)
@@ -329,7 +335,7 @@ impl Run<'_> {
                 _ => None,
             },
             CheckedSourceBodyKind::Wrap { operand } => {
-                match (known(&values, *operand)?, expression.ty) {
+                match (known(values, *operand)?, expression.ty) {
                     (Evaluated::Integer(value), SourceType::Integer { lower, upper }) => {
                         wrap_into(*value, lower, upper).map(Evaluated::Integer)
                     }
@@ -338,7 +344,7 @@ impl Run<'_> {
             }
             CheckedSourceBodyKind::Construct { schema, fields } => fields
                 .iter()
-                .map(|id| known(&values, *id).cloned())
+                .map(|id| known(values, *id).cloned())
                 .collect::<Option<Vec<_>>>()
                 .map(|fields| Evaluated::Record {
                     schema: *schema,
@@ -347,32 +353,35 @@ impl Run<'_> {
             CheckedSourceBodyKind::Undefined => None,
             CheckedSourceBodyKind::Bundle { parts } => parts
                 .iter()
-                .map(|id| known(&values, *id).cloned())
+                .map(|id| known(values, *id).cloned())
                 .collect::<Option<Vec<_>>>()
-                .map(|fields| Evaluated::Record { schema: u32::MAX, fields }),
-            CheckedSourceBodyKind::Part { bundle, index } => match known(&values, *bundle)? {
+                .map(|fields| Evaluated::Record {
+                    schema: u32::MAX,
+                    fields,
+                }),
+            CheckedSourceBodyKind::Part { bundle, index } => match known(values, *bundle)? {
                 Evaluated::Record { fields, .. } => fields.get(*index as usize).cloned(),
                 Evaluated::Integer(_) | Evaluated::Text(_) => None,
             },
-            CheckedSourceBodyKind::Field { record, index } => match known(&values, *record)? {
+            CheckedSourceBodyKind::Field { record, index } => match known(values, *record)? {
                 Evaluated::Record { fields, .. } => fields.get(*index as usize).cloned(),
                 Evaluated::Integer(_) | Evaluated::Text(_) => None,
             },
-            CheckedSourceBodyKind::VariantField { subject, index, .. } => match known(&values, *subject)? {
-                // An arm the subject does not take reads whatever sits at that position; the
-                // value is meaningless and never selected, as for `Field`.
-                Evaluated::Record { fields, .. } => {
-                    fields.get(*index as usize).cloned()
+            CheckedSourceBodyKind::VariantField { subject, index, .. } => {
+                match known(values, *subject)? {
+                    // An arm the subject does not take reads whatever sits at that position; the
+                    // value is meaningless and never selected, as for `Field`.
+                    Evaluated::Record { fields, .. } => fields.get(*index as usize).cloned(),
+                    Evaluated::Integer(_) | Evaluated::Text(_) => None,
                 }
-                Evaluated::Integer(_) | Evaluated::Text(_) => None,
-            },
+            }
             // Every arm was evaluated above; the subject's member picks one. An arm the
             // subject does not take may hold a meaningless value, and is never read.
-            CheckedSourceBodyKind::Match { subject, arms, .. } => match known(&values, *subject)? {
+            CheckedSourceBodyKind::Match { subject, arms, .. } => match known(values, *subject)? {
                 Evaluated::Record { schema, .. } => arms
                     .iter()
                     .find(|arm| arm.schema == *schema)
-                    .and_then(|arm| known(&values, arm.body).cloned()),
+                    .and_then(|arm| known(values, arm.body).cloned()),
                 Evaluated::Integer(_) | Evaluated::Text(_) => None,
             },
             CheckedSourceBodyKind::Select {
@@ -382,11 +391,11 @@ impl Run<'_> {
                 then_branch,
                 else_branch,
                 ..
-            } => match (known(&values, *left)?, known(&values, *right)?) {
+            } => match (known(values, *left)?, known(values, *right)?) {
                 (Evaluated::Integer(left), Evaluated::Integer(right)) => {
                     let holds = compare(*comparison, *left, *right)?;
                     let chosen = if holds { then_branch } else { else_branch };
-                    known(&values, *chosen).cloned()
+                    known(values, *chosen).cloned()
                 }
                 _ => None,
             },
@@ -396,7 +405,9 @@ impl Run<'_> {
             // A size that depends on a type parameter is not known here.
             CheckedSourceBodyKind::Layout { .. } => None,
             // Bytes in memory are not a compile-time value.
-            CheckedSourceBodyKind::TextBytes { .. } | CheckedSourceBodyKind::SubArray { .. } | CheckedSourceBodyKind::RepeatArray { .. } => None,
+            CheckedSourceBodyKind::TextBytes { .. }
+            | CheckedSourceBodyKind::SubArray { .. }
+            | CheckedSourceBodyKind::RepeatArray { .. } => None,
             CheckedSourceBodyKind::CallOut { call, index } => self
                 .outs
                 .get(*call as usize)?
@@ -486,12 +497,19 @@ fn returned(body: &CheckedSourceBody, values: &[Option<Evaluated>]) -> Option<Ev
         // A body written as one expression returns that expression's value.
         return values.get(body.root as usize).cloned().flatten();
     };
-    let first = statements.iter().find_map(|statement| match body.expressions.get(*statement as usize)?.kind {
-        CheckedSourceBodyKind::Return { value } => Some(value),
-        _ => None,
+    let first = statements.iter().find_map(|statement| {
+        match body.expressions.get(*statement as usize)?.kind {
+            CheckedSourceBodyKind::Return { value } => Some(value),
+            _ => None,
+        }
     });
-    if let Some(CheckedSourceBodyKind::Return { value }) = body.expressions.get(*result as usize).map(|e| &e.kind) {
-        debug_assert!(first.is_none_or(|first| first == *value), "the block's result is not its first return");
+    if let Some(CheckedSourceBodyKind::Return { value }) =
+        body.expressions.get(*result as usize).map(|e| &e.kind)
+    {
+        debug_assert!(
+            first.is_none_or(|first| first == *value),
+            "the block's result is not its first return"
+        );
         return values.get(*value as usize).cloned().flatten();
     }
     // A block whose result is not a return: the first one among the statements, as before.

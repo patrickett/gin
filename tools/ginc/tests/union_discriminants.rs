@@ -4,10 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Build `source` (with `modules/core` as `core`) into an executable.
+/// Build `source` (with `core` as `core`) into an executable.
 fn build(name: &str, source: &str) -> Result<(tempfile::TempDir, PathBuf), String> {
     let directory = tempfile::tempdir().unwrap();
-    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/core");
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     std::os::unix::fs::symlink(core.canonicalize().unwrap(), directory.path().join("core"))
         .unwrap();
     std::fs::write(

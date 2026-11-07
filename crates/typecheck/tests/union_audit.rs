@@ -97,7 +97,7 @@ fn a_linear_payload_in_a_nested_pattern_is_consumed_exactly_once_by_every_arm() 
     let guarded_both = format!("    Inside(Some(token)) and k > 1 then\n{consume}    Inside(Some(token)) then\n{consume}");
     assert_eq!(run(&take(&guarded_both)), Ok(()));
     // Consumed twice (the exact reason: a second use of a moved value).
-    let twice = format!("    Inside(Some(token)) then\n        Token(n) := token\n        Token(m) := token\n        return n\n");
+    let twice = "    Inside(Some(token)) then\n        Token(n) := token\n        Token(m) := token\n        return n\n".to_string();
     assert_eq!(code(&take(&twice)), SourceCheckError::UseAfterMove);
     // The guarded arm drops the payload.
     let guarded_leaks = format!("    Inside(Some(token)) and k > 1 then 2\n    Inside(Some(token)) then\n{consume}");

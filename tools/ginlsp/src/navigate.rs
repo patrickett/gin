@@ -81,11 +81,10 @@ pub fn definition(path: &Path, text: &str, offset: usize, read: Read<'_>) -> Opt
     if let Some(d) = declared(&file).into_iter().find(|d| d.name == word) {
         return location_in(path, text, d.name_start, d.name_end);
     }
-    if let Some(dir) = path.parent() {
-        if let Some((found, found_text, s, e)) = find_in_module(dir, word, read, Some(path)) {
+    if let Some(dir) = path.parent()
+        && let Some((found, found_text, s, e)) = find_in_module(dir, word, read, Some(path)) {
             return location_in(&found, &found_text, s, e);
         }
-    }
     for import in imports(&file) {
         let Some((exported, _)) = import.members.iter().find(|(_, bound)| bound == word) else { continue };
         let Some(dir) = module_dir(path, &import.module) else { continue };

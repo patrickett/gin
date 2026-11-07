@@ -1,7 +1,7 @@
 //! `#infix('op')` marks a method of a `has` block; it needs an operator string.
 use ast::{FieldAttribute, Item, TypeBody, TypeMember};
 
-fn method<'a>(file: &'a ast::SourceFile, member: usize) -> &'a ast::Binding {
+fn method(file: &ast::SourceFile, member: usize) -> &ast::Binding {
     let Item::Type(declaration) = &file.items[0].value else {
         panic!("type")
     };

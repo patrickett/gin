@@ -44,7 +44,13 @@ pub struct ItemChange {
 
 impl fmt::Display for ItemChange {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} {}: {}", self.result, self.item, self.reasons.join("; "))
+        write!(
+            f,
+            "{} {}: {}",
+            self.result,
+            self.item,
+            self.reasons.join("; ")
+        )
     }
 }
 
@@ -80,7 +86,9 @@ pub fn classify_artifacts(old: &[u8], new: &[u8]) -> Result<Classification, Arti
         (id.package.clone(), id.module.clone())
     };
     if own(&old) != own(&new) {
-        return Err(ArtifactError::WrongModule(new.header().module.module.clone()));
+        return Err(ArtifactError::WrongModule(
+            new.header().module.module.clone(),
+        ));
     }
     let old = Surface::of(&old)?;
     let new = Surface::of(&new)?;
@@ -89,9 +97,18 @@ pub fn classify_artifacts(old: &[u8], new: &[u8]) -> Result<Classification, Arti
 
 /// Compare per-target artifacts (`(target, bytes)`): each target present in both is compared,
 /// an added target is Compatible, a dropped one Breaking, and the largest result wins.
-pub fn classify_targets(old: &[(String, Vec<u8>)], new: &[(String, Vec<u8>)]) -> Result<Classification, ArtifactError> {
-    let olds: BTreeMap<&str, &[u8]> = old.iter().map(|(t, b)| (t.as_str(), b.as_slice())).collect();
-    let news: BTreeMap<&str, &[u8]> = new.iter().map(|(t, b)| (t.as_str(), b.as_slice())).collect();
+pub fn classify_targets(
+    old: &[(String, Vec<u8>)],
+    new: &[(String, Vec<u8>)],
+) -> Result<Classification, ArtifactError> {
+    let olds: BTreeMap<&str, &[u8]> = old
+        .iter()
+        .map(|(t, b)| (t.as_str(), b.as_slice()))
+        .collect();
+    let news: BTreeMap<&str, &[u8]> = new
+        .iter()
+        .map(|(t, b)| (t.as_str(), b.as_slice()))
+        .collect();
     if olds.len() != old.len() || news.len() != new.len() {
         return Err(shape("a target listed twice"));
     }
@@ -110,11 +127,19 @@ pub fn classify_targets(old: &[(String, Vec<u8>)], new: &[(String, Vec<u8>)]) ->
             }
             (None, Some(_)) => {
                 result = result.max(Compatibility::Compatible);
-                changes.push(ItemChange { item: format!("target {target}"), result: Compatibility::Compatible, reasons: vec!["added".into()] });
+                changes.push(ItemChange {
+                    item: format!("target {target}"),
+                    result: Compatibility::Compatible,
+                    reasons: vec!["added".into()],
+                });
             }
             (Some(_), None) => {
                 result = Compatibility::Breaking;
-                changes.push(ItemChange { item: format!("target {target}"), result: Compatibility::Breaking, reasons: vec!["dropped".into()] });
+                changes.push(ItemChange {
+                    item: format!("target {target}"),
+                    result: Compatibility::Breaking,
+                    reasons: vec!["dropped".into()],
+                });
             }
             (None, None) => unreachable!("a target comes from one of the maps"),
         }
@@ -169,25 +194,40 @@ impl Expander<'_> {
 
     fn node(&mut self, node: &Node) -> Result<Node, ArtifactError> {
         Ok(match node {
-            Node::Record(tag @ (TY_AGGREGATE | TY_SUM | TY_ARRAY | TY_SEQUENCE | TY_POINTER), fields) if fields.len() == 1 => {
-                Node::Record(*tag, vec![self.instance(&fields[0])?])
-            }
+            Node::Record(
+                tag @ (TY_AGGREGATE | TY_SUM | TY_ARRAY | TY_SEQUENCE | TY_POINTER),
+                fields,
+            ) if fields.len() == 1 => Node::Record(*tag, vec![self.instance(&fields[0])?]),
             Node::Record(OUTPUT, fields) if fields.len() == 11 => {
-                let mut out: Vec<Node> = fields.iter().map(|f| self.node(f)).collect::<Result<_, _>>()?;
+                let mut out: Vec<Node> = fields
+                    .iter()
+                    .map(|f| self.node(f))
+                    .collect::<Result<_, _>>()?;
                 if !matches!(fields[6], Node::Absent) {
                     out[6] = self.instance(&fields[6])?;
                 }
                 Node::Record(OUTPUT, out)
             }
             Node::Record(tag, fields) => {
-                if *tag == 2 {
-                    if let Ok(id) = ModuleId::from_node(node) {
-                        return Ok(self.module(id).to_node());
-                    }
+                if *tag == 2
+                    && let Ok(id) = ModuleId::from_node(node)
+                {
+                    return Ok(self.module(id).to_node());
                 }
-                Node::Record(*tag, fields.iter().map(|f| self.node(f)).collect::<Result<_, _>>()?)
+                Node::Record(
+                    *tag,
+                    fields
+                        .iter()
+                        .map(|f| self.node(f))
+                        .collect::<Result<_, _>>()?,
+                )
             }
-            Node::List(items) => Node::List(items.iter().map(|f| self.node(f)).collect::<Result<_, _>>()?),
+            Node::List(items) => Node::List(
+                items
+                    .iter()
+                    .map(|f| self.node(f))
+                    .collect::<Result<_, _>>()?,
+            ),
             other => other.clone(),
         })
     }
@@ -209,13 +249,21 @@ impl Surface {
         let inst = record(&artifact.instantiation.body, INST, 6)?;
         let own = &artifact.header().module;
         let sig_table = list(&sig[0])?;
-        let mut x = Expander { table: sig_table, own, done: vec![None; sig_table.len()] };
+        let mut x = Expander {
+            table: sig_table,
+            own,
+            done: vec![None; sig_table.len()],
+        };
         let mut layouts = BTreeMap::new();
         for node in list(&sig[1])? {
             let node = x.node(node)?;
             let fields = record(&node, LAYOUT, 18)?.to_vec();
             let (home, name) = item_key(&fields[0])?;
-            let version = if home.version.is_empty() { String::new() } else { format!("@{}", home.version) };
+            let version = if home.version.is_empty() {
+                String::new()
+            } else {
+                format!("@{}", home.version)
+            };
             let label = format!("{}{version}/{}::{name}", home.package, home.module);
             layouts.insert(label, (bytes(&fields[0]), fields));
         }
@@ -231,7 +279,10 @@ impl Surface {
             let fields = record(&node, EXPORT, 3)?;
             exports.insert(string(&fields[0])?, Node::List(fields[1..].to_vec()));
         }
-        let named = |x: &mut Expander<'_>, node: &Node, tag: u64| -> Result<BTreeMap<String, Node>, ArtifactError> {
+        let named = |x: &mut Expander<'_>,
+                     node: &Node,
+                     tag: u64|
+         -> Result<BTreeMap<String, Node>, ArtifactError> {
             let mut out = BTreeMap::new();
             for item in list(node)? {
                 let item = x.node(item)?;
@@ -246,21 +297,37 @@ impl Surface {
         for node in list(&sig[6])? {
             let node = x.node(node)?;
             let fields = record(&node, TRAIT, 3)?;
-            traits.insert(string(&fields[0])?, (string(&fields[1])?, fields[2].clone()));
+            traits.insert(
+                string(&fields[0])?,
+                (string(&fields[1])?, fields[2].clone()),
+            );
         }
         let mut accessors = BTreeSet::new();
         for node in list(&sig[7])?.iter().chain(list(&sig[8])?) {
             accessors.insert(bytes(node));
         }
         let inst_table = list(&inst[0])?;
-        let mut y = Expander { table: inst_table, own, done: vec![None; inst_table.len()] };
+        let mut y = Expander {
+            table: inst_table,
+            own,
+            done: vec![None; inst_table.len()],
+        };
         let mut private = BTreeMap::new();
         for node in list(&inst[1])? {
             let node = y.node(node)?;
             let fields = record(&node, PRIVATE_FIELDS, 2)?;
             private.insert(bytes(&fields[0]), fields[1].clone());
         }
-        Ok(Self { layouts, private, functions, exports, constants, aliases, traits, accessors })
+        Ok(Self {
+            layouts,
+            private,
+            functions,
+            exports,
+            constants,
+            aliases,
+            traits,
+            accessors,
+        })
     }
 }
 
@@ -272,7 +339,10 @@ struct Verdict {
 
 impl Verdict {
     fn new() -> Self {
-        Self { result: Compatibility::Unchanged, reasons: Vec::new() }
+        Self {
+            result: Compatibility::Unchanged,
+            reasons: Vec::new(),
+        }
     }
 
     fn say(&mut self, result: Compatibility, reason: impl Into<String>) {
@@ -281,45 +351,105 @@ impl Verdict {
     }
 
     fn into_change(self, item: String) -> Option<ItemChange> {
-        (!self.reasons.is_empty()).then_some(ItemChange { item, result: self.result, reasons: self.reasons })
+        (!self.reasons.is_empty()).then_some(ItemChange {
+            item,
+            result: self.result,
+            reasons: self.reasons,
+        })
     }
 }
 
 fn compare(old: &Surface, new: &Surface) -> Classification {
     let mut changes = Vec::new();
-    added_removed(&mut changes, "export", &old.exports, &new.exports, |verdict, a, b| {
-        if a != b {
-            verdict.say(Compatibility::Breaking, "now names another item");
-        }
-    });
-    added_removed(&mut changes, "function", &old.functions, &new.functions, |verdict, a, b| function(verdict, a, b));
-    added_removed(&mut changes, "type", &old.layouts, &new.layouts, |verdict, a, b| {
-        layout(verdict, &a.1, &b.1, old.private.get(&a.0), new.private.get(&b.0));
-    });
-    added_removed(&mut changes, "constant", &old.constants, &new.constants, |verdict, a, b| {
-        if a != b {
-            verdict.say(Compatibility::Breaking, "value changed");
-        }
-    });
-    added_removed(&mut changes, "alias", &old.aliases, &new.aliases, |verdict, a, b| {
-        if a != b {
-            verdict.say(Compatibility::Breaking, "target changed");
-        }
-    });
-    added_removed(&mut changes, "trait", &old.traits, &new.traits, |verdict, a, b| trait_change(verdict, a, b));
-    let accessors_old: BTreeMap<Vec<u8>, ()> = old.accessors.iter().map(|a| (a.clone(), ())).collect();
-    let accessors_new: BTreeMap<Vec<u8>, ()> = new.accessors.iter().map(|a| (a.clone(), ())).collect();
-    for (key, _) in &accessors_old {
+    added_removed(
+        &mut changes,
+        "export",
+        &old.exports,
+        &new.exports,
+        |verdict, a, b| {
+            if a != b {
+                verdict.say(Compatibility::Breaking, "now names another item");
+            }
+        },
+    );
+    added_removed(
+        &mut changes,
+        "function",
+        &old.functions,
+        &new.functions,
+        |verdict, a, b| function(verdict, a, b),
+    );
+    added_removed(
+        &mut changes,
+        "type",
+        &old.layouts,
+        &new.layouts,
+        |verdict, a, b| {
+            layout(
+                verdict,
+                &a.1,
+                &b.1,
+                old.private.get(&a.0),
+                new.private.get(&b.0),
+            );
+        },
+    );
+    added_removed(
+        &mut changes,
+        "constant",
+        &old.constants,
+        &new.constants,
+        |verdict, a, b| {
+            if a != b {
+                verdict.say(Compatibility::Breaking, "value changed");
+            }
+        },
+    );
+    added_removed(
+        &mut changes,
+        "alias",
+        &old.aliases,
+        &new.aliases,
+        |verdict, a, b| {
+            if a != b {
+                verdict.say(Compatibility::Breaking, "target changed");
+            }
+        },
+    );
+    added_removed(
+        &mut changes,
+        "trait",
+        &old.traits,
+        &new.traits,
+        trait_change,
+    );
+    let accessors_old: BTreeMap<Vec<u8>, ()> =
+        old.accessors.iter().map(|a| (a.clone(), ())).collect();
+    let accessors_new: BTreeMap<Vec<u8>, ()> =
+        new.accessors.iter().map(|a| (a.clone(), ())).collect();
+    for key in accessors_old.keys() {
         if !accessors_new.contains_key(key) {
-            changes.push(ItemChange { item: "accessor".into(), result: Compatibility::Breaking, reasons: vec!["removed".into()] });
+            changes.push(ItemChange {
+                item: "accessor".into(),
+                result: Compatibility::Breaking,
+                reasons: vec!["removed".into()],
+            });
         }
     }
-    for (key, _) in &accessors_new {
+    for key in accessors_new.keys() {
         if !accessors_old.contains_key(key) {
-            changes.push(ItemChange { item: "accessor".into(), result: Compatibility::Compatible, reasons: vec!["added".into()] });
+            changes.push(ItemChange {
+                item: "accessor".into(),
+                result: Compatibility::Compatible,
+                reasons: vec!["added".into()],
+            });
         }
     }
-    let result = changes.iter().map(|change| change.result).max().unwrap_or(Compatibility::Unchanged);
+    let result = changes
+        .iter()
+        .map(|change| change.result)
+        .max()
+        .unwrap_or(Compatibility::Unchanged);
     Classification { result, changes }
 }
 
@@ -333,7 +463,11 @@ fn added_removed<K: Ord + fmt::Display, V: PartialEq>(
     for (name, a) in old {
         let item = format!("{kind} {name}");
         match new.get(name) {
-            None => changes.push(ItemChange { item, result: Compatibility::Breaking, reasons: vec!["removed".into()] }),
+            None => changes.push(ItemChange {
+                item,
+                result: Compatibility::Breaking,
+                reasons: vec!["removed".into()],
+            }),
             Some(b) => {
                 let mut verdict = Verdict::new();
                 if a != b {
@@ -349,7 +483,11 @@ fn added_removed<K: Ord + fmt::Display, V: PartialEq>(
     }
     for name in new.keys() {
         if !old.contains_key(name) {
-            changes.push(ItemChange { item: format!("{kind} {name}"), result: Compatibility::Compatible, reasons: vec!["added".into()] });
+            changes.push(ItemChange {
+                item: format!("{kind} {name}"),
+                result: Compatibility::Compatible,
+                reasons: vec!["added".into()],
+            });
         }
     }
 }
@@ -372,19 +510,32 @@ fn claims(verdict: &mut Verdict, what: &str, old: &Node, new: &Node, preconditio
         // Same claims, other order: whether order is semantic to the prover is open.
         verdict.say(Compatibility::Unknown, format!("{what} reordered"));
     } else if b.is_subset(&a) {
-        let result = if precondition { Compatibility::Compatible } else { Compatibility::Breaking };
+        let result = if precondition {
+            Compatibility::Compatible
+        } else {
+            Compatibility::Breaking
+        };
         verdict.say(result, format!("{what} weakened"));
     } else if a.is_subset(&b) {
-        let result = if precondition { Compatibility::Breaking } else { Compatibility::Compatible };
+        let result = if precondition {
+            Compatibility::Breaking
+        } else {
+            Compatibility::Compatible
+        };
         verdict.say(result, format!("{what} strengthened"));
     } else {
-        verdict.say(Compatibility::Unknown, format!("{what} changed (not decided syntactically)"));
+        verdict.say(
+            Compatibility::Unknown,
+            format!("{what} changed (not decided syntactically)"),
+        );
     }
 }
 
 /// Generic bounds: `None` is unbounded.
 fn bounds(verdict: &mut Verdict, old: &Node, new: &Node) {
-    let (Ok(a), Ok(b)) = (list(old), list(new)) else { return };
+    let (Ok(a), Ok(b)) = (list(old), list(new)) else {
+        return;
+    };
     for (a, b) in a.iter().zip(b) {
         match (a, b) {
             _ if a == b => {}
@@ -396,7 +547,10 @@ fn bounds(verdict: &mut Verdict, old: &Node, new: &Node) {
 }
 
 fn function(verdict: &mut Verdict, old: &[Node], new: &[Node]) {
-    let (Ok(s), Ok(t)) = (record(&old[1], SIGNATURE, 12), record(&new[1], SIGNATURE, 12)) else {
+    let (Ok(s), Ok(t)) = (
+        record(&old[1], SIGNATURE, 12),
+        record(&new[1], SIGNATURE, 12),
+    ) else {
         verdict.say(Compatibility::Unknown, "malformed signature");
         return;
     };
@@ -456,7 +610,11 @@ fn variant_claims(verdict: &mut Verdict, old: &Node, new: &Node) {
         list(node)
             .unwrap_or(&[])
             .iter()
-            .filter_map(|item| record(item, VARIANT_CLAIMS, 2).ok().map(|f| (bytes(&f[0]), f[1].clone())))
+            .filter_map(|item| {
+                record(item, VARIANT_CLAIMS, 2)
+                    .ok()
+                    .map(|f| (bytes(&f[0]), f[1].clone()))
+            })
             .collect()
     };
     let (a, b) = (split(old), split(new));
@@ -465,7 +623,13 @@ fn variant_claims(verdict: &mut Verdict, old: &Node, new: &Node) {
         return;
     }
     for (member, claims_a) in &a {
-        claims(verdict, "variant postcondition", claims_a, &b[member], false);
+        claims(
+            verdict,
+            "variant postcondition",
+            claims_a,
+            &b[member],
+            false,
+        );
     }
 }
 
@@ -495,7 +659,9 @@ fn summaries(verdict: &mut Verdict, old: &Node, new: &Node) {
         Some((index(input).ok()?, int(low).ok()?, int(high).ok()?))
     };
     let widened = ra.iter().zip(&rb).all(|(a, b)| {
-        let (Ok(a), Ok(b)) = (list(a), list(b)) else { return false };
+        let (Ok(a), Ok(b)) = (list(a), list(b)) else {
+            return false;
+        };
         a.len() == b.len()
             && a.iter().zip(b).all(|(a, b)| match (range(a), range(b)) {
                 (Some((i, lo, hi)), Some((j, lo2, hi2))) => i == j && lo2 <= lo && hi2 >= hi,
@@ -505,7 +671,10 @@ fn summaries(verdict: &mut Verdict, old: &Node, new: &Node) {
     if widened {
         verdict.say(Compatibility::Compatible, "summary input ranges widened");
     } else {
-        verdict.say(Compatibility::Breaking, "summary input ranges narrowed or changed");
+        verdict.say(
+            Compatibility::Breaking,
+            "summary input ranges narrowed or changed",
+        );
     }
 }
 
@@ -521,7 +690,13 @@ fn public_fields(node: &Node) -> Vec<Node> {
         .collect()
 }
 
-fn layout(verdict: &mut Verdict, old: &[Node], new: &[Node], private_old: Option<&Node>, private_new: Option<&Node>) {
+fn layout(
+    verdict: &mut Verdict,
+    old: &[Node],
+    new: &[Node],
+    private_old: Option<&Node>,
+    private_new: Option<&Node>,
+) {
     let flag = |verdict: &mut Verdict, at: usize, result: Compatibility, what: &str| {
         if old[at] != new[at] {
             verdict.say(result, what.to_owned());
@@ -533,9 +708,13 @@ fn layout(verdict: &mut Verdict, old: &[Node], new: &[Node], private_old: Option
         let defaults = list(&new[10]).unwrap_or(&[]);
         let added_with_defaults = b.len() > a.len()
             && b.starts_with(a)
-            && (a.len()..b.len()).all(|at| defaults.get(at).is_some_and(|d| !matches!(d, Node::Absent)));
+            && (a.len()..b.len())
+                .all(|at| defaults.get(at).is_some_and(|d| !matches!(d, Node::Absent)));
         if added_with_defaults {
-            verdict.say(Compatibility::Compatible, "generic parameter added with a default");
+            verdict.say(
+                Compatibility::Compatible,
+                "generic parameter added with a default",
+            );
         } else {
             verdict.say(Compatibility::Breaking, "generic parameters changed");
         }
@@ -550,16 +729,28 @@ fn layout(verdict: &mut Verdict, old: &[Node], new: &[Node], private_old: Option
         let kept = fa.iter().all(|field| fb.contains(field)) && fb.len() > fa.len();
         let order_kept = fb.iter().filter(|field| fa.contains(field)).eq(fa.iter());
         if kept && order_kept && hidden_a > 0 {
-            verdict.say(Compatibility::Compatible, "public field added to a type with private fields");
+            verdict.say(
+                Compatibility::Compatible,
+                "public field added to a type with private fields",
+            );
         } else if kept && order_kept {
-            verdict.say(Compatibility::Breaking, "public field added to a type dependents construct");
+            verdict.say(
+                Compatibility::Breaking,
+                "public field added to a type dependents construct",
+            );
         } else {
-            verdict.say(Compatibility::Breaking, "public field removed, renamed, retyped or reordered");
+            verdict.say(
+                Compatibility::Breaking,
+                "public field removed, renamed, retyped or reordered",
+            );
         }
     }
     match (hidden_a, hidden_b) {
         (a, b) if a == b => {}
-        (0, _) => verdict.say(Compatibility::Breaking, "private fields added: dependents can no longer build it"),
+        (0, _) => verdict.say(
+            Compatibility::Breaking,
+            "private fields added: dependents can no longer build it",
+        ),
         (_, 0) => verdict.say(Compatibility::Compatible, "private fields removed"),
         _ => {}
     }
@@ -571,9 +762,15 @@ fn layout(verdict: &mut Verdict, old: &[Node], new: &[Node], private_old: Option
             list(fields).unwrap_or(&[]).iter().any(|f| matches!(f, Node::Record(FIELD, f) if f.len() == 7 && !matches!(f[3], Node::Absent)))
         };
         if registers(&old[3]) || registers(&new[3]) {
-            verdict.say(Compatibility::Unknown, "layout of a `#register` type changed (decision D4)");
+            verdict.say(
+                Compatibility::Unknown,
+                "layout of a `#register` type changed (decision D4)",
+            );
         } else if fa == fb && hidden_a > 0 && hidden_b > 0 {
-            verdict.say(Compatibility::Unchanged, "private fields changed: layout only");
+            verdict.say(
+                Compatibility::Unchanged,
+                "private fields changed: layout only",
+            );
         }
     }
     if old[6] != new[6] {
@@ -589,11 +786,18 @@ fn layout(verdict: &mut Verdict, old: &[Node], new: &[Node], private_old: Option
     }
     match (&old[7], &new[7]) {
         (a, b) if a == b => {}
-        (_, b) if *b == enc_capability(Capability::Unrestricted) => verdict.say(Compatibility::Compatible, "`#unrestricted` added"),
+        (_, b) if *b == enc_capability(Capability::Unrestricted) => {
+            verdict.say(Compatibility::Compatible, "`#unrestricted` added")
+        }
         _ => verdict.say(Compatibility::Breaking, "`#unrestricted` removed"),
     }
     flag(verdict, 8, Compatibility::Breaking, "kind changed");
-    flag(verdict, 9, Compatibility::Breaking, "`#wrap` added or removed");
+    flag(
+        verdict,
+        9,
+        Compatibility::Breaking,
+        "`#wrap` added or removed",
+    );
     if old[12] != new[12] {
         let (a, b) = (list(&old[12]).unwrap_or(&[]), list(&new[12]).unwrap_or(&[]));
         if a.iter().all(|t| b.contains(t)) {
@@ -611,15 +815,29 @@ fn layout(verdict: &mut Verdict, old: &[Node], new: &[Node], private_old: Option
             Some((int(lo).ok()?, int(hi).ok()?))
         };
         let what = match (pair_of(range(&old[14])), pair_of(range(&new[14]))) {
-            (Some((lo, hi)), Some((lo2, hi2))) if lo2 <= lo && hi2 >= hi => "domain bounds widened (breaking by default: no position analysis)",
-            (Some((lo, hi)), Some((lo2, hi2))) if lo2 >= lo && hi2 <= hi => "domain bounds narrowed",
+            (Some((lo, hi)), Some((lo2, hi2))) if lo2 <= lo && hi2 >= hi => {
+                "domain bounds widened (breaking by default: no position analysis)"
+            }
+            (Some((lo, hi)), Some((lo2, hi2))) if lo2 >= lo && hi2 <= hi => {
+                "domain bounds narrowed"
+            }
             _ => "domain bounds changed",
         };
         verdict.say(Compatibility::Breaking, what);
     }
-    flag(verdict, 15, Compatibility::Breaking, "domain claims changed");
+    flag(
+        verdict,
+        15,
+        Compatibility::Breaking,
+        "domain claims changed",
+    );
     flag(verdict, 16, Compatibility::Breaking, "discriminant changed");
-    flag(verdict, 17, Compatibility::Breaking, "refinement claims changed");
+    flag(
+        verdict,
+        17,
+        Compatibility::Breaking,
+        "refinement claims changed",
+    );
 }
 
 /// A trait's methods and whether each has a default body, from its declaration text.
@@ -627,15 +845,28 @@ fn trait_methods(text: &str) -> Option<BTreeMap<String, (bool, String)>> {
     let source = parser::parse_strict(text).ok()?;
     let mut methods = BTreeMap::new();
     for item in &source.items {
-        let ast::Item::Type(declaration) = &item.value else { continue };
-        let ast::TypeBody::Has(members) = &declaration.body.value else { continue };
+        let ast::Item::Type(declaration) = &item.value else {
+            continue;
+        };
+        let ast::TypeBody::Has(members) = &declaration.body.value else {
+            continue;
+        };
         for member in members {
             if let ast::TypeMember::Binding(binding) = &member.value {
                 let span = source.span_table.get(member.span_id);
                 let written = text.get(span.start()..span.end()).unwrap_or_default();
                 // The header is what the method promises; a body is a default.
-                let header = written.split(':').next().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
-                methods.insert(binding.name.value.clone(), (binding.value.is_some(), header));
+                let header = written
+                    .split(':')
+                    .next()
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                methods.insert(
+                    binding.name.value.clone(),
+                    (binding.value.is_some(), header),
+                );
             }
         }
     }
@@ -644,22 +875,37 @@ fn trait_methods(text: &str) -> Option<BTreeMap<String, (bool, String)>> {
 
 fn trait_change(verdict: &mut Verdict, old: &(String, Node), new: &(String, Node)) {
     let (Some(a), Some(b)) = (trait_methods(&old.0), trait_methods(&new.0)) else {
-        verdict.say(Compatibility::Unknown, "trait declaration changed (unreadable)");
+        verdict.say(
+            Compatibility::Unknown,
+            "trait declaration changed (unreadable)",
+        );
         return;
     };
     for (name, (_, header)) in &a {
         match b.get(name) {
-            None => verdict.say(Compatibility::Breaking, format!("trait method `{name}` removed")),
-            Some((_, other)) if other != header => verdict.say(Compatibility::Breaking, format!("trait method `{name}` changed")),
+            None => verdict.say(
+                Compatibility::Breaking,
+                format!("trait method `{name}` removed"),
+            ),
+            Some((_, other)) if other != header => verdict.say(
+                Compatibility::Breaking,
+                format!("trait method `{name}` changed"),
+            ),
             _ => {}
         }
     }
     for (name, (default, _)) in &b {
         if !a.contains_key(name) {
             if *default {
-                verdict.say(Compatibility::Compatible, format!("trait method `{name}` added with a default"));
+                verdict.say(
+                    Compatibility::Compatible,
+                    format!("trait method `{name}` added with a default"),
+                );
             } else {
-                verdict.say(Compatibility::Breaking, format!("trait method `{name}` added without a default"));
+                verdict.say(
+                    Compatibility::Breaking,
+                    format!("trait method `{name}` added without a default"),
+                );
             }
         }
     }

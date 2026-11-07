@@ -1,52 +1,51 @@
 //! Direct, fail-closed source checker. No legacy AST or declaration interpretation is used.
-use i256::I256;
 use ast::*;
+use i256::I256;
+use num_traits::{ConstOne, ConstZero};
 use std::rc::Rc;
 
 mod aggregates;
-mod artifact;
-pub mod regions;
 mod aliases;
-mod arrays;
 mod array_repeat;
+mod arrays;
+mod artifact;
 mod assign;
 mod body;
-mod claim_arithmetic;
+mod borrowing_results;
+mod borrowing_types;
+mod borrows;
 mod calls;
+mod case_guards;
+mod chains;
+mod claim_arithmetic;
 mod constants;
 mod contracts;
 mod diagnostics;
 mod drain_loops;
 mod element_writes;
 mod eval;
-mod borrows;
-mod borrowing_types;
-mod borrowing_results;
 mod extents;
-mod homes;
-mod inference;
-mod imported_traits;
-mod variant_conditionals;
-mod case_guards;
-mod chains;
 mod guards;
-mod joins;
-mod labeled_arrays;
-mod loans;
+mod homes;
+mod imported_traits;
+mod inference;
 mod integer_ops;
 mod integers;
+mod joins;
+mod labeled_arrays;
 pub mod layout_queries;
 mod linear;
+mod loans;
 mod loops;
 mod modular;
-mod open_numbers;
 mod modules;
 mod numbers;
+mod open_numbers;
 mod postconditions;
 mod range_bounds;
-mod trait_results;
 mod raw_pointers;
 mod reconstruction;
+pub mod regions;
 mod returns;
 mod schema_annotations;
 mod schema_syntax;
@@ -57,10 +56,16 @@ mod summaries;
 mod sums;
 #[cfg(test)]
 mod tests;
+mod trait_results;
+mod variant_conditionals;
 
 use raw_pointers::{is_unchecked, unchecked_operand};
 use state::{ModuleState, ProofState, ReplayState};
 
+pub use artifact::{
+    ArtifactError, ArtifactIdentity, ArtifactReader, Classification, Compatibility, ItemChange,
+    artifact_tag_name, classify_artifacts, classify_targets, dump_artifact, write_artifact,
+};
 pub use body::{
     CheckedArithmetic, CheckedSourceBody, CheckedSourceBodyExpr, CheckedSourceBodyKind,
     CheckedSourceCallee, CheckedSourceLoopCarry, CheckedSourceMatchArm, InfixOperator, MatchRegion,
@@ -70,11 +75,8 @@ pub use diagnostics::{
     SourceCheckFailure, SourceCheckNote, SourceCheckNoteKind, SourceFact, check_file_diagnostic,
 };
 pub use eval::{
-    BodyResolver, Evaluated, Exact, FOLD_DEPTH, apply, compare, evaluate_body, evaluate_value, evaluate_value_with, exact_binary, interval, wrap_into,
-};
-pub use artifact::{
-    ArtifactError, ArtifactIdentity, ArtifactReader, Classification, Compatibility, ItemChange, artifact_tag_name, classify_artifacts,
-    classify_targets, dump_artifact, write_artifact,
+    BodyResolver, Evaluated, Exact, FOLD_DEPTH, apply, compare, evaluate_body, evaluate_value,
+    evaluate_value_with, exact_binary, interval, wrap_into,
 };
 pub use modules::{
     CheckedSourceModule, check_module, check_module_diagnostic, check_module_files,
@@ -321,8 +323,12 @@ pub struct CheckedSourceInstance {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CheckedSourceInstanceHead {
-    Nominal { schema: u32 },
-    Array { extent: u32 },
+    Nominal {
+        schema: u32,
+    },
+    Array {
+        extent: u32,
+    },
     /// An array whose extent is a property of each value, not of its type: `[element; len]`
     /// with `len` a sibling field, or a `.[0; n]` slice. Its length is tracked and proved per
     /// value (`Owner::extent`).
@@ -422,7 +428,10 @@ pub(crate) fn placeholders(text: &str) -> Option<Vec<&str>> {
 pub(crate) fn quoted(written: &str) -> Option<&str> {
     // Single quotes, or double quotes (a format string with nothing to interpolate). Either
     // way the text holds no quote of its own kind and no escape.
-    if let Some(text) = written.strip_prefix('\'').and_then(|rest| rest.strip_suffix('\'')) {
+    if let Some(text) = written
+        .strip_prefix('\'')
+        .and_then(|rest| rest.strip_suffix('\''))
+    {
         return (!text.contains(['\'', '\\'])).then_some(text);
     }
     let text = written.strip_prefix('"')?.strip_suffix('"')?;
@@ -910,7 +919,11 @@ impl<'a> Checker<'a> {
         self.implicit_type_parameters(binding)?;
         let checked_parameters = self.function_parameters(binding, parameters_max)?;
         // A result written as variants declares the variants as its own (`sums.rs`).
-        let own = if binding.alternatives.is_empty() { None } else { self.hidden_result(binding)? };
+        let own = if binding.alternatives.is_empty() {
+            None
+        } else {
+            self.hidden_result(binding)?
+        };
         let mut result = if let Some((sum, _)) = &own {
             Some(*sum)
         } else {
@@ -955,7 +968,10 @@ impl<'a> Checker<'a> {
         }
         let infer = self.proof.infer_result && result.is_none();
         if self.memory_of(binding).is_some() {
-            return self.instruction_interface(checked_parameters, Some(result.unwrap_or(SourceType::Unit)));
+            return self.instruction_interface(
+                checked_parameters,
+                Some(result.unwrap_or(SourceType::Unit)),
+            );
         }
         if let Some(text) = self.instruction_of(binding) {
             // The text and the parameters must name the same symbols: none dropped, none
@@ -998,7 +1014,10 @@ impl<'a> Checker<'a> {
             self.return_guard(value)?;
         }
         // A claim speaks of the parameters and the result, not of what the body made.
-        let locals = self.proof.names.split_off(parameter_count.min(self.proof.names.len()));
+        let locals = self
+            .proof
+            .names
+            .split_off(parameter_count.min(self.proof.names.len()));
         self.claims_exit(binding, returned)?;
         self.proof.names.extend(locals);
         if let Some(value) = returned {
@@ -1037,7 +1056,17 @@ impl<'a> Checker<'a> {
         // A recorder that declined names its own construct; a count mismatch is only the
         // cause when a body was recorded.
         let declined = recorded.is_none();
-        if std::env::var_os("DBGCONV").is_some() { eprintln!("DBGCONV {} recorded={} checked={} body={} decline={:?} at={:?}", binding.name.value, self.conversions_recorded, self.conversions_checked, recorded.is_some(), self.recording_decline, self.recording_at); }
+        if std::env::var_os("DBGCONV").is_some() {
+            eprintln!(
+                "DBGCONV {} recorded={} checked={} body={} decline={:?} at={:?}",
+                binding.name.value,
+                self.conversions_recorded,
+                self.conversions_checked,
+                recorded.is_some(),
+                self.recording_decline,
+                self.recording_at
+            );
+        }
         // A world explores one path: a conversion in a branch it does not take is not counted
         // there, though the recording holds every branch. A world whose count matches is the
         // recording; one that does not leaves what an earlier world recorded.
@@ -1058,16 +1087,28 @@ impl<'a> Checker<'a> {
         self.recorded_decline = if self.body.is_some() {
             None
         } else if !converted && !(declined && self.recording_decline.is_some()) {
-            Some(self.decline_of(DeclineKind::Conversion, "a domain conversion the recorder does not reproduce", binding.name.span_id))
+            Some(self.decline_of(
+                DeclineKind::Conversion,
+                "a domain conversion the recorder does not reproduce",
+                binding.name.span_id,
+            ))
         } else {
             self.recording_decline.take().or_else(|| {
                 Some(match self.recording_at {
-                    Some(at) => self.decline_of(DeclineKind::Statement, "a statement the recorder does not place", at),
-                    None => self.decline_of(DeclineKind::Unplaced, "a construct the recorder could not name", binding.name.span_id),
+                    Some(at) => self.decline_of(
+                        DeclineKind::Statement,
+                        "a statement the recorder does not place",
+                        at,
+                    ),
+                    None => self.decline_of(
+                        DeclineKind::Unplaced,
+                        "a construct the recorder could not name",
+                        binding.name.span_id,
+                    ),
                 })
             })
         };
-        let mut result = result;
+
         if infer && let Some(actual) = returned {
             // The returned value's own type, for example the interval `a + b` ranges over.
             result = Some(actual.ty);
@@ -1284,7 +1325,8 @@ impl<'a> Checker<'a> {
                 // Copy)`. It is no new parameter, and a call checks it against the receiver's type.
                 if let Some(bound) = bound
                     && self.proof.receiver.is_some()
-                    && let Some(existing) = self.proof.generics.iter().position(|other| *other == name)
+                    && let Some(existing) =
+                        self.proof.generics.iter().position(|other| *other == name)
                 {
                     self.proof.bounds.push((existing as u32, bound));
                     self.proof.added_bounds.push(name);
@@ -1292,7 +1334,9 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 if let Some(bound) = bound {
-                    self.proof.bounds.push((self.proof.generics.len() as u32, bound));
+                    self.proof
+                        .bounds
+                        .push((self.proof.generics.len() as u32, bound));
                 }
                 if self.proof.generics.contains(&name)
                     || self.proof.names.iter().any(|(n, _)| *n == name)
@@ -1308,7 +1352,8 @@ impl<'a> Checker<'a> {
                 self.proof.parameter_passing.push(passing);
                 continue;
             }
-            let annotation = annotation.ok_or(SourceCheckError::Type)?;            let ty = self.annotation_type(annotation)?;
+            let annotation = annotation.ok_or(SourceCheckError::Type)?;
+            let ty = self.annotation_type(annotation)?;
             let mut value = self.input_value(ty)?;
             value = self.requirements(annotation, name, value)?;
             if matches!(value.ty, SourceType::Integer { .. }) {
@@ -1580,9 +1625,7 @@ impl<'a> Checker<'a> {
 
     fn local_type(&mut self, local: &'a Binding, parent: SpanId) -> Result<Option<SourceType>> {
         self.plain(local)?;
-        if local.parameters.is_some()
-            || local.contract.is_some()
-        {
+        if local.parameters.is_some() || local.contract.is_some() {
             return Err(SourceCheckError::Unsupported);
         }
         self.name(&local.name)?;
@@ -1630,7 +1673,8 @@ impl<'a> Checker<'a> {
                     // the bytes the literal becomes when it is used at run time (`text_bytes`).
                     let mut text = self.fresh_value(SourceType::Text)?;
                     let length = I256::from(contents.len() as u64);
-                    (text.lower, text.upper, text.integer_domain) = (length, length, Some((length, length)));
+                    (text.lower, text.upper, text.integer_domain) =
+                        (length, length, Some((length, length)));
                     values.push(text);
                 }
                 Expr::Group(child) => {

@@ -166,7 +166,7 @@ Win has
 #[test]
 fn a_claim_names_a_field_of_a_parameter_by_path() {
     // The body may rely on `n < self.len`, so `n` is at most 8.
-    check(&format!("{WINDOW}")).unwrap();
+    check(&WINDOW.to_string()).unwrap();
     // The caller must prove it.
     check(&format!(
         "{WINDOW}ok(w ref Win) in 0 to 8:\n    when w.len > 0 then return w.at(0)\n    return 0\n"

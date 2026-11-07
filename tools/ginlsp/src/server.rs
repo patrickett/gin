@@ -134,8 +134,8 @@ impl Server {
             return out;
         };
         let id = object.get("id");
-        if let Some(id) = id {
-            if !(id.is_string() || id.is_i64() || id.is_u64())
+        if let Some(id) = id
+            && !(id.is_string() || id.is_i64() || id.is_u64())
                 && !(object.contains_key("result") || object.contains_key("error"))
             {
                 out.push(error_response(
@@ -145,7 +145,6 @@ impl Server {
                 ));
                 return out;
             }
-        }
         let Some(method) = object.get("method").and_then(Value::as_str) else {
             // A response to a request of ours is ignored; anything else is not a message.
             if !(object.contains_key("result") || object.contains_key("error")) || id.is_none() {
@@ -160,15 +159,14 @@ impl Server {
         let result = catch_unwind(AssertUnwindSafe(|| {
             self.dispatch(method, id, message, &mut out)
         }));
-        if result.is_err() {
-            if let Some(id) = id {
+        if result.is_err()
+            && let Some(id) = id {
                 out.push(error_response(
                     id,
                     INTERNAL_ERROR,
                     &format!("internal error handling {method}"),
                 ));
             }
-        }
         out
     }
 
@@ -253,8 +251,8 @@ impl Server {
                 }
             }
             "textDocument/didChange" => {
-                if let Ok(p) = params::<DidChangeTextDocumentParams>(message) {
-                    if let Some(doc) = self.docs.get_mut(&p.text_document.uri) {
+                if let Ok(p) = params::<DidChangeTextDocumentParams>(message)
+                    && let Some(doc) = self.docs.get_mut(&p.text_document.uri) {
                         let mut text = doc.text.clone();
                         for change in p.content_changes {
                             match change.range {
@@ -276,18 +274,15 @@ impl Server {
                         doc.replace(text);
                         self.invalidate_documents();
                     }
-                }
             }
             "textDocument/didSave" => {
                 if let Some(uri) = message
                     .pointer("/params/textDocument/uri")
                     .and_then(Value::as_str)
                     .and_then(|u| Url::parse(u).ok())
-                {
-                    if self.docs.contains_key(&uri) {
+                    && self.docs.contains_key(&uri) {
                         self.invalidate_documents();
                     }
-                }
             }
             "textDocument/didClose" => {
                 if let Ok(p) = params::<DidCloseTextDocumentParams>(message) {
@@ -501,11 +496,10 @@ fn roots_of(p: &InitializeParams) -> Vec<PathBuf> {
         .filter_map(|f| f.uri.to_file_path().ok())
         .collect();
     #[allow(deprecated)]
-    if let Some(root) = p.root_uri.as_ref().and_then(|u| u.to_file_path().ok()) {
-        if !roots.contains(&root) {
+    if let Some(root) = p.root_uri.as_ref().and_then(|u| u.to_file_path().ok())
+        && !roots.contains(&root) {
             roots.push(root);
         }
-    }
     roots
 }
 

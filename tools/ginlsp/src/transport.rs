@@ -83,11 +83,10 @@ pub fn read_message<R: BufRead>(reader: &mut R) -> Result<Value, ReadError> {
             })?;
             return serde_json::from_slice(&body).map_err(|error| ReadError::Json(error.to_string()));
         }
-        if let Some((name, value)) = text.split_once(':') {
-            if name.trim().eq_ignore_ascii_case("content-length") {
+        if let Some((name, value)) = text.split_once(':')
+            && name.trim().eq_ignore_ascii_case("content-length") {
                 length = Some(value.trim().parse::<usize>().map_err(|_| format!("invalid Content-Length {:?}", value.trim())));
             }
-        }
     }
     Err(ReadError::Frame("too many header lines".into()))
 }

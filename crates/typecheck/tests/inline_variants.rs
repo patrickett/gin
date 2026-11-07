@@ -325,7 +325,7 @@ fn a_first_payload_may_be_given_without_its_label() {
 // play: in its arm, or in the detached check of an arm no world selects, never in the other arms.
 #[test]
 fn the_caller_assumes_a_claim_over_an_input_in_the_matching_arm() {
-    let checks = format!("{CLAIMED}");
+    let checks = CLAIMED.to_string();
     accepts(&format!(
         "{checks}low(n in 0 to 9) in 0 to 4: when check(n) is\n    Fine then n\n    Failed(_) then 0\n"
     ));

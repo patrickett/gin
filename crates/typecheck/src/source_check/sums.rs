@@ -367,7 +367,7 @@ impl<'a> Checker<'a> {
         let provided = self.module.layouts[schema].schema.provides.clone();
         let mut found: Option<(&'a TypeDeclaration, &'a Binding)> = None;
         for (declaration, _) in self.module.traits.clone() {
-            if !provided.iter().any(|name| *name == declaration.name.value) {
+            if !provided.contains(&declaration.name.value) {
                 continue;
             }
             let TypeBody::Has(members) = &declaration.body.value else { continue };
@@ -1678,7 +1678,7 @@ impl<'a> Checker<'a> {
             if guarded {
                 let closed = nested
                     .iter()
-                    .any(|(outer, paths)| *outer == schema && paths.iter().any(|other| *other == path));
+                    .any(|(outer, paths)| *outer == schema && paths.contains(&path));
                 if closed {
                     let detail = "a guarded arm must sit directly before the unguarded arm of its variant, not after it".to_owned();
                     return Err(self.explain(SourceCheckError::Duplicate, detail));

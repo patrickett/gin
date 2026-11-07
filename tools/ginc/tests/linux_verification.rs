@@ -1,4 +1,4 @@
-//! Runs the machine-code system-call blocks of `modules/core` and `modules/terminal` for real:
+//! Runs the machine-code system-call blocks of `core` and `modules/terminal` for real:
 //! darwin on this host, Linux (aarch64 and x86_64) in an `alpine:3` container, through
 //! `scripts/verify-linux/verify.py`.
 //!

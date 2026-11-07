@@ -77,11 +77,10 @@ pub fn hover(state: &HoverState, text: &str, index: &LineIndex, offset: usize) -
     if state.inspectable().module.is_some() {
         let mut json = inspect(state.inspectable(), word);
         if json["found"] == true {
-            if json["kind"] == "function" {
-                if let Some(value) = value_of_function(state.inspectable(), word) {
+            if json["kind"] == "function"
+                && let Some(value) = value_of_function(state.inspectable(), word) {
                     json["value"] = value;
                 }
-            }
             let mut body = inspect_markdown(&json);
             if let Some(flaw) = flaw_in_declaration(state, offset) {
                 body.push_str(&format!("\n\n---\nThis declaration has a flaw (`{flaw}`)."));

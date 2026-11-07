@@ -6,6 +6,8 @@
 //! each on its own alignment, and rounds up to the largest. For a type parameter nothing is
 //! known yet: the query is some positive number, and a bound that must hold for every type has
 //! to hold for all of them. Sums and arrays are not defined here yet.
+use num_traits::ConstOne;
+
 use super::range_bounds::bytes_for;
 use super::*;
 
@@ -49,7 +51,7 @@ impl<'a> Checker<'a> {
                     if rest != I256::ZERO {
                         size = size + field_alignment - rest;
                     }
-                    size = size + field_size;
+                    size += field_size;
                     alignment = alignment.max(field_alignment);
                 }
                 let rest = size % alignment;
@@ -83,7 +85,9 @@ impl<'a> Checker<'a> {
             }
             let fresh = self.ensure_identity(Value::integer(I256::ONE, I256::from(UNKNOWN_MAX)))?;
             if let Some(identity) = fresh.identity {
-                self.proof.layout_ids.retain(|(found, wanted, _)| !(*found == index && *wanted == alignment));
+                self.proof
+                    .layout_ids
+                    .retain(|(found, wanted, _)| !(*found == index && *wanted == alignment));
                 self.proof.layout_ids.push((index, alignment, identity));
             }
             return Ok(fresh);
@@ -110,7 +114,9 @@ pub fn layout_in_file(file: &CheckedSourceFile, ty: SourceType) -> Option<(u64, 
         }
         SourceType::Pointer { .. } => Some((8, 8)),
         SourceType::Aggregate { id } => {
-            let CheckedSourceInstanceHead::Nominal { schema } = file.instances.get(id as usize)?.head else {
+            let CheckedSourceInstanceHead::Nominal { schema } =
+                file.instances.get(id as usize)?.head
+            else {
                 return None;
             };
             let aggregate = file.aggregates.get(schema as usize)?;
@@ -132,17 +138,32 @@ pub fn layout_in_file(file: &CheckedSourceFile, ty: SourceType) -> Option<(u64, 
 /// A node that is the number `value`, and its type.
 pub fn integer_node(value: u64) -> (CheckedSourceBodyKind, SourceType) {
     let number = I256::from(value);
-    (CheckedSourceBodyKind::Integer(number), SourceType::Integer { lower: number, upper: number })
+    (
+        CheckedSourceBodyKind::Integer(number),
+        SourceType::Integer {
+            lower: number,
+            upper: number,
+        },
+    )
 }
 
 /// The range `left <operator> right` takes for operands of these (instantiated) types, for a sum,
 /// difference or product; `None` for anything else. A template's arithmetic was typed with the
 /// widest range a type parameter's size may have; once the size is known the range narrows.
-pub fn arithmetic_type(operator: CheckedArithmetic, left: SourceType, right: SourceType) -> Option<SourceType> {
-    let (SourceType::Integer { lower: a, upper: b }, SourceType::Integer { lower: c, upper: d }) = (left, right) else {
+pub fn arithmetic_type(
+    operator: CheckedArithmetic,
+    left: SourceType,
+    right: SourceType,
+) -> Option<SourceType> {
+    let (SourceType::Integer { lower: a, upper: b }, SourceType::Integer { lower: c, upper: d }) =
+        (left, right)
+    else {
         return None;
     };
-    if !matches!(operator, CheckedArithmetic::Add | CheckedArithmetic::Subtract | CheckedArithmetic::Multiply) {
+    if !matches!(
+        operator,
+        CheckedArithmetic::Add | CheckedArithmetic::Subtract | CheckedArithmetic::Multiply
+    ) {
         return None;
     }
     let (lower, upper) = eval::interval(operator, (a, b), (c, d))?;

@@ -458,10 +458,10 @@ fn an_unchecked_cast_is_located_at_the_operation_and_accepted_by_the_marker() {
     diagnostic(&messages(&output), "source-check-unneeded-acceptance");
 }
 
-/// A package over the draft `modules/core` library, linked in as `./core`.
+/// A package over the draft `core` library, linked in as `./core`.
 fn core_package(main: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
-    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/core");
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     std::os::unix::fs::symlink(core.canonicalize().unwrap(), directory.path().join("core"))
         .unwrap();
     std::fs::write(
@@ -1035,7 +1035,7 @@ fn warnings_deps_shows_them_marked_as_from_a_dependency() {
     assert!(
         shown
             .iter()
-            .all(|m| m["file"].as_str().unwrap().contains("modules/core"))
+            .all(|m| m["file"].as_str().unwrap().contains("core"))
     );
     let summary = finished(&messages);
     assert_eq!(summary["warnings"], hidden["hidden_warnings"]);

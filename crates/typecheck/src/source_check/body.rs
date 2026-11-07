@@ -7,9 +7,9 @@
 //! than guessing at semantics.
 
 use super::*;
+use ast::SpanId;
 use i256::I256;
 use num_traits::ToPrimitive;
-use ast::SpanId;
 
 mod chain_records;
 mod templates;
@@ -114,7 +114,10 @@ impl CheckedArithmetic {
     /// harmless. A division or remainder by zero is not (it is undefined in machine code), and
     /// a shift by too many bits is not: those are only safe on the path the checker proved.
     pub fn speculation_safe(self) -> bool {
-        !matches!(self, Self::Divide | Self::Remainder | Self::ShiftLeft | Self::ShiftRight)
+        !matches!(
+            self,
+            Self::Divide | Self::Remainder | Self::ShiftLeft | Self::ShiftRight
+        )
     }
 }
 
@@ -371,7 +374,11 @@ pub enum CheckedSourceBodyKind {
     /// A `#load` call: the element at `index` from `pointer`, typed as this node.
     Load { pointer: u32, index: u32 },
     /// A `#store` call: write `value` as the element at `index` from `pointer`.
-    Store { pointer: u32, index: u32, value: u32 },
+    Store {
+        pointer: u32,
+        index: u32,
+        value: u32,
+    },
     /// `operand` is unchanged; this node's type is the wider range the value is declared to
     /// hold, which is what a loop must assume of a local it changes.
     Widen { operand: u32 },
@@ -424,7 +431,10 @@ pub enum CheckedSourceBodyKind {
     TextBytes { text: String },
     /// `#size(T)` (or `#alignment(T)` when `alignment`) of a type that depends on a type
     /// parameter: a number only once the instance is made, when lowering replaces it by one.
-    Layout { queried: SourceType, alignment: bool },
+    Layout {
+        queried: SourceType,
+        alignment: bool,
+    },
     /// The number of the current pass of the enclosing loop.
     LoopCounter,
     /// A value carried into the current pass of the enclosing loop.
@@ -535,7 +545,10 @@ impl NestedGroup {
             Some((_, NestedArm::Group(inner))) => inner.insert(rest, body),
             Some(_) => None,
             None => {
-                let mut inner = NestedGroup { payload: next, arms: Vec::new() };
+                let mut inner = NestedGroup {
+                    payload: next,
+                    arms: Vec::new(),
+                };
                 inner.insert(rest, body)?;
                 self.arms.push((schema, NestedArm::Group(inner)));
                 Some(())
@@ -642,11 +655,13 @@ fn record_arithmetic(
         return Some(push_integer(arena, span, value));
     }
     let (lower, upper) = match operator {
-        CheckedArithmetic::Add | CheckedArithmetic::Subtract | CheckedArithmetic::Multiply => eval::interval(
-            operator,
-            (left_lower, left_upper),
-            (right_lower, right_upper),
-        )?,
+        CheckedArithmetic::Add | CheckedArithmetic::Subtract | CheckedArithmetic::Multiply => {
+            eval::interval(
+                operator,
+                (left_lower, left_upper),
+                (right_lower, right_upper),
+            )?
+        }
         other => integer_ops::recorded_domain(
             infix_of(other),
             (left_lower, left_upper),
@@ -729,7 +744,10 @@ impl<'a> Checker<'a> {
         // method of a generic type are its type parameters: they are no values and have no name.
         let mut value_index = 0usize;
         for (index, passing) in self.proof.parameter_passing.iter().enumerate() {
-            if !matches!(self.proof.parameter_roles.get(index), Some(calls::Parameter::Value(_))) {
+            if !matches!(
+                self.proof.parameter_roles.get(index),
+                Some(calls::Parameter::Value(_))
+            ) {
                 continue;
             }
             let at = value_index;
@@ -770,9 +788,7 @@ impl<'a> Checker<'a> {
                 &mut expressions,
                 binding.name.span_id,
                 ty,
-                CheckedSourceBodyKind::Parameter {
-                    index: at as u32,
-                },
+                CheckedSourceBodyKind::Parameter { index: at as u32 },
             );
             scope.push((name, node));
             self.recording_mutated.push(name);
@@ -829,7 +845,12 @@ impl<'a> Checker<'a> {
         recorded
     }
 
-    pub(super) fn decline_of(&self, kind: DeclineKind, construct: impl Into<String>, at: SpanId) -> BodyDecline {
+    pub(super) fn decline_of(
+        &self,
+        kind: DeclineKind,
+        construct: impl Into<String>,
+        at: SpanId,
+    ) -> BodyDecline {
         let span = self.span_of(at);
         let located = !span.is_empty() && self.text_of(at).is_some();
         BodyDecline {
@@ -858,9 +879,12 @@ impl<'a> Checker<'a> {
             }
             Expr::Group(child) => self.record_expr(child, parameter_count, depth + 1, arena, scope),
             // `()`: the unit value, which has no registers.
-            Expr::Sequence(sequence) if sequence.elements.is_empty() => {
-                Some(push(arena, span, SourceType::Unit, CheckedSourceBodyKind::Unit))
-            }
+            Expr::Sequence(sequence) if sequence.elements.is_empty() => Some(push(
+                arena,
+                span,
+                SourceType::Unit,
+                CheckedSourceBodyKind::Unit,
+            )),
             // `#unchecked(x)`: the acceptance is the checker's; the value is `x`.
             Expr::Call { .. } if is_unchecked(expression) => {
                 let value = unchecked_operand(expression)?;
@@ -881,7 +905,12 @@ impl<'a> Checker<'a> {
                     let node = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
                     let element = self.cast_target(&array.elements[0]).ok()?;
                     let ty = self.slice_type(element).ok()?;
-                    return Some(push(arena, expression.span_id, ty, CheckedSourceBodyKind::Widen { operand: node }));
+                    return Some(push(
+                        arena,
+                        expression.span_id,
+                        ty,
+                        CheckedSourceBodyKind::Widen { operand: node },
+                    ));
                 }
                 let node = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
                 let to = self.cast_target(target).ok()?;
@@ -894,7 +923,15 @@ impl<'a> Checker<'a> {
                     // A domain's value is its number: read it first, so the register is a plain one.
                     let node = if address(to) && !register(from) {
                         let before = self.conversions_recorded;
-                        let read = self.coerce(node, SourceType::Integer { lower: I256::ZERO, upper: I256::from(u64::MAX) }, expression.span_id, arena)?;
+                        let read = self.coerce(
+                            node,
+                            SourceType::Integer {
+                                lower: I256::ZERO,
+                                upper: I256::from(u64::MAX),
+                            },
+                            expression.span_id,
+                            arena,
+                        )?;
                         // Reading a domain's number for an address is not a conversion the
                         // checker counted (`reconstruct` reads it without one).
                         self.conversions_recorded = before;
@@ -929,7 +966,15 @@ impl<'a> Checker<'a> {
                         return None;
                     }
                     let before = self.conversions_recorded;
-                    let number = self.coerce(node, SourceType::Integer { lower: from_lower, upper: from_upper }, expression.span_id, arena)?;
+                    let number = self.coerce(
+                        node,
+                        SourceType::Integer {
+                            lower: from_lower,
+                            upper: from_upper,
+                        },
+                        expression.span_id,
+                        arena,
+                    )?;
                     self.conversions_recorded = before;
                     let number = push(
                         arena,
@@ -952,39 +997,62 @@ impl<'a> Checker<'a> {
             // of its first element, so the read is a typed load at `i`. The bound is the
             // checker's claim, as for `load`. An array held inline is not an address: declined.
             Expr::Select(select) if select.length.is_none() => {
-                let base = self.record_expr(&select.base, parameter_count, depth + 1, arena, scope)?;
+                let base =
+                    self.record_expr(&select.base, parameter_count, depth + 1, arena, scope)?;
                 let SourceType::Array { id } = arena[base as usize].ty else {
                     return None;
                 };
                 let instance = self.module.instances.get(id as usize)?;
                 // A borrowed array, or an owned one of a known length (held at an address too).
-                if !matches!(instance.head, CheckedSourceInstanceHead::Slice | CheckedSourceInstanceHead::Array { .. }) {
+                if !matches!(
+                    instance.head,
+                    CheckedSourceInstanceHead::Slice | CheckedSourceInstanceHead::Array { .. }
+                ) {
                     return None;
                 }
                 let element = *instance.arguments.first()?;
-                let index = self.record_expr(&select.index, parameter_count, depth + 1, arena, scope)?;
-                Some(push(arena, span, element, CheckedSourceBodyKind::Load { pointer: base, index }))
+                let index =
+                    self.record_expr(&select.index, parameter_count, depth + 1, arena, scope)?;
+                Some(push(
+                    arena,
+                    span,
+                    element,
+                    CheckedSourceBodyKind::Load {
+                        pointer: base,
+                        index,
+                    },
+                ))
             }
             // `ref a.[start; n]` / `mut a.[start; n]`: a part of a borrowed array.
             Expr::PrefixedType(prefixed)
-                if matches!(prefixed.keyword.value, TypePrefixKind::Ref | TypePrefixKind::Mut)
-                    && prefixed.group.is_none()
+                if matches!(
+                    prefixed.keyword.value,
+                    TypePrefixKind::Ref | TypePrefixKind::Mut
+                ) && prefixed.group.is_none()
                     && matches!(&prefixed.target.value, Expr::Select(select) if select.length.is_some()) =>
             {
                 let Expr::Select(select) = &prefixed.target.value else {
                     return None;
                 };
-                let base = self.record_expr(&select.base, parameter_count, depth + 1, arena, scope)?;
+                let base =
+                    self.record_expr(&select.base, parameter_count, depth + 1, arena, scope)?;
                 let ty = arena[base as usize].ty;
                 let SourceType::Array { id } = ty else {
                     return None;
                 };
-                if self.module.instances.get(id as usize)?.head != CheckedSourceInstanceHead::Slice {
+                if self.module.instances.get(id as usize)?.head != CheckedSourceInstanceHead::Slice
+                {
                     return None;
                 }
-                let start = self.record_expr(&select.index, parameter_count, depth + 1, arena, scope)?;
+                let start =
+                    self.record_expr(&select.index, parameter_count, depth + 1, arena, scope)?;
                 let start = self.read_number(start, select.index.span_id, arena)?;
-                Some(push(arena, span, ty, CheckedSourceBodyKind::SubArray { base, start }))
+                Some(push(
+                    arena,
+                    span,
+                    ty,
+                    CheckedSourceBodyKind::SubArray { base, start },
+                ))
             }
             // `ref a.[i]` of a scalar element is a read of it: only `mut` is handed back as an
             // address, and that is not built.
@@ -1036,7 +1104,10 @@ impl<'a> Checker<'a> {
                         arena,
                         span,
                         ty,
-                        CheckedSourceBodyKind::Construct { schema: schema as u32, fields: Vec::new() },
+                        CheckedSourceBodyKind::Construct {
+                            schema: schema as u32,
+                            fields: Vec::new(),
+                        },
                     ));
                 }
                 self.record_name(name, span, parameter_count, arena, scope)
@@ -1049,9 +1120,17 @@ impl<'a> Checker<'a> {
             // a type parameter is an interval, not a number, and is not recorded.
             Expr::Call { callee, .. }
                 if matches!(&callee.value, Expr::Query { .. })
-                    && self.query_values.iter().any(|(at, _)| *at == expression.span_id) =>
+                    && self
+                        .query_values
+                        .iter()
+                        .any(|(at, _)| *at == expression.span_id) =>
             {
-                let value = self.query_values.iter().rev().find(|(at, _)| *at == expression.span_id)?.1;
+                let value = self
+                    .query_values
+                    .iter()
+                    .rev()
+                    .find(|(at, _)| *at == expression.span_id)?
+                    .1;
                 Some(push_integer(arena, span, value))
             }
             // `#size(T)` / `#alignment(T)` of a type that is not known until an instance is made.
@@ -1066,19 +1145,34 @@ impl<'a> Checker<'a> {
                     return None;
                 };
                 let queried = self.cast_target(written).ok()?;
-                let ty = SourceType::Integer { lower: I256::ZERO, upper: I256::from(1i64 << 62) };
-                Some(push(arena, span, ty, CheckedSourceBodyKind::Layout { queried, alignment: name.value == "alignment" }))
+                let ty = SourceType::Integer {
+                    lower: I256::ZERO,
+                    upper: I256::from(1i64 << 62),
+                };
+                Some(push(
+                    arena,
+                    span,
+                    ty,
+                    CheckedSourceBodyKind::Layout {
+                        queried,
+                        alignment: name.value == "alignment",
+                    },
+                ))
             }
             // `level.value` on a union whose variants have values (see `sums.rs`).
-            Expr::Member { base, name } if name.value == "value" && self.discriminant_union(base).is_some() => {
+            Expr::Member { base, name }
+                if name.value == "value" && self.discriminant_union(base).is_some() =>
+            {
                 self.record_discriminant(span, base, parameter_count, depth, arena, scope)
             }
             // `#target.register_bits` and `#target.triple` are facts of the target being checked.
-            Expr::Member { base, name }
-                if matches!(&base.value, Expr::Query { name: query, .. } if query.value == "target") =>
-            {
+            Expr::Member { base, name } if matches!(&base.value, Expr::Query { name: query, .. } if query.value == "target") => {
                 match name.value.as_str() {
-                    "register_bits" => Some(push_integer(arena, span, I256::from(self.target.register_bits))),
+                    "register_bits" => Some(push_integer(
+                        arena,
+                        span,
+                        I256::from(self.target.register_bits),
+                    )),
                     "triple" => Some(push(
                         arena,
                         span,
@@ -1089,8 +1183,7 @@ impl<'a> Checker<'a> {
                 }
             }
             // `#lower(T)` / `#upper(T)` of a named domain are the numbers it declares.
-            Expr::Call { callee, arguments }
-                if matches!(&callee.value, Expr::Query { name, .. } if matches!(name.value.as_str(), "lower" | "upper")) =>
+            Expr::Call { callee, arguments } if matches!(&callee.value, Expr::Query { name, .. } if matches!(name.value.as_str(), "lower" | "upper")) =>
             {
                 let Expr::Query { name: query, .. } = &callee.value else {
                     return None;
@@ -1186,26 +1279,53 @@ impl<'a> Checker<'a> {
                     let mut inside = scope.clone();
                     self.narrow_by_test(&leaf, &test, true, parameter_count, arena, &mut inside);
                     let narrowed = inside.clone();
-                    let mut then_branch =
-                        self.record_expr(&case.then_branch, parameter_count, depth + 1, arena, &mut inside)?;
-                    let mut found: Vec<usize> = (0..kept).filter(|&i| inside[i] != narrowed[i]).collect();
+                    let mut then_branch = self.record_expr(
+                        &case.then_branch,
+                        parameter_count,
+                        depth + 1,
+                        arena,
+                        &mut inside,
+                    )?;
+                    let mut found: Vec<usize> =
+                        (0..kept).filter(|&i| inside[i] != narrowed[i]).collect();
                     if let Some(ty) = lead {
                         then_branch = self.lead_to(then_branch, ty, span, arena)?;
-                        then_branch = self.arm_bundle(Some(then_branch), &changed, &inside, &narrowed, scope, span, arena)?;
+                        then_branch = self.arm_bundle(
+                            Some(then_branch),
+                            &changed,
+                            &inside,
+                            &narrowed,
+                            scope,
+                            span,
+                            arena,
+                        )?;
                         self.bundle_lead_as(then_branch, ty, arena)?;
                     }
                     let else_start = arena.len() as u32;
                     let mut inside = scope.clone();
                     self.narrow_by_test(&leaf, &test, false, parameter_count, arena, &mut inside);
                     let narrowed = inside.clone();
-                    let mut else_branch =
-                        self.record_expr(&case.else_branch, parameter_count, depth + 1, arena, &mut inside)?;
+                    let mut else_branch = self.record_expr(
+                        &case.else_branch,
+                        parameter_count,
+                        depth + 1,
+                        arena,
+                        &mut inside,
+                    )?;
                     found.extend((0..kept).filter(|&i| inside[i] != narrowed[i]));
                     found.sort_unstable();
                     found.dedup();
                     if let Some(ty) = lead {
                         else_branch = self.lead_to(else_branch, ty, span, arena)?;
-                        else_branch = self.arm_bundle(Some(else_branch), &changed, &inside, &narrowed, scope, span, arena)?;
+                        else_branch = self.arm_bundle(
+                            Some(else_branch),
+                            &changed,
+                            &inside,
+                            &narrowed,
+                            scope,
+                            span,
+                            arena,
+                        )?;
                         self.bundle_lead_as(else_branch, ty, arena)?;
                     }
                     if found != changed {
@@ -1230,19 +1350,32 @@ impl<'a> Checker<'a> {
                         else_start,
                         exclusive: true,
                     };
-                    let chosen = self.select_node(&test, then_branch, else_branch, span, Some(region), arena)?;
+                    let chosen = self.select_node(
+                        &test,
+                        then_branch,
+                        else_branch,
+                        span,
+                        Some(region),
+                        arena,
+                    )?;
                     if changed.is_empty() {
                         return Some(chosen);
                     }
                     self.unpack_changed(&changed, 1, chosen, scope, span, arena)?;
-                    return Some(push(arena, span, lead?, CheckedSourceBodyKind::Part { bundle: chosen, index: 0 }));
+                    return Some(push(
+                        arena,
+                        span,
+                        lead?,
+                        CheckedSourceBodyKind::Part {
+                            bundle: chosen,
+                            index: 0,
+                        },
+                    ));
                 }
                 None
             }
             // `#target.triple` is text and `#target.register_bits` a number, both known now.
-            Expr::Member { base, name }
-                if matches!(&base.value, Expr::Query { name: query, .. } if query.value == "target") =>
-            {
+            Expr::Member { base, name } if matches!(&base.value, Expr::Query { name: query, .. } if query.value == "target") => {
                 match name.value.as_str() {
                     "triple" => Some(push(
                         arena,
@@ -1250,9 +1383,11 @@ impl<'a> Checker<'a> {
                         SourceType::Text,
                         CheckedSourceBodyKind::Text(self.target.triple.to_owned()),
                     )),
-                    "register_bits" => {
-                        Some(push_integer(arena, span, I256::from(self.target.register_bits)))
-                    }
+                    "register_bits" => Some(push_integer(
+                        arena,
+                        span,
+                        I256::from(self.target.register_bits),
+                    )),
                     _ => None,
                 }
             }
@@ -1278,8 +1413,7 @@ impl<'a> Checker<'a> {
                 ))
             }
             // `Union.Member`: the member written out, as a value (it has no fields to give).
-            Expr::Member { base, name }
-                if matches!(&base.value, Expr::Name(union) if self.recorded_qualified_variant(union, &name.value).is_some()) =>
+            Expr::Member { base, name } if matches!(&base.value, Expr::Name(union) if self.recorded_qualified_variant(union, &name.value).is_some()) =>
             {
                 let Expr::Name(union) = &base.value else {
                     return None;
@@ -1293,7 +1427,10 @@ impl<'a> Checker<'a> {
                     arena,
                     span,
                     ty,
-                    CheckedSourceBodyKind::Construct { schema: schema as u32, fields: Vec::new() },
+                    CheckedSourceBodyKind::Construct {
+                        schema: schema as u32,
+                        fields: Vec::new(),
+                    },
                 ))
             }
             Expr::Member { .. } => {
@@ -1314,13 +1451,20 @@ impl<'a> Checker<'a> {
             // `[value; n]` with a known `n`: an owned array of copies of an unrestricted element.
             Expr::Array(array) if array.elements.len() == 1 && array.length.is_some() => {
                 let length = array.length.as_ref()?;
-                let element = self.record_expr(&array.elements[0], parameter_count, depth + 1, arena, scope)?;
-                let length = self.record_expr(&length.value, parameter_count, depth + 1, arena, scope)?;
+                let element =
+                    self.record_expr(&array.elements[0], parameter_count, depth + 1, arena, scope)?;
+                let length =
+                    self.record_expr(&length.value, parameter_count, depth + 1, arena, scope)?;
                 let count = known_integer(arena, length)?;
                 let count = count.to_u32()?;
                 let element_ty = arena[element as usize].ty;
                 let ty = self.array_type(element_ty, count).ok()?;
-                Some(push(arena, span, ty, CheckedSourceBodyKind::RepeatArray { element, count }))
+                Some(push(
+                    arena,
+                    span,
+                    ty,
+                    CheckedSourceBodyKind::RepeatArray { element, count },
+                ))
             }
             Expr::Literal(LiteralKind::String) => {
                 let text = quoted(self.literal_text(span)?)?;
@@ -1372,7 +1516,12 @@ impl<'a> Checker<'a> {
         if ty == SourceType::Text
             && self.is_byte_view(expected)
             && let CheckedSourceBodyKind::Match { arms, .. } = &arena[node as usize].kind
-            && arms.iter().all(|arm| matches!(arena[arm.body as usize].kind, CheckedSourceBodyKind::Text(_)))
+            && arms.iter().all(|arm| {
+                matches!(
+                    arena[arm.body as usize].kind,
+                    CheckedSourceBodyKind::Text(_)
+                )
+            })
         {
             let bodies: Vec<u32> = arms.iter().map(|arm| arm.body).collect();
             for body in bodies {
@@ -1395,7 +1544,12 @@ impl<'a> Checker<'a> {
             let text = contents.clone();
             // The checker built the view's length into its domain once.
             self.conversions_recorded += 1;
-            return Some(push(arena, span, expected, CheckedSourceBodyKind::TextBytes { text }));
+            return Some(push(
+                arena,
+                span,
+                expected,
+                CheckedSourceBodyKind::TextBytes { text },
+            ));
         }
         if let Some((lower, upper)) = self.domain_bounds_of(ty)
             && matches!(
@@ -1553,7 +1707,15 @@ impl<'a> Checker<'a> {
             && let Some(schema) = self.recorded_qualified_variant(union, &name.value)
             && !self.module.layouts[schema].schema.fields.is_empty()
         {
-            return self.record_construct_schema(expression, schema, arguments, parameter_count, depth, arena, scope);
+            return self.record_construct_schema(
+                expression,
+                schema,
+                arguments,
+                parameter_count,
+                depth,
+                arena,
+                scope,
+            );
         }
         if let Expr::Member { base, name } = &callee.value {
             let shape = (&**base, name.value.as_str());
@@ -1719,16 +1881,27 @@ impl<'a> Checker<'a> {
                 return None;
             };
             let schema = self.module.instances[id as usize].schema();
-            let has_field = self.module.layouts[schema].schema.fields.iter().any(|f| f.name == segment);
+            let has_field = self.module.layouts[schema]
+                .schema
+                .fields
+                .iter()
+                .any(|f| f.name == segment);
             if has_field {
                 if self.module.layouts[schema].schema.parameters.is_empty() {
-                    let index = self.module.layouts[schema].schema.fields.iter().position(|f| f.name == segment)?;
+                    let index = self.module.layouts[schema]
+                        .schema
+                        .fields
+                        .iter()
+                        .position(|f| f.name == segment)?;
                     let field_ty = self.module.layouts[schema].schema.fields[index].ty;
                     current = push(
                         arena,
                         span,
                         field_ty,
-                        CheckedSourceBodyKind::Field { record: current, index: u32::try_from(index).ok()? },
+                        CheckedSourceBodyKind::Field {
+                            record: current,
+                            index: u32::try_from(index).ok()?,
+                        },
                     );
                 } else {
                     current = self.record_generic_field_named(span, current, segment, arena)?;
@@ -1748,7 +1921,11 @@ impl<'a> Checker<'a> {
         };
         let schema = self.module.instances.get(id as usize)?.schema();
         let owner = &self.module.layouts.get(schema)?.schema.name;
-        if !self.plain_accessors.iter().any(|(type_name, name)| type_name == owner && name == method) {
+        if !self
+            .plain_accessors
+            .iter()
+            .any(|(type_name, name)| type_name == owner && name == method)
+        {
             return None;
         }
         self.accessors
@@ -1812,7 +1989,10 @@ impl<'a> Checker<'a> {
             return Some((function, interface, Some(node)));
         }
         // `Type(arguments).function`: the type is written out; the checker noted its arguments.
-        if let Expr::Call { callee: written, .. } = &base.value {
+        if let Expr::Call {
+            callee: written, ..
+        } = &base.value
+        {
             let Expr::Name(written) = &written.value else {
                 return None;
             };
@@ -1889,7 +2069,14 @@ impl<'a> Checker<'a> {
         self.recording_effects |= effects || interface.signature.instruction.is_some();
         if let Some(op) = interface.signature.memory {
             self.recording_effects = true;
-            return self.record_memory(expression.span_id, op, &interface, (receiver, arguments, parameter_count, depth), arena, scope);
+            return self.record_memory(
+                expression.span_id,
+                op,
+                &interface,
+                (receiver, arguments, parameter_count, depth),
+                arena,
+                scope,
+            );
         }
         if interface.signature.instruction.is_some() {
             let span = expression.span_id;
@@ -1913,7 +2100,13 @@ impl<'a> Checker<'a> {
         if !values_only || !interface.signature.type_parameters.is_empty() {
             let shape = (receiver, arguments, parameter_count, depth);
             self.recording_receiver = receiver_place;
-            let recorded = self.record_generic_invocation(expression, (function, &interface), shape, arena, scope);
+            let recorded = self.record_generic_invocation(
+                expression,
+                (function, &interface),
+                shape,
+                arena,
+                scope,
+            );
             self.recording_receiver = None;
             return recorded;
         }
@@ -1965,12 +2158,7 @@ impl<'a> Checker<'a> {
             arguments: ids,
             type_arguments: Vec::new(),
         };
-        let call = push(
-            arena,
-            expression.span_id,
-            interface.signature.result,
-            kind,
-        );
+        let call = push(arena, expression.span_id, interface.signature.result, kind);
         // Each lent local now names what the call handed back.
         let tys: Vec<SourceType> = mutated
             .iter()
@@ -1984,7 +2172,15 @@ impl<'a> Checker<'a> {
                 _ => None,
             });
         }
-        self.record_handed_back(expression.span_id, call, mutated, &tys, &places, arena, scope)?;
+        self.record_handed_back(
+            expression.span_id,
+            call,
+            mutated,
+            &tys,
+            &places,
+            arena,
+            scope,
+        )?;
         Some(call)
     }
 
@@ -2025,7 +2221,12 @@ impl<'a> Checker<'a> {
             );
             if path.is_empty() {
                 if declared != ty {
-                    out = push(arena, span, declared, CheckedSourceBodyKind::Widen { operand: out });
+                    out = push(
+                        arena,
+                        span,
+                        declared,
+                        CheckedSourceBodyKind::Widen { operand: out },
+                    );
                 }
                 scope[position].1 = out;
             } else {
@@ -2094,9 +2295,17 @@ impl<'a> Checker<'a> {
                 return None;
             };
             match parameter {
-                calls::Parameter::Type => types.push(self.resolve_type(value, &self.generic_scope()).ok()?),
+                calls::Parameter::Type => {
+                    types.push(self.resolve_type(value, &self.generic_scope()).ok()?)
+                }
                 calls::Parameter::Value(_) => {
-                    values.push(self.record_expr(value, parameter_count, depth + 1, arena, scope)?);
+                    values.push(self.record_expr(
+                        value,
+                        parameter_count,
+                        depth + 1,
+                        arena,
+                        scope,
+                    )?);
                 }
                 calls::Parameter::Literal => return None,
             }
@@ -2104,9 +2313,11 @@ impl<'a> Checker<'a> {
         let result = self.substitute(interface.signature.result, &types).ok()?;
         let kind = match (op, values.as_slice()) {
             (MemoryOp::Load, &[pointer, index]) => CheckedSourceBodyKind::Load { pointer, index },
-            (MemoryOp::Store, &[pointer, index, value]) => {
-                CheckedSourceBodyKind::Store { pointer, index, value }
-            }
+            (MemoryOp::Store, &[pointer, index, value]) => CheckedSourceBodyKind::Store {
+                pointer,
+                index,
+                value,
+            },
             _ => return None,
         };
         Some(push(arena, span, result, kind))
@@ -2364,7 +2575,10 @@ impl<'a> Checker<'a> {
             let declared = schema.variants.is_empty()
                 && schema.parameters.is_empty()
                 && !schema.fields.is_empty()
-                && schema.name.rsplit_once('.').is_some_and(|(_, last)| last == name);
+                && schema
+                    .name
+                    .rsplit_once('.')
+                    .is_some_and(|(_, last)| last == name);
             if declared && found.replace(index).is_some() {
                 return None;
             }
@@ -2426,11 +2640,22 @@ impl<'a> Checker<'a> {
         if let Some(schema) = built
             && self.module.layouts[schema].schema.parameters.is_empty()
         {
-            return self.record_construct_schema(expression, schema, arguments, parameter_count, depth, arena, scope);
+            return self.record_construct_schema(
+                expression,
+                schema,
+                arguments,
+                parameter_count,
+                depth,
+                arena,
+                scope,
+            );
         }
         let Some(schema) = built
             .is_none()
-            .then(|| self.recorded_record(name).or_else(|| self.recorded_payload_variant(name)))
+            .then(|| {
+                self.recorded_record(name)
+                    .or_else(|| self.recorded_payload_variant(name))
+            })
             .flatten()
         else {
             return self.record_generic_construct(
@@ -2443,7 +2668,15 @@ impl<'a> Checker<'a> {
                 scope,
             );
         };
-        self.record_construct_schema(expression, schema, arguments, parameter_count, depth, arena, scope)
+        self.record_construct_schema(
+            expression,
+            schema,
+            arguments,
+            parameter_count,
+            depth,
+            arena,
+            scope,
+        )
     }
 
     /// Uncharged: when the checker typed `expression` as a variant called `name` (the last segment of
@@ -2454,7 +2687,14 @@ impl<'a> Checker<'a> {
         if matches!(result, SourceType::Sum { .. }) {
             let variants = self.recorded_variants(result);
             let schema = self.variant_schema(&variants, name)?;
-            return self.module.layouts.get(schema)?.schema.name.contains('.').then_some(schema);
+            return self
+                .module
+                .layouts
+                .get(schema)?
+                .schema
+                .name
+                .contains('.')
+                .then_some(schema);
         }
         let SourceType::Aggregate { id } = result else {
             return None;
@@ -2492,7 +2732,9 @@ impl<'a> Checker<'a> {
                 Argument::Named { name, value } => (name.value.as_str(), value),
                 Argument::Typed { .. } => return None,
                 // A variant's first payload is positional even when it has a name.
-                Argument::Positional(value) if position == 0 && self.is_declared_variant(schema) => {
+                Argument::Positional(value)
+                    if position == 0 && self.is_declared_variant(schema) =>
+                {
                     (names.first()?.as_str(), value)
                 }
                 Argument::Positional(value) => match &value.value {
@@ -2535,7 +2777,9 @@ impl<'a> Checker<'a> {
             self.record_expr(&statement.value, parameter_count, depth + 1, arena, scope)?;
         // A variant of the value's sum (`Value(n) := got`) first, else a record of that name.
         let held = match arena[record as usize].ty {
-            SourceType::Sum { .. } => self.recorded_pattern(arena[record as usize].ty, &pattern.constructor.value),
+            SourceType::Sum { .. } => {
+                self.recorded_pattern(arena[record as usize].ty, &pattern.constructor.value)
+            }
             // A sum narrowed to its member by a guard is that member's value.
             SourceType::Aggregate { id } => {
                 let schema = self.module.instances[id as usize].schema();
@@ -2547,19 +2791,15 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         let schema = held
-        .or_else(|| self.recorded_record(&pattern.constructor.value))
-        .or_else(|| self.recorded_generic_schema(&pattern.constructor.value))?;
+            .or_else(|| self.recorded_record(&pattern.constructor.value))
+            .or_else(|| self.recorded_generic_schema(&pattern.constructor.value))?;
         self.bind_fields(record, schema, pattern.fields.as_ref(), arena, scope)
     }
 
     /// Bind each binder of a pattern to the matching field of `record`: the field node
     /// itself when the record is a known construction, otherwise a `Field` read.
     /// Uncharged form of `pattern_order`: the field each binder of a pattern takes.
-    fn recorded_pattern_order(
-        &self,
-        schema: usize,
-        fields: &PatternFields,
-    ) -> Option<Vec<usize>> {
+    fn recorded_pattern_order(&self, schema: usize, fields: &PatternFields) -> Option<Vec<usize>> {
         let count = fields.binders.value.len();
         if fields.selectors.iter().all(Option::is_none) {
             return Some((0..count).collect());
@@ -2678,7 +2918,8 @@ impl<'a> Checker<'a> {
         // Guarded arms waiting for the unguarded arm of the same member (and inner members) that
         // ends them: each becomes a choice, its guard's test picking its body over the rest.
         // They must be adjacent to it, so the nodes of each choice's branches are its own.
-        let mut pending: Vec<((u32, Vec<(usize, &'a str)>), ExitTest, u32, SelectRegion)> = Vec::new();
+        let mut pending: Vec<((u32, Vec<(usize, &'a str)>), ExitTest, u32, SelectRegion)> =
+            Vec::new();
         // Where each recorded arm's nodes begin: with two arms, the region a branch needs when
         // an arm runs an instruction.
         let mut starts: Vec<u32> = Vec::new();
@@ -2731,14 +2972,30 @@ impl<'a> Checker<'a> {
                     let inner = current.fields.as_ref()?.nested[position].as_deref()?;
                     let payload = scope.get(level_locals + position)?.1;
                     let payload_ty = arena[payload as usize].ty;
-                    let inner_schema = self.recorded_pattern(payload_ty, &inner.value.constructor.value)? as u32;
+                    let inner_schema =
+                        self.recorded_pattern(payload_ty, &inner.value.constructor.value)? as u32;
                     level_locals = scope.len();
-                    self.bind_fields(payload, inner_schema as usize, inner.value.fields.as_ref(), arena, scope)?;
+                    self.bind_fields(
+                        payload,
+                        inner_schema as usize,
+                        inner.value.fields.as_ref(),
+                        arena,
+                        scope,
+                    )?;
                     levels.push((payload, inner_schema));
                     current = &inner.value;
                 }
                 if let Some(guard) = &arm.value.guard {
-                    let entry = self.record_arm_guard(guard, &arm.value.body, key, parameter_count, depth, arena, scope, &outer)?;
+                    let entry = self.record_arm_guard(
+                        guard,
+                        &arm.value.body,
+                        key,
+                        parameter_count,
+                        depth,
+                        arena,
+                        scope,
+                        &outer,
+                    )?;
                     pending.push(entry);
                     scope.truncate(locals);
                     continue;
@@ -2750,10 +3007,19 @@ impl<'a> Checker<'a> {
                     return None;
                 }
                 body = self.close_guards(&mut pending, body, expression.span_id, arena)?;
-                let at = match groups.iter().position(|(outer_schema, _)| *outer_schema == schema) {
+                let at = match groups
+                    .iter()
+                    .position(|(outer_schema, _)| *outer_schema == schema)
+                {
                     Some(at) => at,
                     None => {
-                        groups.push((schema, NestedGroup { payload: levels[0].0, arms: Vec::new() }));
+                        groups.push((
+                            schema,
+                            NestedGroup {
+                                payload: levels[0].0,
+                                arms: Vec::new(),
+                            },
+                        ));
                         group_places.push((arms.len(), groups.len() - 1));
                         arms.push(CheckedSourceMatchArm { schema, body });
                         groups.len() - 1
@@ -2763,7 +3029,16 @@ impl<'a> Checker<'a> {
                 continue;
             }
             if let Some(guard) = &arm.value.guard {
-                let entry = self.record_arm_guard(guard, &arm.value.body, key, parameter_count, depth, arena, scope, &outer)?;
+                let entry = self.record_arm_guard(
+                    guard,
+                    &arm.value.body,
+                    key,
+                    parameter_count,
+                    depth,
+                    arena,
+                    scope,
+                    &outer,
+                )?;
                 pending.push(entry);
                 scope.truncate(locals);
                 continue;
@@ -2785,7 +3060,13 @@ impl<'a> Checker<'a> {
             return arms.first().map(|arm| arm.body);
         }
         for (place, group) in group_places {
-            let group = std::mem::replace(&mut groups[group].1, NestedGroup { payload: 0, arms: Vec::new() });
+            let group = std::mem::replace(
+                &mut groups[group].1,
+                NestedGroup {
+                    payload: 0,
+                    arms: Vec::new(),
+                },
+            );
             arms[place].body = self.nested_match(group, expression.span_id, arena)?;
         }
         // Arms that give a number and a domain value (`Pending then 0`, `Done(c) then c`) give a
@@ -2801,7 +3082,11 @@ impl<'a> Checker<'a> {
             ([first, _], [member_start, other_start])
                 if groups.is_empty() && !read_numbers && *other_start > first.body =>
             {
-                Some(MatchRegion { member_body: first.body, member_start: *member_start, other_start: *other_start })
+                Some(MatchRegion {
+                    member_body: first.body,
+                    member_start: *member_start,
+                    other_start: *other_start,
+                })
             }
             // More arms, one of which calls or runs an instruction: arm `k` against a case of
             // the arms after it, so each choice is between two runs of nodes (one branch each).
@@ -2826,17 +3111,28 @@ impl<'a> Checker<'a> {
                 for k in (0..count - 1).rev() {
                     let member = arms[k];
                     let mut nested = vec![member];
-                    nested.extend(rest_arms.iter().map(|arm| CheckedSourceMatchArm { schema: arm.schema, body: rest }));
+                    nested.extend(rest_arms.iter().map(|arm| CheckedSourceMatchArm {
+                        schema: arm.schema,
+                        body: rest,
+                    }));
                     let parts = [member.body, rest];
                     let part_ty = join(arena, parts.into_iter())
                         .or_else(|| self.sum_of(arena, parts.into_iter()))
                         .or_else(|| self.sum_of_generic(arena, parts.into_iter()))?;
-                    let region = MatchRegion { member_body: member.body, member_start: starts[k], other_start: starts[k + 1] };
+                    let region = MatchRegion {
+                        member_body: member.body,
+                        member_start: starts[k],
+                        other_start: starts[k + 1],
+                    };
                     rest = push(
                         arena,
                         expression.span_id,
                         if k == 0 { ty } else { part_ty },
-                        CheckedSourceBodyKind::Match { subject, arms: nested.clone(), region: Some(region) },
+                        CheckedSourceBodyKind::Match {
+                            subject,
+                            arms: nested.clone(),
+                            region: Some(region),
+                        },
                     );
                     rest_arms = nested;
                 }
@@ -2860,16 +3156,24 @@ impl<'a> Checker<'a> {
     /// number: each domain value is read as its number, as the checker read it. The checker
     /// counts the one conversion where the case's value is used, not one per arm, so these reads
     /// are not counted. Whether any arm was read.
-    fn number_arms(&mut self, arms: &mut [CheckedSourceMatchArm], span: SpanId, arena: &mut Vec<CheckedSourceBodyExpr>) -> Option<bool> {
+    fn number_arms(
+        &mut self,
+        arms: &mut [CheckedSourceMatchArm],
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<bool> {
         let mut read = false;
         if join(arena, arms.iter().map(|arm| arm.body)).is_none()
-            && arms.iter().any(|arm| matches!(arena[arm.body as usize].ty, SourceType::Integer { .. }))
+            && arms
+                .iter()
+                .any(|arm| matches!(arena[arm.body as usize].ty, SourceType::Integer { .. }))
         {
             let before = self.conversions_recorded;
             for arm in arms.iter_mut() {
                 let ty = arena[arm.body as usize].ty;
                 if let Some((lower, upper)) = self.domain_bounds_of(ty) {
-                    arm.body = self.coerce(arm.body, SourceType::Integer { lower, upper }, span, arena)?;
+                    arm.body =
+                        self.coerce(arm.body, SourceType::Integer { lower, upper }, span, arena)?;
                     read = true;
                 }
             }
@@ -2879,7 +3183,12 @@ impl<'a> Checker<'a> {
     }
 
     /// One level of nested arms as a `Match` over its payload, the levels below first.
-    fn nested_match(&mut self, group: NestedGroup, span: SpanId, arena: &mut Vec<CheckedSourceBodyExpr>) -> Option<u32> {
+    fn nested_match(
+        &mut self,
+        group: NestedGroup,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
         let mut arms = Vec::with_capacity(group.arms.len());
         for (schema, arm) in group.arms {
             let body = match arm {
@@ -2893,7 +3202,16 @@ impl<'a> Checker<'a> {
         let ty = join(arena, bodies())
             .or_else(|| self.sum_of(arena, bodies()))
             .or_else(|| self.sum_of_generic(arena, bodies()))?;
-        Some(push(arena, span, ty, CheckedSourceBodyKind::Match { subject: group.payload, arms, region: None }))
+        Some(push(
+            arena,
+            span,
+            ty,
+            CheckedSourceBodyKind::Match {
+                subject: group.payload,
+                arms,
+                region: None,
+            },
+        ))
     }
 
     /// A guarded arm of a case over a sum, its binders in scope: its guard's test (one
@@ -2924,7 +3242,16 @@ impl<'a> Checker<'a> {
             return None;
         }
         let else_start = arena.len() as u32;
-        Some((key, test, value, SelectRegion { then_start, else_start, exclusive: true }))
+        Some((
+            key,
+            test,
+            value,
+            SelectRegion {
+                then_start,
+                else_start,
+                exclusive: true,
+            },
+        ))
     }
 
     /// End the guarded arms waiting for `fallback`: the last guard chooses between its body and
@@ -2952,7 +3279,8 @@ impl<'a> Checker<'a> {
                 value = self.coerce(value, SourceType::Integer { lower, upper }, span, arena)?;
             }
             self.conversions_recorded = before;
-            chosen = self.select_node_with(&test, value, chosen, span, Some(region), arena, false)?;
+            chosen =
+                self.select_node_with(&test, value, chosen, span, Some(region), arena, false)?;
         }
         Some(chosen)
     }
@@ -2967,7 +3295,12 @@ impl<'a> Checker<'a> {
         scope: &Scope<'a>,
     ) -> Option<(usize, Rc<calls::Function>)> {
         if scope.iter().any(|(local, _)| *local == name)
-            || self.proof.names.iter().take(parameter_count).any(|(other, _)| *other == name)
+            || self
+                .proof
+                .names
+                .iter()
+                .take(parameter_count)
+                .any(|(other, _)| *other == name)
         {
             return None;
         }
@@ -3003,7 +3336,13 @@ impl<'a> Checker<'a> {
     /// assignment): the value graph selects only the arms' values, so the change would be lost.
     fn arm_changed_mut(&self, before: &Scope<'a>, after: &Scope<'a>) -> bool {
         self.recording_mutated.iter().any(|name| {
-            let find = |scope: &Scope<'a>| scope.iter().rev().find(|(local, _)| local == name).map(|(_, node)| *node);
+            let find = |scope: &Scope<'a>| {
+                scope
+                    .iter()
+                    .rev()
+                    .find(|(local, _)| local == name)
+                    .map(|(_, node)| *node)
+            };
             find(before) != find(after)
         })
     }
@@ -3024,12 +3363,18 @@ impl<'a> Checker<'a> {
             && self.recording_mutated.is_empty()
             && let Some((last, rest)) = block.statements.split_last()
             && let Some(value) = (match &last.value {
-                Statement::Return(ret) if self.recording_tail_blocks.contains(&expression.span_id) => ret.value.as_ref(),
+                Statement::Return(ret)
+                    if self.recording_tail_blocks.contains(&expression.span_id) =>
+                {
+                    ret.value.as_ref()
+                }
                 // Written without `return`: the last line is the arm's value (decision 1).
                 Statement::Expression(value) => Some(value),
                 _ => None,
             })
-            && !rest.iter().any(|statement| matches!(statement.value, Statement::Return(_)))
+            && !rest
+                .iter()
+                .any(|statement| matches!(statement.value, Statement::Return(_)))
         {
             let locals = scope.len();
             let mut statements = Vec::new();
@@ -3037,14 +3382,18 @@ impl<'a> Checker<'a> {
             self.record_statements(rest, parameter_count, depth, arena, scope, &mut statements)?;
             // The effects written before the value stay reachable from the block, so a lowering
             // that cannot run one only where its arm is taken can see it and decline.
-            statements.extend((first..arena.len()).filter(|&at| {
-                matches!(
-                    arena[at].kind,
-                    CheckedSourceBodyKind::Call { .. }
-                        | CheckedSourceBodyKind::Instruction { .. }
-                        | CheckedSourceBodyKind::Store { .. }
-                )
-            }).map(|at| at as u32));
+            statements.extend(
+                (first..arena.len())
+                    .filter(|&at| {
+                        matches!(
+                            arena[at].kind,
+                            CheckedSourceBodyKind::Call { .. }
+                                | CheckedSourceBodyKind::Instruction { .. }
+                                | CheckedSourceBodyKind::Store { .. }
+                        )
+                    })
+                    .map(|at| at as u32),
+            );
             let result = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
             scope.truncate(locals);
             // Destructures only bind: the arm is then just its value.
@@ -3072,7 +3421,9 @@ impl<'a> Checker<'a> {
             let bare = matches!(&last.value, Statement::Return(ret) if ret.value.is_none());
             if !self.recording_unit_tail
                 || !bare
-                || rest.iter().any(|statement| matches!(statement.value, Statement::Return(_)))
+                || rest
+                    .iter()
+                    .any(|statement| matches!(statement.value, Statement::Return(_)))
             {
                 return None;
             }
@@ -3080,7 +3431,12 @@ impl<'a> Checker<'a> {
             let mut statements = Vec::new();
             self.record_statements(rest, parameter_count, depth, arena, scope, &mut statements)?;
             scope.truncate(locals);
-            let result = push(arena, last.span_id, SourceType::Unit, CheckedSourceBodyKind::Unit);
+            let result = push(
+                arena,
+                last.span_id,
+                SourceType::Unit,
+                CheckedSourceBodyKind::Unit,
+            );
             statements.push(result);
             return Some(push(
                 arena,
@@ -3161,11 +3517,18 @@ impl<'a> Checker<'a> {
                                     // wider range (a chain whose arms reach past 64 bits): it takes
                                     // the result's range, which lowering cuts back to a register.
                                     match (arena[node as usize].ty, result) {
-                                        (SourceType::Integer { lower, upper }, SourceType::Integer { lower: low, upper: high })
-                                            if lower < low || upper > high =>
-                                        {
-                                            push(arena, value.span_id, result, CheckedSourceBodyKind::Widen { operand: node })
-                                        }
+                                        (
+                                            SourceType::Integer { lower, upper },
+                                            SourceType::Integer {
+                                                lower: low,
+                                                upper: high,
+                                            },
+                                        ) if lower < low || upper > high => push(
+                                            arena,
+                                            value.span_id,
+                                            result,
+                                            CheckedSourceBodyKind::Widen { operand: node },
+                                        ),
                                         _ => node,
                                     }
                                 }
@@ -3303,7 +3666,8 @@ impl<'a> Checker<'a> {
                         && matches!(self.recording_result, None | Some(SourceType::Unit))
                         && matches!(&block[index + 1..], [only] if matches!(&only.value, Statement::Return(ret) if ret.value.is_none()));
                     let saved = std::mem::replace(&mut self.recording_unit_tail, tail);
-                    let recorded = self.record_expr(value, parameter_count, depth + 1, arena, scope);
+                    let recorded =
+                        self.record_expr(value, parameter_count, depth + 1, arena, scope);
                     self.recording_unit_tail = saved;
                     recorded?;
                 }
@@ -3315,14 +3679,16 @@ impl<'a> Checker<'a> {
                 // `when x is Member(binders) then <calls>` that falls through: a choice of nothing
                 // on the member, the calls run only when it is the subject's.
                 Statement::WhenIs(when)
-                    if !super::guards::returns(&when.then_block.value) && Self::case_runs_calls(when) =>
+                    if !super::guards::returns(&when.then_block.value)
+                        && Self::case_runs_calls(when) =>
                 {
                     self.record_effect_case(when, parameter_count, depth, arena, scope)?;
                 }
                 // Branches that call something and fall through, changing no local: a choice of
                 // nothing, each arm run only when taken.
                 Statement::When(when)
-                    if !super::guards::returns(&when.then_block.value) && Self::runs_calls(when) =>
+                    if !super::guards::returns(&when.then_block.value)
+                        && Self::runs_calls(when) =>
                 {
                     self.record_effect_when(when, parameter_count, depth, arena, scope)?;
                 }
@@ -3596,7 +3962,12 @@ impl<'a> Checker<'a> {
 
     /// A domain value read as its number for a test (the checker compares the number and counts
     /// no conversion); a number is itself.
-    fn read_number(&mut self, node: u32, span: SpanId, arena: &mut Vec<CheckedSourceBodyExpr>) -> Option<u32> {
+    fn read_number(
+        &mut self,
+        node: u32,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
         let ty = arena[node as usize].ty;
         if !matches!(ty, SourceType::Aggregate { .. }) {
             return Some(node);
@@ -3638,9 +4009,15 @@ impl<'a> Checker<'a> {
         let (mut then, mut other) = (then, other);
         let (then_ty, other_ty) = (arena[then as usize].ty, arena[other as usize].ty);
         if coerce && then_ty != other_ty {
-            if matches!(then_ty, SourceType::Aggregate { .. }) && matches!(other_ty, SourceType::Integer { .. }) && self.domain_bounds_of(then_ty).is_some() {
+            if matches!(then_ty, SourceType::Aggregate { .. })
+                && matches!(other_ty, SourceType::Integer { .. })
+                && self.domain_bounds_of(then_ty).is_some()
+            {
                 other = self.coerce(other, then_ty, span, arena)?;
-            } else if matches!(other_ty, SourceType::Aggregate { .. }) && matches!(then_ty, SourceType::Integer { .. }) && self.domain_bounds_of(other_ty).is_some() {
+            } else if matches!(other_ty, SourceType::Aggregate { .. })
+                && matches!(then_ty, SourceType::Integer { .. })
+                && self.domain_bounds_of(other_ty).is_some()
+            {
                 then = self.coerce(then, other_ty, span, arena)?;
             }
         }
@@ -3648,7 +4025,10 @@ impl<'a> Checker<'a> {
         let ty = join(arena, branches())
             .or_else(|| self.sum_of(arena, branches()))
             .or_else(|| self.sum_of_generic(arena, branches()))
-            .or_else(|| self.recording_result.filter(|ty| matches!(ty, SourceType::Sum { .. })))?;
+            .or_else(|| {
+                self.recording_result
+                    .filter(|ty| matches!(ty, SourceType::Sum { .. }))
+            })?;
         Some(match test {
             ExitTest::Compare {
                 relation,
@@ -3721,7 +4101,11 @@ impl<'a> Checker<'a> {
             } => {
                 // A recorded comparison has no not-equal: `a /= b ? x : y` is `a = b ? y : x`.
                 let (comparison, negated) = Self::infix_of(*relation);
-                let (on_hold, on_fail) = if negated { (other, then) } else { (then, other) };
+                let (on_hold, on_fail) = if negated {
+                    (other, then)
+                } else {
+                    (then, other)
+                };
                 push(
                     arena,
                     span,
@@ -3766,17 +4150,16 @@ impl<'a> Checker<'a> {
         })
     }
 
-    /// `parts` side by side, typed as the sequence of their types.
-    fn push_bundle(&mut self, parts: Vec<u32>, span: SpanId, arena: &mut Vec<CheckedSourceBodyExpr>) -> Option<u32> {
-        let types = parts.iter().map(|part| arena[*part as usize].ty).collect();
-        let ty = self.sequence_type(types).ok()?;
-        Some(push(arena, span, ty, CheckedSourceBodyKind::Bundle { parts }))
-    }
-
     /// An arm's value as the lead of a bundle typed `declared`: a member of a sum stays
     /// itself (the bundle is typed by the sum, and lowering puts the member in the sum's
     /// shape, as for an exit's bundle); anything else is widened.
-    fn lead_to(&mut self, node: u32, declared: SourceType, span: SpanId, arena: &mut Vec<CheckedSourceBodyExpr>) -> Option<u32> {
+    fn lead_to(
+        &mut self,
+        node: u32,
+        declared: SourceType,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
         let ty = arena[node as usize].ty;
         if let SourceType::Sum { id } = declared
             && ty != declared
@@ -3788,11 +4171,17 @@ impl<'a> Checker<'a> {
     }
 
     /// Type a bundle's first part as `lead`, a sum one of whose members the part is.
-    fn bundle_lead_as(&mut self, bundle: u32, lead: SourceType, arena: &mut [CheckedSourceBodyExpr]) -> Option<()> {
+    fn bundle_lead_as(
+        &mut self,
+        bundle: u32,
+        lead: SourceType,
+        arena: &mut [CheckedSourceBodyExpr],
+    ) -> Option<()> {
         let CheckedSourceBodyKind::Bundle { parts } = &arena[bundle as usize].kind else {
             return Some(());
         };
-        let mut types: Vec<SourceType> = parts.iter().map(|part| arena[*part as usize].ty).collect();
+        let mut types: Vec<SourceType> =
+            parts.iter().map(|part| arena[*part as usize].ty).collect();
         if types.first() == Some(&lead) {
             return Some(());
         }
@@ -3803,15 +4192,28 @@ impl<'a> Checker<'a> {
 
     /// `node` as a value of `declared`: itself, or a number widened to the declared range.
     /// Anything else would be a conversion, which a bundle does not make.
-    fn widened_to(&mut self, node: u32, declared: SourceType, span: SpanId, arena: &mut Vec<CheckedSourceBodyExpr>) -> Option<u32> {
+    fn widened_to(
+        &mut self,
+        node: u32,
+        declared: SourceType,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
         let ty = arena[node as usize].ty;
         match (ty, declared) {
             _ if ty == declared => Some(node),
-            (SourceType::Integer { lower, upper }, SourceType::Integer { lower: low, upper: high })
-                if low <= lower && upper <= high =>
-            {
-                Some(push(arena, span, declared, CheckedSourceBodyKind::Widen { operand: node }))
-            }
+            (
+                SourceType::Integer { lower, upper },
+                SourceType::Integer {
+                    lower: low,
+                    upper: high,
+                },
+            ) if low <= lower && upper <= high => Some(push(
+                arena,
+                span,
+                declared,
+                CheckedSourceBodyKind::Widen { operand: node },
+            )),
             _ => None,
         }
     }
@@ -3832,7 +4234,8 @@ impl<'a> Checker<'a> {
         }
         // An exit that returns one variant of a sum result holds the sum, so every exit's
         // bundle has one type (lowering puts the member in the sum's shape).
-        let mut types: Vec<SourceType> = parts.iter().map(|part| arena[*part as usize].ty).collect();
+        let mut types: Vec<SourceType> =
+            parts.iter().map(|part| arena[*part as usize].ty).collect();
         if let Some(result @ SourceType::Sum { id }) = self.recording_result
             && types[0] != result
             && self.sum_variants(id).ok()?.contains(&types[0])
@@ -3840,12 +4243,21 @@ impl<'a> Checker<'a> {
             types[0] = result;
         }
         let ty = self.sequence_type(types).ok()?;
-        Some(push(arena, span, ty, CheckedSourceBodyKind::Bundle { parts }))
+        Some(push(
+            arena,
+            span,
+            ty,
+            CheckedSourceBodyKind::Bundle { parts },
+        ))
     }
 
     /// The root of a body recorded in bundle mode, `return b`, as `return b.0` with outputs
     /// `b.1..`: the shape every consumer reads.
-    fn unbundle_root(&mut self, root: u32, arena: &mut Vec<CheckedSourceBodyExpr>) -> Option<(u32, Vec<u32>)> {
+    fn unbundle_root(
+        &mut self,
+        root: u32,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<(u32, Vec<u32>)> {
         let CheckedSourceBodyKind::Block { statements, result } = &arena[root as usize].kind else {
             return None;
         };
@@ -3867,28 +4279,68 @@ impl<'a> Checker<'a> {
         let parts: Vec<u32> = types
             .iter()
             .enumerate()
-            .map(|(index, ty)| push(arena, span, *ty, CheckedSourceBodyKind::Part { bundle, index: index as u32 }))
+            .map(|(index, ty)| {
+                push(
+                    arena,
+                    span,
+                    *ty,
+                    CheckedSourceBodyKind::Part {
+                        bundle,
+                        index: index as u32,
+                    },
+                )
+            })
             .collect();
         let value = parts[0];
-        let ret = push(arena, span, types[0], CheckedSourceBodyKind::Return { value });
-        let block = push(arena, span, types[0], CheckedSourceBodyKind::Block { statements: vec![ret], result: ret });
+        let ret = push(
+            arena,
+            span,
+            types[0],
+            CheckedSourceBodyKind::Return { value },
+        );
+        let block = push(
+            arena,
+            span,
+            types[0],
+            CheckedSourceBodyKind::Block {
+                statements: vec![ret],
+                result: ret,
+            },
+        );
         Some((block, parts[1..].to_vec()))
     }
 
     /// The two locals a loop that can `return` carries: `%done` (0 until a pass returns) and
     /// `%ret` (the value returned, never read before). A loop inside another that can return
     /// is refused: the rest of the outer pass would need the same guard.
-    fn begin_exit_state(&mut self, span: SpanId, arena: &mut Vec<CheckedSourceBodyExpr>, scope: &mut Scope<'a>) -> Option<()> {
+    fn begin_exit_state(
+        &mut self,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &mut Scope<'a>,
+    ) -> Option<()> {
         if Self::exit_state(scope).is_some() {
             return None;
         }
         let result = self.recording_result?;
-        let flag = SourceType::Integer { lower: I256::ZERO, upper: I256::ONE };
-        let done = push(arena, span, flag, CheckedSourceBodyKind::Integer(I256::ZERO));
+        let flag = SourceType::Integer {
+            lower: I256::ZERO,
+            upper: I256::ONE,
+        };
+        let done = push(
+            arena,
+            span,
+            flag,
+            CheckedSourceBodyKind::Integer(I256::ZERO),
+        );
         let ret = match result {
-            SourceType::Integer { lower, .. } => push(arena, span, result, CheckedSourceBodyKind::Integer(lower)),
+            SourceType::Integer { lower, .. } => {
+                push(arena, span, result, CheckedSourceBodyKind::Integer(lower))
+            }
             SourceType::Unit => push(arena, span, result, CheckedSourceBodyKind::Unit),
-            SourceType::Aggregate { .. } | SourceType::Sum { .. } => push(arena, span, result, CheckedSourceBodyKind::Undefined),
+            SourceType::Aggregate { .. } | SourceType::Sum { .. } => {
+                push(arena, span, result, CheckedSourceBodyKind::Undefined)
+            }
             _ => return None,
         };
         scope.push(("%done", done));
@@ -3918,7 +4370,11 @@ impl<'a> Checker<'a> {
         // Both values are already computed, each where it ran: the choice has empty arms, so
         // an effect that led to either is not run again or refused.
         let at = arena.len() as u32;
-        let region = SelectRegion { then_start: at, else_start: at, exclusive: true };
+        let region = SelectRegion {
+            then_start: at,
+            else_start: at,
+            exclusive: true,
+        };
         self.select_node(&test, ret, value, span, Some(region), arena)
     }
 
@@ -4005,7 +4461,14 @@ impl<'a> Checker<'a> {
             let else_start = arena.len() as u32;
             let mut inside = scope.clone();
             let mut returns = Vec::new();
-            self.record_statements(rest, parameter_count, depth, arena, &mut inside, &mut returns)?;
+            self.record_statements(
+                rest,
+                parameter_count,
+                depth,
+                arena,
+                &mut inside,
+                &mut returns,
+            )?;
             if !returns.is_empty() {
                 return None;
             }
@@ -4024,8 +4487,13 @@ impl<'a> Checker<'a> {
                 changed = found;
                 continue;
             }
-            let region = SelectRegion { then_start, else_start, exclusive: true };
-            let chosen = self.select_node(&exit, then_value, else_value, span, Some(region), arena)?;
+            let region = SelectRegion {
+                then_start,
+                else_start,
+                exclusive: true,
+            };
+            let chosen =
+                self.select_node(&exit, then_value, else_value, span, Some(region), arena)?;
             self.unpack_changed(&changed, 0, chosen, scope, span, arena)?;
             return Some(());
         }
@@ -4107,20 +4575,41 @@ impl<'a> Checker<'a> {
         let zero = push_integer(arena, span, I256::ZERO);
         let mut flags = Vec::new();
         for test in &tests {
-            let ExitTest::Compare { relation, left, right, upper } = test else {
+            let ExitTest::Compare {
+                relation,
+                left,
+                right,
+                upper,
+            } = test
+            else {
                 return Some(tests);
             };
             let flag = match (relation, upper) {
                 (Relation::Within | Relation::Outside, Some(upper)) => {
-                    let below = ExitTest::Compare { relation: Relation::GreaterOrEqual, left: *left, right: *right, upper: None };
-                    let above = ExitTest::Compare { relation: Relation::LessOrEqual, left: *left, right: *upper, upper: None };
+                    let below = ExitTest::Compare {
+                        relation: Relation::GreaterOrEqual,
+                        left: *left,
+                        right: *right,
+                        upper: None,
+                    };
+                    let above = ExitTest::Compare {
+                        relation: Relation::LessOrEqual,
+                        left: *left,
+                        right: *upper,
+                        upper: None,
+                    };
                     let a = self.select_node(&below, one, zero, span, None, arena)?;
                     let b = self.select_node(&above, one, zero, span, None, arena)?;
                     let start = arena.len();
-                    let sum = record_arithmetic(CheckedArithmetic::Add, span, start, (a, b), arena)?;
+                    let sum =
+                        record_arithmetic(CheckedArithmetic::Add, span, start, (a, b), arena)?;
                     let two = push_integer(arena, span, I256::from(2));
                     let both = ExitTest::Compare {
-                        relation: if *relation == Relation::Within { Relation::Equal } else { Relation::Less },
+                        relation: if *relation == Relation::Within {
+                            Relation::Equal
+                        } else {
+                            Relation::Less
+                        },
                         left: sum,
                         right: two,
                         upper: None,
@@ -4142,7 +4631,12 @@ impl<'a> Checker<'a> {
             super::guards::Connective::Or => (Relation::GreaterOrEqual, 1),
         };
         let right = push_integer(arena, span, I256::from(bound));
-        Some(vec![ExitTest::Compare { relation, left: sum, right, upper: None }])
+        Some(vec![ExitTest::Compare {
+            relation,
+            left: sum,
+            right,
+            upper: None,
+        }])
     }
 
     /// Inside the arm a test guards, the number it compares is known to satisfy it: the name is
@@ -4159,7 +4653,13 @@ impl<'a> Checker<'a> {
         scope: &mut Scope<'a>,
     ) {
         use super::guards::Relation;
-        let ExitTest::Compare { relation, right, upper: member_upper, .. } = test else {
+        let ExitTest::Compare {
+            relation,
+            right,
+            upper: member_upper,
+            ..
+        } = test
+        else {
             return;
         };
         let Expr::Name(name) = &leaf.left.value else {
@@ -4178,10 +4678,15 @@ impl<'a> Checker<'a> {
                 Relation::Within | Relation::Outside => return,
             }
         };
-        let SourceType::Integer { lower: right_low, upper: right_high } = arena[*right as usize].ty else {
+        let SourceType::Integer {
+            lower: right_low,
+            upper: right_high,
+        } = arena[*right as usize].ty
+        else {
             return;
         };
-        let Some(node) = self.record_name(name, leaf.left.span_id, parameter_count, arena, scope) else {
+        let Some(node) = self.record_name(name, leaf.left.span_id, parameter_count, arena, scope)
+        else {
             return;
         };
         let SourceType::Integer { lower, upper } = arena[node as usize].ty else {
@@ -4190,12 +4695,16 @@ impl<'a> Checker<'a> {
         let (mut low, mut high) = (lower, upper);
         match relation {
             Relation::Less => {
-                let Some(bound) = right_high.checked_sub(I256::ONE) else { return };
+                let Some(bound) = right_high.checked_sub(I256::ONE) else {
+                    return;
+                };
                 high = high.min(bound);
             }
             Relation::LessOrEqual => high = high.min(right_high),
             Relation::Greater => {
-                let Some(bound) = right_low.checked_add(I256::ONE) else { return };
+                let Some(bound) = right_low.checked_add(I256::ONE) else {
+                    return;
+                };
                 low = low.max(bound);
             }
             Relation::GreaterOrEqual => low = low.max(right_low),
@@ -4206,7 +4715,12 @@ impl<'a> Checker<'a> {
             // `x is in D` holds: between the domain's two bounds.
             Relation::Within => {
                 let Some(top) = member_upper else { return };
-                let SourceType::Integer { upper: top_high, .. } = arena[*top as usize].ty else { return };
+                let SourceType::Integer {
+                    upper: top_high, ..
+                } = arena[*top as usize].ty
+                else {
+                    return;
+                };
                 low = low.max(right_low);
                 high = high.min(top_high);
             }
@@ -4218,7 +4732,10 @@ impl<'a> Checker<'a> {
         let widened = push(
             arena,
             leaf.left.span_id,
-            SourceType::Integer { lower: low, upper: high },
+            SourceType::Integer {
+                lower: low,
+                upper: high,
+            },
             CheckedSourceBodyKind::Widen { operand: node },
         );
         // A local is narrowed where it stands, so an assignment in the arm reaches it; a parameter
@@ -4402,21 +4919,32 @@ impl<'a> Checker<'a> {
                 Statement::Assign(assign) => matches!(assign.place.value, Expr::Select(_)),
                 Statement::When(inner) => {
                     calls(&inner.then_block.value.statements)
-                        || inner.else_branch.as_ref().is_some_and(|branch| calls(&branch.block.value.statements))
+                        || inner
+                            .else_branch
+                            .as_ref()
+                            .is_some_and(|branch| calls(&branch.block.value.statements))
                 }
                 _ => false,
             })
         }
         calls(&when.then_block.value.statements)
-            || when.else_branch.as_ref().is_some_and(|branch| calls(&branch.block.value.statements))
+            || when
+                .else_branch
+                .as_ref()
+                .is_some_and(|branch| calls(&branch.block.value.statements))
     }
 
     fn case_runs_calls(when: &WhenIsStatement) -> bool {
         let calls = |statements: &[Spanned<Statement>]| {
-            statements.iter().any(|statement| matches!(statement.value, Statement::Expression(_)))
+            statements
+                .iter()
+                .any(|statement| matches!(statement.value, Statement::Expression(_)))
         };
         calls(&when.then_block.value.statements)
-            || when.else_branch.as_ref().is_some_and(|branch| calls(&branch.block.value.statements))
+            || when
+                .else_branch
+                .as_ref()
+                .is_some_and(|branch| calls(&branch.block.value.statements))
     }
 
     /// The member test of [`Self::record_effect_when`]: a `Match` whose arms hold the calls and
@@ -4450,26 +4978,52 @@ impl<'a> Checker<'a> {
         let mut inside = scope.clone();
         self.bind_fields(subject, schema, pattern.fields.as_ref(), arena, &mut inside)?;
         let bound = inside.clone();
-        self.record_fall_through_calls(&when.then_block.value.statements, parameter_count, depth, arena, &mut inside)?;
+        self.record_fall_through_calls(
+            &when.then_block.value.statements,
+            parameter_count,
+            depth,
+            arena,
+            &mut inside,
+        )?;
         if inside[..bound.len()] != bound[..] {
             return None;
         }
-        let then_unit = push(arena, when.when_keyword, SourceType::Unit, CheckedSourceBodyKind::Unit);
+        let then_unit = push(
+            arena,
+            when.when_keyword,
+            SourceType::Unit,
+            CheckedSourceBodyKind::Unit,
+        );
         let other_start = arena.len() as u32;
         if let Some(branch) = &when.else_branch {
             let mut inside = scope.clone();
             let before = inside.clone();
-            self.record_fall_through_calls(&branch.block.value.statements, parameter_count, depth, arena, &mut inside)?;
+            self.record_fall_through_calls(
+                &branch.block.value.statements,
+                parameter_count,
+                depth,
+                arena,
+                &mut inside,
+            )?;
             if inside[..kept] != before[..kept] {
                 return None;
             }
         }
-        let else_unit = push(arena, when.when_keyword, SourceType::Unit, CheckedSourceBodyKind::Unit);
+        let else_unit = push(
+            arena,
+            when.when_keyword,
+            SourceType::Unit,
+            CheckedSourceBodyKind::Unit,
+        );
         let arms = members
             .into_iter()
             .map(|member| CheckedSourceMatchArm {
                 schema: member as u32,
-                body: if member == schema { then_unit } else { else_unit },
+                body: if member == schema {
+                    then_unit
+                } else {
+                    else_unit
+                },
             })
             .collect();
         push(
@@ -4479,7 +5033,11 @@ impl<'a> Checker<'a> {
             CheckedSourceBodyKind::Match {
                 subject,
                 arms,
-                region: Some(MatchRegion { member_body: then_unit, member_start, other_start }),
+                region: Some(MatchRegion {
+                    member_body: then_unit,
+                    member_start,
+                    other_start,
+                }),
             },
         );
         Some(())
@@ -4525,9 +5083,23 @@ impl<'a> Checker<'a> {
                 }
             }
             let narrowed = inside.clone();
-            self.record_fall_through_calls(&when.then_block.value.statements, parameter_count, depth, arena, &mut inside)?;
+            self.record_fall_through_calls(
+                &when.then_block.value.statements,
+                parameter_count,
+                depth,
+                arena,
+                &mut inside,
+            )?;
             let mut found: Vec<usize> = (0..kept).filter(|&i| inside[i] != narrowed[i]).collect();
-            let then_value = self.arm_bundle(None, &changed, &inside, &narrowed, scope, when.when_keyword, arena)?;
+            let then_value = self.arm_bundle(
+                None,
+                &changed,
+                &inside,
+                &narrowed,
+                scope,
+                when.when_keyword,
+                arena,
+            )?;
             let else_start = arena.len() as u32;
             let mut inside = scope.clone();
             if else_truth {
@@ -4537,12 +5109,26 @@ impl<'a> Checker<'a> {
             }
             let narrowed = inside.clone();
             if let Some(branch) = &when.else_branch {
-                self.record_fall_through_calls(&branch.block.value.statements, parameter_count, depth, arena, &mut inside)?;
+                self.record_fall_through_calls(
+                    &branch.block.value.statements,
+                    parameter_count,
+                    depth,
+                    arena,
+                    &mut inside,
+                )?;
             }
             found.extend((0..kept).filter(|&i| inside[i] != narrowed[i]));
             found.sort_unstable();
             found.dedup();
-            let else_value = self.arm_bundle(None, &changed, &inside, &narrowed, scope, when.when_keyword, arena)?;
+            let else_value = self.arm_bundle(
+                None,
+                &changed,
+                &inside,
+                &narrowed,
+                scope,
+                when.when_keyword,
+                arena,
+            )?;
             if found != changed {
                 // A second pass must find what the first did.
                 if pass == 1 {
@@ -4554,8 +5140,19 @@ impl<'a> Checker<'a> {
                 changed = found;
                 continue;
             }
-            let region = SelectRegion { then_start, else_start, exclusive: true };
-            let chosen = self.select_node(test, then_value, else_value, when.when_keyword, Some(region), arena)?;
+            let region = SelectRegion {
+                then_start,
+                else_start,
+                exclusive: true,
+            };
+            let chosen = self.select_node(
+                test,
+                then_value,
+                else_value,
+                when.when_keyword,
+                Some(region),
+                arena,
+            )?;
             self.unpack_changed(&changed, 0, chosen, scope, when.when_keyword, arena)?;
             return Some(());
         }
@@ -4589,7 +5186,11 @@ impl<'a> Checker<'a> {
             types.push(arena[value as usize].ty);
         }
         for &index in changed {
-            let node = if inside[index] != narrowed[index] { inside[index].1 } else { before[index].1 };
+            let node = if inside[index] != narrowed[index] {
+                inside[index].1
+            } else {
+                before[index].1
+            };
             let declared = arena[before[index].1 as usize].ty;
             // A member where the local holds a sum (`%ret` given `Gone` of a `Pick`) stays itself:
             // the bundle is typed by the sum, and lowering puts the member in the sum's shape.
@@ -4597,7 +5198,12 @@ impl<'a> Checker<'a> {
             types.push(declared);
         }
         let ty = self.sequence_type(types).ok()?;
-        Some(push(arena, span, ty, CheckedSourceBodyKind::Bundle { parts }))
+        Some(push(
+            arena,
+            span,
+            ty,
+            CheckedSourceBodyKind::Bundle { parts },
+        ))
     }
 
     /// After a conditional whose arms changed `changed`: each names its part of `chosen`.
@@ -4613,7 +5219,15 @@ impl<'a> Checker<'a> {
         for (part, &index) in changed.iter().enumerate() {
             let ty = arena[scope[index].1 as usize].ty;
             let index_of = u32::try_from(first + part).ok()?;
-            scope[index].1 = push(arena, span, ty, CheckedSourceBodyKind::Part { bundle: chosen, index: index_of });
+            scope[index].1 = push(
+                arena,
+                span,
+                ty,
+                CheckedSourceBodyKind::Part {
+                    bundle: chosen,
+                    index: index_of,
+                },
+            );
         }
         Some(())
     }
@@ -4629,7 +5243,14 @@ impl<'a> Checker<'a> {
         scope: &mut Scope<'a>,
     ) -> Option<()> {
         let mut returns = Vec::new();
-        self.record_statements(statements, parameter_count, depth + 1, arena, scope, &mut returns)?;
+        self.record_statements(
+            statements,
+            parameter_count,
+            depth + 1,
+            arena,
+            scope,
+            &mut returns,
+        )?;
         returns.is_empty().then_some(())
     }
 
@@ -4812,7 +5433,10 @@ impl<'a> Checker<'a> {
             .or_else(|| self.sum_of(arena, bodies()))
             .or_else(|| self.sum_of_generic(arena, bodies()))
             // The function's own result sum (`text String(alloc) .. or ListFailure(alloc)`).
-            .or_else(|| self.recording_result.filter(|ty| matches!(ty, SourceType::Sum { .. })))?;
+            .or_else(|| {
+                self.recording_result
+                    .filter(|ty| matches!(ty, SourceType::Sum { .. }))
+            })?;
         Some(push(
             arena,
             when.when_keyword,
@@ -4840,11 +5464,18 @@ impl<'a> Checker<'a> {
     ) -> Option<u32> {
         let locals = scope.len();
         let mut returns = Vec::new();
-        self.record_statements(statements, parameter_count, depth, arena, scope, &mut returns)?;
+        self.record_statements(
+            statements,
+            parameter_count,
+            depth,
+            arena,
+            scope,
+            &mut returns,
+        )?;
         scope.truncate(locals);
         match arena[*returns.last()? as usize].kind {
             CheckedSourceBodyKind::Return { value } => Some(value),
-            _ => None
+            _ => None,
         }
     }
 
@@ -4870,15 +5501,29 @@ impl<'a> Checker<'a> {
                 return None;
             };
             let instance = self.module.instances.get(id as usize)?;
-            if !matches!(instance.head, CheckedSourceInstanceHead::Slice | CheckedSourceInstanceHead::Array { .. }) {
+            if !matches!(
+                instance.head,
+                CheckedSourceInstanceHead::Slice | CheckedSourceInstanceHead::Array { .. }
+            ) {
                 return None;
             }
             let element = *instance.arguments.first()?;
-            let index = self.record_expr(&select.index, parameter_count, depth + 1, arena, scope)?;
-            let value = self.record_expr(&assign.value, parameter_count, depth + 1, arena, scope)?;
+            let index =
+                self.record_expr(&select.index, parameter_count, depth + 1, arena, scope)?;
+            let value =
+                self.record_expr(&assign.value, parameter_count, depth + 1, arena, scope)?;
             let value = self.coerce(value, element, assign.value.span_id, arena)?;
             self.recording_effects = true;
-            push(arena, assign.place.span_id, SourceType::Unit, CheckedSourceBodyKind::Store { pointer: base, index, value });
+            push(
+                arena,
+                assign.place.span_id,
+                SourceType::Unit,
+                CheckedSourceBodyKind::Store {
+                    pointer: base,
+                    index,
+                    value,
+                },
+            );
             return Some(());
         }
         let (root, path) = assign::split_place(&assign.place)?;
@@ -5061,13 +5706,21 @@ impl<'a> Checker<'a> {
             let instance = self.module.instances.get(id as usize)?;
             let numbers = matches!(instance.head, CheckedSourceInstanceHead::Array { .. })
                 && instance.arguments.first().is_some_and(|element| {
-                    matches!(element, SourceType::Integer { .. }) || self.domain_bounds_of(*element).is_some()
+                    matches!(element, SourceType::Integer { .. })
+                        || self.domain_bounds_of(*element).is_some()
                 });
-            let empty = self.text_of(body.span_id).is_some_and(|text| text.trim() == "()");
+            let empty = self
+                .text_of(body.span_id)
+                .is_some_and(|text| text.trim() == "()");
             if !numbers || !empty {
                 return None;
             }
-            return Some(push(arena, expression.span_id, SourceType::Unit, CheckedSourceBodyKind::Unit));
+            return Some(push(
+                arena,
+                expression.span_id,
+                SourceType::Unit,
+                CheckedSourceBodyKind::Unit,
+            ));
         };
         let first = self.record_expr(start, parameter_count, depth + 1, arena, scope)?;
         let last = self.record_expr(end, parameter_count, depth + 1, arena, scope)?;
@@ -5088,7 +5741,8 @@ impl<'a> Checker<'a> {
         // A loop with an invariant is checked once whatever its count, so it is recorded once too:
         // unrolled, its conversions would be counted once per pass.
         if invariant.is_none()
-            && let (Some(low), Some(high)) = (known_integer(arena, first), known_integer(arena, last))
+            && let (Some(low), Some(high)) =
+                (known_integer(arena, first), known_integer(arena, last))
         {
             if low > high {
                 return Some(unit(arena));
@@ -5102,7 +5756,16 @@ impl<'a> Checker<'a> {
                     let locals = scope.len();
                     let counter = push_integer(arena, binder.span_id, number);
                     scope.push((binder.value.as_str(), counter));
-                    self.record_for_pass(body, exits, locals, expression.span_id, parameter_count, depth, arena, scope)?;
+                    self.record_for_pass(
+                        body,
+                        exits,
+                        locals,
+                        expression.span_id,
+                        parameter_count,
+                        depth,
+                        arena,
+                        scope,
+                    )?;
                     scope.truncate(locals);
                     if number == high {
                         break;
@@ -5131,7 +5794,16 @@ impl<'a> Checker<'a> {
             CheckedSourceBodyKind::LoopCounter,
         );
         scope.push((binder.value.as_str(), counter));
-        let probed = self.record_for_pass(body, exits, outer.len(), expression.span_id, parameter_count, depth, arena, scope);
+        let probed = self.record_for_pass(
+            body,
+            exits,
+            outer.len(),
+            expression.span_id,
+            parameter_count,
+            depth,
+            arena,
+            scope,
+        );
         let changed: Vec<usize> = (0..outer.len())
             .filter(|index| scope.get(*index) != outer.get(*index))
             .collect();
@@ -5152,7 +5824,10 @@ impl<'a> Checker<'a> {
             let initial = outer[index].1;
             let ty = arena[initial as usize].ty;
             // A number, or a record or sum (carried as its registers).
-            let (SourceType::Integer { .. } | SourceType::Aggregate { .. } | SourceType::Sum { .. }) = ty else {
+            let (SourceType::Integer { .. }
+            | SourceType::Aggregate { .. }
+            | SourceType::Sum { .. }) = ty
+            else {
                 return None;
             };
             let placeholder = push(
@@ -5169,13 +5844,28 @@ impl<'a> Checker<'a> {
             });
         }
         scope.push((binder.value.as_str(), counter));
-        self.record_for_pass(body, exits, outer.len(), expression.span_id, parameter_count, depth, arena, scope)?;
+        self.record_for_pass(
+            body,
+            exits,
+            outer.len(),
+            expression.span_id,
+            parameter_count,
+            depth,
+            arena,
+            scope,
+        )?;
         for (carry, &index) in carried.iter_mut().zip(&changed) {
             carry.next = scope[index].1;
             // What a pass leaves must fit what the next one assumes. A record is carried whole:
             // what the pass leaves is the same record type.
-            let (placeholder_ty, next_ty) = (arena[carry.placeholder as usize].ty, arena[carry.next as usize].ty);
-            if matches!(placeholder_ty, SourceType::Aggregate { .. } | SourceType::Sum { .. }) {
+            let (placeholder_ty, next_ty) = (
+                arena[carry.placeholder as usize].ty,
+                arena[carry.next as usize].ty,
+            );
+            if matches!(
+                placeholder_ty,
+                SourceType::Aggregate { .. } | SourceType::Sum { .. }
+            ) {
                 if placeholder_ty != next_ty {
                     return None;
                 }
@@ -5272,7 +5962,10 @@ impl<'a> Checker<'a> {
         let entry = arena.len();
         let first_left = self.record_expr(left, parameter_count, depth + 1, arena, scope)?;
         let first_right = self.record_expr(right, parameter_count, depth + 1, arena, scope)?;
-        let never = match (known_integer(arena, first_left), known_integer(arena, first_right)) {
+        let never = match (
+            known_integer(arena, first_left),
+            known_integer(arena, first_right),
+        ) {
             (Some(left), Some(right)) => {
                 let fails = match comparison {
                     InfixOperator::Equal => left != right,
@@ -5303,10 +5996,18 @@ impl<'a> Checker<'a> {
             let initial = outer[index].1;
             let ty = arena[initial as usize].ty;
             // A number, or a record or sum (carried as its registers).
-            let (SourceType::Integer { .. } | SourceType::Aggregate { .. } | SourceType::Sum { .. }) = ty else {
+            let (SourceType::Integer { .. }
+            | SourceType::Aggregate { .. }
+            | SourceType::Sum { .. }) = ty
+            else {
                 return None;
             };
-            let placeholder = push(arena, expression.span_id, ty, CheckedSourceBodyKind::LoopCarried);
+            let placeholder = push(
+                arena,
+                expression.span_id,
+                ty,
+                CheckedSourceBodyKind::LoopCarried,
+            );
             scope[index].1 = placeholder;
             carried.push(CheckedSourceLoopCarry {
                 placeholder,
@@ -5329,8 +6030,14 @@ impl<'a> Checker<'a> {
             carry.next = scope[index].1;
             // What a pass leaves must fit what the next one assumes. A record is carried whole:
             // what the pass leaves is the same record type.
-            let (placeholder_ty, next_ty) = (arena[carry.placeholder as usize].ty, arena[carry.next as usize].ty);
-            if matches!(placeholder_ty, SourceType::Aggregate { .. } | SourceType::Sum { .. }) {
+            let (placeholder_ty, next_ty) = (
+                arena[carry.placeholder as usize].ty,
+                arena[carry.next as usize].ty,
+            );
+            if matches!(
+                placeholder_ty,
+                SourceType::Aggregate { .. } | SourceType::Sum { .. }
+            ) {
                 if placeholder_ty != next_ty {
                     return None;
                 }
@@ -5434,8 +6141,13 @@ impl<'a> Checker<'a> {
                 changed = found;
                 continue;
             }
-            let region = SelectRegion { then_start, else_start, exclusive: true };
-            let chosen = self.select_node(&test, then_value, else_value, span, Some(region), arena)?;
+            let region = SelectRegion {
+                then_start,
+                else_start,
+                exclusive: true,
+            };
+            let chosen =
+                self.select_node(&test, then_value, else_value, span, Some(region), arena)?;
             return self.unpack_changed(&changed, 0, chosen, scope, span, arena);
         }
         None
@@ -5487,13 +6199,28 @@ impl<'a> Checker<'a> {
     ) -> Option<u32> {
         let union = self.discriminant_union(base)?;
         let subject = self.record_expr(base, parameter_count, depth, arena, scope)?;
-        let literal = |checker: &Self, arena: &mut Vec<CheckedSourceBodyExpr>, schema: usize| -> Option<u32> {
-            Some(match checker.module.layouts.get(schema)?.schema.discriminant.as_ref()? {
-                crate::Discriminant::Integer(value) => push_integer(arena, span, *value),
-                crate::Discriminant::Text(text) => {
-                    push(arena, span, SourceType::Text, CheckedSourceBodyKind::Text(text.clone()))
-                }
-            })
+        let literal = |checker: &Self,
+                       arena: &mut Vec<CheckedSourceBodyExpr>,
+                       schema: usize|
+         -> Option<u32> {
+            Some(
+                match checker
+                    .module
+                    .layouts
+                    .get(schema)?
+                    .schema
+                    .discriminant
+                    .as_ref()?
+                {
+                    crate::Discriminant::Integer(value) => push_integer(arena, span, *value),
+                    crate::Discriminant::Text(text) => push(
+                        arena,
+                        span,
+                        SourceType::Text,
+                        CheckedSourceBodyKind::Text(text.clone()),
+                    ),
+                },
+            )
         };
         let known = match (&arena[subject as usize].kind, arena[subject as usize].ty) {
             (CheckedSourceBodyKind::Construct { schema, .. }, _) => Some(*schema as usize),
@@ -5515,10 +6242,22 @@ impl<'a> Checker<'a> {
         let mut arms = Vec::with_capacity(variants.len());
         for schema in variants {
             let body = literal(self, arena, schema)?;
-            arms.push(CheckedSourceMatchArm { schema: schema as u32, body });
+            arms.push(CheckedSourceMatchArm {
+                schema: schema as u32,
+                body,
+            });
         }
         let ty = join(arena, arms.iter().map(|arm| arm.body))?;
-        Some(push(arena, span, ty, CheckedSourceBodyKind::Match { subject, arms, region: None }))
+        Some(push(
+            arena,
+            span,
+            ty,
+            CheckedSourceBodyKind::Match {
+                subject,
+                arms,
+                region: None,
+            },
+        ))
     }
 
     fn record_name(

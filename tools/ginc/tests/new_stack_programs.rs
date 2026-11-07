@@ -53,7 +53,7 @@ fn case(stdin: &str, stdout: &str, status: i32) -> Case {
 fn build_program(name: &str) -> (tempfile::TempDir, PathBuf) {
     let source = std::fs::read_to_string(program_directory(name).join("main.gin")).unwrap();
     let directory = tempfile::tempdir().unwrap();
-    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/core");
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     std::os::unix::fs::symlink(core.canonicalize().unwrap(), directory.path().join("core"))
         .unwrap();
     std::fs::write(

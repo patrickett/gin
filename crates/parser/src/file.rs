@@ -1,18 +1,18 @@
 //! Explicit body stack: parsing nested declarations does not recurse.
 
+use ast::{
+    Binding, BindingOperator, BindingValue, Block, ElseBranch, Expr, FieldAttribute, Item,
+    ReturnStatement, SpanId, Spanned, Statement, TypeMember,
+};
 use diagnostic::Diagnostic;
 use diagnostic::code::SyntaxCode;
-use ast::{
-    Binding, BindingOperator, BindingValue, Block, ElseBranch, Expr, FieldAttribute,
-    Item, ReturnStatement, SpanId, Spanned, Statement, TypeMember,
-};
 use lexer::TokenKind as Token;
 
 use crate::ParseFailure;
 use crate::cursor::{Cursor, ParseError, ParseResult};
 use crate::declaration::{BindingContext, ParsedBinding};
-use crate::when::WhenHead;
 use crate::types::{ParsedType, PendingHas};
+use crate::when::WhenHead;
 
 pub(crate) struct PendingBody {
     pub binding: Binding,
@@ -157,7 +157,8 @@ impl Cursor<'_, '_> {
             _ if matches!(bodies.last(), Some(Body::Has(_))) => {
                 return Err(self.error("expected a simple named has member"));
             }
-            Some(Token::When) if in_statements(bodies) && self.parse_when_statement(items, bodies)? => {}
+            Some(Token::When)
+                if in_statements(bodies) && self.parse_when_statement(items, bodies)? => {}
             _ => {
                 let expression = self.parse_expression()?;
                 self.require_line_end()?;
@@ -269,18 +270,24 @@ impl Cursor<'_, '_> {
     fn complete_when(
         &mut self,
         items: &mut Vec<Spanned<Item>>,
-        bodies: &mut Vec<Body>,
+        bodies: &mut [Body],
         pending: PendingWhen,
         else_block: Option<Spanned<Block>>,
     ) -> ParseResult<()> {
         let then_block = pending.then_block.expect("the then-block is read first");
-        let end = else_block.as_ref().map_or(then_block.span_id, |block| block.span_id);
+        let end = else_block
+            .as_ref()
+            .map_or(then_block.span_id, |block| block.span_id);
         let else_branch = else_block.map(|block| ElseBranch {
             else_keyword: pending.else_keyword.expect("an else-block follows `else`"),
             block,
         });
         let start = pending.head.when_keyword;
-        let statement = self.node(pending.head.into_statement(then_block, else_branch), start, end);
+        let statement = self.node(
+            pending.head.into_statement(then_block, else_branch),
+            start,
+            end,
+        );
         append_statement(items, bodies, statement);
         Ok(())
     }
@@ -440,7 +447,10 @@ impl Cursor<'_, '_> {
         match self.parse_binding(BindingContext::Member)? {
             ParsedBinding::Complete(mut binding) => {
                 binding.span_id = self.spans.merge(
-                    attributes.first().expect("attribute starts with '#'").span_id,
+                    attributes
+                        .first()
+                        .expect("attribute starts with '#'")
+                        .span_id,
                     binding.span_id,
                 );
                 binding.value.attributes = attributes;
@@ -534,15 +544,11 @@ impl Cursor<'_, '_> {
         }
         let value = pending.finish(self)?.map(|value| value.expression);
         if self.current() == Some(Token::Thus) {
-            return Err(self.error(
-                "a claim is written in the header's `where` clause, not on a return",
-            ));
+            return Err(
+                self.error("a claim is written in the header's `where` clause, not on a return")
+            );
         }
-        Ok(self.node(
-            Statement::Return(ReturnStatement { value }),
-            start,
-            end,
-        ))
+        Ok(self.node(Statement::Return(ReturnStatement { value }), start, end))
     }
 
     fn close_body(&mut self, mut body: PendingBody) -> ParseResult<Spanned<Binding>> {
@@ -625,10 +631,7 @@ impl Cursor<'_, '_> {
         Ok(self.spans.merge(first, end))
     }
 
-    fn recover_indented_region(
-        &mut self,
-        end: ast::SpanId,
-    ) -> Result<ast::SpanId, ParseFailure> {
+    fn recover_indented_region(&mut self, end: ast::SpanId) -> Result<ast::SpanId, ParseFailure> {
         assert_eq!(self.current(), Some(Token::Indent));
         self.position += 1;
         self.recover_open_region(1, end)

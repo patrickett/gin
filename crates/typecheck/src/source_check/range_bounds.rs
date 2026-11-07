@@ -9,6 +9,8 @@
 //! Inside a generic body `r` is not known, so the query is some value of `r` (it is in the
 //! range). A function whose whole body is one such query is marked, so a call that knows the
 //! range (`Range(domain of Byte).max()`) answers with the exact number.
+use num_traits::ConstOne;
+
 use super::*;
 
 /// `#lower(T)` or `#upper(T)`, and the type parameter it reads.
@@ -41,9 +43,7 @@ impl<'a> Checker<'a> {
         match ty {
             SourceType::Integer { .. } => Ok(ty),
             other => {
-                let (lower, upper) = self
-                    .domain_bounds_of(other)
-                    .ok_or(SourceCheckError::Type)?;
+                let (lower, upper) = self.domain_bounds_of(other).ok_or(SourceCheckError::Type)?;
                 Ok(SourceType::Integer { lower, upper })
             }
         }
@@ -108,10 +108,12 @@ impl<'a> Checker<'a> {
         self.child(argument.span_id, written.span_id)?;
         let scope = self.generic_scope();
         // What a query reads is a type: a value (`#size(x)`) is not one.
-        let ty = self.resolve_type(written, &scope).map_err(|error| match error {
-            SourceCheckError::UnknownName => SourceCheckError::Unsupported,
-            other => other,
-        })?;
+        let ty = self
+            .resolve_type(written, &scope)
+            .map_err(|error| match error {
+                SourceCheckError::UnknownName => SourceCheckError::Unsupported,
+                other => other,
+            })?;
         if layout {
             return self.layout_query(ty, query.value == "alignment");
         }
@@ -148,8 +150,7 @@ impl<'a> Checker<'a> {
             let [statement] = block.statements.as_slice() else {
                 return None;
             };
-            let Statement::Return(ReturnStatement { value: Some(value) }) = &statement.value
-            else {
+            let Statement::Return(ReturnStatement { value: Some(value) }) = &statement.value else {
                 return None;
             };
             expression = value;

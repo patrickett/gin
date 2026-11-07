@@ -200,11 +200,10 @@ fn checker_edges(
         owners(name.split('.').next().unwrap_or(name))
     };
     let type_owners = |ty: SourceType, out: &mut Vec<usize>| {
-        if let SourceType::Aggregate { id } | SourceType::Sum { id } = ty {
-            if let Some(typecheck::CheckedSourceInstanceHead::Nominal { schema }) = file.instances.get(id as usize).map(|i| i.head) {
+        if let SourceType::Aggregate { id } | SourceType::Sum { id } = ty
+            && let Some(typecheck::CheckedSourceInstanceHead::Nominal { schema }) = file.instances.get(id as usize).map(|i| i.head) {
                 out.extend(schema_owners(schema as usize));
             }
-        }
     };
     let mut edges = Vec::new();
     let mut exact = BTreeSet::new();

@@ -316,10 +316,7 @@ impl<'s> OutputAttachment<'s> {
             }
             if let (SourceType::Aggregate { id }, Some(owner)) = (value.ty, value.owner) {
                 let mut children = checker.proof.owners[owner].children.clone();
-                match checker.field_requirements(id, &mut children, true) {
-                    Err(SourceCheckError::Budget) => return Err(SourceCheckError::Budget),
-                    _ => {}
-                }
+                if let Err(SourceCheckError::Budget) = checker.field_requirements(id, &mut children, true) { return Err(SourceCheckError::Budget) }
                 // A dependent array the callee built (`data ref [element; len]`) is as long as
                 // the length it was built with, as for an array handed in.
                 checker.set_input_extents(id, &children);

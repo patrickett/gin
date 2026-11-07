@@ -766,11 +766,11 @@ fn a_deref_that_would_move_a_linear_value_is_refused() {
     assert!(!output.status.success(), "{output:?}");
 }
 
-/// The draft `modules/core` library lowers and links whole, and a program over it runs.
+/// The draft `core` library lowers and links whole, and a program over it runs.
 #[test]
 fn the_whole_core_package_lowers_and_links() {
     let directory = tempfile::tempdir().unwrap();
-    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/core");
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     std::os::unix::fs::symlink(core.canonicalize().unwrap(), directory.path().join("core"))
         .unwrap();
     std::fs::write(
@@ -884,7 +884,7 @@ main:
 
 fn core_program(main: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
-    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/core");
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     std::os::unix::fs::symlink(core.canonicalize().unwrap(), directory.path().join("core"))
         .unwrap();
     std::fs::write(

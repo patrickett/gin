@@ -46,12 +46,11 @@ fn the_result_of_every_recorded_body_is_its_first_and_only_return() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|e| e == "gin") {
             let text = std::fs::read_to_string(&path).unwrap();
-            if let Ok(parsed) = parser::parse_strict(&text) {
-                if let Ok(file) = check_file(&parsed, Limits::default()) {
+            if let Ok(parsed) = parser::parse_strict(&text)
+                && let Ok(file) = check_file(&parsed, Limits::default()) {
                     blocks += assert_one_result(&file, &path.display().to_string());
                     files += 1;
                 }
-            }
         }
     }
     // Negative control: the check looked at something.

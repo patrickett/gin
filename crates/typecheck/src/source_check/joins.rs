@@ -181,9 +181,9 @@ impl<'a> Checker<'a> {
         let else_names = self.proof.names[..count].to_vec();
         let mut merged = Vec::with_capacity(count);
         let mut spans = Vec::new();
-        for index in 0..count {
+        for (index, (_, b)) in else_names.iter().copied().enumerate().take(count) {
             let (name, original) = frame.before.names[index];
-            let (a, b) = (then_end.names[index].1, else_names[index].1);
+            let a = then_end.names[index].1;
             // A literal has no identity, so a changed number is told apart by its bounds.
             let untouched = |value: Value| {
                 value.identity == original.identity
@@ -231,6 +231,8 @@ impl<'a> Checker<'a> {
     /// Drop what the branches declared: locals bound inside them end with the statement.
     fn leave_scope(&mut self, frame: &JoinFrame<'a>) {
         self.proof.names.truncate(frame.before.names.len());
-        self.proof.assignable.retain(|name| frame.assignable.contains(name));
+        self.proof
+            .assignable
+            .retain(|name| frame.assignable.contains(name));
     }
 }

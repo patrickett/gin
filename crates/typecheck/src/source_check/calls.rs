@@ -585,21 +585,15 @@ impl<'a> Checker<'a> {
                     claims.push((self.substitute(*member, &types)?, post.clone(), actual.clone()));
                 }
                 let seen = self.owner_view(value)?;
-                match seen.owner {
-                    Some(owner) => {
-                        self.proof.owners[owner].claims.extend(claims);
-                    }
-                    None => {}
+                if let Some(owner) = seen.owner {
+                    self.proof.owners[owner].claims.extend(claims);
                 }
             }
             // What the callee proved where it returned is a fact about this result.
             if !interface.postconditions.is_empty() {
                 let mut slots = actual.clone();
                 slots.push(value);
-                match self.constraints(&interface.postconditions, &mut slots, true) {
-                    Err(SourceCheckError::Budget) => return Err(SourceCheckError::Budget),
-                    _ => {}
-                }
+                if let Err(SourceCheckError::Budget) = self.constraints(&interface.postconditions, &mut slots, true) { return Err(SourceCheckError::Budget) }
             }
             values.push(self.attach_result_loans(&interface, &expressions, &actual, value)?);
         } else {
