@@ -8,8 +8,13 @@ repository = "https://github.com/patrickett/gin"
 
 [grammars.gin]
 repository = "https://github.com/patrickett/gin"
-rev = "c6ecb73f011f3d2de473938700d17543653c6cb5"
+rev = "3c346f0dc874fdd4dd7f56fa7353b0f24a4eb91a"
 path = "editors/tree-sitter-gin"
+
+[grammars.flask]
+repository = "https://github.com/patrickett/gin"
+rev = "3c346f0dc874fdd4dd7f56fa7353b0f24a4eb91a"
+path = "editors/tree-sitter-flask"
 
 [language_servers.ginlsp]
 name = "Gin Language Server"
