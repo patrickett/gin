@@ -523,7 +523,7 @@ pub fn reason_of(error: &Error) -> Json {
     }
 }
 
-pub fn value_json(program: &Program, value: &Value) -> Json {
+pub fn value_json(program: &Program<impl AsRef<[CheckedSourceModule]>>, value: &Value) -> Json {
     match value {
         Value::Unit => json!({"kind": "unit"}),
         Value::Integer(n) => match i64::try_from(n.as_i128()) {

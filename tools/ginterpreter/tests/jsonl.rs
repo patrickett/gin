@@ -100,7 +100,7 @@ fn an_oversized_request_is_refused_and_the_next_is_served() {
 #[test]
 fn quit_ends_the_session_and_output_is_deterministic() {
     let requests = [
-        json!({"id":1,"op":"$declare","source":"five() in 0 to 9: return 5\n"}),
+        json!({"id":1,"op":"$declare","source":"five() in 0 to 9: 5\n"}),
         json!({"id":2,"op":"$check","source":"f(n in 0 to 9) in 0 to 9: return n - 3\n"}),
         json!({"id":3,"op":"$quit"}),
         json!({"id":4,"op":"$describe"}),
@@ -150,7 +150,7 @@ fn a_flaw_has_a_code_an_exact_span_its_construct_and_the_claim() {
 
 #[test]
 fn a_correct_program_has_no_flaws() {
-    let reply = one(json!({"id":1,"op":"$check","source":"f(n in 0 to 9) in 0 to 9: return n\n"}));
+    let reply = one(json!({"id":1,"op":"$check","source":"f(n in 0 to 9) in 0 to 9: n\n"}));
     assert_eq!(reply["data"]["complete"], true);
     assert_eq!(reply["data"]["flaw_count"], 0);
     assert_eq!(reply["diagnostics"], json!([]));
@@ -168,7 +168,7 @@ fn a_syntax_error_is_a_parse_stage_flaw_with_a_span() {
 
 #[test]
 fn independent_flaws_are_all_reported_and_knock_ons_say_so() {
-    let source = "f(n in 0 to 9) in 0 to 9: return n - 3\ng(n in 0 to 9) in 0 to 9: return n + 5\nh(n in 0 to 9) in 0 to 9: return n\n";
+    let source = "f(n in 0 to 9) in 0 to 9: return n - 3\ng(n in 0 to 9) in 0 to 9: return n + 5\nh(n in 0 to 9) in 0 to 9: n\n";
     let reply = one(json!({"id":1,"op":"$check","source":source}));
     let flaws = reply["diagnostics"].as_array().unwrap();
     let named: Vec<(&str, Vec<&str>)> = flaws
@@ -254,7 +254,7 @@ fn holes_in_a_program_with_a_flaw_are_marked_incomplete() {
 #[test]
 fn an_expression_with_known_inputs_is_evaluated() {
     let replies = session(&[
-        json!({"id":1,"op":"$declare","source":"five() in 0 to 9: return 5\n"}),
+        json!({"id":1,"op":"$declare","source":"five() in 0 to 9: 5\n"}),
         json!({"id":2,"op":"$eval","expression":"five() + 1"}),
         json!({"id":3,"op":"$eval","call":"five","args":[]}),
     ]);
@@ -267,7 +267,7 @@ fn an_expression_with_known_inputs_is_evaluated() {
 
 #[test]
 fn records_and_sums_come_back_structured() {
-    let source = "#unrestricted\nPoint has\n    x in 0 to 9\n    y in 0 to 9\n\n#unrestricted\nMode is Quiet or Loud\n\nmake(a in 0 to 9) Point: return Point(x: a, y: 4)\n";
+    let source = "#unrestricted\nPoint has\n    x in 0 to 9\n    y in 0 to 9\n\n#unrestricted\nMode is .Quiet or .Loud\n\nmake(a in 0 to 9) Point: Point(x: a, y: 4)\n";
     let replies = session(&[
         json!({"id":1,"op":"$declare","source":source}),
         json!({"id":2,"op":"$eval","expression":"make(2)"}),
@@ -285,7 +285,7 @@ fn records_and_sums_come_back_structured() {
 
 #[test]
 fn an_unknown_input_is_named_as_the_reason() {
-    let source = "f(n in 0 to 9) in 0 to 9: return n\n";
+    let source = "f(n in 0 to 9) in 0 to 9: n\n";
     let reply = one(json!({"id":1,"op":"$eval","source":source,"call":"f","args":[null]}));
     assert_eq!(reply["data"]["known"], false);
     assert_eq!(reply["data"]["reason"]["kind"], "unknown_input");
@@ -299,7 +299,7 @@ fn an_unknown_input_is_named_as_the_reason() {
 
 #[test]
 fn a_reached_hole_gives_its_call_chain_and_an_untaken_one_never_fires() {
-    let source = "inner(a in 0 to 9) in 0 to 9: return #todo\nouter(a in 0 to 9) in 0 to 9: return when a < 5 then 4 else inner(a)\n";
+    let source = "inner(a in 0 to 9) in 0 to 9: return #todo\nouter(a in 0 to 9) in 0 to 9: when a < 5 then 4 else inner(a)\n";
     let taken = one(json!({"id":1,"op":"$eval","source":source,"call":"outer","args":[8]}));
     assert_eq!(taken["data"]["known"], false);
     assert_eq!(taken["data"]["reason"]["kind"], "hole_reached");
@@ -312,7 +312,7 @@ fn a_reached_hole_gives_its_call_chain_and_an_untaken_one_never_fires() {
 
 #[test]
 fn an_instruction_is_refused_by_name_only_when_reached() {
-    let source = format!("{TRAP}choose(n in 0 to 9) in 0 to 9: return when n < 5 then 1 else risky()\n");
+    let source = format!("{TRAP}choose(n in 0 to 9) in 0 to 9: when n < 5 then 1 else risky()\n");
     let untaken = one(json!({"id":1,"op":"$eval","source":source,"call":"choose","args":[3]}));
     assert_eq!(untaken["data"]["value"]["value"], 1);
     let taken = one(json!({"id":2,"op":"$eval","source":source,"call":"choose","args":[7]}));
@@ -342,7 +342,7 @@ fn a_flawed_expression_or_program_runs_nothing_and_reports_the_flaw() {
 fn a_package_entry_is_evaluated() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("mod.flask"), "#settings\nmodule: \"p\"\nversion: 0.1.0\n").unwrap();
-    std::fs::write(dir.path().join("main.gin"), "#entry\nstart() in 0 to 255: return 42\n").unwrap();
+    std::fs::write(dir.path().join("main.gin"), "#entry\nstart() in 0 to 255: 42\n").unwrap();
     let reply = one(json!({"id":1,"op":"$eval","entry":true,"path":dir.path().to_str().unwrap()}));
     assert_eq!(reply["data"]["value"]["value"], 42);
 }
@@ -352,7 +352,7 @@ fn a_package_entry_is_evaluated() {
 #[test]
 fn a_flawed_declaration_is_rejected_and_leaves_the_session_unchanged() {
     let replies = session(&[
-        json!({"id":1,"op":"$declare","source":"five() in 0 to 9: return 5\n"}),
+        json!({"id":1,"op":"$declare","source":"five() in 0 to 9: 5\n"}),
         json!({"id":2,"op":"$declare","source":BAD}),
         json!({"id":3,"op":"$scope"}),
         json!({"id":4,"op":"$eval","expression":"five()"}),
@@ -368,10 +368,10 @@ fn a_flawed_declaration_is_rejected_and_leaves_the_session_unchanged() {
 fn replace_remove_reset_and_load() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("lib.gin");
-    std::fs::write(&file, "two() in 0 to 9: return 2\n").unwrap();
+    std::fs::write(&file, "two() in 0 to 9: 2\n").unwrap();
     let replies = session(&[
-        json!({"id":1,"op":"$declare","source":"v() in 0 to 9: return 1\n"}),
-        json!({"id":2,"op":"$declare","source":"v() in 0 to 9: return 7\n"}),
+        json!({"id":1,"op":"$declare","source":"v() in 0 to 9: 1\n"}),
+        json!({"id":2,"op":"$declare","source":"v() in 0 to 9: 7\n"}),
         json!({"id":3,"op":"$eval","expression":"v()"}),
         json!({"id":4,"op":"$load","path":file.to_str().unwrap()}),
         json!({"id":5,"op":"$eval","expression":"v() + two()"}),
@@ -430,7 +430,7 @@ fn the_old_spellings_are_unknown_ops_that_suggest_the_dollar_spelling() {
 #[test]
 fn every_response_kind_is_the_dollar_name_of_its_operation() {
     let replies = session(&[
-        json!({"id":1,"op":"$declare","source":"five() in 0 to 9: return 5\n"}),
+        json!({"id":1,"op":"$declare","source":"five() in 0 to 9: 5\n"}),
         json!({"id":2,"op":"$check"}),
         json!({"id":3,"op":"$holes"}),
         json!({"id":4,"op":"$eval","expression":"five()"}),

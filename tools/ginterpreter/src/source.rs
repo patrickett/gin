@@ -30,6 +30,8 @@ pub struct Decl {
     pub start: usize,
     pub end: usize,
     pub params: Vec<ParamInfo>,
+    /// The result's name, as in `f() out in 0 to 9`.
+    pub binder: Option<String>,
     /// The result annotation as written.
     pub result: Option<String>,
     /// The `where` clause as written, and further result alternatives.
@@ -47,6 +49,7 @@ pub struct Member {
     pub start: usize,
     pub end: usize,
     pub params: Vec<ParamInfo>,
+    pub binder: Option<String>,
     pub result: Option<String>,
     pub contract: Option<String>,
     pub alternatives: Vec<String>,
@@ -114,6 +117,7 @@ pub fn declarations(file: &SourceFile) -> Vec<Decl> {
             start: marker.unwrap_or(start),
             end,
             params: binding.map(|b| params(file, b)).unwrap_or_default(),
+            binder: binding.and_then(|b| b.result_binder.as_ref().map(|n| n.value.clone())),
             result: binding.and_then(|b| b.annotation.as_ref().map(|a| text(file, a.span_id).trim().to_owned())),
             contract: binding.and_then(|b| b.contract.as_ref().map(|c| text(file, c.span_id).trim().to_owned())),
             alternatives: binding.map(|b| b.alternatives.iter().map(|a| text(file, a.span_id).trim().to_owned()).collect()).unwrap_or_default(),
@@ -152,6 +156,7 @@ pub fn declarations(file: &SourceFile) -> Vec<Decl> {
                                 start: span.start(),
                                 end: span.end(),
                                 params: params(file, b),
+                                binder: b.result_binder.as_ref().map(|n| n.value.clone()),
                                 result: b.annotation.as_ref().map(|a| text(file, a.span_id).trim().to_owned()),
                                 contract: b.contract.as_ref().map(|c| text(file, c.span_id).trim().to_owned()),
                                 alternatives: b.alternatives.iter().map(|a| text(file, a.span_id).trim().to_owned()).collect(),

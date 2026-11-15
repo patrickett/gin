@@ -14,7 +14,7 @@ use typecheck::{
 
 use crate::check::{Checked, show_type};
 use crate::image::Image;
-use crate::session::{check_once, value_json};
+use crate::session::value_json;
 use crate::source::Decl;
 
 /// Why something cannot be said yet, as data.
@@ -22,22 +22,57 @@ pub fn unavailable(kind: &str, detail: impl Into<String>) -> Json {
     json!({"available": false, "reason": {"kind": kind, "detail": detail.into()}})
 }
 
-struct Ctx<'a> {
-    module: &'a CheckedSourceModule,
-    checked: &'a Checked,
-    base: &'a str,
+/// Where layout queries are checked: the files of the module, as written, against the modules it
+/// imports. A query is added to the file that declares the type, so it sees what that file sees.
+pub struct QueryScope<'a> {
+    pub module: &'a str,
+    pub files: &'a [&'a str],
+    pub dependencies: &'a [&'a CheckedSourceModule],
+    pub limits: typecheck::Limits,
 }
 
-/// An integer the checker computes for `expression` (a `#size(..)` query), or its explanation.
-/// A query with known arguments is recorded as a constant, so it is evaluated like any body.
-pub(crate) fn query_int(base: &str, expression: &str) -> Result<i128, String> {
-    let text = format!("{base}\n__gin_q() in 0 to 1000000000000000: return {expression}\n");
-    let module = check_once(&text).map_err(|flaws| flaws.first().map_or("the query failed".to_owned(), |f| f.message.clone()))?;
-    let program = Program::from_modules(vec![module]);
-    match Interpreter::new(&program).call("__gin_q", &[], &[]) {
+struct Ctx<'a> {
+    module: &'a CheckedSourceModule,
+    decls: &'a [Decl],
+    scope: &'a QueryScope<'a>,
+    host: usize,
+}
+
+const QUERY: &str = "__gin_q";
+
+/// The module checked with `extra` added to its file `host`.
+fn check_query(ctx: &Ctx<'_>, extra: &str) -> Result<CheckedSourceModule, String> {
+    let scope = ctx.scope;
+    assert!(ctx.host < scope.files.len());
+    let host = format!("{}\n{extra}\n", scope.files[ctx.host]);
+    let mut parsed = Vec::with_capacity(scope.files.len());
+    for (index, text) in scope.files.iter().enumerate() {
+        let text = if index == ctx.host { host.as_str() } else { text };
+        let file = u32::try_from(index).map_err(|_| "the module has too many files".to_owned())?;
+        parsed.push(parser::parse_strict_file(text, file).map_err(|_| "the query does not parse".to_owned())?);
+    }
+    typecheck::check_module_files_diagnostic(scope.module, &parsed, scope.dependencies, scope.limits).map_err(|failure| {
+        let source: std::sync::Arc<str> = std::sync::Arc::from(host.as_str());
+        crate::check::check_failure_flaw(&failure, scope.module, &source, &[]).message
+    })
+}
+
+/// The integer the checker computes for `expression` (a `#size(..)` query), or its explanation.
+/// The query's module holds every type it names, so it runs without its dependencies.
+fn query_int(ctx: &Ctx<'_>, declarations: &str, expression: &str) -> Result<i128, String> {
+    let module = check_query(ctx, &format!("{declarations}\n{QUERY}() in 0 to 1000000000000000: {expression}"))?;
+    match Interpreter::new(std::slice::from_ref(&module)).call(QUERY, &[], &[]) {
         Ok(outcome) => outcome.value.as_integer().map(|n| n.as_i128()).ok_or_else(|| "the query is not a number".to_owned()),
         Err(error) => Err(error.to_string()),
     }
+}
+
+/// The file of `files` that declares `name`, or the first.
+fn host_of(files: &[&str], name: &str) -> usize {
+    files
+        .iter()
+        .position(|text| parser::parse_strict(text).is_ok_and(|file| crate::source::declarations(&file).iter().any(|d| d.name == name)))
+        .unwrap_or(0)
 }
 
 fn size_json(result: Result<i128, String>) -> Json {
@@ -70,13 +105,28 @@ pub fn inspect(checked: &Checked, name: &str) -> Json {
     let Some(module) = &checked.module else {
         return json!({"found": false, "reason": {"kind": "flawed", "detail": "the session does not check; fix its flaws first"}});
     };
-    let base = checked.source.to_string();
-    let ctx = Ctx { module, checked, base: &base };
-    let file = module.checked();
+    let files = [checked.source.as_ref()];
+    let scope = QueryScope { module: module.name(), files: &files, dependencies: &[], limits: typecheck::Limits::default() };
+    inspect_module(module, &checked.decls, &scope, name)
+}
+
+pub fn inspect_module(
+    module: &CheckedSourceModule,
+    decls: &[Decl],
+    scope: &QueryScope<'_>,
+    name: &str,
+) -> Json {
     let (head, applied) = match name.split_once('(') {
         Some((head, _)) => (head.trim(), true),
         None => (name.trim(), false),
     };
+    let ctx = Ctx {
+        module,
+        decls,
+        scope,
+        host: host_of(scope.files, head),
+    };
+    let file = module.checked();
     if let Some(schema) = file.aggregates.iter().position(|a| a.name == head) {
         return type_json(&ctx, schema, if applied { Some(name.trim()) } else { None });
     }
@@ -98,8 +148,8 @@ pub fn inspect(checked: &Checked, name: &str) -> Json {
 }
 
 fn query_size(ctx: &Ctx<'_>, type_text: &str) -> Json {
-    json!({"size": size_json(query_int(ctx.base, &format!("#size({type_text})"))),
-           "alignment": size_json(query_int(ctx.base, &format!("#alignment({type_text})")))})
+    json!({"size": size_json(query_int(ctx, "", &format!("#size({type_text})"))),
+           "alignment": size_json(query_int(ctx, "", &format!("#alignment({type_text})")))})
 }
 
 fn capability(c: Capability) -> &'static str {
@@ -194,10 +244,9 @@ fn signature(file: &typecheck::CheckedSourceFile, index: usize) -> String {
 /// holds an instance only for a type something uses, so a probe function that borrows one is
 /// appended and checked, and the layout is read from that.
 fn registers_of(ctx: &Ctx<'_>, text: &str) -> Json {
-    let probe = format!("{}\n__gin_probe(v ref {text}) in 0 to 0: return 0\n", ctx.base);
-    let module = match check_once(&probe) {
+    let module = match check_query(ctx, &format!("__gin_probe(v ref {text}) in 0 to 0: 0")) {
         Ok(module) => module,
-        Err(flaws) => return unavailable("no_register_form", flaws.first().map_or("the type cannot be named".to_owned(), |f| f.message.clone())),
+        Err(message) => return unavailable("no_register_form", message),
     };
     match ginc::parameter_layout(&module, "__gin_probe", 0) {
         Some(layout) => registers_json(&layout),
@@ -231,16 +280,16 @@ fn layout_json(ctx: &Ctx<'_>, schema: usize, applied: Option<&str>) -> Json {
             .filter(|i| !i.arguments.iter().any(|t| matches!(t, SourceType::Generic { .. })))
             .map(|i| {
                 let text = format!("{}({})", a.name, i.arguments.iter().map(|t| show_type(file, *t, &[])).collect::<Vec<_>>().join(", "));
-                json!({"type": text, "size": size_json(query_int(ctx.base, &format!("#size({text})"))),
-                       "alignment": size_json(query_int(ctx.base, &format!("#alignment({text})")))})
+                json!({"type": text, "size": size_json(query_int(ctx, "", &format!("#size({text})"))),
+                       "alignment": size_json(query_int(ctx, "", &format!("#alignment({text})")))})
             })
             .collect();
         let why = unavailable("symbolic", format!("it depends on the type parameters {}; a size exists once they are given", a.parameters.join(", ")));
         return json!({"size": why, "alignment": why, "registers": why, "applications": applications});
     }
     let text = applied.map_or_else(|| a.name.clone(), str::to_owned);
-    let size = query_int(ctx.base, &format!("#size({text})"));
-    let alignment = query_int(ctx.base, &format!("#alignment({text})"));
+    let size = query_int(ctx, "", &format!("#size({text})"));
+    let alignment = query_int(ctx, "", &format!("#alignment({text})"));
     let registers = registers_of(ctx, &text);
     let offsets = if a.kind == AggregateKind::Record && applied.is_none() { offsets_json(ctx, schema, &size) } else { Json::Null };
     json!({"size": size_json(size), "alignment": size_json(alignment), "field_offsets": offsets, "registers": registers})
@@ -263,14 +312,13 @@ fn offsets_json(ctx: &Ctx<'_>, schema: usize, total: &Result<i128, String>) -> J
             _ => None,
         });
     }
-    let base = format!("{}{declarations}", ctx.base);
     let (mut offset, mut align) = (0i128, 1i128);
     let mut out = Vec::new();
     for (f, text) in a.fields.iter().zip(&texts) {
         let Some(text) = text else {
             return unavailable("not_defined_yet", format!("the field `{}` has a type the layout queries do not name yet", f.name));
         };
-        let (Ok(size), Ok(alignment)) = (query_int(&base, &format!("#size({text})")), query_int(&base, &format!("#alignment({text})"))) else {
+        let (Ok(size), Ok(alignment)) = (query_int(ctx, &declarations, &format!("#size({text})")), query_int(ctx, &declarations, &format!("#alignment({text})"))) else {
             return unavailable("not_defined_yet", format!("the checker defines no layout for the field `{}`", f.name));
         };
         offset = (offset + alignment - 1) / alignment * alignment;
@@ -286,14 +334,18 @@ fn offsets_json(ctx: &Ctx<'_>, schema: usize, total: &Result<i128, String>) -> J
 fn function_json(ctx: &Ctx<'_>, name: &str, indexes: &[usize]) -> Json {
     let module = ctx.module;
     let file = module.checked();
-    let decls: Vec<&Decl> = ctx.checked.decls.iter().filter(|d| d.name == name).collect();
-    let member = ctx.checked.decls.iter().flat_map(|d| d.members.iter()).find(|m| m.name == name);
+    let decls: Vec<&Decl> = ctx.decls.iter().filter(|d| d.name == name).collect();
+    let member = ctx
+        .decls
+        .iter()
+        .flat_map(|d| d.members.iter())
+        .find(|m| m.name == name);
     let instances = ginc::instance_layouts(&[module]);
     let overloads: Vec<Json> = indexes
         .iter()
         .map(|&i| {
             let f = &file.functions[i];
-            let written = decls.iter().find(|d| d.params.len() == f.parameters.len()).map(|d| (&d.params, &d.result, &d.contract, &d.alternatives)).or_else(|| member.map(|m| (&m.params, &m.result, &m.contract, &m.alternatives)));
+            let written = decls.iter().find(|d| d.params.len() == f.parameters.len()).map(|d| (&d.params, &d.result, &d.contract, &d.alternatives, &d.binder)).or_else(|| member.map(|m| (&m.params, &m.result, &m.contract, &m.alternatives, &m.binder)));
             let params: Vec<Json> = f
                 .parameters
                 .iter()
@@ -301,6 +353,7 @@ fn function_json(ctx: &Ctx<'_>, name: &str, indexes: &[usize]) -> Json {
                 .map(|(p, t)| {
                     let w = written.and_then(|w| w.0.get(p));
                     json!({"name": w.map(|w| w.name.clone()), "convention": w.and_then(|w| w.convention.clone()), "type": show_type(file, *t, &f.type_parameters),
+                           "written": w.and_then(|w| w.ty.clone()),
                            "mut": f.mutated.contains(&(p as u32))})
                 })
                 .collect();
@@ -328,7 +381,7 @@ fn function_json(ctx: &Ctx<'_>, name: &str, indexes: &[usize]) -> Json {
             };
             json!({
                 "signature": signature(file, i), "parameters": params,
-                "result": {"type": show_type(file, f.result, &f.type_parameters), "written": written.and_then(|w| w.1.clone())},
+                "result": {"type": show_type(file, f.result, &f.type_parameters), "written": written.and_then(|w| w.1.clone()), "binder": written.and_then(|w| w.4.clone())},
                 "result_alternatives": written.map(|w| w.3.clone()).unwrap_or_default(),
                 "claims": written.and_then(|w| w.2.clone()),
                 "type_parameters": f.type_parameters.iter().enumerate().map(|(k, p)| json!({"name": p, "bound": f.type_bounds.get(k).cloned().flatten()})).collect::<Vec<_>>(),
@@ -344,17 +397,25 @@ fn function_json(ctx: &Ctx<'_>, name: &str, indexes: &[usize]) -> Json {
 /// A zero-parameter function that can be evaluated: its value, or why not.
 pub fn value_of_function(checked: &Checked, name: &str) -> Option<Json> {
     let module = checked.module.as_ref()?;
+    let program = Program::from_borrowed_modules(std::slice::from_ref(module));
+    value_in_program(&program, 0, name)
+}
+
+pub fn value_in_program(
+    program: &Program<impl AsRef<[CheckedSourceModule]>>,
+    module_index: usize,
+    name: &str,
+) -> Option<Json> {
+    let modules = program.as_ref();
+    let module = modules.get(module_index)?;
     let file = module.checked();
-    let index = (0..file.functions.len()).find(|i| file.functions[*i].name == name && module.function_home(*i).is_some_and(|(h, o)| h == module.name() && o as usize == *i))?;
-    let f = &file.functions[index];
+    let f = file.functions.iter().find(|f| f.name == name)?;
     if !f.parameters.is_empty() || !f.type_parameters.is_empty() {
         return None;
     }
-    let fresh = check_once(&checked.source).ok()?;
-    let program = Program::from_modules(vec![fresh]);
     let ty = show_type(file, f.result, &[]);
-    Some(match Interpreter::new(&program).call(name, &[], &[]) {
-        Ok(outcome) => json!({"known": true, "value": value_json(&program, &outcome.value), "display": program.render(&outcome.value), "type": ty}),
+    Some(match Interpreter::new(&modules[..=module_index]).call(name, &[], &[]) {
+        Ok(outcome) => json!({"known": true, "value": value_json(program, &outcome.value), "display": program.render(&outcome.value), "type": ty}),
         Err(error) => json!({"known": false, "type": ty, "reason": crate::session::reason_of(&error)}),
     })
 }

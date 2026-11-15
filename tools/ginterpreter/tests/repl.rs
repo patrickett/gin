@@ -18,7 +18,7 @@ fn repl(input: &str) -> (String, String) {
 #[test]
 fn declarations_expressions_flaws_holes_and_commands() {
     let (out, err) = repl(concat!(
-        "five() in 0 to 9: return 5\n",
+        "five() in 0 to 9: 5\n",
         "five() + 1\n",
         "$type five() + 1\n",
         "bad(n in 0 to 9) in 0 to 9: return n - 3\n",
@@ -59,7 +59,7 @@ fn declarations_expressions_flaws_holes_and_commands() {
 fn a_loaded_file_extends_the_session() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("lib.gin");
-    std::fs::write(&file, "two() in 0 to 9: return 2\n").unwrap();
+    std::fs::write(&file, "two() in 0 to 9: 2\n").unwrap();
     let (out, _) = repl(&format!("$load {}\ntwo() + 3\n", file.display()));
     assert!(out.contains("loaded 1 declaration(s)"), "{out}");
     assert!(out.contains("5 : 5 to 5"), "{out}");
@@ -69,8 +69,8 @@ fn a_loaded_file_extends_the_session() {
 fn inspect_and_image_commands_show_shape_size_and_dependencies() {
     let (out, _) = repl(concat!(
         "#unrestricted\nPoint has\n    x in 0 to 9\n    y in 0 to 300\n\n",
-        "base(n in 0 to 9) in 0 to 9: return n\n",
-        "top(n in 0 to 9) in 0 to 9: return base(n)\n",
+        "base(n in 0 to 9) in 0 to 9: n\n",
+        "top(n in 0 to 9) in 0 to 9: base(n)\n",
         "$inspect Point\n",
         "$image\n",
     ));
@@ -86,7 +86,7 @@ fn directives_in_expressions_stay_the_languages_and_commands_are_by_name() {
         "#size(Point)\n",
         "#alignment(Point) + 1\n",
         "$eval #size(Point)\n",
-        "#entry\nstart() in 0 to 255: return 7\n\n",
+        "#entry\nstart() in 0 to 255: 7\n\n",
         "start()\n",
         "$check\n",
         ":inspect Point\n",
@@ -102,7 +102,7 @@ fn directives_in_expressions_stay_the_languages_and_commands_are_by_name() {
 
 #[test]
 fn eval_and_check_are_explicit_forms() {
-    let (out, _) = repl("five() in 0 to 9: return 5\n$eval five() + 1\n$type five()\n$check\n$help\n");
+    let (out, _) = repl("five() in 0 to 9: 5\n$eval five() + 1\n$type five()\n$check\n$help\n");
     assert!(out.contains("6 : 6 to 6"), "{out}");
     assert!(out.lines().any(|l| l == "5 to 5"), "{out}");
     assert!(out.contains("Commands start with `$`; `#` is the language's"), "{out}");

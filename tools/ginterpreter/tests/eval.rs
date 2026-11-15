@@ -19,7 +19,7 @@ fn stderr(output: &Output) -> &str {
 
 #[test]
 fn submissions_share_declarations_and_accept_negative_literals() {
-    let output = run(&["--eval", "five() in 0 to 9: return 5", "--eval", "five() + 1", "--eval", "-1"]);
+    let output = run(&["--eval", "five() in 0 to 9: 5", "--eval", "five() + 1", "--eval", "-1"]);
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(stdout(&output).contains("ok: added fn five/0"), "{}", stdout(&output));
     assert!(stdout(&output).contains("6 : 6 to 6"), "{}", stdout(&output));

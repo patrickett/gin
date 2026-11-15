@@ -4,17 +4,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use diagnostic::Diagnostic;
+use package::{FlawKind, LoadedModule, ModuleFlaw, PackageGraph, PackageReport, Removal};
 use serde_json::{Value, json};
 use typecheck::{
     CheckedSourceBodyKind, CheckedSourceFile, CheckedSourceModule, Limits, SourceCheckFailure,
-    SourceCheckNote, SourceCheckNoteKind, SourceFact, SourceType, check_module_diagnostic,
+    SourceCheckNote, SourceCheckNoteKind, SourceFact, SourceType,
 };
 
 use crate::flaw::{Flaw, Located, construct_at, fact_json, fact_text, from_diagnostic, param_json};
 use crate::source::{Decl, ParamInfo, declarations};
 
+pub use package::blank_source_range;
+
 pub const SESSION_FILE: &str = "<session>";
-const REMOVALS_MAX: usize = 32;
 
 /// The result of checking a text: every flaw that could be found, and the checked module when
 /// nothing was wrong.
@@ -80,24 +82,6 @@ fn limits() -> Limits {
     Limits { work_max: defaults.work_max * 10, ..defaults }
 }
 
-/// Blank `start..end` with spaces, keeping every newline, so later spans keep their offsets.
-pub fn blank_source_range(text: &str, start: usize, end: usize) -> String {
-    assert!(start <= end);
-    assert!(end <= text.len());
-    assert!(text.is_char_boundary(start));
-    assert!(text.is_char_boundary(end));
-    let mut out = text.as_bytes().to_vec();
-    for byte in &mut out[start..end] {
-        if *byte != b'\n' {
-            *byte = b' ';
-        }
-    }
-    let out = String::from_utf8(out).expect("replacing UTF-8 bytes with ASCII preserves UTF-8");
-    assert_eq!(out.len(), text.len());
-    assert_eq!(out.bytes().filter(|b| *b == b'\n').count(), text.bytes().filter(|b| *b == b'\n').count());
-    out
-}
-
 pub fn check_failure_flaw(
     failure: &SourceCheckFailure,
     file: &str,
@@ -131,6 +115,7 @@ fn note_flaw(note: &SourceCheckNote, file: &str, source: &Arc<str>, decls: &[Dec
 /// Check one text. After a flaw, the declaration it is in is set aside and the rest checked
 /// again, so one run reports every independent flaw (the checker itself stops at the first).
 /// Flaws found after a removal say which declarations were set aside: they may be knock-ons.
+/// This is the one-file case of `package::check_recovering`.
 pub fn check_text(file: &str, text: &str) -> Checked {
     let source: Arc<str> = Arc::from(text);
     let parsed = match parser::parse_strict(text) {
@@ -141,37 +126,24 @@ pub fn check_text(file: &str, text: &str) -> Checked {
         }
     };
     let decls = declarations(&parsed);
-    let mut working = text.to_owned();
-    let mut removed: Vec<String> = Vec::new();
-    let mut flaws = Vec::new();
+    let recovery = package::check_recovering("main", std::slice::from_ref(&parsed), &[], limits(), package::REMOVALS_MODULE_MAX, &[]);
+    let mut flaws: Vec<Flaw> = recovery
+        .failures
+        .iter()
+        .map(|recovered| {
+            let mut flaw = check_failure_flaw(&recovered.failure, file, &source, &decls);
+            flaw.knock_on_of = recovered.knock_on_of.iter().map(|removal| removal.name.clone()).collect();
+            flaw
+        })
+        .collect();
     let mut warnings = Vec::new();
     let mut module = None;
     let mut holes = Vec::new();
-    let mut last_removed: Option<usize> = None;
-    for _ in 0..=REMOVALS_MAX {
-        let Ok(current) = parser::parse_strict(&working) else { break };
-        match check_module_diagnostic("main", &current, &[], limits()) {
-            Ok(checked) => {
-                warnings = checked.checked().notes.iter().map(|n| note_flaw(n, file, &source, &decls)).collect();
-                holes = holes_of(&checked, &[(file.to_owned(), Arc::clone(&source))]);
-                if removed.is_empty() {
-                    module = Some(checked);
-                }
-                break;
-            }
-            Err(failure) => {
-                let mut flaw = check_failure_flaw(&failure, file, &source, &decls);
-                flaw.knock_on_of = removed.clone();
-                let culprit = failure.span.and_then(|span| {
-                    decls.iter().position(|d| d.start <= span.start() && span.end() <= d.end)
-                });
-                flaws.push(flaw);
-                let Some(index) = culprit.filter(|i| last_removed != Some(*i)) else { break };
-                last_removed = Some(index);
-                let d = &decls[index];
-                removed.push(d.name.clone());
-                working = blank_source_range(&working, d.start, d.end);
-            }
+    if let Some(checked) = recovery.checked {
+        warnings = checked.checked().notes.iter().map(|n| note_flaw(n, file, &source, &decls)).collect();
+        holes = holes_of(&checked, &[(file.to_owned(), Arc::clone(&source))]);
+        if recovery.removed.is_empty() {
+            module = Some(checked);
         }
     }
     flaws.sort_by_key(Flaw::sort_key);
@@ -179,8 +151,8 @@ pub fn check_text(file: &str, text: &str) -> Checked {
     Checked { file: file.to_owned(), source, decls, flaws, warnings, module, holes }
 }
 
-/// Check a package directory. The checker stops at the first failing module; a package reports
-/// that one flaw, and the warnings and holes of every module when all of them check.
+/// Check a package directory. Every flaw of every module is reported, each in its own file;
+/// warnings and holes come from every module that checked. See [`check_opened_package`].
 pub fn check_package(path: &Path) -> Checked {
     let name = path.display().to_string();
     match package::Package::open(path) {
@@ -190,76 +162,111 @@ pub fn check_package(path: &Path) -> Checked {
 }
 
 fn check_package_unopened(name: &str, message: String) -> Checked {
+    checked_of(name, vec![unlocated(name, "package-load", message)], Vec::new(), Vec::new())
+}
+
+fn checked_of(name: &str, flaws: Vec<Flaw>, warnings: Vec<Flaw>, holes: Vec<HoleInfo>) -> Checked {
+    Checked { file: name.to_owned(), source: Arc::from(""), decls: Vec::new(), flaws, warnings, module: None, holes }
+}
+
+fn unlocated(name: &str, code: &str, message: String) -> Flaw {
     let empty: Arc<str> = Arc::from("");
     let diagnostic = Diagnostic::new(diagnostic::code::SourceCheckCode::Malformed, message.as_str());
     let mut flaw = from_diagnostic("check", &diagnostic, name, &empty, &[]);
-    flaw.code = "package-load".to_owned();
-    Checked { file: name.to_owned(), source: empty, decls: Vec::new(), flaws: vec![flaw], warnings: Vec::new(), module: None, holes: Vec::new() }
+    flaw.code = code.to_owned();
+    flaw
 }
 
-/// Check an opened package, reading failing files back through `read` (an editor passes its
-/// unsaved buffers; the package itself must read the same ones, see
-/// `package::Package::with_overlay`). Also returns the files the package loaded, empty when
-/// loading itself failed.
+/// Check an opened package and report all of it: every flaw of every module, each located in
+/// its own file with the declarations set aside before it; every warning and hole of every
+/// module that checked, recovered modules included. Flaws read their text from the files the
+/// package loaded, which already honour its overlay, so `_read` is not consulted; it stays so
+/// callers keep their shape. Also returns the files the package loaded, empty when loading
+/// itself failed.
 pub fn check_opened_package(
     name: &str,
     package: &package::Package,
-    read: &dyn Fn(&Path) -> Option<String>,
+    _read: &dyn Fn(&Path) -> Option<String>,
 ) -> (Checked, Vec<PathBuf>) {
-    let name = name.to_owned();
-    let empty: Arc<str> = Arc::from("");
-    let unlocated = |code: &str, message: String| {
-        let diagnostic = Diagnostic::new(diagnostic::code::SourceCheckCode::Malformed, message.as_str());
-        let mut flaw = from_diagnostic("check", &diagnostic, &name, &empty, &[]);
-        flaw.code = code.to_owned();
-        flaw
+    let graph_limits = package::GraphLimits::default();
+    let report = if package.has_sources_at(&[]) {
+        package.check_collecting(graph_limits, limits())
+    } else {
+        package.check_all_collecting(graph_limits, limits())
     };
-    let fail = |flaws| (Checked { file: name.clone(), source: Arc::clone(&empty), decls: Vec::new(), flaws, warnings: Vec::new(), module: None, holes: Vec::new() }, Vec::new());
-    match package.check(package::GraphLimits::default(), limits()) {
-        Ok(checked) => {
-            let mut warnings = Vec::new();
-            let mut holes = Vec::new();
-            for (index, capsule) in checked.capsules.iter().enumerate() {
-                let module = &checked.graph.modules[index];
-                let files: Vec<(String, Arc<str>)> = module
-                    .paths
-                    .iter()
-                    .zip(&module.files)
-                    .map(|(p, f)| (p.display().to_string(), Arc::clone(&f.text)))
-                    .collect();
-                for note in &capsule.checked().notes {
-                    let (file, source) = note.file.and_then(|i| files.get(i)).cloned().unwrap_or((name.clone(), Arc::clone(&empty)));
-                    let decls = module.files.iter().position(|f| Arc::ptr_eq(&f.text, &source)).map(|i| declarations(&module.files[i])).unwrap_or_default();
-                    warnings.push(note_flaw(note, &file, &source, &decls));
-                }
-                holes.extend(holes_of(capsule, &files));
+    match report {
+        Ok(report) => {
+            let loaded = report.graph.modules.iter().flat_map(|m| m.paths.iter().cloned()).collect();
+            (package_checked(name, &report), loaded)
+        }
+        Err(error) => (checked_of(name, vec![unlocated(name, "package-load", error.to_string())], Vec::new(), Vec::new()), Vec::new()),
+    }
+}
+
+pub fn package_checked(name: &str, report: &PackageReport) -> Checked {
+    let mut warnings = Vec::new();
+    let mut holes = Vec::new();
+    for (module, capsule) in report.graph.modules.iter().zip(&report.capsules) {
+        let Some(capsule) = capsule else { continue };
+        for note in &capsule.checked().notes {
+            let (file, source, decls) = file_of(name, module, note.file);
+            warnings.push(note_flaw(note, &file, &source, &decls));
+        }
+        holes.extend(holes_of(capsule, &module_files(module)));
+    }
+    let mut flaws: Vec<Flaw> = report.flaws.iter().flat_map(|flaw| flaw_of(name, &report.graph, flaw)).collect();
+    flaws.sort_by_key(|flaw| (flaw.file.clone(), Flaw::sort_key(flaw)));
+    warnings.sort_by_key(Flaw::sort_key);
+    checked_of(name, flaws, warnings, holes)
+}
+
+fn module_files(module: &LoadedModule) -> Vec<(String, Arc<str>)> {
+    module
+        .paths
+        .iter()
+        .zip(&module.files)
+        .map(|(path, file)| (path.display().to_string(), Arc::clone(&file.text)))
+        .collect()
+}
+
+/// The path, text and declarations of file `index` of `module`; with no file, the package's name
+/// and no text.
+fn file_of(name: &str, module: &LoadedModule, index: Option<usize>) -> (String, Arc<str>, Vec<Decl>) {
+    match index {
+        Some(index) => {
+            let file = &module.files[index];
+            (module.paths[index].display().to_string(), Arc::clone(&file.text), declarations(file))
+        }
+        None => (name.to_owned(), Arc::from(""), Vec::new()),
+    }
+}
+
+fn flaw_of(name: &str, graph: &PackageGraph, flaw: &ModuleFlaw) -> Vec<Flaw> {
+    let module = &graph.modules[flaw.module];
+    match &flaw.kind {
+        FlawKind::Check(failure) => {
+            let (file, source, decls) = file_of(name, module, flaw.file);
+            let mut out = check_failure_flaw(failure, &file, &source, &decls);
+            out.knock_on_of = flaw.knock_on_of.iter().map(Removal::qualified).collect();
+            if flaw.file.is_none() {
+                out.message = format!("in module `{}`: {}", module.name, out.message);
             }
-            warnings.sort_by_key(Flaw::sort_key);
-            let loaded = checked.graph.modules.iter().flat_map(|m| m.paths.iter().cloned()).collect();
-            (Checked { file: name, source: empty, decls: Vec::new(), flaws: Vec::new(), warnings, module: None, holes }, loaded)
+            vec![out]
         }
-        Err(package::PackageError::Check { module, path: file, failure }) => {
-            let flaw = match file.and_then(|p| Some((p.display().to_string(), read(&p)?))) {
-                Some((file, text)) => {
-                    let source: Arc<str> = Arc::from(text.as_str());
-                    let decls = parser::parse_strict(&text).map(|f| declarations(&f)).unwrap_or_default();
-                    check_failure_flaw(&failure, &file, &source, &decls)
-                }
-                None => {
-                    let mut flaw = check_failure_flaw(&failure, &name, &empty, &[]);
-                    flaw.message = format!("in module `{module}`: {}", flaw.message);
-                    flaw
-                }
-            };
-            fail(vec![flaw])
+        FlawKind::Syntax(failure) => {
+            let file = failure.path.display().to_string();
+            failure.diagnostics.iter().map(|d| from_diagnostic("parse", d, &file, &failure.text, &[])).collect()
         }
-        Err(package::PackageError::Graph(package::GraphError::Load(package::LoadError::Syntax { path, diagnostics }))) => {
-            let text = read(&path).unwrap_or_default();
-            let source: Arc<str> = Arc::from(text.as_str());
-            let file = path.display().to_string();
-            fail(diagnostics.iter().map(|d| from_diagnostic("parse", d, &file, &source, &[])).collect())
-        }
-        Err(error) => fail(vec![unlocated("package-load", error.to_string())]),
+        FlawKind::EntryOutsideRoot => vec![unlocated(
+            name,
+            "package-entry",
+            format!("module `{}` marks an `#entry`; only the root module may", module.name),
+        )],
+        FlawKind::Skipped(reason) => vec![unlocated(
+            name,
+            "package-skipped",
+            format!("module `{}` was not checked: {reason}", module.name),
+        )],
     }
 }
 

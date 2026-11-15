@@ -112,10 +112,7 @@ impl Image {
                 defs[index].uses.retain(|_, via| *via != "text");
             }
         }
-        let mut closure = vec![0u64; defs.len()];
-        for i in 0..defs.len() {
-            closure[i] = closure_of(&defs, i, &mut Vec::new());
-        }
+        let closure = closure_hashes(&defs);
         Self { defs, closure }
     }
 
@@ -172,6 +169,52 @@ impl Image {
             .collect();
         json!(defs)
     }
+}
+
+fn closure_hashes(defs: &[Def]) -> Vec<u64> {
+    let mut remaining: Vec<usize> = defs
+        .iter()
+        .map(|definition| definition.uses.len())
+        .collect();
+    let mut users = vec![Vec::new(); defs.len()];
+    for (index, definition) in defs.iter().enumerate() {
+        for &target in definition.uses.keys() {
+            assert!(target < defs.len());
+            users[target].push(index);
+        }
+    }
+    let mut ready: Vec<usize> = remaining
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &count)| (count == 0).then_some(index))
+        .collect();
+    let mut closure = vec![0u64; defs.len()];
+    for position in 0..defs.len() {
+        let Some(&index) = ready.get(position) else {
+            break;
+        };
+        let mut hasher = Fnv::default();
+        hash_of(&defs[index].text).hash(&mut hasher);
+        for &target in defs[index].uses.keys() {
+            closure[target].hash(&mut hasher);
+        }
+        closure[index] = hasher.finish();
+        for &user in &users[index] {
+            assert!(remaining[user] > 0);
+            remaining[user] -= 1;
+            if remaining[user] == 0 {
+                ready.push(user);
+            }
+        }
+    }
+    assert!(ready.len() <= defs.len());
+    for (index, count) in remaining.into_iter().enumerate() {
+        if count > 0 {
+            // Cycle hashes depend on traversal paths and are persisted in session snapshots.
+            closure[index] = closure_of(defs, index, &mut Vec::new());
+        }
+    }
+    closure
 }
 
 fn closure_of(defs: &[Def], index: usize, stack: &mut Vec<usize>) -> u64 {
@@ -253,3 +296,7 @@ fn checker_edges(
     }
     (edges, exact)
 }
+
+#[cfg(test)]
+#[path = "image/tests.rs"]
+mod tests;
