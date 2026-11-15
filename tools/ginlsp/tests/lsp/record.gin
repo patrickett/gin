@@ -1,0 +1,21 @@
+-- A point on a grid.
+--   ^ hover: null
+#unrestricted
+Point has
+-- @1 hover: Point has
+-- @1 hover: size = 4, align = 2, registers = 2 of 16
+-- @1 hover-range: 4:1-4:6
+-- @1 hover: x in 0 to 9    -- size = 1, align = 1, offset = 0
+-- @1 hover: y in 0 to 300  -- size = 2, align = 2, offset = 2
+--^ hover: Point has
+--  ^ hover: Point has
+--  ^ hover-range: 4:1-4:6
+--   ^ hover: Point has
+    x in 0 to 9
+    y in 0 to 300
+
+show(p Point) in 0 to 9: 0
+--     ^ hover: Point has
+--     ^ hover-range: 17:8-17:13
+-- clean
+

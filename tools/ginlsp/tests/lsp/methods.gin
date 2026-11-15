@@ -1,0 +1,21 @@
+#unrestricted
+Small is in 0 to 9
+
+Small has
+    --- Doubles it.
+    twice(self, rhs Self):
+--  ^ hover-range: 6:5-6:10
+--  ^ hover: twice(self, rhs Self)
+--  ^ hover: Doubles it.
+--        ^ hover: self Small
+--        ^ hover-not: inferred
+--                  ^ hover: Small is in 0 to 9
+--                  ^ hover-range: 6:21-6:25
+        a in Self: self
+--           ^ hover: Small is in 0 to 9
+--                 ^ hover: self Small
+        a
+
+use_it(s Small) in 0 to 9: s.twice(s)
+--                           ^ hover: twice(self, rhs Self)
+--                           ^ hover-range: 19:30-19:35

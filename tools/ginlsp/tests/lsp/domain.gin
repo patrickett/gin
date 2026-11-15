@@ -1,0 +1,17 @@
+#unrestricted
+Byte is in 0 to 255
+-- @1 hover: Byte is in 0 to 255
+-- @1 hover: #unrestricted
+-- @1 hover: size = 1, align = 1, registers = 1 of 16
+-- @1 hover-range: 2:1-2:5
+--^ hover: Byte is in 0 to 255
+-- ^ hover-range: 2:1-2:5
+--  ^ hover: Byte is in 0 to 255
+--  ^ hover-range: 2:1-2:5
+-- clean
+
+#unrestricted
+Count is in 0 to 9
+-- @1 hover: Count is in 0 to 9
+-- @1 hover: #unrestricted
+-- @1 hover-range: 14:1-14:6

@@ -1,0 +1,36 @@
+-- file: mod.flask
+#settings
+module: "lib"
+version: 0.1.0
+target: "library"
+-- file: ops/arithmetic.gin
+--- `a + b`.
+Add(result) has
+    add(self, rhs Self) result
+-- file: int/failure.gin
+#unrestricted
+Failure is .Overflow or .DivideByZero
+-- file: int/tiny.gin
+use lib.ops Add
+--          ^ hover: Add(result) has
+--          ^ hover: lib.ops
+--          ^ hover: `a + b`.
+use Failure
+
+#unrestricted
+-- @1 hover-not: applies to `
+Tiny is in 0 to 255
+-- @1 hover: size = 1
+-- @1 hover-not: size unavailable
+
+#unrestricted
+TinyResult is Tiny or Failure
+
+Tiny has Add(TinyResult)
+--       ^ hover: Add(result) has
+    add(self, rhs Self):
+        a in Self: self
+--           ^ hover: size = 1
+        b in Self: rhs
+        sum: a + b
+        when sum is in Tiny then sum as Self else .Overflow

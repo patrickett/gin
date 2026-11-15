@@ -1,0 +1,27 @@
+#unrestricted, #wrap
+-- ^ hover: #unrestricted
+-- ^ hover-not: applies to `
+-- ^ hover: every value must be consumed exactly once
+-- @1 hover-range: 1:1-1:14
+--             ^ hover: #wrap
+--             ^ hover: wrap around
+--             ^ hover-range: 1:16-1:21
+Byte is in 0 to 255
+-- @1 hover: demo
+-- @1 hover-not: main
+
+Byte has
+    #infix('+'), #inline
+--   ^ hover: #infix('+')
+--   ^ hover-not: applies to `
+--   ^ hover: # Examples
+--   ^ hover-range: 14:5-14:16
+--                ^ hover: #inline
+--                ^ hover-not: applies to `
+    plus(self, rhs Self) Byte: self + rhs
+
+-- file: mod.flask
+#settings
+module: "demo"
+version: 0.1.0
+target: "library"

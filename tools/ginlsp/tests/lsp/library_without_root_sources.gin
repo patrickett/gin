@@ -1,0 +1,11 @@
+-- file: mod.flask
+#settings
+module: "lib"
+version: 0.1.0
+target: "library"
+-- file: a/a.gin
+use lib.b one
+first() in 0 to 1: one()
+-- clean
+-- file: b/b.gin
+one() in 0 to 1: 1

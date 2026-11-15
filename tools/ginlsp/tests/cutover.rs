@@ -20,8 +20,8 @@ fn path_dependency_buffers_recheck_importers_and_close_restores_disk_state() {
         "#settings\nmodule: 'library'\nversion: 1.0.0\n",
     )
     .unwrap();
-    let importing = "use library five\nagain() in 0 to 3: return five()\n";
-    let on_disk = "five() in 0 to 9: return 5\n";
+    let importing = "use library five\nagain() in 0 to 3: five()\n";
+    let on_disk = "five() in 0 to 9: 5\n";
     std::fs::write(app.join("main.gin"), importing).unwrap();
     std::fs::write(library.join("main.gin"), on_disk).unwrap();
     let main = common::uri(&app.join("main.gin"));
@@ -29,11 +29,11 @@ fn path_dependency_buffers_recheck_importers_and_close_restores_disk_state() {
     let mut client = Client::initialized(&[]);
     client.open(&main, importing);
     assert_eq!(client.diagnostics(&main).len(), 1);
-    client.open(&dependency, "five() in 0 to 3: return 3\n");
+    client.open(&dependency, "five() in 0 to 3: 3\n");
     assert!(client.diagnostics(&main).is_empty());
     client.change(&dependency, 2, on_disk);
     assert_eq!(client.diagnostics(&main).len(), 1);
-    client.change(&dependency, 3, "five() in 0 to 3: return 3\n");
+    client.change(&dependency, 3, "five() in 0 to 3: 3\n");
     assert!(client.diagnostics(&main).is_empty());
     client.notify(
         "textDocument/didClose",

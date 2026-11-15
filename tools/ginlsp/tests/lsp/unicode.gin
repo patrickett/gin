@@ -1,0 +1,13 @@
+-- 😀 é note
+--      ^ hover: null
+six() in 0 to 9: 6 -- 😀 é
+--                       ^ hover: null
+-- @1 hover: six() in 0 to 9
+-- @1 hover: value = 6
+-- @1 hover-range: 3:1-3:4
+
+seven() in 0 to 9: 7
+-- @1 hover: seven() in 0 to 9
+-- @1 hover: value = 7
+-- @1 hover-range: 9:1-9:6
+

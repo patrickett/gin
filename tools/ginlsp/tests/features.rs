@@ -7,9 +7,9 @@ use std::fs;
 use std::path::Path;
 
 const BAD: &str = "bad(n in 0 to 9) in 0 to 9: return n - 3\n";
-const FIXED: &str = "bad(n in 0 to 9) in 0 to 9: return n\n";
+const FIXED: &str = "bad(n in 0 to 9) in 0 to 9: n\n";
 const POINT: &str =
-    "Point has\n    x in 0 to 9\n    y in 0 to 300\n\nbump(n in 0 to 9) in 0 to 9: return n\n";
+    "Point has\n    x in 0 to 9\n    y in 0 to 300\n\nbump(n in 0 to 9) in 0 to 9: n\n";
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
 
 fn temp_file(name: &str, text: &str) -> (tempfile::TempDir, String) {
@@ -98,7 +98,7 @@ fn a_different_flaw_keeps_a_diagnostic_after_an_unrelated_edit() {
 
 #[test]
 fn a_syntax_error_is_a_parse_diagnostic_and_the_outline_still_works() {
-    let text = "ok() in 0 to 9: return 5\nbroken(: return\n";
+    let text = "ok() in 0 to 9: 5\nbroken(: return\n";
     let (_dir, uri) = temp_file("syntax.gin", text);
     let mut client = Client::initialized(&[]);
     client.open(&uri, text);
@@ -132,7 +132,7 @@ fn a_syntax_error_is_a_parse_diagnostic_and_the_outline_still_works() {
 
 #[test]
 fn flaws_in_two_declarations_are_both_reported_and_the_second_may_be_a_knock_on() {
-    let text = "a(n in 0 to 9) in 0 to 9: return n - 3\nb(n in 0 to 9) in 0 to 9: return n - 4\nfine() in 0 to 9: return 1\n";
+    let text = "a(n in 0 to 9) in 0 to 9: return n - 3\nb(n in 0 to 9) in 0 to 9: return n - 4\nfine() in 0 to 9: 1\n";
     let (_dir, uri) = temp_file("two.gin", text);
     let mut client = Client::initialized(&[]);
     client.open(&uri, text);
@@ -205,7 +205,7 @@ fn editing_an_open_dependency_rechecks_importers_in_both_directions() {
     let dir = package(&[
         (
             "main.gin",
-            "use app.util five\nagain() in 0 to 3: return five()\n",
+            "use app.util five\nagain() in 0 to 3: five()\n",
         ),
         ("util/five.gin", UTIL),
     ]);
@@ -213,10 +213,10 @@ fn editing_an_open_dependency_rechecks_importers_in_both_directions() {
     let mut client = Client::initialized(&[]);
     client.open(
         &main,
-        "use app.util five\nagain() in 0 to 3: return five()\n",
+        "use app.util five\nagain() in 0 to 3: five()\n",
     );
     assert_eq!(client.diagnostics(&main).len(), 1);
-    client.open(&util, "five() in 0 to 3: return 3\n");
+    client.open(&util, "five() in 0 to 3: 3\n");
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
     client.change(&util, 2, UTIL);
     assert_eq!(client.diagnostics(&main).len(), 1);
@@ -281,7 +281,7 @@ fn a_hole_is_an_information_diagnostic_with_its_expected_type_and_facts() {
         "{hover}"
     );
     // Filling it removes the diagnostic (negative control: a hole is not a flaw).
-    client.change(&uri, 2, &text.replace("#todo", "n"));
+    client.change(&uri, 2, &text.replace("return #todo", "n"));
     assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());
     client.shutdown();
 }
@@ -294,11 +294,11 @@ fn hover_on_a_type_shows_its_size_alignment_and_field_offsets() {
     let mut client = Client::initialized(&[]);
     client.open(&uri, POINT);
     let text = hover_text(&client.hover(&uri, 0, 2));
-    assert!(text.contains("**Point**: record type"), "{text}");
-    assert!(text.contains("Size 4 bytes; alignment 2 bytes"), "{text}");
+    assert!(text.contains("Point has"), "{text}");
+    assert!(text.contains("size = 4, align = 2"), "{text}");
     assert!(
-        text.contains("`x`: `0 to 9` (offset 0, size 1)")
-            && text.contains("`y`: `0 to 300` (offset 2, size 2)"),
+        text.contains("x in 0 to 9    -- size = 1, align = 1, offset = 0")
+            && text.contains("y in 0 to 300  -- size = 2, align = 2, offset = 2"),
         "{text}"
     );
     // The range is exactly the word.
@@ -319,22 +319,22 @@ fn hover_layout_follows_the_type_and_not_a_constant() {
     client.open(&uri, text);
     let hover = hover_text(&client.hover(&uri, 1, 1));
     assert!(
-        hover.contains("Size 1 bytes; alignment 1 bytes") && hover.contains("domain `0 to 255`"),
+        hover.contains("size = 1, align = 1") && hover.contains("Byte is in 0 to 255"),
         "{hover}"
     );
-    assert!(!hover.contains("Size 4"), "{hover}");
+    assert!(!hover.contains("size = 4,"), "{hover}");
     client.shutdown();
 }
 
 #[test]
 fn hover_on_a_function_shows_its_signature_and_a_known_value() {
-    let text = "five() in 0 to 9: return 5\nlimit := 4\n";
+    let text = "five() in 0 to 9: 5\nlimit := 4\n";
     let (_dir, uri) = temp_file("fn.gin", text);
     let mut client = Client::initialized(&[]);
     client.open(&uri, text);
     let function = hover_text(&client.hover(&uri, 0, 1));
     assert!(
-        function.contains("five() -> 0 to 9") && function.contains("Evaluates to `5`"),
+        function.contains("five() in 0 to 9") && function.contains("value = 5"),
         "{function}"
     );
     let constant = hover_text(&client.hover(&uri, 1, 1));
@@ -353,11 +353,11 @@ fn hover_still_works_on_the_good_declarations_of_a_file_with_a_flaw() {
     client.open(&uri, &text);
     assert_eq!(client.diagnostics(&uri).len(), 1);
     let point = hover_text(&client.hover(&uri, 0, 1));
-    assert!(point.contains("Size 4 bytes"), "{point}");
+    assert!(point.contains("size = 4"), "{point}");
     // The flawed declaration has no checker detail, but says what it is.
     let bad = hover_text(&client.hover(&uri, 5, 1));
     assert!(
-        bad.contains("bad(n in 0 to 9) in 0 to 9") && bad.contains("no detail"),
+        bad.contains("bad(n in 0 to 9) in 0 to 9") && !bad.contains("no detail"),
         "{bad}"
     );
     client.shutdown();
@@ -367,12 +367,12 @@ fn hover_still_works_on_the_good_declarations_of_a_file_with_a_flaw() {
 fn hover_on_a_parameter_and_nowhere_useful() {
     let (_dir, uri) = temp_file(
         "param.gin",
-        "-- a comment about Point\nbump(n in 0 to 9) in 0 to 9: return n\n",
+        "-- a comment about Point\nbump(n in 0 to 9) in 0 to 9: n\n",
     );
     let mut client = Client::initialized(&[]);
     client.open(
         &uri,
-        "-- a comment about Point\nbump(n in 0 to 9) in 0 to 9: return n\n",
+        "-- a comment about Point\nbump(n in 0 to 9) in 0 to 9: n\n",
     );
     let param = hover_text(&client.hover(&uri, 1, 5));
     assert!(
@@ -390,13 +390,13 @@ fn hover_on_a_parameter_and_nowhere_useful() {
 fn positions_count_utf16_units() {
     // The emoji is two UTF-16 units and four bytes, so the word after it is at 5 and byte 7.
     let text =
-        "-- \u{1F600}\nfive() in 0 to 9: return 5 -- \u{1F600} \u{e9}\nsix() in 0 to 9: return 6\n";
+        "-- \u{1F600}\nfive() in 0 to 9: 5 -- \u{1F600} \u{e9}\nsix() in 0 to 9: 6\n";
     let (_dir, uri) = temp_file("utf.gin", text);
     let mut client = Client::initialized(&[]);
     client.open(&uri, text);
     assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());
     let reply = client.hover(&uri, 2, 1);
-    assert!(hover_text(&reply).contains("six() -> 0 to 9"));
+    assert!(hover_text(&reply).contains("six() in 0 to 9"));
     client.shutdown();
 }
 
@@ -404,7 +404,7 @@ fn positions_count_utf16_units() {
 
 #[test]
 fn document_symbols_nest_members_under_their_type() {
-    let text = "#unrestricted\nCounter has\n    count in 0 to 9\n\nCounter has\n    next(c Counter) in 0 to 9: return 1\n\nstart() in 0 to 9: return 0\nlimit := 4\n";
+    let text = "#unrestricted\nCounter has\n    count in 0 to 9\n\nCounter has\n    next(c Counter) in 0 to 9: 1\n\nstart() in 0 to 9: 0\nlimit := 4\n";
     let (_dir, uri) = temp_file("outline.gin", text);
     let mut client = Client::initialized(&[]);
     client.open(&uri, text);
@@ -455,8 +455,8 @@ fn file_uri(dir: &tempfile::TempDir, path: &str) -> String {
     uri(&dir.path().canonicalize().unwrap().join(path))
 }
 
-const MAIN: &str = "use app.util five\nagain() in 0 to 16: return five()\n";
-const UTIL: &str = "five() in 0 to 16: return 5\n";
+const MAIN: &str = "use app.util five\nagain() in 0 to 16: five()\n";
+const UTIL: &str = "five() in 0 to 16: 5\n";
 
 #[test]
 fn imports_resolve_in_a_package_and_a_single_file_alone_does_not_see_them() {
@@ -487,7 +487,7 @@ fn a_flaw_in_an_imported_module_is_published_for_that_file_and_unsaved_buffers_c
     client.open(&main, MAIN);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
     // The editor opens util with an unsaved flaw: the disk still has the good text.
-    let broken = "five() in 0 to 3: return 5\n";
+    let broken = "five() in 0 to 3: 5\n";
     client.open(&util, broken);
     let on_util = client.diagnostics(&util);
     assert_eq!(on_util.len(), 1, "{on_util:?}");
@@ -501,7 +501,7 @@ fn a_flaw_in_an_imported_module_is_published_for_that_file_and_unsaved_buffers_c
 
 #[test]
 fn a_flaw_in_the_importer_does_not_appear_on_the_imported_file() {
-    let bad_main = "use app.util five\nagain() in 0 to 3: return five()\n";
+    let bad_main = "use app.util five\nagain() in 0 to 3: five()\n";
     let dir = package(&[("main.gin", bad_main), ("util/five.gin", UTIL)]);
     let (main, util) = (file_uri(&dir, "main.gin"), file_uri(&dir, "util/five.gin"));
     let mut client = Client::initialized(&[]);
@@ -524,33 +524,33 @@ fn go_to_definition_finds_declarations_in_the_file_the_module_and_through_import
     let dir = package(&[
         (
             "main.gin",
-            "use app.util five\nagain() in 0 to 16: return five()\nlocal() in 0 to 16: return again()\n",
+            "use app.util five\nagain() in 0 to 16: five()\nlocal() in 0 to 16: again()\n",
         ),
         ("util/five.gin", UTIL),
-        ("sibling.gin", "other() in 0 to 16: return 1\n"),
+        ("sibling.gin", "other() in 0 to 16: 1\n"),
     ]);
     let (main, util) = (file_uri(&dir, "main.gin"), file_uri(&dir, "util/five.gin"));
     let mut client = Client::initialized(&[]);
-    client.open(&main, "use app.util five\nagain() in 0 to 16: return five()\nlocal() in 0 to 16: return again()\n");
+    client.open(&main, "use app.util five\nagain() in 0 to 16: five()\nlocal() in 0 to 16: again()\n");
     let def = |client: &mut Client, line: u32, character: u32| {
         client.request("textDocument/definition", json!({"textDocument": {"uri": main}, "position": {"line": line, "character": character}}))
     };
     // Through the import: `five` in the body is declared in util/five.gin.
-    let reply = def(&mut client, 1, 29);
+    let reply = def(&mut client, 1, 22);
     assert_eq!(reply["result"]["uri"], util, "{reply}");
     assert_eq!(
         reply["result"]["range"],
         json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 4}})
     );
     // Within the file: `again` used in `local`.
-    let reply = def(&mut client, 2, 29);
+    let reply = def(&mut client, 2, 22);
     assert_eq!(reply["result"]["uri"], main, "{reply}");
     assert_eq!(
         reply["result"]["range"]["start"],
         json!({"line": 1, "character": 0})
     );
     // Negative controls: a name declared nowhere, and whitespace, have no definition.
-    assert_eq!(def(&mut client, 2, 22)["result"], Value::Null);
+    assert_eq!(def(&mut client, 2, 8)["result"], Value::Null);
     assert_eq!(def(&mut client, 1, 15)["result"], Value::Null);
     client.shutdown();
 }
@@ -560,20 +560,20 @@ fn go_to_definition_finds_a_sibling_file_of_the_same_module() {
     let dir = package(&[
         (
             "main.gin",
-            "use app.util five\nagain() in 0 to 16: return other()\n",
+            "use app.util five\nagain() in 0 to 16: other()\n",
         ),
         ("util/five.gin", UTIL),
-        ("extra.gin", "other() in 0 to 16: return 1\n"),
+        ("extra.gin", "other() in 0 to 16: 1\n"),
     ]);
     let main = file_uri(&dir, "main.gin");
     let mut client = Client::initialized(&[]);
     client.open(
         &main,
-        "use app.util five\nagain() in 0 to 16: return other()\n",
+        "use app.util five\nagain() in 0 to 16: other()\n",
     );
     let reply = client.request(
         "textDocument/definition",
-        json!({"textDocument": {"uri": main}, "position": {"line": 1, "character": 29}}),
+        json!({"textDocument": {"uri": main}, "position": {"line": 1, "character": 22}}),
     );
     assert_eq!(
         reply["result"]["uri"],
@@ -596,7 +596,7 @@ fn workspace_symbols_search_the_roots_and_overlay_open_buffers() {
     assert_eq!(found[0]["containerName"], "util");
     // A buffer that renames the function is what the search sees.
     let util = file_uri(&dir, "util/five.gin");
-    client.open(&util, "seven() in 0 to 16: return 7\n");
+    client.open(&util, "seven() in 0 to 16: 7\n");
     let reply = client.request("workspace/symbol", json!({"query": "seven"}));
     assert_eq!(reply["result"].as_array().unwrap().len(), 1, "{reply}");
     // Negative control: nothing matches an absent name.
@@ -609,13 +609,13 @@ fn workspace_symbols_search_the_roots_and_overlay_open_buffers() {
 
 #[test]
 fn a_nested_pattern_checks_clean_and_a_missing_inner_arm_is_reported() {
-    let good = "#unrestricted\nAllocError is OutOfMemory or Fragmented\n\n#unrestricted\nCode is in 0 to 9\n\nOutcome is Value(Code) or Flaw(AllocError)\n\nf(r Outcome) in 0 to 3: return when r is\n    Value(_) then 0\n    Flaw(OutOfMemory) then 1\n    Flaw(Fragmented) then 2\n";
+    let good = "#unrestricted\nAllocError is .OutOfMemory or .Fragmented\n\n#unrestricted\nCode is in 0 to 9\n\nOutcome is .Value(Code) or .Flaw(AllocError)\n\nf(r Outcome) in 0 to 3: when r is\n    .Value(_) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(.Fragmented) then 2\n";
     let (_dir, uri) = temp_file("nested.gin", good);
     let mut client = Client::initialized(&[]);
     client.open(&uri, good);
     assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());
     // Negative control: without the `Fragmented` arm the match is not exhaustive.
-    let missing = good.replace("    Flaw(Fragmented) then 2\n", "");
+    let missing = good.replace("    .Flaw(.Fragmented) then 2\n", "");
     client.change(&uri, 2, &missing);
     assert!(!client.diagnostics(&uri).is_empty());
     client.shutdown();
@@ -623,7 +623,7 @@ fn a_nested_pattern_checks_clean_and_a_missing_inner_arm_is_reported() {
 
 #[test]
 fn a_labeled_nested_pattern_checks_clean() {
-    let good = "#unrestricted\nAllocError is OutOfMemory or Fragmented\n\n#unrestricted\nCode is in 0 to 9\n\nOutcome is Value(Code) or Flaw(code Code, error AllocError)\n\nf(r Outcome) in 0 to 9: return when r is\n    Value(_) then 0\n    Flaw(_: code, OutOfMemory: error) then 1\n    Flaw(c: code, Fragmented: error) then c\n";
+    let good = "#unrestricted\nAllocError is .OutOfMemory or .Fragmented\n\n#unrestricted\nCode is in 0 to 9\n\nOutcome is .Value(Code) or .Flaw(code Code, error AllocError)\n\nf(r Outcome) in 0 to 9: when r is\n    .Value(_) then 0\n    .Flaw(_: code, .OutOfMemory: error) then 1\n    .Flaw(c: code, .Fragmented: error) then c\n";
     let (_dir, uri) = temp_file("labeled.gin", good);
     let mut client = Client::initialized(&[]);
     client.open(&uri, good);
@@ -640,20 +640,20 @@ fn a_labeled_nested_pattern_checks_clean() {
 
 #[test]
 fn a_guarded_nested_arm_needs_its_fallback_and_the_field_first_label_is_reported() {
-    let types = "#unrestricted\nAllocError is OutOfMemory or Fragmented\n\n#unrestricted\nCode is in 0 to 9\n\nOutcome is Value(Code) or Flaw(code Code, error AllocError)\n\n";
+    let types = "#unrestricted\nAllocError is .OutOfMemory or .Fragmented\n\n#unrestricted\nCode is in 0 to 9\n\nOutcome is .Value(Code) or .Flaw(code Code, error AllocError)\n\n";
     let good = format!(
-        "{types}f(r Outcome, n in 0 to 9) in 0 to 9: return when r is\n    Value(_) then 0\n    Flaw(_: code, OutOfMemory: error) and n > 4 then 5\n    Flaw(_: code, OutOfMemory: error) then 1\n    Flaw(c: code, Fragmented: error) then c\n"
+        "{types}f(r Outcome, n in 0 to 9) in 0 to 9: when r is\n    .Value(_) then 0\n    .Flaw(_: code, .OutOfMemory: error) and n > 4 then 5\n    .Flaw(_: code, .OutOfMemory: error) then 1\n    .Flaw(c: code, .Fragmented: error) then c\n"
     );
     let (_dir, uri) = temp_file("guarded.gin", &good);
     let mut client = Client::initialized(&[]);
     client.open(&uri, &good);
     assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());
     // Negative control 1: the guarded arm alone does not cover `OutOfMemory`.
-    let alone = good.replace("    Flaw(_: code, OutOfMemory: error) then 1\n", "");
+    let alone = good.replace("    .Flaw(_: code, .OutOfMemory: error) then 1\n", "");
     client.change(&uri, 2, &alone);
     assert!(!client.diagnostics(&uri).is_empty());
     // Negative control 2: the field-first label is a parse error that says why.
-    let field_first = good.replace("OutOfMemory: error) and", "error: OutOfMemory) and");
+    let field_first = good.replace(".OutOfMemory: error) and", "error: .OutOfMemory) and");
     client.change(&uri, 3, &field_first);
     let reported = client.diagnostics(&uri);
     assert!(
@@ -662,5 +662,84 @@ fn a_guarded_nested_arm_needs_its_fallback_and_the_field_first_label_is_reported
             .any(|d| d.to_string().contains("pattern comes first")),
         "{reported:?}"
     );
+    client.shutdown();
+}
+
+// ---- code actions ------------------------------------------------------------------------
+
+#[test]
+fn a_redundant_return_is_a_warning_on_the_keyword_with_quick_fixes_that_omit_it() {
+    let text = "a(n in 0 to 9) in 0 to 9:\n    m: n\n    return m\n\nb(n in 0 to 9) in 0 to 9: return n\n";
+    let (_dir, uri) = temp_file("ret.gin", text);
+    let mut client = Client::initialized(&[]);
+    client.open(&uri, text);
+    let diagnostics = client.diagnostics(&uri);
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    let d = &diagnostics[0];
+    assert_eq!(d["code"], "source-check-redundant-return");
+    assert_eq!(d["severity"], 2, "warning");
+    assert_eq!(
+        d["range"],
+        json!({"start": {"line": 2, "character": 4}, "end": {"line": 2, "character": 10}})
+    );
+    let reply = client.request(
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": d["range"],
+            "context": {"diagnostics": [d]},
+        }),
+    );
+    let actions = reply["result"].as_array().unwrap_or_else(|| panic!("{reply}"));
+    assert_eq!(actions.len(), 2, "{actions:?}");
+    assert_eq!(actions[0]["kind"], "quickfix");
+    assert_eq!(actions[0]["isPreferred"], true);
+    let edits = &actions[0]["edit"]["changes"][&uri];
+    assert_eq!(
+        edits,
+        &json!([{"range": {"start": {"line": 2, "character": 4}, "end": {"line": 2, "character": 11}}, "newText": ""}])
+    );
+    assert_eq!(actions[1]["edit"]["changes"][&uri].as_array().unwrap().len(), 2);
+    // Without diagnostics in the request, the published ones at the range are used.
+    let reply = client.request(
+        "textDocument/codeAction",
+        json!({"textDocument": {"uri": uri}, "range": d["range"], "context": {"diagnostics": []}}),
+    );
+    assert_eq!(reply["result"].as_array().unwrap().len(), 2, "{reply}");
+    // Applied, the warnings are gone.
+    let fixed = text.replace("    return m", "    m").replace(": return n", ": n");
+    client.change(&uri, 2, &fixed);
+    assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());
+    client.shutdown();
+}
+
+#[test]
+fn a_nested_when_offers_a_rewrite_to_a_chain() {
+    let text = "c(x in 0 to 9) in 0 to 9: when x < 2 then 0 else when x < 5 then 1 else x\n";
+    let (_dir, uri) = temp_file("chain.gin", text);
+    let mut client = Client::initialized(&[]);
+    client.open(&uri, text);
+    assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());
+    let at = |character: u32| {
+        json!({
+            "textDocument": {"uri": uri},
+            "range": {"start": {"line": 0, "character": character}, "end": {"line": 0, "character": character}},
+            "context": {"diagnostics": []},
+        })
+    };
+    let reply = client.request("textDocument/codeAction", at(28));
+    let actions = reply["result"].as_array().unwrap_or_else(|| panic!("{reply}"));
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    assert_eq!(actions[0]["kind"], "refactor.rewrite");
+    assert_eq!(
+        actions[0]["edit"]["changes"][&uri],
+        json!([{
+            "range": {"start": {"line": 0, "character": 26}, "end": {"line": 0, "character": 73}},
+            "newText": "when\n    x < 2 then 0\n    x < 5 then 1\n          else x",
+        }])
+    );
+    // On the header, outside the conditional, nothing is offered.
+    let reply = client.request("textDocument/codeAction", at(1));
+    assert_eq!(reply["result"], json!([]), "{reply}");
     client.shutdown();
 }

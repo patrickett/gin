@@ -1,0 +1,21 @@
+Pick is .A
+-- @1 hover: Pick is .A
+-- @1 hover: size unavailable
+-- @1 hover: or .B
+-- @1 hover: or .C
+-- @1 hover-range: 1:1-1:5
+--^ hover: Pick is .A
+-- ^ hover: Pick is .A
+--  ^ hover: Pick is .A
+--  ^ hover-range: 1:1-1:5
+    or .B
+--      ^ hover-range: 11:9-11:10
+    or .C
+
+pick(p Pick) in 0 to 9: when p is
+--     ^ hover: Pick is .A
+--     ^ hover-range: 15:8-15:12
+    .A then 0
+    .B then 1
+    .C then 2
+

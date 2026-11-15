@@ -27,6 +27,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 ast = { workspace = true }
 parser = { workspace = true }
+typecheck = { path = "../../crates/typecheck" }
 
 [dev-dependencies]
 tempfile = "3"

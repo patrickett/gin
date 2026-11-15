@@ -10,6 +10,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
 use lsp_types::{
+    CodeActionKind, CodeActionOptions, CodeActionParams, CodeActionProviderCapability,
     DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
     DocumentFormattingParams, DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams,
     GotoDefinitionResponse, HoverParams, HoverProviderCapability, InitializeParams,
@@ -20,6 +21,7 @@ use lsp_types::{
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::actions::{code_actions, overlaps};
 use crate::analysis::{Unit, analyze, canonical, package_root};
 use crate::diagnostics::convert;
 use crate::hover::{HoverState, hover};
@@ -312,6 +314,11 @@ impl Server {
                 let p: HoverParams = params(message).map_err(invalid)?;
                 let uri = p.text_document_position_params.text_document.uri;
                 let position = p.text_document_position_params.position;
+                let buffers = if self.docs.get(&uri).is_some_and(|doc| doc.hover.is_none()) {
+                    self.buffers()
+                } else {
+                    BTreeMap::new()
+                };
                 let Some(doc) = self.docs.get_mut(&uri) else {
                     return Ok(Value::Null);
                 };
@@ -319,7 +326,7 @@ impl Server {
                 let file = doc.path.display().to_string();
                 let state = doc
                     .hover
-                    .get_or_insert_with(|| HoverState::new(&file, &doc.text));
+                    .get_or_insert_with(|| HoverState::with_buffers(&file, &doc.text, &buffers));
                 Ok(hover(state, &doc.text, &doc.index, offset).map_or(Value::Null, |h| json!(h)))
             }
             "textDocument/documentSymbol" => {
@@ -359,6 +366,34 @@ impl Server {
                     },
                     new_text: formatted,
                 }]))
+            }
+            "textDocument/codeAction" => {
+                let p: CodeActionParams = params(message).map_err(invalid)?;
+                let Some(doc) = self.docs.get(&p.text_document.uri) else {
+                    return Ok(Value::Null);
+                };
+                let published: Vec<lsp_types::Diagnostic> = self
+                    .published
+                    .get(&p.text_document.uri)
+                    .filter(|(version, _)| *version == Some(doc.version))
+                    .and_then(|(_, value)| serde_json::from_value(value.clone()).ok())
+                    .unwrap_or_default();
+                // Some clients send no diagnostics with the request; the published ones at the
+                // range stand in for them.
+                let requested = if p.context.diagnostics.is_empty() {
+                    published.iter().filter(|d| overlaps(&d.range, &p.range)).cloned().collect()
+                } else {
+                    p.context.diagnostics
+                };
+                Ok(json!(code_actions(
+                    &p.text_document.uri,
+                    &doc.text,
+                    &doc.index,
+                    p.range,
+                    p.context.only.as_deref(),
+                    &requested,
+                    &published
+                )))
             }
             "textDocument/definition" => {
                 let p: GotoDefinitionParams = params(message).map_err(invalid)?;
@@ -519,6 +554,14 @@ fn initialize_result() -> Value {
         definition_provider: Some(OneOf::Left(true)),
         workspace_symbol_provider: Some(OneOf::Left(true)),
         document_formatting_provider: Some(OneOf::Left(true)),
+        code_action_provider: Some(CodeActionProviderCapability::Options(CodeActionOptions {
+            code_action_kinds: Some(vec![
+                CodeActionKind::QUICKFIX,
+                CodeActionKind::REFACTOR_REWRITE,
+                CodeActionKind::new("source.fixAll.gin"),
+            ]),
+            ..CodeActionOptions::default()
+        })),
         ..ServerCapabilities::default()
     };
     json!(InitializeResult {

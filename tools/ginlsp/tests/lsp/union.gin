@@ -1,0 +1,26 @@
+#unrestricted
+Byte is in 0 to 255
+
+--- What a key press decodes to.
+Event is .Up
+-- @1 hover: Event is .Up
+-- @1 hover: or .ByteKey(Byte)
+-- @1 hover: What a key press decodes to.
+-- @1 hover-range: 5:1-5:6
+    or .ByteKey(Byte)
+--      ^ hover: ByteKey(Byte)
+--      ^ hover: payload registers = 1, padding = 1, tag registers = 1
+--      ^ hover-range: 10:9-10:16
+    or .Rect(w in 0 to 9, h in 0 to 9)
+--      ^ hover: Rect(w in 0 to 9, h in 0 to 9)
+--      ^ hover-range: 14:9-14:13
+
+key(e Event) in 0 to 9: when e is
+    .Up then 0
+--   ^ hover: Up
+--   ^ hover-not: Event is
+--   ^ hover-range: 19:6-19:8
+    .ByteKey(b) then 1
+--   ^ hover: ByteKey(Byte)
+    .Rect(w, h) then 2
+-- clean

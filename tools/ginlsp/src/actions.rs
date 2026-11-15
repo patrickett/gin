@@ -1,0 +1,301 @@
+//! Code actions: edits that resolve a diagnostic the checker already reported.
+//!
+//! An action is offered only when its edit leaves text that still parses; anything the edit
+//! would break is left to the author.
+
+use std::collections::HashMap;
+
+use ast::SyntaxNodeKind;
+use ast::{ConditionalExpression, Expr, SourceFile};
+use lsp_types::{CodeAction, CodeActionKind, Diagnostic, NumberOrString, Range, TextEdit, Url, WorkspaceEdit};
+
+use crate::position::LineIndex;
+
+const FIX_ALL_KIND: &str = "source.fixAll.gin";
+pub const REDUNDANT_RETURN: &str = "source-check-redundant-return";
+const RETURN_KEYWORD: &str = "return";
+const OMIT_RETURN_TITLE: &str = "Omit redundant `return`";
+
+/// One edit to a text, by byte offsets: replace `start..end` with `replacement`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fix {
+    pub start: usize,
+    pub end: usize,
+    pub replacement: String,
+    pub title: &'static str,
+}
+
+/// The fix deleting the `return` keyword at byte `keyword`, and the blanks after it, when the
+/// keyword is followed by its value on the same line.
+pub fn omit_redundant_return(text: &str, keyword: usize) -> Option<Fix> {
+    let after = keyword.checked_add(RETURN_KEYWORD.len())?;
+    if text.get(keyword..after)? != RETURN_KEYWORD {
+        return None;
+    }
+    let blanks = text[after..].len() - text[after..].trim_start_matches([' ', '\t']).len();
+    if blanks == 0 || text[after + blanks..].starts_with(['\n', '\r']) || after + blanks == text.len() {
+        return None;
+    }
+    Some(Fix { start: keyword, end: after + blanks, replacement: String::new(), title: OMIT_RETURN_TITLE })
+}
+
+/// `text` with every fix applied, when no two fixes overlap and the result parses.
+pub fn apply(text: &str, fixes: &[Fix]) -> Option<String> {
+    let mut sorted: Vec<&Fix> = fixes.iter().collect();
+    sorted.sort_by_key(|fix| (fix.start, fix.end));
+    let mut previous_end = 0;
+    for fix in &sorted {
+        if fix.start > fix.end || fix.start < previous_end || text.get(fix.start..fix.end).is_none() {
+            return None;
+        }
+        previous_end = fix.end;
+    }
+    let mut edited = text.to_owned();
+    for fix in sorted.iter().rev() {
+        edited.replace_range(fix.start..fix.end, &fix.replacement);
+    }
+    parser::parse_strict(&edited).is_ok().then_some(edited)
+}
+
+/// Quick fixes for `requested` (the diagnostics the client asks about), one fix for all of
+/// `published` when more than one of them can be fixed together, rewrites of the code at
+/// `range`, and one fix for all of `published` when `only` asks for source actions. With `only`,
+/// just the actions of a kind it names, or of a kind below one it names, are returned.
+pub fn code_actions(
+    uri: &Url,
+    text: &str,
+    index: &LineIndex,
+    range: Range,
+    only: Option<&[CodeActionKind]>,
+    requested: &[Diagnostic],
+    published: &[Diagnostic],
+) -> Vec<CodeAction> {
+    let mut actions: Vec<CodeAction> = requested
+        .iter()
+        .filter_map(|diagnostic| {
+            let fix = fix_of(text, index, diagnostic)?;
+            apply(text, std::slice::from_ref(&fix))?;
+            Some(CodeAction {
+                title: fix.title.to_owned(),
+                kind: Some(CodeActionKind::QUICKFIX),
+                diagnostics: Some(vec![diagnostic.clone()]),
+                edit: Some(workspace_edit(uri, edits_of(text, index, std::slice::from_ref(&fix)))),
+                is_preferred: Some(true),
+                ..CodeAction::default()
+            })
+        })
+        .collect();
+    let all: Vec<Fix> = published.iter().filter_map(|d| fix_of(text, index, d)).collect();
+    if all.len() > 1 && !actions.is_empty() && apply(text, &all).is_some() {
+        actions.push(CodeAction {
+            title: format!("Omit all {} redundant `return`s in this file", all.len()),
+            kind: Some(CodeActionKind::QUICKFIX),
+            edit: Some(workspace_edit(uri, edits_of(text, index, &all))),
+            ..CodeAction::default()
+        });
+    }
+    if only.is_some() {
+        actions.extend(fix_all(uri, text, index, published));
+    }
+    if let Some((start, end, new_text)) = nested_when_to_chain(text, index.offset(text, range.start)) {
+        actions.push(CodeAction {
+            title: "Convert nested `when` to a `when` chain".to_owned(),
+            kind: Some(CodeActionKind::REFACTOR_REWRITE),
+            edit: Some(workspace_edit(uri, vec![TextEdit { range: index.range(text, start, end), new_text }])),
+            ..CodeAction::default()
+        });
+    }
+    if let Some(only) = only {
+        actions.retain(|action| {
+            action.kind.as_ref().is_some_and(|kind| only.iter().any(|wanted| includes(wanted, kind)))
+        });
+    }
+    actions
+}
+
+/// The one action fixing every auto-fixable problem in `published`, when they apply together.
+fn fix_all(uri: &Url, text: &str, index: &LineIndex, published: &[Diagnostic]) -> Option<CodeAction> {
+    let fixes: Vec<Fix> = published.iter().filter_map(|d| fix_of(text, index, d)).collect();
+    if fixes.is_empty() {
+        return None;
+    }
+    apply(text, &fixes)?;
+    Some(CodeAction {
+        title: "Fix all auto-fixable problems".to_owned(),
+        kind: Some(CodeActionKind::new(FIX_ALL_KIND)),
+        edit: Some(workspace_edit(uri, edits_of(text, index, &fixes))),
+        ..CodeAction::default()
+    })
+}
+
+/// Whether `kind` is `wanted` or a kind below it (`source.fixAll.gin` is below `source`).
+fn includes(wanted: &CodeActionKind, kind: &CodeActionKind) -> bool {
+    kind.as_str()
+        .strip_prefix(wanted.as_str())
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// `when a then x else when b then y else z` around `offset`, as the byte range to replace and a
+/// chain that tries the same conditions in the same order:
+///
+/// ```text
+/// when
+///     a then x
+///     b then y
+///            else z
+/// ```
+///
+/// The outermost such conditional around `offset` is taken. `None` when there is none with at
+/// least two arms, when a condition or value spans lines, when a comment is inside it, or when
+/// the chain would not parse where the conditional is (inside brackets, say).
+pub fn nested_when_to_chain(text: &str, offset: usize) -> Option<(usize, usize, String)> {
+    let file = parser::parse_strict(text).ok()?;
+    let found = file.node_at_offset(offset)?;
+    let (outer, span) = found
+        .ancestors
+        .iter()
+        .chain(std::iter::once(&found.node))
+        .find_map(|node| match node.kind {
+            SyntaxNodeKind::Conditional(case) if matches!(case.else_branch.value, Expr::Conditional(_)) => {
+                Some((case, node.span))
+            }
+            _ => None,
+        })?;
+    let (start, end) = (span.start(), span.end());
+    if file.comments.iter().any(|c| {
+        let at = file.span_table.get(c.span_id);
+        start < at.end() && at.start() < end
+    }) {
+        return None;
+    }
+    let source = |id| file.span_table.get(id).extract(text);
+    let mut arms: Vec<(&str, &str)> = Vec::new();
+    let mut case: &ConditionalExpression = outer;
+    loop {
+        arms.push((source(case.condition.span_id), source(case.then_branch.span_id)));
+        match &case.else_branch.value {
+            Expr::Conditional(next) => case = next,
+            _ => break,
+        }
+    }
+    let otherwise = source(case.else_branch.span_id);
+    if arms.len() < 2 || arms.iter().any(|(c, v)| c.contains('\n') || v.contains('\n')) || otherwise.contains('\n') {
+        return None;
+    }
+    let line_start = text[..start].rfind('\n').map_or(0, |at| at + 1);
+    let base: String = text[line_start..].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    let arm_indent = format!("{base}{}", " ".repeat(INDENT));
+    let mut new_text = String::from("when\n");
+    for (condition, value) in &arms {
+        new_text.push_str(&format!("{arm_indent}{condition} then {value}\n"));
+    }
+    let under_then = arms.last().map_or(0, |(condition, _)| condition.chars().count() + 1);
+    new_text.push_str(&format!("{arm_indent}{}else {otherwise}", " ".repeat(under_then)));
+    let mut edited = text.to_owned();
+    edited.replace_range(start..end, &new_text);
+    is_chain_at(&parser::parse_strict(&edited).ok()?, start, arms.len()).then_some((start, end, new_text))
+}
+
+const INDENT: usize = 4;
+
+fn is_chain_at(file: &SourceFile, start: usize, arms: usize) -> bool {
+    file.node_at_offset(start).is_some_and(|found| {
+        found.ancestors.iter().chain(std::iter::once(&found.node)).any(|node| {
+            matches!(node.kind, SyntaxNodeKind::Chain(chain) if node.span.start() == start && chain.arms.len() == arms)
+        })
+    })
+}
+
+/// The fix for `diagnostic` when it is a checker warning with one, at the position it reports.
+fn fix_of(text: &str, index: &LineIndex, diagnostic: &Diagnostic) -> Option<Fix> {
+    if diagnostic.code != Some(NumberOrString::String(REDUNDANT_RETURN.to_owned())) {
+        return None;
+    }
+    omit_redundant_return(text, index.offset(text, diagnostic.range.start))
+}
+
+fn edits_of(text: &str, index: &LineIndex, fixes: &[Fix]) -> Vec<TextEdit> {
+    fixes
+        .iter()
+        .map(|fix| TextEdit { range: index.range(text, fix.start, fix.end), new_text: fix.replacement.clone() })
+        .collect()
+}
+
+fn workspace_edit(uri: &Url, edits: Vec<TextEdit>) -> WorkspaceEdit {
+    WorkspaceEdit { changes: Some(HashMap::from([(uri.clone(), edits)])), ..WorkspaceEdit::default() }
+}
+
+/// Whether `range` and `other` share any position (touching counts).
+pub fn overlaps(range: &Range, other: &Range) -> bool {
+    range.start <= other.end && other.start <= range.end
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(text: &str, word: &str) -> usize {
+        text.find(word).unwrap()
+    }
+
+    fn delete(start: usize, end: usize) -> Fix {
+        Fix { start, end, replacement: String::new(), title: OMIT_RETURN_TITLE }
+    }
+
+    #[test]
+    fn omitting_a_return_deletes_the_keyword_and_its_blanks() {
+        let text = "f(n in 0 to 9) in 0 to 9:\n    m: n\n    return m\n";
+        let fix = omit_redundant_return(text, at(text, "return")).unwrap();
+        assert_eq!(apply(text, &[fix]).unwrap(), "f(n in 0 to 9) in 0 to 9:\n    m: n\n    m\n");
+    }
+
+    #[test]
+    fn a_value_on_the_next_line_is_not_a_fix() {
+        let text = "f(n in 0 to 9) in 0 to 9:\n    return\n    n\n";
+        assert_eq!(omit_redundant_return(text, at(text, "return")), None);
+    }
+
+    #[test]
+    fn a_return_with_nothing_after_it_is_not_a_fix() {
+        let text = "f(n in 0 to 9) in 0 to 9: return";
+        assert_eq!(omit_redundant_return(text, at(text, "return")), None);
+    }
+
+    #[test]
+    fn several_fixes_apply_together() {
+        let text = "a(n in 0 to 9) in 0 to 9: return n\n\nb(n in 0 to 9) in 0 to 9: return n\n";
+        let fixes: Vec<Fix> = text
+            .match_indices("return")
+            .map(|(at, _)| omit_redundant_return(text, at).unwrap())
+            .collect();
+        assert_eq!(fixes.len(), 2);
+        assert_eq!(apply(text, &fixes).unwrap(), "a(n in 0 to 9) in 0 to 9: n\n\nb(n in 0 to 9) in 0 to 9: n\n");
+    }
+
+    #[test]
+    fn overlapping_fixes_are_rejected() {
+        let text = "a(n in 0 to 9) in 0 to 9: return n\n";
+        let start = at(text, "return");
+        assert_eq!(apply(text, &[delete(start, start + 7), delete(start + 3, start + 7)]), None);
+    }
+
+    #[test]
+    fn touching_fixes_apply_together() {
+        let text = "a(n in 0 to 9) in 0 to 9: return n\n";
+        let start = at(text, "return");
+        let split = [delete(start, start + 3), delete(start + 3, start + 7)];
+        assert_eq!(apply(text, &split).unwrap(), "a(n in 0 to 9) in 0 to 9: n\n");
+    }
+
+    #[test]
+    fn a_result_that_does_not_parse_is_rejected() {
+        let text = "f(n in 0 to 9) in 0 to 9: return n\n";
+        let colon = at(text, ":");
+        assert_eq!(apply(text, &[delete(colon, colon + 1)]), None);
+    }
+
+    #[test]
+    fn a_fix_outside_the_text_is_rejected() {
+        assert_eq!(apply("f(n in 0 to 9) in 0 to 9: n\n", &[delete(0, 99)]), None);
+    }
+}

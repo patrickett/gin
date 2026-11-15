@@ -4,6 +4,7 @@
 //! are `package`, hover is `ginterpreter::inspect`, and syntax queries are
 //! `ast`. This crate only maps their answers onto the Language Server Protocol.
 
+pub mod actions;
 pub mod analysis;
 pub mod diagnostics;
 pub mod hover;

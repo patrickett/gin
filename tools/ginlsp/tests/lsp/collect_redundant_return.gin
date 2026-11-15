@@ -1,0 +1,12 @@
+double(n in 0 to 9) in 0 to 9: return n
+-- @1 diag: is redundant
+
+-- file: other.gin
+bad(n in 0 to 9) in 0 to 9: n - 3
+-- @1 diag: source type check failed
+
+-- file: mod.flask
+#settings
+module: "app"
+version: 0.1.0
+target: "library"

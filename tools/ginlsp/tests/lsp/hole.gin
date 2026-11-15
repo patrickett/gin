@@ -1,0 +1,13 @@
+h(n in 0 to 9) in 0 to 9:
+    base in 0 to 9: 2
+    when n < 5 then return 1
+    #todo
+-- ^ hover: null
+--  ^ hover: **`#todo` hole** in `h`: expected `0 to 9`
+--  ^ hover: `5 <= n <= 9`
+--  ^ hover: `base = 2`
+--    ^ hover: **`#todo` hole**
+--      ^ hover: **`#todo` hole**
+--       ^ hover: **`#todo` hole**
+--  ^ hover-range: 4:5-4:10
+

@@ -1,0 +1,26 @@
+n := 4
+bump(n in 0 to 9) in 0 to 9: n
+--   ^ hover: parameter
+--   ^ hover-not: constant
+--                           ^ hover: parameter
+--                           ^ hover-not: constant
+
+five() in 0 to 9: 5
+name := "five"
+--        ^ hover: null
+
+#unrestricted
+Point has
+    x in 0 to 9
+    y in 0 to 300
+
+get(p Point) in 0 to 9:
+    x in 0 to 9: p.x
+--                  ^ hover-not: local
+    0
+
+level := 4
+-- with level
+--           ^ hover: null
+run() in 0 to 9: 0
+

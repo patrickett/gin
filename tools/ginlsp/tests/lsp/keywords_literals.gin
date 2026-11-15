@@ -1,0 +1,10 @@
+-- a note about limit
+--   ^ hover: null
+limit := 40
+--       ^ hover: null
+run() in 0 to 9: return 0
+--    ^ hover: null
+--               ^ hover: null
+greeting := "hello world"
+--           ^ hover: null
+

@@ -1,0 +1,12 @@
+five() in 0 to 9: 5
+-- @1 hover: five() in 0 to 9
+-- @1 hover: value = 5
+-- @1 hover-range: 1:1-1:5
+--^ hover: five() in 0 to 9
+-- ^ hover: five() in 0 to 9
+--  ^ hover: five() in 0 to 9
+--  ^ hover-range: 1:1-1:5
+
+bump(n in 0 to 9) in 0 to 9: n
+-- @1 hover: bump(n in 0 to 9) in 0 to 9
+-- @1 hover-range: 10:1-10:5

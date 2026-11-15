@@ -1,0 +1,17 @@
+use app.util five
+--           ^ hover: five() in 0 to 16
+--           ^ def: util/five.gin 1:1
+again() in 0 to 16: five()
+--                  ^ def: util/five.gin 1:1
+-- clean
+
+-- file: mod.flask
+#settings
+module: "app"
+version: 0.1.0
+target: "library"
+-- file: util/five.gin
+five() in 0 to 16: 5
+-- @1 hover: five() in 0 to 16
+-- @1 hover: app.util
+-- @1 def: 1:1
