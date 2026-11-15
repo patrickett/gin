@@ -174,6 +174,51 @@ fn missing_minima_and_incompatible_legacy_ranges_fail() {
 }
 
 #[test]
+fn mixed_legacy_and_minimum_edges_preserve_aliases_and_cycles() {
+    let mut registry = Registry::default();
+    add(&mut registry, "http", "1.0.0", &[]);
+    add(&mut registry, "http", "1.2.0", &[("old", "1.0.0")]);
+    add(&mut registry, "modern", "1.0.0", &[("web", "http@1.2.0")]);
+    let legacy = Release {
+        name: "old".into(),
+        version: Version::new(1, 0, 0),
+        archive_sha256: "a".repeat(64),
+        interface_sha256: "b".repeat(64),
+        published_at: 0,
+        dependencies: BTreeMap::from([(
+            "http".into(),
+            semver::VersionReq::parse("^1.0.0").unwrap(),
+        )]),
+        minimum_dependencies: None,
+    };
+    registry.insert(legacy.clone()).unwrap();
+    registry
+        .set_status("old", &legacy.version, ReleaseStatus::Eligible)
+        .unwrap();
+    let roots = requirements(&[("modern", "1.0.0"), ("legacy", "old@1.0.0")]);
+    let selected = registry.resolve_minimum(&roots, policy()).unwrap();
+    assert_eq!(selected.packages.len(), 3);
+    assert_eq!(selected.direct["legacy"], "old@1.0.0");
+    assert_eq!(
+        selected.packages["modern@1.0.0"].dependencies["web"],
+        "http@1.2.0"
+    );
+    assert_eq!(
+        selected.packages["old@1.0.0"].dependencies["http"],
+        "http@1.2.0"
+    );
+    assert_eq!(
+        selected.packages["http@1.2.0"].dependencies["old"],
+        "old@1.0.0"
+    );
+    assert_eq!(registry.release("old", &legacy.version).unwrap(), &legacy);
+    assert_eq!(
+        registry.resolve_minimum(&roots, policy()).unwrap(),
+        selected
+    );
+}
+
+#[test]
 fn explicit_updates_keep_other_selected_versions_and_record_disappearing_transitives() {
     let mut registry = Registry::default();
     add(&mut registry, "http", "1.0.0", &[("socket", "1.4.0")]);

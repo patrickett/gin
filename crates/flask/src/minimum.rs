@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use semver::Version;
@@ -190,17 +191,20 @@ impl Registry {
             if edges > REQUIREMENTS_MAX {
                 return Err(RegistryError::SearchLimit);
             }
-            pending.extend(dependencies.into_values());
+            match dependencies {
+                Cow::Borrowed(requirements) => pending.extend(requirements.values().cloned()),
+                Cow::Owned(requirements) => pending.extend(requirements.into_values()),
+            }
         }
         Ok(selected)
     }
 
-    pub(crate) fn minimum_release_requirements(
+    fn minimum_release_requirements<'release>(
         &self,
-        release: &crate::Release,
-    ) -> Result<BTreeMap<String, MinimumRequirement>, RegistryError> {
+        release: &'release crate::Release,
+    ) -> Result<Cow<'release, BTreeMap<String, MinimumRequirement>>, RegistryError> {
         if let Some(requirements) = &release.minimum_dependencies {
-            return Ok(requirements.clone());
+            return Ok(Cow::Borrowed(requirements));
         }
         release
             .dependencies
@@ -211,7 +215,8 @@ impl Registry {
                 })?;
                 Ok((name.clone(), parsed))
             })
-            .collect()
+            .collect::<Result<_, _>>()
+            .map(Cow::Owned)
     }
 
     pub(crate) fn latest_eligible(

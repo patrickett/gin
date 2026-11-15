@@ -113,19 +113,33 @@ impl Package {
     /// Like [`Self::load_graph`], beginning at every module the package holds: the way to
     /// check a library whose root has no `.gin` files of its own.
     pub fn load_graph_all(&self, limits: GraphLimits) -> Result<PackageGraph, GraphError> {
-        let roots = self.module_segments(limits.modules_max)?;
-        self.load_roots(&roots, false, limits)
+        parsed(self.collect_all(limits)?)
     }
 
     /// Load each of `roots` (folder segments below the package root) and everything they
     /// import. A module reached twice is loaded once. No roots is an empty graph: a package
-    /// with no source has nothing to check.
+    /// with no source has nothing to check. The first file that does not parse is the error.
     pub fn load_graph_roots(
         &self,
         roots: &[Vec<String>],
         limits: GraphLimits,
     ) -> Result<PackageGraph, GraphError> {
+        parsed(self.collect_roots(roots, limits)?)
+    }
+
+    /// As [`Self::load_graph_roots`], keeping modules whose files do not parse in the graph.
+    pub(crate) fn collect_roots(
+        &self,
+        roots: &[Vec<String>],
+        limits: GraphLimits,
+    ) -> Result<PackageGraph, GraphError> {
         self.load_roots(roots, roots.len() == 1, limits)
+    }
+
+    /// As [`Self::load_graph_all`], keeping modules whose files do not parse in the graph.
+    pub(crate) fn collect_all(&self, limits: GraphLimits) -> Result<PackageGraph, GraphError> {
+        let roots = self.module_segments(limits.modules_max)?;
+        self.load_roots(&roots, false, limits)
     }
 
     /// `program`: the single root is the module the run is about.
@@ -281,8 +295,12 @@ impl Package {
         segments: &[&str],
         limits: GraphLimits,
     ) -> Result<Frame, GraphError> {
-        let module = package.load_module(segments, limits.module)?;
-        let wanted = imported_modules(&module);
+        let module = package.load_module_collecting(segments, limits.module)?;
+        let wanted = if module.syntax.is_empty() {
+            imported_modules(&module)
+        } else {
+            Vec::new()
+        };
         Ok(Frame {
             package: package.name.clone(),
             module,
@@ -351,6 +369,19 @@ impl Package {
         }
         packages.insert(head.to_owned(), opened);
         Ok((head.to_owned(), segments))
+    }
+}
+
+/// The graph with no file that failed to parse, or the first such file as the error.
+fn parsed(graph: PackageGraph) -> Result<PackageGraph, GraphError> {
+    let first = graph
+        .modules
+        .iter()
+        .find_map(|module| module.syntax.first())
+        .map(|failure| (failure.path.clone(), failure.diagnostics.clone()));
+    match first {
+        Some((path, diagnostics)) => Err(GraphError::Load(LoadError::Syntax { path, diagnostics })),
+        None => Ok(graph),
     }
 }
 

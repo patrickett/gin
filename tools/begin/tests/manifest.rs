@@ -20,7 +20,7 @@ fn minimum_commands_work_without_registry_state_for_local_only_packages() {
         "#settings\nmodule: 'core'\nversion: 0.1.0\n",
     )
     .unwrap();
-    std::fs::write(root.path().join("main.gin"), "Choice is Left or Right\n").unwrap();
+    std::fs::write(root.path().join("main.gin"), "Choice is .Left or .Right\n").unwrap();
     for args in [
         &["add", "./core"][..],
         &["fetch", "--offline"],

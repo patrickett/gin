@@ -303,7 +303,7 @@ fn minimum_archive(name: &str, version: &str, dependencies: &str) -> Vec<u8> {
         format!("#settings\nmodule: '{name}'\nversion: {version}\n#dependencies\n{dependencies}");
     archive(&[
         ("mod.flask", manifest.as_bytes()),
-        ("lib.gin", b"Choice is Left or Right\n"),
+        ("lib.gin", b"Choice is .Left or .Right\n"),
     ])
 }
 

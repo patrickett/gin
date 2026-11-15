@@ -7,6 +7,7 @@
 
 mod check;
 mod graph;
+mod recover;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -17,8 +18,12 @@ use diagnostic::Diagnostic;
 use flask::{DependencyKind, FlaskConfig, MANIFEST_NAME};
 use ast::{SourceFile, SpanId};
 
-pub use check::{CheckedPackage, PackageError};
+pub use check::{CheckedPackage, FlawKind, ModuleFlaw, PackageError, PackageReport};
 pub use graph::{GraphError, GraphLimits, PackageGraph};
+pub use recover::{
+    DeclRange, ModuleRecovery, REMOVALS_MODULE_MAX, REMOVALS_PACKAGE_MAX, Recovered, Removal,
+    blank_source_range, check_recovering, declaration_ranges,
+};
 
 const SOURCE_EXTENSION: &str = "gin";
 const FILE_BYTES_MAX_DEFAULT: u32 = 16 * 1024 * 1024;
@@ -96,13 +101,25 @@ pub struct Package {
     overlay: Arc<BTreeMap<PathBuf, String>>,
 }
 
-/// One module's files, parsed in sorted-path order; `files[i]` was parsed as file `i`.
+/// One module's files, parsed in sorted-path order; `files[i]` was parsed as file `i`. A file
+/// that does not parse is an empty placeholder in `files` and is listed in `syntax`.
 #[derive(Debug)]
 pub struct LoadedModule {
     pub name: String,
     pub directory: PathBuf,
     pub paths: Vec<PathBuf>,
     pub files: Vec<SourceFile>,
+    pub syntax: Vec<SyntaxFailure>,
+}
+
+/// A file of a module that does not parse, with its text and what the parser said.
+#[derive(Debug, Clone)]
+pub struct SyntaxFailure {
+    /// Index of the file in its module.
+    pub file: usize,
+    pub path: PathBuf,
+    pub text: Arc<str>,
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 impl Package {
@@ -171,8 +188,25 @@ impl Package {
         &self.root
     }
 
-    /// Load the module at `segments` below the root; no segments is the root module.
+    /// Load the module at `segments` below the root; no segments is the root module. The first
+    /// file that does not parse is the error.
     pub fn load_module(
+        &self,
+        segments: &[&str],
+        limits: PackageLimits,
+    ) -> Result<LoadedModule, LoadError> {
+        let module = self.load_module_collecting(segments, limits)?;
+        match module.syntax.first() {
+            Some(failure) => Err(LoadError::Syntax {
+                path: failure.path.clone(),
+                diagnostics: failure.diagnostics.clone(),
+            }),
+            None => Ok(module),
+        }
+    }
+
+    /// Like [`Self::load_module`], but every file that does not parse is recorded in `syntax`.
+    pub(crate) fn load_module_collecting(
         &self,
         segments: &[&str],
         limits: PackageLimits,
@@ -186,8 +220,22 @@ impl Package {
         let directory = self.module_directory(segments, &name)?;
         let paths = source_paths(&directory, &name, limits)?;
         let mut files = Vec::with_capacity(paths.len());
+        let mut syntax = Vec::new();
         for (index, path) in paths.iter().enumerate() {
-            files.push(parse_path(path, index, limits, &self.overlay)?);
+            assert!(index < limits.files_max as usize);
+            let text = self.read_source(path, limits)?;
+            match parser::parse_strict_file(&text, index as u32) {
+                Ok(file) => files.push(file),
+                Err(diagnostics) => {
+                    syntax.push(SyntaxFailure {
+                        file: index,
+                        path: path.clone(),
+                        text,
+                        diagnostics,
+                    });
+                    files.push(parser::parse_strict_file("", index as u32).expect("an empty file parses"));
+                }
+            }
         }
         assert_eq!(files.len(), paths.len());
         Ok(LoadedModule {
@@ -195,7 +243,36 @@ impl Package {
             directory,
             paths,
             files,
+            syntax,
         })
+    }
+
+    fn read_source(&self, path: &Path, limits: PackageLimits) -> Result<Arc<str>, LoadError> {
+        let read = |error: std::io::Error| LoadError::Read {
+            path: path.to_owned(),
+            message: error.to_string(),
+        };
+        let replaced = if self.overlay.is_empty() {
+            None
+        } else {
+            fs::canonicalize(path).ok().and_then(|canonical| self.overlay.get(&canonical))
+        };
+        let bytes = match replaced {
+            Some(text) => text.len() as u64,
+            None => fs::metadata(path).map_err(read)?.len(),
+        };
+        if bytes > u64::from(limits.file_bytes_max) {
+            return Err(LoadError::FileTooLarge {
+                path: path.to_owned(),
+                bytes,
+                max: limits.file_bytes_max,
+            });
+        }
+        let text = match replaced {
+            Some(text) => text.clone(),
+            None => fs::read_to_string(path).map_err(read)?,
+        };
+        Ok(Arc::from(text))
     }
 
     fn module_name(&self, segments: &[&str]) -> String {
@@ -265,39 +342,3 @@ fn source_paths(
     Ok(paths)
 }
 
-fn parse_path(
-    path: &Path,
-    index: usize,
-    limits: PackageLimits,
-    overlay: &BTreeMap<PathBuf, String>,
-) -> Result<SourceFile, LoadError> {
-    assert!(index < limits.files_max as usize);
-    let read = |error: std::io::Error| LoadError::Read {
-        path: path.to_owned(),
-        message: error.to_string(),
-    };
-    let replaced = if overlay.is_empty() {
-        None
-    } else {
-        fs::canonicalize(path).ok().and_then(|canonical| overlay.get(&canonical))
-    };
-    let bytes = match replaced {
-        Some(text) => text.len() as u64,
-        None => fs::metadata(path).map_err(read)?.len(),
-    };
-    if bytes > u64::from(limits.file_bytes_max) {
-        return Err(LoadError::FileTooLarge {
-            path: path.to_owned(),
-            bytes,
-            max: limits.file_bytes_max,
-        });
-    }
-    let text = match replaced {
-        Some(text) => text.clone(),
-        None => fs::read_to_string(path).map_err(read)?,
-    };
-    parser::parse_strict_file(&text, index as u32).map_err(|diagnostics| LoadError::Syntax {
-        path: path.to_owned(),
-        diagnostics,
-    })
-}
