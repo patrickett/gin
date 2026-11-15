@@ -1,0 +1,19 @@
+{
+  "grammars": [
+    {
+      "name": "flask",
+      "camelcase": "Flask",
+      "scope": "source.gin-flask",
+      "path": ".",
+      "file-types": ["mod.flask"],
+      "highlights": "queries/highlights.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "Gin package manifest (mod.flask) grammar for tree-sitter",
+    "authors": [{ "name": "Patrick Trickett" }],
+    "links": { "repository": "https://github.com/patrickett/gin" }
+  }
+}

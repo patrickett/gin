@@ -1,0 +1,92 @@
+================================================================================
+settings and path dependencies
+================================================================================
+
+#settings
+module: 'core'
+version: 0.1.0
+target: "library"
+
+#dependencies
+core: "../../core"
+
+--------------------------------------------------------------------------------
+
+(manifest
+  (section
+    name: (section_name))
+  (entry
+    key: (key)
+    value: (string))
+  (entry
+    key: (key)
+    value: (requirement
+      version: (version)))
+  (entry
+    key: (key)
+    value: (string))
+  (section
+    name: (section_name))
+  (entry
+    key: (key)
+    value: (string)))
+
+================================================================================
+comments, lists and version requirements
+================================================================================
+
+-- the package
+#settings
+module: "app" -- named "app"
+authors: ["Ada", 'Grace',]
+description: "has -- inside"
+
+#dependencies
+std: 1.2.0
+logging: log@2.0.0
+
+--------------------------------------------------------------------------------
+
+(manifest
+  (comment)
+  (section
+    name: (section_name))
+  (entry
+    key: (key)
+    value: (string))
+  (comment)
+  (entry
+    key: (key)
+    value: (list
+      (string)
+      (string)))
+  (entry
+    key: (key)
+    value: (string))
+  (section
+    name: (section_name))
+  (entry
+    key: (key)
+    value: (requirement
+      version: (version)))
+  (entry
+    key: (key)
+    value: (requirement
+      package: (package_name)
+      version: (version))))
+
+================================================================================
+an escaped quote stays inside the string
+================================================================================
+
+#settings
+description: 'it\'s fine'
+
+--------------------------------------------------------------------------------
+
+(manifest
+  (section
+    name: (section_name))
+  (entry
+    key: (key)
+    value: (string)))

@@ -1,0 +1,12 @@
+name = "Gin Manifest"
+grammar = "flask"
+path_suffixes = ["flask"]
+line_comments = ["-- "]
+tab_size = 4
+hard_tabs = false
+
+brackets = [
+  { start = "[", end = "]", close = true, newline = false },
+  { start = "\"", end = "\"", close = true, newline = false, not_in = ["string", "comment"] },
+  { start = "'", end = "'", close = true, newline = false, not_in = ["string", "comment"] },
+]

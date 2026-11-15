@@ -1,0 +1,20 @@
+#settings
+-- <- keyword
+--^ keyword
+module: "app"
+-- <- property
+--    ^ punctuation.delimiter
+--       ^ string
+version: 1.0.0
+--        ^ number
+authors: ["Ada", 'Grace']
+--       ^ punctuation.bracket
+--             ^ punctuation.delimiter
+
+#dependencies
+logging: log@2.0.0
+--       ^ type
+--          ^ punctuation.delimiter
+--            ^ number
+core: "../core" -- a path
+--                ^ comment

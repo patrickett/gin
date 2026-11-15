@@ -1,0 +1,24 @@
+--- `a + b`. `result` is chosen by the provider, so a type decides its own overflow story.
+Add(result) has
+    #infix('+'), #inline
+    add(self, rhs Self) result
+
+--- `a - b`
+Sub(result) has
+    #infix('-'), #inline
+    subtract(self, rhs Self) result
+
+--- `a * b`
+Mul(result) has
+    #infix('*'), #inline
+    multiply(self, rhs Self) result
+
+--- `a / b`
+Div(result) has
+    #infix('/'), #inline
+    divide(self, rhs Self) result
+
+--- `a % b`
+Rem(result) has
+    #infix('%'), #inline
+    remainder(self, rhs Self) result
