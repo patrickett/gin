@@ -24,7 +24,7 @@ struct Numeric {
 
 const MODES: &str = "\
 #unrestricted
-Mode is Quiet or Loud or Silent
+Mode is .Quiet or .Loud or .Silent
 
 pick(n in 0 to 9) Mode:
     when n < 3 then return Mode.Quiet
@@ -162,14 +162,14 @@ fn numeric_cases_unbounded() -> Vec<Numeric> {
         },
         Numeric {
             name: "one-armed case dispatches on a tag",
-            source: "#unrestricted\nMode is Quiet or Loud or Silent\n\npick(n in 0 to 9) Mode:\n    when n < 3 then return Mode.Quiet\n    when n < 6 then return Mode.Loud\n    return Mode.Silent\n\nlevel(n in 0 to 9) in 0 to 9:\n    when pick(n) is Loud then return 5\n    when pick(n) is Silent then return 9\n    return 1\n",
+            source: "#unrestricted\nMode is .Quiet or .Loud or .Silent\n\npick(n in 0 to 9) Mode:\n    when n < 3 then return Mode.Quiet\n    when n < 6 then return Mode.Loud\n    return Mode.Silent\n\nlevel(n in 0 to 9) in 0 to 9:\n    when pick(n) is .Loud then return 5\n    when pick(n) is .Silent then return 9\n    return 1\n",
             function: "level",
             oracle: |n| if n < 3 { 1 } else if n < 6 { 5 } else { 9 },
             max: 9,
         },
         Numeric {
             name: "a one-armed case ends a loop",
-            source: "#unrestricted\nMode is Quiet or Loud\n\nclassify(k in 0 to 9) Mode:\n    when k > 6 then return Mode.Loud\n    return Mode.Quiet\n\nfirst_loud(n in 0 to 9) in 0 to 10:\n    i in 0 to 10: n\n    while i < 10 do\n        when classify(i) is Loud then return i\n        i :: i + 1\n    return 10\n",
+            source: "#unrestricted\nMode is .Quiet or .Loud\n\nclassify(k in 0 to 9) Mode:\n    when k > 6 then return Mode.Loud\n    return Mode.Quiet\n\nfirst_loud(n in 0 to 9) in 0 to 10:\n    i in 0 to 10: n\n    while i < 10 do\n        when classify(i) is .Loud then return i\n        i :: i + 1\n    return 10\n",
             function: "first_loud",
             oracle: |n| n.max(7),
             max: 9,
@@ -225,14 +225,14 @@ fn numeric_cases_unbounded() -> Vec<Numeric> {
         },
         Numeric {
             name: "variant conditional",
-            source: Box::leak(format!("{MODES}\nvolume(n in 0 to 9) in 0 to 9: return when pick(n) is Loud then 5 else 1\n").into_boxed_str()),
+            source: Box::leak(format!("{MODES}\nvolume(n in 0 to 9) in 0 to 9: return when pick(n) is .Loud then 5 else 1\n").into_boxed_str()),
             function: "volume",
             oracle: |n| if (3..6).contains(&n) { 5 } else { 1 },
             max: 9,
         },
         Numeric {
             name: "negated variant conditional",
-            source: Box::leak(format!("{MODES}\nquiet(n in 0 to 9) in 0 to 9: return when not pick(n) is Loud then 1 else 5\n").into_boxed_str()),
+            source: Box::leak(format!("{MODES}\nquiet(n in 0 to 9) in 0 to 9: return when not pick(n) is .Loud then 1 else 5\n").into_boxed_str()),
             function: "quiet",
             oracle: |n| if (3..6).contains(&n) { 5 } else { 1 },
             max: 9,
@@ -364,7 +364,7 @@ fn entry_cases() -> Vec<Entry> {
         ),
         case(
             "generic union built and matched in generic functions",
-            format!("{MEASURE}Step(element) is Yield(element) or Done\n\nwrap(element, value element) Step(element): Yield(value)\n\nrewrap(element, step Step(element)) Step(element):\n    return when step is\n        Yield(value) then Yield(value)\n        Done then Done\n\nmeasure_step(element has Measure, step Step(element)) in 0 to 100:\n    return when step is\n        Yield(value) then element.measure(value)\n        Done then 3\n\n#entry\nstart() in 0 to 255:\n    b Big := 4\n    s := wrap(Big, b)\n    t := rewrap(Big, s)\n    return measure_step(Big, t)\n"),
+            format!("{MEASURE}Step(element) is .Yield(element) or .Done\n\nwrap(element, value element) Step(element): .Yield(value)\n\nrewrap(element, step Step(element)) Step(element):\n    return when step is\n        .Yield(value) then .Yield(value)\n        .Done then .Done\n\nmeasure_step(element has Measure, step Step(element)) in 0 to 100:\n    return when step is\n        .Yield(value) then element.measure(value)\n        .Done then 3\n\n#entry\nstart() in 0 to 255:\n    b Big := 4\n    s := wrap(Big, b)\n    t := rewrap(Big, s)\n    return measure_step(Big, t)\n"),
             50,
         ),
         case(
@@ -389,12 +389,12 @@ fn entry_cases() -> Vec<Entry> {
         ),
         case(
             "sum with payloads, same width",
-            "#unrestricted\nAmount has value in 0 to 100\n#unrestricted\nNumber is Small(Amount) or Big(Amount)\n\nweigh(number Number) in 0 to 200:\n    return when number is\n        Small(amount) then amount.value\n        Big(amount) then amount.value + 100\n\npick(n in 0 to 100) Number:\n    return when n < 50 then Small(Amount(value: n)) else Big(Amount(value: n))\n\nrelay(number Number) Number:\n    return number\n\n#entry\nstart() in 0 to 255: return weigh(relay(pick(70)))\n".to_owned(),
+            "#unrestricted\nAmount has value in 0 to 100\n#unrestricted\nNumber is .Small(Amount) or .Big(Amount)\n\nweigh(number Number) in 0 to 200:\n    return when number is\n        .Small(amount) then amount.value\n        .Big(amount) then amount.value + 100\n\npick(n in 0 to 100) Number:\n    return when n < 50 then .Small(Amount(value: n)) else .Big(Amount(value: n))\n\nrelay(number Number) Number:\n    return number\n\n#entry\nstart() in 0 to 255: return weigh(relay(pick(70)))\n".to_owned(),
             170,
         ),
         case(
             "sum with payloads, mixed width",
-            "#unrestricted\nAmount has value in 0 to 100\n#unrestricted\nShape is Single(value Amount) or Pair(first Amount, second Amount)\n\ntotal(shape Shape) in 0 to 200:\n    return when shape is\n        Single(amount) then amount.value\n        Pair(first, second) then first.value + second.value\n\nmake(n in 0 to 100) Shape:\n    return when n < 50 then Single(Amount(value: n)) else Pair(first: Amount(value: n), second: Amount(value: 3))\n\n#entry\nstart() in 0 to 255: return total(make(70))\n".to_owned(),
+            "#unrestricted\nAmount has value in 0 to 100\n#unrestricted\nShape is .Single(value Amount) or .Pair(first Amount, second Amount)\n\ntotal(shape Shape) in 0 to 200:\n    return when shape is\n        .Single(amount) then amount.value\n        .Pair(first, second) then first.value + second.value\n\nmake(n in 0 to 100) Shape:\n    return when n < 50 then .Single(Amount(value: n)) else .Pair(first: Amount(value: n), second: Amount(value: 3))\n\n#entry\nstart() in 0 to 255: return total(make(70))\n".to_owned(),
             73,
         ),
     ]

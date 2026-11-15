@@ -88,7 +88,7 @@ fn the_value_form_is_still_an_expression() {
 
 #[test]
 fn a_case_statement_is_still_a_case() {
-    let source = "Mode is A or B\n\nf(m Mode) in 0 to 1: when m is\n    A then 0\n    B then 1\n";
+    let source = "Mode is A or B\n\nf(m Mode) in 0 to 1: when m is\n    .A then 0\n    .B then 1\n";
     let file = parser::parse_strict(source).unwrap();
     assert!(matches!(file.items.len(), 2));
 }
@@ -219,7 +219,7 @@ fn a_one_armed_case_may_sit_in_a_loop_body() {
 /// A case whose arms follow on their own lines is still a full case, an expression.
 #[test]
 fn a_full_case_with_arms_is_not_a_one_armed_case() {
-    let source = "f(r Result) in 0 to 1: when r is\n    Failed(_) then 1\n    Done then 0\n";
+    let source = "f(r Result) in 0 to 1: when r is\n    .Failed(_) then 1\n    .Done then 0\n";
     let file = parser::parse_strict(source).unwrap();
     let Item::Binding(binding) = &file.items[0].value else {
         panic!("function")

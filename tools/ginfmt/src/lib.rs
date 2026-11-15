@@ -90,14 +90,21 @@ pub fn format_detailed(source: &str, options: Options) -> Result<(String, bool),
 }
 
 fn verified(source: &str, options: Options) -> Result<String, FormatError> {
-    let output = print_unverified(source, options)?;
+    let first = parse(source)?;
+    let output = print::print(source, &first, options);
+    if output == source {
+        return Ok(output);
+    }
     let unverified = |why: String| FormatError::Unverified(why);
-    verify::check_semantics(source, &output).map_err(unverified)?;
+    let second = verify::parse_clean(&output)
+        .map_err(|why| unverified(format!("output does not parse: {why}")))?;
+    verify::check_parsed_semantics(source, &first, &output, &second).map_err(unverified)?;
     verify::check_comments(source, &output).map_err(unverified)?;
-    let again = print_unverified(&output, options)
-        .map_err(|_| FormatError::Unverified("output does not parse".to_owned()))?;
+    let again = print::print(&output, &second, options);
     if again != output {
-        return Err(FormatError::Unverified("output is not stable under a second pass".to_owned()));
+        return Err(FormatError::Unverified(
+            "output is not stable under a second pass".to_owned(),
+        ));
     }
     Ok(output)
 }

@@ -6,5 +6,5 @@ roundtrip(element Type, slot Slot(element)) Slot(element):
     restored: unpack_slot(element, holder)
     attempt: take_slot(element, restored)
     return when attempt is
-        Empty then Empty
-        Taken(value) then fill_slot(element, value)
+        .Empty then .Empty
+        .Taken(value) then fill_slot(element, value)

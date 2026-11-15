@@ -27,12 +27,12 @@ Pair(element) has
         Pair(left, right) := self
         Pair(left: right, right: left)
 
-Step(element) is Yield(element) or Done
+Step(element) is .Yield(element) or .Done
 
 rewrap(element, step Step(element)) Step(element):
     return when step is
-        Yield(value) then Yield(value)
-        Done then Done
+        .Yield(value) then .Yield(value)
+        .Done then .Done
 
 id(element, x element) element: return x
 

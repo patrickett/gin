@@ -27,6 +27,7 @@ mod expr;
 mod import;
 mod item;
 mod query;
+mod symbols;
 mod type_prefix;
 
 use std::sync::Arc;
@@ -54,6 +55,7 @@ pub use query::{
     GroupDelimiter, LoopKeyword, NodeAtOffset, SyntaxNode, SyntaxNodeKind,
 };
 pub use span::{Span, SpanId, SpanTable, Spanned};
+pub use symbols::{FileSymbols, FileSymbolsBuilder, Symbol};
 pub use type_prefix::{GroupPath, ParameterConvention, PrefixedType, TypePrefixKind};
 
 /// An identifier's spelling and its own source location, without a resolved target.
@@ -77,6 +79,8 @@ pub struct SourceFile {
     pub items: Vec<Spanned<Item>>,
     /// All comments, including docs, in source order; no attachment heuristics.
     pub comments: Vec<Spanned<CommentKind>>,
+    /// Every identifier's spelling, interned, reachable from its token's span.
+    pub symbols: FileSymbols,
 }
 
 /// Comment spelling comes from its span, including the comment introducer.

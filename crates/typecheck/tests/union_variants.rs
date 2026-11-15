@@ -1,9 +1,8 @@
 //! `Bool is True or False`: a union declares its own payload-less variants.
 //!
-//! A bare capitalized name in an `or` list is a new variant with no fields, owned by the
-//! union. No `True has` block exists anywhere. An `or` list never refers to an existing type:
-//! a type is carried by wrapping it (`Count(Count)`), and a bare name that matches a type in
-//! scope is refused.
+//! A bare capitalized name in an `or` list that is no type is a new variant with no fields,
+//! owned by the union. No `True has` block exists anywhere. A name that is a type in scope is
+//! that type, a member of the union; wrapped (`Count(Count)`), it is carried by a variant.
 use typecheck::{
     AggregateKind, Capability, CheckedSourceBodyKind, CheckedSourceModule, Limits,
     SourceCheckError, check_module,
@@ -11,11 +10,11 @@ use typecheck::{
 
 const BOOL: &str = "\
 #unrestricted
-Bool is True or False
+Bool is .True or .False
 
 to_number(flag Bool) in 0 to 1: when flag is
-    True then 1
-    False then 0
+    .True then 1
+    .False then 0
 ";
 
 fn module(text: &str) -> Result<CheckedSourceModule, SourceCheckError> {
@@ -51,12 +50,12 @@ fn a_union_declares_two_variants_with_no_payload() {
 fn the_variants_line_up_vertically() {
     let text = "\
 #unrestricted
-Bool is True
-     or False
+Bool is .True
+     or .False
 
 to_number(flag Bool) in 0 to 1: when flag is
-    True then 1
-    False then 0
+    .True then 1
+    .False then 0
 ";
     module(text).unwrap();
 }
@@ -68,11 +67,11 @@ fn a_wrapped_type_is_carried_and_a_bare_name_is_a_variant() {
 Count has
     value in 0 to 9
 
-Outcome is Count(Count) or Failed
+Outcome is .Count(Count) or .Failed
 
 describe(outcome Outcome) in 0 to 9: when outcome is
-    Count(count) then count.value
-    Failed then 0
+    .Count(count) then count.value
+    .Failed then 0
 ";
     let module = module(text).unwrap();
     let file = module.checked();
@@ -85,23 +84,27 @@ describe(outcome Outcome) in 0 to 9: when outcome is
     assert!(schema("Outcome.Failed").fields.is_empty());
     assert_eq!(schema("Outcome.Count").fields.len(), 1, "the wrapper carries the type");
     assert_eq!(schema("Outcome").variants.len(), 2);
-    // A bare name that matches a type in scope is no longer a reference to it.
-    rejects(
-        "#unrestricted\nCount has\n    value in 0 to 9\n\nOutcome is Count or Failed\n",
-        SourceCheckError::Type,
-    );
+    // A bare name that matches a type in scope is that type, a member.
+    let member = self::module(
+        "#unrestricted\nCount has\n    value in 0 to 9\n\nOutcome is Count or .Failed\n",
+    )
+    .unwrap();
+    let file = member.checked();
+    assert!(file.aggregates.iter().all(|aggregate| aggregate.name != "Outcome.Count"));
+    let outcome = file.aggregates.iter().find(|a| a.name == "Outcome").unwrap();
+    assert_eq!(outcome.variants.len(), 2);
 }
 
 #[test]
 fn a_variant_is_a_value() {
     let text =
-        format!("{BOOL}yes() Bool: return True\nanswer() in 0 to 1: return to_number(yes())\n");
+        format!("{BOOL}yes() Bool: return .True\nanswer() in 0 to 1: return to_number(yes())\n");
     module(&text).unwrap();
 }
 
 #[test]
 fn a_known_variant_selects_its_arm_at_compile_time() {
-    let text = format!("{BOOL}answer() in 0 to 1: return to_number(True)\n");
+    let text = format!("{BOOL}answer() in 0 to 1: return to_number(.True)\n");
     let module = module(&text).unwrap();
     let file = module.checked();
     let index = file
@@ -125,7 +128,7 @@ fn a_known_variant_selects_its_arm_at_compile_time() {
 #[test]
 fn every_variant_needs_an_arm() {
     rejects(
-        "#unrestricted\nBool is True or False\nf(flag Bool) in 0 to 1: when flag is\n    True then 1\n",
+        "#unrestricted\nBool is .True or .False\nf(flag Bool) in 0 to 1: when flag is\n    .True then 1\n",
         SourceCheckError::Type,
     );
 }
@@ -133,7 +136,7 @@ fn every_variant_needs_an_arm() {
 #[test]
 fn an_arm_naming_no_variant_is_unknown() {
     rejects(
-        "#unrestricted\nBool is True or False\nf(flag Bool) in 0 to 1: when flag is\n    True then 1\n    Maybe then 0\n",
+        "#unrestricted\nBool is .True or .False\nf(flag Bool) in 0 to 1: when flag is\n    .True then 1\n    Maybe then 0\n",
         SourceCheckError::UnknownName,
     );
 }
@@ -147,20 +150,20 @@ fn a_lowercase_name_is_not_a_variant() {
 
 const COLORS: &str = "\
 #unrestricted
-Color is Red or Blue or Green
+Color is .Red or .Blue or .Green
 
 #unrestricted
-Name is Red or Blue or Green
+Name is .Red or .Blue or .Green
 
 color_number(color Color) in 0 to 2: when color is
-    Red then 0
-    Blue then 1
-    Green then 2
+    .Red then 0
+    .Blue then 1
+    .Green then 2
 
 name_number(name Name) in 0 to 2: when name is
-    Red then 0
-    Blue then 1
-    Green then 2
+    .Red then 0
+    .Blue then 1
+    .Green then 2
 ";
 
 /// A variant belongs to its union: `Name.Red` is not `Color.Red`.
@@ -206,9 +209,9 @@ fn a_variant_is_not_called() {
 #[test]
 fn a_bare_variant_resolves_by_the_expected_type() {
     for text in [
-        format!("{COLORS}a() in 0 to 2: return color_number(Red)\n"),
-        format!("{COLORS}b() in 0 to 2: return name_number(Red)\n"),
-        format!("{COLORS}c() Color: return Blue\n"),
+        format!("{COLORS}a() in 0 to 2: return color_number(.Red)\n"),
+        format!("{COLORS}b() in 0 to 2: return name_number(.Red)\n"),
+        format!("{COLORS}c() Color: return .Blue\n"),
     ] {
         module(&text).unwrap();
     }
@@ -220,13 +223,13 @@ fn a_bare_variant_resolves_by_the_expected_type() {
 fn a_pattern_names_a_variant_of_its_subject_only() {
     let text = "\
 #unrestricted
-Color is Red or Blue
+Color is .Red or .Blue
 
 #unrestricted
-Shade is Light or Dark
+Shade is .Light or .Dark
 
 f(color Color) in 0 to 1: when color is
-    Red then 0
+    .Red then 0
     Light then 1
 ";
     // `Light` belongs to `Shade`; outside it the name means nothing.
@@ -261,11 +264,11 @@ fn an_imported_union_brings_its_variants() {
 use case.union Bool, to_number
 
 yes() Bool: return Bool.True
-no() Bool: return False
+no() Bool: return .False
 
 flip(flag Bool) Bool: when flag is
-    True then Bool.False
-    False then Bool.True
+    .True then Bool.False
+    .False then Bool.True
 
 answer() in 0 to 1: return to_number(flip(yes()))
 ";
@@ -279,9 +282,9 @@ fn a_declared_type_may_be_wrapped_by_every_union_that_carries_it() {
     let text = "\
 Red has
 
-Color is Red(Red) or Blue
+Color is .Red(Red) or .Blue
 
-Name is Red(Red) or Green
+Name is .Red(Red) or .Green
 ";
     let module = module(text).unwrap();
     let file = module.checked();
@@ -297,33 +300,37 @@ Name is Red(Red) or Green
 
 #[test]
 fn a_union_wraps_a_declared_type_to_carry_it() {
-    module("Red has\nLight is Red(Red) or Green\nSignal is Red(Red) or Stop\n").unwrap();
-    // The bare name would have been the type: refused, with the wrapped form as the way out.
-    rejects("Red has\nLight is Red or Green\n", SourceCheckError::Type);
+    module("Red has\nLight is .Red(Red) or .Green\nSignal is .Red(Red) or .Stop\n").unwrap();
+    // Bare, the name is the type itself, a member.
+    module("Red has\nLight is Red or .Green\n").unwrap();
 }
 
 #[test]
 fn a_variant_cannot_repeat_inside_one_union() {
-    rejects("Bool is True or True\n", SourceCheckError::Duplicate);
+    rejects("Bool is .True or .True\n", SourceCheckError::Duplicate);
 }
 
 /// A name that resolves to a type declared later is still that type, wherever it is written:
-/// bare it is refused, wrapped it carries the type.
+/// bare it is a member, wrapped it carries the type.
 #[test]
 fn a_declaration_after_the_union_is_still_the_type_it_names() {
-    rejects("Bool is True or False\nTrue has\n    value in 0 to 1\n", SourceCheckError::Type);
-    let module = module("Bool is True(True) or False\nTrue has\n    value in 0 to 1\n").unwrap();
+    // Bare, a name declared after the union is that type: a member.
+    let member = module("Shape is Circle or .Empty\nCircle has\n    radius in 0 to 9\n").unwrap();
+    assert!(member.checked().aggregates.iter().all(|aggregate| aggregate.name != "Shape.Circle"));
+    // Dotted, it is a case of the union's own that carries the type.
+    let module = module("Shape is .Circle(Circle) or .Empty\nCircle has\n    radius in 0 to 9\n").unwrap();
     let file = module.checked();
     let schema = |name: &str| file.aggregates.iter().find(|a| a.name == name).unwrap();
-    assert_eq!(schema("True").fields.len(), 1);
-    assert!(schema("Bool.False").fields.is_empty());
+    assert_eq!(schema("Circle").fields.len(), 1);
+    assert_eq!(schema("Shape.Circle").fields.len(), 1);
+    assert!(schema("Shape.Empty").fields.is_empty());
 }
 
 /// A value that may be copied and discarded may also be ignored: an `#unrestricted` union
 /// is no different from an `#unrestricted` record in that.
 #[test]
 fn an_unrestricted_union_parameter_may_be_ignored() {
-    let text = "#unrestricted\nBool is True or False\nignore(flag Bool) in 0 to 0: return 0\n";
+    let text = "#unrestricted\nBool is .True or .False\nignore(flag Bool) in 0 to 0: return 0\n";
     module(text).unwrap();
     let record = "#unrestricted\nPair has first in 0 to 1\nignore(pair Pair) in 0 to 0: return 0\n";
     module(record).unwrap();
@@ -333,9 +340,9 @@ fn an_unrestricted_union_parameter_may_be_ignored() {
 /// marked `#unrestricted`, whatever its variants carry.
 #[test]
 fn a_linear_union_parameter_may_not_be_ignored() {
-    let text = "Token has n in 0 to 1\nFlag is Held(Token) or Free\nignore(flag Flag) in 0 to 0: return 0\n";
+    let text = "Token has n in 0 to 1\nFlag is .Held(Token) or .Free\nignore(flag Flag) in 0 to 0: return 0\n";
     assert!(module(text).is_err());
-    let plain = "Bool is True or False\nignore(flag Bool) in 0 to 0: return 0\n";
+    let plain = "Bool is .True or .False\nignore(flag Bool) in 0 to 0: return 0\n";
     assert!(module(plain).is_err());
 }
 
@@ -343,7 +350,7 @@ fn a_linear_union_parameter_may_not_be_ignored() {
 fn an_ignored_unrestricted_union_may_be_passed_on_and_dropped() {
     let text = "\
 #unrestricted
-Bool is True or False
+Bool is .True or .False
 
 first(flag Bool) in 0 to 0: return 0
 
@@ -356,7 +363,7 @@ second(flag Bool) in 0 to 0: return first(flag)
 /// by where they were declared, not by the path they arrived on.
 #[test]
 fn a_union_imported_along_two_paths_is_one_type() {
-    let base = module("#unrestricted\nMode is Loud or Quiet\n\nflip(mode Mode) Mode: when mode is\n    Loud then Mode.Quiet\n    Quiet then Mode.Loud\n")
+    let base = module("#unrestricted\nMode is .Loud or .Quiet\n\nflip(mode Mode) Mode: when mode is\n    .Loud then Mode.Quiet\n    .Quiet then Mode.Loud\n")
         .unwrap();
     let check = |name: &str, text: &str, dependencies: &[&CheckedSourceModule]| {
         let source = parser::parse_strict(text).unwrap();
@@ -377,7 +384,7 @@ fn a_union_imported_along_two_paths_is_one_type() {
     let joined = check(
         "case.joined",
         "use case.union Mode, flip\nuse case.left make_loud\nuse case.right make_quiet\n\
-         describe(mode Mode) in 0 to 1: when mode is\n    Loud then 1\n    Quiet then 0\n\
+         describe(mode Mode) in 0 to 1: when mode is\n    .Loud then 1\n    .Quiet then 0\n\
          answer() in 0 to 1: return describe(flip(make_loud())) + describe(make_quiet())\n",
         &[&base, &left, &right],
     );

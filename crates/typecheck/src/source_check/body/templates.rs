@@ -34,7 +34,10 @@ impl<'a> Checker<'a> {
         let (SourceType::Aggregate { id } | SourceType::Sum { id }) = ty else {
             return;
         };
-        if self.module.instances[id as usize].arguments.is_empty() {
+        // A case is noted even when not generic: cases of different unions may share a name.
+        let instance = &self.module.instances[id as usize];
+        let case = self.module.layouts[instance.schema()].schema.name.contains('.');
+        if instance.arguments.is_empty() && !case {
             return;
         }
         let info = CallInfo {

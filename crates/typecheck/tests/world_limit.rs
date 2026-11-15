@@ -6,11 +6,11 @@ const OUTCOME: &str = "\
 Code is in 0 to 9
 
 #unrestricted
-Outcome is Done or Failure(Code)
+Outcome is .Done or .Failure(Code)
 
 attempt(n in 0 to 9) Outcome:
     when n < 5 then return Outcome.Done
-    return Failure(n as Code)
+    return .Failure(n as Code)
 ";
 
 /// `run` calls `attempt` `calls` times in a row and discards every result: 2^calls worlds.

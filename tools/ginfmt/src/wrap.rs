@@ -11,11 +11,16 @@
 //!   the operator stays at the end;
 //! * after the commas of a `use` list and of a `where` clause (also between the parentheses of a
 //!   result variant's claims), one item per line, one level in;
-//! * before `then` and `else` of a conditional, one level in;
+//! * before `then` and `else` of a conditional, one level in. A conditional with an `else` that is
+//!   not inside brackets or a broken-out list item is always laid out this way, whatever its
+//!   width: `when`, `then` and `else` each start a line. Parentheses keep a short one inline. The
+//!   `then` and `else` of a conditional nested in a branch (`else when ...`) line up under its
+//!   `when` instead;
 //! * in a type declaration at column 0, before `and` of a `has` list and before `or` of an
 //!   `is` union, one level in.
 //!
-//! Everything else stays on its line, however long. Width counts code, not a trailing comment.
+//! Everything else stays on its line, however long. Width counts code, not a trailing comment,
+//! and without a width nothing is broken.
 
 use lexer::TokenKind as K;
 
@@ -128,6 +133,12 @@ fn split_before(piece: &Piece, kinds: &[K]) -> Option<Vec<Piece>> {
     Some(out)
 }
 
+fn leads_branch(cells: &[Cell]) -> bool {
+    cells.first().is_some_and(|c| matches!(c.kind, K::Then | K::Else))
+}
+
+/// Break before `then` and `else`. Those of the line's own conditional go one level in; those of
+/// a conditional nested in a branch line up under its `when`.
 fn conditional(piece: &Piece) -> Option<Vec<Piece>> {
     let depth = depths(&piece.cells);
     let has_when = piece.cells.iter().zip(&depth).any(|(c, &d)| d == 0 && c.kind == K::When);
@@ -146,18 +157,59 @@ fn conditional(piece: &Piece) -> Option<Vec<Piece>> {
     if cuts.is_empty() || !has_when {
         return None;
     }
+    // Open conditionals: the column of their `when`, whether it is the line's own, and whether
+    // their `else` has been seen (after which an `else` belongs to an enclosing one).
+    let own_line = !leads_branch(&piece.cells);
+    let mut open: Vec<(usize, bool, bool)> = Vec::new();
     let mut out = Vec::new();
-    let mut start = 0;
-    for (n, &cut) in cuts.iter().chain(std::iter::once(&piece.cells.len())).enumerate() {
-        out.push(Piece {
-            indent: piece.indent + if n == 0 { 0 } else { INDENT },
-            cells: first(piece.cells[start..cut].to_vec()),
-            in_list: piece.in_list,
-            declaration: piece.declaration,
-        });
-        start = cut;
+    let (mut start, mut indent, mut column) = (0, piece.indent, piece.indent);
+    for (at, cell) in piece.cells.iter().enumerate() {
+        if cuts.contains(&at) {
+            out.push(Piece {
+                indent,
+                cells: first(piece.cells[start..at].to_vec()),
+                in_list: piece.in_list,
+                declaration: piece.declaration,
+            });
+            start = at;
+            if cell.kind == K::Else {
+                while open.len() > 1 && open.last().is_some_and(|w| w.2) {
+                    open.pop();
+                }
+            }
+            let owner = open.last_mut()?;
+            if cell.kind == K::Else {
+                owner.2 = true;
+            }
+            indent = if owner.1 { piece.indent + INDENT } else { owner.0 };
+            column = indent;
+        } else if at > start {
+            column += cell.gap;
+        }
+        if depth[at] == 0 && cell.kind == K::When {
+            open.push((column, own_line && open.is_empty(), false));
+        }
+        column += cell.text.chars().count();
     }
+    out.push(Piece {
+        indent,
+        cells: first(piece.cells[start..].to_vec()),
+        in_list: piece.in_list,
+        declaration: piece.declaration,
+    });
     Some(out)
+}
+
+/// `when c then a else b` as a statement or a value of its own, not an operand in brackets.
+fn vertical_conditional(piece: &Piece) -> Option<Vec<Piece>> {
+    // A branch line is split again only when it starts a nested conditional: `else when ...`.
+    let nested = leads_branch(&piece.cells) && piece.cells.get(1).is_some_and(|c| c.kind == K::When);
+    if piece.in_list || (leads_branch(&piece.cells) && !nested) {
+        return None;
+    }
+    let depth = depths(&piece.cells);
+    let has_else = piece.cells.iter().zip(&depth).any(|(c, &d)| d == 0 && c.kind == K::Else);
+    if has_else { conditional(piece) } else { None }
 }
 
 fn declaration(piece: &Piece) -> Option<Vec<Piece>> {
@@ -337,6 +389,9 @@ fn where_list(piece: &Piece) -> Option<Vec<Piece>> {
 }
 
 fn step(piece: &Piece, width: usize) -> Option<Vec<Piece>> {
+    if let Some(pieces) = vertical_conditional(piece) {
+        return Some(pieces);
+    }
     if code_width(piece) <= width {
         return None;
     }

@@ -24,7 +24,7 @@ const OUTCOME: &str = "\
 Code is in 0 to 9
 
 #unrestricted
-Outcome is Done or Pending or Failure(Code)
+Outcome is .Done or .Pending or .Failure(Code)
 ";
 
 #[test]
@@ -55,38 +55,38 @@ fn an_arm_the_intervals_rule_out_is_not_taken() {
 #[test]
 fn an_is_arm_binds_its_fields_in_its_value() {
     ok(&format!(
-        "{OUTCOME}\nf(o Outcome) in 0 to 9:\n    return when\n        o is Failure(code) then code\n        else 0\n"
+        "{OUTCOME}\nf(o Outcome) in 0 to 9:\n    return when\n        o is .Failure(code) then code\n        else 0\n"
     ));
 }
 
 #[test]
 fn the_binder_of_one_arm_is_not_in_scope_in_another() {
     refused(&format!(
-        "{OUTCOME}\nf(o Outcome) in 0 to 9:\n    return when\n        o is Done then 0\n        o is Failure(code) then 1\n        else code\n"
+        "{OUTCOME}\nf(o Outcome) in 0 to 9:\n    return when\n        o is .Done then 0\n        o is .Failure(code) then 1\n        else code\n"
     ));
     refused(&format!(
-        "{OUTCOME}\nf(o Outcome) in 0 to 9:\n    return when\n        o is Failure(code) then 1\n        o is Done then code\n        else 0\n"
+        "{OUTCOME}\nf(o Outcome) in 0 to 9:\n    return when\n        o is .Failure(code) then 1\n        o is .Done then code\n        else 0\n"
     ));
 }
 
 #[test]
 fn the_then_may_follow_on_the_next_line() {
     ok(&format!(
-        "{OUTCOME}\nf(o Outcome, n in 0 to 9) in 0 to 9:\n    return when\n        o is Failure(code)\n        then code\n        n < 3\n        then 1\n        else 0\n"
+        "{OUTCOME}\nf(o Outcome, n in 0 to 9) in 0 to 9:\n    return when\n        o is .Failure(code)\n        then code\n        n < 3\n        then 1\n        else 0\n"
     ));
 }
 
 #[test]
 fn is_arms_mix_with_comparison_arms() {
     ok(&format!(
-        "{OUTCOME}\nf(o Outcome, n in 0 to 9) in 0 to 9:\n    return when\n        n < 3 then 0\n        o is Failure(code) then code\n        else n\n"
+        "{OUTCOME}\nf(o Outcome, n in 0 to 9) in 0 to 9:\n    return when\n        n < 3 then 0\n        o is .Failure(code) then code\n        else n\n"
     ));
 }
 
 #[test]
 fn a_negative_test_without_binders_is_an_arm() {
     ok(&format!(
-        "{OUTCOME}\nf(o Outcome) in 0 to 1:\n    return when\n        not o is Done then 1\n        else 0\n"
+        "{OUTCOME}\nf(o Outcome) in 0 to 1:\n    return when\n        not o is .Done then 1\n        else 0\n"
     ));
 }
 
@@ -99,7 +99,7 @@ fn a_chain_in_a_local() {
 #[test]
 fn a_call_subject_is_tested_in_order() {
     ok(&format!(
-        "{OUTCOME}\nattempt(n in 0 to 9) Outcome:\n    when n < 5 then return Outcome.Done\n    return Failure(n as Code)\n\nf(n in 0 to 9) in 0 to 9:\n    return when\n        n < 2 then 0\n        attempt(n) is Failure(code)\n        then code\n        else 1\n"
+        "{OUTCOME}\nattempt(n in 0 to 9) Outcome:\n    when n < 5 then return Outcome.Done\n    return .Failure(n as Code)\n\nf(n in 0 to 9) in 0 to 9:\n    return when\n        n < 2 then 0\n        attempt(n) is .Failure(code)\n        then code\n        else 1\n"
     ));
 }
 
@@ -108,7 +108,7 @@ fn a_call_subject_is_tested_in_order() {
 #[test]
 fn a_chain_builds_a_variant_from_the_number() {
     ok(&format!(
-        "{OUTCOME}\nmake(n in 0 to 9) Outcome:\n    return when\n        n = 0 then Outcome.Done\n        n < 5 then Failure(n as Code)\n        else Outcome.Pending\n"
+        "{OUTCOME}\nmake(n in 0 to 9) Outcome:\n    return when\n        n = 0 then Outcome.Done\n        n < 5 then .Failure(n as Code)\n        else Outcome.Pending\n"
     ));
 }
 

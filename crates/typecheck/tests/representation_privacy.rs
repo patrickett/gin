@@ -220,7 +220,7 @@ fn positional_and_alternative_containment_preserve_private_boundaries() {
     rejects(
         "app.sum",
         "use demo.representation Region, Public\n\
-         Choice is Public(Public) or Region(Region)\n\
+         Choice is .Public(Public) or .Region(Region)\n\
          forge(address @Choice) Choice: return #unchecked(address as Choice)\n",
         &[&library],
         SourceCheckError::Privacy,

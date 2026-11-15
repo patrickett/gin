@@ -15,15 +15,15 @@ use typecheck::{Limits, SourceCheckError, check_module};
 // marked `#unrestricted`; the payload keeps the fixture honest about `eat`'s arm that consumes it).
 const REGISTERS: &str = "\
 Pin has n in 0 to 1
-Reg is A or B or C or Spare(Pin)
+Reg is .A or .B or .C or .Spare(Pin)
 
 -- consumes one operand; its three outcomes are guarded by which register it is
 eat(register Reg) in 0 to 2:
     return when register is
-        A then 0
-        B then 1
-        C then 2
-        Spare(pin) then
+        .A then 0
+        .B then 1
+        .C then 2
+        .Spare(pin) then
             Pin(n) := pin
             return 2
 ";
@@ -54,7 +54,7 @@ fn decoder_with(arms: usize, arity: usize, bad_arm: Option<usize>, fault: Fault)
     let mut text = REGISTERS.to_owned();
     let fields: Vec<_> = names.iter().map(|name| format!("{name} Reg")).collect();
     let members: Vec<_> = (0..arms)
-        .map(|arm| format!("I{arm}({})", fields.join(", ")))
+        .map(|arm| format!(".I{arm}({})", fields.join(", ")))
         .collect();
     text += &format!("Instruction is {}\n\n", members.join(" or "));
     text += &format!("decode(instruction Instruction) in 0 to {}:\n", 2 * arity + 2);
@@ -69,7 +69,7 @@ fn decoder_with(arms: usize, arity: usize, bad_arm: Option<usize>, fault: Fault)
                 Fault::Drop => sum[..sum.len() - 1].join(" + "),
             };
         }
-        text += &format!("        I{arm}({binders}) then {body}\n");
+        text += &format!("        .I{arm}({binders}) then {body}\n");
     }
     text
 }
@@ -178,11 +178,11 @@ fn a_bad_arm_that_moves_an_operand_twice_is_rejected() {
 #[test]
 fn an_arm_that_no_world_selects_is_still_checked() {
     let mut text = decoder(2, 3, None);
-    text += "\nbuild() Instruction:\n    return I0(x: A, y: B, z: C)\n";
+    text += "\nbuild() Instruction:\n    return .I0(x: .A, y: .B, z: .C)\n";
     // `known` never inspects `Instruction`'s member itself: it is constructed here.
     text += "known() in 0 to 6:\n    return when build() is\n";
-    text += "        I0(x, y, z) then eat(x) + eat(y) + eat(z)\n";
-    text += "        I1(x, y, z) then eat(x) + eat(y)\n";
+    text += "        .I0(x, y, z) then eat(x) + eat(y) + eat(z)\n";
+    text += "        .I1(x, y, z) then eat(x) + eat(y)\n";
     assert_eq!(
         check(&text, 200_000_000).unwrap_err(),
         SourceCheckError::Unconsumed,
@@ -193,9 +193,9 @@ fn an_arm_that_no_world_selects_is_still_checked() {
 #[test]
 fn the_same_call_with_a_valid_unselected_arm_checks() {
     let mut text = decoder(2, 3, None);
-    text += "\nbuild() Instruction:\n    return I0(x: A, y: B, z: C)\n";
+    text += "\nbuild() Instruction:\n    return .I0(x: .A, y: .B, z: .C)\n";
     text += "known() in 0 to 6:\n    return when build() is\n";
-    text += "        I0(x, y, z) then eat(x) + eat(y) + eat(z)\n";
-    text += "        I1(x, y, z) then eat(x) + eat(y) + eat(z)\n";
+    text += "        .I0(x, y, z) then eat(x) + eat(y) + eat(z)\n";
+    text += "        .I1(x, y, z) then eat(x) + eat(y) + eat(z)\n";
     check(&text, 200_000_000).unwrap();
 }

@@ -90,27 +90,12 @@ impl<'a> Checker<'a> {
         self.binding_spans(binding, parent)?;
         let name = binding.name.value.as_str();
         self.unique_symbol(name)?;
-        self.constant_clash(name)?;
+        self.reserve_name(name)?;
         self.charge(name.len() + 2)?;
         self.module.constants.local.push(Declared {
             binding,
             state: State::Pending,
         });
-        Ok(())
-    }
-
-    fn constant_clash(&mut self, name: &str) -> Result<()> {
-        let constants = &self.module.constants;
-        let count = constants.local.len() + constants.imported.len();
-        let clash = constants
-            .local
-            .iter()
-            .any(|declared| declared.binding.name.value == name)
-            || constants.imported.iter().any(|(other, _)| other == name);
-        self.charge_product(count + 1, name.len() + 1)?;
-        if clash {
-            return Err(SourceCheckError::Duplicate);
-        }
         Ok(())
     }
 
@@ -148,7 +133,7 @@ impl<'a> Checker<'a> {
             .find(|(other, _)| other == name)
             .map(|(_, value)| *value)
             .ok_or(SourceCheckError::UnknownName)?;
-        self.constant_clash(name)?;
+        self.reserve_name(name)?;
         self.module.constants.imported.push((name.to_owned(), value));
         Ok(())
     }

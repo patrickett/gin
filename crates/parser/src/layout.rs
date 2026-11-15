@@ -64,10 +64,14 @@ pub(crate) fn normalize(
     // indented deeper than it: one claim or import member per line.
     let mut list_head = false;
     let mut list_indent = 0;
+    // A `T has A and B` or `use path` line before its members: an indented member line is the
+    // body, while an indented line that continues an expression still continues the line.
+    let mut lists_members = false;
     for (index, token) in tokens.iter().enumerate() {
         options.checkpoint(spans.get(token.span_id))?;
         let mut boundary = false;
         let mut comma_continues = false;
+        let mut joins = false;
         if line_start && token.value != Token::Newline {
             line_indent = recovery::indentation(source, spans.get(token.span_id).start());
             comma_continues = last == Some(Token::Comma)
@@ -89,9 +93,28 @@ pub(crate) fn normalize(
             if !comma_continues && (opens.is_empty() || unclosed && line_indent <= owner_indent) {
                 boundary |= recovery.starts_declaration(index);
             }
+            // A delimiter never closed ends where a line comes back to the line that opened it,
+            // so it cannot swallow the next statement. A closer there may still close it.
+            if !opens.is_empty()
+                && unclosed
+                && line_indent <= owner_indent
+                && !matches!(token.value, Token::ParenClose | Token::BracketClose)
+            {
+                boundary = true;
+            }
             if boundary {
                 opens.clear();
             }
+            // A line indented deeper than its statement, outside delimiters, is part of that
+            // statement. After a token that introduces a body it is the body; otherwise it
+            // continues the line above.
+            joins = !boundary
+                && opens.is_empty()
+                && indents.last().is_some_and(|block| line_indent > *block)
+                && last.is_some_and(|previous| !introduces_body(previous))
+                && (!lists_members
+                    || continues_expression(token.value)
+                    || last.is_some_and(continues_expression));
         }
         match token.value {
             Token::Indent | Token::Dedent => continue,
@@ -108,7 +131,8 @@ pub(crate) fn normalize(
                     || token.value == Token::Then
                         && indents.last().is_some_and(|block| line_indent == *block)
                         && *indents.last().expect("indent") > 0
-                    || comma_continues;
+                    || comma_continues
+                    || joins;
                 if line_start && opens.is_empty() && !continues {
                     list_head = token.value == Token::Use;
                     list_indent = line_indent;
@@ -133,6 +157,9 @@ pub(crate) fn normalize(
                         &mut result,
                         options,
                     )?;
+                }
+                if line_start && !continues {
+                    lists_members = false;
                 }
                 line_start = false;
             }
@@ -164,6 +191,9 @@ pub(crate) fn normalize(
             }
             if token.value == Token::Has && opens.is_empty() && line_indent == 0 {
                 lists_traits = true;
+            }
+            if matches!(token.value, Token::Has | Token::Use) && opens.is_empty() {
+                lists_members = true;
             }
         }
         statement_starts.resize(result.len(), false);
@@ -210,6 +240,55 @@ pub(crate) fn parenthesis_closes(
         }
     }
     Ok(closes)
+}
+
+/// The line after one of these is the body or arms it introduces, never a continuation.
+fn introduces_body(token: Token) -> bool {
+    matches!(
+        token,
+        Token::Colon
+            | Token::ColonEq
+            | Token::ColonColon
+            | Token::Do
+            | Token::Then
+            | Token::Else
+            | Token::Is
+            | Token::Has
+            | Token::When
+    )
+}
+
+/// Tokens that can only sit between two parts of one expression. No `has` or `use` member
+/// begins with one, so under such a line an indented line beginning with one is never a member.
+fn continues_expression(token: Token) -> bool {
+    matches!(
+        token,
+        Token::Plus
+            | Token::Minus
+            | Token::Star
+            | Token::Slash
+            | Token::Percent
+            | Token::Ampersand
+            | Token::Pipe
+            | Token::Caret
+            | Token::ShiftLeft
+            | Token::ShiftRight
+            | Token::Eq
+            | Token::Less
+            | Token::LessEq
+            | Token::Greater
+            | Token::GreaterEq
+            | Token::Infer
+            | Token::And
+            | Token::Or
+            | Token::As
+            | Token::Dot
+            | Token::Comma
+            | Token::Then
+            | Token::Else
+            | Token::Where
+            | Token::ParenOpen
+    )
 }
 
 pub(super) fn closes_delimiter(open: Token, close: Token) -> bool {
@@ -269,4 +348,30 @@ fn check_parentheses(
     }
     assert!(depth < usize::from(options.limits.parentheses_max));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every token a `has` or `use` member line can begin with. A new member form that begins
+    /// with a token joining expressions would make an indented line read two ways.
+    const MEMBER_STARTS: [Token; 9] = [
+        Token::Id,
+        Token::Tag,
+        Token::SelfTag,
+        Token::SelfInstance,
+        Token::String,
+        Token::Pound,
+        Token::Ref,
+        Token::Mut,
+        Token::Own,
+    ];
+
+    #[test]
+    fn no_member_begins_with_a_token_that_continues_an_expression() {
+        for token in MEMBER_STARTS {
+            assert!(!continues_expression(token), "{token:?}");
+        }
+    }
 }

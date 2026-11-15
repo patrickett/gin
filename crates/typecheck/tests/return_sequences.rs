@@ -16,12 +16,12 @@ fn check(
 
 fn library(spelling: &str) -> CheckedSourceModule {
     let text = format!(
-        "Choice is A or B
+        "Choice is .A or .B
 choose(element Type, first element, second element, choice Choice) (element, element):
     result: when choice is
-        A then
+        .A then
             {spelling}
-        B then
+        .B then
             {spelling}
     return result
 "
@@ -34,7 +34,7 @@ const CLIENT: &str = "
 use library.returns Choice, choose
 Scalar has number in 0 to 16
 observe(first in 0 to 16, second in 0 to 16) in 0 to 16 and = first:
-    pair: choose(Scalar, Scalar(number: first), Scalar(number: second), A)
+    pair: choose(Scalar, Scalar(number: first), Scalar(number: second), .A)
     left: pair.0
     right: pair.[1]
     Scalar(left_number) := left

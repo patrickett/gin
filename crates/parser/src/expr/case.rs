@@ -208,6 +208,14 @@ impl Cursor<'_, '_> {
                 self.chain_step(frames)?;
                 return Ok(true);
             }
+            // The chain's `else` may close the last arm's line: written under the arm's `then`,
+            // layout joins it onto the arm.
+            FrameKind::ChainThen
+                if self.current() == Some(Token::Else) && !frame.needs_operand() =>
+            {
+                self.chain_else_after_arm(frames)?;
+                return Ok(true);
+            }
             FrameKind::ChainThen | FrameKind::ChainElse => {
                 return self.case_value_step(frames, end);
             }
@@ -412,6 +420,23 @@ impl Cursor<'_, '_> {
         pending.then_branch = Some(value);
         pending.else_keyword = Some(self.advance()?.span_id);
         frames.push(Frame::new(FrameKind::CondElse(pending)));
+        Ok(())
+    }
+
+    fn chain_else_after_arm(&mut self, frames: &mut Vec<Frame>) -> ParseResult<()> {
+        let mut frame = frames.pop().expect("arm value");
+        let value = frame.finish(self)?;
+        let FrameKind::ChainArms(pending) = &mut frames.last_mut().expect("chain").kind else {
+            unreachable!()
+        };
+        let mut taken = std::mem::replace(pending, PendingChain::empty());
+        self.chain_push_arm(&mut taken, value);
+        taken.else_keyword = Some(self.advance()?.span_id);
+        let FrameKind::ChainArms(pending) = &mut frames.last_mut().expect("chain").kind else {
+            unreachable!()
+        };
+        *pending = taken;
+        frames.push(Frame::new(FrameKind::ChainElse));
         Ok(())
     }
 

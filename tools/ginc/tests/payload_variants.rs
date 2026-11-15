@@ -52,12 +52,12 @@ SmallValue has value in 0 to 100
 #unrestricted
 BigValue has value in 0 to 100
 #unrestricted
-Number is Small(SmallValue) or Big(BigValue)
+Number is .Small(SmallValue) or .Big(BigValue)
 
 weigh(number Number) in 0 to 200:
     return when number is
-        Small(held) then held.value
-        Big(held) then held.value + 100
+        .Small(held) then held.value
+        .Big(held) then held.value + 100
 
 pick(n in 0 to 100) Number:
     return when n < 50 then Number.Small(SmallValue(value: n)) else Number.Big(BigValue(value: n))
@@ -74,12 +74,12 @@ SingleValue has value in 0 to 100
 #unrestricted
 PairValue has first in 0 to 100, second in 0 to 100
 #unrestricted
-Shape is Single(SingleValue) or Pair(PairValue)
+Shape is .Single(SingleValue) or .Pair(PairValue)
 
 total(shape Shape) in 0 to 200:
     return when shape is
-        Single(held) then held.value
-        Pair(held) then held.first + held.second
+        .Single(held) then held.value
+        .Pair(held) then held.first + held.second
 
 make(n in 0 to 100) Shape:
     return when n < 50 then Shape.Single(SingleValue(value: n)) else Shape.Pair(PairValue(first: n, second: 3))

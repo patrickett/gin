@@ -165,7 +165,7 @@ fn an_unrestricted_domain_is_nominal_copyable_and_needs_no_terminal() {
 fn every_nominal_type_reports_its_kind_and_a_single_capability() {
     let source = "\
 Full has v in 0 to 1
-Slot is Empty or Full(Full)
+Slot is .Empty or .Full(Full)
 FileId is in 0 to 255
 FileId has
   close(self): return

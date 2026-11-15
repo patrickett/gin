@@ -191,15 +191,13 @@ impl<'a> Checker<'a> {
         if known.is_some() {
             return Some(other_value);
         }
-        let arms: Vec<CheckedSourceMatchArm> = members
+        let (cases, named) = self.split_members(subject_ty, schema, Some(pattern), &members)?;
+        let arms: Vec<CheckedSourceMatchArm> = cases
             .into_iter()
-            .map(|member| CheckedSourceMatchArm {
-                schema: member as u32,
-                body: if member == schema {
-                    member_value
-                } else {
-                    other_value
-                },
+            .map(|(layout, case)| CheckedSourceMatchArm {
+                schema: layout,
+                case,
+                body: if case == named { member_value } else { other_value },
             })
             .collect();
         let bodies = || [member_value, other_value].into_iter();

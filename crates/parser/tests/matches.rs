@@ -27,7 +27,7 @@ fn variant(pattern: &MatchPattern) -> &VariantPattern {
 #[test]
 fn ordinary_cases_in_returns_and_local_initializers_keep_source_facts() {
     let source = concat!(
-        "Slot(element) is Empty or Full(element)\n",
+        "Slot(element) is .Empty or .Full(element)\n",
         "inspect(element Type, slot Slot(element)) Result(element):\n",
         "    result := when slot is\n",
         "        Empty then None\n",
@@ -92,7 +92,7 @@ fn nested_cases_and_ordinary_arm_blocks_share_the_iterative_stack() {
     let source = concat!(
         "inspect(slot Slot): when slot is\n",
         "    Empty then None\n",
-        "    Full(value) then\n",
+        "    .Full(value) then\n",
         "        Empty := slot\n",
         "        local := when value is\n",
         "            Empty then None\n",
@@ -167,7 +167,7 @@ fn arm_blocks_preserve_bare_and_value_returns() {
         "inspect: when slot is\n",
         "    Empty then\n",
         "        return\n",
-        "    Full(value) then\n",
+        "    .Full(value) then\n",
         "        return value\n",
     );
     let file = parser::parse_strict(source).unwrap();
@@ -398,7 +398,7 @@ fn short_malformed_arm_body_token_combinations_always_make_progress() {
 fn arm_blocks_accept_ordinary_local_declarations_and_function_body_forms() {
     let source = concat!(
         "inspect: when slot is\n",
-        "    Full(value) then\n",
+        "    .Full(value) then\n",
         "        declared Int\n",
         "        helper: return value\n",
         "        nested:\n",

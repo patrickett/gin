@@ -90,7 +90,7 @@ fn arguments_may_be_parameters_and_nested_calls() {
 fn bodies_stay_aligned_with_functions_for_calls_across_files() {
     let files: Vec<_> = [
         "id(x in 0 to 16) in 0 to 16: return x\n",
-        "again(x in 0 to 16) in 0 to 16: return id(x)\n",
+        "use id\n\nagain(x in 0 to 16) in 0 to 16: return id(x)\n",
     ]
     .iter()
     .enumerate()

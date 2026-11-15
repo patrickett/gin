@@ -57,17 +57,10 @@ impl<'a> Checker<'a> {
         let SourceType::Aggregate { id } = subject.ty else {
             return Err(SourceCheckError::Type);
         };
-        let active = self.module.instances[id as usize].schema();
-        let schema = self.pattern_schema(pattern, when.pattern.span_id, &variants)?;
-        self.charge(variants.len())?;
-        let named = variants.iter().any(|variant| {
-            matches!(variant, SourceType::Aggregate { id }
-                if self.module.instances[*id as usize].schema() == schema)
-        });
-        if !named {
-            return Err(SourceCheckError::Type);
-        }
-        if schema != active {
+        let schema = self.module.instances[id as usize].schema();
+        let case = self.pattern_case(pattern, when.pattern.span_id, &variants, subject.sum)?;
+        let active = subject.ty;
+        if case != active {
             // Not this member: the statement is passed over. A named subject stays available,
             // known to be what it is in this world. An unnamed one is a temporary nobody holds,
             // so it is discarded, which a value that must be consumed cannot be.

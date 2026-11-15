@@ -63,6 +63,10 @@ pub enum SourceCheckNoteKind {
     UnreachableCode,
     /// An explicit `#todo` hole: the function is accepted and runs until the hole is reached.
     Hole,
+    /// A statement's value is dropped: it is not the function's last line, and not `()`.
+    UnusedValue,
+    /// A function's last line is `return value`: the value alone is what the function returns.
+    RedundantReturn,
 }
 
 /// A non-fatal finding, located the same coarse way a failure is.
@@ -142,6 +146,19 @@ impl Checker<'_> {
     ) {
         let span = self.span_of(context);
         let located = !span.is_empty() && self.text_of(context).is_some();
+        self.note_located(kind, located.then(|| (span, context.file() as usize)), detail, facts);
+    }
+
+    /// Record a non-fatal finding at `span` of the file at `file`, or unlocated.
+    pub(super) fn note_located(
+        &mut self,
+        kind: SourceCheckNoteKind,
+        at: Option<(Span, usize)>,
+        detail: String,
+        facts: Vec<SourceFact>,
+    ) {
+        let located = at.is_some();
+        let span = at.map_or(Span::new(0, 0), |(span, _)| span);
         // A body is checked once per world, and a finding about it is told once.
         if located
             && self
@@ -155,7 +172,7 @@ impl Checker<'_> {
         self.module.notes.push(SourceCheckNote {
             kind,
             span: located.then_some(span),
-            file: located.then(|| context.file() as usize),
+            file: at.map(|(_, file)| file),
             detail,
             facts,
         });

@@ -60,7 +60,14 @@
       "[gin]": {
         "editor.semanticHighlighting.enabled": true
       }
-    }
+    },
+    "grammars": [
+      {
+        "language": "gin-flask",
+        "scopeName": "source.gin-flask",
+        "path": "./syntaxes/flask.tmLanguage.json"
+      }
+    ]
   },
   "scripts": {
     "compile": "tsc -p ./",
@@ -70,7 +77,7 @@
     "package": "vsce package",
     "publish:open-vsx": "ovsx publish",
     "publish:marketplace": "vsce publish",
-    "test": "npm run compile && node --test test/highlighting.test.cjs",
+    "test": "npm run compile && node --test test/highlighting.test.cjs test/flask-grammar.test.cjs",
     "test:compiler": "node --test test/compiler-conformance.test.cjs"
   },
   "dependencies": {

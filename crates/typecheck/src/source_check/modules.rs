@@ -11,6 +11,7 @@ pub struct CheckedSourceModule {
     pub(super) checked: CheckedSourceFile,
     pub(super) layouts: Vec<contracts::Layout>,
     pub(super) functions: Vec<calls::Function>,
+    pub(super) function_origins: Vec<contracts::Origin>,
     pub(super) exports: Vec<(String, Export)>,
     /// The module's constants as the numbers they evaluated to.
     pub(super) constants: Vec<(String, I256)>,
@@ -65,7 +66,7 @@ pub(super) enum Export {
 struct Dependency {
     instances: Vec<SourceType>,
     types: Vec<usize>,
-    functions: Vec<usize>,
+    functions: Rc<[usize]>,
 }
 
 /// Verify a named source snapshot against already-verified dependency capsules.
@@ -171,6 +172,7 @@ fn check_files(
     let all: &[SourceFile] = extended.as_deref().unwrap_or(files);
     let mut checker = Checker::new_module(all, limits);
     checker.charge(trait_work)?;
+    checker.intern_files()?;
     checker.module_names(name, dependencies)?;
     let item_count = checker.item_count();
     checker.charge(item_count)?;
@@ -178,20 +180,24 @@ fn check_files(
         return Err(SourceCheckError::Budget.into());
     }
     checker.file_syntax()?;
+    checker.file_visibility(files.len())?;
     checker.collect()?;
     checker.prepare_layouts()?;
     let bindings = checker.function_declarations()?;
     let mut remaps = Vec::new();
+    let mut imported_functions = std::collections::HashMap::new();
     for (slot, dependency) in dependencies.iter().enumerate() {
-        remaps.push(checker.import_interface(slot, dependency)?);
+        remaps.push(checker.import_interface(slot, dependency, &mut imported_functions)?);
     }
     checker.import_names(dependencies, &remaps)?;
     checker.import_trait_names(dependencies, &remaps)?;
     checker.sort_symbols()?;
+    checker.index_symbols()?;
     checker.evaluate_constants()?;
     checker.declare_union_variants()?;
     let schemas = checker.validate_source_schemas()?;
     checker.compile_layouts(schemas);
+    checker.resolve_number_cases()?;
     checker.resolve_variant_payloads()?;
     checker.validate_unrestricted()?;
     checker.validate_layouts()?;
@@ -200,7 +206,7 @@ fn check_files(
     checker.check_bodies(&bindings, &graph, limits.parameters_max)?;
     checker.entry_contract(&bindings)?;
     let traits = checker.exported_traits(files.len(), name)?;
-    let mut module = checker.finish_module(name, bindings.len())?;
+    let mut module = checker.finish_module(name, bindings.len(), dependencies)?;
     module.traits = traits;
     module.homes = homes::Homes::of(&module, name, dependencies);
     // An imported trait's extra file is the importer's own copy: it is neither re-exported nor
@@ -239,23 +245,24 @@ impl<'a> Checker<'a> {
     }
 
     fn sort_symbols(&mut self) -> Result<()> {
+        self.absorb_tables()?;
         for symbols in [&mut self.module.type_names, &mut self.module.function_names] {
-            for index in 1..symbols.len() {
-                let comparisons = (usize::BITS - index.leading_zeros()) as usize + 1;
-                let work = comparisons
-                    .checked_mul(symbols[index].0.len() + 1)
-                    .and_then(|work| work.checked_add(index + 1))
+            let comparisons = (usize::BITS - symbols.len().leading_zeros()) as usize;
+            for (name, _) in symbols.iter() {
+                let work = comparisons.checked_mul(name.len() + 1)
                     .ok_or(SourceCheckError::Budget)?;
                 prepay(&mut self.remaining, work)?;
-                let position = symbols[..index].partition_point(|entry| entry.0 < symbols[index].0);
-                symbols[position..=index].rotate_right(1);
             }
+            symbols.sort_by(|left, right| left.0.cmp(&right.0));
         }
         Ok(())
     }
 
     /// The method `Type.name`, found by binary search of the sorted function symbols.
     pub(super) fn lookup_method(&mut self, owner: &str, method: &str) -> Result<Option<usize>> {
+        if let Some(found) = self.indexed_method(owner, method)? {
+            return Ok(found);
+        }
         let qualified = format!("{owner}.{method}");
         let count = self.module.function_names.len();
         let comparisons = usize::BITS - count.leading_zeros();
@@ -287,6 +294,24 @@ impl<'a> Checker<'a> {
         if let Some(Ok(index)) = cached {
             return Ok(self.replay.symbol_cache.as_ref().unwrap()[index].1);
         }
+        let symbol = self.source_symbol(name)?;
+        let result = match self.indexed_symbol(symbol, function)? {
+            Some(found) => found,
+            None => self.searched_symbol(name, function)?,
+        };
+        if let Some(Err(index)) = cached {
+            self.charge(self.replay.symbol_cache.as_ref().unwrap().len() + 1)?;
+            self.replay
+                .symbol_cache
+                .as_mut()
+                .unwrap()
+                .insert(index, (key, result));
+        }
+        Ok(result)
+    }
+
+    /// `name` by binary search of the sorted table: what the index leaves undecided.
+    fn searched_symbol(&mut self, name: &str, function: bool) -> Result<Option<usize>> {
         let count = if function {
             self.module.function_names.len()
         } else {
@@ -299,19 +324,10 @@ impl<'a> Checker<'a> {
         } else {
             &self.module.type_names
         };
-        let result = symbols
+        Ok(symbols
             .binary_search_by(|(other, _)| other.as_str().cmp(name))
             .ok()
-            .map(|index| symbols[index].1);
-        if let Some(Err(index)) = cached {
-            self.charge(self.replay.symbol_cache.as_ref().unwrap().len() + 1)?;
-            self.replay
-                .symbol_cache
-                .as_mut()
-                .unwrap()
-                .insert(index, (key, result));
-        }
-        Ok(result)
+            .map(|index| symbols[index].1))
     }
 
     fn module_names(&mut self, name: &str, dependencies: &[&CheckedSourceModule]) -> Result<()> {
@@ -764,8 +780,19 @@ impl<'a> Checker<'a> {
                 });
                 if let Some(own_method) = own_method {
                     // A trait's claims are assumed at every call through it, so a provider must
-                    // promise exactly them (it then proves them in its own body).
-                    if self.contract_text(method) != self.contract_text(own_method) {
+                    // promise exactly them (it then proves them in its own body). One that writes
+                    // no result takes a result list with no claims from the trait.
+                    let inherits = !method.alternatives.is_empty()
+                        && sums::writes_no_result(own_method)
+                        && !sums::contracted(method);
+                    if !inherits && self.contract_text(method) != self.contract_text(own_method) {
+                        if !method.alternatives.is_empty() && sums::writes_no_result(own_method) {
+                            let detail = format!(
+                                "`{}.{}` has `where` claims in its trait's result: write the result and its claims",
+                                declaration.name.value, method.name.value
+                            );
+                            return Err(self.explain(SourceCheckError::Type, detail));
+                        }
                         let detail = format!(
                             "`{}.{}` must promise the same `where` claims as `{}` declares",
                             declaration.name.value, method.name.value, name
@@ -824,6 +851,45 @@ impl<'a> Checker<'a> {
             );
             self.note(SourceCheckNoteKind::RedundantTerminal, member_span, detail);
         }
+    }
+
+    /// A function whose last line is `return value` returns the value without the keyword.
+    /// The note is on the keyword alone, so an editor can offer to delete just that.
+    pub(super) fn note_redundant_return(&mut self, binding: &'a Binding) {
+        if binding.parameters.is_none() {
+            return;
+        }
+        let Some(Expr::Block(block)) = binding.value.as_ref().map(|value| &value.expression.value)
+        else {
+            return;
+        };
+        let Some(last) = block.statements.last() else {
+            return;
+        };
+        let Statement::Return(ret) = &last.value else {
+            return;
+        };
+        // A `#todo` hole stays `return #todo`: it is a placeholder for a body, not a value.
+        let Some(value) = &ret.value else {
+            return;
+        };
+        if matches!(value.value, Expr::Hole)
+            || !self.text_of(last.span_id).is_some_and(|text| text.starts_with("return"))
+        {
+            return;
+        }
+        let start = self.span_of(last.span_id).start();
+        let keyword = Span::new(start, start + "return".len());
+        let detail = format!(
+            "`return` is redundant: the last line of `{}` is already its result",
+            binding.name.value
+        );
+        self.note_located(
+            SourceCheckNoteKind::RedundantReturn,
+            Some((keyword, last.span_id.file() as usize)),
+            detail,
+            Vec::new(),
+        );
     }
 
     pub(super) fn trait_named(&mut self, name: &str) -> Result<(&'a TypeDeclaration, SpanId)> {
@@ -955,21 +1021,7 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn unique_symbol(&mut self, name: &str) -> Result<()> {
-        self.charge_product(
-            self.module.type_names.len() + self.module.function_names.len(),
-            name.len() + 1,
-        )?;
-        if self
-            .module
-            .type_names
-            .iter()
-            .any(|(other, _)| other == name)
-            || self
-                .module
-                .function_names
-                .iter()
-                .any(|(other, _)| other == name)
-        {
+        if self.declared_name(name)? {
             return Err(SourceCheckError::Duplicate);
         }
         Ok(())
@@ -979,6 +1031,7 @@ impl<'a> Checker<'a> {
         &mut self,
         slot: usize,
         dependency: &CheckedSourceModule,
+        imported: &mut std::collections::HashMap<contracts::Origin, usize>,
     ) -> Result<Dependency> {
         self.charge_interface(dependency)?;
         self.charge(dependency.accessors.len() * (self.accessors.len() + 1))?;
@@ -1037,6 +1090,18 @@ impl<'a> Checker<'a> {
         }
         let mut functions = Vec::new();
         for (position, function) in dependency.functions.iter().enumerate() {
+            let origin = &dependency.function_origins[position];
+            if let Some(&index) = imported.get(origin) {
+                if function.body.is_some() && self.module.functions[index].as_ref().is_some_and(|f| f.body.is_none()) {
+                    let mut function = function.clone();
+                    remap_function(&mut function, &instances, Some(&types));
+                    let own = self.module.functions.len() - self.module.imported.len();
+                    self.module.imported[index - own] = (slot as u32, position as u32);
+                    self.module.functions[index] = Some(Rc::new(function));
+                }
+                functions.push(index);
+                continue;
+            }
             self.interface_definition()?;
             if function.parameters.len() > self.parameters_max as usize {
                 return Err(SourceCheckError::Budget);
@@ -1044,9 +1109,13 @@ impl<'a> Checker<'a> {
             let mut function = function.clone();
             remap_function(&mut function, &instances, Some(&types));
             functions.push(self.module.functions.len());
+            imported.insert(origin.clone(), self.module.functions.len());
             self.module.imported.push((slot as u32, position as u32));
             self.module.functions.push(Some(Rc::new(function)));
         }
+        let functions: Rc<[usize]> = functions.into();
+        assert_eq!(self.module.function_remaps.len(), slot);
+        self.module.function_remaps.push(Rc::clone(&functions));
         Ok(Dependency {
             instances,
             types,
@@ -1138,6 +1207,9 @@ impl<'a> Checker<'a> {
         for entry in &import.entries {
             self.child(parent, entry.span_id)?;
             self.child(entry.span_id, entry.source.span_id)?;
+            if matches!(entry.source.value, ImportSource::Current(_)) && entry.alias.is_none() {
+                continue;
+            }
             if entry.alias.is_some() || entry.members.is_empty() {
                 return Err(SourceCheckError::Unsupported);
             }
@@ -1150,7 +1222,7 @@ impl<'a> Checker<'a> {
                 .iter()
                 .position(|dependency| dependency.name == module)
                 .ok_or(SourceCheckError::UnknownName)?;
-            self.import_members(entry, dependencies[index], &remaps[index])?;
+            self.import_members(entry, index, dependencies[index], &remaps[index])?;
         }
         Ok(())
     }
@@ -1174,6 +1246,7 @@ impl<'a> Checker<'a> {
     fn import_members(
         &mut self,
         entry: &'a Spanned<ImportEntry>,
+        slot: usize,
         dependency: &CheckedSourceModule,
         remap: &Dependency,
     ) -> Result<()> {
@@ -1190,32 +1263,16 @@ impl<'a> Checker<'a> {
             if dependency.traits.iter().any(|t| t.name == name) {
                 continue;
             }
-            // The files of one module may each import what they use: the same name from the same
-            // module, imported again, is the same name.
-            if let Some((_, Export::Type(index) | Export::Function(index))) =
-                dependency.exports.iter().find(|(other, _)| other == name)
-            {
-                let again = |names: &[(String, usize)], target: usize| {
-                    names.iter().any(|(other, found)| other == name && *found == target)
-                };
-                let is_type = matches!(
-                    dependency.exports.iter().find(|(other, _)| other == name),
-                    Some((_, Export::Type(_)))
-                );
-                self.charge(self.module.type_names.len() + self.module.function_names.len())?;
-                let seen = if is_type {
-                    again(&self.module.type_names, remap.types[*index])
-                } else {
-                    again(&self.module.function_names, remap.functions[*index])
-                };
-                if seen {
-                    continue;
-                }
+            let symbol = self.intern(name)?;
+            if self.module.imported_names.get(&symbol) == Some(&slot) {
+                continue;
             }
             self.unique_symbol(name)?;
+            self.module.imported_names.insert(symbol, slot);
             self.charge_product(dependency.aliases.len(), name.len() + 1)?;
             if let Some((_, ty)) = dependency.aliases.iter().find(|(other, _)| other == name) {
                 let ty = remap_type(*ty, &remap.instances);
+                self.reserve_name(name)?;
                 self.module.aliases.push(aliases::Alias {
                     name: name.to_owned(),
                     expression: None,
@@ -1284,7 +1341,12 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    fn finish_module(mut self, name: &str, count: usize) -> Result<CheckedSourceModule> {
+    fn finish_module(
+        mut self,
+        name: &str,
+        count: usize,
+        dependencies: &[&CheckedSourceModule],
+    ) -> Result<CheckedSourceModule> {
         self.compact_instances()?;
         self.charge(
             self.module.layouts.len()
@@ -1342,6 +1404,15 @@ impl<'a> Checker<'a> {
         }
         let constants = self.exported_constants();
         let aliases = self.exported_aliases();
+        let function_origins = (0..count)
+            .map(|declaration| contracts::Origin {
+                module: self.module.origin.clone(),
+                declaration,
+            })
+            .chain(self.module.imported.iter().map(|&(slot, position)| {
+                dependencies[slot as usize].function_origins[position as usize].clone()
+            }))
+            .collect();
         let instances = self
             .module
             .instances
@@ -1367,6 +1438,7 @@ impl<'a> Checker<'a> {
             accessors: self.accessors.clone(),
             plain_accessors: self.plain_accessors.clone(),
             functions,
+            function_origins,
             exports,
             constants,
             aliases,
@@ -1475,11 +1547,19 @@ impl<'a> Checker<'a> {
             }
             if let Some(body) = &function.body {
                 types.extend(generic_arguments(body));
-                // A bundle's sequence type is made by the recorder and named nowhere else.
-                types.extend(body.expressions.iter().filter_map(|expr| match expr.kind {
-                    CheckedSourceBodyKind::Bundle { .. } => Some(expr.ty),
-                    _ => None,
-                }));
+                // A bundle's sequence type is made by the recorder and named nowhere else. A case
+                // is told from its twin (`Maybe(Point).None` beside `Maybe(Maybe(Point)).None`)
+                // by the instance it is built as and the instance an arm takes.
+                for expr in body.expressions.iter() {
+                    match &expr.kind {
+                        CheckedSourceBodyKind::Bundle { .. } => types.push(expr.ty),
+                        CheckedSourceBodyKind::Construct { schema, .. } if self.generic_case(*schema, expr.ty) => {
+                            types.push(expr.ty)
+                        }
+                        CheckedSourceBodyKind::Match { arms, .. } => types.extend(arms.iter().map(|arm| arm.case)),
+                        _ => {}
+                    }
+                }
             }
             for summary in &function.summaries {
                 types.extend(summary.inputs.iter().map(|input| input.ty));
@@ -1499,6 +1579,20 @@ impl<'a> Checker<'a> {
             }
         }
         Ok(types)
+    }
+}
+
+impl Checker<'_> {
+    /// Whether `ty`, built as the layout `schema`, is a case of one instance of a generic union.
+    fn generic_case(&self, schema: u32, ty: SourceType) -> bool {
+        let SourceType::Aggregate { id } = ty else {
+            return false;
+        };
+        let Some(instance) = self.module.instances.get(id as usize) else {
+            return false;
+        };
+        !instance.arguments.is_empty()
+            && self.module.layouts.get(schema as usize).is_some_and(|layout| layout.schema.name.contains('.'))
     }
 }
 
@@ -1588,6 +1682,11 @@ fn remap_function(
             for expr in &mut std::sync::Arc::make_mut(body).expressions {
                 expr.ty = remap_type(expr.ty, instances);
                 remap_generic_arguments(&mut expr.kind, instances);
+                if let CheckedSourceBodyKind::Match { arms, .. } = &mut expr.kind {
+                    for arm in arms {
+                        arm.case = remap_type(arm.case, instances);
+                    }
+                }
                 let Some(layouts) = layouts else {
                     continue;
                 };

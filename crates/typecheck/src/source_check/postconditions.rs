@@ -404,7 +404,9 @@ impl<'a> Checker<'a> {
             self.proof.exit_variant = at;
             match at {
                 Some(0) => binding.contract.as_ref(),
-                Some(at) => binding.alternatives[at - 1].value.contract.as_ref(),
+                // A provider that took its trait's result list writes no alternatives, and
+                // the list it took has no claims.
+                Some(at) => binding.alternatives.get(at - 1).and_then(|alternative| alternative.value.contract.as_ref()),
                 // A value already typed as the sum has no variant to take claims from.
                 None => {
                     let claims = binding.contract.iter().chain(

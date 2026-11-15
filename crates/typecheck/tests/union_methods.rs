@@ -9,13 +9,13 @@ use typecheck::{
 
 const SYMBOL: &str = "\
 #unrestricted
-Symbol is Putchar
-       or Labs
+Symbol is .Putchar
+       or .Labs
 
 Symbol has
     code(self) in 0 to 1: when self is
-        Putchar then 0
-        Labs then 1
+        .Putchar then 0
+        .Labs then 1
 ";
 
 fn module(text: &str) -> Result<CheckedSourceModule, SourceCheckError> {
@@ -83,12 +83,12 @@ fn a_method_on_a_known_variant_folds_at_compile_time() {
 fn a_method_may_take_more_than_self() {
     let text = "\
 #unrestricted
-Symbol is Putchar or Labs
+Symbol is .Putchar or .Labs
 
 Symbol has
     plus(self, by in 0 to 1) in 0 to 2: when self is
-        Putchar then by
-        Labs then by + 1
+        .Putchar then by
+        .Labs then by + 1
 
 answer() in 0 to 2: return Symbol.Labs.plus(1)
 ";
@@ -106,7 +106,7 @@ fn a_method_is_called_on_a_local_variant() {
 #[test]
 fn a_union_has_no_fields() {
     let text = "\
-Symbol is Putchar or Labs
+Symbol is .Putchar or .Labs
 
 Symbol has
     index in 0 to 1
@@ -124,11 +124,11 @@ fn a_method_name_is_written_once() {
 fn a_union_still_needs_every_arm_in_its_methods() {
     let text = "\
 #unrestricted
-Symbol is Putchar or Labs
+Symbol is .Putchar or .Labs
 
 Symbol has
     code(self) in 0 to 1: when self is
-        Putchar then 0
+        .Putchar then 0
 ";
     rejects(text, SourceCheckError::Type);
 }

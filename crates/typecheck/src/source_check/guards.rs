@@ -338,6 +338,15 @@ impl<'a> Checker<'a> {
         domain: &'a Expression,
         values: &mut Vec<Value>,
     ) -> Result<()> {
+        let (lower, upper) = self.written_domain_bounds(domain)?;
+        values.push(Value::integer(lower, lower));
+        values.push(Value::integer(upper, upper));
+        Ok(())
+    }
+
+    /// The bounds a written domain names: a range with constant ends, an integer type, or a
+    /// domain type.
+    pub(super) fn written_domain_bounds(&mut self, domain: &'a Expression) -> Result<(I256, I256)> {
         self.charge(4)?;
         let (lower, upper) = match &domain.value {
             // A written range, `is in -128 to 127`, with constant ends.
@@ -355,9 +364,7 @@ impl<'a> Checker<'a> {
                     .ok_or(SourceCheckError::Type)?,
             },
         };
-        values.push(Value::integer(lower, lower));
-        values.push(Value::integer(upper, upper));
-        Ok(())
+        Ok((lower, upper))
     }
 
     /// Assume `left <relation> right` for the rest of the path. A not-equal and an outside leave

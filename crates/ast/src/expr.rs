@@ -40,6 +40,19 @@ pub enum Expr {
         hash: SpanId,
         name: Name,
     },
+    /// `.Name`, a case named against its context: declared by the `or` list it is written in,
+    /// or found in the expected type or the subject of a `when`. Never a name in scope.
+    /// `name` is the `Name` expression the dot applies to.
+    Case {
+        dot: SpanId,
+        name: Box<Expression>,
+    },
+    /// `in 0 to 255` as a member of an `or` list: the numbers of that range. `range` is what
+    /// follows `in`, a written range or a range type.
+    Within {
+        in_keyword: SpanId,
+        range: Box<Expression>,
+    },
     /// `subject is Pattern` in a condition: whether the subject is that member, or that number.
     /// Binders of the pattern are not in scope outside a one-armed case.
     IsTest(Box<IsTest>),
@@ -300,9 +313,10 @@ pub enum MatchPattern {
     Else {
         else_keyword: SpanId,
     },
-    /// `in Domain`: whether the subject lies in the domain's declared range. Only a condition
-    /// tests it; a case has no arm for it.
+    /// `in Domain`: whether the subject lies in the domain's declared range. As a case arm over
+    /// a union that holds numbers, `n in Domain` takes the number, bound to `n`.
     Domain {
+        binder: Option<Name>,
         in_keyword: SpanId,
         domain: Expression,
     },
@@ -310,6 +324,10 @@ pub enum MatchPattern {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VariantPattern {
+    /// `Maybe(Point)` of `Maybe(Point).None`: the instance of a union whose case is named.
+    pub qualifier: Option<Box<Expression>>,
+    /// The `.` of `.Name`: the case is looked up in the subject's type, never in scope.
+    pub dot: Option<SpanId>,
     /// Unresolved constructor spelling, not a call or a resolved type.
     pub constructor: Name,
     /// `None` retains bare nullary syntax, distinct from explicit `Empty()`.

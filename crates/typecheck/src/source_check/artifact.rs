@@ -353,6 +353,7 @@ stable_enum!(enc_decline, dec_decline, DeclineKind {
 });
 stable_enum!(enc_note, dec_note, SourceCheckNoteKind {
     SourceCheckNoteKind::RedundantTerminal = 1, SourceCheckNoteKind::UnreachableCode = 2, SourceCheckNoteKind::Hole = 3,
+    SourceCheckNoteKind::UnusedValue = 4, SourceCheckNoteKind::RedundantReturn = 5,
 });
 
 /// The relations a [`SourceFact::Relation`] names, as the static text the checker uses.
@@ -702,6 +703,7 @@ impl<'m> Table<'m> {
                     }
                 }),
                 constraints,
+                Node::Bool(layout.is_case),
             ],
         )
     }
@@ -1036,7 +1038,7 @@ impl<'m> Table<'m> {
                     for arm in arms {
                         arm_nodes.push(Node::record(
                             ARM,
-                            vec![self.layout_ref(arm.schema)?, n(arm.body)],
+                            vec![self.layout_ref(arm.schema)?, n(arm.body), self.ty(arm.case)],
                         ));
                     }
                     let region = Node::option(region.as_ref(), |r| {
@@ -1749,7 +1751,7 @@ impl ArtifactReader {
         let sig_layouts = list(&layers.sig[1])?;
         let extra_layouts = list(&layers.inst[2])?;
         for node in sig_layouts.iter().chain(extra_layouts) {
-            let fields = record(node, LAYOUT, 18)?;
+            let fields = record(node, LAYOUT, 19)?;
             let key = item_key(&fields[0])?;
             if build.index.contains_key(&key) {
                 return Err(shape("duplicate layout"));
@@ -1758,6 +1760,7 @@ impl ArtifactReader {
             build.index.insert(key.clone(), build.layouts.len());
             build.homes.push(key.0.module.clone());
             build.layouts.push(Layout {
+                is_case: false,
                 origin,
                 schema: CheckedSourceAggregate {
                     name: String::new(),
@@ -1989,6 +1992,14 @@ impl ArtifactReader {
             .enumerate()
             .flat_map(|(at, f)| f.folds.iter().map(move |callee| (at as u32, *callee)))
             .collect();
+        let function_origins = functions
+            .iter()
+            .map(|function| {
+                build
+                    .reader
+                    .origin(&(id.clone(), function.signature.name.clone()))
+            })
+            .collect();
         Ok(CheckedSourceModule {
             name: id.module.clone(),
             checked: CheckedSourceFile {
@@ -2013,6 +2024,7 @@ impl ArtifactReader {
             },
             layouts: build.layouts,
             functions,
+            function_origins,
             exports,
             constants,
             aliases,
@@ -2232,7 +2244,7 @@ impl Build<'_> {
         node: &Node,
         which: Which,
     ) -> Result<Vec<Option<CheckedSourceField>>, ArtifactError> {
-        let fields = record(node, LAYOUT, 18)?;
+        let fields = record(node, LAYOUT, 19)?;
         let hidden = index(&fields[4])?;
         let total = index(&fields[5])?;
         let written = list(&fields[3])?;
@@ -2296,6 +2308,7 @@ impl Build<'_> {
         layout.key = (name != schema.name).then_some(name);
         layout.schema = schema;
         layout.constraints = constraints;
+        layout.is_case = boolean(&fields[18])?;
         Ok(slots)
     }
 
@@ -2637,10 +2650,11 @@ impl Build<'_> {
                 K_MATCH => {
                     arity(3)?;
                     let arms = each(&f[1], |node| {
-                        let parts = record(node, ARM, 2)?;
+                        let parts = record(node, ARM, 3)?;
                         Ok(CheckedSourceMatchArm {
                             schema: self.layout_ref(&parts[0])?,
                             body: id(&parts[1])?,
+                            case: self.ty(&parts[2], Which::Inst)?,
                         })
                     })?;
                     let region = optional(&f[2], |node| {

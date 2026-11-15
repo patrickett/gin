@@ -270,6 +270,9 @@ pub struct MatchRegion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheckedSourceMatchArm {
     pub schema: u32,
+    /// The case instance the arm takes, in the function's own types: a union may hold two
+    /// instances of one layout (`Maybe(Maybe(Point))` holds its own `.None` and its argument's).
+    pub case: SourceType,
     pub body: u32,
 }
 
@@ -380,7 +383,8 @@ pub enum CheckedSourceBodyKind {
         value: u32,
     },
     /// `operand` is unchanged; this node's type is the wider range the value is declared to
-    /// hold, which is what a loop must assume of a local it changes.
+    /// hold, which is what a loop must assume of a local it changes, or a union holding every
+    /// case of the operand's union.
     Widen { operand: u32 },
     /// `for counter in start to end`, inclusive, run pass by pass. The nodes from
     /// `body_start` up to this one are the body: they run once per pass, with `counter`
@@ -516,8 +520,10 @@ enum ExitTest {
     },
     Tag {
         subject: u32,
-        members: Vec<usize>,
-        schema: usize,
+        /// Each case the subject may be: its layout and instance.
+        members: Vec<(u32, SourceType)>,
+        /// The case the test names.
+        named: SourceType,
     },
 }
 
@@ -585,12 +591,9 @@ fn join(arena: &[CheckedSourceBodyExpr], nodes: impl Iterator<Item = u32>) -> Op
 /// Nodes a single fold may evaluate before the call is left as a call.
 const FOLD_FUEL: u64 = 10_000;
 
-/// Recorded bodies reachable from one function: `Local` callees are looked up from
-/// `base` in the function table. A `Dependency` callee is not resolved, so evaluation
-/// stops (the call stays a call) at a dependency of a dependency.
 struct TableBodies<'m> {
     functions: &'m [Option<Rc<calls::Function>>],
-    base: usize,
+    remap: Option<&'m [usize]>,
 }
 
 impl eval::BodyResolver for TableBodies<'_> {
@@ -598,7 +601,11 @@ impl eval::BodyResolver for TableBodies<'_> {
         let CheckedSourceCallee::Local { function } = callee else {
             return None;
         };
-        let entry = self.functions.get(self.base + function as usize)?;
+        let index = match self.remap {
+            Some(remap) => *remap.get(function as usize)?,
+            None => function as usize,
+        };
+        let entry = self.functions.get(index)?;
         entry.as_ref()?.body.as_deref()
     }
 }
@@ -1078,6 +1085,8 @@ impl<'a> Checker<'a> {
                 }
                 Some(node)
             }
+            // `.Name`: recorded as the case name the checker resolved.
+            Expr::Case { name, .. } => self.record_expr(name, parameter_count, depth, arena, scope),
             Expr::Name(name) => {
                 // A function with no parameters, named alone, is called (`print_newline`).
                 if let Some(target) = self.bare_callee(name, parameter_count, scope) {
@@ -1412,6 +1421,30 @@ impl<'a> Checker<'a> {
                     },
                 ))
             }
+            // `Maybe(Point).None`: the case of one instance of a union, whose type the checker
+            // noted where it built it.
+            Expr::Member { base, .. }
+                if matches!(&base.value, Expr::Call { callee, .. } if matches!(callee.value, Expr::Name(_)))
+                    && self.info_of(span).is_some_and(|info| matches!(info.result, SourceType::Aggregate { .. })) =>
+            {
+                let ty = self.info_of(span)?.result;
+                let SourceType::Aggregate { id } = ty else {
+                    return None;
+                };
+                let schema = self.module.instances[id as usize].schema();
+                if !self.module.layouts[schema].schema.fields.is_empty() {
+                    return None;
+                }
+                Some(push(
+                    arena,
+                    span,
+                    ty,
+                    CheckedSourceBodyKind::Construct {
+                        schema: schema as u32,
+                        fields: Vec::new(),
+                    },
+                ))
+            }
             // `Union.Member`: the member written out, as a value (it has no fields to give).
             Expr::Member { base, name } if matches!(&base.value, Expr::Name(union) if self.recorded_qualified_variant(union, &name.value).is_some()) =>
             {
@@ -1510,6 +1543,39 @@ impl<'a> Checker<'a> {
         let ty = arena[node as usize].ty;
         if ty == expected {
             return Some(node);
+        }
+        if let Some(widened) = self.widened_sum(node, expected, span, arena) {
+            return Some(widened);
+        }
+        // A number case of another union: its number, in this union's number case.
+        if self.number_range_of(ty).is_some()
+            && let Some((layout, case, range)) = self.recorded_number_case(expected)
+            && case != ty
+        {
+            let field = self.number_range_of(ty).map(|(lower, upper)| SourceType::Integer { lower, upper })?;
+            let number = match &arena[node as usize].kind {
+                CheckedSourceBodyKind::Construct { fields, .. } => *fields.first()?,
+                _ => push(arena, span, field, CheckedSourceBodyKind::Field { record: node, index: 0 }),
+            };
+            let number = self.coerce(number, range, span, arena)?;
+            return Some(push(
+                arena,
+                span,
+                case,
+                CheckedSourceBodyKind::Construct { schema: layout as u32, fields: vec![number] },
+            ));
+        }
+        // A number going where a union holds numbers: its number case, holding it.
+        if self.is_range(ty)
+            && let Some((layout, case, range)) = self.recorded_number_case(expected)
+        {
+            let number = self.coerce(node, range, span, arena)?;
+            return Some(push(
+                arena,
+                span,
+                case,
+                CheckedSourceBodyKind::Construct { schema: layout as u32, fields: vec![number] },
+            ));
         }
         // A text discriminant read (`level.value`) where a view of bytes is wanted: each arm is
         // its literal's bytes, from the read-only table the literals' globals make.
@@ -1745,6 +1811,12 @@ impl<'a> Checker<'a> {
             );
             self.recording_receiver = None;
             return recorded;
+        }
+        if let Expr::Case { name, .. } = &callee.value {
+            let Expr::Name(name) = &name.value else {
+                return None;
+            };
+            return self.record_construct(expression, name, arguments, parameter_count, depth, arena, scope);
         }
         let Expr::Name(name) = &callee.value else {
             return None;
@@ -2399,19 +2471,17 @@ impl<'a> Checker<'a> {
             .map(|id| constant(arena, *id))
             .collect::<Option<_>>()?;
         let target = interface.body.as_ref()?;
-        // Calls inside an imported body name functions of its defining module, whose own
-        // functions sit contiguously from `base` in this table.
         let own = self.module.functions.len() - self.module.imported.len();
-        let base = match function.checked_sub(own) {
-            None => 0,
+        let remap = match function.checked_sub(own) {
+            None => None,
             Some(index) => {
-                let &(_, position) = self.module.imported.get(index)?;
-                function.checked_sub(position as usize)?
+                let &(slot, _) = self.module.imported.get(index)?;
+                Some(self.module.function_remaps.get(slot as usize)?.as_ref())
             }
         };
         let resolver = TableBodies {
             functions: &self.module.functions,
-            base,
+            remap,
         };
         let mut fuel = FOLD_FUEL;
         eval::evaluate_value(target, &known, &resolver, &mut fuel)
@@ -2518,11 +2588,35 @@ impl<'a> Checker<'a> {
 
     /// Uncharged: the variants a `when` over a value of `ty` can name. A sum lists them; a
     /// single variant is looked up in any sum that holds it.
-    fn recorded_variants(&self, ty: SourceType) -> Vec<SourceType> {
+    pub(super) fn recorded_variants(&self, ty: SourceType) -> Vec<SourceType> {
         match ty {
             SourceType::Sum { id } => {
                 let schema = self.module.instances[id as usize].schema();
-                self.module.layouts[schema].schema.variants.clone()
+                let arguments = self.module.instances[id as usize].arguments.clone();
+                let mut cases = Vec::new();
+                for template in self.module.layouts[schema].schema.variants.clone() {
+                    // A type parameter member is what the instance was made with: a union's cases,
+                    // or, for a range, the union's number case made with the range's numbers.
+                    let made = match template {
+                        SourceType::Generic { index } => match arguments.get(index as usize) {
+                            Some(argument @ SourceType::Sum { .. }) => self.recorded_variants(*argument),
+                            Some(argument) if self.is_range(*argument) => {
+                                self.recorded_number_instance(schema, index, &arguments, *argument).into_iter().collect()
+                            }
+                            Some(argument) => vec![*argument],
+                            None => Vec::new(),
+                        },
+                        // A case of its own, made with the instance's arguments.
+                        other if !arguments.is_empty() => vec![self.peek_substitute(other, &arguments).unwrap_or(other)],
+                        other => vec![other],
+                    };
+                    for case in made {
+                        if !cases.contains(&case) {
+                            cases.push(case);
+                        }
+                    }
+                }
+                cases
             }
             SourceType::Aggregate { .. } => self
                 .module
@@ -2549,6 +2643,231 @@ impl<'a> Checker<'a> {
     }
 
     /// Uncharged: the schema a pattern's constructor names, among `ty`'s variants first.
+    /// The union named `name` as a member of the union `subject`: its type, and the cases it
+    /// brought, every one a case of `subject`.
+    fn recorded_union_member(&mut self, name: &str, subject: SourceType) -> Option<(SourceType, Vec<u32>)> {
+        let layout = self.named_type(name)?;
+        let schema = &self.module.layouts.get(layout)?.schema;
+        if schema.variants.is_empty() || !schema.parameters.is_empty() {
+            return None;
+        }
+        let cases = self.recorded_variants(subject);
+        let mut covered = Vec::new();
+        for case in schema.variants.clone() {
+            if !cases.contains(&case) {
+                return None;
+            }
+            let SourceType::Aggregate { id } = case else {
+                return None;
+            };
+            covered.push(self.module.instances[id as usize].schema() as u32);
+        }
+        let union = self.instance(layout, Vec::new()).ok()?;
+        Some((union, covered))
+    }
+
+    /// The subject of a `when` as its member `schema`, a record: the subject itself when it is
+    /// known to be one, otherwise the record rebuilt from the member's fields in the union.
+    fn narrowed_member(&mut self, subject: u32, schema: u32, arena: &mut Vec<CheckedSourceBodyExpr>) -> Option<u32> {
+        let subject_ty = arena[subject as usize].ty;
+        if matches!(subject_ty, SourceType::Aggregate { .. }) {
+            return Some(subject);
+        }
+        let member = self.recorded_variants(subject_ty).into_iter().find(|case| {
+            matches!(case, SourceType::Aggregate { id } if self.module.instances[*id as usize].schema() == schema as usize)
+        })?;
+        let member = self.member_of_instance(subject_ty, member)?;
+        let types = self.field_types_of(subject_ty, schema as usize)?;
+        let span = arena[subject as usize].span;
+        let fields = types
+            .iter()
+            .enumerate()
+            .map(|(index, ty)| {
+                push(arena, span, *ty, CheckedSourceBodyKind::VariantField { subject, schema, index: index as u32 })
+            })
+            .collect();
+        Some(push(arena, span, member, CheckedSourceBodyKind::Construct { schema, fields }))
+    }
+
+    /// The arms that split a union's numbers as one arm body: the number compared with each
+    /// arm's upper end in turn, the ranges being in order and together holding every number.
+    /// An arm that runs an instruction would run in every arm here, so such arms are declined.
+    fn split_numbers(
+        &mut self,
+        subject: u32,
+        number_arms: &mut [(I256, I256, u32, u32, u32)],
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        let first = number_arms.iter().map(|arm| arm.3).min()?;
+        let runs = arena[first as usize..].iter().any(|node| {
+            matches!(
+                node.kind,
+                CheckedSourceBodyKind::Call { .. }
+                    | CheckedSourceBodyKind::Instruction { .. }
+                    | CheckedSourceBodyKind::Load { .. }
+                    | CheckedSourceBodyKind::Store { .. }
+            )
+        });
+        if runs {
+            return None;
+        }
+        number_arms.sort_by_key(|arm| arm.0);
+        let schema = number_arms[0].4;
+        let ty = join(arena, number_arms.iter().map(|arm| arm.2))?;
+        // A parameter number case holds what its instance was made with.
+        let field = match self.module.layouts[schema as usize].schema.fields.first()?.ty {
+            SourceType::Generic { .. } => self.recorded_number_case(arena[subject as usize].ty)?.2,
+            other => other,
+        };
+        let number = match &arena[subject as usize].kind {
+            CheckedSourceBodyKind::Construct { fields, .. } => *fields.first()?,
+            _ => push(arena, span, field, CheckedSourceBodyKind::VariantField { subject, schema, index: 0 }),
+        };
+        let (_, _, mut chosen, _, _) = *number_arms.last()?;
+        for &(_, high, body, _, _) in number_arms.iter().rev().skip(1) {
+            let bound = push_integer(arena, span, high);
+            chosen = push(
+                arena,
+                span,
+                ty,
+                CheckedSourceBodyKind::Select {
+                    comparison: InfixOperator::LessOrEqual,
+                    left: number,
+                    right: bound,
+                    then_branch: body,
+                    else_branch: chosen,
+                    region: None,
+                },
+            );
+        }
+        Some(chosen)
+    }
+
+    /// Uncharged: the number case of the union `union` made with the range `range` for its
+    /// parameter `index`, as the checker made it.
+    fn recorded_number_instance(&self, union: usize, index: u32, arguments: &[SourceType], range: SourceType) -> Option<SourceType> {
+        let layout = self
+            .module
+            .union_variants
+            .iter()
+            .find(|(owner, name, _)| *owner == union && *name == super::sums::NUMBER_CASE)
+            .map(|(_, _, layout)| *layout)?;
+        let (lower, upper) = match range {
+            SourceType::Integer { lower, upper } => (lower, upper),
+            other => self.domain_bounds_of(other)?,
+        };
+        let mut made = arguments.to_vec();
+        *made.get_mut(index as usize)? = SourceType::Integer { lower, upper };
+        let found = self.module.instances.iter().position(|instance| {
+            instance.schema() == layout && instance.arguments == made
+        })?;
+        Some(SourceType::Aggregate { id: found as u32 })
+    }
+
+    /// Uncharged: for a subject known to be one case, the cases of a union holding it that
+    /// every arm of `case` names. A case flattened into several unions is in each of them, so
+    /// the first union holding it may not be the one the arms are written against.
+    fn subject_cases(&self, ty: SourceType, case: &MatchExpression) -> Option<Vec<SourceType>> {
+        if !matches!(ty, SourceType::Aggregate { .. }) {
+            return None;
+        }
+        let named: Vec<&str> = case
+            .arms
+            .value
+            .iter()
+            .filter_map(|arm| match &arm.value.pattern.value {
+                MatchPattern::Variant(pattern) => Some(pattern.constructor.value.as_str()),
+                _ => None,
+            })
+            .collect();
+        self.module
+            .layouts
+            .iter()
+            .filter(|layout| layout.schema.variants.contains(&ty))
+            .find(|layout| named.iter().all(|name| self.variant_schema(&layout.schema.variants, name).is_some()))
+            .map(|layout| layout.schema.variants.clone())
+    }
+
+    /// The case of `subject` (a sum, or one case) that an arm over the layout `schema` takes.
+    /// A union holding two instances of the layout names one with the pattern's qualifier
+    /// (`Maybe(Point).None`); unqualified, the union's own case is meant.
+    pub(super) fn recorded_arm_case(
+        &mut self,
+        subject: SourceType,
+        schema: u32,
+        pattern: Option<&'a VariantPattern>,
+    ) -> Option<SourceType> {
+        let cases = self.recorded_variants(subject);
+        if let Some(pattern) = pattern
+            && let Some(qualifier) = &pattern.qualifier
+        {
+            let union = self.resolve_type(qualifier, &self.generic_scope()).ok()?;
+            let case = self.instance_case(union, &pattern.constructor.value).ok()?;
+            return cases.contains(&case).then_some(case);
+        }
+        let candidates: Vec<SourceType> = cases
+            .iter()
+            .copied()
+            .filter(|case| matches!(case, SourceType::Aggregate { id } if self.module.instances[*id as usize].schema() == schema as usize))
+            .collect();
+        match candidates[..] {
+            [] => self.recorded_instance(schema as usize),
+            [only] => Some(only),
+            _ => {
+                let SourceType::Sum { id } = subject else {
+                    return None;
+                };
+                let arguments = &self.module.instances[id as usize].arguments;
+                candidates.iter().copied().find(|case| {
+                    matches!(case, SourceType::Aggregate { id } if self.module.instances[*id as usize].arguments == *arguments)
+                })
+            }
+        }
+    }
+
+    /// The arms of a test of `subject` against one case: each case it may be (its layout and
+    /// instance), and the case the test names. Over twins (`Maybe(Maybe(Point))`) every
+    /// instance is its own arm.
+    pub(super) fn split_members(
+        &mut self,
+        subject: SourceType,
+        schema: usize,
+        pattern: Option<&'a VariantPattern>,
+        members: &[usize],
+    ) -> Option<(Vec<(u32, SourceType)>, SourceType)> {
+        let named = self.recorded_arm_case(subject, schema as u32, pattern)?;
+        if self.holds_twin_cases(subject) {
+            let mut cases = Vec::new();
+            for case in self.recorded_variants(subject) {
+                let SourceType::Aggregate { id } = case else {
+                    return None;
+                };
+                cases.push((self.module.instances[id as usize].schema() as u32, case));
+            }
+            return Some((cases, named));
+        }
+        let mut cases = Vec::with_capacity(members.len());
+        for &member in members {
+            cases.push((member as u32, self.recorded_arm_case(subject, member as u32, None)?));
+        }
+        Some((cases, named))
+    }
+
+    /// Whether `subject` holds two instances of one case layout, which only an arm that names
+    /// its case can tell apart.
+    pub(super) fn holds_twin_cases(&self, subject: SourceType) -> bool {
+        let layouts: Vec<usize> = self
+            .recorded_variants(subject)
+            .iter()
+            .filter_map(|case| match case {
+                SourceType::Aggregate { id } => Some(self.module.instances[*id as usize].schema()),
+                _ => None,
+            })
+            .collect();
+        (1..layouts.len()).any(|at| layouts[..at].contains(&layouts[at]))
+    }
+
     fn recorded_pattern(&self, ty: SourceType, name: &str) -> Option<usize> {
         let variants = self.recorded_variants(ty);
         self.variant_schema(&variants, name)
@@ -2906,7 +3225,14 @@ impl<'a> Checker<'a> {
             CheckedSourceBodyKind::Construct { schema, .. } => Some(*schema),
             _ => None,
         };
+        // Beside its layout, a known case is told from its twin by its instance.
+        let subject_ty = arena[subject as usize].ty;
+        let known_case = known.is_some().then_some(subject_ty).filter(|_| self.holds_twin_cases(subject_ty));
+        let arm_cases = self.subject_cases(arena[subject as usize].ty, case);
         let mut arms = Vec::new();
+        // The arms that take the union's numbers: each range, body, first node and the case.
+        let mut number_arms: Vec<(I256, I256, u32, u32, u32)> = Vec::new();
+        let mut number_place: Option<usize> = None;
         // The arms that name a variant of the payload (`Flaw(OutOfMemory)`), per outer variant:
         // the payload node they match, and their inner arms. Each becomes one outer arm whose
         // body is a match over that payload, at the place of the first.
@@ -2928,11 +3254,98 @@ impl<'a> Checker<'a> {
             if pending.is_empty() {
                 arm_start = arena.len() as u32;
             }
+            // `n in 0 to 255`: the number case, its number bound to `n`.
+            if let MatchPattern::Domain { binder, domain, .. } = &arm.value.pattern.value {
+                if arm.value.guard.is_some() || !pending.is_empty() {
+                    return None;
+                }
+                let (low, high) = self.recorded_domain_bounds(domain, parameter_count, depth, arena, scope)?;
+                let cases = arm_cases.clone().unwrap_or_else(|| self.recorded_variants(arena[subject as usize].ty));
+                let (schema, number_case) = cases.iter().find_map(|case| {
+                    let SourceType::Aggregate { id } = *case else {
+                        return None;
+                    };
+                    let layout = self.module.instances[id as usize].schema();
+                    self.module.layouts[layout].schema.name.ends_with(super::sums::NUMBER_SUFFIX).then_some((layout, *case))
+                })?;
+                let schema = schema as u32;
+                if known.is_some_and(|member| member != schema) {
+                    continue;
+                }
+                let locals = scope.len();
+                if let Some(binder) = binder
+                    && binder.value != "_"
+                {
+                    let (lower, upper) = self.number_range_of(number_case)?;
+                    let ty = SourceType::Integer { lower, upper };
+                    let node = match &arena[subject as usize].kind {
+                        CheckedSourceBodyKind::Construct { fields, .. } => *fields.first()?,
+                        _ if matches!(arena[subject as usize].ty, SourceType::Sum { .. }) => push(
+                            arena,
+                            binder.span_id,
+                            ty,
+                            CheckedSourceBodyKind::VariantField { subject, schema, index: 0 },
+                        ),
+                        _ => push(arena, binder.span_id, ty, CheckedSourceBodyKind::Field { record: subject, index: 0 }),
+                    };
+                    scope.push((binder.value.as_str(), node));
+                }
+                let body = self.record_expr(&arm.value.body, parameter_count, depth + 1, arena, scope)?;
+                scope.truncate(locals);
+                if *scope != outer {
+                    return None;
+                }
+                // The arms that split the numbers become one arm, at the place of the first.
+                if number_arms.is_empty() {
+                    starts.push(arm_start);
+                    arms.push(CheckedSourceMatchArm { schema, case: number_case, body });
+                    number_place = Some(arms.len() - 1);
+                } else if number_place != Some(arms.len() - 1) {
+                    // Split by another arm: each arm's nodes must stay together.
+                    return None;
+                }
+                number_arms.push((low, high, body, arm_start, schema));
+                continue;
+            }
             let MatchPattern::Variant(pattern) = &arm.value.pattern.value else {
                 return None;
             };
-            let subject_ty = arena[subject as usize].ty;
-            let schema = self.recorded_pattern(subject_ty, &pattern.constructor.value)? as u32;
+            // `Failure then ...`: one body for every case the union member brought.
+            if pattern.fields.is_none()
+                && pattern.dot.is_none()
+                && let Some((union, covered)) = self.recorded_union_member(&pattern.constructor.value, arena[subject as usize].ty)
+            {
+                if arm.value.guard.is_some() || !pending.is_empty() {
+                    return None;
+                }
+                // Each case gets its own run of nodes, as every other arm has.
+                for schema in covered {
+                    if known.is_some_and(|member| member != schema) {
+                        continue;
+                    }
+                    let member_case = self.recorded_arm_case(subject_ty, schema, None)?;
+                    let start = arena.len() as u32;
+                    let locals = scope.len();
+                    if let Expr::Name(local) = &case.subject.value
+                        && !matches!(arena[subject as usize].kind, CheckedSourceBodyKind::Construct { .. })
+                    {
+                        let narrowed = push(arena, arm.value.pattern.span_id, union, CheckedSourceBodyKind::Widen { operand: subject });
+                        scope.push((local.as_str(), narrowed));
+                    }
+                    let body = self.record_expr(&arm.value.body, parameter_count, depth + 1, arena, scope)?;
+                    scope.truncate(locals);
+                    if *scope != outer {
+                        return None;
+                    }
+                    starts.push(start);
+                    arms.push(CheckedSourceMatchArm { schema, case: member_case, body });
+                }
+                continue;
+            }
+            let schema = match &arm_cases {
+                Some(cases) => self.variant_schema(cases, &pattern.constructor.value)?,
+                None => self.recorded_pattern(arena[subject as usize].ty, &pattern.constructor.value)?,
+            } as u32;
             // The patterns written inside it, level by level: where each stands and its name.
             let mut inner_key: Vec<(usize, &'a str)> = Vec::new();
             let mut walked: &'a VariantPattern = pattern;
@@ -2950,6 +3363,10 @@ impl<'a> Checker<'a> {
             if known.is_some_and(|member| member != schema) {
                 continue;
             }
+            let arm_case = self.recorded_arm_case(subject_ty, schema, Some(pattern))?;
+            if known_case.is_some_and(|known| known != arm_case) {
+                continue;
+            }
             let key = (schema, inner_key.clone());
             if pending.last().is_some_and(|(other, ..)| *other != key) {
                 return None;
@@ -2962,6 +3379,15 @@ impl<'a> Checker<'a> {
                 arena,
                 scope,
             )?;
+            // `Point then s.x`: the subject's local is the member here, rebuilt from its fields.
+            if pattern.fields.is_none()
+                && pattern.dot.is_none()
+                && !self.is_declared_variant(schema as usize)
+                && let Expr::Name(local) = &case.subject.value
+                && let Some(member) = self.narrowed_member(subject, schema, arena)
+            {
+                scope.push((local.as_str(), member));
+            }
             if nested {
                 // Each level's payload is bound by the level around it; its variant's binders
                 // follow in scope.
@@ -3021,7 +3447,7 @@ impl<'a> Checker<'a> {
                             },
                         ));
                         group_places.push((arms.len(), groups.len() - 1));
-                        arms.push(CheckedSourceMatchArm { schema, body });
+                        arms.push(CheckedSourceMatchArm { schema, case: arm_case, body });
                         groups.len() - 1
                     }
                 };
@@ -3051,10 +3477,14 @@ impl<'a> Checker<'a> {
             }
             body = self.close_guards(&mut pending, body, expression.span_id, arena)?;
             starts.push(arm_start);
-            arms.push(CheckedSourceMatchArm { schema, body });
+            arms.push(CheckedSourceMatchArm { schema, case: arm_case, body });
         }
         if !pending.is_empty() {
             return None;
+        }
+        if number_arms.len() > 1 {
+            let place = number_place?;
+            arms[place].body = self.split_numbers(subject, &mut number_arms, expression.span_id, arena)?;
         }
         if known.is_some() {
             return arms.first().map(|arm| arm.body);
@@ -3072,10 +3502,25 @@ impl<'a> Checker<'a> {
         // Arms that give a number and a domain value (`Pending then 0`, `Done(c) then c`) give a
         // number: each domain value is read as its number, as the checker read it.
         let read_numbers = self.number_arms(&mut arms, expression.span_id, arena)?;
-        let bodies = || arms.iter().map(|arm| arm.body);
-        let ty = join(arena, bodies())
-            .or_else(|| self.sum_of(arena, bodies()))
-            .or_else(|| self.sum_of_generic(arena, bodies()))?;
+        let mut ty = {
+            let bodies = || arms.iter().map(|arm| arm.body);
+            join(arena, bodies())
+                .or_else(|| self.sum_of(arena, bodies()))
+                .or_else(|| self.sum_of_generic(arena, bodies()))
+        };
+        // Arms giving numbers and cases of the result, a union that holds numbers: each number
+        // is its number case.
+        if ty.is_none()
+            && let Some(result) = self.recording_result.filter(|result| self.recorded_number_case(*result).is_some())
+        {
+            for index in 0..arms.len() {
+                if self.is_range(arena[arms[index].body as usize].ty) {
+                    arms[index].body = self.coerce(arms[index].body, result, expression.span_id, arena)?;
+                }
+            }
+            ty = self.sum_of(arena, arms.iter().map(|arm| arm.body)).or(Some(result));
+        }
+        let ty = ty?;
         // Two plain arms, each its own run of nodes: a branch per arm when one runs an
         // instruction (`Done(copied) then copied.release`, `Failed(_) then return`).
         let region = match (&arms[..], &starts[..]) {
@@ -3113,6 +3558,7 @@ impl<'a> Checker<'a> {
                     let mut nested = vec![member];
                     nested.extend(rest_arms.iter().map(|arm| CheckedSourceMatchArm {
                         schema: arm.schema,
+                        case: arm.case,
                         body: rest,
                     }));
                     let parts = [member.body, rest];
@@ -3190,12 +3636,14 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
     ) -> Option<u32> {
         let mut arms = Vec::with_capacity(group.arms.len());
+        let payload = arena[group.payload as usize].ty;
         for (schema, arm) in group.arms {
             let body = match arm {
                 NestedArm::Body(body) => body,
                 NestedArm::Group(inner) => self.nested_match(inner, span, arena)?,
             };
-            arms.push(CheckedSourceMatchArm { schema, body });
+            let case = self.recorded_arm_case(payload, schema, None)?;
+            arms.push(CheckedSourceMatchArm { schema, case, body });
         }
         self.number_arms(&mut arms, span, arena)?;
         let bodies = || arms.iter().map(|arm| arm.body);
@@ -3845,15 +4293,13 @@ impl<'a> Checker<'a> {
         if self.arm_changed_mut(&before, scope) {
             return None;
         }
-        let arms: Vec<CheckedSourceMatchArm> = members
+        let (cases, named) = self.split_members(subject_ty, schema, Some(pattern), &members)?;
+        let arms: Vec<CheckedSourceMatchArm> = cases
             .into_iter()
-            .map(|member| CheckedSourceMatchArm {
-                schema: member as u32,
-                body: if member == schema {
-                    member_value
-                } else {
-                    other_value
-                },
+            .map(|(layout, case)| CheckedSourceMatchArm {
+                schema: layout,
+                case,
+                body: if case == named { member_value } else { other_value },
             })
             .collect();
         let bodies = || [member_value, other_value].into_iter();
@@ -4029,6 +4475,15 @@ impl<'a> Checker<'a> {
                 self.recording_result
                     .filter(|ty| matches!(ty, SourceType::Sum { .. }))
             })?;
+        // A number in an arm of a union that holds numbers is its number case.
+        if self.recorded_number_case(ty).is_some() {
+            if self.is_range(arena[then as usize].ty) {
+                then = self.coerce(then, ty, span, arena)?;
+            }
+            if self.is_range(arena[other as usize].ty) {
+                other = self.coerce(other, ty, span, arena)?;
+            }
+        }
         Some(match test {
             ExitTest::Compare {
                 relation,
@@ -4123,13 +4578,14 @@ impl<'a> Checker<'a> {
             ExitTest::Tag {
                 subject,
                 members,
-                schema,
+                named,
             } => {
                 let arms = members
                     .iter()
-                    .map(|member| CheckedSourceMatchArm {
-                        schema: *member as u32,
-                        body: if member == schema { then } else { other },
+                    .map(|&(layout, case)| CheckedSourceMatchArm {
+                        schema: layout,
+                        case,
+                        body: if case == *named { then } else { other },
                     })
                     .collect();
                 push(
@@ -4190,8 +4646,28 @@ impl<'a> Checker<'a> {
         Some(())
     }
 
-    /// `node` as a value of `declared`: itself, or a number widened to the declared range.
-    /// Anything else would be a conversion, which a bundle does not make.
+    /// `node`, a union whose cases are all cases of the union `expected`, widened to it: the
+    /// tag and payload are unchanged, and lowering pads them to the wider union's shape.
+    fn widened_sum(
+        &mut self,
+        node: u32,
+        expected: SourceType,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        let (SourceType::Sum { id: from }, SourceType::Sum { id: to }) = (arena[node as usize].ty, expected) else {
+            return None;
+        };
+        let wider = self.sum_variants(to).ok()?;
+        if !self.sum_variants(from).ok()?.iter().all(|case| self.case_fits(*case, &wider)) {
+            return None;
+        }
+        Some(push(arena, span, expected, CheckedSourceBodyKind::Widen { operand: node }))
+    }
+
+    /// `node` as a value of `declared`: itself, a number widened to the declared range, or a
+    /// union widened to a union holding all its cases. Anything else would be a conversion,
+    /// which a bundle does not make.
     fn widened_to(
         &mut self,
         node: u32,
@@ -4202,6 +4678,7 @@ impl<'a> Checker<'a> {
         let ty = arena[node as usize].ty;
         match (ty, declared) {
             _ if ty == declared => Some(node),
+            (SourceType::Sum { .. }, SourceType::Sum { .. }) => self.widened_sum(node, declared, span, arena),
             (
                 SourceType::Integer { lower, upper },
                 SourceType::Integer {
@@ -4426,11 +4903,12 @@ impl<'a> Checker<'a> {
                 if members.is_empty() {
                     members.push(schema);
                 }
+                let (members, named) = self.split_members(subject_ty, schema, Some(pattern), &members)?;
                 (
                     ExitTest::Tag {
                         subject,
                         members,
-                        schema,
+                        named,
                     },
                     Some((subject, schema, pattern.fields.as_ref())),
                 )
@@ -5015,15 +5493,13 @@ impl<'a> Checker<'a> {
             SourceType::Unit,
             CheckedSourceBodyKind::Unit,
         );
-        let arms = members
+        let (cases, named) = self.split_members(subject_ty, schema, Some(pattern), &members)?;
+        let arms: Vec<CheckedSourceMatchArm> = cases
             .into_iter()
-            .map(|member| CheckedSourceMatchArm {
-                schema: member as u32,
-                body: if member == schema {
-                    then_unit
-                } else {
-                    else_unit
-                },
+            .map(|(layout, case)| CheckedSourceMatchArm {
+                schema: layout,
+                case,
+                body: if case == named { then_unit } else { else_unit },
             })
             .collect();
         push(
@@ -5417,15 +5893,13 @@ impl<'a> Checker<'a> {
         if known.is_some() {
             return Some(else_branch);
         }
-        let arms: Vec<CheckedSourceMatchArm> = members
+        let (cases, named) = self.split_members(subject_ty, schema, Some(pattern), &members)?;
+        let arms: Vec<CheckedSourceMatchArm> = cases
             .into_iter()
-            .map(|member| CheckedSourceMatchArm {
-                schema: member as u32,
-                body: if member == schema {
-                    then_branch
-                } else {
-                    else_branch
-                },
+            .map(|(layout, case)| CheckedSourceMatchArm {
+                schema: layout,
+                case,
+                body: if case == named { then_branch } else { else_branch },
             })
             .collect();
         let bodies = || [then_branch, else_branch].into_iter();
@@ -6230,20 +6704,21 @@ impl<'a> Checker<'a> {
         if let Some(schema) = known {
             return literal(self, arena, schema);
         }
-        let variants: Vec<usize> = self.module.layouts[union]
+        let variants: Vec<(usize, SourceType)> = self.module.layouts[union]
             .schema
             .variants
             .iter()
             .filter_map(|variant| match variant {
-                SourceType::Aggregate { id } => Some(self.module.instances[*id as usize].schema()),
+                SourceType::Aggregate { id } => Some((self.module.instances[*id as usize].schema(), *variant)),
                 _ => None,
             })
             .collect();
         let mut arms = Vec::with_capacity(variants.len());
-        for schema in variants {
+        for (schema, case) in variants {
             let body = literal(self, arena, schema)?;
             arms.push(CheckedSourceMatchArm {
                 schema: schema as u32,
+                case,
                 body,
             });
         }
@@ -6268,7 +6743,6 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &Scope<'a>,
     ) -> Option<u32> {
-        // A local shadows a parameter of the same name.
         if let Some((_, node)) = scope.iter().rev().find(|(local, _)| *local == name) {
             return Some(*node);
         }

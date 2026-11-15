@@ -13,7 +13,7 @@ fn check(text: &str) -> Result<CheckedSourceFile, SourceCheckError> {
 
 const TRUTH: &str = "\
 #unrestricted
-Truth is True or False
+Truth is .True or .False
 ";
 
 const COUNT: &str = "\
@@ -21,9 +21,9 @@ const COUNT: &str = "\
 Count is in 0 to 9
 Count has
   #infix('=')
-  equals(self ref, rhs ref Self) Truth: True
+  equals(self ref, rhs ref Self) Truth: .True
   #infix('<')
-  less(self ref, rhs ref Self) Truth: False
+  less(self ref, rhs ref Self) Truth: .False
 ";
 
 fn program(tail: &str) -> String {
@@ -59,7 +59,7 @@ fn comparison_operators_are_defined_by_the_type_and_return_what_it_declares() {
 #[test]
 fn a_comparison_result_is_an_ordinary_value_a_match_consumes() {
     let source = program(
-        "pick(a Count, b Count) in 0 to 1:\n  return when a < b is\n    True then 1\n    False then 0\n",
+        "pick(a Count, b Count) in 0 to 1:\n  return when a < b is\n    .True then 1\n    .False then 0\n",
     );
     assert!(check(&source).is_ok(), "{:?}", check(&source));
 }
@@ -69,7 +69,7 @@ fn every_binary_operator_can_be_defined_by_a_library() {
     for operator in InfixOperator::ALL {
         let symbol = operator.symbol();
         let source = format!(
-            "{TRUTH}#unrestricted\nCell is in 0 to 9\nCell has\n  #infix('{symbol}')\n  op(self ref, rhs ref Self) Truth: True\nuse_it(a Cell, b Cell) Truth: return a {symbol} b\n"
+            "{TRUTH}#unrestricted\nCell is in 0 to 9\nCell has\n  #infix('{symbol}')\n  op(self ref, rhs ref Self) Truth: .True\nuse_it(a Cell, b Cell) Truth: return a {symbol} b\n"
         );
         let checked = check(&source);
         assert!(checked.is_ok(), "{symbol}: {checked:?}");
@@ -85,7 +85,7 @@ fn an_operator_a_type_does_not_define_is_a_type_error() {
 #[test]
 fn comparing_lends_the_operands_and_never_consumes_a_linear_value() {
     let source = format!(
-        "{TRUTH}Money is in 0 to 9\nMoney has\n  close(self): return\n  #infix('<')\n  less(self ref, rhs ref Self) Truth: False\ncheck(a Money, b Money) Truth:\n  r: a < b\n  a.close\n  b.close\n  return r\n"
+        "{TRUTH}Money is in 0 to 9\nMoney has\n  close(self): return\n  #infix('<')\n  less(self ref, rhs ref Self) Truth: .False\ncheck(a Money, b Money) Truth:\n  r: a < b\n  a.close\n  b.close\n  return r\n"
     );
     assert!(check(&source).is_ok(), "{:?}", check(&source));
     let unfinished = source.replace("  a.close\n", "");

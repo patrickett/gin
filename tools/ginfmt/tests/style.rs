@@ -93,6 +93,66 @@ fn continuation_lines_keep_their_line_breaks_and_move_one_level_in() {
 }
 
 #[test]
+fn a_conditional_with_an_else_is_laid_out_vertically_however_short() {
+    becomes(
+        "f(x in 0 to 9) in 0 to 9:\n    when x < 5 then 1 else x\n",
+        "f(x in 0 to 9) in 0 to 9:\n    when x < 5\n        then 1\n        else x\n",
+    );
+    becomes(
+        "f(x in 0 to 9) in 0 to 9:\n    return when x < 5 then 1 else x\n",
+        "f(x in 0 to 9) in 0 to 9:\n    return when x < 5\n        then 1\n        else x\n",
+    );
+    becomes(
+        "f(x in 0 to 9) in 0 to 9:\n    y: when x < 5 then 1 else x\n    y\n",
+        "f(x in 0 to 9) in 0 to 9:\n    y: when x < 5\n        then 1\n        else x\n    y\n",
+    );
+    // Inside parentheses or a call it stays inline; without `else` it is a guard.
+    same("f(x in 0 to 9) in 0 to 9:\n    y: (when x < 5 then 1 else x) + 0\n    y\n");
+    same("f(x in 0 to 9) in 0 to 9:\n    y: g(when x < 5 then 1 else x)\n    y\n");
+    same("f(x in 0 to 9) in 0 to 9:\n    when x < 5 then return 1\n    x\n");
+    // Without a width, nothing is broken.
+    let source = "f(x in 0 to 9) in 0 to 9:\n    when x < 5 then 1 else x\n";
+    assert_eq!(format_with(source, Options { width: None, ..Options::default() }).unwrap(), source);
+}
+
+#[test]
+fn a_nested_conditional_lines_its_then_and_else_up_under_its_when() {
+    becomes(
+        "c(x in 0 to 9) in 0 to 9: when x < 2 then 0 else when x < 5 then 1 else x\n",
+        "c(x in 0 to 9) in 0 to 9: when x < 2\n    then 0\n    else when x < 5\n         then 1\n         else x\n",
+    );
+    becomes(
+        "c(x in 0 to 9) in 0 to 9:\n    return when x < 2 then 0 else when x < 5 then 1 else when x < 7 then 2 else x\n",
+        "c(x in 0 to 9) in 0 to 9:\n    return when x < 2\n        then 0\n        else when x < 5\n             then 1\n             else when x < 7\n                  then 2\n                  else x\n",
+    );
+    // A branch line written inline is finished the same way.
+    becomes(
+        "c(x in 0 to 9) in 0 to 9:\n    when x < 2\n        then 0\n        else when x < 5 then 1 else x\n",
+        "c(x in 0 to 9) in 0 to 9:\n    when x < 2\n        then 0\n        else when x < 5\n             then 1\n             else x\n",
+    );
+    // Written one level in instead of aligned, the branches move under their `when`.
+    becomes(
+        "c(x in 0 to 9) in 0 to 9:\n    when x < 2\n        then 0\n        else when x < 5\n            then 1\n            else x\n",
+        "c(x in 0 to 9) in 0 to 9:\n    when x < 2\n        then 0\n        else when x < 5\n             then 1\n             else x\n",
+    );
+}
+
+#[test]
+fn a_chains_else_under_the_last_arm_lines_up_with_its_then() {
+    same("c(x in 0 to 9) in 0 to 9: when\n    x < 2 then 0\n    x < 5 then 1\n          else x\n");
+    becomes(
+        "c(x in 0 to 9) in 0 to 9: when\n    x < 2 then 0\n    x < 55 then 1\n        else x\n",
+        "c(x in 0 to 9) in 0 to 9: when\n    x < 2 then 0\n    x < 55 then 1\n           else x\n",
+    );
+    // Level with the arms it stays there.
+    same("c(x in 0 to 9) in 0 to 9: when\n    x < 2 then 0\n    x < 5 then 1\n    else x\n");
+    // Without a width the alignment still holds: it is layout, not wrapping.
+    let source = "c(x in 0 to 9) in 0 to 9: when\n    x < 2 then 0\n    x < 5 then 1\n        else x\n";
+    let expected = "c(x in 0 to 9) in 0 to 9: when\n    x < 2 then 0\n    x < 5 then 1\n          else x\n";
+    assert_eq!(format_with(source, Options { width: None, ..Options::default() }).unwrap(), expected);
+}
+
+#[test]
 fn long_lines_are_never_wrapped() {
     let long = format!("run: return {}\n", vec!["1"; 200].join(" + "));
     same(&long);
@@ -241,4 +301,19 @@ fn the_field_first_label_in_a_pattern_is_a_flaw_and_nothing_is_formatted() {
     let source = "f(s Step) Code: return when s is\n    Done(slot: Full(v), _: tag) then v\n";
     let error = format(source).unwrap_err();
     assert!(format!("{error:?}").contains("in a pattern the pattern comes first"), "{error:?}");
+}
+
+#[test]
+fn a_case_is_spaced_like_an_operand_and_a_member_is_not() {
+    becomes("Failure is .Overflow   or  .DivideByZero\n", "Failure is .Overflow or .DivideByZero\n");
+    same("grow(n Small) .Full(Small) or Failure: .Full(n)\n");
+    same("f(g Grown) Small:\n    when g is\n        .Value(v) then v\n        .Overflow then pick(.Overflow, make(n).field)\n");
+}
+
+#[test]
+fn dotted_discriminants_line_up_as_bare_ones_do() {
+    becomes(
+        "ExitCode is .Success   = 0\n         or .FirstFlaw = 1\n         or .SecFlaw   = 2\n",
+        "ExitCode is .Success = 0\n    or .FirstFlaw    = 1\n    or .SecFlaw      = 2\n",
+    );
 }

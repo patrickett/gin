@@ -1,18 +1,13 @@
-//! Union discriminants on the new stack, built for the host and run natively: a text
-//! discriminant read at run time is the active variant's bytes (`modules/log_level_test`), and
-//! an integer one is the variant's tag, usable as an exit status.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Build `source` (with `core` as `core`) into an executable.
 fn build(name: &str, source: &str) -> Result<(tempfile::TempDir, PathBuf), String> {
     let directory = tempfile::tempdir().unwrap();
-    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
-    std::os::unix::fs::symlink(core.canonicalize().unwrap(), directory.path().join("core"))
-        .unwrap();
     std::fs::write(
         directory.path().join("mod.flask"),
-        format!("#settings\nmodule: \"{name}\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n\n#dependencies\ncore: \"./core\"\n"),
+        format!(
+            "#settings\nmodule: \"{name}\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n"
+        ),
     )
     .unwrap();
     std::fs::write(directory.path().join("main.gin"), source).unwrap();
@@ -38,28 +33,17 @@ fn run(program: &Path) -> (String, Option<i32>) {
     )
 }
 
-#[test]
-fn log_level_prints_the_text_of_each_level() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/log_level_test");
-    let source = std::fs::read_to_string(root.join("main.gin")).unwrap();
-    let cases: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(root.join("cases.json")).unwrap()).unwrap();
-    let (_directory, program) = build("log_level_test", &source).unwrap_or_else(|e| panic!("{e}"));
-    let expected = cases[0]["stdout"].as_str().unwrap();
-    assert_eq!(run(&program), (expected.to_owned(), Some(0)));
-}
-
 const EXIT: &str = "\
 #unrestricted
-ExitCode is Success   = 0
-         or FirstFlaw = 1
-         or SecFlaw   = 7
+ExitCode is .Success   = 0
+         or .FirstFlaw = 1
+         or .SecFlaw   = 7
 
 -- A variant that is only known at run time: the one after `code`.
 next(code ExitCode) ExitCode: when code is
-    Success then ExitCode.FirstFlaw
-    FirstFlaw then ExitCode.SecFlaw
-    SecFlaw then ExitCode.Success
+    .Success then ExitCode.FirstFlaw
+    .FirstFlaw then ExitCode.SecFlaw
+    .SecFlaw then ExitCode.Success
 
 status(code ExitCode) in 0 to 7: return code.value
 ";
@@ -88,6 +72,6 @@ fn an_integer_value_is_the_exit_status() {
 
 #[test]
 fn a_union_without_values_has_no_value_to_read() {
-    let source = "#unrestricted\nColor is Red or Blue\n\n#entry\nmain in 0 to 255:\n    c: Color.Red\n    return c.value\n";
+    let source = "#unrestricted\nColor is .Red or .Blue\n\n#entry\nmain in 0 to 255:\n    c: Color.Red\n    return c.value\n";
     assert!(build("no_value", source).is_err());
 }

@@ -76,9 +76,14 @@ fn transitions_and_result_variants_continue() {
 }
 
 #[test]
-fn a_break_before_the_comma_is_still_a_flaw() {
-    rejected("use core.x A\n    , B\n");
-    rejected("clear(self mut) where self.length :: 0\n    , self.start :: 0:\n    return\n");
+fn an_indented_line_starting_with_the_comma_continues_too() {
+    // Outside delimiters, any line indented deeper than its statement continues it.
+    one_line_and_broken("use core.x A, B\n", "use core.x A\n    , B\n");
+    one_line_and_broken(
+        "clear(self mut) where self.length :: 0, self.start :: 0:\n    return\n",
+        "clear(self mut) where self.length :: 0\n    , self.start :: 0:\n    return\n",
+    );
+    // Inside parentheses a line break separates items, so a leading comma is still a flaw.
     rejected("f(self mut) Ok where (self.a >= 1\n    , self.b >= 2):\n    return\n");
 }
 

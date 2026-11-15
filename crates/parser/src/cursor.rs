@@ -1,6 +1,6 @@
 use diagnostic::code::{LexCode, SyntaxCode};
 use diagnostic::{Diagnostic, DiagnosticCode};
-use ast::{CommentKind, Span, SpanId, SpanTable, Spanned};
+use ast::{CommentKind, FileSymbols, FileSymbolsBuilder, Span, SpanId, SpanTable, Spanned};
 use lexer::{Lexer, Token as RawToken, TokenKind as Token};
 
 use crate::{ParseFailure, ParseLimit, ParseOptions};
@@ -82,6 +82,17 @@ pub(crate) struct Cursor<'source, 'cancel> {
 }
 
 impl<'source, 'cancel> Cursor<'source, 'cancel> {
+    /// Every identifier token interned, in source order: the file's [`FileSymbols`].
+    pub(crate) fn symbols(&self, text: &std::sync::Arc<str>) -> FileSymbols {
+        let mut builder = FileSymbolsBuilder::default();
+        for token in &self.tokens {
+            if matches!(token.value, Token::Id | Token::Tag | Token::SelfTag | Token::SelfInstance) {
+                builder.add(token.span_id, self.spans.get(token.span_id).extract(self.source));
+            }
+        }
+        builder.finish(text)
+    }
+
     /// Lex into `spans`, an empty table whose id range the caller chose.
     pub fn lex_in(
         source: &'source str,
@@ -219,6 +230,25 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
             self.options,
         )?;
         Ok(self)
+    }
+
+    /// Whether the `(` or `[` at `open`, before the current token, is never closed.
+    pub fn is_unclosed(&self, open: SpanId) -> bool {
+        let end = self.position.min(self.tokens.len());
+        self.tokens[..end]
+            .iter()
+            .rposition(|token| token.span_id == open)
+            .is_some_and(|index| self.parenthesis_closes[index].is_none())
+    }
+
+    pub fn report_unclosed(&mut self, open: SpanId) -> ParseResult<()> {
+        let span = self.spans.get(open);
+        let message = match span.extract(self.source) {
+            "[" => "unclosed `[`",
+            _ => "unclosed `(`",
+        };
+        let diagnostic = Diagnostic::new(SyntaxCode::UnexpectedToken, message).at_span(span);
+        self.record(diagnostic).map_err(ParseError::Abort)
     }
 
     pub fn starts_statement(&self, index: usize) -> bool {

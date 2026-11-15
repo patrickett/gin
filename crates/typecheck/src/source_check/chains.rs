@@ -437,12 +437,11 @@ impl<'a> Checker<'a> {
             Some(id) => self.sum_variants(id)?,
             None => vec![subject.ty],
         };
-        let SourceType::Aggregate { id } = subject.ty else {
+        let SourceType::Aggregate { .. } = subject.ty else {
             return Err(SourceCheckError::Type);
         };
-        let active = self.module.instances[id as usize].schema();
-        let schema = self.pattern_schema(pattern, test.pattern.span_id, &variants)?;
-        let matched = schema == active;
+        let case = self.pattern_case(pattern, test.pattern.span_id, &variants, subject.sum)?;
+        let matched = case == subject.ty;
         if matched != negated {
             if matched {
                 let linear = self.holds_linear(subject);

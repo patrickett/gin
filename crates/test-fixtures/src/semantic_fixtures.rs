@@ -14,7 +14,7 @@ use core ToString
 --- which allow us to perform boolean operations using &, | and !.
 ---
 --- `if` requires a `Bool` value as its conditional.
-Bool is True or False
+Bool is .True or .False
 Bool has Happy and ToString
     Happy.value: Bool.True
     ToString.to_string: when self then 'true' else 'false'

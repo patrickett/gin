@@ -269,7 +269,7 @@ fn state_and_operation_names_have_no_privileged_meaning() {
 
 #[test]
 fn ordinary_sum_declarations_are_checked_without_changing_the_static_slot_model() {
-    let source = "Slot(element) is Empty or Full(element)\n";
+    let source = "Slot(element) is .Empty or .Full(element)\n";
     let module = check("example.dynamic", source, &[]).unwrap();
     assert!(module.checked().functions.is_empty());
 }

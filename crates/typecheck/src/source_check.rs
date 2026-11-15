@@ -54,10 +54,12 @@ mod sequences;
 mod state;
 mod summaries;
 mod sums;
+mod symbols;
 #[cfg(test)]
 mod tests;
 mod trait_results;
 mod variant_conditionals;
+mod visibility;
 
 use raw_pointers::{is_unchecked, unchecked_operand};
 use state::{ModuleState, ProofState, ReplayState};
@@ -544,6 +546,14 @@ struct FileRange {
 
 struct Checker<'a> {
     files: &'a [SourceFile],
+    /// The names of this check, interned. See `symbols.rs`.
+    symbols: symbols::Interner,
+    /// By arm: the local a `when` read its subject from, which a bare type-member arm narrows.
+    narrow_subjects: Vec<(usize, &'a str)>,
+    /// While a case written with its dot is resolved: a bare case name is refused.
+    dotted_use: bool,
+    /// The number case the last `in` arm of a `when` named, for the arms' coverage.
+    number_arm_case: Option<SourceType>,
     /// The body recorded for the function being checked; `None` until recorded.
     body: Option<CheckedSourceBody>,
     /// A domain conversion happened in the body being checked; its recording would not
@@ -596,6 +606,10 @@ struct Checker<'a> {
     detail: Option<(SourceCheckError, String)>,
     /// The function whose worlds are being enumerated, for naming it in `WorldLimit`.
     world_function: Option<&'a str>,
+    /// The result each world of that function inferred, when it writes none.
+    inferred_results: Vec<SourceType>,
+    /// The join of those results, checked as if written once the worlds disagree.
+    inferred_override: Option<SourceType>,
     /// Worlds started for that function, and the index of the choice the latest one advanced.
     world_count: usize,
     world_advanced: usize,
@@ -678,6 +692,10 @@ impl<'a> Checker<'a> {
     fn new_module(files: &'a [SourceFile], limits: crate::Limits) -> Self {
         Self {
             files,
+            symbols: symbols::Interner::default(),
+            narrow_subjects: Vec::new(),
+            dotted_use: false,
+            number_arm_case: None,
             body: None,
             conversions_checked: 0,
             conversions_recorded: 0,
@@ -698,6 +716,8 @@ impl<'a> Checker<'a> {
             recording_failure: None,
             detail: None,
             world_function: None,
+            inferred_results: Vec::new(),
+            inferred_override: None,
             world_count: 0,
             world_advanced: usize::MAX,
             culprit: None,
@@ -741,6 +761,7 @@ impl<'a> Checker<'a> {
         if let Some(contract) = &binding.contract {
             self.child(parent, contract.span_id)?;
         }
+        self.note_redundant_return(binding);
         for alternative in &binding.alternatives {
             self.child(parent, alternative.span_id)?;
             self.span(alternative.span_id)?;
@@ -800,6 +821,11 @@ impl<'a> Checker<'a> {
     }
 
     fn name(&mut self, name: &'a Name) -> Result<&'a str> {
+        // An identifier the parser interned: the same symbol is the same spelling, and the
+        // lexer made it an identifier.
+        if let Some(same) = self.spelled_at(name.span_id, &name.value)? {
+            return if same { Ok(&name.value) } else { Err(SourceCheckError::Malformed) };
+        }
         let text = self.span(name.span_id)?;
         self.charge(text.len())?;
         if text != name.value
@@ -829,6 +855,9 @@ impl<'a> Checker<'a> {
     }
 
     fn token(&mut self, id: SpanId, expected: &str) -> Result<()> {
+        if let Some(same) = self.known_spelling(id, expected)? {
+            return if same { Ok(()) } else { Err(SourceCheckError::Malformed) };
+        }
         let actual = self.span(id)?;
         self.charge(expected.len())?;
         if actual != expected {
@@ -919,7 +948,8 @@ impl<'a> Checker<'a> {
         self.implicit_type_parameters(binding)?;
         let checked_parameters = self.function_parameters(binding, parameters_max)?;
         // A result written as variants declares the variants as its own (`sums.rs`).
-        let own = if binding.alternatives.is_empty() {
+        // A provider that writes no result may take its trait's result list.
+        let own = if binding.alternatives.is_empty() && !(sums::writes_no_result(binding) && self.proof.receiver_schema.is_some()) {
             None
         } else {
             self.hidden_result(binding)?
@@ -965,6 +995,12 @@ impl<'a> Checker<'a> {
                 fields.push((name, self.annotation_type(&extra.value.annotation)?));
             }
             result = Some(self.anonymous_record(binding, fields)?);
+        }
+        if self.proof.infer_result
+            && result.is_none()
+            && let Some(joined) = self.inferred_override
+        {
+            result = Some(joined);
         }
         let infer = self.proof.infer_result && result.is_none();
         if self.memory_of(binding).is_some() {
@@ -1112,6 +1148,7 @@ impl<'a> Checker<'a> {
         if infer && let Some(actual) = returned {
             // The returned value's own type, for example the interval `a + b` ranges over.
             result = Some(actual.ty);
+            self.inferred_results.push(actual.ty);
         }
         match (result, returned) {
             (Some(expected), Some(actual)) if infer => {

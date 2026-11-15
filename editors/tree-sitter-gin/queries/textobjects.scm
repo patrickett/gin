@@ -1,4 +1,5 @@
-(call_expression
-  arguments: (argument_list) @parameter.inside) @parameter
+(declare_statement) @class.around
 
-(parameters) @parameter
+(line_comment)+ @comment.around
+
+(doc_comment)+ @comment.around

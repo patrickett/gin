@@ -70,11 +70,11 @@ const RECOVER_OCCUPIED: &str = "
 Values(element) has previous element, next element
 recover(element Type, previous element, next element) Values(element):
     buffer: empty_buffer(element)
-    Inserted(before) := insert_at(element, buffer, 1, previous)
-    Occupied(after_failure, returned_next) := insert_at(element, before, 1, next)
-    Vacant(after_check) := take_at(element, after_failure, 0)
-    Removed(after_take, returned_previous) := take_at(element, after_check, 1)
-    Closed := close_buffer(element, after_take)
+    .Inserted(before) := insert_at(element, buffer, 1, previous)
+    .Occupied(after_failure, returned_next) := insert_at(element, before, 1, next)
+    .Vacant(after_check) := take_at(element, after_failure, 0)
+    .Removed(after_take, returned_previous) := take_at(element, after_check, 1)
+    .Closed := close_buffer(element, after_take)
     return Values(previous: returned_previous, next: returned_next)
 ";
 
@@ -132,10 +132,10 @@ fn repeated_runtime_index_aliases_and_identity_calls_stay_correlated() {
 identity_index(index in 0 to 1) in 0 to 1: return index
 roundtrip(element Type, value element, index in 0 to 1) element:
     buffer: empty_buffer(element)
-    Inserted(after_insert) := insert_at(element, buffer, index, value)
+    .Inserted(after_insert) := insert_at(element, buffer, index, value)
     saved: index
-    Removed(after_take, returned) := take_at(element, after_insert, identity_index(saved))
-    Closed := close_buffer(element, after_take)
+    .Removed(after_take, returned) := take_at(element, after_insert, identity_index(saved))
+    .Closed := close_buffer(element, after_take)
     return returned
 "
     );
@@ -149,9 +149,9 @@ fn two_independent_indices_are_not_assumed_equal() {
         "{IMPORTS}
 bad(element Type, value element, first in 0 to 1, second in 0 to 1) element:
     buffer: empty_buffer(element)
-    Inserted(after_insert) := insert_at(element, buffer, first, value)
-    Removed(after_take, returned) := take_at(element, after_insert, second)
-    Closed := close_buffer(element, after_take)
+    .Inserted(after_insert) := insert_at(element, buffer, first, value)
+    .Removed(after_take, returned) := take_at(element, after_insert, second)
+    .Closed := close_buffer(element, after_take)
     return returned
 "
     );
@@ -182,10 +182,10 @@ fn a_nonempty_close_returns_the_owned_buffer_instead_of_ending_its_payload() {
         "{IMPORTS}
 recover(element Type, value element) element:
     buffer: empty_buffer(element)
-    Inserted(before_close) := insert_at(element, buffer, 1, value)
-    StillFull(after_close) := close_buffer(element, before_close)
-    Removed(empty, returned) := take_at(element, after_close, 1)
-    Closed := close_buffer(element, empty)
+    .Inserted(before_close) := insert_at(element, buffer, 1, value)
+    .StillFull(after_close) := close_buffer(element, before_close)
+    .Removed(empty, returned) := take_at(element, after_close, 1)
+    .Closed := close_buffer(element, empty)
     return returned
 "
     );
@@ -203,12 +203,12 @@ fn both_occupied_positions_survive_close_refusal_and_independent_extraction() {
 Values(element) has zero element, one element
 recover(element Type, zero element, one element) Values(element):
     buffer: empty_buffer(element)
-    Inserted(first) := insert_at(element, buffer, 0, zero)
-    Inserted(both) := insert_at(element, first, 1, one)
-    StillFull(restored) := close_buffer(element, both)
-    Removed(after_zero, returned_zero) := take_at(element, restored, 0)
-    Removed(empty, returned_one) := take_at(element, after_zero, 1)
-    Closed := close_buffer(element, empty)
+    .Inserted(first) := insert_at(element, buffer, 0, zero)
+    .Inserted(both) := insert_at(element, first, 1, one)
+    .StillFull(restored) := close_buffer(element, both)
+    .Removed(after_zero, returned_zero) := take_at(element, restored, 0)
+    .Removed(empty, returned_one) := take_at(element, after_zero, 1)
+    .Closed := close_buffer(element, empty)
     return Values(zero: returned_zero, one: returned_one)
 "
     );

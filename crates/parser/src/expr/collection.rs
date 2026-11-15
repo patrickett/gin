@@ -26,6 +26,10 @@ pub(super) struct PendingCollection {
 }
 
 impl PendingCollection {
+    pub(super) fn open(&self) -> SpanId {
+        self.open
+    }
+
     fn new(kind: CollectionKind, open: SpanId) -> Self {
         Self {
             kind,

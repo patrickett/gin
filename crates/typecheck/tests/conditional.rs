@@ -101,13 +101,13 @@ fn ownership_is_accounted_in_every_world() {
 
 const TRUTH: &str = "\
 #unrestricted
-Truth is True or False
+Truth is .True or .False
 ";
 
 #[test]
 fn a_library_can_write_a_real_ordering_with_a_conditional() {
     let source = format!(
-        "{TRUTH}#unrestricted\nCount is in 0 to 9\nCount has\n  #infix('<')\n  less(self ref, rhs ref Self) Truth:\n    a in Self: self\n    b in Self: rhs\n    return when a < b then True else False\npick(x Count, y Count) in 0 to 1:\n  return when x < y is\n    True then 1\n    False then 0\n"
+        "{TRUTH}#unrestricted\nCount is in 0 to 9\nCount has\n  #infix('<')\n  less(self ref, rhs ref Self) Truth:\n    a in Self: self\n    b in Self: rhs\n    return when a < b then .True else .False\npick(x Count, y Count) in 0 to 1:\n  return when x < y is\n    .True then 1\n    .False then 0\n"
     );
     assert!(check(&source).is_ok(), "{:?}", check(&source));
 }
@@ -115,7 +115,7 @@ fn a_library_can_write_a_real_ordering_with_a_conditional() {
 #[test]
 fn a_library_can_write_equality_the_way_the_legacy_trait_did() {
     let source = format!(
-        "{TRUTH}#unrestricted\nCount is in 0 to 9\nCount has\n  #infix('=')\n  equals(self ref, rhs ref Self) Truth:\n    a in Self: self\n    b in Self: rhs\n    return when a = b then True else False\n"
+        "{TRUTH}#unrestricted\nCount is in 0 to 9\nCount has\n  #infix('=')\n  equals(self ref, rhs ref Self) Truth:\n    a in Self: self\n    b in Self: rhs\n    return when a = b then .True else .False\n"
     );
     assert!(check(&source).is_ok(), "{:?}", check(&source));
 }
@@ -187,7 +187,7 @@ fn a_chained_conditional_evaluates_each_range() {
 #[test]
 fn a_library_ordering_records_and_evaluates_to_true_or_false() {
     let source = format!(
-        "{TRUTH}#unrestricted\nCount is in 0 to 9\nCount has\n  #infix('<')\n  less(self ref, rhs ref Self) Truth:\n    a in Self: self\n    b in Self: rhs\n    return when a < b then True else False\nbelow(x ref Count, y ref Count) Truth: return x < y\n"
+        "{TRUTH}#unrestricted\nCount is in 0 to 9\nCount has\n  #infix('<')\n  less(self ref, rhs ref Self) Truth:\n    a in Self: self\n    b in Self: rhs\n    return when a < b then .True else .False\nbelow(x ref Count, y ref Count) Truth: return x < y\n"
     );
     let checked = check(&source).unwrap();
     let schema = |name: &str| {

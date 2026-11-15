@@ -77,7 +77,7 @@ fn an_imported_method_folds_at_compile_time() {
 fn an_imported_union_brings_its_methods() {
     let library = check(
         "case.symbols",
-        "#unrestricted\nSymbol is Putchar\n       or Labs\n\nSymbol has\n    code(self) in 0 to 1: when self is\n        Putchar then 0\n        Labs then 1\n",
+        "#unrestricted\nSymbol is .Putchar\n       or .Labs\n\nSymbol has\n    code(self) in 0 to 1: when self is\n        .Putchar then 0\n        .Labs then 1\n",
         &[],
     )
     .unwrap();
@@ -95,7 +95,7 @@ fn an_imported_union_brings_its_methods() {
 fn an_imported_to_string_names_the_symbol_of_an_instruction() {
     let library = check(
         "case.symbols",
-        "#unrestricted\nSymbol is Putchar or Labs\n\nSymbol has\n    to_string(self): when self is\n        Putchar then 'putchar'\n        Labs then 'labs'\n",
+        "#unrestricted\nSymbol is .Putchar or .Labs\n\nSymbol has\n    to_string(self): when self is\n        .Putchar then 'putchar'\n        .Labs then 'labs'\n",
         &[],
     )
     .unwrap();
@@ -192,12 +192,12 @@ fn a_folded_match_uses_the_importers_numbering_of_the_variants() {
         "case.modes",
         "\
 #unrestricted
-Mode is Loud or Quiet or Plain
+Mode is .Loud or .Quiet or .Plain
 
 letter(mode Mode) in 0 to 255: when mode is
-    Loud then 76
-    Quiet then 81
-    Plain then 80
+    .Loud then 76
+    .Quiet then 81
+    .Plain then 80
 ",
         &[],
     )
@@ -242,7 +242,7 @@ plain() in 0 to 255: return letter(Mode.Plain)
 fn overlapping_numberings_do_not_fold_to_the_wrong_arm() {
     let library = check(
         "case.modes",
-        "#unrestricted\nMode is Loud or Quiet\n\nletter(mode Mode) in 0 to 255: when mode is\n    Loud then 76\n    Quiet then 81\n",
+        "#unrestricted\nMode is .Loud or .Quiet\n\nletter(mode Mode) in 0 to 255: when mode is\n    .Loud then 76\n    .Quiet then 81\n",
         &[],
     )
     .unwrap();

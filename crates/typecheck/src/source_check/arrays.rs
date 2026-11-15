@@ -600,14 +600,14 @@ mod tests {
             let (big, literal, extraction) = if nested {
                 (
                     "[[Big; 1]; 1]",
-                    "[[A]]",
+                    "[[.A]]",
                     "  inner: values.[0]\n  value: inner.[0]\n",
                 )
             } else {
-                ("[Big; 1]", "[A]", "  value: values.[0]\n")
+                ("[Big; 1]", "[.A]", "  value: values.[0]\n")
             };
             let library_text = format!(
-                "Big is A or B or C\nFlag is Seen\n\
+                "Big is .A or .B or .C\nFlag is .Seen\n\
                  Box(element) has value element\n\
                  make() {big}: return {literal}\n"
             );
@@ -621,14 +621,14 @@ mod tests {
             );
             let client = format!(
                 "use library Big, Flag, Box, make\nobserve() Flag:\n\
-                 {bindings}{extraction}  seen Flag: when value is\n    A then Seen\n    B then Seen\n"
+                 {bindings}{extraction}  seen Flag: when value is\n    .A then .Seen\n    .B then .Seen\n"
             );
             let source = parser::parse_strict(&format!("{client}  return seen\n")).unwrap();
             assert_eq!(
                 check_module("client", &source, &[&library], crate::Limits::default()).unwrap_err(),
                 SourceCheckError::Type
             );
-            let source = parser::parse_strict(&format!("{client}    C then Seen\n  return seen\n")).unwrap();
+            let source = parser::parse_strict(&format!("{client}    .C then .Seen\n  return seen\n")).unwrap();
             let module =
                 check_module("client", &source, &[&library], crate::Limits::default()).unwrap();
             assert_eq!(module.summaries("observe").len(), 1);

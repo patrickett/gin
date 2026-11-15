@@ -10,9 +10,9 @@ Width has
 Digit has Width
     width(self) in 0 to 9: return 4
 #unrestricted
-Level is Low = 1 or High = 2
+Level is .Low = 1 or .High = 2
 #unrestricted
-Shape is Dot or Line(Digit)
+Shape is .Dot or .Line(Digit)
 Box(element) has
     #private
     item element
@@ -328,9 +328,9 @@ Box(element) has
     #private
     item element
 #unrestricted
-Shape is Dot or Line(Digit)
+Shape is .Dot or .Line(Digit)
 #unrestricted
-Level is Low = 1 or High = 2
+Level is .Low = 1 or .High = 2
 Width has
     width(self) in 0 to 9
 #unrestricted
@@ -343,7 +343,7 @@ limit := 9
     let identity = identity(base_id(), &[]);
     assert_eq!(sig_hash(&reordered, &identity), base_sig(BASE));
     // Negative control: reordering a union's variants is a change (order is the tag).
-    let swapped = BASE.replace("Shape is Dot or Line(Digit)", "Shape is Line(Digit) or Dot");
+    let swapped = BASE.replace("Shape is .Dot or .Line(Digit)", "Shape is .Line(Digit) or .Dot");
     assert_ne!(base_sig(&swapped), base_sig(BASE));
 }
 
@@ -379,11 +379,11 @@ fn public_changes_change_the_signature_hash() {
         ("Digit is in 0 to limit", "Digit is in 0 to 8"),
         // A union's variant set.
         (
-            "Shape is Dot or Line(Digit)",
-            "Shape is Dot or Line(Digit) or Arc",
+            "Shape is .Dot or .Line(Digit)",
+            "Shape is .Dot or .Line(Digit) or .Arc",
         ),
         // A discriminant.
-        ("Low = 1 or High = 2", "Low = 1 or High = 3"),
+        (".Low = 1 or .High = 2", ".Low = 1 or .High = 3"),
         // A claim.
         (
             "double(d Digit) in 0 to 18: return d + d",
@@ -627,7 +627,7 @@ fn layouts_the_checker_makes_have_their_own_module_origin() {
         concat!(
             "use a Code\n",
             "split(c Code) first in 0 to 9, second in 0 to 9: return c, c\n",
-            "pick(n in 0 to 9) Low(Code) or\n  High(Code):\n    return Low(n as Code)\n",
+            "pick(n in 0 to 9) .Low(Code) or\n  .High(Code):\n    return .Low(n as Code)\n",
         ),
         &[&a],
     );
@@ -870,4 +870,14 @@ fn a_forged_body_node_id_is_refused() {
         ArtifactReader::new().read(&bytes, &expected).err(),
         Some(ArtifactError::UnknownItem)
     );
+}
+
+#[test]
+fn generic_empty_case_metadata_survives_an_artifact_roundtrip() {
+    let base = module("base", "Slot(element) is .Empty or .Full(element)\n", &[]);
+    let identity = identity(base_id(), &[]);
+    let bytes = write_artifact(&base, &identity).unwrap();
+    let mut reader = ArtifactReader::new();
+    let restored = reader.read(&bytes, &expectation(&identity)).unwrap();
+    module("app", "use base Slot\nPayload has number in 0 to 16\nempty() Slot(Payload): .Empty\n", &[&restored]);
 }

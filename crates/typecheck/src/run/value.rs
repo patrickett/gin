@@ -6,12 +6,15 @@ use std::sync::Arc;
 use i256::I256;
 
 /// Which nominal type a record is built from, named by where it was declared so that every
-/// module agrees on it (layout numbers are per module). Type arguments are not part of it: a
-/// match never mixes two applications of one generic type.
+/// module agrees on it (layout numbers are per module). A case of a generic union is one per
+/// argument (`Maybe(Maybe(Point))` holds its own `.None` and `Maybe(Point).None`), so its
+/// arguments, spelled out, are part of it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Tag {
     pub home: Arc<str>,
     pub name: Arc<str>,
+    /// The concrete arguments of a case of a generic union; empty for any other record.
+    pub instance: Arc<str>,
 }
 
 impl Tag {

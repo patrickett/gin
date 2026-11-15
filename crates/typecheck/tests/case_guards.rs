@@ -26,15 +26,15 @@ const LINEAR_OUTCOME: &str = "\
 #unrestricted
 Code is in 0 to 9
 
-Outcome is Done or Failure(Code)
+Outcome is .Done or .Failure(Code)
 
 attempt(n in 0 to 9) Outcome:
     when n < 5 then return Outcome.Done
-    return Failure(n as Code)
+    return .Failure(n as Code)
 
 finish(o Outcome) in 0 to 1: when o is
-    Done then 0
-    Failure(c) then 1
+    .Done then 0
+    .Failure(c) then 1
 ";
 
 const FREE_OUTCOME: &str = "\
@@ -42,24 +42,24 @@ const FREE_OUTCOME: &str = "\
 Code is in 0 to 9
 
 #unrestricted
-Outcome is Done or Failure(Code)
+Outcome is .Done or .Failure(Code)
 
 attempt(n in 0 to 9) Outcome:
     when n < 5 then return Outcome.Done
-    return Failure(n as Code)
+    return .Failure(n as Code)
 ";
 
 #[test]
 fn a_call_result_tested_for_a_failure_variant_checks() {
     ok(&format!(
-        "{FREE_OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n    when attempt(n) is Failure(_) then return 1\n    return 0\n"
+        "{FREE_OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n    when attempt(n) is .Failure(_) then return 1\n    return 0\n"
     ));
 }
 
 #[test]
 fn the_failure_payload_may_be_bound_and_used() {
     ok(&format!(
-        "{FREE_OUTCOME}\nrun(n in 0 to 9) in 0 to 9:\n    when attempt(n) is Failure(code) then\n        return code\n    return 0\n"
+        "{FREE_OUTCOME}\nrun(n in 0 to 9) in 0 to 9:\n    when attempt(n) is .Failure(code) then\n        return code\n    return 0\n"
     ));
 }
 
@@ -68,7 +68,7 @@ fn the_failure_payload_may_be_bound_and_used() {
 #[test]
 fn a_named_linear_subject_is_still_there_when_the_pattern_does_not_match() {
     ok(&format!(
-        "{LINEAR_OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n    r: attempt(n)\n    when r is Failure(_) then return 1\n    return finish(r)\n"
+        "{LINEAR_OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n    r: attempt(n)\n    when r is .Failure(_) then return 1\n    return finish(r)\n"
     ));
 }
 
@@ -76,7 +76,7 @@ fn a_named_linear_subject_is_still_there_when_the_pattern_does_not_match() {
 #[test]
 fn a_matching_pattern_consumes_a_linear_subject() {
     refused(&format!(
-        "{LINEAR_OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n    r: attempt(n)\n    when r is Failure(_) then return finish(r)\n    return finish(r)\n"
+        "{LINEAR_OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n    r: attempt(n)\n    when r is .Failure(_) then return finish(r)\n    return finish(r)\n"
     ));
 }
 
@@ -85,7 +85,7 @@ fn a_matching_pattern_consumes_a_linear_subject() {
 #[test]
 fn an_unnamed_linear_member_cannot_be_passed_over() {
     refused(&format!(
-        "{LINEAR_OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n    when attempt(n) is Done then return 1\n    return 0\n"
+        "{LINEAR_OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n    when attempt(n) is .Done then return 1\n    return 0\n"
     ));
 }
 
@@ -93,7 +93,7 @@ fn an_unnamed_linear_member_cannot_be_passed_over() {
 #[test]
 fn an_unnamed_droppable_member_can_be_passed_over() {
     ok(&format!(
-        "{FREE_OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n    when attempt(n) is Done then return 1\n    return 0\n"
+        "{FREE_OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n    when attempt(n) is .Done then return 1\n    return 0\n"
     ));
 }
 
@@ -105,14 +105,14 @@ Token has
     value in 0 to 9
 
 #unrestricted
-Outcome is Done or Failure(Token)
+Outcome is .Done or .Failure(Token)
 
 attempt(n in 0 to 9) Outcome:
     when n < 5 then return Outcome.Done
     return Failure(Token(value: n))
 
 run(n in 0 to 9) in 0 to 1:
-    when attempt(n) is Failure(_) then return 1
+    when attempt(n) is .Failure(_) then return 1
     return 0
 ";
     assert!(check(source).is_err());
@@ -132,7 +132,7 @@ fn a_pattern_naming_a_variant_the_subject_lacks_is_refused() {
 fn twenty_error_checks_in_a_row_check() {
     let mut source = format!("{FREE_OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n");
     for _ in 0..20 {
-        source.push_str("    when attempt(n) is Failure(_) then return 1\n");
+        source.push_str("    when attempt(n) is .Failure(_) then return 1\n");
     }
     source.push_str("    return 0\n");
     ok(&source);
@@ -141,7 +141,7 @@ fn twenty_error_checks_in_a_row_check() {
 #[test]
 fn the_returned_value_is_checked_against_the_result() {
     refused(&format!(
-        "{FREE_OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n    when attempt(n) is Failure(_) then return 5\n    return 0\n"
+        "{FREE_OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n    when attempt(n) is .Failure(_) then return 5\n    return 0\n"
     ));
 }
 
@@ -149,19 +149,19 @@ fn the_returned_value_is_checked_against_the_result() {
 fn a_one_armed_case_that_falls_through_runs_its_block_only_for_its_member() {
     // Supported since the arm joins the worlds (`fallthrough_case.rs` has the full set).
     ok(&format!(
-        "{FREE_OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n    m in 0 to 1: 0\n    when attempt(n) is Failure(_) then\n        m :: 1\n    return m\n"
+        "{FREE_OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n    m in 0 to 1: 0\n    when attempt(n) is .Failure(_) then\n        m :: 1\n    return m\n"
     ));
     // Negative control: the fact the arm establishes is not assumed afterwards.
     assert!(matches!(
         refused(&format!(
-            "{FREE_OUTCOME}\nrun(n in 0 to 9) in 1 to 1:\n    m in 0 to 1: 0\n    when attempt(n) is Failure(_) then\n        m :: 1\n    return m\n"
+            "{FREE_OUTCOME}\nrun(n in 0 to 9) in 1 to 1:\n    m in 0 to 1: 0\n    when attempt(n) is .Failure(_) then\n        m :: 1\n    return m\n"
         )),
         SourceCheckError::Unproved | SourceCheckError::Type | SourceCheckError::Overflow
     ));
     // Still refused: an else branch on the one-armed form.
     assert!(matches!(
         refused(&format!(
-            "{FREE_OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n    when attempt(n) is Failure(_) then\n        return 1\n    else\n        return 0\n"
+            "{FREE_OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n    when attempt(n) is .Failure(_) then\n        return 1\n    else\n        return 0\n"
         )),
         SourceCheckError::Unsupported | SourceCheckError::Malformed | SourceCheckError::Type
     ));

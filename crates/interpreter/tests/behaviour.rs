@@ -149,7 +149,7 @@ fn a_generic_function_runs_with_the_types_it_is_applied_to() {
 
 #[test]
 fn a_sum_member_is_written_by_its_member_name() {
-    let source = "#unrestricted\nMode is Quiet or Loud\n\nloud() Mode: return Mode.Loud\n";
+    let source = "#unrestricted\nMode is .Quiet or .Loud\n\nloud() Mode: return Mode.Loud\n";
     let source = source.to_owned();
     with_big_stack(move || {
         let program = Program::from_source(&source).unwrap();
@@ -189,7 +189,7 @@ fn a_target_choice_records_the_arm_of_its_target_and_an_unknown_target_takes_els
     assert!(answer.contains("fields: [Integer(3)]"), "{answer}");
 }
 
-const NESTED: &str = "#unrestricted\nCode is in 0 to 9\n\n#unrestricted\nAllocError is OutOfMemory or Fragmented\n\n#unrestricted\nOutcome is Value(Code) or Flaw(AllocError)\n\nclassify(n in 0 to 9) Outcome:\n    when n < 3 then\n        return Value(n as Code)\n    when n < 6 then\n        return Flaw(OutOfMemory)\n    return Flaw(Fragmented)\n\nrank(n in 0 to 9) in 0 to 9: return when classify(n) is\n    Value(v) then v\n    Flaw(OutOfMemory) then 7\n    Flaw(Fragmented) then 8\n";
+const NESTED: &str = "#unrestricted\nCode is in 0 to 9\n\n#unrestricted\nAllocError is .OutOfMemory or .Fragmented\n\n#unrestricted\nOutcome is .Value(Code) or .Flaw(AllocError)\n\nclassify(n in 0 to 9) Outcome:\n    when n < 3 then\n        return .Value(n as Code)\n    when n < 6 then\n        return .Flaw(.OutOfMemory)\n    return .Flaw(.Fragmented)\n\nrank(n in 0 to 9) in 0 to 9: return when classify(n) is\n    .Value(v) then v\n    .Flaw(.OutOfMemory) then 7\n    .Flaw(.Fragmented) then 8\n";
 
 #[test]
 fn a_nested_pattern_picks_the_arm_of_the_inner_variant() {
@@ -199,7 +199,7 @@ fn a_nested_pattern_picks_the_arm_of_the_inner_variant() {
     assert_eq!(call(NESTED, "rank", &[int(9)]), Ok(int(8)));
     // Negative control: swapping the inner arms' values swaps the answers, so the inner variant
     // (not only the outer one) decides.
-    let swapped = NESTED.replace("Flaw(OutOfMemory) then 7", "Flaw(OutOfMemory) then 5").replace("Flaw(Fragmented) then 8", "Flaw(Fragmented) then 6");
+    let swapped = NESTED.replace(".Flaw(.OutOfMemory) then 7", ".Flaw(.OutOfMemory) then 5").replace(".Flaw(.Fragmented) then 8", ".Flaw(.Fragmented) then 6");
     assert_eq!(call(&swapped, "rank", &[int(4)]), Ok(int(5)));
     assert_eq!(call(&swapped, "rank", &[int(9)]), Ok(int(6)));
 }

@@ -6,7 +6,7 @@ use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_module};
 fn source(untouched: usize) -> String {
     assert!(untouched <= 6);
     let mut text = String::from(
-        "Slot(element) is Empty or Full(element)\n\
+        "Slot(element) is .Empty or .Full(element)\n\
          Buffer(element) has\n",
     );
     text.push_str("    target Slot(element)\n");
@@ -15,8 +15,8 @@ fn source(untouched: usize) -> String {
     }
     text.push_str("rebuild(element Type, slot Slot(element)) Slot(element):\n");
     text.push_str("    return when slot is\n");
-    text.push_str("        Empty then Empty\n");
-    text.push_str("        Full(value) then Full(value)\n");
+    text.push_str("        .Empty then .Empty\n");
+    text.push_str("        .Full(value) then .Full(value)\n");
     text.push_str("forward(element Type, buffer Buffer(element)) Buffer(element):\n");
     text.push_str("    Buffer(target");
     for index in 0..untouched {
@@ -161,8 +161,8 @@ fn impossible_imported_outcomes_do_not_force_sibling_choices() {
 const OBSERVER: &str = "
 use library.slots Slot, Buffer, forward
 Scalar has number in 0 to 16
-filled(element Type, value element) Slot(element): return Full(value)
-vacant(element Type) Slot(element): return Empty
+filled(element Type, value element) Slot(element): return .Full(value)
+vacant(element Type) Slot(element): return .Empty
 observe(selected in 0 to 16, untouched in 0 to 16) in 0 to 16 and = untouched:
     before: Buffer(
         target: filled(Scalar, Scalar(number: selected)),
@@ -174,15 +174,15 @@ observe(selected in 0 to 16, untouched in 0 to 16) in 0 to 16 and = untouched:
         rest5: vacant(Scalar)
     )
     Buffer(target, rest0, rest1, rest2, rest3, rest4, rest5) := forward(Scalar, before)
-    Full(selected_value) := target
-    Full(untouched_value) := rest0
+    .Full(selected_value) := target
+    .Full(untouched_value) := rest0
     Scalar(selected_number) := selected_value
     Scalar(untouched_number) := untouched_value
-    Empty := rest1
-    Empty := rest2
-    Empty := rest3
-    Empty := rest4
-    Empty := rest5
+    .Empty := rest1
+    .Empty := rest2
+    .Empty := rest3
+    .Empty := rest4
+    .Empty := rest5
     return untouched_number
 ";
 
@@ -212,7 +212,7 @@ fn opaque_children_cannot_be_dropped_or_duplicated() {
     let original = source(6);
     let dropped = original.replace(
         "rebuild(element, target), rest0, rest1",
-        "rebuild(element, target), rest0: Empty, rest1",
+        "rebuild(element, target), rest0: .Empty, rest1",
     );
     assert_ne!(original, dropped);
     assert!(matches!(

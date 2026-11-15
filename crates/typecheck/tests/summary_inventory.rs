@@ -2,7 +2,7 @@
 use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_module};
 
 const LIBRARY: &str = "\
-Slot(element) is Empty or Full(element)
+Slot(element) is .Empty or .Full(element)
 Box(element) has value element
 identity(element Type, value element) element: return value
 pack(element Type, value element) Box(element): return Box(value: value)
@@ -15,8 +15,8 @@ swap(element Type, values [element; 2]) [element; 2]:
     return [second, first]
 rebuild(element Type, slot Slot(element)) Slot(element):
     return when slot is
-        Empty then Empty
-        Full(value) then Full(value)
+        .Empty then .Empty
+        .Full(value) then .Full(value)
 ";
 
 const ORIGIN_CLIENT: &str = "\
@@ -76,7 +76,7 @@ forward(input [@Marker; 65536]) Peek:
 
 const FRESH: &str = "\
 Marker has
-Choice is Empty or Full(Marker)
+Choice is .Empty or .Full(Marker)
 Fresh has choice Choice
 Number has value in 0 to 16
 load(pointer @Fresh) Fresh: return #unchecked(pointer as Fresh)
@@ -91,16 +91,16 @@ use inventory.fresh Fresh, load, finish
 drain(pointer @Fresh):
     Fresh(choice) := load(pointer)
     when choice is
-        Empty then ()
-        Full(value) then finish(value)
+        .Empty then ()
+        .Full(value) then finish(value)
     return
 ";
 
 const COVERAGE: &str = "\
-Big is A or B or C
+Big is .A or .B or .C
 Flag is Seen
 identity(element Type, value element) element: return value
-make() (Big,): return (A,)
+make() (Big,): return (.A,)
 ";
 
 const COVERAGE_CLIENT: &str = "\
@@ -109,9 +109,9 @@ observe() Flag:
     values: identity((Big,), make())
     value: values.0
     return when value is
-        A then Seen
-        B then Seen
-        C then Seen
+        .A then .Seen
+        .B then .Seen
+        .C then .Seen
 ";
 
 fn module(
@@ -220,7 +220,7 @@ fn declared_coverage_is_preserved_separately_from_actual_output_origins() {
     let library = accepts("inventory.coverage", COVERAGE, &[]);
     accepts("case.client", COVERAGE_CLIENT, &[&library]);
     rejects(
-        &COVERAGE_CLIENT.replace("        C then Seen\n", ""),
+        &COVERAGE_CLIENT.replace("        .C then .Seen\n", ""),
         &library,
         SourceCheckError::Type,
     );
@@ -266,6 +266,11 @@ fn minimum(text: &str, dependency: &CheckedSourceModule, flow: bool) -> u32 {
 
 #[test]
 fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
+    // 2026-11-11: a case with no payload of a generic union is made per argument, and
+    // a value meeting a union asks for its number case, and a `when` notes the
+    // local it reads (`sums.rs`). Before that, work moved when names are interned once per check (`symbols.rs`): each file's spellings are charged once, and a declaration is found through a symbol index instead of string comparisons.
+    // 2026-11-15: origins 4130 -> 4138, guards 7184 -> 7188, sparse 1685 -> 1687, fresh 2434 -> 2458,
+    // coverage 2144 -> 2164: a union may hold two instances of one case (`Maybe(Maybe(Point))`), so `when` arms and tests name a case by its instance (`sums.rs`, `body.rs`).
     let library = accepts("inventory.library", LIBRARY, &[]);
     let guards = accepts("inventory.guards", GUARDS, &[&library]);
     let sparse = accepts("inventory.sparse", SPARSE, &[]);
@@ -274,14 +279,14 @@ fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
     for (name, text, dependency, expected_cost) in [
         // 4521 -> 4525: every type name looked up first asks the (empty) alias list.
         // re-pinned 2026-11-04 ((4539, 30) -> (4484, 30)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
-        ("origins", ORIGIN_CLIENT, &library, (4484, 30)),
+        ("origins", ORIGIN_CLIENT, &library, (4138, 30)),
         // re-pinned 2026-11-04 ((7755, 58) -> (7765, 58)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
-        ("guards", GUARD_CLIENT, &guards, (7765, 58)),
-        ("sparse", SPARSE_CLIENT, &sparse, (1643, 14)),
+        ("guards", GUARD_CLIENT, &guards, (7188, 58)),
+        ("sparse", SPARSE_CLIENT, &sparse, (1687, 14)),
         // re-pinned 2026-11-04 ((2667, 27) -> (2408, 27)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
-        ("fresh", FRESH_CLIENT, &fresh, (2408, 27)),
+        ("fresh", FRESH_CLIENT, &fresh, (2458, 27)),
         // re-pinned 2026-11-04 ((2686, 26) -> (2198, 23)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
-        ("coverage", COVERAGE_CLIENT, &coverage, (2198, 23)),
+        ("coverage", COVERAGE_CLIENT, &coverage, (2164, 23)),
     ] {
         let work = minimum(text, dependency, false);
         let flow = minimum(text, dependency, true);

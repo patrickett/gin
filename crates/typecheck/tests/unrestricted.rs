@@ -101,14 +101,14 @@ const BOX: &str = "#unrestricted\nBox(element) has item element\n";
 
 #[test]
 fn a_sum_is_unrestricted_only_when_every_variant_payload_is() {
-    let sum = |variants: &str| format!("{variants}#unrestricted\nSlot is Left(Left) or Right(Right)\n");
+    let sum = |variants: &str| format!("{variants}#unrestricted\nSlot is .Left(Left) or .Right(Right)\n");
     let ok = sum("#unrestricted\nLeft has v in 0 to 1\n#unrestricted\nRight has v in 0 to 1\n");
     assert!(check(&ok).is_ok(), "{:?}", check(&ok));
 }
 
 #[test]
 fn a_linear_variant_payload_makes_an_unrestricted_sum_unrestricted_field() {
-    let linear = "#unrestricted\nLeft has v in 0 to 1\nRight has v in 0 to 1\n#unrestricted\nSlot is Left(Left) or Right(Right)\n";
+    let linear = "#unrestricted\nLeft has v in 0 to 1\nRight has v in 0 to 1\n#unrestricted\nSlot is .Left(Left) or .Right(Right)\n";
     assert_eq!(check(linear), Err(SourceCheckError::UnrestrictedField));
 }
 
@@ -144,17 +144,17 @@ fn an_unmarked_generic_stays_linear_for_every_argument() {
 
 #[test]
 fn a_union_of_payload_less_variants_is_linear_unless_marked() {
-    let body = "eat(r Reg) in 0 to 1: return when r is\n    A then 0\n    B then 1\n";
+    let body = "eat(r Reg) in 0 to 1: return when r is\n    .A then 0\n    .B then 1\n";
     // Without the attribute: used twice is a use after move, unused is `Unconsumed`.
-    let plain = format!("Reg is A or B\n{body}twice(x Reg) in 0 to 2: return eat(x) + eat(x)\n");
+    let plain = format!("Reg is .A or .B\n{body}twice(x Reg) in 0 to 2: return eat(x) + eat(x)\n");
     assert_eq!(check(&plain), Err(SourceCheckError::UseAfterMove));
-    let unused = format!("Reg is A or B\n{body}unused(x Reg): return\n");
+    let unused = format!("Reg is .A or .B\n{body}unused(x Reg): return\n");
     assert_eq!(check(&unused), Err(SourceCheckError::Unconsumed));
     // With it: copyable and droppable.
-    let marked = format!("#unrestricted\nReg is A or B\n{body}twice(x Reg) in 0 to 2: return eat(x) + eat(x)\nunused(x Reg): return\n");
+    let marked = format!("#unrestricted\nReg is .A or .B\n{body}twice(x Reg) in 0 to 2: return eat(x) + eat(x)\nunused(x Reg): return\n");
     assert!(check(&marked).is_ok(), "{:?}", check(&marked));
     // A discriminant union follows the same rule.
-    let coded = "Level is Low = 1 or High = 2\npass(l Level): return\n";
+    let coded = "Level is .Low = 1 or .High = 2\npass(l Level): return\n";
     assert_eq!(check(coded), Err(SourceCheckError::Unconsumed));
     assert!(check(&format!("#unrestricted\n{coded}")).is_ok());
 }

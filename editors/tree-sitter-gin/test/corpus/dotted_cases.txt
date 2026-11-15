@@ -1,0 +1,112 @@
+==================
+dotted cases
+==================
+
+Failure is .Overflow or .DivideByZero
+grow(n Small) .Full(Small) or Failure: .Full(n)
+f(g Grown) Small:
+    when g is
+        .Value(v) then v
+        .Overflow then 0
+
+---
+
+(source_file
+  (declare_statement
+    name: (type_identifier)
+    (union_type
+      (variant
+        (case_name))
+      (variant
+        (case_name))))
+  (bind_statement
+    name: (identifier)
+    (parameters
+      (parameter
+        name: (identifier)
+        type: (tag
+          (type_identifier))))
+    return_type: (type_union
+      (case_name)
+      (parameters
+        (parameter
+          type: (tag
+            (type_identifier))))
+      (tag
+        (type_identifier)))
+    value: (call_expression
+      function: (case_name)
+      arguments: (argument_list
+        (identifier))))
+  (bind_statement
+    name: (identifier)
+    (parameters
+      (parameter
+        name: (identifier)
+        type: (tag
+          (type_identifier))))
+    return_type: (tag
+      (type_identifier))
+    value: (block_body
+      (when_expression
+        subject: (identifier)
+        (when_pattern_arm
+          pattern: (is_pattern
+            (case_pattern
+              (case_name)
+              (argument_list
+                (identifier))))
+          body: (identifier))
+        (when_pattern_arm
+          pattern: (is_pattern
+            (case_pattern
+              (case_name)))
+          body: (literal
+            (number)))))))
+
+==================
+a case of one instance of a union
+==================
+
+f(m Maybe(Maybe(Point))) Small:
+    when m is
+        Maybe(Point).None then 1
+        .None then 2
+
+---
+
+(source_file
+  (bind_statement
+    name: (identifier)
+    (parameters
+      (parameter
+        name: (identifier)
+        type: (tag
+          (type_application
+            (type_identifier)
+            (tag
+              (type_application
+                (type_identifier)
+                (tag
+                  (type_identifier))))))))
+    return_type: (tag
+      (type_identifier))
+    value: (block_body
+      (when_expression
+        subject: (identifier)
+        (when_pattern_arm
+          pattern: (is_pattern
+            (case_pattern
+              union: (type_application
+                (type_identifier)
+                (tag
+                  (type_identifier)))
+              (case_name)))
+          body: (literal
+            (number)))
+        (when_pattern_arm
+          pattern: (is_pattern
+            (case_pattern
+              (case_name)))
+          body: (literal
+            (number)))))))

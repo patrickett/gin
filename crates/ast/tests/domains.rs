@@ -63,6 +63,7 @@ fn wrap(source: &str, mut spans: SpanTable, domain: Spanned<TypeDomain>) -> Sour
         0..source.len(),
     );
     SourceFile {
+        symbols: Default::default(),
         text: source.into(),
         span_table: spans,
         items: vec![item],

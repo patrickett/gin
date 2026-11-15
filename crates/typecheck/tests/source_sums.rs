@@ -3,7 +3,7 @@ use typecheck::{CheckedSourceModule, Limits, SourceCheckError, SourceType, check
 
 const LIBRARY: &str = include_str!("../examples/runtime-slots.gin");
 const CLIENT: &str = include_str!("../examples/runtime-slots-client.gin");
-const SIMPLE: &str = "Slot(element) is Empty or Full(element)
+const SIMPLE: &str = "Slot(element) is .Empty or .Full(element)
 ";
 
 fn check(
@@ -64,8 +64,8 @@ fn the_subject_is_consumed_once_even_when_it_is_a_function_call() {
 identity(element Type, slot Slot(element)) Slot(element): return slot
 rebuild(element Type, slot Slot(element)) Slot(element):
     return when identity(element, slot) is
-        Empty then Empty
-        Full(value) then Full(value)
+        .Empty then .Empty
+        .Full(value) then .Full(value)
 "
     );
     check("example.once", &source, &[]).unwrap();
@@ -76,7 +76,7 @@ fn missing_extraneous_and_duplicate_cases_are_semantic_errors() {
     rejects(
         "bad(element Type, slot Slot(element)) Slot(element):
     return when slot is
-        Empty then Empty
+        .Empty then .Empty
 ",
         SourceCheckError::Type,
     );
@@ -85,18 +85,18 @@ fn missing_extraneous_and_duplicate_cases_are_semantic_errors() {
         "Other has
 bad(element Type, slot Slot(element)) Slot(element):
     return when slot is
-        Empty then Empty
-        Full(value) then Full(value)
-        Other then Empty
+        .Empty then .Empty
+        .Full(value) then .Full(value)
+        Other then .Empty
 ",
         SourceCheckError::Type,
     );
     rejects(
         "bad(element Type, slot Slot(element)) Slot(element):
     return when slot is
-        Empty then Empty
-        Full(value) then Full(value)
-        Empty then Empty
+        .Empty then .Empty
+        .Full(value) then .Full(value)
+        .Empty then .Empty
 ",
         SourceCheckError::Duplicate,
     );
@@ -107,18 +107,18 @@ fn variant_field_arity_and_duplicate_binders_are_checked() {
     rejects(
         "bad(element Type, slot Slot(element)) Slot(element):
     return when slot is
-        Empty(value) then Empty
-        Full(value) then Full(value)
+        .Empty(value) then .Empty
+        .Full(value) then .Full(value)
 ",
         SourceCheckError::Type,
     );
     let source = "#unrestricted
 Code is in 0 to 9
-Choice is None or Pair(first Code, second Code)
+Choice is .None or .Pair(first Code, second Code)
 bad(choice Choice) Choice:
     return when choice is
-        None then None
-        Pair(value, value) then Pair(value, second: value)
+        .None then None
+        .Pair(value, value) then Pair(value, second: value)
 ";
     let error = check("example.binders", source, &[]).unwrap_err();
     assert_eq!(error, SourceCheckError::Duplicate);
@@ -129,8 +129,8 @@ fn a_live_payload_cannot_disappear_on_one_outcome() {
     rejects(
         "bad(element Type, slot Slot(element)) Slot(element):
     return when slot is
-        Empty then Empty
-        Full(value) then Empty
+        .Empty then .Empty
+        .Full(value) then .Empty
 ",
         SourceCheckError::Unconsumed,
     );
@@ -140,11 +140,11 @@ fn a_live_payload_cannot_disappear_on_one_outcome() {
 fn branch_payloads_and_outer_owners_cannot_be_duplicated() {
     rejects(
         "Pair(element) has first element, second element
-Result(element) is Empty or Pair(Pair(element))
+Result(element) is .Empty or .Pair(Pair(element))
 bad(element Type, slot Slot(element)) Result(element):
     return when slot is
-        Empty then Empty
-        Full(value) then Pair(Pair(first: value, second: value))
+        .Empty then .Empty
+        .Full(value) then .Pair(Pair(first: value, second: value))
 ",
         SourceCheckError::UseAfterMove,
     );
@@ -152,8 +152,8 @@ bad(element Type, slot Slot(element)) Result(element):
         "Pair(element) has first element, second element
 bad(element Type, slot Slot(element), other element) Pair(element):
     return when slot is
-        Empty then Pair(first: other, second: other)
-        Full(value) then Pair(first: value, second: other)
+        .Empty then Pair(first: other, second: other)
+        .Full(value) then Pair(first: value, second: other)
 ",
         SourceCheckError::UseAfterMove,
     );
@@ -164,8 +164,8 @@ fn the_original_sum_cannot_be_reused_after_matching_it() {
     rejects(
         "bad(element Type, slot Slot(element)) Slot(element):
     rebuilt Slot(element): when slot is
-        Empty then Empty
-        Full(value) then Full(value)
+        .Empty then .Empty
+        .Full(value) then .Full(value)
     return slot
 ",
         SourceCheckError::UseAfterMove,
@@ -177,17 +177,17 @@ fn case_binders_do_not_leak_to_siblings_or_after_the_case() {
     rejects(
         "bad(element Type, slot Slot(element)) Slot(element):
     return when slot is
-        Empty then Full(value)
-        Full(value) then Full(value)
+        .Empty then .Full(value)
+        .Full(value) then .Full(value)
 ",
         SourceCheckError::UnknownName,
     );
     rejects(
         "bad(element Type, slot Slot(element)) Slot(element):
     rebuilt Slot(element): when slot is
-        Empty then Empty
-        Full(value) then Full(value)
-    return Full(value)
+        .Empty then .Empty
+        .Full(value) then .Full(value)
+    return .Full(value)
 ",
         SourceCheckError::UnknownName,
     );
@@ -201,11 +201,11 @@ fn inactive_arm_bodies_do_not_hide_unbound_names_or_type_errors() {
     ] {
         let source = format!(
             "{SIMPLE}
-always_empty(element Type) Slot(element): return Empty
+always_empty(element Type) Slot(element): return .Empty
 bad(element Type) Slot(element):
     return when always_empty(element) is
-        Empty then Empty
-        Full(value) then {body}
+        .Empty then .Empty
+        .Full(value) then {body}
 "
         );
         let error = check("example.inactive", &source, &[]).unwrap_err();
@@ -231,14 +231,14 @@ fn sum_cases_support_nested_expression_and_indented_block_arms() {
         "{SIMPLE}
 rebuild(element Type, slot Slot(element)) Slot(element):
     return when slot is
-        Empty then
-            return Empty
-        Full(value) then
+        .Empty then
+            return .Empty
+        .Full(value) then
             saved: value
-            again Slot(element): Full(saved)
+            again Slot(element): .Full(saved)
             return when again is
-                Empty then Empty
-                Full(restored) then Full(restored)
+                .Empty then .Empty
+                .Full(restored) then .Full(restored)
 "
     );
     check("example.nested", &source, &[]).unwrap();
@@ -251,23 +251,23 @@ fn two_runtime_slots_account_for_all_four_active_variant_combinations() {
 Pair(element) has left Slot(element), right Slot(element)
 with_empty(element Type, right Slot(element)) Pair(element):
     return when right is
-        Empty then Pair(left: Empty, right: Empty)
-        Full(value) then Pair(left: Empty, right: Full(value))
+        .Empty then Pair(left: .Empty, right: .Empty)
+        .Full(value) then Pair(left: .Empty, right: .Full(value))
 with_full(element Type, left_value element, right Slot(element)) Pair(element):
     return when right is
-        Empty then Pair(left: Full(left_value), right: Empty)
-        Full(right_value) then Pair(
-            left: Full(left_value), right: Full(right_value))
+        .Empty then Pair(left: .Full(left_value), right: .Empty)
+        .Full(right_value) then Pair(
+            left: .Full(left_value), right: .Full(right_value))
 rebuild_pair(element Type, left Slot(element), right Slot(element)) Pair(element):
     return when left is
-        Empty then with_empty(element, right)
-        Full(value) then with_full(element, value, right)
+        .Empty then with_empty(element, right)
+        .Full(value) then with_full(element, value, right)
 "
     );
     check("example.pair", &source, &[]).unwrap();
     let duplicated = source.replace(
-        "right: Full(right_value)",
-        "right: Full(left_value)",
+        "right: .Full(right_value)",
+        "right: .Full(left_value)",
     );
     assert_ne!(duplicated, source);
     assert_eq!(
@@ -288,8 +288,8 @@ finish_token(token Token):
     return
 finish_slot(slot Slot(Token)):
     when slot is
-        Empty then no_op
-        Full(token) then finish_token(token)
+        .Empty then no_op
+        .Full(token) then finish_token(token)
     return
 "
     );
@@ -309,8 +309,8 @@ observe(value in 0 to 16) in 0 to 16 and = value:
     full: fill_slot(Scalar, Scalar(value: value))
     rebuilt: roundtrip(Scalar, full)
     return when take_slot(Scalar, rebuilt) is
-        Empty then value
-        Taken(payload) then observe_taken(payload)
+        .Empty then value
+        .Taken(payload) then observe_taken(payload)
 "
     );
     check("example.observer", &source, &[&library]).unwrap();
@@ -325,11 +325,11 @@ observe(value in 0 to 16) in 0 to 16 and = value:
 #[test]
 fn header_claims_are_checked_in_each_case_arm() {
     let source = "Number has value in 0 to 16
-Choice is Empty or Number(Number)
+Choice is .Empty or .Number(Number)
 read(choice Choice) out in 0 to 16 where out >= 0:
     return when choice is
-        Empty then 0
-        Number(number) then
+        .Empty then 0
+        .Number(number) then
             Number(value) := number
             return value
 ";
@@ -356,21 +356,21 @@ finish_taken(value Scalar):
 finish_slot(slot Slot(Scalar)):
     attempt: take_slot(Scalar, slot)
     when attempt is
-        Empty then no_op
-        Taken(value) then finish_taken(value)
+        .Empty then no_op
+        .Taken(value) then finish_taken(value)
     return
 number_or(slot Slot(Scalar), fallback in 0 to 16) in 0 to 16:
     return when take_slot(Scalar, slot) is
-        Empty then fallback
-        Taken(value) then read_taken(value)
+        .Empty then fallback
+        .Taken(value) then read_taken(value)
 ";
 
 #[test]
 fn replacement_outcomes_distinguish_the_previous_and_new_payloads() {
     let library = library();
     let swapped = LIBRARY.replace(
-        "previous: Full(previous), current: next",
-        "previous: Full(next), current: previous",
+        "previous: .Full(previous), current: next",
+        "previous: .Full(next), current: previous",
     );
     assert_ne!(swapped, LIBRARY);
     let swapped_library = check("example.slots", &swapped, &[]).unwrap();
@@ -404,8 +404,8 @@ fn aliases_cannot_change_the_payloads_nominal_type() {
 Second has number in 0 to 16
 bad(slot Slot(First)) Slot(Second):
     return when slot is
-        Empty then Empty
-        Full(value) then Full(value)
+        .Empty then .Empty
+        .Full(value) then .Full(value)
 ",
         SourceCheckError::Type,
     );
@@ -413,14 +413,14 @@ bad(slot Slot(First)) Slot(Second):
 
 #[test]
 fn recursive_or_overlapping_sum_shapes_are_rejected() {
-    let recursive = "Loop is Empty or Next(Loop)\n";
+    let recursive = "Loop is .Empty or .Next(Loop)\n";
     assert_eq!(
         check("example.invalid", recursive, &[]).unwrap_err(),
         SourceCheckError::Type
     );
     for source in [
-        "Bad(element) is Full(element) or Full(element)\n",
-        "First has\nSecond has\nBad is Full(First) or Full(Second)\n",
+        "Bad(element) is .Full(element) or .Full(element)\n",
+        "First has\nSecond has\nBad is .Full(First) or .Full(Second)\n",
     ] {
         let error = check("example.invalid", source, &[]).unwrap_err();
         assert_eq!(error, SourceCheckError::Duplicate, "{source}");
@@ -431,21 +431,21 @@ fn recursive_or_overlapping_sum_shapes_are_rejected() {
 fn nested_unions_are_matched_through_their_wrapper_variant() {
     let source = format!(
         "{SIMPLE}
-Outcome(element) is Done(Slot(element)) or Failed
+Outcome(element) is .Done(Slot(element)) or .Failed
 rebuild_inner(element Type, slot Slot(element)) Slot(element):
     return when slot is
-        Empty then Empty
-        Full(value) then Full(value)
+        .Empty then .Empty
+        .Full(value) then .Full(value)
 rebuild(element Type, outcome Outcome(element)) Outcome(element):
     return when outcome is
-        Done(inner) then Done(rebuild_inner(element, inner))
-        Failed then Failed
+        .Done(inner) then .Done(rebuild_inner(element, inner))
+        .Failed then .Failed
 "
     );
     check("example.aliases", &source, &[]).unwrap();
     let overlapping = source.replace(
-        "Outcome(element) is Done(Slot(element)) or Failed",
-        "Outcome(element) is Done(Slot(element)) or Done(element)",
+        "Outcome(element) is .Done(Slot(element)) or .Failed",
+        "Outcome(element) is .Done(Slot(element)) or .Done(element)",
     );
     assert_ne!(overlapping, source);
     assert_eq!(
@@ -456,9 +456,9 @@ rebuild(element Type, outcome Outcome(element)) Outcome(element):
 
 #[test]
 fn closed_sum_fields_do_not_depend_on_local_constructor_context() {
-    let prefix = "Small is A or B
-Big is A or B or C
-always_a Small: return A
+    let prefix = "Small is .A or .B
+Big is .A or .B or .C
+always_a Small: return .A
 ";
     for (declaration, function) in [
         (
@@ -556,8 +556,8 @@ fn malformed_manual_case_tokens_reject_without_panicking_or_mutating_source() {
         "{SIMPLE}
 rebuild(element Type, slot Slot(element)) Slot(element):
     return when slot is
-        Empty then Empty
-        Full(value) then Full(value)
+        .Empty then .Empty
+        .Full(value) then .Full(value)
 "
     );
     let mut source = parser::parse_strict(&text).unwrap();

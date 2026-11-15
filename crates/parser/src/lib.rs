@@ -92,9 +92,11 @@ fn parse_with_spans(
     if cursor.spans.overflowed() {
         return Err(cursor.span_limit_failure());
     }
+    let text: std::sync::Arc<str> = source.into();
     Ok(ParseOutput {
         file: SourceFile {
-            text: source.into(),
+            symbols: cursor.symbols(&text),
+            text,
             span_table: cursor.spans,
             items,
             comments: cursor.comments,

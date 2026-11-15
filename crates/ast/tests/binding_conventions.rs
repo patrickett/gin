@@ -8,6 +8,7 @@ fn at<T>(spans: &mut SpanTable, value: T, range: Range<usize>) -> Spanned<T> {
 fn file(text: &str, spans: &mut SpanTable, binding: Binding) -> SourceFile {
     let item = at(spans, Item::Binding(Box::new(binding)), 0..text.len());
     SourceFile {
+        symbols: Default::default(),
         text: text.into(),
         span_table: spans.clone(),
         items: vec![item],

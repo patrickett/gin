@@ -40,7 +40,7 @@ fn the_labeled_form_puts_the_pattern_first() {
 #[test]
 fn the_same_text_is_a_construction_outside_a_pattern() {
     // `value: Full(v)` is fine as an argument: the parser must not have lost it.
-    parser::parse_strict("make(v Count) Step: return Done(tag: v, value: Full(v))\n").unwrap_or_else(|d| panic!("{d:?}"));
+    parser::parse_strict("make(v Count) Step: return .Done(tag: v, value: .Full(v))\n").unwrap_or_else(|d| panic!("{d:?}"));
 }
 
 #[test]

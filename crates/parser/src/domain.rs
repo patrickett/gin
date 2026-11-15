@@ -50,7 +50,10 @@ impl Cursor<'_, '_> {
     pub fn parse_is_body(&mut self, keyword: SpanId) -> ParseResult<Spanned<TypeBody>> {
         let mut layout = TypeLayout::default();
         let mut context = DomainContext::Type(&mut layout);
-        let body = if context.at_token(self, Token::In)? {
+        // `in 0 to 3 or .Nothing`: a range that begins an `or` list is a member, not the body.
+        let body = if context.at_token(self, Token::In)? && self.range_begins_or_list() {
+            TypeBody::Is(context.expression(self, ExpressionEnd::TypeValue)?)
+        } else if context.at_token(self, Token::In)? {
             let in_keyword = self.advance()?.span_id;
             TypeBody::Domain(self.parse_written_domain(&mut context, in_keyword)?)
         } else {
@@ -70,6 +73,36 @@ impl Cursor<'_, '_> {
         };
         layout.close(self)?;
         Ok(self.node(body, keyword, end))
+    }
+
+    /// Whether the declaration from here goes on past its first range with `or` and a member:
+    /// a case (`.Nothing`), a type, or another range. Lines that start with `or` continue it.
+    fn range_begins_or_list(&self) -> bool {
+        let mut depth = 0usize;
+        let mut index = self.position;
+        while let Some(token) = self.tokens.get(index) {
+            match token.value {
+                Token::ParenOpen | Token::BracketOpen => depth += 1,
+                Token::ParenClose | Token::BracketClose => depth = depth.saturating_sub(1),
+                Token::Newline | Token::Indent | Token::Dedent if depth == 0 => {
+                    let next = self.tokens[index + 1..]
+                        .iter()
+                        .find(|token| !matches!(token.value, Token::Newline | Token::Indent | Token::Dedent));
+                    if next.map(|token| token.value) != Some(Token::Or) {
+                        return false;
+                    }
+                }
+                Token::Or if depth == 0 => {
+                    return matches!(
+                        self.tokens.get(index + 1).map(|token| token.value),
+                        Some(Token::Dot | Token::Tag | Token::In)
+                    );
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        false
     }
 
     fn require_plain_domain_bound(&self, start: usize) -> ParseResult<()> {

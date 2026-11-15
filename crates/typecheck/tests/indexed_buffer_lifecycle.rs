@@ -75,7 +75,7 @@ fn missing_payload_cleanup_or_empty_buffer_close_rejects() {
     let buffer = buffer();
     for (before, after) in [
         ("number: end_token(value)", "number: 0"),
-        ("    Closed := close_buffer(Token, empty)\n", ""),
+        ("    .Closed := close_buffer(Token, empty)\n", ""),
     ] {
         let mutant = mutate(LIFECYCLE, before, after);
         assert_eq!(
@@ -118,15 +118,15 @@ fn partial_build_failure_and_success_have_explicit_cleanup() {
     let build = check("example.build", BUILD, &[&buffer, &lifecycle]).unwrap();
     let observers = "
 failed_first(first in 1 to 16, second in 1 to 16) in 0 to 16 and = first:
-    Aborted(ended, proposal_number) := failed(first, second)
+    .Aborted(ended, proposal_number) := failed(first, second)
     Ended(zero, one) := ended
     return zero
 failed_second_empty(first in 1 to 16, second in 1 to 16) in 0 to 16 and = 0:
-    Aborted(ended, proposal_number) := failed(first, second)
+    .Aborted(ended, proposal_number) := failed(first, second)
     Ended(zero, one) := ended
     return one
 failed_proposal(first in 1 to 16, second in 1 to 16) in 1 to 16 and = second:
-    Aborted(ended, proposal_number) := failed(first, second)
+    .Aborted(ended, proposal_number) := failed(first, second)
     Ended(zero, one) := ended
     return proposal_number
 succeeded_first(first in 1 to 16, second in 1 to 16) in 0 to 16 and = first:
@@ -205,7 +205,7 @@ fn scalar_observers_reject_fabricated_failure_receipts_even_after_valid_ending()
     let source = format!(
         "{BUILD_CLIENT}
 observe(first in 1 to 16, second in 1 to 16) in 1 to 16 and = second:
-    Aborted(ended, proposal_number) := failed(first, second)
+    .Aborted(ended, proposal_number) := failed(first, second)
     Ended(zero, one) := ended
     return proposal_number
 "
@@ -213,8 +213,8 @@ observe(first in 1 to 16, second in 1 to 16) in 1 to 16 and = second:
     check("example.observer", &source, &[&buffer, &lifecycle, &build]).unwrap();
     let mutant = mutate(
         BUILD,
-        "return Aborted(ended, proposal_number)",
-        "return Aborted(ended, proposal_number: 1)",
+        "return .Aborted(ended, proposal_number)",
+        "return .Aborted(ended, proposal_number: 1)",
     );
     let wrong = check("example.build", &mutant, &[&buffer, &lifecycle]).unwrap();
     assert_eq!(

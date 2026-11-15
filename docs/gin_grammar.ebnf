@@ -16,7 +16,8 @@ BundleMember          = ImportName [ Alias ] ;
 PackageImport         = ImportRoot { Token::Dot ImportPathSegment } [ BundleMemberImport ] [ Alias ] ;
 ImportRoot            = Token::Id | Token::SelfInstance ;
 ImportPathSegment     = Token::Id | Token::Tag | Token::SelfInstance ;
-CurrentModuleImport   = Token::Tag [ Alias ] ;
+(* A lone Token::Id, with no members and no alias, is a CurrentModuleImport, not a PackageImport. *)
+CurrentModuleImport   = Token::Tag [ Alias ] | Token::Id ;
 ImportName            = Token::Id | Token::Tag ;
 Alias                 = Token::As Token::Id ;
 
@@ -65,14 +66,23 @@ TypeParams            = Token::ParenOpen [ TypeApplyArg { ItemSep TypeApplyArg }
 TagId                 = Token::Tag ;
 TagExpr               = TypeExpr | UnionExpr | TagMembersExpr ;
 UnionExpr             = UnionVariant { Token::Or UnionVariant } ;
-UnionVariant          = TypeExpr [ PredExpr ] | RecordPatternTuple ;
+UnionVariant          = CaseName [ ArgList ] | TypeExpr [ PredExpr ] | RecordPatternTuple ;
+(* `.Name` declares a case owned by the union or function it is written in. A bare name is a type
+   in scope, a member: a union flattens in with its own cases, a range joins the union's numbers,
+   and a type parameter is what the instance is made with. `in 0 to 3` is a range member. *)
+CaseName              = Token::Dot Token::Tag ;
 RecordPatternTuple    = Token::ParenOpen Pattern { ItemSep Pattern } Token::ParenClose ;
 TagMembersExpr        = { HasMember } ;
 HasMember             = (Token::Id | Token::Tag)
                         [ TypeParams ]
                         [ TypeConstraint ]
                         [ Token::Colon | Token::ColonEq | Token::ColonColon | CompoundAssign ] ;
-Pattern               = TypeExpr | Predicate | Token::Int | Token::Float | Token::String | Token::Tag | Token::SelfTag ;
+Pattern               = TypeExpr | Predicate | Token::Int | Token::Float | Token::String | Token::Tag | CaseName
+                        | QualifiedCase | Token::SelfTag ;
+(* `Maybe(Point).None`: the case of one instance of a union, each part written against the next. A
+   union made of an instance of itself holds two instances of one case (`Maybe(Maybe(Point))` holds
+   its own `.None` and `Maybe(Point).None`); unqualified, `.None` is the union's own. *)
+QualifiedCase         = Token::Tag [ TypeParams ] CaseName ;
 
 MethodDecl            = TypeExpr ( Token::Dot | Token::Colon Token::Colon ) BindDecl ;
 
@@ -88,7 +98,7 @@ RangeExpr             = AddExpr { Token::Infer AddExpr } ;
 AddExpr               = MulExpr { (Token::Plus | Token::Minus) MulExpr } ;
 MulExpr               = PrefixExpr { (Token::Star | Token::Slash | Token::Percent) PrefixExpr } ;
 PrefixExpr            = Token::Minus PrefixExpr | ControlExpr | AtomExpr ;
-AtomExpr              = (PathExpr | TagExprAtom | Literal | ListExpr | TupleExpr | GroupExpr | RecordExpr | FormatStringExpr | PrefixAtom) ;
+AtomExpr              = (PathExpr | TagExprAtom | CaseExprAtom | Literal | ListExpr | TupleExpr | GroupExpr | RecordExpr | FormatStringExpr | PrefixAtom) ;
 
 PrefixAtom            = Token::At PrefixExpr
                       | Token::Pound
@@ -103,6 +113,8 @@ PrefixAtom            = Token::At PrefixExpr
 PathExpr              = Path [ ArgList ] ;
 Path                  = Token::Id { Token::Dot Token::Id } ;
 TagExprAtom           = Token::Tag [ Token::Dot (Token::Tag | Token::Id) ] [ ArgList ] ;
+(* A case of the expected type, or of the subject of a `when`; never a name in scope. *)
+CaseExprAtom          = CaseName [ ArgList ] ;
 GroupExpr             = Token::ParenOpen Expression Token::ParenClose ;
 ListExpr              = Token::BracketOpen [ Expression { ItemSep Expression } ] Token::BracketClose ;
 
@@ -132,7 +144,14 @@ ArgList               = Token::ParenOpen [ Expression { ItemSep Expression } ] T
 (* Control flow *)
 ControlExpr           = IfExpr | WhenExpr | LoopExpr ;
 IfExpr                = Token::If Condition [ Token::Indent ] BodyExprs [ Token::Dedent ] Token::Return [ Expression ] ;
-WhenExpr              = Token::When ( WhenConditionForm | WhenSubjectForm ) ;
+WhenExpr              = Token::When ( WhenConditionForm | WhenSubjectForm | WhenChainForm ) ;
+(* `when` alone on its line: guarded arms tried in order, then a required `else`. The `else` may
+   start its own line level with the arms, or sit deeper (under the last arm's `then`), where
+   layout joins it onto that arm. *)
+WhenChainForm         = Token::Newline Token::Indent ChainArm { Token::Newline ChainArm }
+                        ( Token::Newline Token::Else Expression | Token::Else Expression )
+                        Token::Dedent ;
+ChainArm              = Condition [ Token::Is Pattern ] Token::Then Expression ;
 WhenConditionForm     = Token::Not Condition Token::Then Expression [ Token::Else Expression ]
                       | Condition Token::Then Expression [ Token::Else Expression ]
                       | Condition (Token::Then Expression | Token::Else Expression)
@@ -176,7 +195,13 @@ TypeReference         = Token::At TypeReference
 Predicate             = (Token::Id | Token::Tag | Token::Int | Token::Float | Token::String | TypeExpr)
                         { Token::And (Token::Id | Token::Tag | Token::Int | Token::Float | Token::String | TypeExpr) } ;
 
-(* Layout separators *)
+(* Layout separators
+   Before parsing, layout joins a line indented deeper than the line that began its statement
+   onto that statement (no Newline, Indent or Dedent between them), outside ( and [, unless the
+   line above ends in : := :: do then else is has when, or sits under a has/use line and neither
+   side of the break is a token that only joins expressions. Inside ( and [ a NewlineSep after a
+   complete value ends it: it separates list and argument items, and is a flaw in a group unless
+   ) follows. See docs/dev/line-breaks.md. *)
 ItemSep               = Token::Comma | NewlineSep ;
 NewlineSep            = Token::Newline { Token::Newline | Token::Indent | Token::Dedent } ;
 

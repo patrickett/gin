@@ -231,7 +231,7 @@ fn domains_obey_expression_layout_and_diagnostic_budgets() {
             ParseLimit::ExpressionDepth,
         ),
         (
-            "T is\n    in 0 to\n        max\n",
+            "T is\n    in 0 to max\nf():\n    when a then\n        return\n",
             ParseLimits {
                 body_depth_max: 1,
                 ..Default::default()

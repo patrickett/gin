@@ -70,6 +70,16 @@ impl Cursor<'_, '_> {
             }
             self.parse_import_entry_alias(&source.value)?
         };
+        // `use name` alone, with nothing selected, imports a lowercase declaration of a sibling file.
+        let source = match source.value {
+            ImportSource::Module(mut path)
+                if path.len() == 1 && members.is_empty() && alias.is_none() && path[0].value != "self" =>
+            {
+                let name = path.pop().expect("one component");
+                Spanned::new(ImportSource::Current(name), source.span_id)
+            }
+            value => Spanned::new(value, source.span_id),
+        };
         let end = alias.as_ref().map_or_else(
             || {
                 members

@@ -18,13 +18,13 @@ pub enum LoadError {
 
 /// A checked program: its modules in dependency order, the root module last.
 #[derive(Debug)]
-pub struct Program {
-    pub(crate) modules: Vec<CheckedSourceModule>,
+pub struct Program<Modules = Vec<CheckedSourceModule>> {
+    pub(crate) modules: Modules,
 }
 
-impl AsRef<[CheckedSourceModule]> for Program {
+impl<Modules: AsRef<[CheckedSourceModule]>> AsRef<[CheckedSourceModule]> for Program<Modules> {
     fn as_ref(&self) -> &[CheckedSourceModule] {
-        &self.modules
+        self.modules.as_ref()
     }
 }
 
@@ -36,13 +36,22 @@ impl Program {
         })?;
         let module = check_module("main", &file, &[], Limits::default())
             .map_err(|error| LoadError::Check(error.into()))?;
-        Ok(Self { modules: vec![module] })
+        Ok(Self {
+            modules: vec![module],
+        })
     }
 
     /// Modules already checked, dependencies first and the root last.
     pub fn from_modules(modules: Vec<CheckedSourceModule>) -> Self {
         assert!(!modules.is_empty(), "a program has a root module");
         Self { modules }
+    }
+
+    pub fn from_borrowed_modules(
+        modules: &[CheckedSourceModule],
+    ) -> Program<&[CheckedSourceModule]> {
+        assert!(!modules.is_empty(), "a program has a root module");
+        Program { modules }
     }
 
     /// A package directory (a `mod.flask` and its `.gin` files), with its path dependencies.
@@ -52,12 +61,19 @@ impl Program {
         let checked = package
             .check(package::GraphLimits::default(), Limits::default())
             .map_err(|e| LoadError::Package(e.to_string()))?;
-        Ok(Self { modules: checked.capsules })
+        Ok(Self {
+            modules: checked.capsules,
+        })
     }
+}
 
+impl<Modules: AsRef<[CheckedSourceModule]>> Program<Modules> {
     /// The root module.
     pub fn root(&self) -> &CheckedSourceModule {
-        self.modules.last().expect("a program has a root module")
+        self.modules
+            .as_ref()
+            .last()
+            .expect("a program has a root module")
     }
 
     /// `Type.method` or `function` names the root module defines itself, in table order.
@@ -99,6 +115,7 @@ impl Program {
     /// The field names of the type `tag` names, in order (empty when unknown).
     pub fn field_names(&self, tag: &Tag) -> Vec<String> {
         self.modules
+            .as_ref()
             .iter()
             .filter(|module| module.name() == &*tag.home)
             .flat_map(|module| module.checked().aggregates.iter())

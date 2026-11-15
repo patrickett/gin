@@ -381,7 +381,7 @@ fn publication_uses_parameter_roles_resolved_before_later_shadowing() {
 }
 
 const SUM: &str = concat!(
-    "Slot(element) is Empty or Full(element)\n",
+    "Slot(element) is .Empty or .Full(element)\n",
 );
 
 #[test]
@@ -397,8 +397,8 @@ fn untouched_sum_children_publish_original_origins_without_variant_products() {
             text.push_str(concat!(
                 "\nrebuild(element Type, slot Slot(element)) Slot(element):\n",
                 "  return when slot is\n",
-                "    Empty then Empty\n",
-                "    Full(value) then Full(value)\n",
+                "    .Empty then .Empty\n",
+                "    .Full(value) then .Full(value)\n",
                 "forward(element Type, buffer Buffer(element)) Buffer(element):\n",
                 "  Buffer(target",
             ));
@@ -411,8 +411,8 @@ fn untouched_sum_children_publish_original_origins_without_variant_products() {
             } else {
                 text.push_str(concat!(
                     "  selected Slot(element): when target is\n",
-                    "    Empty then Empty\n",
-                    "    Full(value) then Full(value)\n",
+                    "    .Empty then .Empty\n",
+                    "    .Full(value) then .Full(value)\n",
                 ));
             }
             text.push_str("  return Buffer(target: selected");
@@ -459,8 +459,8 @@ fn impossible_nested_guards_do_not_publish_speculative_sum_inspections() {
             "Index has value in 0 to 1\n",
             "rebuild(element Type, slot Slot(element)) Slot(element):\n",
             "  return when slot is\n",
-            "    Empty then Empty\n",
-            "    Full(value) then Full(value)\n",
+            "    .Empty then .Empty\n",
+            "    .Full(value) then .Full(value)\n",
             "conditional(element Type, slot Slot(element), index Index) Slot(element):\n",
             "  Index(value) := index\n",
             "  return when value is\n",
@@ -507,15 +507,15 @@ fn opaque_identity_calls_preserve_the_declared_sum_view() {
     let body = concat!(
         "f(element Type, slot Slot(element)) Slot(element):\n",
         "  return when identity(Slot(element), slot) is\n",
-        "    Empty then Empty\n",
-        "    Full(value) then Full(value)\n",
+        "    .Empty then .Empty\n",
+        "    .Full(value) then .Full(value)\n",
     );
     assert!(run(&format!("{SUM}{identity}{body}")).is_ok());
     // The known active Empty does not erase the declared Slot result's coverage.
     let missing = concat!(
         "f(element Type) Slot(element):\n",
         "  return when identity(Slot(element), Slot.Empty) is\n",
-        "    Empty then Empty\n",
+        "    .Empty then .Empty\n",
     );
     assert_eq!(
         run(&format!("{SUM}{identity}{missing}")),
@@ -529,8 +529,8 @@ fn nested_sum_worlds_account_for_each_outer_and_active_payload() {
         "Pair(element) has left Slot(element), right Slot(element)\n",
         "rebuild(element Type, slot Slot(element)) Slot(element):\n",
         "  return when slot is\n",
-        "    Empty then Empty\n",
-        "    Full(value) then Full(value)\n",
+        "    .Empty then .Empty\n",
+        "    .Full(value) then .Full(value)\n",
     );
     let body = concat!(
         "f(element Type, pair Pair(element)) Pair(element):\n",
@@ -542,8 +542,8 @@ fn nested_sum_worlds_account_for_each_outer_and_active_payload() {
     let dropped = concat!(
         "f(element Type, left Slot(element), right Slot(element)) Slot(element):\n",
         "  return when left is\n",
-        "    Empty then right\n",
-        "    Full(value) then Full(value)\n",
+        "    .Empty then right\n",
+        "    .Full(value) then .Full(value)\n",
     );
     assert_eq!(
         run(&format!("{SUM}{dropped}")),
@@ -556,11 +556,11 @@ fn sum_payloads_do_not_fabricate_scalar_proofs() {
     let source = concat!(
         "Low has value in 0 to 3\n",
         "High has value in 8 to 10\n",
-        "Choice is Low(Low) or High(High)\n",
+        "Choice is .Low(Low) or .High(High)\n",
         "f(choice Choice) out in 0 to 10 where out >= 8:\n",
         "  return when choice is\n",
-        "    Low(low) then low.value\n",
-        "    High(high) then high.value\n",
+        "    .Low(low) then low.value\n",
+        "    .High(high) then high.value\n",
     );
     assert_eq!(run(source), Err(SourceCheckError::Unproved));
 }
@@ -572,19 +572,19 @@ fn sum_payloads_do_not_fabricate_scalar_proofs() {
 
 #[test]
 fn impossible_arm_witnesses_are_checked_but_do_not_publish_origins() {
-    let factory = "empty(element Type) Slot(element): return Empty\n";
+    let factory = "empty(element Type) Slot(element): return .Empty\n";
     for (body, error) in [
         ("missing", SourceCheckError::UnknownName),
         ("0", SourceCheckError::Type),
-        ("Empty", SourceCheckError::Unconsumed),
+        (".Empty", SourceCheckError::Unconsumed),
     ] {
         let function = format!(
-            "f(element Type) Slot(element):\n  return when empty(element) is\n    Empty then Empty\n    Full(value) then {body}\n"
+            "f(element Type) Slot(element):\n  return when empty(element) is\n    .Empty then .Empty\n    .Full(value) then {body}\n"
         );
         assert_eq!(run(&format!("{SUM}{factory}{function}")), Err(error));
     }
     let source = parser::parse_strict(&format!(
-        "{SUM}{factory}f(element Type) Slot(element):\n  return when empty(element) is\n    Empty then Empty\n    Full(value) then Full(value)\n"
+        "{SUM}{factory}f(element Type) Slot(element):\n  return when empty(element) is\n    .Empty then .Empty\n    .Full(value) then .Full(value)\n"
     )).unwrap();
     let module = check_module("example", &source, &[], crate::Limits::default()).unwrap();
     let function = module
@@ -600,8 +600,8 @@ fn impossible_arm_witnesses_are_checked_but_do_not_publish_origins() {
         "use example Slot, f\n",
         "g(element Type) Slot(element):\n",
         "  return when f(element) is\n",
-        "    Empty then Empty\n",
-        "    Full(value) then\n",
+        "    .Empty then .Empty\n",
+        "    .Full(value) then\n",
         "      return value\n",
     ))
     .unwrap();
@@ -643,7 +643,7 @@ fn finite_integer_cases_check_declared_coverage_without_interval_enumeration() {
             "0 then 0\n    0x0 then 0\n    1 then 1",
             SourceCheckError::Duplicate,
         ),
-        ("0 then 0\n    Empty then 1", SourceCheckError::Type),
+        ("0 then 0\n    .Empty then 1", SourceCheckError::Type),
     ] {
         let text = format!(
             "Empty has\nf(index in 0 to 1) in 0 to 1:\n  return when index is\n    {arms}\n"

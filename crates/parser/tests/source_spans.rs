@@ -603,11 +603,11 @@ fn check_borrowed_prefixes(source: &str) {
 #[test]
 fn case_edit_prefixes_and_delimiter_mutations_remain_contained_and_queryable() {
     let source = concat!(
-        "--- hé 🦀\nSlot(element) is Empty or Full(element)\n",
+        "--- hé 🦀\nSlot(element) is .Empty or .Full(element)\n",
         "inspect(slot Slot(Int)):\n",
         "    result := when slot is\n",
         "        Empty then None\n",
-        "        Full(value) then\n",
+        "        .Full(value) then\n",
         "            Empty := slot\n",
         "            return when value is\n",
         "                Empty() then None\n",
@@ -638,7 +638,7 @@ fn integer_case_edit_prefixes_keep_exact_utf8_containment_and_queries() {
         "        00_000 then Zero\n",
         "        - 9_999_999_999_999_999_999_999_999_999 then One\n",
         "    return when index is\n",
-        "        0 then Zero\n",
+        "        0 then .Zero\n",
         "        1 then local\n",
         "later := 2\n",
     );
@@ -1490,6 +1490,18 @@ fn check_expression<'a>(
             contained(file, span, name.span_id);
             ordered_ids(file, &[*hash, name.span_id]);
         }
+        Expr::Within { in_keyword, range } => {
+            check_keyword(file, span, *in_keyword, "in");
+            contained(file, span, range.span_id);
+            ordered_ids(file, &[*in_keyword, range.span_id]);
+            work.push(Work::Expression(span, range));
+        }
+        Expr::Case { dot, name } => {
+            check_keyword(file, span, *dot, ".");
+            contained(file, span, name.span_id);
+            ordered_ids(file, &[*dot, name.span_id]);
+            work.push(Work::Expression(span, name));
+        }
         Expr::IsTest(test) => {
             check_keyword(file, span, test.is_keyword, "is");
             contained(file, span, test.pattern.span_id);
@@ -1633,7 +1645,11 @@ fn check_expression<'a>(
                         }
                         work.push(Work::Expression(pattern.span_id, expression));
                     }
-                    ast::MatchPattern::Domain { in_keyword, domain } => {
+                    ast::MatchPattern::Domain { binder, in_keyword, domain } => {
+                        if let Some(binder) = binder {
+                            contained(file, pattern.span_id, binder.span_id);
+                            ordered_ids(file, &[binder.span_id, *in_keyword]);
+                        }
                         check_keyword(file, pattern.span_id, *in_keyword, "in");
                         work.push(Work::Expression(pattern.span_id, domain));
                     }

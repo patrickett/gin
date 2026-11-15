@@ -61,8 +61,8 @@ fn cases() -> Vec<(&'static str, String, String, Compatibility, &'static str)> {
         ("variant added", "#unrestricted\nShape is Dot or Line\n".into(), "#unrestricted\nShape is Dot or Line or Arc\n".into(), Breaking, "variant added"),
         ("variant removed", "#unrestricted\nShape is Dot or Line or Arc\n".into(), "#unrestricted\nShape is Dot or Line\n".into(), Breaking, "variant removed"),
         ("variants reordered", "#unrestricted\nShape is Dot or Line\n".into(), "#unrestricted\nShape is Line or Dot\n".into(), Breaking, "variant"),
-        ("payload retyped", d("#unrestricted\nShape is Dot or Line(Digit)\n"), d("#unrestricted\nShape is Dot or Line(Digit, Digit)\n"), Breaking, ""),
-        ("discriminant changed", "#unrestricted\nLevel is Low = 1 or High = 2\n".into(), "#unrestricted\nLevel is Low = 1 or High = 3\n".into(), Breaking, "discriminant"),
+        ("payload retyped", d("#unrestricted\nShape is .Dot or .Line(Digit)\n"), d("#unrestricted\nShape is Dot or Line(Digit, Digit)\n"), Breaking, ""),
+        ("discriminant changed", "#unrestricted\nLevel is .Low = 1 or .High = 2\n".into(), "#unrestricted\nLevel is .Low = 1 or .High = 3\n".into(), Breaking, "discriminant"),
         ("public field added, no private fields", "#unrestricted\nPoint has\n    x in 0 to 9\n".into(), "#unrestricted\nPoint has\n    x in 0 to 9\n    y in 0 to 9\n".into(), Breaking, "construct"),
         (
             "public field added beside private ones",

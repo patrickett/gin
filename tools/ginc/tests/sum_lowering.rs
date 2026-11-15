@@ -32,15 +32,15 @@ fn mlir(text: &str) -> String {
 
 const BOOL: &str = "\
 #unrestricted
-Bool is True or False
+Bool is .True or .False
 
 to_number(flag Bool) in 0 to 9: when flag is
-    True then 7
-    False then 3
+    .True then 7
+    .False then 3
 
 negate(flag Bool) Bool: when flag is
-    True then Bool.False
-    False then Bool.True
+    .True then Bool.False
+    .False then Bool.True
 ";
 
 #[test]
@@ -86,7 +86,7 @@ fn the_same_variant_is_the_same_tag_everywhere() {
 #[test]
 fn different_variants_are_different_tags() {
     let text = mlir(
-        "#unrestricted\nBool is True or False\n\
+        "#unrestricted\nBool is .True or .False\n\
          t() Bool: return Bool.True\nf() Bool: return Bool.False\n",
     );
     let tag = |function: &str| -> String {
@@ -109,11 +109,11 @@ Count has
     value in 0 to 9
 
 #unrestricted
-Outcome is Count or Failed
+Outcome is Count or .Failed
 
 describe(outcome Outcome) in 0 to 9: when outcome is
     Count(value) then value
-    Failed then 0
+    .Failed then 0
 ";
     let (_directory, path) = fixture(text);
     let output = emit(&path);
@@ -124,8 +124,8 @@ describe(outcome Outcome) in 0 to 9: when outcome is
 #[test]
 fn three_variants_chain_two_selects() {
     let text = mlir(
-        "#unrestricted\nColor is Red or Blue or Green\n\
-         number(color Color) in 0 to 2: when color is\n    Red then 0\n    Blue then 1\n    Green then 2\n",
+        "#unrestricted\nColor is .Red or .Blue or .Green\n\
+         number(color Color) in 0 to 2: when color is\n    .Red then 0\n    .Blue then 1\n    .Green then 2\n",
     );
     assert_eq!(text.matches("arith.select").count(), 2, "{text}");
 }
@@ -133,8 +133,8 @@ fn three_variants_chain_two_selects() {
 #[test]
 fn a_method_on_a_union_lowers() {
     let text = mlir(
-        "#unrestricted\nSymbol is Putchar or Labs\n\n\
-         Symbol has\n    code(self) in 0 to 1: when self is\n        Putchar then 0\n        Labs then 1\n",
+        "#unrestricted\nSymbol is .Putchar or .Labs\n\n\
+         Symbol has\n    code(self) in 0 to 1: when self is\n        .Putchar then 0\n        .Labs then 1\n",
     );
     assert!(
         text.contains("func.func @Symbol.code") || text.contains("@\"Symbol.code\""),
@@ -155,7 +155,7 @@ fn a_text_local_that_nothing_reads_does_not_stop_lowering() {
 #[test]
 fn a_union_parameter_that_is_ignored_lowers() {
     let text =
-        mlir("#unrestricted\nBool is True or False\nignore(flag Bool) in 0 to 0: return 0\n");
+        mlir("#unrestricted\nBool is .True or .False\nignore(flag Bool) in 0 to 0: return 0\n");
     assert!(
         text.contains("func.func @ignore(%arg0: i64) -> i64"),
         "{text}"

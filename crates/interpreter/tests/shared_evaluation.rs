@@ -107,7 +107,7 @@ fn a_call_the_evaluator_can_run_is_folded_by_the_checker() {
 
 #[test]
 fn records_and_sums_agree_too() {
-    let source = "#unrestricted\nMode is Quiet or Loud\n\n#unrestricted\nPoint has\n    x in 0 to 9\n    y in 0 to 9\n\nmake(a in 0 to 9) Point: return Point(x: a, y: 4)\npick(n in 0 to 9) Mode: return when n < 5 then Mode.Quiet else Mode.Loud\nlevel(n in 0 to 9) in 0 to 9: return when pick(n) is Loud then 5 else 1\n";
+    let source = "#unrestricted\nMode is .Quiet or .Loud\n\n#unrestricted\nPoint has\n    x in 0 to 9\n    y in 0 to 9\n\nmake(a in 0 to 9) Point: return Point(x: a, y: 4)\npick(n in 0 to 9) Mode: return when n < 5 then Mode.Quiet else Mode.Loud\nlevel(n in 0 to 9) in 0 to 9: return when pick(n) is .Loud then 5 else 1\n";
     for n in 0..=9 {
         let evaluated = by_evaluator(source, "level", &[n], FUEL).unwrap();
         assert_eq!(evaluated, by_interpreter(source, "level", &[n], 1_000_000).unwrap().as_integer().unwrap().as_i128(), "level({n})");

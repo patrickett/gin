@@ -3,7 +3,7 @@ use ast::SourceFile;
 use typecheck::{Limits, SourceCheckError, check_module_files, check_module_files_diagnostic};
 
 const CALLEE: &str = "five() in 0 to 16: return 5\n";
-const CALLER: &str = "again() in 0 to 16: return five()\n";
+const CALLER: &str = "use five\n\nagain() in 0 to 16: return five()\n";
 
 fn files(texts: &[&str]) -> Vec<SourceFile> {
     texts
@@ -16,10 +16,10 @@ fn files(texts: &[&str]) -> Vec<SourceFile> {
 }
 
 #[test]
-fn files_share_one_declaration_namespace_in_any_order() {
+fn files_share_one_module_in_any_order() {
     for order in [[CALLEE, CALLER], [CALLER, CALLEE]] {
         let module = check_module_files("app", &files(&order), &[], Limits::default())
-            .expect("a call and its callee may live in different files");
+            .expect("a call may reach a callee it imports from another file");
         let names: Vec<_> = module
             .checked()
             .functions
@@ -98,4 +98,67 @@ fn a_file_parsed_for_another_slot_is_rejected_rather_than_misread() {
         check_module_files("app", &mixed, &[], Limits::default()).unwrap_err(),
         SourceCheckError::Malformed
     );
+}
+
+const FAILURE: &str = "#unrestricted\nFailure is .Overflow or .DivideByZero\n";
+const UNIMPORTED: &str = "#unrestricted\nOutcome is .Done or .Flaw(Failure)\n";
+const IMPORTED: &str = "use Failure\n\n#unrestricted\nOutcome is .Done or .Flaw(Failure)\n";
+
+#[test]
+fn a_type_from_a_sibling_file_must_be_imported_by_name() {
+    let failure =
+        check_module_files_diagnostic("app", &files(&[FAILURE, UNIMPORTED]), &[], Limits::default())
+            .expect_err("Failure is declared in another file and never imported");
+    assert_eq!(failure.error, SourceCheckError::UnknownName);
+    assert_eq!(failure.file, Some(1));
+    assert!(failure.span.is_some());
+    let detail = failure.detail.expect("the failure says what to import");
+    assert!(detail.contains("use Failure"), "{detail}");
+}
+
+#[test]
+fn a_type_imported_from_a_sibling_file_resolves() {
+    for order in [[FAILURE, IMPORTED], [IMPORTED, FAILURE]] {
+        check_module_files("app", &files(&order), &[], Limits::default())
+            .expect("`use Failure` brings the sibling's type into this file");
+    }
+}
+
+#[test]
+fn a_sibling_import_must_name_something_a_sibling_declares() {
+    let failure = check_module_files_diagnostic(
+        "app",
+        &files(&[FAILURE, "use Missing\n\nfive() in 0 to 16: return 5\n"]),
+        &[],
+        Limits::default(),
+    )
+    .expect_err("no file declares Missing");
+    assert_eq!(failure.error, SourceCheckError::UnknownName);
+    assert_eq!(failure.file, Some(1));
+}
+
+#[test]
+fn a_function_from_a_sibling_file_must_be_imported_by_name() {
+    let failure = check_module_files_diagnostic(
+        "app",
+        &files(&[CALLEE, "again() in 0 to 16: return five()\n"]),
+        &[],
+        Limits::default(),
+    )
+    .expect_err("five is declared in another file and never imported");
+    assert_eq!(failure.error, SourceCheckError::UnknownName);
+    assert_eq!(failure.file, Some(1));
+    let detail = failure.detail.expect("the failure says what to import");
+    assert!(detail.contains("use five"), "{detail}");
+}
+
+#[test]
+fn a_local_named_like_a_sibling_function_needs_no_import() {
+    check_module_files(
+        "app",
+        &files(&[CALLEE, "twice(five in 0 to 8) in 0 to 16: return five + five\n"]),
+        &[],
+        Limits::default(),
+    )
+    .expect("the parameter five is not the sibling's function five");
 }

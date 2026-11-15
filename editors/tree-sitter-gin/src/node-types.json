@@ -36,6 +36,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -125,6 +129,10 @@
         },
         {
           "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "case_name",
           "named": true
         },
         {
@@ -268,6 +276,10 @@
           "named": true
         },
         {
+          "type": "case_name",
+          "named": true
+        },
+        {
           "type": "cast_expression",
           "named": true
         },
@@ -360,6 +372,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -520,6 +536,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -751,6 +771,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -881,6 +905,10 @@
           "named": true
         },
         {
+          "type": "case_name",
+          "named": true
+        },
+        {
           "type": "cast_expression",
           "named": true
         },
@@ -992,6 +1020,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -1096,6 +1128,10 @@
         "required": true,
         "types": [
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "identifier",
             "named": true
           },
@@ -1113,6 +1149,40 @@
           }
         ]
       }
+    }
+  },
+  {
+    "type": "case_pattern",
+    "named": true,
+    "fields": {
+      "union": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "type_application",
+            "named": true
+          },
+          {
+            "type": "type_identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "argument_list",
+          "named": true
+        },
+        {
+          "type": "case_name",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -1171,6 +1241,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -1266,6 +1340,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -1349,6 +1427,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -1524,6 +1606,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -1776,6 +1862,10 @@
         "required": true,
         "types": [
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "self_type",
             "named": true
           },
@@ -1795,6 +1885,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -1887,6 +1981,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -1996,6 +2094,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -2085,6 +2187,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -2194,6 +2300,10 @@
         },
         {
           "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "case_name",
           "named": true
         },
         {
@@ -2369,6 +2479,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -2455,6 +2569,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -2538,6 +2656,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -2649,6 +2771,10 @@
         },
         {
           "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "case_name",
           "named": true
         },
         {
@@ -2768,6 +2894,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -2851,6 +2981,10 @@
       "multiple": false,
       "required": true,
       "types": [
+        {
+          "type": "case_pattern",
+          "named": true
+        },
         {
           "type": "identifier",
           "named": true
@@ -2980,6 +3114,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -3088,6 +3226,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -3181,6 +3323,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -3294,6 +3440,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -3377,6 +3527,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -3536,6 +3690,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -3850,6 +4008,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -3962,6 +4124,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -4051,6 +4217,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -4281,6 +4451,10 @@
         },
         {
           "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "case_name",
           "named": true
         },
         {
@@ -4523,6 +4697,10 @@
         },
         {
           "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "case_name",
           "named": true
         },
         {
@@ -4839,6 +5017,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -4922,6 +5104,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -5215,6 +5401,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -5519,6 +5709,10 @@
           "named": true
         },
         {
+          "type": "case_name",
+          "named": true
+        },
+        {
           "type": "cast_expression",
           "named": true
         },
@@ -5628,6 +5822,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -5711,6 +5909,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -5798,6 +6000,10 @@
         },
         {
           "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "case_name",
           "named": true
         },
         {
@@ -5893,6 +6099,10 @@
         },
         {
           "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "case_name",
           "named": true
         },
         {
@@ -6029,6 +6239,10 @@
         },
         {
           "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "case_name",
           "named": true
         },
         {
@@ -6265,7 +6479,15 @@
       "required": true,
       "types": [
         {
+          "type": "case_name",
+          "named": true
+        },
+        {
           "type": "named_result",
+          "named": true
+        },
+        {
+          "type": "parameters",
           "named": true
         },
         {
@@ -6297,6 +6519,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -6539,6 +6765,10 @@
       "required": true,
       "types": [
         {
+          "type": "case_name",
+          "named": true
+        },
+        {
           "type": "in_range_type",
           "named": true
         },
@@ -6611,6 +6841,10 @@
         },
         {
           "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "case_name",
           "named": true
         },
         {
@@ -6742,6 +6976,10 @@
         },
         {
           "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "case_name",
           "named": true
         },
         {
@@ -6880,6 +7118,10 @@
           "named": true
         },
         {
+          "type": "case_name",
+          "named": true
+        },
+        {
           "type": "cast_expression",
           "named": true
         },
@@ -6975,6 +7217,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -7063,6 +7309,10 @@
         },
         {
           "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "case_name",
           "named": true
         },
         {
@@ -7248,6 +7498,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -7355,6 +7609,10 @@
           },
           {
             "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
             "named": true
           },
           {
@@ -7520,6 +7778,10 @@
             "named": true
           },
           {
+            "type": "case_name",
+            "named": true
+          },
+          {
             "type": "cast_expression",
             "named": true
           },
@@ -7604,6 +7866,10 @@
         },
         {
           "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "case_name",
           "named": true
         },
         {
@@ -7742,6 +8008,10 @@
         },
         {
           "type": "call_expression",
+          "named": true
+        },
+        {
+          "type": "case_name",
           "named": true
         },
         {
@@ -7978,6 +8248,10 @@
   {
     "type": "as",
     "named": false
+  },
+  {
+    "type": "case_name",
+    "named": true
   },
   {
     "type": "deref",

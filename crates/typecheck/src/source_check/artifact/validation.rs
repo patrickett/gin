@@ -6,7 +6,7 @@ use super::*;
 pub(super) fn field_slots(layers: &Layers<'_>) -> Result<usize, ArtifactError> {
     let mut count = 0usize;
     for node in list(&layers.sig[1])?.iter().chain(list(&layers.inst[2])?) {
-        let fields = record(node, LAYOUT, 18)?;
+        let fields = record(node, LAYOUT, 19)?;
         count = count
             .checked_add(list(&fields[3])?.len())
             .ok_or(shape("field budget"))?;

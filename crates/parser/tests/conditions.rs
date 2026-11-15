@@ -116,7 +116,7 @@ fn is_after_when_still_starts_a_case() {
         panic!("block")
     };
     assert!(matches!(block.statements[0].value, Statement::WhenIs(_)));
-    let full = "f(r Result) in 0 to 1: when r is\n    Failed(_) then 1\n    Done then 0\n";
+    let full = "f(r Result) in 0 to 1: when r is\n    .Failed(_) then 1\n    .Done then 0\n";
     assert!(matches!(parse(full).value, Expr::Match(_)));
 }
 

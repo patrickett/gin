@@ -87,7 +87,7 @@ fn a_value_conditional_on_a_negated_comparison() {
 
 const MODE: &str = "\
 #unrestricted
-Mode is Quiet or Loud or Silent
+Mode is .Quiet or .Loud or .Silent
 
 pick(n in 0 to 9) Mode:
     when n < 3 then return Mode.Quiet
@@ -98,18 +98,18 @@ pick(n in 0 to 9) Mode:
 #[test]
 fn a_value_conditional_on_a_variant_test() {
     ok(&format!(
-        "{MODE}\nvolume(n in 0 to 9) in 0 to 9: return when pick(n) is Loud then 5 else 1\n"
+        "{MODE}\nvolume(n in 0 to 9) in 0 to 9: return when pick(n) is .Loud then 5 else 1\n"
     ));
     // The branch values are checked against the result.
     refused(&format!(
-        "{MODE}\nvolume(n in 0 to 9) in 0 to 4: return when pick(n) is Loud then 5 else 1\n"
+        "{MODE}\nvolume(n in 0 to 9) in 0 to 4: return when pick(n) is .Loud then 5 else 1\n"
     ));
 }
 
 #[test]
 fn a_negated_variant_test_swaps_the_branches() {
     ok(&format!(
-        "{MODE}\nvolume(n in 0 to 9) in 0 to 9: return when not pick(n) is Loud then 1 else 5\n"
+        "{MODE}\nvolume(n in 0 to 9) in 0 to 9: return when not pick(n) is .Loud then 1 else 5\n"
     ));
 }
 
@@ -121,14 +121,14 @@ fn a_variant_test_binds_its_fields_for_the_then_branch() {
 Code is in 0 to 9
 
 #unrestricted
-Outcome is Done or Failure(Code)
+Outcome is .Done or .Failure(Code)
 
 attempt(n in 0 to 9) Outcome:
     when n < 5 then return Outcome.Done
-    return Failure(n as Code)
+    return .Failure(n as Code)
 
-code_of(n in 0 to 9) in 0 to 9: return when attempt(n) is Failure(code) then code else 0
-ignores(n in 0 to 9) in 0 to 1: return when attempt(n) is Failure(_) then 1 else 0
+code_of(n in 0 to 9) in 0 to 9: return when attempt(n) is .Failure(code) then code else 0
+ignores(n in 0 to 9) in 0 to 1: return when attempt(n) is .Failure(_) then 1 else 0
 ";
     ok(source);
 }
@@ -140,13 +140,13 @@ fn an_unnamed_linear_member_cannot_be_passed_over_by_a_conditional() {
 #unrestricted
 Code is in 0 to 9
 
-Outcome is Done or Failure(Code)
+Outcome is .Done or .Failure(Code)
 
 attempt(n in 0 to 9) Outcome:
     when n < 5 then return Outcome.Done
-    return Failure(n as Code)
+    return .Failure(n as Code)
 
-run(n in 0 to 9) in 0 to 1: return when attempt(n) is Done then 1 else 0
+run(n in 0 to 9) in 0 to 1: return when attempt(n) is .Done then 1 else 0
 ";
     refused(source);
 }

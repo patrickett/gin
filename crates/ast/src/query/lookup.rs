@@ -24,6 +24,7 @@ struct Lookup<'syntax> {
     end_touch: bool,
     records: Vec<Record<'syntax>>,
     best: usize,
+    everything: bool,
 }
 
 impl SourceFile {
@@ -41,10 +42,27 @@ impl SourceFile {
     ///
     /// The query assumes the source AST's documented span/containment invariants.
     /// Traversal is iterative, prunes non-touching branches, and never clones AST
-    /// bodies. It scans sibling lists; no edit-stable identity or index is implied.
+    /// bodies. Top-level items use binary search; nested sibling lists are scanned.
     pub fn node_at_offset(&self, offset_bytes: usize) -> Option<NodeAtOffset<'_>> {
         self.text.get(..offset_bytes)?;
         Some(Lookup::new(self, offset_bytes).run())
+    }
+
+    /// Every source node of the file, each parent before its children, paired with the
+    /// index of its parent in the returned list. The root `File` node has no parent.
+    pub fn syntax_nodes(&self) -> Vec<(SyntaxNode<'_>, Option<usize>)> {
+        let mut lookup = Lookup::new(self, 0);
+        lookup.everything = true;
+        let mut index = 0;
+        while index < lookup.records.len() {
+            lookup.children(index);
+            index += 1;
+        }
+        lookup
+            .records
+            .into_iter()
+            .map(|record| (record.node, record.parent))
+            .collect()
     }
 }
 
@@ -72,6 +90,7 @@ impl<'syntax> Lookup<'syntax> {
                 depth: 0,
             }],
             best: 0,
+            everything: false,
         }
     }
 
@@ -97,7 +116,7 @@ impl<'syntax> Lookup<'syntax> {
         assert!(span.end() <= enclosing.end());
         // End-touching ancestors must be visited even when they cannot themselves
         // win: a zero-width missing child may sit exactly at their exclusive end.
-        if span.start() <= self.offset_bytes && self.offset_bytes <= span.end() {
+        if self.everything || span.start() <= self.offset_bytes && self.offset_bytes <= span.end() {
             let depth = self.records[parent].depth + 1;
             self.records.push(Record {
                 node: SyntaxNode { kind, span },
@@ -223,7 +242,12 @@ impl<'syntax> Lookup<'syntax> {
                     self.add(index, Kind::VariantPattern(variant), pattern.span_id);
                 }
                 crate::MatchPattern::Integer(expression) => self.expression(index, expression),
-                crate::MatchPattern::Domain { domain, .. } => self.expression(index, domain),
+                crate::MatchPattern::Domain { binder, domain, .. } => {
+                    if let Some(binder) = binder {
+                        self.name(index, binder);
+                    }
+                    self.expression(index, domain);
+                }
                 crate::MatchPattern::Text(expression) => self.expression(index, expression),
                 crate::MatchPattern::Else { .. } => {}
             },
@@ -421,7 +445,18 @@ impl<'syntax> Lookup<'syntax> {
 
     fn file_children(&mut self, index: usize) {
         let file = self.file;
-        for item in &file.items {
+        let items = if self.everything {
+            file.items.as_slice()
+        } else {
+            let end = file.items.partition_point(|item| {
+                file.span_table.get(item.span_id).start() <= self.offset_bytes
+            });
+            let start = file.items[..end].partition_point(|item| {
+                file.span_table.get(item.span_id).end() < self.offset_bytes
+            });
+            &file.items[start..end]
+        };
+        for item in items {
             self.add(index, Kind::Item(item), item.span_id);
         }
     }
@@ -594,6 +629,8 @@ impl<'syntax> Lookup<'syntax> {
                 }
             }
             Expr::Query { name, .. } => self.name(index, name),
+            Expr::Case { name, .. } => self.expression(index, name),
+            Expr::Within { range, .. } => self.expression(index, range),
             Expr::Literal(_) | Expr::Hole | Expr::Missing => {}
         }
     }

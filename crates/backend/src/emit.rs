@@ -1,6 +1,7 @@
 use diagnostic::Diagnostic;
 use diagnostic::code::CodegenCode;
 use melior::{Context, dialect::DialectRegistry, ir::Module, pass, utility};
+use std::cell::OnceCell;
 use std::path::Path;
 use std::process::Command;
 use strum::Display;
@@ -18,7 +19,7 @@ pub enum Profile {
     Release,
 }
 
-fn codegen_internal(message: impl Into<String>) -> Diagnostic {
+pub(crate) fn codegen_internal(message: impl Into<String>) -> Diagnostic {
     // codegen-internal
     Diagnostic::new(CodegenCode::Internal, message.into())
         .with_help("an internal compiler error occurred")
@@ -75,6 +76,7 @@ impl std::str::FromStr for Profile {
 /// A native compiler that owns an MLIR context and manages the compilation pipeline.
 pub struct NativeCompiler {
     context: Context,
+    mlir_translate: OnceCell<String>,
 }
 
 /// Backend timings for the MLIR->object pipeline.
@@ -89,6 +91,7 @@ impl Default for NativeCompiler {
     fn default() -> Self {
         Self {
             context: Self::create_context(),
+            mlir_translate: OnceCell::new(),
         }
     }
 }
@@ -143,35 +146,14 @@ impl NativeCompiler {
         let _profile = compiler_profile::span(compiler_profile::Phase::NativeEmission);
         let mut symptoms = Vec::new();
         let mut timings = NativeCodegenTimings::default();
-        let mut fixed_module = match self.reparse_for_backend(module) {
-            Ok(module) => module,
-            Err(diagnostic) => {
-                symptoms.push(*diagnostic);
-                return (false, symptoms, timings);
-            }
-        };
-
-        let optimization_profile =
-            compiler_profile::span(compiler_profile::Phase::MlirOptimization);
-        let start = std::time::Instant::now();
-        if !self.optimize(&mut fixed_module, profile, fast, &mut symptoms) {
-            timings.optimization = start.elapsed();
+        let Some(lowered_mlir) =
+            self.prepare_module(module, profile, fast, &mut symptoms, &mut timings)
+        else {
             return (false, symptoms, timings);
-        }
-        timings.optimization = start.elapsed();
-        drop(optimization_profile);
-
+        };
         let lowering_profile = compiler_profile::span(compiler_profile::Phase::LlvmLowering);
         let start = std::time::Instant::now();
-        if !self.lower_to_llvm(&mut fixed_module, &mut symptoms) {
-            timings.lowering = start.elapsed();
-            return (false, symptoms, timings);
-        }
-        timings.lowering = start.elapsed();
-
-        let start = std::time::Instant::now();
-        let lowered_mlir = fixed_module.as_operation().to_string();
-        let Some(llvm_ir) = Self::mlir_to_llvm_ir(&lowered_mlir, &mut symptoms) else {
+        let Some(llvm_ir) = self.mlir_to_llvm_ir(&lowered_mlir, None, &mut symptoms) else {
             timings.lowering += start.elapsed();
             return (false, symptoms, timings);
         };
@@ -190,6 +172,69 @@ impl NativeCompiler {
         );
         timings.object_emission = start.elapsed();
         (ok, symptoms, timings)
+    }
+
+    pub(crate) fn prepare_mlir_text(
+        &self,
+        text: &str,
+        profile: Profile,
+        fast: bool,
+        symptoms: &mut Vec<Diagnostic>,
+    ) -> Option<String> {
+        let Some(module) = Module::parse(&self.context, text) else {
+            symptoms.push(codegen_internal(
+                "Failed to parse MLIR text for native emission",
+            ));
+            return None;
+        };
+        self.prepare_module(
+            &module,
+            profile,
+            fast,
+            symptoms,
+            &mut NativeCodegenTimings::default(),
+        )
+    }
+
+    fn prepare_module(
+        &self,
+        module: &Module,
+        profile: Profile,
+        fast: bool,
+        symptoms: &mut Vec<Diagnostic>,
+        timings: &mut NativeCodegenTimings,
+    ) -> Option<String> {
+        let mut fixed_module = match self.reparse_for_backend(module) {
+            Ok(module) => module,
+            Err(diagnostic) => {
+                symptoms.push(*diagnostic);
+                return None;
+            }
+        };
+
+        let optimization_profile =
+            compiler_profile::span(compiler_profile::Phase::MlirOptimization);
+        let start = std::time::Instant::now();
+        if !self.optimize(&mut fixed_module, profile, fast, symptoms) {
+            timings.optimization = start.elapsed();
+            return None;
+        }
+        timings.optimization = start.elapsed();
+        drop(optimization_profile);
+
+        let lowering_profile = compiler_profile::span(compiler_profile::Phase::LlvmLowering);
+        let start = std::time::Instant::now();
+        if !self.lower_to_llvm(&mut fixed_module, symptoms) {
+            timings.lowering = start.elapsed();
+            return None;
+        }
+        timings.lowering = start.elapsed();
+
+        let start = std::time::Instant::now();
+        let text = fixed_module.as_operation().to_string();
+        timings.lowering += start.elapsed();
+        drop(lowering_profile);
+        Some(text)
     }
 
     /// Run MLIR optimization passes appropriate for the build profile.
@@ -371,13 +416,25 @@ impl NativeCompiler {
 
     /// Translate LLVM-dialect MLIR text to LLVM IR using `mlir-translate`.
     pub(crate) fn mlir_to_llvm_ir(
+        &self,
         mlir_text: &str,
+        split_marker: Option<&str>,
         symptoms: &mut Vec<Diagnostic>,
     ) -> Option<String> {
-        let mlir_translate = Self::find_tool("mlir-translate", symptoms)?;
+        let mlir_translate = match self.mlir_translate.get() {
+            Some(tool) => tool,
+            None => {
+                let tool = Self::find_tool("mlir-translate", symptoms)?;
+                self.mlir_translate.get_or_init(|| tool)
+            }
+        };
 
-        let mut cmd = Command::new(&mlir_translate);
+        let mut cmd = Command::new(mlir_translate);
         cmd.arg("--mlir-to-llvmir");
+        if let Some(marker) = split_marker {
+            cmd.arg(format!("--split-input-file={marker}"));
+            cmd.arg(format!("--output-split-marker={marker}"));
+        }
         let output = run_tool(
             &mut cmd,
             Some(mlir_text.as_bytes()),

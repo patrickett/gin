@@ -241,32 +241,37 @@ fn missing_alternatives_keep_the_type_hole_and_later_declarations() {
 }
 
 #[test]
-fn continuation_is_not_a_general_multiline_expression_rule() {
-    for source in [
-        "value := First\n    or Second\n",
-        "value := First or\n    Second\n",
-        "Choice is First\n    and Second\n",
-        "Choice is First and\n    Second\n",
-        "Choice is First +\n    Second\n",
-        "Choice is Box(First\n    or Second)\n",
+fn an_indented_line_continues_any_expression_like_one_line() {
+    // Indentation, not the operator, decides continuation: each pair parses alike.
+    for (broken, single) in [
+        ("value := First\n    or Second\n", "value := First or Second\n"),
+        ("value := First or\n    Second\n", "value := First or Second\n"),
+        ("Choice is First\n    and Second\n", "Choice is First and Second\n"),
+        ("Choice is First and\n    Second\n", "Choice is First and Second\n"),
+        ("Choice is First +\n    Second\n", "Choice is First + Second\n"),
     ] {
-        let output = parser::parse(source).expect("bounded invalid source");
-        assert!(
-            output.has_errors(),
-            "must not broaden expression grammar: {source}"
-        );
-        assert!(parser::parse_strict(source).is_err(), "{source}");
+        let broken = parser::parse(broken).unwrap();
+        let single = parser::parse(single).unwrap();
+        assert_eq!(broken.has_errors(), single.has_errors());
+        assert_eq!(broken.file.items.len(), single.file.items.len());
     }
 }
 
 #[test]
+fn inside_parentheses_a_leading_or_is_still_a_flaw() {
+    let source = "Choice is Box(First\n    or Second)\n";
+    assert!(parser::parse(source).expect("bounded invalid source").has_errors());
+    assert!(parser::parse_strict(source).is_err());
+}
+
+#[test]
 fn existing_nested_newline_operators_keep_their_written_shape() {
-    for source in [
-        "Choice is (First\n    or Second)\n",
+    assert_same_body(
+        "Choice is (First or Second)\n",
         "Choice is (First or\n    Second)\n",
-    ] {
-        assert_same_body("Choice is (First or Second)\n", source);
-    }
+    );
+    // A line break ends the value inside a group, so a leading `or` there is a flaw (D3).
+    assert!(parser::parse("Choice is (First\n    or Second)\n").unwrap().has_errors());
     assert_same_body(
         "Choice is Box(First or Second)\n",
         "Choice is Box(First or\n    Second)\n",

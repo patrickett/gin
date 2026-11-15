@@ -153,6 +153,14 @@ enum FrameKind {
 }
 
 impl FrameKind {
+    fn opener(&self) -> Option<SpanId> {
+        match self {
+            Self::Group(open) | Self::Call { open, .. } => Some(*open),
+            Self::Collection(collection) => Some(collection.open()),
+            _ => None,
+        }
+    }
+
     fn delimiter(&self) -> Option<Token> {
         match self {
             Self::Group(_) | Self::Call { .. } => Some(Token::ParenClose),
@@ -509,7 +517,19 @@ impl Cursor<'_, '_> {
                 frame.finish_argument(self)?;
                 self.advance()?;
             }
+            Some(close @ (Token::ParenClose | Token::BracketClose)) if delimiter.is_some() => {
+                let (found, expected) = match close {
+                    Token::ParenClose => ("`)`", "`[`"),
+                    _ => ("`]`", "`(`"),
+                };
+                return Err(self.error(&format!("{found} does not close the {expected} before it")));
+            }
             _ if !nested => return frame.finish_root(self).map(Some),
+            _ if frame.kind.opener().is_some_and(|open| self.is_unclosed(open)) => {
+                let open = frame.kind.opener().expect("delimited");
+                self.report_unclosed(open)?;
+                return Err(self.error("unexpected here inside the unclosed delimiter"));
+            }
             _ => return Err(self.error("unsupported syntax or missing argument separator")),
         }
         Ok(None)
@@ -657,7 +677,14 @@ impl Cursor<'_, '_> {
         if matches!(frame.kind, FrameKind::Collection(_)) && !frame.needs_operand() {
             self.collection_newline(frame)?;
         }
-        self.skip_expression_newlines()
+        let ends_group = matches!(frame.kind, FrameKind::Group(open) if !self.is_unclosed(open))
+            && !frame.needs_operand();
+        self.skip_expression_newlines()?;
+        // A line break ends a value, as it does a statement; a group holds one.
+        if ends_group && !matches!(self.current(), Some(Token::ParenClose | Token::BracketClose)) {
+            self.report("a line break inside `( )` ends the value; join the lines")?;
+        }
+        Ok(())
     }
 
     fn close_delimited_expression(&mut self, frames: &mut Vec<Frame>) -> ParseResult<()> {
@@ -710,12 +737,10 @@ impl Cursor<'_, '_> {
                 break;
             };
             self.checkpoint()?;
-            let message = if delimiter == Token::BracketClose {
-                "expected ']' before the end of this expression"
-            } else {
-                "expected ')' before the end of this expression"
-            };
-            self.report(message)?;
+            let open = frames.last().expect("frame").kind.opener().expect("delimited");
+            if delimiter == Token::BracketClose || delimiter == Token::ParenClose {
+                self.report_unclosed(open)?;
+            }
             let close = self.missing_span();
             let frame = frames.pop().expect("nested delimiter");
             let value = self.close_expression(frame, close)?;
@@ -967,6 +992,30 @@ impl Cursor<'_, '_> {
                 let end = name.span_id;
                 return Ok(Value {
                     expression: self.node(Expr::Query { hash, name }, hash, end),
+                    depth: 1,
+                });
+            }
+            // `in 0 to 255`, a member of an `or` list: the range ends at the next `or`. Only
+            // after `or`, or where an `is` body begins its list; elsewhere `in` is no operand.
+            Some(Token::In)
+                if self.position > 0
+                    && matches!(self.tokens[self.position - 1].value, Token::Or | Token::Is) =>
+            {
+                let in_keyword = self.advance()?.span_id;
+                let range = Box::new(self.parse_domain_expression()?);
+                let end = range.span_id;
+                return Ok(Value {
+                    expression: self.node(Expr::Within { in_keyword, range }, in_keyword, end),
+                    depth: 2,
+                });
+            }
+            Some(Token::Dot) if self.peek(1) == Some(Token::Tag) => {
+                let dot = self.advance()?.span_id;
+                let name = self.parse_name()?;
+                let end = name.span_id;
+                let name = Box::new(Spanned::new(Expr::Name(name.value), end));
+                return Ok(Value {
+                    expression: self.node(Expr::Case { dot, name }, dot, end),
                     depth: 1,
                 });
             }

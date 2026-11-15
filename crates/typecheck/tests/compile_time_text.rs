@@ -30,13 +30,13 @@ branch_link(target, input Type, output Type, inputs input) output
 
 const SYMBOL: &str = "\
 #unrestricted
-Symbol is Putchar
-       or Labs
+Symbol is .Putchar
+       or .Labs
 
 Symbol has
     to_string(self): when self is
-        Putchar then 'putchar'
-        Labs then 'labs'
+        .Putchar then 'putchar'
+        .Labs then 'labs'
 ";
 
 fn module(text: &str) -> Result<CheckedSourceModule, SourceCheckError> {
@@ -140,12 +140,12 @@ fn a_target_that_is_not_known_at_compile_time_is_refused() {
 fn text_that_is_not_a_plain_name_is_refused_as_a_target_only() {
     let spaced = "\
 #unrestricted
-Symbol is Putchar or Labs
+Symbol is .Putchar or .Labs
 
 Symbol has
     to_string(self): when self is
-        Putchar then 'two words'
-        Labs then 'labs'
+        .Putchar then 'two words'
+        .Labs then 'labs'
 ";
     module(spaced).unwrap();
     let text = format!(
@@ -179,12 +179,12 @@ fn text_is_not_a_number() {
 fn the_arms_of_a_match_agree_on_text() {
     let mixed = "\
 #unrestricted
-Symbol is Putchar or Labs
+Symbol is .Putchar or .Labs
 
 Symbol has
     to_string(self): when self is
-        Putchar then 'putchar'
-        Labs then 1
+        .Putchar then 'putchar'
+        .Labs then 1
 ";
     rejects(mixed, SourceCheckError::Type);
 }

@@ -196,7 +196,6 @@ fn group_paths_preserve_spacing_and_missing_parts_without_resolving_them() {
         "f(x ref{root..part} Item): return x",
         "f(x ref{root.} Item): return x",
         "f(x own{root} Item): return x",
-        "Alias is ref{root\n    .part} Item",
         "Alias is ref @{root} Item",
         "Alias is own{root} Item",
     ] {

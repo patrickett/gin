@@ -171,7 +171,7 @@ fn one_line_conditionals_and_subject_cases_are_unchanged() {
     let source = "f(r Result) in 0 to 1:\n  return when r is Failed(e) then 1 else 0\n";
     let file = parser::parse_strict(source).unwrap();
     assert!(matches!(returned(&file).value, Expr::Conditional(_)));
-    let source = "f(r Result) in 0 to 1:\n  return when r is\n    Failed(e) then 1\n    Fine then 0\n";
+    let source = "f(r Result) in 0 to 1:\n  return when r is\n    Failed(e) then 1\n    .Fine then 0\n";
     let file = parser::parse_strict(source).unwrap();
     assert!(matches!(returned(&file).value, Expr::Match(_)));
 }
@@ -188,4 +188,38 @@ fn every_chain_token_is_a_query_child_in_source_order() {
     assert_eq!(kind("else"), "ElseKeyword");
     let hit = file.node_at_offset(offset("then 2")).unwrap();
     assert!(hit.ancestors.iter().any(|node| format!("{:?}", node.kind) == "Chain"));
+}
+
+#[test]
+fn the_else_may_sit_under_the_last_arms_then() {
+    let source = "\
+f(x in 0 to 9) in 0 to 9:
+    return when
+        x < 2 then 0
+        x < 5 then 1
+              else x
+";
+    let file = parser::parse_strict(source).unwrap();
+    let chain = chain(returned(&file));
+    let text = |span| file.span_table.get(span).extract(source);
+    assert_eq!(chain.arms.len(), 2);
+    assert_eq!(text(chain.arms[1].span_id), "x < 5 then 1");
+    assert_eq!(text(chain.else_keyword), "else");
+    assert_eq!(text(chain.otherwise.span_id), "x");
+}
+
+#[test]
+fn an_else_joined_to_an_arm_before_the_last_is_a_flaw() {
+    let source = "\
+f(x in 0 to 9) in 0 to 9:
+    return when
+        x < 2 then 0
+              else x
+        x < 5 then 1
+";
+    let flaws = parser::parse_strict(source).unwrap_err();
+    assert!(
+        flaws.iter().any(|d| d.message.contains("expected the condition arms to end after 'else'")),
+        "{flaws:?}"
+    );
 }

@@ -75,6 +75,7 @@ impl<'a> Checker<'a> {
                     !matches!(ty, SourceType::Integer { .. } | SourceType::Unit | SourceType::Text)
                 });
                 self.module.layouts.push(Layout {
+                    is_case: false,
                     origin,
                     schema: CheckedSourceAggregate {
                         name,
@@ -676,10 +677,10 @@ mod tests {
     #[test]
     fn recursive_sequence_views_survive_inference_opaque_calls_and_import_compaction() {
         let library_text = concat!(
-            "Big is A or B or C\nFlag is Seen\n",
+            "Big is .A or .B or .C\nFlag is Seen\n",
             "Box(element) has value element\n",
             "opaque(element Type, value element) element: return value\n",
-            "make() (Big, [Big; 1], (Big,)): return (A, [A], (A,))\n",
+            "make() (Big, [Big; 1], (Big,)): return (.A, [.A], (.A,))\n",
         );
         let library_source = parser::parse_strict(library_text).unwrap();
         let library =
@@ -696,8 +697,8 @@ mod tests {
             "  array: values.[1]\n",
             "  nested: values.2\n",
             "  observed Flag: when value is\n",
-            "    A then Seen\n",
-            "    B then Seen\n",
+            "    .A then .Seen\n",
+            "    .B then .Seen\n",
         );
         let incomplete = format!("{prefix}  return (observed, array, nested)\n");
         let source = parser::parse_strict(&incomplete).unwrap();
@@ -705,7 +706,7 @@ mod tests {
             check_module("client", &source, &[&library], crate::Limits::default()).unwrap_err(),
             SourceCheckError::Type
         );
-        let complete = format!("{prefix}    C then Seen\n  return (observed, array, nested)\n");
+        let complete = format!("{prefix}    .C then .Seen\n  return (observed, array, nested)\n");
         let source = parser::parse_strict(&complete).unwrap();
         let client =
             check_module("client", &source, &[&library], crate::Limits::default()).unwrap();
@@ -717,22 +718,22 @@ mod tests {
         for (big, literal, extraction) in [
             (
                 "([Big; 1],)",
-                "([A],)",
+                "([.A],)",
                 "  row: values.0\n  value: row.[0]\n",
             ),
             (
                 "[(Big,); 1]",
-                "[(A,)]",
+                "[(.A,)]",
                 "  row: values.[0]\n  value: row.0\n",
             ),
             (
                 "((Big,),)",
-                "((A,),)",
+                "((.A,),)",
                 "  row: values.0\n  value: row.0\n",
             ),
         ] {
             let library_text = format!(
-                "Big is A or B or C\nFlag is Seen\n\
+                "Big is .A or .B or .C\nFlag is .Seen\n\
                  Box(element) has value element\n\
                  make() {big}: return {literal}\n"
             );
@@ -745,14 +746,14 @@ mod tests {
             );
             let prefix = format!(
                 "use library Big, Flag, Box, make\nobserve() Flag:\n\
-                 {bindings}{extraction}  seen Flag: when value is\n    A then Seen\n    B then Seen\n"
+                 {bindings}{extraction}  seen Flag: when value is\n    .A then .Seen\n    .B then .Seen\n"
             );
             let source = parser::parse_strict(&format!("{prefix}  return seen\n")).unwrap();
             assert_eq!(
                 check_module("client", &source, &[&library], crate::Limits::default()).unwrap_err(),
                 SourceCheckError::Type
             );
-            let complete = format!("{prefix}    C then Seen\n  return seen\n");
+            let complete = format!("{prefix}    .C then .Seen\n  return seen\n");
             let source = parser::parse_strict(&complete).unwrap();
             let client =
                 check_module("client", &source, &[&library], crate::Limits::default()).unwrap();

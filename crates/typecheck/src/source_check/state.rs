@@ -43,6 +43,8 @@ pub(super) struct ModuleState<'a> {
     /// Origin of each imported function, aligned with the tail of `functions`:
     /// entry `i` is table index `functions.len() - imported.len() + i`.
     pub(super) imported: Vec<(u32, u32)>,
+    pub(super) function_remaps: Vec<Rc<[usize]>>,
+    pub(super) imported_names: std::collections::HashMap<symbols::Sym, usize>,
     /// Functions marked `#instruction`, with their mnemonics.
     pub(super) instructions: Vec<(&'a Binding, String)>,
     /// Functions marked `#load` or `#store`.
@@ -50,6 +52,9 @@ pub(super) struct ModuleState<'a> {
     /// Variants a union declared itself: (union schema, bare name, layout). Not in
     /// `type_names`: a variant is found through its union.
     pub(super) union_variants: Vec<(usize, &'a str, usize)>,
+    /// The number case of a declared union and the ranges written as its members, merged into
+    /// its payload once every range's layout is compiled.
+    pub(super) number_cases: Vec<(usize, Vec<SourceType>)>,
     /// The payload type written in `Variant(Type)` for a variant a union declares, by layout.
     pub(super) variant_payloads: Vec<(usize, Vec<(&'a str, &'a Expression)>)>,
     /// The names of the payload fields of the variants unions and functions declared, by layout,

@@ -184,14 +184,14 @@ fn a_shared_borrow_is_not_changed_by_the_loop() {
 fn a_loop_over_a_fixed_sequence_still_consumes_it() {
     let source = "\
 Token has number in 0 to 16
-Element is Empty or Token(Token)
+Element is .Empty or .Token(Token)
 finish(token Token):
     Token(number) := token
     return
 consume(value Element):
     return when value is
-        Empty then ()
-        Token(token) then finish(token)
+        .Empty then ()
+        .Token(token) then finish(token)
 drain(values (Element, Element)):
     for value in values do
         consume(value)

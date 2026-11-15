@@ -257,7 +257,7 @@ impl Surface {
         let mut layouts = BTreeMap::new();
         for node in list(&sig[1])? {
             let node = x.node(node)?;
-            let fields = record(&node, LAYOUT, 18)?.to_vec();
+            let fields = record(&node, LAYOUT, 19)?.to_vec();
             let (home, name) = item_key(&fields[0])?;
             let version = if home.version.is_empty() {
                 String::new()

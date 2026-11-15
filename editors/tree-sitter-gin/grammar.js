@@ -263,8 +263,11 @@ module.exports = grammar({
     variant: ($) =>
       choice(
         $.numbered_variant,
-        seq(choice(prec(3, seq($.type_identifier, $.parameters)), $.tag, $.literal), optional(seq("-", ">", $._type_hint))),
+        seq(choice(prec(3, seq($.type_identifier, $.parameters)), prec(3, seq($.case_name, $.parameters)), $.case_name, $.tag, $.literal), optional(seq("-", ">", $._type_hint))),
       ),
+
+    // `.Name`: a case named against its context, declared by the `or` list it is written in.
+    case_name: ($) => token(seq(".", /[A-Z][A-Za-z0-9_]*/)),
 
     numbered_variant: ($) => prec.right(seq(
       choice(prec(3, seq($.type_identifier, $.parameters)), $.tag),
@@ -379,9 +382,11 @@ module.exports = grammar({
     unit_type: ($) => seq("(", ")"),
 
     type_union: ($) => prec.left(seq(
-      choice($.tag, alias($.identifier, $.type_variable), $.proof_result_type, $.named_result),
-      repeat1(seq("or", choice($.tag, alias($.identifier, $.type_variable), $.proof_result_type, $.named_result))),
+      choice($.tag, $._case_member, alias($.identifier, $.type_variable), $.proof_result_type, $.named_result),
+      repeat1(seq("or", choice($.tag, $._case_member, alias($.identifier, $.type_variable), $.proof_result_type, $.named_result))),
     )),
+
+    _case_member: ($) => choice(prec(3, seq($.case_name, $.parameters)), prec(2, $.case_name)),
 
     proof_result_type: ($) => prec(1, seq($.tag, "thus", $.proof_proposition)),
     proof_proposition: ($) => choice(
@@ -460,7 +465,7 @@ module.exports = grammar({
       choice($.use_statement, $.bind_statement, $.destructure_statement, $.unassigned_binding, $.aggregate_set, $.buf_set, $.record_set, $.return_statement, $._expression),
 
     destructure_statement: ($) => seq(
-      field("type", choice($.type_identifier, $.self_type)),
+      field("type", choice($.type_identifier, $.self_type, $.case_name)),
       field("fields", $.argument_list),
       ":=",
       field("value", $._expression),
@@ -532,7 +537,11 @@ module.exports = grammar({
     pattern: ($) => choice($.identifier, seq("(", $.identifier, ")")),
 
     is_pattern: ($) =>
-      choice($.tag, $.identifier, $.literal, $.in_range_type, prec(1, $.list_pattern), $.unit_type),
+      choice($.tag, $.case_pattern, $.identifier, $.literal, $.in_range_type, prec(1, $.list_pattern), $.unit_type),
+
+    // `Maybe(Point).None`: the case of one instance of a union.
+    case_pattern: ($) =>
+      prec(3, seq(optional(field("union", choice($.type_application, $.type_identifier))), $.case_name, optional($.argument_list))),
 
     list_pattern: ($) =>
       seq(
@@ -567,6 +576,7 @@ module.exports = grammar({
         $.format_string,
         $.literal,
         $.self_type,
+        $.case_name,
         $.type_identifier,
         $.identifier,
       ),
@@ -684,6 +694,7 @@ module.exports = grammar({
             "function",
             choice(
               $.member_expression,
+              $.case_name,
               $.type_identifier,
               $.self_type,
               $.identifier,
@@ -743,7 +754,7 @@ module.exports = grammar({
     interpolation: ($) => seq(token.immediate("\\("), $._expression, ")"),
     escape_sequence: ($) => token.immediate(seq("\\", /./)),
 
-    path: ($) => sep1(".", $.identifier),
+    path: ($) => prec.right(sep1(".", $.identifier)),
 
     literal: ($) => choice($.float, $.number, $.string),
 

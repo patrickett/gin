@@ -8,12 +8,12 @@ third(value in -16 to 0) in -16 to 0 and = value: return value
 ";
 
 const WORLDS: &str = "\
-Slot(element) is Empty or Full(element)
+Slot(element) is .Empty or .Full(element)
 identity(element Type, value element) element: return value
 rebuild(element Type, slot Slot(element)) Slot(element):
     return when slot is
-        Empty then Empty
-        Full(value) then Full(value)
+        .Empty then .Empty
+        .Full(value) then .Full(value)
 swap(element Type, pair (Slot(element), Slot(element))) (Slot(element), Slot(element)):
     first: pair.0
     second: pair.[1]
@@ -109,16 +109,20 @@ fn budget(flow: bool, amount: u32) -> Limits {
 
 #[test]
 fn shared_work_and_flow_boundaries_are_characterized_before_state_moves() {
+    // 2026-11-11: a case with no payload of a generic union is made per argument, and
+    // a value meeting a union asks for its number case, and a `when` notes the
+    // local it reads (`sums.rs`). Before that, work moved when names are interned once per check (`symbols.rs`): each file's spellings are charged once, and a declaration is found through a symbol index instead of string comparisons.
+    // 2026-11-15: worlds 6707 -> 6729, imports 2433 -> 2435: a union may hold two instances of one case (`Maybe(Maybe(Point))`), so `when` arms and tests name a case by its instance (`sums.rs`, `body.rs`).
     let dependency = dependency();
     let cases = [
-        ("scalars", SCALARS, &[][..], (834, 3)),
+        ("scalars", SCALARS, &[][..], (937, 3)),
         // 7218 -> 7219: every type name looked up first asks the (empty) alias list.
         // 7247 -> 6703 (flow 138 -> 135), 2026-11-04: `Slot` declares its own variants, so the
         // fixture no longer declares the records `Empty` and `Full`.
-        ("worlds", WORLDS, &[][..], (6703, 135)),
+        ("worlds", WORLDS, &[][..], (6729, 135)),
         // 2226 -> 2227: a constant stored by a transition is given an identity (one charge).
-        ("integers", INTEGERS, &[][..], (2227, 12)),
-        ("imports", CLIENT, &[&dependency][..], (2607, 19)),
+        ("integers", INTEGERS, &[][..], (2268, 12)),
+        ("imports", CLIENT, &[&dependency][..], (2435, 19)),
     ];
     for (name, text, dependencies, expected) in cases {
         let work = minimum(text, dependencies, false);

@@ -105,9 +105,9 @@ make(left Small) Pair(Small): return Pair(right: Phantom, left)
 fn mixed_shorthand_and_named_arguments_preserve_variant_payloads() {
     let source = "Spent has
 Taken(element) has value element, slot Spent
-Result(element) is Gone or Taken(Taken(element))
+Result(element) is .Gone or .Taken(Taken(element))
 take(element Type, value element) Result(element):
-    return Taken(Taken(slot: Spent, value))
+    return .Taken(Taken(slot: Spent, value))
 ";
     check(source).unwrap();
 }
@@ -163,7 +163,7 @@ bad(value in 0 to 16, other in 0 to 16) Only: return Only({argument})
 fn shorthand_moves_an_owned_value_once_and_does_not_allow_duplication() {
     let source = "Full(element) has value element
 forward(element Type, value element) Full(element):
-    return Full(value)
+    return .Full(value)
 ";
     check(source).unwrap();
     let duplicated = "Pair(element) has left element, right element

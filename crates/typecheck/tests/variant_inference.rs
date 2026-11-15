@@ -7,7 +7,7 @@ fn run(text: &str) -> Result<(), typecheck::SourceCheckFailure> {
     check_file_diagnostic(&file, Limits::default()).map(|_| ())
 }
 
-const SLOT: &str = "#unrestricted\nScalar is in 0 to 9\n\nSlot(element) is Empty or Full(element)\n\nBuffer(element) has\n    target Slot(element)\n    rest Slot(element)\n\n";
+const SLOT: &str = "#unrestricted\nScalar is in 0 to 9\n\nSlot(element) is .Empty or .Full(element)\n\nBuffer(element) has\n    target Slot(element)\n    rest Slot(element)\n\n";
 
 fn accepts(tail: &str) {
     let text = format!("{SLOT}{tail}");
@@ -18,8 +18,8 @@ fn accepts(tail: &str) {
 
 #[test]
 fn a_bare_variant_in_a_generic_record_constructor_infers_the_type_argument() {
-    accepts("make(n Scalar) Buffer(Scalar): return Buffer(target: Full(n), rest: Empty)\n");
-    accepts("make(n Scalar) Buffer(Scalar):\n    b: Buffer(target: Full(n), rest: Empty)\n    return b\n");
+    accepts("make(n Scalar) Buffer(Scalar): return Buffer(target: .Full(n), rest: .Empty)\n");
+    accepts("make(n Scalar) Buffer(Scalar):\n    b: Buffer(target: .Full(n), rest: .Empty)\n    return b\n");
 }
 
 #[test]

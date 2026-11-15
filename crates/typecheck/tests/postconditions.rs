@@ -131,7 +131,7 @@ fn a_contract_reaches_callers_in_other_files() {
     use typecheck::check_module_files;
     let files: Vec<_> = [
         "reset(x mut in 0 to 9) where x :: 0:\n  x :: 0\n  return\n",
-        "f(a in 0 to 9) in 0 to 0:\n  n in 0 to 9: a\n  reset(n)\n  return n\n",
+        "use reset\n\nf(a in 0 to 9) in 0 to 0:\n  n in 0 to 9: a\n  reset(n)\n  return n\n",
     ]
     .iter()
     .enumerate()

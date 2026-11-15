@@ -1590,6 +1590,27 @@
                   }
                 },
                 {
+                  "type": "PREC",
+                  "value": 3,
+                  "content": {
+                    "type": "SEQ",
+                    "members": [
+                      {
+                        "type": "SYMBOL",
+                        "name": "case_name"
+                      },
+                      {
+                        "type": "SYMBOL",
+                        "name": "parameters"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "case_name"
+                },
+                {
                   "type": "SYMBOL",
                   "name": "tag"
                 },
@@ -1627,6 +1648,22 @@
           ]
         }
       ]
+    },
+    "case_name": {
+      "type": "TOKEN",
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "STRING",
+            "value": "."
+          },
+          {
+            "type": "PATTERN",
+            "value": "[A-Z][A-Za-z0-9_]*"
+          }
+        ]
+      }
     },
     "numbered_variant": {
       "type": "PREC_RIGHT",
@@ -2754,6 +2791,10 @@
                 "name": "tag"
               },
               {
+                "type": "SYMBOL",
+                "name": "_case_member"
+              },
+              {
                 "type": "ALIAS",
                 "content": {
                   "type": "SYMBOL",
@@ -2789,6 +2830,10 @@
                       "name": "tag"
                     },
                     {
+                      "type": "SYMBOL",
+                      "name": "_case_member"
+                    },
+                    {
                       "type": "ALIAS",
                       "content": {
                         "type": "SYMBOL",
@@ -2812,6 +2857,36 @@
           }
         ]
       }
+    },
+    "_case_member": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "PREC",
+          "value": 3,
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "case_name"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "parameters"
+              }
+            ]
+          }
+        },
+        {
+          "type": "PREC",
+          "value": 2,
+          "content": {
+            "type": "SYMBOL",
+            "name": "case_name"
+          }
+        }
+      ]
     },
     "proof_result_type": {
       "type": "PREC",
@@ -3855,6 +3930,10 @@
               {
                 "type": "SYMBOL",
                 "name": "self_type"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "case_name"
               }
             ]
           }
@@ -4791,6 +4870,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "case_pattern"
+        },
+        {
+          "type": "SYMBOL",
           "name": "identifier"
         },
         {
@@ -4814,6 +4897,56 @@
           "name": "unit_type"
         }
       ]
+    },
+    "case_pattern": {
+      "type": "PREC",
+      "value": 3,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "FIELD",
+                "name": "union",
+                "content": {
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "SYMBOL",
+                      "name": "type_application"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "type_identifier"
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "BLANK"
+              }
+            ]
+          },
+          {
+            "type": "SYMBOL",
+            "name": "case_name"
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "argument_list"
+              },
+              {
+                "type": "BLANK"
+              }
+            ]
+          }
+        ]
+      }
     },
     "list_pattern": {
       "type": "SEQ",
@@ -4960,6 +5093,10 @@
         {
           "type": "SYMBOL",
           "name": "self_type"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "case_name"
         },
         {
           "type": "SYMBOL",
@@ -5997,6 +6134,10 @@
                 },
                 {
                   "type": "SYMBOL",
+                  "name": "case_name"
+                },
+                {
+                  "type": "SYMBOL",
                   "name": "type_identifier"
                 },
                 {
@@ -6661,29 +6802,33 @@
       }
     },
     "path": {
-      "type": "SEQ",
-      "members": [
-        {
-          "type": "SYMBOL",
-          "name": "identifier"
-        },
-        {
-          "type": "REPEAT",
-          "content": {
-            "type": "SEQ",
-            "members": [
-              {
-                "type": "STRING",
-                "value": "."
-              },
-              {
-                "type": "SYMBOL",
-                "name": "identifier"
-              }
-            ]
+      "type": "PREC_RIGHT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "SYMBOL",
+            "name": "identifier"
+          },
+          {
+            "type": "REPEAT",
+            "content": {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "."
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "identifier"
+                }
+              ]
+            }
           }
-        }
-      ]
+        ]
+      }
     },
     "literal": {
       "type": "CHOICE",

@@ -39,7 +39,7 @@ Type is Primitive(width BigInt, signed Bool)
 
 NamedTy has name String, ty Type
 VariantShape has name String, fields List(NamedTy)
-Bool is True or False
+Bool is .True or .False
 BigInt is in 0 to 18446744073709551615
 List(x) has pointer @x, length BigInt
 String has bytes List(BigInt)
@@ -72,7 +72,7 @@ Type is Primitive(width BigInt, signed Bool)
 
 NamedTy has name String, ty Type
 VariantShape has name String, fields List(NamedTy)
-Bool is True or False
+Bool is .True or .False
 BigInt is in 0 to 18446744073709551615
 List(x) has pointer @x, length BigInt
 String has bytes List(BigInt)

@@ -58,9 +58,9 @@ impl<'a> Checker<'a> {
         let SourceType::Aggregate { id } = subject.ty else {
             return Err(SourceCheckError::Type);
         };
-        let active = self.module.instances[id as usize].schema();
-        let schema = self.pattern_schema(pattern, test.pattern.span_id, &variants)?;
-        let matched = schema == active;
+        let schema = self.module.instances[id as usize].schema();
+        let named = self.pattern_case(pattern, test.pattern.span_id, &variants, subject.sum)?;
+        let matched = named == subject.ty;
         if matched != negated {
             // The `then` branch. A matching pattern consumes the subject and binds its fields.
             if matched {

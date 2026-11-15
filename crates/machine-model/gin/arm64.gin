@@ -108,7 +108,7 @@ Machine has
     x2 Register
 
 -- an operand names a register; it holds nothing, so it can be named any number of times
-ArmRegister is X0 or X1 or X2
+ArmRegister is .X0 or .X1 or .X2
 
 -- the machine, handed back with the value read from it
 Read has
@@ -121,9 +121,9 @@ read_register(machine Machine, name ArmRegister) Read:
     Register(c1) := x1
     Register(c2) := x2
     return when name is
-        X0 then Read(machine: Machine(x0: Register(contents: c0), x1: Register(contents: c1), x2: Register(contents: c2)), value: c0)
-        X1 then Read(machine: Machine(x0: Register(contents: c0), x1: Register(contents: c1), x2: Register(contents: c2)), value: c1)
-        X2 then Read(machine: Machine(x0: Register(contents: c0), x1: Register(contents: c1), x2: Register(contents: c2)), value: c2)
+        .X0 then Read(machine: Machine(x0: Register(contents: c0), x1: Register(contents: c1), x2: Register(contents: c2)), value: c0)
+        .X1 then Read(machine: Machine(x0: Register(contents: c0), x1: Register(contents: c1), x2: Register(contents: c2)), value: c1)
+        .X2 then Read(machine: Machine(x0: Register(contents: c0), x1: Register(contents: c1), x2: Register(contents: c2)), value: c2)
 
 write_register(machine Machine, name ArmRegister, value Word) Machine:
     Machine(x0, x1, x2) := machine
@@ -131,9 +131,9 @@ write_register(machine Machine, name ArmRegister, value Word) Machine:
     Register(c1) := x1
     Register(c2) := x2
     return when name is
-        X0 then Machine(x0: Register(contents: value), x1: Register(contents: c1), x2: Register(contents: c2))
-        X1 then Machine(x0: Register(contents: c0), x1: Register(contents: value), x2: Register(contents: c2))
-        X2 then Machine(x0: Register(contents: c0), x1: Register(contents: c1), x2: Register(contents: value))
+        .X0 then Machine(x0: Register(contents: value), x1: Register(contents: c1), x2: Register(contents: c2))
+        .X1 then Machine(x0: Register(contents: c0), x1: Register(contents: value), x2: Register(contents: c2))
+        .X2 then Machine(x0: Register(contents: c0), x1: Register(contents: c1), x2: Register(contents: value))
 
 -- the three operations, each stored in a Word and so each modulo 2^64
 sum(a Word, b Word) Word: return a + b

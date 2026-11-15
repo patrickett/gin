@@ -24,7 +24,7 @@ const OUTCOME: &str = "\
 Code is in 0 to 9
 
 #unrestricted
-Outcome is Done or Failure(Code)
+Outcome is .Done or .Failure(Code)
 ";
 
 fn case(arms: &str, result: &str) -> String {
@@ -34,7 +34,7 @@ fn case(arms: &str, result: &str) -> String {
 #[test]
 fn a_guarded_arm_falls_to_an_arm_without_one() {
     ok(&case(
-        "    Done then 0\n    Failure(c) and c < 5 then 1\n    Failure(c) then 2\n",
+        "    .Done then 0\n    .Failure(c) and c < 5 then 1\n    .Failure(c) then 2\n",
         "0 to 2",
     ));
 }
@@ -43,11 +43,11 @@ fn a_guarded_arm_falls_to_an_arm_without_one() {
 fn the_binders_are_in_scope_in_the_guard_and_the_body() {
     // `c < 5` is assumed in the body, so `c` fits `0 to 4`.
     ok(&case(
-        "    Done then 0\n    Failure(c) and c < 5 then c\n    Failure(c) then 0\n",
+        "    .Done then 0\n    .Failure(c) and c < 5 then c\n    .Failure(c) then 0\n",
         "0 to 4",
     ));
     refused(&case(
-        "    Done then 0\n    Failure(c) and c < 6 then c\n    Failure(c) then 0\n",
+        "    .Done then 0\n    .Failure(c) and c < 6 then c\n    .Failure(c) then 0\n",
         "0 to 4",
     ));
 }
@@ -55,7 +55,7 @@ fn the_binders_are_in_scope_in_the_guard_and_the_body() {
 #[test]
 fn the_arm_after_the_guard_is_still_checked() {
     refused(&case(
-        "    Done then 0\n    Failure(c) and c < 5 then c\n    Failure(c) then c\n",
+        "    .Done then 0\n    .Failure(c) and c < 5 then c\n    .Failure(c) then c\n",
         "0 to 4",
     ));
 }
@@ -63,34 +63,34 @@ fn the_arm_after_the_guard_is_still_checked() {
 #[test]
 fn several_guards_try_in_order() {
     ok(&case(
-        "    Done then 0\n    Failure(c) and c < 3 then 1\n    Failure(c) and c < 6 then 2\n    Failure(c) then 3\n",
+        "    .Done then 0\n    .Failure(c) and c < 3 then 1\n    .Failure(c) and c < 6 then 2\n    .Failure(c) then 3\n",
         "0 to 3",
     ));
     refused(&case(
-        "    Done then 0\n    Failure(c) and c < 3 then 1\n    Failure(c) and c < 6 then 4\n    Failure(c) then 3\n",
+        "    .Done then 0\n    .Failure(c) and c < 3 then 1\n    .Failure(c) and c < 6 then 4\n    .Failure(c) then 3\n",
         "0 to 3",
     ));
 }
 
 #[test]
 fn a_guard_does_not_cover_its_member() {
-    refused(&case("    Done then 0\n    Failure(c) and c < 5 then 1\n", "0 to 1"));
+    refused(&case("    .Done then 0\n    .Failure(c) and c < 5 then 1\n", "0 to 1"));
     // The unguarded arm may come first only when nothing follows it for the member.
     refused(&case(
-        "    Done then 0\n    Failure(c) then 2\n    Failure(c) and c < 5 then 1\n",
+        "    .Done then 0\n    .Failure(c) then 2\n    .Failure(c) and c < 5 then 1\n",
         "0 to 2",
     ));
 }
 
 #[test]
 fn a_guard_on_the_only_arm_for_a_member_still_needs_a_default() {
-    refused(&case("    Done and 1 < 2 then 0\n    Failure(c) then 1\n", "0 to 1"));
+    refused(&case("    .Done and 1 < 2 then 0\n    .Failure(c) then 1\n", "0 to 1"));
 }
 
 #[test]
 fn a_binder_of_another_arm_is_not_in_scope_in_a_guard() {
     refused(&case(
-        "    Done and c < 5 then 0\n    Done then 0\n    Failure(c) then 1\n",
+        "    .Done and c < 5 then 0\n    .Done then 0\n    .Failure(c) then 1\n",
         "0 to 1",
     ));
 }
@@ -98,7 +98,7 @@ fn a_binder_of_another_arm_is_not_in_scope_in_a_guard() {
 #[test]
 fn two_arms_without_guards_for_one_member_are_refused() {
     refused(&case(
-        "    Done then 0\n    Failure(c) then 1\n    Failure(c) then 2\n",
+        "    .Done then 0\n    .Failure(c) then 1\n    .Failure(c) then 2\n",
         "0 to 2",
     ));
 }
@@ -106,21 +106,21 @@ fn two_arms_without_guards_for_one_member_are_refused() {
 #[test]
 fn a_guard_may_compare_the_binder_with_a_parameter() {
     ok(&format!(
-        "{OUTCOME}\nf(o Outcome, limit in 0 to 9) in 0 to 2: when o is\n    Done then 0\n    Failure(c) and c < limit then 1\n    Failure(c) then 2\n"
+        "{OUTCOME}\nf(o Outcome, limit in 0 to 9) in 0 to 2: when o is\n    .Done then 0\n    .Failure(c) and c < limit then 1\n    .Failure(c) then 2\n"
     ));
 }
 
 #[test]
 fn a_guarded_case_in_a_statement() {
     ok(&format!(
-        "{OUTCOME}\nf(o Outcome) in 0 to 3:\n    when o is\n        Done then 3\n        Failure(c) and c < 5 then 1\n        Failure(c) then 2\n"
+        "{OUTCOME}\nf(o Outcome) in 0 to 3:\n    when o is\n        .Done then 3\n        .Failure(c) and c < 5 then 1\n        .Failure(c) then 2\n"
     ));
 }
 
 #[test]
 fn a_guard_that_names_a_missing_name_is_refused() {
     refused(&case(
-        "    Done then 0\n    Failure(c) and missing < 5 then 1\n    Failure(c) then 2\n",
+        "    .Done then 0\n    .Failure(c) and missing < 5 then 1\n    .Failure(c) then 2\n",
         "0 to 2",
     ));
 }
@@ -128,7 +128,7 @@ fn a_guard_that_names_a_missing_name_is_refused() {
 #[test]
 fn a_guard_may_be_an_is_test_of_the_binder() {
     ok(&case(
-        "    Done then 0\n    Failure(c) and c is 3 then 1\n    Failure(c) then 2\n",
+        "    .Done then 0\n    .Failure(c) and c is 3 then 1\n    .Failure(c) then 2\n",
         "0 to 2",
     ));
 }

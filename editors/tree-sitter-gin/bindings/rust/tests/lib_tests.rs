@@ -86,7 +86,6 @@ fn inferred_value_parameters_accept_trait_constraints() {
     for source in [
         "reclaim(self, a mut has Allocator): return a.reclaim(self)\n",
         "inspect(a ref has Convert(Word) and Copy): return a.convert\n",
-        include_str!("../../../../../modules/core/alloc/allocator.gin"),
     ] {
         let tree = parser.parse(source, None).unwrap();
         assert!(
@@ -341,7 +340,8 @@ fn while_requires_do_before_its_body() {
 #[test]
 fn aligned_returns_are_rejected_by_the_editor_grammar() {
     let mut parser = parser();
-    for source in ["run Int:\n    value: 1\nreturn value\n"] {
+    {
+        let source = "run Int:\n    value: 1\nreturn value\n";
         let tree = parser.parse(source, None).unwrap();
         assert!(
             tree.root_node().has_error(),

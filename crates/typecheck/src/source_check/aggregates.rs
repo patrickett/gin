@@ -67,7 +67,8 @@ pub(super) enum EvalTask<'a> {
     Sequence(usize, Option<SourceType>),
     LoopNext(Box<loops::Frame<'a>>),
     LoopEnd(Box<loops::Iteration<'a>>),
-    Discard,
+    /// Drop the value of the expression statement at this span.
+    Discard(SpanId),
     Local(&'a Binding, SpanId),
     Bind(&'a Binding, Option<SourceType>),
     /// `(name in Domain: value)`: the value, viewed in the domain; the name is not kept.
@@ -234,17 +235,8 @@ impl<'a> Checker<'a> {
         };
         self.child(item.span_id, declaration.name.span_id)?;
         let name = self.name(&declaration.name)?;
-        self.charge_product(self.item_count(), name.len() + 1)?;
-        let count = self
-            .files
-            .iter()
-            .flat_map(|file| &file.items)
-            .filter(|item| match &item.value {
-                Item::Type(other) => other.name.value == name,
-                Item::Binding(other) => other.name.value == name,
-                _ => false,
-            })
-            .count();
+        let symbol = self.name_symbol(declaration.name.span_id, name)?;
+        let count = self.items_named(symbol)?;
         // A domain or union and the `has` block that gives it methods share one name.
         let members_of = if matches!(declaration.body.value, TypeBody::Has(_)) {
             self.paired_schema(name)
@@ -427,7 +419,7 @@ impl<'a> Checker<'a> {
             edges.push(dependencies);
         }
         self.check_cycles(&edges)?;
-        self.validate_sums()?;
+        self.validate_sums().map_err(|error| self.failure(error, SpanId::INVALID))?;
         for schema in 0..self.module.schemas.len() {
             self.validate_schema_layout(schema)
                 .map_err(|error| self.failure(error, self.module.schemas[schema].body.span_id))?;
@@ -941,6 +933,13 @@ impl<'a> Checker<'a> {
                     // `Union.Variant`: the variant a union declared or references.
                     self.child(expression.span_id, base.span_id)?;
                     self.child(expression.span_id, variant.span_id)?;
+                    // `Maybe(Point).None`: the case of that instance of the union.
+                    if matches!(base.value, Expr::Call { .. }) {
+                        let variant = self.name(variant)?;
+                        let union = self.resolve_type(base, scope)?;
+                        values.push(self.instance_case(union, variant)?);
+                        continue;
+                    }
                     let Expr::Name(union) = &base.value else {
                         return Err(SourceCheckError::Unsupported);
                     };
@@ -1083,8 +1082,11 @@ impl<'a> Checker<'a> {
         // An `#unrestricted` generic type may hold only unrestricted things, so a linear
         // type cannot be passed to it. An argument still generic here is checked when the
         // enclosing signature is instantiated with concrete types.
+        // A case with no payload holds nothing, whatever it is applied to.
         if let CheckedSourceInstanceHead::Nominal { schema } = head
             && self.module.layouts[schema as usize].schema.capability == Capability::Unrestricted
+            && !(self.module.layouts[schema as usize].schema.fields.is_empty()
+                && self.is_declared_variant(schema as usize))
             && let Some(offender) = arguments.iter().find(|argument| {
                 !matches!(argument, SourceType::Generic { .. })
                     && self.capability_of(**argument) != Capability::Unrestricted
@@ -1170,10 +1172,10 @@ impl<'a> Checker<'a> {
             if let SourceType::Sum { id } = actual {
                 let actual = self.sum_variants(id)?;
                 self.charge_product(actual.len(), variants.len())?;
-                if actual.iter().all(|variant| variants.contains(variant)) {
+                if actual.iter().all(|variant| self.case_fits(*variant, &variants)) {
                     return Ok(());
                 }
-            } else if variants.contains(&actual) {
+            } else if self.case_fits(actual, &variants) {
                 return Ok(());
             }
         }
@@ -1914,6 +1916,14 @@ impl<'a> Checker<'a> {
                         });
                     }
                 }
+                // `.Name`: a case of the expected type, never a name in scope.
+                Expr::Case { name, .. } => {
+                    self.child(expression.span_id, name.span_id)?;
+                    self.dotted_use = true;
+                    let value = self.bare_value(name, expected);
+                    self.dotted_use = false;
+                    values.push(value?);
+                }
                 Expr::Name(name)
                     if matches!(expected, Some(SourceType::Integer { .. }))
                         && self.is_borrowed_domain_read(name)? =>
@@ -2137,6 +2147,14 @@ impl<'a> Checker<'a> {
         };
         self.child(expression.span_id, callee.span_id)?;
         self.child(expression.span_id, arguments.span_id)?;
+        // `.Name(...)`: a case of the expected type built with its payload, never a call.
+        if let Expr::Case { name, .. } = &callee.value {
+            self.child(callee.span_id, name.span_id)?;
+            self.dotted_use = true;
+            let tasks = self.construct_tasks(expression, name, arguments, expected, visited, pending, values);
+            self.dotted_use = false;
+            return tasks;
+        }
         self.proof.call_expected = expected;
         if let Some(function) = self.call_target(callee)? {
             return self.call_tasks(
@@ -2184,6 +2202,22 @@ impl<'a> Checker<'a> {
                 values,
             );
         }
+        self.proof.call_expected = None;
+        self.construct_tasks(expression, callee, arguments, expected, visited, pending, values)
+    }
+
+    /// `Type(...)`, `Union.Variant(...)` or a case of the expected type built with its payload.
+    #[allow(clippy::too_many_arguments)]
+    fn construct_tasks(
+        &mut self,
+        expression: &'a Expression,
+        callee: &'a Expression,
+        arguments: &'a Spanned<Vec<Spanned<Argument>>>,
+        expected: Option<SourceType>,
+        visited: bool,
+        pending: &mut Vec<EvalTask<'a>>,
+        values: &mut Vec<Value>,
+    ) -> Result<()> {
         self.proof.call_expected = None;
         let (schema, context) = self.constructor_type(callee, expected)?;
         // `Union.Variant` with no fields is a value, not something to call.
@@ -2256,7 +2290,7 @@ impl<'a> Checker<'a> {
                 },
                 _ => continue,
             };
-            let Some(function) = self.lookup_method(trait_name, &name.value)? else {
+            let Some(function) = self.named_method(trait_name, name)? else {
                 continue;
             };
             self.child(callee.span_id, base.span_id)?;
@@ -2320,9 +2354,19 @@ impl<'a> Checker<'a> {
             // `Slot.Full(x)` on a generic union: the variant of the expected `Slot(Scalar)`.
             if !self.module.layouts[schema].schema.parameters.is_empty() {
                 let found = match expected {
-                    Some(SourceType::Sum { id: sum }) => self.sum_variants(sum)?.into_iter().find(|variant| {
-                        matches!(variant, SourceType::Aggregate { id } if self.module.instances[*id as usize].schema() == schema)
-                    }),
+                    // `Maybe(Point).None` names its instance; `Slot.Full` leaves it to the sum.
+                    Some(SourceType::Sum { id: sum }) => {
+                        let variants = self.sum_variants(sum)?;
+                        let exact = qualified_instance(callee) && variants.contains(&ty);
+                        if exact {
+                            Some(ty)
+                        } else {
+                            variants.into_iter().find(|variant| {
+                                matches!(variant, SourceType::Aggregate { id } if self.module.instances[*id as usize].schema() == schema)
+                            })
+                        }
+                    }
+                    Some(variant) if qualified_instance(callee) && variant == ty => Some(ty),
                     // The second visit is given the variant itself.
                     Some(variant @ SourceType::Aggregate { id })
                         if self.module.instances[id as usize].schema() == schema =>
@@ -2368,7 +2412,12 @@ impl<'a> Checker<'a> {
         };
         let schema = match (&alternatives, named_by_expected) {
             (_, Some(schema)) => schema,
-            (Some(variants), None) => self.resolve_variant(variants, name)?,
+            (Some(variants), None) => {
+                let schema = self.resolve_variant(variants, name)?;
+                let dotted = self.dotted_use;
+                self.dotted_case(schema, dotted, name)?;
+                schema
+            }
             (None, None) => match self.schema(name) {
                 Err(SourceCheckError::UnknownName)
                     if self
@@ -2397,10 +2446,26 @@ impl<'a> Checker<'a> {
         if !self.module.layouts[schema].schema.variants.is_empty() {
             return Err(SourceCheckError::Type);
         }
+        // Of several instances of the case (a union made of an instance of itself), the union's
+        // own: the one made with the union's own arguments.
+        let own_arguments = match expected {
+            Some(SourceType::Sum { id }) => self.module.instances[id as usize].arguments.clone(),
+            _ => Vec::new(),
+        };
         let expected = match alternatives {
-            Some(variants) => variants.into_iter().find(|ty| {
-                matches!(ty, SourceType::Aggregate { id } if self.module.instances[*id as usize].schema() == schema)
-            }),
+            Some(variants) => {
+                let named: Vec<SourceType> = variants
+                    .into_iter()
+                    .filter(|ty| {
+                        matches!(ty, SourceType::Aggregate { id } if self.module.instances[*id as usize].schema() == schema)
+                    })
+                    .collect();
+                named
+                    .iter()
+                    .find(|ty| matches!(ty, SourceType::Aggregate { id } if self.module.instances[*id as usize].arguments == own_arguments))
+                    .or(named.first())
+                    .copied()
+            }
             None => expected,
         };
         let context = match expected {
@@ -2469,7 +2534,15 @@ impl<'a> Checker<'a> {
             let Expr::Call { callee, arguments } = &value.value else {
                 continue;
             };
-            let (Expr::Name(variant), [first]) = (&callee.value, arguments.value.as_slice()) else {
+            let variant = match &callee.value {
+                Expr::Name(variant) => variant,
+                Expr::Case { name, .. } => match &name.value {
+                    Expr::Name(variant) => variant,
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            let [first] = arguments.value.as_slice() else {
                 continue;
             };
             let Argument::Positional(payload) = &first.value else {
@@ -2815,6 +2888,11 @@ impl<'a> Checker<'a> {
     /// Whether `base` is the name of a union rather than a value in scope, so that
     /// `base.Variant` is a variant and not a field.
     pub(super) fn names_union(&mut self, base: &'a Expression) -> Result<bool> {
+        // `Maybe(Point)`: an instance of a union.
+        let base = match &base.value {
+            Expr::Call { callee, .. } => callee,
+            _ => base,
+        };
         let Expr::Name(name) = &base.value else {
             return Ok(false);
         };
@@ -3202,4 +3280,9 @@ mod fact_edge_tests {
         }
         assert_eq!(edges_indexed(&[], &scalars), Ok(Vec::new()));
     }
+}
+
+/// Whether `callee` names a case of one instance of its union (`Maybe(Point).None`).
+fn qualified_instance(callee: &Expression) -> bool {
+    matches!(&callee.value, Expr::Member { base, .. } if matches!(base.value, Expr::Call { .. }))
 }

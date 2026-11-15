@@ -14,8 +14,18 @@ impl PartialEq for Origin {
     }
 }
 
+impl Eq for Origin {}
+
+impl std::hash::Hash for Origin {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&Arc::as_ptr(&self.module), state);
+        std::hash::Hash::hash(&self.declaration, state);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct Layout {
+    pub is_case: bool,
     pub origin: Origin,
     pub schema: CheckedSourceAggregate,
     pub constraints: Vec<Constraint>,
@@ -100,6 +110,7 @@ impl<'a> Checker<'a> {
             let name = self.module.schemas[index].name.value.clone();
             self.module.type_names.push((name.clone(), index));
             self.module.layouts.push(Layout {
+                is_case: false,
                 origin: Origin {
                     module: module.clone(),
                     declaration: index,

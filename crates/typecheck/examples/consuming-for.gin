@@ -1,6 +1,6 @@
 -- Consuming iteration over fixed sequences, not bracket-array or while semantics.
 Token has number in 0 to 16
-Element is Empty or Token(Token)
+Element is .Empty or .Token(Token)
 
 consume(value Token):
     Token(number) := value
@@ -8,8 +8,8 @@ consume(value Token):
 
 consume_element(value Element):
     return when value is
-        Empty then ()
-        Token(token) then consume(token)
+        .Empty then ()
+        .Token(token) then consume(token)
 
 drain(values (Element, Element)):
     for value in values do

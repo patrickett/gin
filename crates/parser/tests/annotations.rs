@@ -312,7 +312,6 @@ fn unsupported_header_shapes_do_not_swallow_later_items() {
         "Thing has method(self ref mut): return self",
         "Thing has method(self) Int: return own Int",
         "f(ref x Int): return x",
-        "value in Byte\n    and < max: 1",
         "f(x is >= 0\n    and < max): return x",
     ] {
         let source = format!("{header}\nlater := 2\n");

@@ -52,10 +52,8 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Unsupported);
         }
         let name = declaration.name.value.as_str();
-        self.charge(self.module.aliases.len() + name.len() + 1)?;
-        if self.module.aliases.iter().any(|alias| alias.name == name) {
-            return Err(SourceCheckError::Duplicate);
-        }
+        self.unique_symbol(name)?;
+        self.reserve_name(name)?;
         self.module.aliases.push(Alias {
             name: name.to_owned(),
             expression: Some(root),

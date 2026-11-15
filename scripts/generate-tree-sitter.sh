@@ -43,3 +43,16 @@ cp "${GRAMMAR_DIR}/queries/highlights.scm" "${VSCODE_QUERIES}/highlights.scm"
 echo "==> wrote ${ZED_WASM}"
 echo "==> wrote ${VSCODE_GIN_WASM}"
 echo "==> wrote ${VSCODE_QUERIES}/highlights.scm"
+
+FLASK_DIR="${ROOT}/editors/tree-sitter-flask"
+ZED_FLASK_WASM="${ROOT}/editors/zed/grammars/flask.wasm"
+ZED_FLASK_QUERIES="${ROOT}/editors/zed/languages/flask"
+
+cd "${FLASK_DIR}"
+"${TREE_SITTER}" generate --abi 14
+"${TREE_SITTER}" test
+"${TREE_SITTER}" build --wasm -o "${ZED_FLASK_WASM}"
+cp "${FLASK_DIR}/queries/highlights.scm" "${ZED_FLASK_QUERIES}/highlights.scm"
+
+echo "==> wrote ${ZED_FLASK_WASM}"
+echo "==> wrote ${ZED_FLASK_QUERIES}/highlights.scm"

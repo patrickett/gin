@@ -78,7 +78,7 @@ fn a_marker_cannot_reach_across_files() {
 fn the_entry_in_a_later_file_indexes_the_whole_module() {
     let files = [
         parser::parse_strict_file("five() in 0 to 16: return 5\n", 0).unwrap(),
-        parser::parse_strict_file("#entry\nmain() in 0 to 16: return five()\n", 1).unwrap(),
+        parser::parse_strict_file("use five\n\n#entry\nmain() in 0 to 16: return five()\n", 1).unwrap(),
     ];
     let module = check_module_files("app", &files, &[], Limits::default()).unwrap();
     assert_eq!(module.checked().entry, Some(1));

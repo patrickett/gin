@@ -128,6 +128,15 @@ fn space_before(tokens: &[Tok], index: usize) -> bool {
     if is_prefix(tokens, index - 1) && next.kind != K::Minus {
         return false;
     }
+    // `.Name`, a case: spaced like an operand where one starts (`return .Empty`, `or .Empty`).
+    // After an operand it is spaced as written: `f(x) .Empty` starts a result, `f(x).field`
+    // reads a member.
+    if next.kind == K::Dot && tokens.get(index + 1).is_some_and(|name| name.kind == K::Tag) {
+        if matches!(prev.kind, K::ParenOpen | K::BracketOpen) {
+            return false;
+        }
+        return !operand_end(prev.kind) || !adjacent;
+    }
     if matches!(
         next.kind,
         K::Comma | K::ColonSemi | K::Colon | K::ParenClose | K::BracketClose | K::Dot
@@ -193,7 +202,7 @@ fn discriminant_operators(file: &SourceFile) -> Vec<(usize, usize)> {
                         pending.push(left);
                         pending.push(right);
                     }
-                    BinaryOperator::Equal if matches!(left.value, Expr::Name(_)) => {
+                    BinaryOperator::Equal if matches!(left.value, Expr::Name(_) | Expr::Case { .. }) => {
                         found.push((operator.resolve_span(&file.span_table).start(), index));
                     }
                     _ => {}
@@ -243,6 +252,58 @@ fn align_discriminants(lines: &[Line], placed: &[usize], built: &mut [Option<Vec
     }
 }
 
+/// Columns from the start of `cells` to the start of `cells[index]`.
+fn offset_of(cells: &[Cell], index: usize) -> usize {
+    cells[..index].iter().enumerate().map(|(n, c)| if n == 0 { 0 } else { c.gap } + c.text.chars().count()).sum::<usize>()
+        + if index == 0 { 0 } else { cells[index].gap }
+}
+
+/// The cell indexes outside brackets.
+fn outside_brackets(cells: &[Cell]) -> Vec<usize> {
+    let mut depth = 0usize;
+    let mut found = Vec::new();
+    for (at, cell) in cells.iter().enumerate() {
+        match cell.kind {
+            K::ParenOpen | K::BracketOpen => depth += 1,
+            K::ParenClose | K::BracketClose => depth = depth.saturating_sub(1),
+            _ if depth == 0 => found.push(at),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// Line up continuation lines that begin with `then` or `else` with what they answer, judged
+/// from the nearest line above that is less indented as written:
+///
+/// * under a branch line `else when ...` (or `then when ...`), under that `when`;
+/// * an `else` under a chain arm `condition then value`, under the arm's `then`.
+///
+/// The lines stay deeper than the line they continue, and lines that were level stay level, so
+/// the parser's layout reads them the same.
+fn align_branches(lines: &[Line], placed: &mut [usize], built: &[Option<Vec<Cell>>]) {
+    for at in 0..lines.len() {
+        let Some(cells) = &built[at] else { continue };
+        if lines[at].is_comment_only() || !matches!(cells[0].kind, K::Then | K::Else) {
+            continue;
+        }
+        let anchor = (0..at)
+            .rev()
+            .find(|&above| built[above].is_some() && !lines[above].is_comment_only() && lines[above].column < lines[at].column);
+        let Some(anchor) = anchor else { continue };
+        let above = built[anchor].as_ref().expect("code line");
+        let top = outside_brackets(above);
+        let kinds: Vec<K> = top.iter().map(|&i| above[i].kind).collect();
+        if matches!(kinds.first(), Some(K::Then | K::Else)) && kinds.get(1) == Some(&K::When) && !kinds[2..].contains(&K::Then) {
+            placed[at] = placed[anchor] + offset_of(above, top[1]);
+        } else if cells[0].kind == K::Else && !kinds.contains(&K::When) && !kinds.contains(&K::Else) {
+            if let Some(then) = top.iter().copied().find(|&i| i > 0 && above[i].kind == K::Then && i + 1 < above.len()) {
+                placed[at] = placed[anchor] + offset_of(above, then);
+            }
+        }
+    }
+}
+
 /// Print `source`, which must use `\n` line endings and parse to `file`.
 pub fn print(source: &str, file: &SourceFile, options: Options) -> String {
     let tokens = scan(source);
@@ -250,7 +311,7 @@ pub fn print(source: &str, file: &SourceFile, options: Options) -> String {
     let fields = field_lines(file);
     let mut indents = Indents::new();
     // New indentation of every line, decided in order because it depends on the lines above.
-    let placed: Vec<usize> = lines
+    let mut placed: Vec<usize> = lines
         .iter()
         .map(|line| {
             if line.is_blank() {
@@ -327,6 +388,7 @@ pub fn print(source: &str, file: &SourceFile, options: Options) -> String {
     if options.align != Align::Off {
         align_discriminants(&lines, &placed, &mut built, &discriminant_operators(file));
     }
+    align_branches(&lines, &mut placed, &built);
     let mut out = String::with_capacity(source.len());
     let mut pending_blank = false;
     let mut wrote_any = false;

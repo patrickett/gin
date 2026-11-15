@@ -209,3 +209,14 @@ fn a_new_top_level_line_cannot_become_an_alias_of_a_closed_import_block() {
         ));
     }
 }
+
+#[test]
+fn a_lone_lowercase_name_is_a_current_module_import() {
+    let output = parser::parse("use five\nuse math\n    add\nuse self\n").unwrap();
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let imports = imports(&output.file);
+    let five = &imports[0].entries[0].value;
+    assert!(matches!(&five.source.value, ImportSource::Current(name) if name.value == "five"));
+    assert!(matches!(&imports[1].entries[0].value.source.value, ImportSource::Module(_)));
+    assert!(matches!(&imports[2].entries[0].value.source.value, ImportSource::Module(_)));
+}

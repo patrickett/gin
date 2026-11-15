@@ -41,6 +41,10 @@ pub enum SourceCheckCode {
     WorldLimit,
     /// An explicit `#todo` hole: accepted, and runs until it is reached.
     Hole,
+    /// A statement's value is dropped without `_:`.
+    UnusedValue,
+    /// A function's last line is `return value`, which the value alone says.
+    RedundantReturn,
 }
 
 impl Prefix for SourceCheckCode {
@@ -52,7 +56,10 @@ impl Prefix for SourceCheckCode {
 impl Code for SourceCheckCode {
     fn category(&self) -> crate::Category {
         match self {
-            Self::RedundantTerminal | Self::UnreachableCode | Self::Hole => crate::Category::Warn,
+            Self::RedundantTerminal | Self::UnreachableCode | Self::Hole | Self::UnusedValue
+            | Self::RedundantReturn => {
+                crate::Category::Warn
+            }
             _ => crate::Category::Flaw,
         }
     }
@@ -91,6 +98,8 @@ impl Code for SourceCheckCode {
             Self::UnneededAcceptance => "unneeded-acceptance",
             Self::WorldLimit => "world-limit",
             Self::Hole => "hole",
+            Self::UnusedValue => "unused-value",
+            Self::RedundantReturn => "redundant-return",
         }
     }
 }
@@ -130,6 +139,8 @@ impl SourceCheckCode {
             Self::UnneededAcceptance,
             Self::WorldLimit,
             Self::Hole,
+            Self::UnusedValue,
+            Self::RedundantReturn,
         ]
         .into_iter()
     }

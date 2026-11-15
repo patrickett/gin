@@ -586,6 +586,17 @@ impl Cursor<'_, '_> {
     }
 
     fn binding_follows(&self, index: usize) -> bool {
+        // `f(x) .Empty or ...`: a result that starts with a case, set apart from the `)` (a
+        // `.` written against it is a member of the call).
+        if let (Some(close), Some(dot), Some(name)) = (
+            index.checked_sub(1).and_then(|before| self.tokens.get(before)),
+            self.tokens.get(index),
+            self.tokens.get(index + 1),
+        ) && dot.value == Token::Dot
+            && name.value == Token::Tag
+        {
+            return self.spans.get(close.span_id).end() < self.spans.get(dot.span_id).start();
+        }
         matches!(
             self.tokens.get(index).map(|token| token.value),
             Some(

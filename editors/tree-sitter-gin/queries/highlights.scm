@@ -4,6 +4,9 @@
 
 ; Types
 (type_identifier) @type
+
+; `.Name`: a case named against its context.
+(case_name) @constructor
 (type_variable) @type
 
 ; Type declarations

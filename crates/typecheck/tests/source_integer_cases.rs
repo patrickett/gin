@@ -3,11 +3,11 @@ use i256::I256;
 use num_traits::ConstOne;
 use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_module};
 
-const CLASSIFIER: &str = "Bit is Zero or One
+const CLASSIFIER: &str = "Bit is .Zero or .One
 classify(index in 0 to 1) Bit:
     return when index is
-        0 then Zero
-        1 then One
+        0 then .Zero
+        1 then .One
 ";
 
 fn check(
@@ -61,8 +61,8 @@ observe(index in 0 to 1) in 0 to 1 and = index:
     saved: index
     result: classify(identity(saved))
     return when result is
-        Zero then 0
-        One then 1
+        .Zero then 0
+        .One then 1
 ";
     check("example.client", client, &[&library]).unwrap();
     let wrong = client.replace("One then 1", "One then 0");
@@ -73,19 +73,19 @@ observe(index in 0 to 1) in 0 to 1 and = index:
     );
 }
 
-const RELATION: &str = "Relation is Same or Different
+const RELATION: &str = "Relation is .Same or .Different
 compare(first in 0 to 1, second in 0 to 1) Relation:
     return when first is
         0 then compare_zero(second)
         1 then compare_one(second)
 compare_zero(second in 0 to 1) Relation:
     return when second is
-        0 then Same
-        1 then Different
+        0 then .Same
+        1 then .Different
 compare_one(second in 0 to 1) Relation:
     return when second is
-        0 then Different
-        1 then Same
+        0 then .Different
+        1 then .Same
 ";
 
 #[test]
@@ -95,8 +95,8 @@ fn aliased_actual_arguments_must_satisfy_all_callee_guards_jointly() {
 same(index in 0 to 1) in 0 to 1:
     result: compare(index, index)
     return when result is
-        Same then 0
-        Different then 1
+        .Same then 0
+        .Different then 1
 ";
     check("example.aliased", client, &[&library]).unwrap();
 }
@@ -104,22 +104,22 @@ same(index in 0 to 1) in 0 to 1:
 #[test]
 fn missing_extra_duplicate_and_mixed_case_headers_reject() {
     for (arms, expected) in [
-        ("        0 then Zero\n", SourceCheckError::Type),
+        ("        0 then .Zero\n", SourceCheckError::Type),
         (
-            "        0 then Zero\n        1 then One\n        2 then Zero\n",
+            "        0 then .Zero\n        1 then .One\n        2 then Zero\n",
             SourceCheckError::Type,
         ),
         (
-            "        0 then Zero\n        0x0 then Zero\n        1 then One\n",
+            "        0 then .Zero\n        0x0 then Zero\n        1 then .One\n",
             SourceCheckError::Duplicate,
         ),
         (
-            "        0 then Zero\n        Zero then Zero\n        1 then One\n",
+            "        0 then .Zero\n        Zero then Zero\n        1 then .One\n",
             SourceCheckError::Type,
         ),
     ] {
         let source = format!(
-            "Bit is Zero or One\n\
+            "Bit is .Zero or .One\n\
 bad(index in 0 to 1) Bit:\n    return when index is\n{arms}"
         );
         let error = check("example.coverage", &source, &[]).unwrap_err();
@@ -189,10 +189,10 @@ bad(element Type, value element, other element, index in 0 to 1) Pair(element):
         check("example.duplicate", duplicate, &[]).unwrap_err(),
         SourceCheckError::UseAfterMove
     );
-    let dropped = "Result(element) is Empty or Full(element)
+    let dropped = "Result(element) is .Empty or .Full(element)
 bad(element Type, value element, index in 0 to 1) Result(element):
     return when index is
-        0 then Empty
+        0 then .Empty
         1 then Full(value)
 ";
     assert_eq!(
@@ -230,8 +230,8 @@ fn numeric_guards_survive_an_intermediate_checked_module() {
 use library.bridge forward
 observe(index in 0 to 1) in 0 to 1 and = index:
     return when forward(index) is
-        Zero then 0
-        One then 1
+        .Zero then 0
+        .One then 1
 ";
     check("example.client", client, &[&bits, &bridge]).unwrap();
 }
@@ -254,8 +254,8 @@ forward(wrapper Wrapper) Bit:
 use library.wrapped Wrapper, forward
 observe(index in 0 to 1) in 0 to 1 and = index:
     return when forward(Wrapper(index)) is
-        Zero then 0
-        One then 1
+        .Zero then 0
+        .One then 1
 ";
     check("example.client", client, &[&bits, &bridge]).unwrap();
 }

@@ -372,7 +372,7 @@ impl<'p> Interpreter<'p> {
             }
             Kind::Widen { operand } => self.eval(frame, *operand)?,
             Kind::Construct { schema, fields } => {
-                let tag = self.tag_of(frame.module, *schema)?;
+                let tag = self.case_tag(frame, *schema, expr.ty)?;
                 let mut values = Vec::with_capacity(fields.len());
                 for field in fields {
                     values.push(self.eval(frame, *field)?);
@@ -399,6 +399,7 @@ impl<'p> Interpreter<'p> {
                     tag: Tag {
                         home: "".into(),
                         name: "(bundle)".into(),
+                        instance: "".into(),
                     },
                     fields: values,
                 }
@@ -435,7 +436,9 @@ impl<'p> Interpreter<'p> {
                 let expected = self.tag_of(frame.module, *schema)?;
                 match self.eval(frame, *subject)? {
                     Value::Record { tag, mut fields }
-                        if tag == expected && (*index as usize) < fields.len() =>
+                        if tag.home == expected.home
+                            && tag.name == expected.name
+                            && (*index as usize) < fields.len() =>
                     {
                         fields.swap_remove(*index as usize)
                     }
@@ -461,7 +464,7 @@ impl<'p> Interpreter<'p> {
                 };
                 let mut chosen = None;
                 for arm in arms {
-                    if self.tag_of(frame.module, arm.schema)? == tag {
+                    if self.case_tag(frame, arm.schema, arm.case)? == tag {
                         chosen = Some(arm.body);
                         break;
                     }
@@ -623,11 +626,9 @@ impl<'p> Interpreter<'p> {
                     for (slot, value) in carried.iter().zip(&carry) {
                         frame.values[slot.placeholder as usize] = Some(value.clone());
                     }
-                    let mut next = Vec::with_capacity(carried.len());
-                    for slot in carried {
-                        next.push(self.eval(frame, slot.next)?);
+                    for (slot, value) in carried.iter().zip(&mut carry) {
+                        *value = self.eval(frame, slot.next)?;
                     }
-                    carry = next;
                     number = number.checked_add(I256::ONE).ok_or_else(|| {
                         Self::inconsistent(frame, id, "a loop counter left the checker's width")
                     })?;
@@ -674,11 +675,9 @@ impl<'p> Interpreter<'p> {
                         let level = nesting[id as usize] + 1;
                         self.run_effects(frame, *body_start as usize..id as usize, level)?;
                     }
-                    let mut next = Vec::with_capacity(carried.len());
-                    for slot in carried {
-                        next.push(self.eval(frame, slot.next)?);
+                    for (slot, value) in carried.iter().zip(&mut carry) {
+                        *value = self.eval(frame, slot.next)?;
                     }
-                    carry = next;
                 }
                 frame.finals[id as usize] = Some(carry);
                 Value::Unit
@@ -785,11 +784,43 @@ impl<'p> Interpreter<'p> {
                 what: "a layout the module does not have".to_owned(),
             });
         };
-        let tag = Tag {
-            home: home.into(),
-            name: aggregate.name.as_str().into(),
+        // A number case is one shape in every union, so it is one tag in every union.
+        let tag = if aggregate.name.ends_with(".#number") {
+            Tag { home: "".into(), name: "#number".into(), instance: "".into() }
+        } else {
+            Tag {
+                home: home.into(),
+                name: aggregate.name.as_str().into(),
+                instance: "".into(),
+            }
         };
         self.tags.insert((module, layout), tag.clone());
+        Ok(tag)
+    }
+
+    /// The tag of a record of the layout `layout` whose type is `ty` in `frame`: a case of a
+    /// generic union carries its concrete arguments. A number case is one in every union.
+    fn case_tag(&mut self, frame: &Frame<'_>, layout: u32, ty: SourceType) -> Result<Tag, Error> {
+        let mut tag = self.tag_of(frame.module, layout)?;
+        if tag.home.is_empty() {
+            return Ok(tag);
+        }
+        let SourceType::Aggregate { id } = ty else {
+            return Ok(tag);
+        };
+        let file = self.modules[frame.module].checked();
+        let Some(instance) = file.instances.get(id as usize) else {
+            return Ok(tag);
+        };
+        if instance.head != (CheckedSourceInstanceHead::Nominal { schema: layout }) || instance.arguments.is_empty() {
+            return Ok(tag);
+        }
+        let arguments = instance.arguments.clone();
+        let mut concrete = Vec::with_capacity(arguments.len());
+        for argument in arguments {
+            concrete.push(self.canonical(frame.module, argument, &frame.env, 0)?);
+        }
+        tag.instance = format!("{concrete:?}").into();
         Ok(tag)
     }
 

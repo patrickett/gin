@@ -7,7 +7,7 @@ use typecheck::{
 };
 
 const REGISTERS: &str = "Register has contents in 0 to 255
-ArmRegister is X0(Register) or X1(Register)
+ArmRegister is .X0(Register) or .X1(Register)
 
 take(register Register) in 0 to 255:
     Register(contents) := register
@@ -15,8 +15,8 @@ take(register Register) in 0 to 255:
 
 contents(arm ArmRegister) in 0 to 256:
     return when arm is
-        X0(register) then take(register)
-        X1(register) then take(register) + 1
+        .X0(register) then take(register)
+        .X1(register) then take(register) + 1
 ";
 
 fn check(extra: &str) -> CheckedSourceFile {
@@ -104,11 +104,11 @@ fn the_evaluator_takes_the_arm_of_the_member_it_holds() {
 #[test]
 fn a_known_member_is_its_arm_and_nothing_else() {
     let checked = check(
-        "start() ArmRegister: return X1(Register(contents: 9))
+        "start() ArmRegister: return .X1(Register(contents: 9))
 pick() in 0 to 256:
     return when start() is
-        X0(register) then take(register)
-        X1(register) then take(register) + 1
+        .X0(register) then take(register)
+        .X1(register) then take(register) + 1
 ",
     );
     let body = body(&checked, "pick");
@@ -121,7 +121,7 @@ pick() in 0 to 256:
 #[test]
 fn a_call_on_a_known_member_folds() {
     let checked =
-        check("seven() in 0 to 256: return contents(X0(Register(contents: 7)))\n");
+        check("seven() in 0 to 256: return contents(.X0(Register(contents: 7)))\n");
     let body = body(&checked, "seven");
     assert_eq!(
         returned(&body),
@@ -134,9 +134,9 @@ fn a_call_returning_a_known_member_folds_to_that_member() {
     let checked = check(
         "bump(arm ArmRegister) ArmRegister:
     return when arm is
-        X0(register) then X1(register)
-        X1(register) then X0(register)
-start() ArmRegister: return X0(Register(contents: 3))
+        .X0(register) then .X1(register)
+        .X1(register) then .X0(register)
+start() ArmRegister: return .X0(Register(contents: 3))
 flipped() ArmRegister: return bump(start())
 ",
     );
@@ -150,7 +150,7 @@ flipped() ArmRegister: return bump(start())
 #[test]
 fn a_member_without_fields_is_a_construction() {
     let file = parser::parse_strict(
-        "Cell has value in 0 to 255\nSlot is Empty or Full(Cell)\nnothing() Slot: return Empty\n",
+        "Cell has value in 0 to 255\nSlot is .Empty or .Full(Cell)\nnothing() Slot: return .Empty\n",
     )
     .unwrap();
     let checked = check_file(&file, Limits::default()).unwrap();

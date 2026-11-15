@@ -135,7 +135,7 @@ fn while_split_and_exit_indexes_are_not_expression_ids() {
 #[test]
 fn match_and_select_regions_are_ordered_and_bounded() {
     let select = "f(x in 0 to 9) in 0 to 9: return when x < 5 then x else 0\n";
-    let matching = "#unrestricted\nS is A or B\nf(s S) in 0 to 1:\n  when s is\n    A then return 0\n    B then return 1\n";
+    let matching = "#unrestricted\nS is .A or .B\nf(s S) in 0 to 1:\n  when s is\n    .A then return 0\n    .B then return 1\n";
     for (text, tag, region_field, starts) in [(select, 114, 5, [0, 1]), (matching, 109, 2, [1, 2])]
     {
         assert!(read(&write_artifact(&module(text), &identity()).unwrap()).is_ok());
@@ -190,7 +190,7 @@ fn type_instance_arguments_match_their_heads() {
 #[test]
 fn ownership_summaries_replay_after_artifact_roundtrip() {
     let library = "\
-Slot(element) is Empty or Full(element)
+Slot(element) is .Empty or .Full(element)
 Box(element) has value element
 identity(element Type, value element) element: return value
 pack(element Type, value element) Box(element): return Box(value: value)
@@ -203,8 +203,8 @@ swap(element Type, values [element; 2]) [element; 2]:
     return [second, first]
 rebuild(element Type, slot Slot(element)) Slot(element):
     return when slot is
-        Empty then Empty
-        Full(value) then Full(value)
+        .Empty then .Empty
+        .Full(value) then .Full(value)
 ";
     let bytes = write_artifact(&module(library), &identity()).unwrap();
     let library = read(&bytes).unwrap();

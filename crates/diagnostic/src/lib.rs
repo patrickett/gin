@@ -124,7 +124,7 @@ pub fn source_position(source: &str, byte: usize) -> (usize, usize) {
         byte -= 1;
     }
     let prefix = &source[..byte];
-    let line = prefix.bytes().filter(|b| *b == b'\n').count() + 1;
+    let line = memchr::memchr_iter(b'\n', prefix.as_bytes()).count() + 1;
     let column = prefix
         .rsplit('\n')
         .next()

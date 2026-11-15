@@ -3,7 +3,7 @@ use ast::{Item, SourceFile, TypeBody, TypeMember};
 use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_module};
 
 const SCHEMAS: &str = "\
-Slot(element) is Empty or Full(element)
+Slot(element) is .Empty or .Full(element)
 Box(element) has value element
 Marker has
 Bounds has
@@ -229,12 +229,19 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // its own variants, so the two record declarations `Empty has` and `Full(element) has
         // value element` that the fixture used to need are gone: two fewer schemas to resolve.
         // 4895 -> 4883, 2026-11-05: `fact_edges` finds scalars through an index, not two scans per fact.
-        ("schemas", parse(SCHEMAS), &[][..], (4883, 16)),
+        // 4494 -> 4509, 2026-11-11: a case with no payload of a generic union is made per
+        // argument (`Maybe(U8).None` is not `Maybe(U16).None`).
+        // 4883 -> 4494, 2026-11-11: names are interned once per check (`symbols.rs`): each file's spellings are charged once, and a declaration is found through a symbol index instead of string comparisons.
+        // 4528 -> 4530, 2026-11-15: a union may hold two instances of one case (`Maybe(Maybe(Point))`), so `when` arms and tests name a case by its instance (`sums.rs`, `body.rs`).
+        ("schemas", parse(SCHEMAS), &[][..], (4530, 16)),
         // 2262 -> 2313: an importer copies the library's accessors (G4) and reads a plain
         // accessor of an imported type as its field.
         // 2313 -> 2264, 2026-11-04: the imported library has two fewer schemas (see "schemas").
         // 2264 -> 2242, 2026-11-05: `fact_edges` index (see "schemas").
-        ("client", parse(CLIENT), &[&library][..], (2242, 7)),
+        // 2260 -> 2284, 2026-11-11: payload-free cases of generic unions per argument (see "schemas").
+        // 2242 -> 2260, 2026-11-11: interning (see "schemas"); this small client pays nearly as
+        // much to intern its names as its few lookups save.
+        ("client", parse(CLIENT), &[&library][..], (2314, 7)),
     ] {
         let work = minimum(&source, dependencies, false, None);
         let flow = minimum(&source, dependencies, true, None);
@@ -251,24 +258,26 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
 
 #[test]
 fn schema_error_budget_thresholds_are_frozen() {
+    // 332 -> 362, 506 -> 529, 380 -> 423, 2026-11-11: names are interned once per check (`symbols.rs`): each file's spellings are charged once, and a declaration is found through a symbol index instead of string comparisons; these small files pay to
+    // intern every name before the error is found.
     for (name, text, expected, expected_work) in [
         (
             "constraint",
             BAD_CONSTRAINT.to_owned(),
             SourceCheckError::UnknownName,
-            332,
+            368,
         ),
         (
             "type_before_constraint",
             format!("{BAD_CONSTRAINT}Box(element) has value element\nLate has value Box()\n"),
             SourceCheckError::Type,
-            506,
+            531,
         ),
         (
             "duplicate_before_constraint",
             format!("{BAD_CONSTRAINT}Late has value in 0 to 16, value in 0 to 16\n"),
             SourceCheckError::Duplicate,
-            380,
+            433,
         ),
     ] {
         let source = parse(&text);

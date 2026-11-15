@@ -70,7 +70,7 @@ impl<'a> Checker<'a> {
         self.name(name)?;
         let schema = self.module.instances[id as usize].schema();
         let owner = self.module.layouts[schema].schema.name.clone();
-        let Some(function) = self.lookup_method(&owner, &name.value)? else {
+        let Some(function) = self.layout_method(schema, name)? else {
             let detail = format!("`{owner}` has no function `{}`", name.value);
             return Err(self.explain(SourceCheckError::Type, detail));
         };

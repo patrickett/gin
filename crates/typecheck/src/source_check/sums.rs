@@ -190,25 +190,57 @@ impl<'a> Checker<'a> {
                         pending.push(right);
                         pending.push(left);
                     }
+                    // `Maybe(x) is x or .None`: a type parameter is a member, whatever it is made with.
+                    Expr::Name(name) if listed && self.is_union_parameter(schema, name) => {
+                        self.declare_parameter_number_case(schema, name)
+                            .map_err(|error| self.failure(error, context))?;
+                    }
+                    // A type in scope is a member: a union flattens in, keeping its cases, and a
+                    // range joins the union's numbers.
+                    Expr::Name(name) if listed && self.named_type(name).is_some() => {
+                        if self.names_range(name) {
+                            self.declare_number_case(schema);
+                        }
+                    }
                     Expr::Name(name) => {
+                        // A bare name is a name in scope: a case is declared with a dot.
                         if listed {
                             self.listed_name(name, None)
                                 .map_err(|error| self.failure(error, context))?;
+                            let detail = format!("no type `{name}` is in scope; to declare a case, write `.{name}`");
+                            let error = self.explain(SourceCheckError::UnknownName, detail);
+                            return Err(self.failure(error, context));
                         }
                         let created = self.module.union_variants.len();
                         self.declare_variant(schema, name, listed)
                             .map_err(|error| self.failure(error, context))?;
                         plain += usize::from(self.module.union_variants.len() > created);
+                        self.parameterize_case(schema, name);
+                    }
+                    // `.Overflow`: a new case of this union, whatever is in scope.
+                    Expr::Case { name, .. } if spelled(name).is_some() => {
+                        let name = spelled(name).expect("checked above");
+                        let created = self.module.union_variants.len();
+                        self.declare_variant(schema, name, true)
+                            .map_err(|error| self.failure(error, context))?;
+                        plain += usize::from(self.module.union_variants.len() > created);
+                        self.parameterize_case(schema, name);
                     }
                     // `Debug = 'debug'`: a variant that carries nothing, encoded as the literal.
                     Expr::Binary { left, operator, right } if operator.value == BinaryOperator::Equal => {
-                        let Expr::Name(name) = &left.value else {
-                            let detail = "a discriminant is written `Variant = literal`".to_owned();
-                            let error = self.explain(SourceCheckError::Type, detail);
-                            return Err(self.failure(error, context));
+                        let name = match &left.value {
+                            Expr::Name(name) => {
+                                let detail = format!("a case with a value is declared with a dot: `.{name} = ...`");
+                                let error = self.explain(SourceCheckError::Type, detail);
+                                return Err(self.failure(error, context));
+                            }
+                            Expr::Case { name, .. } if spelled(name).is_some() => spelled(name).expect("checked above"),
+                            _ => {
+                                let detail = "a discriminant is written `.Variant = literal`".to_owned();
+                                let error = self.explain(SourceCheckError::Type, detail);
+                                return Err(self.failure(error, context));
+                            }
                         };
-                        self.listed_name(name, Some(()))
-                            .map_err(|error| self.failure(error, context))?;
                         let value = self
                             .discriminant_literal(right)
                             .map_err(|error| self.failure(error, right.span_id))?;
@@ -220,10 +252,21 @@ impl<'a> Checker<'a> {
                     // `Opened(Session)`: a new variant holding one value. Outside an `or` list,
                     // a type of that name is applied instead (an alias of the application).
                     Expr::Call { callee, arguments } => {
-                        let single = match &callee.value {
-                            Expr::Name(name) => payload_fields(&arguments.value).map(|fields| (name, fields)),
+                        let named = match &callee.value {
+                            // `Checked(Small)`: a generic type applied is a member.
+                            Expr::Name(name) if listed && self.applies_type(name, &arguments.value) => continue,
+                            Expr::Name(name) if listed => {
+                                let detail = format!(
+                                    "`{name}(...)` in an `or` list is neither a generic type applied nor a case; to declare a case that carries a value, write `.{name}(...)`"
+                                );
+                                let error = self.explain(SourceCheckError::Type, detail);
+                                return Err(self.failure(error, context));
+                            }
+                            Expr::Name(name) => Some(name.as_str()),
+                            Expr::Case { name, .. } => spelled(name),
                             _ => None,
                         };
+                        let single = named.zip(payload_fields(&arguments.value));
                         let Some((name, fields)) = single else {
                             if listed {
                                 let error = self.wrap_advice(expression);
@@ -255,6 +298,8 @@ impl<'a> Checker<'a> {
                             self.module.layouts[layout].schema.parameters = names;
                         }
                     }
+                    // `in 0 to 3`: a range, one of the union's numbers.
+                    Expr::Within { .. } if listed => self.declare_number_case(schema),
                     _ if listed => {
                         let error = self.wrap_advice(expression);
                         return Err(self.failure(error, context));
@@ -358,7 +403,9 @@ impl<'a> Checker<'a> {
         binding: &'a Binding,
         key: usize,
     ) -> Result<Option<(SourceType, Vec<SourceType>)>> {
-        if binding.alternatives.is_empty() {
+        // A provider that writes no result takes its trait's result list.
+        let inherits = writes_no_result(binding);
+        if binding.alternatives.is_empty() && !inherits {
             return Ok(None);
         }
         let (Some(schema), Some(receiver)) = (self.proof.receiver_schema, self.proof.receiver) else {
@@ -452,7 +499,19 @@ impl<'a> Checker<'a> {
             return Ok(None);
         };
         let members = self.sum_variants(id)?;
-        self.check_provider_variants(binding, &members)?;
+        if inherits {
+            // Inherited claims would have to be proved without being written: a trait whose
+            // list has claims needs them written by the provider.
+            if contracted(method) {
+                let detail = format!(
+                    "`{}` has `where` claims in its trait's result: write the result and its claims",
+                    binding.name.value
+                );
+                return Err(self.explain(SourceCheckError::Type, detail));
+            }
+        } else {
+            self.check_provider_variants(binding, &members)?;
+        }
         self.module.hidden_results.push((key, ty, members.clone()));
         Ok(Some((ty, members)))
     }
@@ -486,10 +545,25 @@ impl<'a> Checker<'a> {
             .map(|(index, name)| (*name, SourceType::Generic { index: index as u32 }))
             .collect();
         for (expression, member) in written.into_iter().zip(members) {
+            let dotted = match &expression.value {
+                Expr::Case { .. } => true,
+                Expr::Call { callee, .. } => matches!(callee.value, Expr::Case { .. }),
+                _ => false,
+            };
+            if !dotted
+                && let Some(name) = spelled(expression).or_else(|| match &expression.value {
+                    Expr::Call { callee, .. } => spelled(callee),
+                    _ => None,
+                })
+            {
+                return mismatch(self, format!("a case is written with a dot: `.{name}`"));
+            }
             let (name, fields): (&str, Vec<(&str, &Expression)>) = match &expression.value {
-                Expr::Name(name) => (name.as_str(), Vec::new()),
-                Expr::Call { callee, arguments } => match (&callee.value, payload_fields(&arguments.value)) {
-                    (Expr::Name(name), Some(fields)) => (name.as_str(), fields),
+                Expr::Name(_) | Expr::Case { .. } if spelled(expression).is_some() => {
+                    (spelled(expression).expect("checked above"), Vec::new())
+                }
+                Expr::Call { callee, arguments } => match (spelled(callee), payload_fields(&arguments.value)) {
+                    (Some(name), Some(fields)) => (name, fields),
                     _ => return mismatch(self, "a variant is a name or a name with payload fields".to_owned()),
                 },
                 _ => return mismatch(self, "a variant is a name or a name with payload fields".to_owned()),
@@ -538,16 +612,29 @@ impl<'a> Checker<'a> {
             .map(|annotation| &annotation.value)
             .collect();
         let mut shapes: Vec<(&'a str, Option<Vec<(&'a str, &'a Expression)>>, &'a Expression)> = Vec::new();
+        // The written members that are types in scope, by their position among `shapes`.
+        let mut typed: Vec<(usize, Written<'a>)> = Vec::new();
         for annotation in written {
+            // `or in 0 to 3`: a range, one of the result's numbers.
+            if let Annotation::Domain { domain, .. } = annotation {
+                let (lower, upper) = self.domain_bounds(domain)?;
+                typed.push((shapes.len(), Written::Range(SourceType::Integer { lower, upper })));
+                continue;
+            }
             let Annotation::Expression(expression) = annotation else {
                 continue;
             };
             match &expression.value {
+                Expr::Name(name) if self.named_type(name).is_some() => typed.push((shapes.len(), Written::Type(expression))),
                 Expr::Name(name) => {
                     shapes.push((name, None, expression));
                 }
+                Expr::Case { name, .. } => shapes.push((spelled(name).unwrap_or(""), None, expression)),
+                Expr::Call { callee, arguments } if matches!(&callee.value, Expr::Name(name) if self.applies_type(name, &arguments.value)) => {
+                    typed.push((shapes.len(), Written::Type(expression)));
+                }
                 Expr::Call { callee, arguments } => {
-                    if let Expr::Name(name) = &callee.value
+                    if let Some(name) = spelled(callee)
                         && let Some(fields) = payload_fields(&arguments.value)
                     {
                         shapes.push((name, Some(fields), expression));
@@ -568,7 +655,17 @@ impl<'a> Checker<'a> {
             if name.is_empty() {
                 return Err(self.wrap_advice(expression));
             }
-            if payload.is_none() {
+            let dotted = match &expression.value {
+                Expr::Case { .. } => true,
+                Expr::Call { callee, .. } => matches!(callee.value, Expr::Case { .. }),
+                _ => false,
+            };
+            if !dotted {
+                let written = if payload.is_some() { format!(".{name}(...)") } else { format!(".{name}") };
+                let detail = format!("no type `{name}` is in scope; to declare a case of the result, write `{written}`");
+                return Err(self.explain(SourceCheckError::UnknownName, detail));
+            }
+            if payload.is_none() && matches!(&expression.value, Expr::Name(_)) {
                 self.listed_name(name, None)?;
             }
         }
@@ -607,10 +704,33 @@ impl<'a> Checker<'a> {
             domain_claims: Vec::new(),
             discriminant: None,
         };
-        self.charge(shapes.len() * (names.len() + 2) + self.module.layouts.len())?;
-        let mut members = Vec::with_capacity(shapes.len());
+        self.charge((shapes.len() + typed.len()) * (names.len() + 2) + self.module.layouts.len())?;
+        // `members` is one type per written member, as the claims of each are read; `cases` is
+        // the sum's own list, a union member flattened into its cases.
+        let mut members = Vec::with_capacity(shapes.len() + typed.len());
+        let mut cases = Vec::with_capacity(shapes.len() + typed.len());
+        // The range members, by their place among `members`, and the numbers of flattened unions.
+        let mut ranges: Vec<(usize, SourceType)> = Vec::new();
+        let mut flattened_numbers: Vec<SourceType> = Vec::new();
         let mut all_free = true;
-        for (name, payload, _) in &shapes {
+        let mut pending_typed = typed.iter().peekable();
+        for (index, (name, payload, _)) in shapes.iter().enumerate() {
+            while let Some((_, written)) = pending_typed.next_if(|(at, _)| *at == index) {
+                let (member, flat) = self.written_member(written, &scope)?;
+                all_free &= self.capability_of(member) == Capability::Unrestricted;
+                if self.is_range(member) {
+                    ranges.push((members.len(), member));
+                }
+                members.push(member);
+                for case in flat {
+                    // A flattened union's numbers join the result's own.
+                    if let Some(intervals) = self.number_intervals_of(case) {
+                        flattened_numbers.extend(intervals.into_iter().map(|(lower, upper)| SourceType::Integer { lower, upper }));
+                    } else if !cases.contains(&case) {
+                        cases.push(case);
+                    }
+                }
+            }
             let payload = payload.as_ref();
             let mut schema = blank(format!("{owner}.{name}"), names.clone());
             if let Some(fields) = payload {
@@ -639,22 +759,76 @@ impl<'a> Checker<'a> {
             let layout = self.module.layouts.len();
             let placed = origin(self);
             let stable = Some(format!("{owner}#result.{name}"));
-            self.module.layouts.push(Layout { origin: placed, schema, constraints: Vec::new(), key: stable });
+            self.module.layouts.push(Layout {
+                is_case: true,
+                origin: placed,
+                schema,
+                constraints: Vec::new(),
+                key: stable,
+            });
+
             self.module.hidden_variants.push(layout);
             self.module.variant_field_names.push((
                 layout,
                 payload.map_or_else(Vec::new, |fields| fields.iter().map(|(field, _)| *field).collect()),
             ));
-            members.push(self.instance(layout, arguments.clone())?);
+            let case = self.instance(layout, arguments.clone())?;
+            members.push(case);
+            cases.push(case);
+        }
+        for (_, written) in pending_typed {
+            let (member, flat) = self.written_member(written, &scope)?;
+            all_free &= self.capability_of(member) == Capability::Unrestricted;
+            if self.is_range(member) {
+                ranges.push((members.len(), member));
+            }
+            members.push(member);
+            for case in flat {
+                if let Some(intervals) = self.number_intervals_of(case) {
+                    flattened_numbers.extend(intervals.into_iter().map(|(lower, upper)| SourceType::Integer { lower, upper }));
+                } else if !cases.contains(&case) {
+                    cases.push(case);
+                }
+            }
+        }
+        // The ranges written among the members are one case, holding their numbers merged.
+        if !ranges.is_empty() || !flattened_numbers.is_empty() {
+            let written: Vec<SourceType> = ranges.iter().map(|(_, ty)| *ty).chain(flattened_numbers.iter().copied()).collect();
+            let merged = self.merged_ranges(&written)?;
+            let layout = self.module.layouts.len();
+            let placed = origin(self);
+            let stable = Some(format!("{owner}#result.{NUMBER_CASE}"));
+            self.module.layouts.push(Layout {
+                is_case: true,
+                origin: placed,
+                schema: number_schema(format!("{owner}.{NUMBER_CASE}"), Some(merged.span)),
+                constraints: Vec::new(),
+                key: stable,
+            });
+
+            self.module.hidden_variants.push(layout);
+            self.module.variant_field_names.push((layout, vec![""]));
+            self.set_number_payload(layout, &merged);
+            let case = self.instance(layout, Vec::new())?;
+            for (at, _) in &ranges {
+                members[*at] = case;
+            }
+            cases.push(case);
         }
         let stable = Some(format!("{owner}#result"));
         let mut sum = blank(owner, names);
         sum.kind = AggregateKind::Sum;
-        sum.variants = members.clone();
+        sum.variants = cases;
         sum.capability = if all_free { Capability::Unrestricted } else { Capability::Linear };
         let layout = self.module.layouts.len();
         let placed = origin(self);
-        self.module.layouts.push(Layout { origin: placed, schema: sum, constraints: Vec::new(), key: stable });
+        self.module.layouts.push(Layout {
+            is_case: false,
+            origin: placed,
+            schema: sum,
+            constraints: Vec::new(),
+            key: stable,
+        });
         let ty = self.instance(layout, arguments)?;
         self.module.hidden_results.push((key, ty, members.clone()));
         Ok(Some((ty, members)))
@@ -663,8 +837,357 @@ impl<'a> Checker<'a> {
     /// Whether `schema` is a variant a union or a function declared itself, whose first payload
     /// may be given without its label. Uncharged.
     pub(super) fn is_declared_variant(&self, schema: usize) -> bool {
-        self.module.hidden_variants.contains(&schema)
-            || self.module.union_variants.iter().any(|(_, _, layout)| *layout == schema)
+        self.module.layouts[schema].is_case
+    }
+
+    /// A case named without its dot is refused: a bare name is a name in scope.
+    pub(super) fn dotted_case(&mut self, schema: usize, dotted: bool, name: &str) -> Result<()> {
+        if dotted || !self.is_case_layout(schema) {
+            return Ok(());
+        }
+        let detail = format!("`{name}` is a case, not a name in scope: write `.{name}`");
+        Err(self.explain(SourceCheckError::UnknownName, detail))
+    }
+
+    /// Whether `layout` is a case a union or a function result declared, not a type. Uncharged.
+    pub(super) fn is_case_layout(&self, layout: usize) -> bool {
+        self.module.layouts[layout].schema.name.contains('.') && self.module.layouts[layout].schema.variants.is_empty()
+    }
+
+    /// Whether `name` is a type parameter of the declared union `union`. Uncharged.
+    fn is_union_parameter(&self, union: usize, name: &str) -> bool {
+        self.module.schemas[union]
+            .parameters
+            .as_ref()
+            .is_some_and(|parameters| parameters.value.iter().any(|parameter| parameter.value.name.value == name))
+    }
+
+    /// A case with no payload that a generic union declared ranges over the union's parameters:
+    /// `Maybe(U8).None` and `Maybe(U16).None` are different cases. Uncharged.
+    fn parameterize_case(&mut self, union: usize, name: &str) {
+        let Some(layout) = self.own_variant(union, name) else {
+            return;
+        };
+        let names: Vec<String> = self.module.schemas[union]
+            .parameters
+            .as_ref()
+            .map(|parameters| parameters.value.iter().map(|parameter| parameter.value.name.value.clone()).collect())
+            .unwrap_or_default();
+        if !names.is_empty() && self.module.layouts[layout].schema.parameters.is_empty() {
+            self.module.layouts[layout].schema.parameters = names;
+        }
+    }
+
+    /// The layout of the type `name` names in scope. Uncharged.
+    pub(super) fn named_type(&self, name: &str) -> Option<usize> {
+        let symbols = &self.module.type_names;
+        let position = symbols.binary_search_by(|(other, _)| other.as_str().cmp(name)).ok()?;
+        Some(symbols[position].1)
+    }
+
+    /// Whether `name(...)` in an `or` list applies a generic type, a member, rather than
+    /// declaring a case that carries a payload. Uncharged.
+    fn applies_type(&self, name: &str, _arguments: &[Spanned<Argument>]) -> bool {
+        let Some(layout) = self.named_type(name) else {
+            return false;
+        };
+        match self.module.schemas.get(layout) {
+            Some(declaration) => declaration.parameters.is_some(),
+            None => !self.module.layouts[layout].schema.parameters.is_empty(),
+        }
+    }
+
+    /// Whether `ty` is a range: an integer type or a domain over one. Uncharged.
+    pub(super) fn is_range(&self, ty: SourceType) -> bool {
+        match ty {
+            SourceType::Integer { .. } => true,
+            SourceType::Aggregate { id } => self.layout_is_domain(self.module.instances[id as usize].schema()),
+            _ => false,
+        }
+    }
+
+    /// Whether the type `name` names in scope is a range. Uncharged.
+    fn names_range(&self, name: &str) -> bool {
+        self.named_type(name).is_some_and(|layout| self.layout_is_domain(layout))
+    }
+
+    fn layout_is_domain(&self, layout: usize) -> bool {
+        match self.module.schemas.get(layout) {
+            Some(declaration) => AggregateKind::of(declaration) == AggregateKind::Domain,
+            None => self.module.layouts[layout].schema.kind == AggregateKind::Domain,
+        }
+    }
+
+    /// The case of `union` that holds its numbers: the ranges written in its `or` list, merged.
+    /// Its payload is set once the ranges' layouts are compiled.
+    fn declare_number_case(&mut self, union: usize) {
+        if self.own_variant(union, NUMBER_CASE).is_some() {
+            return;
+        }
+        let owned = self.module.union_variants.len();
+        let layout = self.module.layouts.len();
+        let origin = Origin {
+            module: self.module.layouts[union].origin.module.clone(),
+            declaration: self.module.schemas.len() + owned,
+        };
+        let name = format!("{}.{NUMBER_CASE}", self.module.schemas[union].name.value);
+        self.module.layouts.push(Layout {
+            is_case: true,
+            origin,
+            schema: number_schema(name, None),
+            constraints: Vec::new(),
+            key: None,
+        });
+
+        self.module.union_variants.push((union, NUMBER_CASE, layout));
+        self.module.variant_field_names.push((layout, vec![""]));
+    }
+
+    /// The number case of a union whose type parameter `name` is a member: what that member holds
+    /// when the union is made with a range. Its payload is the parameter, made with the range's
+    /// numbers.
+    fn declare_parameter_number_case(&mut self, union: usize, name: &str) -> Result<()> {
+        let parameters: Vec<String> = self.module.schemas[union]
+            .parameters
+            .as_ref()
+            .map(|parameters| parameters.value.iter().map(|parameter| parameter.value.name.value.clone()).collect())
+            .unwrap_or_default();
+        let index = parameters.iter().position(|parameter| parameter == name).ok_or(SourceCheckError::Malformed)?;
+        if self.own_variant(union, NUMBER_CASE).is_some() {
+            let detail = "a union whose type parameter is a member may not also list ranges or another parameter yet".to_owned();
+            return Err(self.explain(SourceCheckError::Unsupported, detail));
+        }
+        self.declare_number_case(union);
+        let layout = self.own_variant(union, NUMBER_CASE).ok_or(SourceCheckError::Malformed)?;
+        self.module.layouts[layout].schema.parameters = parameters;
+        self.module.layouts[layout].schema.fields =
+            number_schema(String::new(), Some(SourceType::Generic { index: index as u32 })).fields;
+        Ok(())
+    }
+
+    /// Set the payload of every declared union's number case: its ranges merged into one.
+    pub(super) fn resolve_number_cases(&mut self) -> diagnostics::DiagnosticResult<()> {
+        for (layout, ranges) in std::mem::take(&mut self.module.number_cases) {
+            let span = self.module.layouts[layout].origin.declaration;
+            let merged = self.merged_ranges(&ranges).map_err(|error| {
+                let at = self.module.schemas.get(span).map_or(SpanId::INVALID, |schema| schema.body.span_id);
+                self.failure(error, at)
+            })?;
+            self.set_number_payload(layout, &merged);
+        }
+        Ok(())
+    }
+
+    /// The range written after `in` in an `or` list: constant ends, or a range type.
+    fn written_range(&mut self, range: &'a Expression, scope: &[(&'a str, SourceType)]) -> Result<SourceType> {
+        if let Expr::Range { start, end, .. } = &range.value {
+            let (Discriminant::Integer(lower), Discriminant::Integer(upper)) =
+                (self.discriminant_literal(start)?, self.discriminant_literal(end)?)
+            else {
+                return Err(SourceCheckError::Type);
+            };
+            if lower > upper {
+                return Err(SourceCheckError::Type);
+            }
+            return Ok(SourceType::Integer { lower, upper });
+        }
+        let ty = self.resolve_type(range, scope)?;
+        if !self.is_range(ty) {
+            return Err(SourceCheckError::Type);
+        }
+        Ok(ty)
+    }
+
+    /// The ranges `ranges` as one: they must touch or overlap, as gaps are not kept yet.
+    /// The ranges `ranges` as one number case's numbers: the span from the least to the most,
+    /// and the intervals they make once ranges that touch or overlap are joined.
+    fn merged_ranges(&mut self, ranges: &[SourceType]) -> Result<NumberSet> {
+        self.charge(ranges.len() * ranges.len() + 1)?;
+        let mut bounds = Vec::with_capacity(ranges.len());
+        for ty in ranges {
+            let found = match *ty {
+                SourceType::Integer { lower, upper } => Some((lower, upper)),
+                other => self.domain_bounds_of(other),
+            };
+            bounds.push(found.ok_or(SourceCheckError::Type)?);
+        }
+        bounds.sort();
+        let mut intervals: Vec<(I256, I256)> = Vec::with_capacity(bounds.len());
+        for (low, high) in bounds {
+            match intervals.last_mut() {
+                Some(last) if low <= last.1 + I256::ONE => last.1 = last.1.max(high),
+                _ => intervals.push((low, high)),
+            }
+        }
+        let lower = intervals.first().ok_or(SourceCheckError::Type)?.0;
+        let upper = intervals.last().ok_or(SourceCheckError::Type)?.1;
+        Ok(NumberSet { span: SourceType::Integer { lower, upper }, intervals })
+    }
+
+    /// Set the payload of the number case `layout`: its span as the field, and its intervals
+    /// beside it when they leave gaps (a number case has no parameters to number).
+    fn set_number_payload(&mut self, layout: usize, set: &NumberSet) {
+        self.module.layouts[layout].schema.fields = number_schema(String::new(), Some(set.span)).fields;
+        self.module.layouts[layout].schema.numbers =
+            if set.intervals.len() > 1 { set.intervals.iter().map(|interval| Some(*interval)).collect() } else { Vec::new() };
+    }
+
+    /// Uncharged: the intervals of numbers a number case holds, when `case` is one.
+    pub(super) fn number_intervals_of(&self, case: SourceType) -> Option<Vec<(I256, I256)>> {
+        let (lower, upper) = self.number_range_of(case)?;
+        let SourceType::Aggregate { id } = case else {
+            return None;
+        };
+        let schema = &self.module.layouts[self.module.instances[id as usize].schema()].schema;
+        let gaps: Option<Vec<(I256, I256)>> = schema.numbers.iter().copied().collect();
+        match gaps {
+            Some(intervals) if !intervals.is_empty() => Some(intervals),
+            _ => Some(vec![(lower, upper)]),
+        }
+    }
+
+    /// A number put into the number case `case` must lie in one of its intervals, not a gap.
+    fn number_in_intervals(&mut self, case: SourceType, number: Value) -> Result<()> {
+        let intervals = self.number_intervals_of(case).ok_or(SourceCheckError::Type)?;
+        if intervals.len() < 2 {
+            return Ok(());
+        }
+        let number = self.scalar_facts(number)?;
+        if intervals.iter().any(|&(low, high)| low <= number.lower && number.upper <= high) {
+            return Ok(());
+        }
+        let written: Vec<String> = intervals.iter().map(|(low, high)| format!("{low} to {high}")).collect();
+        let detail = format!(
+            "the number may be {} to {}, which reaches a gap: it must be shown to lie in one of {}",
+            number.lower,
+            number.upper,
+            written.join(", ")
+        );
+        Err(self.explain(SourceCheckError::Unproved, detail))
+    }
+
+    /// Uncharged: the range a number case holds, when `case` is one.
+    pub(super) fn number_range_of(&self, case: SourceType) -> Option<(I256, I256)> {
+        let SourceType::Aggregate { id } = case else {
+            return None;
+        };
+        let schema = &self.module.layouts[self.module.instances[id as usize].schema()].schema;
+        if !schema.name.ends_with(NUMBER_SUFFIX) {
+            return None;
+        }
+        // A parameter number case holds what its instance was made with.
+        let field = match schema.fields.first()?.ty {
+            SourceType::Generic { index } => *self.module.instances[id as usize].arguments.get(index as usize)?,
+            other => other,
+        };
+        match field {
+            SourceType::Integer { lower, upper } => Some((lower, upper)),
+            _ => None,
+        }
+    }
+
+    /// Uncharged: whether the case `case` is one of `cases`, or a number case whose numbers a
+    /// number case of `cases` holds: number cases are one shape in every union.
+    pub(super) fn case_fits(&self, case: SourceType, cases: &[SourceType]) -> bool {
+        if cases.contains(&case) {
+            return true;
+        }
+        let Some(narrow) = self.number_intervals_of(case) else {
+            return false;
+        };
+        // Every interval of the narrower numbers lies in an interval of the wider ones.
+        cases.iter().filter_map(|other| self.number_intervals_of(*other)).any(|wide| {
+            narrow.iter().all(|&(lower, upper)| wide.iter().any(|&(low, high)| low <= lower && upper <= high))
+        })
+    }
+
+    /// The number case of the union `schema` holding the numbers of every case in `numbers`: its
+    /// own, widened, or a new one.
+    fn merged_number_case(&mut self, schema: usize, numbers: &[SourceType]) -> Result<SourceType> {
+        let ranges: Vec<SourceType> = numbers
+            .iter()
+            .filter_map(|case| self.number_intervals_of(*case))
+            .flatten()
+            .map(|(lower, upper)| SourceType::Integer { lower, upper })
+            .collect();
+        let merged = self.merged_ranges(&ranges)?;
+        let name = format!("{}{NUMBER_SUFFIX}", self.module.layouts[schema].schema.name);
+        let layout = match numbers.iter().find_map(|case| {
+            let SourceType::Aggregate { id } = *case else { return None };
+            let layout = self.module.instances[id as usize].schema();
+            (self.module.layouts[layout].schema.name == name).then_some(layout)
+        }) {
+            Some(own) => own,
+            None => {
+                let layout = self.module.layouts.len();
+                let origin = self.module.layouts[schema].origin.clone();
+                self.module.layouts.push(Layout {
+                    is_case: true,
+                    origin,
+                    schema: number_schema(name, None),
+                    constraints: Vec::new(),
+                    key: None,
+                });
+                self.module.variant_field_names.push((layout, vec![""]));
+
+            self.module.hidden_variants.push(layout);
+                layout
+            }
+        };
+        self.set_number_payload(layout, &merged);
+        self.instance(layout, Vec::new())
+    }
+
+    /// Uncharged: the number case among the cases of the sum `ty`, its type and its payload's range.
+    pub(super) fn recorded_number_case(&self, ty: SourceType) -> Option<(usize, SourceType, SourceType)> {
+        if !matches!(ty, SourceType::Sum { .. }) {
+            return None;
+        }
+        self.recorded_variants(ty).into_iter().find_map(|case| {
+            let SourceType::Aggregate { id } = case else {
+                return None;
+            };
+            let layout = self.module.instances[id as usize].schema();
+            let (lower, upper) = self.number_range_of(case)?;
+            Some((layout, case, SourceType::Integer { lower, upper }))
+        })
+    }
+
+    /// The number case among a sum's cases, and its payload's range.
+    pub(super) fn number_case(&mut self, sum: u32) -> Result<Option<(usize, SourceType, SourceType)>> {
+        for case in self.sum_variants(sum)? {
+            let SourceType::Aggregate { id } = case else {
+                continue;
+            };
+            let layout = self.module.instances[id as usize].schema();
+            if let Some((lower, upper)) = self.number_range_of(case) {
+                return Ok(Some((layout, case, SourceType::Integer { lower, upper })));
+            }
+        }
+        Ok(None)
+    }
+
+    fn written_member(&mut self, written: &Written<'a>, scope: &[(&'a str, SourceType)]) -> Result<(SourceType, Vec<SourceType>)> {
+        match written {
+            Written::Type(expression) => self.member_types(expression, scope),
+            Written::Range(ty) => Ok((*ty, Vec::new())),
+        }
+    }
+
+    /// A type written in a result's `or` list, and the cases it contributes: a union's own
+    /// cases, or the type itself.
+    fn member_types(
+        &mut self,
+        expression: &'a Expression,
+        scope: &[(&'a str, SourceType)],
+    ) -> Result<(SourceType, Vec<SourceType>)> {
+        let ty = self.resolve_type(expression, scope)?;
+        match ty {
+            _ if self.is_range(ty) => Ok((ty, Vec::new())),
+            SourceType::Sum { id } => Ok((ty, self.sum_variants(id)?)),
+            SourceType::Aggregate { .. } => Ok((ty, vec![ty])),
+            _ => Err(self.wrap_advice(expression)),
+        }
     }
 
     /// The refusal for an `or` member that is a type expression rather than a variant: a type
@@ -766,6 +1289,7 @@ impl<'a> Checker<'a> {
         };
         let qualified = format!("{}.{name}", self.module.schemas[union].name.value);
         self.module.layouts.push(Layout {
+            is_case: true,
             origin,
             schema: CheckedSourceAggregate {
                 name: qualified,
@@ -787,6 +1311,7 @@ impl<'a> Checker<'a> {
             constraints: Vec::new(),
             key: None,
         });
+
         self.module.union_variants.push((union, name, layout));
         Ok(())
     }
@@ -924,6 +1449,25 @@ impl<'a> Checker<'a> {
         self.instance(schema, Vec::new())
     }
 
+    /// The case `name` of the instance `union` of a union (`Maybe(Point).None`): its own case,
+    /// made with the instance's arguments.
+    pub(super) fn instance_case(&mut self, union: SourceType, name: &str) -> Result<SourceType> {
+        let SourceType::Sum { id } = union else {
+            return Err(SourceCheckError::Type);
+        };
+        let schema = self.module.instances[id as usize].schema();
+        let Some(layout) = self.own_variant(schema, name) else {
+            let detail = format!("`{}` declares no case `.{name}`", self.module.layouts[schema].schema.name);
+            return Err(self.explain(SourceCheckError::UnknownName, detail));
+        };
+        let arguments = if self.module.layouts[layout].schema.parameters.is_empty() {
+            Vec::new()
+        } else {
+            self.module.instances[id as usize].arguments.clone()
+        };
+        self.instance(layout, arguments)
+    }
+
     pub(super) fn written_variants(
         &mut self,
         schema: usize,
@@ -933,8 +1477,10 @@ impl<'a> Checker<'a> {
             return Ok(Vec::new());
         };
         self.child(self.module.schemas[schema].body.span_id, root.span_id)?;
+        let listed = matches!(&root.value, Expr::Binary { operator, .. } if operator.value == BinaryOperator::Or);
         let mut pending = vec![root];
         let mut variants = Vec::new();
+        let mut ranges = Vec::new();
         while let Some(expression) = pending.pop() {
             self.charge(1)?;
             match &expression.value {
@@ -951,18 +1497,23 @@ impl<'a> Checker<'a> {
                     pending.push(right);
                     pending.push(left);
                 }
-                Expr::Name(name) if self.own_variant(schema, name).is_some() => {
+                _ if spelled(expression).is_some_and(|name| self.own_variant(schema, name).is_some()) => {
+                    let name = spelled(expression).expect("checked above");
                     let layout = self.own_variant(schema, name).expect("checked above");
-                    variants.push(self.instance(layout, Vec::new())?);
+                    // A case of a generic union ranges over its parameters: one per argument.
+                    let generic = if self.module.layouts[layout].schema.parameters.is_empty() {
+                        Vec::new()
+                    } else {
+                        scope.iter().map(|(_, ty)| *ty).collect()
+                    };
+                    variants.push(self.instance(layout, generic)?);
                 }
                 // `Debug = 'debug'`: the variant; its value was recorded when it was declared.
                 Expr::Binary { left, operator, right }
                     if operator.value == BinaryOperator::Equal
-                        && matches!(&left.value, Expr::Name(name) if self.own_variant(schema, name).is_some()) =>
+                        && spelled(left).is_some_and(|name| self.own_variant(schema, name).is_some()) =>
                 {
-                    let Expr::Name(name) = &left.value else {
-                        unreachable!("matched above")
-                    };
+                    let name = spelled(left).expect("matched above");
                     self.child(expression.span_id, left.span_id)?;
                     self.child(expression.span_id, operator.span_id)?;
                     self.child(expression.span_id, right.span_id)?;
@@ -972,11 +1523,9 @@ impl<'a> Checker<'a> {
                 }
                 // A variant with a payload ranges over the union's own parameters.
                 Expr::Call { callee, arguments }
-                    if matches!(&callee.value, Expr::Name(name) if self.own_variant(schema, name).is_some()) =>
+                    if spelled(callee).is_some_and(|name| self.own_variant(schema, name).is_some()) =>
                 {
-                    let Expr::Name(name) = &callee.value else {
-                        unreachable!("matched above")
-                    };
+                    let name = spelled(callee).expect("matched above");
                     let layout = self.own_variant(schema, name).expect("checked above");
                     self.child(expression.span_id, callee.span_id)?;
                     self.child(expression.span_id, arguments.span_id)?;
@@ -986,8 +1535,29 @@ impl<'a> Checker<'a> {
                         .collect::<Vec<_>>();
                     variants.push(self.instance(layout, generic)?);
                 }
-                _ => variants.push(self.resolve_type(expression, scope)?),
+                Expr::Within { in_keyword, range } if listed => {
+                    self.child(expression.span_id, *in_keyword)?;
+                    self.child(expression.span_id, range.span_id)?;
+                    ranges.push(self.written_range(range, scope)?);
+                }
+                _ => {
+                    let ty = self.resolve_type(expression, scope)?;
+                    if listed && self.is_range(ty) {
+                        ranges.push(ty);
+                    } else {
+                        variants.push(ty);
+                    }
+                }
             }
+        }
+        if !ranges.is_empty() {
+            let layout = self.own_variant(schema, NUMBER_CASE).ok_or(SourceCheckError::Malformed)?;
+            if matches!(self.module.layouts[layout].schema.fields.first().map(|field| field.ty), Some(SourceType::Generic { .. })) {
+                let detail = "a union whose type parameter is a member may not also list ranges yet".to_owned();
+                return Err(self.explain(SourceCheckError::Unsupported, detail));
+            }
+            variants.push(self.instance(layout, Vec::new())?);
+            self.module.number_cases.push((layout, ranges));
         }
         if variants.is_empty() {
             return Err(SourceCheckError::Type);
@@ -998,13 +1568,23 @@ impl<'a> Checker<'a> {
     pub(super) fn validate_sums(&mut self) -> Result<()> {
         for schema in 0..self.module.layouts.len() {
             self.charge(self.module.layouts[schema].schema.variants.len())?;
-            let mut pending = self.module.layouts[schema].schema.variants.clone();
+            // In written order, a flattened union's cases in its place; the first of a case
+            // reached twice is kept.
+            let mut pending: Vec<SourceType> = self.module.layouts[schema].schema.variants.iter().rev().copied().collect();
             let mut heads = Vec::new();
             let mut variants = Vec::new();
             while let Some(variant) = pending.pop() {
                 self.charge(heads.len() + 1)?;
                 match variant {
-                    SourceType::Sum { id } => pending.extend(self.sum_variants(id)?),
+                    SourceType::Sum { id } => pending.extend(self.sum_variants(id)?.into_iter().rev()),
+                    // The same case reached through two flattened unions is one case.
+                    SourceType::Aggregate { .. } if variants.contains(&variant) => {}
+                    // A type parameter member: what it is made with is read per instance.
+                    SourceType::Generic { .. } => {
+                        if !variants.contains(&variant) {
+                            variants.push(variant);
+                        }
+                    }
                     SourceType::Aggregate { id } => {
                         let head = self.module.instances[id as usize].schema();
                         if heads.contains(&head) {
@@ -1016,7 +1596,15 @@ impl<'a> Checker<'a> {
                     _ => return Err(SourceCheckError::Type),
                 }
             }
-            variants.reverse();
+            // Unions that each hold numbers, flattened together, hold them as one number case.
+            let numbers: Vec<SourceType> =
+                variants.iter().copied().filter(|case| self.number_range_of(*case).is_some()).collect();
+            if numbers.len() > 1 {
+                let merged = self.merged_number_case(schema, &numbers)?;
+                let first = variants.iter().position(|case| numbers.contains(case)).expect("a number case");
+                variants.retain(|case| !numbers.contains(case));
+                variants.insert(first, merged);
+            }
             self.module.layouts[schema].schema.variants = variants;
         }
         Ok(())
@@ -1030,7 +1618,53 @@ impl<'a> Checker<'a> {
         let mut variants = Vec::new();
         for index in 0..self.module.layouts[schema].schema.variants.len() {
             let template = self.module.layouts[schema].schema.variants[index];
-            variants.push(self.substitute(template, &arguments)?);
+            let case = self.substitute(template, &arguments)?;
+            if !matches!(template, SourceType::Generic { .. }) {
+                variants.push(case);
+                continue;
+            }
+            // A type parameter member made with a union is that union's cases; with a range it
+            // would hold its numbers, which an instance cannot add yet.
+            match case {
+                SourceType::Sum { id: inner } => {
+                    for case in self.sum_variants(inner)? {
+                        if !variants.contains(&case) {
+                            variants.push(case);
+                        }
+                    }
+                }
+                SourceType::Aggregate { .. } if !self.is_range(case) => {
+                    if !variants.contains(&case) {
+                        variants.push(case);
+                    }
+                }
+                SourceType::Generic { .. } => variants.push(case),
+                // Made with a range, the member is the union's numbers: its parameter number case,
+                // made with the range's numbers (a range's own type is not kept in a union).
+                _ if self.is_range(case) => {
+                    let SourceType::Generic { index: parameter } = template else {
+                        return Err(SourceCheckError::Malformed);
+                    };
+                    let layout = self
+                        .module
+                        .union_variants
+                        .iter()
+                        .find(|(union, name, _)| *union == schema && *name == NUMBER_CASE)
+                        .map(|(_, _, layout)| *layout)
+                        .ok_or(SourceCheckError::Malformed)?;
+                    let (lower, upper) = match case {
+                        SourceType::Integer { lower, upper } => (lower, upper),
+                        other => self.domain_bounds_of(other).ok_or(SourceCheckError::Type)?,
+                    };
+                    let mut made = arguments.clone();
+                    made[parameter as usize] = SourceType::Integer { lower, upper };
+                    let number = self.instance(layout, made)?;
+                    if !variants.contains(&number) {
+                        variants.push(number);
+                    }
+                }
+                _ => return Err(SourceCheckError::Type),
+            }
         }
         Ok(variants)
     }
@@ -1072,7 +1706,61 @@ impl<'a> Checker<'a> {
         Ok(choice)
     }
 
+    /// A function that writes no result takes the type its returned value has. Each world
+    /// infers its own, so worlds that return `1` and `0` would publish whichever came first: the
+    /// result is their join, checked once more as if written.
     pub(super) fn function_worlds(
+        &mut self,
+        binding: &'a Binding,
+        parameters_max: u32,
+    ) -> Result<calls::Function> {
+        let outer = std::mem::take(&mut self.inferred_results);
+        let previous = self.inferred_override.take();
+        let mut checked = self.function_worlds_once(binding, parameters_max);
+        if checked.is_ok() {
+            checked = match self.joined_inferred_result(binding) {
+                Ok(None) => checked,
+                Ok(Some(joined)) => {
+                    self.inferred_override = Some(joined);
+                    self.function_worlds_once(binding, parameters_max)
+                }
+                Err(error) => Err(error),
+            };
+        }
+        self.inferred_results = outer;
+        self.inferred_override = previous;
+        checked
+    }
+
+    /// The one result every world's inferred result fits, when they differ: the hull of
+    /// integer intervals. Worlds returning unrelated types need the result written.
+    fn joined_inferred_result(&mut self, binding: &Binding) -> Result<Option<SourceType>> {
+        let results = std::mem::take(&mut self.inferred_results);
+        self.charge(results.len())?;
+        let Some(&first) = results.first() else {
+            return Ok(None);
+        };
+        if results.iter().all(|ty| *ty == first) {
+            return Ok(None);
+        }
+        let mut bounds = None;
+        for ty in &results {
+            let SourceType::Integer { lower, upper } = *ty else {
+                let detail = format!(
+                    "the paths of `{}` return different types: write its result",
+                    binding.name.value
+                );
+                return Err(self.explain(SourceCheckError::Type, detail));
+            };
+            bounds = Some(match bounds {
+                None => (lower, upper),
+                Some((low, high)) => (std::cmp::min(low, lower), std::cmp::max(high, upper)),
+            });
+        }
+        Ok(bounds.map(|(lower, upper)| SourceType::Integer { lower, upper }))
+    }
+
+    fn function_worlds_once(
         &mut self,
         binding: &'a Binding,
         parameters_max: u32,
@@ -1267,6 +1955,29 @@ impl<'a> Checker<'a> {
         {
             return Ok(view);
         }
+        // A number going where a union holds numbers becomes its number case: the range's own
+        // type is not kept, only its value.
+        if let SourceType::Sum { id } = expected
+            && self.is_range(value.ty)
+            && let Some((layout, case, range)) = self.number_case(id)?
+        {
+            let number = self.view_as(value, range)?;
+            self.number_in_intervals(case, number)?;
+            value = self.pack_indexed(layout, Some(case), vec![0], vec![number])?;
+        }
+        // A number case of another union going where a union holds those numbers: its number,
+        // in this union's number case.
+        if let SourceType::Sum { id } = expected
+            && self.number_range_of(value.ty).is_some()
+            && !self.sum_variants(id)?.contains(&value.ty)
+            && let Some((layout, case, range)) = self.number_case(id)?
+            && self.case_fits(value.ty, &[case])
+        {
+            let number = self.number_of(value)?;
+            self.release(value)?;
+            let number = self.view_as(number, range)?;
+            value = self.pack_indexed(layout, Some(case), vec![0], vec![number])?;
+        }
         value = self.scalar_facts(value)?;
         value = self.convert_domain(value, expected)?;
         self.compatible(expected, value.ty)?;
@@ -1277,6 +1988,10 @@ impl<'a> Checker<'a> {
             SourceType::Sum { id } => Some(id),
             _ => None,
         };
+        // A union widened to one holding all its cases is a value of the wider union.
+        if matches!((value.ty, expected), (SourceType::Sum { .. }, SourceType::Sum { .. })) {
+            value.ty = expected;
+        }
         // A known variant of a union whose variants all carry nothing takes the union's own
         // capability: the variant is free by nature, the union is linear unless `#unrestricted`.
         if let SourceType::Sum { id } = expected
@@ -1302,6 +2017,167 @@ impl<'a> Checker<'a> {
         Ok(value)
     }
 
+    /// The number case named by the arm `n in domain` among a union's cases, and the part of the
+    /// union's numbers the arm takes.
+    fn number_arm(&mut self, domain: &'a Expression, variants: &[SourceType]) -> Result<(usize, (I256, I256))> {
+        self.charge(variants.len() + 1)?;
+        let found = variants.iter().find_map(|case| {
+            let SourceType::Aggregate { id } = *case else {
+                return None;
+            };
+            let layout = self.module.instances[id as usize].schema();
+            self.number_range_of(*case).map(|range| (layout, *case, range))
+        });
+        let Some((layout, case, (lower, upper))) = found else {
+            let detail = "an `in` arm takes the numbers of a union that holds them; this one holds none".to_owned();
+            return Err(self.explain(SourceCheckError::Type, detail));
+        };
+        self.number_arm_case = Some(case);
+        let (low, high) = self.written_domain_bounds(domain)?;
+        let intervals = self.number_intervals_of(case).unwrap_or_else(|| vec![(lower, upper)]);
+        if !intervals.iter().any(|&(start, end)| low <= end && high >= start) {
+            let detail = format!("the arm takes none of the union's numbers, {lower} to {upper}");
+            return Err(self.explain(SourceCheckError::Type, detail));
+        }
+        Ok((layout, (low.max(lower), high.min(upper))))
+    }
+
+    /// The arms' ranges must hold every number of the union's number case, each once.
+    fn number_coverage(&mut self, schema: usize, ranges: &mut [(I256, I256)]) -> Result<()> {
+        self.charge(ranges.len() * ranges.len() + 1)?;
+        let case = match self.number_arm_case.take() {
+            Some(case) => case,
+            None => self.instance(schema, Vec::new())?,
+        };
+        let intervals = self.number_intervals_of(case).ok_or(SourceCheckError::Type)?;
+        ranges.sort();
+        for pair in ranges.windows(2) {
+            if pair[1].0 <= pair[0].1 {
+                let detail = format!("two arms take the number {}", pair[1].0);
+                return Err(self.explain(SourceCheckError::Duplicate, detail));
+            }
+        }
+        // Each interval is taken whole by arms that follow one another; a gap need not be.
+        for &(lower, upper) in &intervals {
+            let mut next = lower;
+            for &(low, high) in ranges.iter() {
+                if high < next || low > upper {
+                    continue;
+                }
+                if low > next {
+                    break;
+                }
+                next = high + I256::ONE;
+                if next > upper {
+                    break;
+                }
+            }
+            if next <= upper {
+                let end = ranges.iter().map(|range| range.0).filter(|low| *low > next && *low <= upper).min().map_or(upper, |low| low - I256::ONE);
+                let detail = format!("the arms that take the union's numbers leave out {next} to {end}");
+                return Err(self.explain(SourceCheckError::Type, detail));
+            }
+        }
+        Ok(())
+    }
+
+    /// The local a bare type-member arm narrows, and its value as that member: the subject's
+    /// own local, when the subject was read from one and is free to copy.
+    fn narrowed_local(&mut self, arm: &'a MatchArm, subject: Value) -> Result<Option<(&'a str, Value)>> {
+        let MatchPattern::Variant(pattern) = &arm.pattern.value else {
+            return Ok(None);
+        };
+        if pattern.fields.is_some() || pattern.dot.is_some() {
+            return Ok(None);
+        }
+        let Some(member) = self.named_type(&pattern.constructor.value) else {
+            return Ok(None);
+        };
+        let SourceType::Aggregate { id } = subject.ty else {
+            return Ok(None);
+        };
+        // A union member: the local is that union here, whichever of its cases it is.
+        let union = if self.module.layouts[member].schema.variants.is_empty() {
+            None
+        } else {
+            match self.instance(member, Vec::new())? {
+                SourceType::Sum { id } if self.sum_variants(id)?.contains(&subject.ty) => Some(id),
+                _ => return Ok(None),
+            }
+        };
+        if union.is_none() && self.module.instances[id as usize].schema() != member {
+            return Ok(None);
+        }
+        if self.capability_of(subject.ty) != Capability::Unrestricted {
+            return Ok(None);
+        }
+        let key = arm as *const MatchArm as usize;
+        self.charge(self.narrow_subjects.len())?;
+        let Some(&(_, name)) = self.narrow_subjects.iter().find(|(other, _)| *other == key) else {
+            return Ok(None);
+        };
+        let mut value = subject;
+        value.sum = union;
+        Ok(Some((name, value)))
+    }
+
+    /// Of several arms that take a union's numbers, those whose range the number may lie in.
+    fn feasible_number_arms(&mut self, arms: &[&'a MatchArm], subject: Value) -> Result<Vec<&'a MatchArm>> {
+        let number = self.number_of(subject)?;
+        let number = self.scalar_facts(number)?;
+        let mut feasible = Vec::new();
+        for arm in arms {
+            let MatchPattern::Domain { domain, .. } = &arm.pattern.value else {
+                continue;
+            };
+            let (low, high) = self.written_domain_bounds(domain)?;
+            if low <= number.upper && high >= number.lower {
+                feasible.push(*arm);
+            }
+        }
+        if feasible.is_empty() {
+            return Err(SourceCheckError::Type);
+        }
+        Ok(feasible)
+    }
+
+    /// The number a value of a union's number case holds.
+    fn number_of(&mut self, value: Value) -> Result<Value> {
+        let owner = value.owner.ok_or(SourceCheckError::Type)?;
+        self.materialize_children(value)?;
+        let child = *self.proof.owners[owner].children.first().ok_or(SourceCheckError::Type)?;
+        Ok(child)
+    }
+
+    /// Bind the number of the arm `n in domain` to `binder`, known to lie in the arm's range;
+    /// the case value is unpacked.
+    fn bind_number(&mut self, binder: Option<&'a Name>, domain: &'a Expression, value: Value) -> Result<()> {
+        let value = self.inspect_value(value)?;
+        self.apply_claims(value)?;
+        let owner = value.owner.ok_or(SourceCheckError::Type)?;
+        self.materialize_children(value)?;
+        self.release(value)?;
+        let child = *self.proof.owners[owner].children.first().ok_or(SourceCheckError::Type)?;
+        // In this arm the number lies in the arm's range.
+        let (low, high) = self.written_domain_bounds(domain)?;
+        let mut narrowed = self.scalar_facts(child)?;
+        narrowed.lower = narrowed.lower.max(low);
+        narrowed.upper = narrowed.upper.min(high);
+        if narrowed.lower > narrowed.upper {
+            return Err(SourceCheckError::Type);
+        }
+        self.narrow_scalar(narrowed)?;
+        let Some(binder) = binder else {
+            return Ok(());
+        };
+        let name = self.name(binder)?;
+        if name == "_" {
+            return Ok(());
+        }
+        let child = self.scalar_facts(child)?;
+        self.insert(name, child)
+    }
+
     pub(super) fn bind_pattern(
         &mut self,
         pattern: &'a VariantPattern,
@@ -1314,19 +2190,18 @@ impl<'a> Checker<'a> {
         // is then the only variant its pattern can name.
         // Only names are read, so the sum's declared variants serve, unsubstituted.
         let variants = match value.sum {
-            Some(id) => {
-                let sum = self.module.instances[id as usize].schema();
-                self.module.layouts[sum].schema.variants.clone()
-            }
+            // A type parameter member is read through the instance, so the instance's cases.
+            Some(id) => self.sum_variants(id)?,
             None => vec![value.ty],
         };
-        let schema = self.pattern_schema(pattern, span, &variants)?;
+        let case = self.pattern_case(pattern, span, &variants, value.sum)?;
         let SourceType::Aggregate { id } = value.ty else {
             return Err(SourceCheckError::Type);
         };
-        if self.module.instances[id as usize].schema() != schema {
+        if value.ty != case {
             return Err(SourceCheckError::Type);
         }
+        let schema = self.module.instances[id as usize].schema();
         // A bare member name on a member with fields narrows the subject, which stays itself.
         if self.narrows(pattern, schema) {
             return Ok(());
@@ -1438,6 +2313,7 @@ impl<'a> Checker<'a> {
         self.check_constructor_scope(name)?;
         // Among the subject's own variants, so `Red` means the variant of its union.
         let schema = self.resolve_variant(variants, name)?;
+        self.dotted_case(schema, pattern.dot.is_some(), name)?;
         if !self.module.layouts[schema].schema.variants.is_empty() {
             return Err(SourceCheckError::Type);
         }
@@ -1481,6 +2357,60 @@ impl<'a> Checker<'a> {
         Ok(schema)
     }
 
+    /// The case of `variants` a pattern names: the instance its qualifier names
+    /// (`Maybe(Point).None`), else the one case of its name, else the union `sum`'s own.
+    pub(super) fn pattern_case(
+        &mut self,
+        pattern: &'a VariantPattern,
+        span: SpanId,
+        variants: &[SourceType],
+        sum: Option<u32>,
+    ) -> Result<SourceType> {
+        let schema = self.pattern_schema(pattern, span, variants)?;
+        self.case_of(pattern, span, schema, variants, sum)
+    }
+
+    fn case_of(
+        &mut self,
+        pattern: &'a VariantPattern,
+        span: SpanId,
+        schema: usize,
+        variants: &[SourceType],
+        sum: Option<u32>,
+    ) -> Result<SourceType> {
+        self.charge(variants.len() + 1)?;
+        if let Some(qualifier) = &pattern.qualifier {
+            self.child(span, qualifier.span_id)?;
+            self.charge(self.proof.generics.len())?;
+            let scope = self.generic_scope();
+            let union = self.resolve_type(qualifier, &scope)?;
+            let case = self.instance_case(union, &pattern.constructor.value)?;
+            if !variants.contains(&case) {
+                let detail = format!("`.{}` of that union is not a case of the subject", pattern.constructor.value);
+                return Err(self.explain(SourceCheckError::Type, detail));
+            }
+            return Ok(case);
+        }
+        let candidates: Vec<SourceType> = variants
+            .iter()
+            .copied()
+            .filter(|variant| matches!(variant, SourceType::Aggregate { id } if self.module.instances[*id as usize].schema() == schema))
+            .collect();
+        match candidates[..] {
+            [] => Err(SourceCheckError::Type),
+            [only] => Ok(only),
+            // `Maybe(Maybe(Point))` holds its own `.None` and its argument's: unqualified, the
+            // name is the union's own case, made with the union's arguments.
+            _ => {
+                let arguments = sum.map(|id| self.module.instances[id as usize].arguments.clone());
+                let own = candidates.iter().copied().find(|case| {
+                    matches!(case, SourceType::Aggregate { id } if Some(&self.module.instances[*id as usize].arguments) == arguments.as_ref())
+                });
+                own.ok_or(SourceCheckError::Type)
+            }
+        }
+    }
+
     /// The nested patterns of an arm's pattern, outermost first, as a path: at each level the
     /// field of the enclosing variant the pattern takes, the variant of that field's union it
     /// names, and how many variants that union has. Empty for a flat pattern. One nested
@@ -1488,17 +2418,13 @@ impl<'a> Checker<'a> {
     fn nested_path(
         &mut self,
         pattern: &'a VariantPattern,
-        schema: usize,
-        variants: &[SourceType],
+        case: SourceType,
     ) -> Result<Vec<(usize, usize, usize)>> {
         let mut path = Vec::new();
-        let Some(SourceType::Aggregate { id }) = variants
-            .iter()
-            .copied()
-            .find(|variant| matches!(variant, SourceType::Aggregate { id } if self.module.instances[*id as usize].schema() == schema))
-        else {
+        let SourceType::Aggregate { id } = case else {
             return Err(SourceCheckError::Type);
         };
+        let schema = self.module.instances[id as usize].schema();
         let (mut pattern, mut schema, mut id) = (pattern, schema, id);
         for _ in 0..=PATTERN_NESTING_MAX {
             let Some(fields) = &pattern.fields else { return Ok(path) };
@@ -1517,14 +2443,14 @@ impl<'a> Checker<'a> {
                 return Err(self.explain(SourceCheckError::Type, detail));
             };
             let inner_variants = self.sum_variants(payload)?;
-            let inner_schema = self.pattern_schema(&inner.value, inner.span_id, &inner_variants)?;
-            let Some(SourceType::Aggregate { id: inner_id }) = inner_variants.iter().copied().find(|variant| {
-                matches!(variant, SourceType::Aggregate { id } if self.module.instances[*id as usize].schema() == inner_schema)
-            }) else {
+            let inner_case = self.pattern_case(&inner.value, inner.span_id, &inner_variants, Some(payload))?;
+            let SourceType::Aggregate { id: inner_id } = inner_case else {
                 return Err(SourceCheckError::Type);
             };
+            let inner_schema = self.module.instances[inner_id as usize].schema();
             self.charge(1)?;
-            path.push((order[position], inner_schema, inner_variants.len()));
+            // Each level is named by its case instance: one union may hold two of one layout.
+            path.push((order[position], inner_id as usize, inner_variants.len()));
             (pattern, schema, id) = (&inner.value, inner_schema, inner_id);
         }
         Err(SourceCheckError::Budget)
@@ -1563,7 +2489,7 @@ impl<'a> Checker<'a> {
     /// (inspected) `subject`. Each level is chosen once, where it is first read.
     fn active_path(&mut self, subject: Value, path: &[(usize, usize, usize)]) -> Result<bool> {
         let mut value = subject;
-        for &(field, schema, _) in path {
+        for &(field, case, _) in path {
             self.materialize_children(value)?;
             let owner = value.owner.ok_or(SourceCheckError::Type)?;
             let child = *self.proof.owners[owner].children.get(field).ok_or(SourceCheckError::Type)?;
@@ -1571,7 +2497,7 @@ impl<'a> Checker<'a> {
             let SourceType::Aggregate { id } = child.ty else {
                 return Err(SourceCheckError::Type);
             };
-            if self.module.instances[id as usize].schema() != schema {
+            if id as usize != case {
                 return Ok(false);
             }
             value = child;
@@ -1586,14 +2512,10 @@ impl<'a> Checker<'a> {
         let mut child = self.owner_view(child)?;
         if let SourceType::Sum { id } = child.ty {
             let variants = self.sum_variants(id)?;
-            let schema = self.pattern_schema(&inner.value, inner.span_id, &variants)?;
-            let position = variants
-                .iter()
-                .position(|variant| matches!(variant, SourceType::Aggregate { id } if self.module.instances[*id as usize].schema() == schema))
-                .ok_or(SourceCheckError::Type)?;
+            let case = self.pattern_case(&inner.value, inner.span_id, &variants, Some(id))?;
             let owner = child.owner.ok_or(SourceCheckError::Type)?;
-            self.proof.owners[owner].active = Some(variants[position]);
-            child.ty = variants[position];
+            self.proof.owners[owner].active = Some(case);
+            child.ty = case;
             child.sum = child.sum.or(Some(id));
         }
         self.bind_pattern(&inner.value, inner.span_id, child)
@@ -1611,25 +2533,26 @@ impl<'a> Checker<'a> {
         } else {
             vec![subject.ty]
         };
-        let mut heads = Vec::new();
-        for variant in variants.iter().copied() {
-            let SourceType::Aggregate { id } = variant else {
-                return Err(SourceCheckError::Type);
-            };
-            heads.push(self.module.instances[id as usize].schema());
+        // Each case is its instance: `Maybe(Maybe(Point))` holds two of the layout `Maybe.None`.
+        if variants.iter().any(|variant| !matches!(variant, SourceType::Aggregate { .. })) {
+            return Err(SourceCheckError::Type);
         }
-        let SourceType::Aggregate { id } = subject.ty else {
+        let heads = variants.clone();
+        let SourceType::Aggregate { .. } = subject.ty else {
             return Err(SourceCheckError::Type);
         };
-        let active = self.module.instances[id as usize].schema();
-        let mut seen = Vec::new();
+        let active = subject.ty;
+        let mut seen: Vec<SourceType> = Vec::new();
         // Per outer variant with nested arms: where they nest and the inner variants named.
-        let mut nested: Vec<(usize, Vec<Vec<(usize, usize, usize)>>)> = Vec::new();
+        let mut nested: Vec<(SourceType, Vec<CasePath>)> = Vec::new();
         // The arms for the active member in order: any with a guard, then the one without.
         let mut selected = Vec::new();
         // The member whose guarded arm still awaits its unguarded fallback, as the next arm.
-        let mut owed: Option<(usize, Vec<(usize, usize, usize)>)> = None;
-        let mut separated: Vec<(usize, Vec<(usize, usize, usize)>)> = Vec::new();
+        let mut owed: Option<(SourceType, CasePath)> = None;
+        let mut separated: Vec<(SourceType, CasePath)> = Vec::new();
+        // The ranges of the arms that take the union's numbers, which together must hold them.
+        let mut number_ranges: Vec<(I256, I256)> = Vec::new();
+        let mut number_schema: Option<usize> = None;
         for arm in &expression.arms.value {
             self.child(expression.arms.span_id, arm.span_id)?;
             self.child(arm.span_id, arm.pattern.span_id)?;
@@ -1643,9 +2566,62 @@ impl<'a> Checker<'a> {
             self.child(arm.span_id, arm.then_keyword)?;
             self.child(arm.span_id, arm.body.span_id)?;
             self.token(arm.then_keyword, "then")?;
+            // `n in 0 to 255`: the number case of a union that holds numbers.
+            if let MatchPattern::Domain { domain, .. } = &arm.pattern.value {
+                let (schema, range) = self.number_arm(domain, &variants)?;
+                if guarded {
+                    let detail = "a guard on an arm that takes a union's numbers is not supported yet".to_owned();
+                    return Err(self.explain(SourceCheckError::Unsupported, detail));
+                }
+                self.charge(heads.len() + seen.len() + number_ranges.len() + 1)?;
+                let case = self.number_arm_case.ok_or(SourceCheckError::Malformed)?;
+                if !heads.contains(&case) || seen.contains(&case) {
+                    return Err(SourceCheckError::Duplicate);
+                }
+                if let Some((owed_schema, owed_path)) = owed.take() {
+                    separated.push((owed_schema, owed_path));
+                }
+                number_ranges.push(range);
+                number_schema = Some(schema);
+                if case == active {
+                    selected.push(&arm.value);
+                }
+                continue;
+            }
             let MatchPattern::Variant(pattern) = &arm.pattern.value else {
                 return Err(SourceCheckError::Type);
             };
+            // `Failure then ...`: a bare union member takes every case it brought.
+            if pattern.fields.is_none()
+                && let Some((_, covered)) = self.nested_union(pattern, &variants)?
+            {
+                if guarded {
+                    let detail = "a guard on an arm that takes a whole union is not supported yet".to_owned();
+                    return Err(self.explain(SourceCheckError::Unsupported, detail));
+                }
+                self.charge(covered.len() * (heads.len() + seen.len()) + 1)?;
+                let covered: Vec<SourceType> = heads
+                    .iter()
+                    .copied()
+                    .filter(|head| matches!(head, SourceType::Aggregate { id } if covered.contains(&self.module.instances[*id as usize].schema())))
+                    .collect();
+                if covered.is_empty() {
+                    return Err(SourceCheckError::Type);
+                }
+                for case in &covered {
+                    if seen.contains(case) {
+                        return Err(SourceCheckError::Duplicate);
+                    }
+                }
+                if let Some((owed_schema, owed_path)) = owed.take() {
+                    separated.push((owed_schema, owed_path));
+                }
+                seen.extend(covered.iter().copied());
+                if covered.contains(&active) {
+                    selected.push(&arm.value);
+                }
+                continue;
+            }
             if self.nested_union(pattern, &variants)?.is_some() {
                 // The arm that names a whole inner union (`AllocError(error)`) is withdrawn: a
                 // payload union is matched through its wrapper (`Flaw(error)`).
@@ -1655,7 +2631,7 @@ impl<'a> Checker<'a> {
                 );
                 return Err(self.explain(SourceCheckError::Type, detail));
             }
-            let schema = self.pattern_schema(pattern, arm.pattern.span_id, &variants)?;
+            let schema = self.pattern_case(pattern, arm.pattern.span_id, &variants, subject.sum)?;
             self.charge(heads.len() + seen.len() + 1)?;
             if !heads.contains(&schema) {
                 return Err(SourceCheckError::Type);
@@ -1665,7 +2641,7 @@ impl<'a> Checker<'a> {
             }
             // `Flaw(OutOfMemory)`: the arm names a variant of the payload union too. The outer
             // variant is covered once every inner variant has an arm.
-            let path = self.nested_path(pattern, schema, &variants)?;
+            let path = self.nested_path(pattern, schema)?;
             // A guarded arm sits directly before the unguarded fallback of its member (the same
             // variant and the same inner variants): anything else leaves it unreachable or
             // separated from its fallback, flat or nested alike.
@@ -1744,6 +2720,11 @@ impl<'a> Checker<'a> {
                 seen.push(schema);
             }
         }
+        if let Some(schema) = number_schema {
+            let case = self.number_arm_case.ok_or(SourceCheckError::Malformed)?;
+            self.number_coverage(schema, &mut number_ranges)?;
+            seen.push(case);
+        }
         if seen.len() != heads.len() || selected.is_empty() {
             return Err(SourceCheckError::Type);
         }
@@ -1782,7 +2763,25 @@ impl<'a> Checker<'a> {
         let cursor = self.replay.choice_cursor;
         let subject = self.inspect_value(subject)?;
         let chosen_here = self.replay.choice_cursor > cursor;
-        let selected = self.match_arm(case, subject)?;
+        // A subject read from a local: what a bare type-member arm narrows.
+        if let Expr::Name(local) = &case.subject.value
+            && self.local_position(local)?.is_some()
+        {
+            for arm in &case.arms.value {
+                let key = &arm.value as *const MatchArm as usize;
+                if !self.narrow_subjects.iter().any(|(other, _)| *other == key) {
+                    self.narrow_subjects.push((key, local.as_str()));
+                }
+            }
+        }
+        let mut selected = self.match_arm(case, subject)?;
+        // Several arms take the union's numbers: the one whose range the number may lie in, one
+        // world each; the others are checked on their own below.
+        if selected.len() > 1 && selected.iter().all(|arm| matches!(arm.pattern.value, MatchPattern::Domain { .. })) {
+            let feasible = self.feasible_number_arms(&selected, subject)?;
+            let chosen = feasible[self.choose(feasible.len())?];
+            selected = vec![chosen];
+        }
         match selected[..] {
             [only] if only.guard.is_none() => {
                 pending.push(EvalTask::Arm(only, subject, expected));
@@ -1797,12 +2796,25 @@ impl<'a> Checker<'a> {
             if selected.iter().any(|chosen| std::ptr::eq(&arm.value, *chosen)) {
                 continue;
             }
-            let MatchPattern::Variant(pattern) = &arm.pattern.value else {
-                return Err(SourceCheckError::Type);
-            };
             if chosen_here {
                 continue;
             }
+            if let MatchPattern::Domain { domain, .. } = &arm.pattern.value {
+                let (schema, _) = self.number_arm(domain, &variants)?;
+                let ty = variants
+                    .iter()
+                    .find(|ty| {
+                        matches!(ty, SourceType::Aggregate { id }
+                        if self.module.instances[*id as usize].schema() == schema)
+                    })
+                    .copied()
+                    .ok_or(SourceCheckError::Type)?;
+                pending.push(EvalTask::ValidateArm(&arm.value, ty, expected, subject.owner));
+                continue;
+            }
+            let MatchPattern::Variant(pattern) = &arm.pattern.value else {
+                return Err(SourceCheckError::Type);
+            };
             if let Some((_, covered)) = self.nested_union(pattern, &variants)? {
                 // Any variant the arm covers stands in for the union value.
                 let first = *covered.first().ok_or(SourceCheckError::Type)?;
@@ -1869,6 +2881,11 @@ impl<'a> Checker<'a> {
                     if position + 1 != arms.len() {
                         return Err(SourceCheckError::Type);
                     }
+                }
+                // `LogLevel.Debug then ...` over `'debug'`: a case is never matched from its value.
+                MatchPattern::Variant(_) => {
+                    let detail = "a `when` over text takes text arms; a case is not found from its value".to_owned();
+                    return Err(self.explain(SourceCheckError::Type, detail));
                 }
                 _ => return Err(SourceCheckError::Type),
             }
@@ -2039,7 +3056,7 @@ impl<'a> Checker<'a> {
                 }
                 Statement::Expression(value) => {
                     self.child(statement.span_id, value.span_id)?;
-                    pending.push(EvalTask::Discard);
+                    pending.push(EvalTask::Discard(statement.span_id));
                     pending.push(EvalTask::Expression(value, None, false));
                 }
                 Statement::WhenIs(when) => {
@@ -2250,8 +3267,15 @@ impl<'a> Checker<'a> {
                 let children = values.split_off(values.len() - count);
                 values.push(self.sequence_pack(children, expected)?);
             }
-            EvalTask::Discard => {
+            EvalTask::Discard(statement) => {
                 let value = values.pop().ok_or(SourceCheckError::Malformed)?;
+                if value.ty != SourceType::Unit {
+                    let detail = format!(
+                        "`{}` is not used; bind it to `_` to drop it",
+                        self.text_of(statement).unwrap_or_default()
+                    );
+                    self.note(SourceCheckNoteKind::UnusedValue, statement, detail);
+                }
                 if let Some(owner) = value.owner {
                     self.charge_flow()?;
                     self.obligate(owner);
@@ -2439,8 +3463,20 @@ impl<'a> Checker<'a> {
             self.charge(fields.binders.value.len())?;
             self.pattern_names(pattern, &mut hidden)?;
         }
+        if let MatchPattern::Domain { binder: Some(binder), .. } = &arm.pattern.value {
+            hidden.push(self.name(binder)?);
+        }
+        // `Point then s.x`: a bare type member narrows the local the subject was read from, for
+        // the arm only. A value that must be consumed is not narrowed: the arm would end a copy.
+        let narrowed = self.narrowed_local(arm, subject)?;
+        if let Some((name, _)) = narrowed {
+            hidden.push(name);
+        }
         self.charge_product(self.proof.names.len(), hidden.len() + 1)?;
         self.proof.names.retain(|(name, _)| !hidden.contains(name));
+        if let Some((name, value)) = narrowed {
+            self.insert(name, value)?;
+        }
         match &arm.pattern.value {
             MatchPattern::Variant(pattern) => {
                 let variants = match subject.sum {
@@ -2477,9 +3513,12 @@ impl<'a> Checker<'a> {
                 let number = self.integer_pattern(pattern, arm.pattern.span_id)?;
                 self.guard_integer(subject, number)?;
             }
-            // A case has no arm for a domain (`is in` is a condition), and a text or `else`
-            // arm belongs to a case over text, which does not come through here.
-            MatchPattern::Domain { .. } | MatchPattern::Text(_) | MatchPattern::Else { .. } => {
+            // `n in 0 to 255` takes the number case of a union that holds numbers.
+            MatchPattern::Domain { binder, domain, .. } => {
+                self.bind_number(binder.as_ref(), domain, subject)?;
+            }
+            // A text or `else` arm belongs to a case over text, which does not come through here.
+            MatchPattern::Text(_) | MatchPattern::Else { .. } => {
                 return Err(SourceCheckError::Type);
             }
         }
@@ -2797,6 +3836,70 @@ impl<'a> Checker<'a> {
 
 /// The fields a variant declares in `Name(...)`: the payload written without a name (field `""`),
 /// or `name Type` per field, the unnamed one only first. `None` for any other argument list.
+/// A member of a result's `or` list that is no case of its own: a type, or a written range.
+enum Written<'a> {
+    Type(&'a Expression),
+    Range(SourceType),
+}
+
+/// The numbers of a number case: the span its field is typed with, and the intervals in it,
+/// one when there is no gap.
+pub(super) struct NumberSet {
+    span: SourceType,
+    intervals: Vec<(I256, I256)>,
+}
+
+/// The case of a union that holds its numbers. `#` keeps it from any name a program can write.
+/// Where an arm's nested patterns stand, level by level: the field, the case instance, and
+/// how many cases that level's union has.
+type CasePath = Vec<(usize, usize, usize)>;
+
+pub(super) const NUMBER_CASE: &str = "#number";
+pub(super) const NUMBER_SUFFIX: &str = ".#number";
+
+/// The layout of a number case: one unnamed field of the merged range, once it is known.
+fn number_schema(name: String, range: Option<SourceType>) -> CheckedSourceAggregate {
+    CheckedSourceAggregate {
+        name,
+        parameters: Vec::new(),
+        fields: range
+            .map(|ty| CheckedSourceField { name: String::new(), ty, private: false, register: None, borrow: None, length: None })
+            .into_iter()
+            .collect(),
+        variants: Vec::new(),
+        capability: Capability::Unrestricted,
+        kind: AggregateKind::Record,
+        wrapping: false,
+        defaults: Vec::new(),
+        bounds: Vec::new(),
+        provides: Vec::new(),
+        borrowing: Borrowing::None,
+        numbers: Vec::new(),
+        domain_claims: Vec::new(),
+        discriminant: None,
+    }
+}
+
+/// A method that writes no result, no claims and no alternatives: a provider of such a method
+/// takes its trait's result.
+pub(super) fn writes_no_result(binding: &Binding) -> bool {
+    binding.annotation.is_none() && binding.alternatives.is_empty() && binding.contract.is_none()
+}
+
+/// Whether any member of `binding`'s result list carries `where` claims.
+pub(super) fn contracted(binding: &Binding) -> bool {
+    binding.contract.is_some() || binding.alternatives.iter().any(|alternative| alternative.value.contract.is_some())
+}
+
+/// The case spelled by `Name` or `.Name`.
+fn spelled(expression: &Expression) -> Option<&str> {
+    match &expression.value {
+        Expr::Name(name) => Some(name),
+        Expr::Case { name, .. } => spelled(name),
+        _ => None,
+    }
+}
+
 pub(super) fn payload_fields(arguments: &[Spanned<Argument>]) -> Option<Vec<(&str, &Expression)>> {
     let mut fields: Vec<(&str, &Expression)> = Vec::new();
     for (position, argument) in arguments.iter().enumerate() {

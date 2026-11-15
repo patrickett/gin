@@ -86,10 +86,19 @@ pub fn comments(source: &str) -> Vec<(String, usize, bool)> {
 pub fn check_semantics(before: &str, after: &str) -> Result<(), String> {
     let first = parse_clean(before).map_err(|e| format!("input does not parse: {e}"))?;
     let second = parse_clean(after).map_err(|e| format!("output does not parse: {e}"))?;
+    check_parsed_semantics(before, &first, after, &second)
+}
+
+pub(crate) fn check_parsed_semantics(
+    before: &str,
+    first: &SourceFile,
+    after: &str,
+    second: &SourceFile,
+) -> Result<(), String> {
     if token_stream_without_comments(before) != token_stream_without_comments(after) {
         return Err("output spells different tokens".to_owned());
     }
-    if fingerprint(before, &first) == fingerprint(after, &second) {
+    if fingerprint(before, first) == fingerprint(after, second) {
         Ok(())
     } else {
         Err("output parses to a different AST".to_owned())

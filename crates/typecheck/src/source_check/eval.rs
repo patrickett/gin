@@ -378,10 +378,11 @@ impl Run<'_> {
             // Every arm was evaluated above; the subject's member picks one. An arm the
             // subject does not take may hold a meaningless value, and is never read.
             CheckedSourceBodyKind::Match { subject, arms, .. } => match known(values, *subject)? {
-                Evaluated::Record { schema, .. } => arms
-                    .iter()
-                    .find(|arm| arm.schema == *schema)
-                    .and_then(|arm| known(values, arm.body).cloned()),
+                // Twin cases (two instances of one layout) are not told apart by a layout alone.
+                Evaluated::Record { schema, .. } => match arms.iter().filter(|arm| arm.schema == *schema).collect::<Vec<_>>()[..] {
+                    [arm] => known(values, arm.body).cloned(),
+                    _ => None,
+                },
                 Evaluated::Integer(_) | Evaluated::Text(_) => None,
             },
             CheckedSourceBodyKind::Select {
@@ -473,10 +474,9 @@ impl Run<'_> {
                     self.step(node, fuel)?;
                 }
             }
-            carry = carried
-                .iter()
-                .map(|slot| known(&self.values, slot.next).cloned())
-                .collect();
+            for (slot, value) in carried.iter().zip(&mut carry) {
+                *value = known(&self.values, slot.next).cloned();
+            }
             number = number.checked_add(I256::ONE)?;
         }
         self.finals[id] = Some(carry);

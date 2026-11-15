@@ -9,7 +9,7 @@ fn check(text: &str) -> Result<(), SourceCheckError> {
 }
 
 const LIBRARY: &str = "\
-Bool is True or False
+Bool is .True or .False
 
 Add(result) has
     #infix('+')
@@ -19,7 +19,7 @@ Eq has
     equals(self, rhs Self) Bool
 
 Failure is Overflow
-Sum is Number(Number) or Flaw(Failure)
+Sum is .Number(Number) or .Flaw(Failure)
 
 #unrestricted
 Number is in 0 to 100
@@ -33,7 +33,7 @@ fn with(tail: &str) -> String {
 #[test]
 fn an_omitted_result_is_the_traits() {
     check(&with(
-        "Number has Add(Sum)\n    add(self in Self, rhs in Self):\n        total: self + rhs\n        return when total is in Number then Number(total as Self) else Flaw(Failure.Overflow)\n",
+        "Number has Add(Sum)\n    add(self in Self, rhs in Self):\n        total: self + rhs\n        return when total is in Number then .Number(total as Self) else .Flaw(Failure.Overflow)\n",
     ))
     .unwrap();
 }
@@ -41,7 +41,7 @@ fn an_omitted_result_is_the_traits() {
 #[test]
 fn a_result_the_trait_writes_outright_is_supplied_too() {
     check(&with(
-        "Number has Eq\n    equals(self in Self, rhs in Self): return when self = rhs then True else False\n",
+        "Number has Eq\n    equals(self in Self, rhs in Self): return when self = rhs then .True else .False\n",
     ))
     .unwrap();
 }
@@ -50,7 +50,7 @@ fn a_result_the_trait_writes_outright_is_supplied_too() {
 fn the_written_result_must_be_the_traits() {
     // Written exactly, it is accepted.
     check(&with(
-        "Number has Add(Sum)\n    add(self in Self, rhs in Self) Sum:\n        total: self + rhs\n        return when total is in Number then Number(total as Self) else Flaw(Failure.Overflow)\n",
+        "Number has Add(Sum)\n    add(self in Self, rhs in Self) Sum:\n        total: self + rhs\n        return when total is in Number then .Number(total as Self) else .Flaw(Failure.Overflow)\n",
     ))
     .unwrap();
     // Written as something else, it is not what a caller of the trait sees.

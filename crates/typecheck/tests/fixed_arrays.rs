@@ -296,10 +296,10 @@ rebuild_first(element Type, values [Slot(element); 2]) [Slot(element); 2]:
 }
 
 const ARRAY_VIEWS: &str = "
-Big is A or B or C
+Big is .A or .B or .C
 Held has values [Big; 1]
 Box(element) has value element
-make [Big; 1]: return [A]
+make [Big; 1]: return [.A]
 widen(values [Big; 1]) [Big; 1]: return values
 pack(values [Big; 1]) Held: return Held(values)
 identity(element Type, value element) element: return value
@@ -321,8 +321,8 @@ fn declared_element_coverage_survives_array_views_and_imported_summaries() {
     {binding}
     value: values.[0]
     return when value is
-        A then A
-        B then A
+        .A then .A
+        .B then .A
 "
         );
         for (prefix, dependencies) in [(ARRAY_VIEWS, Vec::new()), (imports, vec![&library])] {
@@ -332,7 +332,7 @@ fn declared_element_coverage_survives_array_views_and_imported_summaries() {
                 SourceCheckError::Type,
                 "{incomplete}"
             );
-            let complete = format!("{incomplete}        C then A\n");
+            let complete = format!("{incomplete}        .C then .A\n");
             check("app.views", &complete, &dependencies).unwrap();
         }
     }
@@ -341,8 +341,8 @@ fn declared_element_coverage_survives_array_views_and_imported_summaries() {
 #[test]
 fn nested_array_views_preserve_the_declared_inner_element_domain() {
     let declarations = "
-Big is A or B or C
-make [[Big; 1]; 1]: return [[A]]
+Big is .A or .B or .C
+make [[Big; 1]; 1]: return [[.A]]
 widen(values [[Big; 1]; 1]) [[Big; 1]; 1]: return values
 ";
     let observer = "
@@ -351,8 +351,8 @@ observe Big:
     row: values.[0]
     value: row.[0]
     return when value is
-        A then A
-        B then A
+        .A then .A
+        .B then .A
 ";
     let incomplete = format!("{declarations}{observer}");
     assert_eq!(
@@ -361,7 +361,7 @@ observe Big:
     );
     check(
         "app.nested_views",
-        &format!("{incomplete}        C then A\n"),
+        &format!("{incomplete}        .C then .A\n"),
         &[],
     )
     .unwrap();

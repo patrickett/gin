@@ -1,15 +1,18 @@
-//! The corpus: every `.gin` file of the repository's `modules/`, the other standalone `.gin`
-//! examples, and the Gin sources written as string literals in the parser's tests.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 
 pub fn repository() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("repository root")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root")
 }
 
 pub fn gin_files(root: &Path, found: &mut Vec<PathBuf>) {
-    let Ok(read) = std::fs::read_dir(root) else { return };
+    let Ok(read) = std::fs::read_dir(root) else {
+        return;
+    };
     let mut entries: Vec<_> = read.filter_map(|e| e.ok().map(|e| e.path())).collect();
     entries.sort();
     for entry in entries {
@@ -30,11 +33,9 @@ pub fn parses(text: &str) -> bool {
     parser::parse_strict(text).is_ok()
 }
 
-/// `.gin` files under `modules/`, `docs/dev/examples/` and `crates/*/examples/`.
 pub fn files() -> Vec<Input> {
     let root = repository();
     let mut paths = Vec::new();
-    gin_files(&root.join("modules"), &mut paths);
     gin_files(&root.join("docs/dev/examples"), &mut paths);
     gin_files(&root.join("crates/typecheck/examples"), &mut paths);
     paths
@@ -44,10 +45,6 @@ pub fn files() -> Vec<Input> {
             text: std::fs::read_to_string(&path).unwrap(),
         })
         .collect()
-}
-
-pub fn module_files() -> Vec<Input> {
-    files().into_iter().filter(|input| input.name.starts_with("modules/")).collect()
 }
 
 /// The value of every plain or raw string literal in Rust source, unescaped.
@@ -73,7 +70,8 @@ pub fn string_literals(rust: &str) -> Vec<String> {
                 }
             }
             b'r' if matches!(bytes.get(at + 1), Some(b'"' | b'#'))
-                && (at == 0 || !(bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_')) =>
+                && (at == 0
+                    || !(bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_')) =>
             {
                 let mut hashes = 0;
                 let mut cursor = at + 1;
@@ -87,7 +85,9 @@ pub fn string_literals(rust: &str) -> Vec<String> {
                 }
                 let close = format!("\"{}", "#".repeat(hashes));
                 let body = cursor + 1;
-                let Some(length) = rust[body..].find(&close) else { break };
+                let Some(length) = rust[body..].find(&close) else {
+                    break;
+                };
                 found.push(rust[body..body + length].to_owned());
                 at = body + length + close.len();
             }
@@ -95,7 +95,9 @@ pub fn string_literals(rust: &str) -> Vec<String> {
                 let mut value = String::new();
                 let mut cursor = at + 1;
                 loop {
-                    let Some(&byte) = bytes.get(cursor) else { return found };
+                    let Some(&byte) = bytes.get(cursor) else {
+                        return found;
+                    };
                     match byte {
                         b'"' => break,
                         b'\\' => {
@@ -138,7 +140,9 @@ pub fn string_literals(rust: &str) -> Vec<String> {
 }
 
 fn rust_files(root: &Path, found: &mut Vec<PathBuf>) {
-    let Ok(read) = std::fs::read_dir(root) else { return };
+    let Ok(read) = std::fs::read_dir(root) else {
+        return;
+    };
     let mut entries: Vec<_> = read.filter_map(|e| e.ok().map(|e| e.path())).collect();
     entries.sort();
     for entry in entries {

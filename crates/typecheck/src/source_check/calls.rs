@@ -362,7 +362,7 @@ impl<'a> Checker<'a> {
         self.child(callee.span_id, name.span_id)?;
         self.name(name)?;
         let owner = self.module.layouts[schema].schema.name.clone();
-        let mut found = self.lookup_method(&owner, &name.value)?;
+        let mut found = self.layout_method(schema, name)?;
         // A variant a union declared is `Union.Variant`: its methods are the union's.
         if found.is_none()
             && let Some((union, _)) = owner.rsplit_once('.')
@@ -1187,84 +1187,114 @@ impl<'a> Checker<'a> {
         graph: &[Vec<usize>],
         parameters_max: u32,
     ) -> DiagnosticResult<()> {
-        let mut remaining = bindings.len();
-        // Weak edges order bodies when they can, and are dropped once nothing else can run.
-        let mut relaxed = false;
-        for _ in 0..=bindings.len() * 2 {
-            let mut progress = false;
-            self.charge(bindings.len())?;
-            for (index, binding) in bindings.iter().enumerate() {
-                if self.module.functions[index].is_some() {
-                    continue;
-                }
-                self.charge(graph[index].len() + self.module.weak_edges[index].len())?;
-                if graph[index]
-                    .iter()
-                    .any(|edge| self.module.functions[*edge].is_none())
-                {
-                    continue;
-                }
-                if !relaxed
-                    && self.module.weak_edges[index]
-                        .iter()
-                        .any(|edge| self.module.functions[*edge].is_none())
-                {
-                    continue;
-                }
-                self.proof.infix = binding.infix;
-                // A constant that is not an integer is a function of nothing, its type inferred.
-                self.proof.infer_result =
-                    binding.provided || constants::is_constant(binding.binding);
-                self.proof.trait_result = binding.trait_result;
-                self.proof.abstract_trait = binding.abstract_trait;
-                self.proof.receiver = match binding.receiver {
-                    _ if binding.abstract_trait.is_some() => Some(SourceType::Generic { index: 0 }),
-                    Some(schema) => {
-                        // A generic type's receiver ranges over its own parameters.
-                        let count = self.module.layouts[schema].schema.parameters.len();
-                        let arguments = (0..count)
-                            .map(|index| SourceType::Generic {
-                                index: index as u32,
-                            })
-                            .collect();
-                        Some(
-                            self.instance(schema, arguments)
-                                .map_err(|error| self.failure(error, binding.span))?,
-                        )
+        let count = bindings.len();
+        self.charge(count * 3)?;
+        let mut strong = vec![0usize; count];
+        let mut weak = vec![0usize; count];
+        let mut callers = vec![Vec::new(); count];
+        for index in 0..count {
+            self.charge(graph[index].len() + self.module.weak_edges[index].len())?;
+            for (edges, advisory) in [
+                (&graph[index], false),
+                (&self.module.weak_edges[index], true),
+            ] {
+                for &callee in edges {
+                    if self.module.functions[callee].is_some() {
+                        continue;
                     }
-                    None => None,
-                };
-                self.proof.receiver_schema = binding.receiver;
-                self.module.current_function = match (binding.abstract_trait, binding.receiver) {
-                    (Some(declaration), _) => format!("{}.{}", declaration.name.value, binding.binding.name.value),
-                    (None, Some(schema)) => format!("{}.{}", self.module.schemas[schema].name.value, binding.binding.name.value),
-                    (None, None) => binding.binding.name.value.clone(),
-                };
-                let function = self
-                    .function_worlds(binding.binding, parameters_max)
-                    .map_err(|error| self.failure(error, binding.span))?;
-                self.module.functions[index] = Some(Rc::new(function));
-                remaining -= 1;
-                progress = true;
-            }
-            if remaining == 0 {
-                return Ok(());
-            }
-            if !progress {
-                if relaxed {
-                    return Err(SourceCheckError::Unsupported.into());
+                    callers[callee].push((index, advisory));
+                    if advisory {
+                        weak[index] += 1;
+                    } else {
+                        strong[index] += 1;
+                    }
                 }
-                relaxed = true;
-            } else {
-                // Progress may unblock weak edges again, so try them before relaxing.
-                relaxed = false;
             }
         }
-        if remaining == 0 {
-            Ok(())
-        } else {
-            Err(SourceCheckError::Unsupported.into())
+        let mut ready = std::collections::BTreeSet::new();
+        let mut relaxed = std::collections::BTreeSet::new();
+        let queue_work = (usize::BITS - count.leading_zeros()) as usize + 1;
+        for index in 0..count {
+            if strong[index] == 0 && self.module.functions[index].is_none() {
+                self.charge(queue_work)?;
+                relaxed.insert(index);
+                if weak[index] == 0 {
+                    ready.insert(index);
+                }
+            }
         }
+        for _ in 0..count {
+            let Some(index) = ready.pop_first().or_else(|| relaxed.first().copied()) else {
+                return Err(SourceCheckError::Unsupported.into());
+            };
+            self.charge(queue_work)?;
+            relaxed.remove(&index);
+            self.check_body(&bindings[index], index, parameters_max)?;
+            for &(caller, advisory) in &callers[index] {
+                if self.module.functions[caller].is_some() {
+                    continue;
+                }
+                self.charge(queue_work)?;
+                if advisory {
+                    weak[caller] -= 1;
+                } else {
+                    strong[caller] -= 1;
+                }
+                if strong[caller] == 0 {
+                    relaxed.insert(caller);
+                    if weak[caller] == 0 {
+                        ready.insert(caller);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_body(
+        &mut self,
+        binding: &FunctionDeclaration<'a>,
+        index: usize,
+        parameters_max: u32,
+    ) -> DiagnosticResult<()> {
+        self.proof.infix = binding.infix;
+        // A constant that is not an integer is a function of nothing, its type inferred.
+        self.proof.infer_result = binding.provided || constants::is_constant(binding.binding);
+        self.proof.trait_result = binding.trait_result;
+        self.proof.abstract_trait = binding.abstract_trait;
+        self.proof.receiver = match binding.receiver {
+            _ if binding.abstract_trait.is_some() => Some(SourceType::Generic { index: 0 }),
+            Some(schema) => {
+                // A generic type's receiver ranges over its own parameters.
+                let count = self.module.layouts[schema].schema.parameters.len();
+                let arguments = (0..count)
+                    .map(|index| SourceType::Generic {
+                        index: index as u32,
+                    })
+                    .collect();
+                Some(
+                    self.instance(schema, arguments)
+                        .map_err(|error| self.failure(error, binding.span))?,
+                )
+            }
+            None => None,
+        };
+        self.proof.receiver_schema = binding.receiver;
+        self.module.current_function = match (binding.abstract_trait, binding.receiver) {
+            (Some(declaration), _) => {
+                format!("{}.{}", declaration.name.value, binding.binding.name.value)
+            }
+            (None, Some(schema)) => format!(
+                "{}.{}",
+                self.module.schemas[schema].name.value, binding.binding.name.value
+            ),
+            (None, None) => binding.binding.name.value.clone(),
+        };
+        let function = self
+            .function_worlds(binding.binding, parameters_max)
+            .map_err(|error| self.failure(error, binding.span))?;
+        self.module.functions[index] = Some(Rc::new(function));
+        Ok(())
     }
 }
 

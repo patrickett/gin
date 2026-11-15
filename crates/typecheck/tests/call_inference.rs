@@ -246,14 +246,14 @@ Byte is in 0 to 255
 Length is in 0 to 1000
 
 Pair(element) has left element, right element
-Slot(element) is Empty or Full(element)
+Slot(element) is .Empty or .Full(element)
 
 identity(element, value element) element: value
 
 both(element, left element, right element) Pair(element):
     return Pair(left: left, right: right)
 
-nothing(element) Slot(element): Empty
+nothing(element) Slot(element): .Empty
 
 ";
 

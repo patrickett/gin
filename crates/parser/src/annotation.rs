@@ -32,6 +32,7 @@ impl Cursor<'_, '_> {
                 | Token::Mut
                 | Token::Own
                 | Token::At
+                | Token::Dot
                 | Token::ParenOpen
                 | Token::BracketOpen,
             ) => self.parse_expression_annotation()?,
