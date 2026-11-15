@@ -107,23 +107,13 @@ impl PublicInterface {
             }
             previous_key = Some(key);
         }
-        let surface_input = declarations
-            .iter()
-            .flat_map(|declaration| {
-                let mut bytes = Vec::new();
-                declaration.reference.encode_identity(&mut bytes);
-                bytes.extend_from_slice(&declaration.fingerprint.0);
-                bytes
-            })
-            .collect::<Vec<_>>();
-
-        let closure_input = declarations
-            .iter()
-            .fold(Vec::new(), |mut bytes, declaration| {
-                declaration.reference.encode_identity(&mut bytes);
-                bytes.extend_from_slice(&declaration.fingerprint.0);
-                bytes
-            });
+        let mut fingerprint_input = Vec::new();
+        for declaration in &declarations {
+            declaration
+                .reference
+                .encode_identity(&mut fingerprint_input);
+            fingerprint_input.extend_from_slice(&declaration.fingerprint.0);
+        }
 
         Self {
             schema_version: SCHEMA_VERSION,
@@ -132,12 +122,12 @@ impl PublicInterface {
             semantic_surface_fingerprint: Fingerprint::from_domain(
                 b"gin.interface.semantic-surface\0",
                 SCHEMA_VERSION,
-                &surface_input,
+                &fingerprint_input,
             ),
             public_closure_fingerprint: Fingerprint::from_domain(
                 b"gin.interface.public-closure\0",
                 SCHEMA_VERSION,
-                &closure_input,
+                &fingerprint_input,
             ),
             target_profiles: Vec::new(),
             target_realizations: Vec::new(),

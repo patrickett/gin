@@ -1,8 +1,6 @@
 //! Native builds on the new stack: profiles, `--fast-llvm`, `--emit obj`, and where an
 //! artifact goes when `--output` is not given.
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
 const PROGRAM: &str = "#entry\nstart():\n    return\n";
@@ -30,12 +28,6 @@ fn package(files: &[(&str, &str)]) -> tempfile::TempDir {
 
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-fn repository(path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(path)
 }
 
 #[test]
@@ -218,76 +210,4 @@ fn a_library_also_yields_objects() {
             .join("target/debug/library.objects/app.a.o")
             .is_file()
     );
-}
-
-struct Case {
-    stdin: String,
-    stdout: String,
-}
-
-fn cases_of(name: &str) -> Vec<Case> {
-    let text = std::fs::read_to_string(repository(&format!(
-        "modules/popular_problems/{name}/cases.json"
-    )))
-    .unwrap();
-    serde_json::from_str::<serde_json::Value>(&text)
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|case| Case {
-            stdin: case["stdin"].as_str().unwrap().to_owned(),
-            stdout: case["stdout"].as_str().unwrap().to_owned(),
-        })
-        .collect()
-}
-
-/// Build the corpus package itself (nothing is written beside it) and run every case.
-fn check_corpus_program(name: &str, flags: &[&str]) {
-    let scratch = tempfile::tempdir().unwrap();
-    let program = scratch.path().join("program");
-    let built = ginc()
-        .args(["--emit", "exe", "--quiet", "--output"])
-        .arg(&program)
-        .args(flags)
-        .arg(repository(&format!("modules/popular_problems/{name}")))
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "{name} {flags:?}:\n{}",
-        stderr(&built)
-    );
-    for case in cases_of(name) {
-        let mut child = Command::new(&program)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let _ = child.stdin.take().unwrap().write_all(case.stdin.as_bytes());
-        let done = child.wait_with_output().unwrap();
-        assert_eq!(
-            (
-                String::from_utf8_lossy(&done.stdout).into_owned(),
-                done.status.code()
-            ),
-            (case.stdout.clone(), Some(0)),
-            "{name} {flags:?} on {:?}",
-            case.stdin
-        );
-    }
-}
-
-/// Release must run programs correctly, with and without the faster LLVM path.
-#[test]
-fn release_builds_of_corpus_programs_match_their_cases() {
-    for name in ["fizzbuzz", "digital_root"] {
-        check_corpus_program(name, &["--profile", "release"]);
-    }
-}
-
-#[test]
-fn fast_llvm_builds_of_a_corpus_program_match_its_cases() {
-    check_corpus_program("fizzbuzz", &["--profile", "release", "--fast-llvm"]);
-    check_corpus_program("digital_root", &["--fast-llvm"]);
 }

@@ -261,8 +261,8 @@ fn run_package(
                 Err(error) => CompileResult::Failed(error),
             };
         }
-        Emit::Exe => build_executable(args, root, &checked, timings),
-        Emit::Obj => build_objects(args, root, &checked, timings),
+        Emit::Exe => build_executable(args, root, checked, timings),
+        Emit::Obj => build_objects(args, root, checked, timings),
     };
     match built {
         Ok(output) => CompileResult::Success {
@@ -304,13 +304,13 @@ fn build_options(
 fn build_executable(
     args: &Args,
     root: &std::path::Path,
-    checked: &package::CheckedPackage,
+    checked: package::CheckedPackage,
     timings: &mut CompilationTimings,
 ) -> Result<std::path::PathBuf, CompileFailure> {
     let output = match &args.output {
         Some(output) => output.clone(),
         None => {
-            let output = default_output(root, args, checked);
+            let output = default_output(root, args, &checked);
             if let Some(parent) = output.parent() {
                 std::fs::create_dir_all(parent).map_err(CompileFailure::ArtifactStorage)?;
             }
@@ -325,13 +325,13 @@ fn build_executable(
 fn build_objects(
     args: &Args,
     root: &std::path::Path,
-    checked: &package::CheckedPackage,
+    checked: package::CheckedPackage,
     timings: &mut CompilationTimings,
 ) -> Result<std::path::PathBuf, CompileFailure> {
     let directory = match &args.output {
         Some(output) => output.clone(),
         None => {
-            let mut directory = default_output(root, args, checked).into_os_string();
+            let mut directory = default_output(root, args, &checked).into_os_string();
             directory.push(".objects");
             directory.into()
         }
@@ -436,10 +436,7 @@ fn load_and_check_package(
     });
     let (package, graph) = match loaded {
         Ok(loaded) => loaded,
-        Err(package::GraphError::Load(package::LoadError::Syntax {
-            path,
-            diagnostics,
-        })) => {
+        Err(package::GraphError::Load(package::LoadError::Syntax { path, diagnostics })) => {
             let source = read_source(&path)?;
             reporter.set_dependency(dependency_source(root, &path));
             reporter.emit(&path, &source, &diagnostics);
@@ -561,6 +558,8 @@ pub fn note_code(kind: SourceCheckNoteKind) -> SourceCheckCode {
         SourceCheckNoteKind::RedundantTerminal => SourceCheckCode::RedundantTerminal,
         SourceCheckNoteKind::UnreachableCode => SourceCheckCode::UnreachableCode,
         SourceCheckNoteKind::Hole => SourceCheckCode::Hole,
+        SourceCheckNoteKind::UnusedValue => SourceCheckCode::UnusedValue,
+        SourceCheckNoteKind::RedundantReturn => SourceCheckCode::RedundantReturn,
     }
 }
 
@@ -955,6 +954,8 @@ mod tests {
             SourceCheckNoteKind::RedundantTerminal,
             SourceCheckNoteKind::UnreachableCode,
             SourceCheckNoteKind::Hole,
+            SourceCheckNoteKind::UnusedValue,
+            SourceCheckNoteKind::RedundantReturn,
         ] {
             let code = note_code(kind);
             assert_ne!(

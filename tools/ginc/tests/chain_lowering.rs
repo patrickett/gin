@@ -215,7 +215,7 @@ fn package(main: &str) -> tempfile::TempDir {
 
 fn prelude() -> String {
     format!(
-        "#unrestricted\nNothing has\n\n#instruction('{TRAP}')\ntrap(input Type, output Type, inputs input) output\n\n#unrestricted\nMode is Quiet or Loud or Off\n\npick(n in 0 to 9) Mode:\n    when n < 3 then return Mode.Quiet\n    when n < 6 then return Mode.Loud\n    return Mode.Off\n\nrisky() in 0 to 9:\n    trap(Nothing, Nothing, Nothing())\n    return 2\n\n"
+        "#unrestricted\nNothing has\n\n#instruction('{TRAP}')\ntrap(input Type, output Type, inputs input) output\n\n#unrestricted\nMode is .Quiet or .Loud or .Off\n\npick(n in 0 to 9) Mode:\n    when n < 3 then return Mode.Quiet\n    when n < 6 then return Mode.Loud\n    return Mode.Off\n\nrisky() in 0 to 9:\n    trap(Nothing, Nothing, Nothing())\n    return 2\n\n"
     )
 }
 
@@ -291,7 +291,7 @@ fn the_else_runs_its_instruction_only_when_no_arm_holds() {
 fn a_variant_arm_runs_its_instruction_only_for_its_member() {
     let chain = |input: u32| {
         format!(
-            "{}choose(n in 0 to 9) in 0 to 9:\n    return when\n        pick(n) is Quiet then 1\n        pick(n) is Loud then risky()\n        else 3\n\n#entry\nstart() in 0 to 255: return choose({input})\n",
+            "{}choose(n in 0 to 9) in 0 to 9:\n    return when\n        pick(n) is .Quiet then 1\n        pick(n) is .Loud then risky()\n        else 3\n\n#entry\nstart() in 0 to 255: return choose({input})\n",
             prelude()
         )
     };

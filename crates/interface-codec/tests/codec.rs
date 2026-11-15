@@ -175,6 +175,54 @@ fn layer_kinds_headers_and_outer_canonical_encoding_are_checked() {
 }
 
 #[test]
+fn every_outer_length_must_use_its_shortest_encoding() {
+    let bytes = artifact();
+    let layers = frames(&bytes);
+    for altered_layer in 0..2 {
+        for altered_field in 0..3 {
+            let mut encoded = MAGIC.to_vec();
+            encoded.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
+            minicbor::Encoder::new(&mut encoded).array(2).unwrap();
+            for (index, (payload, hash)) in layers.into_iter().enumerate() {
+                if index == altered_layer && altered_field == 0 {
+                    encoded.extend_from_slice(&[0x98, 0x02]);
+                } else {
+                    minicbor::Encoder::new(&mut encoded).array(2).unwrap();
+                }
+                for (field, value) in [(1, payload), (2, hash)] {
+                    if index == altered_layer && altered_field == field {
+                        encoded.push(0x5b);
+                        encoded.extend_from_slice(&(value.len() as u64).to_be_bytes());
+                        encoded.extend_from_slice(value);
+                    } else {
+                        minicbor::Encoder::new(&mut encoded).bytes(value).unwrap();
+                    }
+                }
+            }
+            assert_eq!(decode_artifact(&encoded), Err(CodecError::NonCanonical));
+        }
+    }
+}
+
+#[test]
+fn a_matching_hash_does_not_allow_noncanonical_layer_payloads() {
+    use sha2::{Digest, Sha256};
+
+    let bytes = artifact();
+    let layers = frames(&bytes);
+    let mut payload = layers[0].0.to_vec();
+    assert_eq!(payload[1], 1);
+    payload.splice(1..2, [0x18, 0x01]);
+    let mut hasher = Sha256::new();
+    hasher.update(MAGIC);
+    hasher.update(SCHEMA_VERSION.to_le_bytes());
+    hasher.update(&payload);
+    let hash: [u8; 32] = hasher.finalize().into();
+    let encoded = with_frames([(&payload, &hash), layers[1]]);
+    assert_eq!(decode_artifact(&encoded), Err(CodecError::NonCanonical));
+}
+
+#[test]
 fn malformed_arities_integers_and_indefinite_items_are_refused() {
     for bytes in [
         vec![0x80],

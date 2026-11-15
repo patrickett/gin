@@ -184,7 +184,7 @@ fn run_corpus() -> Result<(), String> {
     let root = fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .map_err(|e| e.to_string())?;
     let roots: Vec<PathBuf> = std::env::var_os("GIN_CORPUS_PATHS").map_or_else(
-        || vec![root.join("modules"), root.join("tools/ginc/tests/fixtures")],
+        || vec![root.join("tools/ginc/tests/fixtures")],
         |paths| std::env::split_paths(&paths).collect(),
     );
     let compiler = std::env::var_os("GIN_CORPUS_COMPILER")

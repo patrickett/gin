@@ -3,21 +3,21 @@ use app.arm64 Word, CallerSaved, Nothing, One, Two, branch_link, write_hello, pr
 
 -- The C functions this library reaches, and the Gin function C calls back, each named once.
 #unrestricted
-Symbol is Write
-       or Printf
-       or Qsort
-       or Putchar
-       or Tick
-       or Back
+Symbol is .Write
+       or .Printf
+       or .Qsort
+       or .Putchar
+       or .Tick
+       or .Back
 
 Symbol has
     to_string(self): when self is
-        Write then 'write'
-        Printf then 'printf'
-        Qsort then 'qsort'
-        Putchar then 'putchar'
-        Tick then 'app.libc.tick'
-        Back then 'app.modes.callback'
+        .Write then 'write'
+        .Printf then 'printf'
+        .Qsort then 'qsort'
+        .Putchar then 'putchar'
+        .Tick then 'app.libc.tick'
+        .Back then 'app.modes.callback'
 
 put(character Word) Word:
     after := branch_link(Symbol.Putchar.to_string, One, CallerSaved, One(value: character))

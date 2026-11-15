@@ -158,7 +158,7 @@ fn a_generic_entry_is_refused() {
 #[test]
 fn a_generic_union_is_built_and_matched_in_generic_functions() {
     let source = format!(
-        "{MEASURE}Step(element) is Yield(element) or Done\n\nwrap(element, value element) Step(element): Yield(value)\n\nrewrap(element, step Step(element)) Step(element):\n    return when step is\n        Yield(value) then Yield(value)\n        Done then Done\n\nmeasure_step(element has Measure, step Step(element)) in 0 to 100:\n    return when step is\n        Yield(value) then element.measure(value)\n        Done then 3\n\n#entry\nstart() in 0 to 255:\n    b Big := 4\n    s := wrap(Big, b)\n    t := rewrap(Big, s)\n    return measure_step(Big, t)\n"
+        "{MEASURE}Step(element) is .Yield(element) or .Done\n\nwrap(element, value element) Step(element): .Yield(value)\n\nrewrap(element, step Step(element)) Step(element):\n    return when step is\n        .Yield(value) then .Yield(value)\n        .Done then .Done\n\nmeasure_step(element has Measure, step Step(element)) in 0 to 100:\n    return when step is\n        .Yield(value) then element.measure(value)\n        .Done then 3\n\n#entry\nstart() in 0 to 255:\n    b Big := 4\n    s := wrap(Big, b)\n    t := rewrap(Big, s)\n    return measure_step(Big, t)\n"
     );
     assert_eq!(run(&source), Some(50));
     let text = mlir(&source);
@@ -332,4 +332,30 @@ fn self_builds_the_receiver_type_inside_a_generic_method() {
         "{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\n    flipped(self) Self:\n        Pair(left, right) := self\n        return Self(left: right, right: left)\n\n#entry\nstart() in 0 to 255:\n    p := Pair(left: Word(value: 3), right: Word(value: 9))\n    q := p.flipped()\n    return q.left.value\n"
     );
     assert_eq!(run(&source), Some(9));
+}
+
+#[test]
+fn a_generic_function_builds_both_instances_of_a_case() {
+    // `Maybe(Maybe(element))` holds its own `.None` and its argument's, told apart at run time.
+    let source = "\
+#unrestricted
+Point has x in 0 to 9
+
+#unrestricted
+Maybe(x) is x or .None
+
+wrap(element, m Maybe(element), n in 0 to 9) Maybe(Maybe(element)): when n = 9 then .None else when n = 8 then Maybe(element).None else m
+
+inner(n in 0 to 9) Maybe(Point): when n = 0 then .None else Point(x: n)
+
+pick(n in 0 to 9) in 0 to 20:
+    when wrap(Point, inner(n), n) is
+        Point(x) then x
+        Maybe(Point).None then 10
+        .None then 20
+
+#entry
+start() in 0 to 255: pick(0) + pick(3) + pick(8) + pick(9)
+";
+    assert_eq!(run(source), Some(10 + 3 + 10 + 20));
 }

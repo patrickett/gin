@@ -5,7 +5,7 @@ Some(
         expressions: [
             CheckedSourceBodyExpr {
                 span: SpanId(
-                    12,
+                    11,
                 ),
                 ty: Integer {
                     lower: 1,
@@ -15,35 +15,8 @@ Some(
                     1,
                 ),
             },
-            CheckedSourceBodyExpr {
-                span: SpanId(
-                    21,
-                ),
-                ty: Integer {
-                    lower: 1,
-                    upper: 1,
-                },
-                kind: Return {
-                    value: 0,
-                },
-            },
-            CheckedSourceBodyExpr {
-                span: SpanId(
-                    21,
-                ),
-                ty: Integer {
-                    lower: 1,
-                    upper: 1,
-                },
-                kind: Block {
-                    statements: [
-                        1,
-                    ],
-                    result: 1,
-                },
-            },
         ],
-        root: 2,
+        root: 0,
         outputs: [],
     },
 )

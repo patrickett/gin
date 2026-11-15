@@ -4,7 +4,7 @@ Numeric has
   add(self, rhs Self):
     a in Self: self
     b in Self: rhs
-    return a + b
+    a + b
 #unrestricted, #wrap
 Level is in 0 to 9
 Level has Numeric

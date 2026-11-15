@@ -66,34 +66,37 @@ fn compile_objects(
     mut path_of: impl FnMut(usize, &str) -> PathBuf,
 ) -> Result<Vec<PathBuf>, CompileFailure> {
     let compiler = NativeCompiler::default();
-    let mut objects = Vec::with_capacity(texts.len());
+    let objects: Vec<_> = texts
+        .iter()
+        .enumerate()
+        .map(|(index, (name, _))| path_of(index, name))
+        .collect();
+    let modules: Vec<_> = texts
+        .iter()
+        .zip(&objects)
+        .map(|((_, text), object)| (text.as_str(), object.as_path()))
+        .collect();
     // One row for all the modules: how many there are is not what the table is for.
     let start = std::time::Instant::now();
-    for (index, (name, text)) in texts.iter().enumerate() {
-        let object = path_of(index, name);
-        let (emitted, diagnostics) = compiler.native_from_mlir_text_with(
-            text,
-            &object,
-            options.profile,
-            options.fast_llvm,
-            options.target,
-        );
-        if !emitted {
-            timings.record("object", start.elapsed());
-            return Err(CompileFailure::EmissionFailed {
-                stage: CompileEmitStage::ObjectEmission,
-                diagnostics,
-            });
-        }
-        objects.push(object);
-    }
+    let (emitted, diagnostics) = compiler.native_from_mlir_texts(
+        &modules,
+        options.profile,
+        options.fast_llvm,
+        options.target,
+    );
     timings.record("object", start.elapsed());
+    if !emitted {
+        return Err(CompileFailure::EmissionFailed {
+            stage: CompileEmitStage::ObjectEmission,
+            diagnostics,
+        });
+    }
     assert_eq!(objects.len(), texts.len());
     Ok(objects)
 }
 
 pub(crate) fn build_executable(
-    checked: &CheckedPackage,
+    checked: CheckedPackage,
     output: &Path,
     options: BuildOptions<'_>,
     timings: &mut CompilationTimings,
@@ -103,11 +106,13 @@ pub(crate) fn build_executable(
             "the root module has no `#entry` function to build".to_owned(),
         ));
     }
-    let texts = timings.run("lower", || lower_package(checked))?;
+    let texts = timings.run("lower", || lower_package(&checked))?;
+    drop(checked);
     let scratch = tempfile::tempdir().map_err(CompileFailure::ArtifactStorage)?;
     let objects = compile_objects(&texts, options, timings, |index, _| {
         scratch.path().join(format!("module{index}.o"))
     })?;
+    drop(texts);
     let paths: Vec<&Path> = objects.iter().map(|object| object.as_path()).collect();
     let (linked, diagnostics) = timings.run("link", || {
         NativeCompiler::link_executables(&paths, output, options.target)
@@ -123,12 +128,13 @@ pub(crate) fn build_executable(
 
 /// One object per module in `directory`, named `<module>.o`; nothing is linked.
 pub(crate) fn build_objects(
-    checked: &CheckedPackage,
+    checked: CheckedPackage,
     directory: &Path,
     options: BuildOptions<'_>,
     timings: &mut CompilationTimings,
 ) -> Result<(), CompileFailure> {
-    let texts = timings.run("lower", || lower_package(checked))?;
+    let texts = timings.run("lower", || lower_package(&checked))?;
+    drop(checked);
     std::fs::create_dir_all(directory).map_err(CompileFailure::ArtifactStorage)?;
     compile_objects(&texts, options, timings, |_, name| {
         directory.join(format!("{name}.o"))

@@ -1,5 +1,5 @@
 -- ui: check-pass revisions=left,right snapshot=mlir
 --@[left]
-left() in 0 to 9: return 1
+left() in 0 to 9: 1
 --@[right]
-right() in 0 to 9: return 2
+right() in 0 to 9: 2

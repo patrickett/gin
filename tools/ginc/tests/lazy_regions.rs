@@ -93,7 +93,7 @@ fn the_guard_that_returns_does_not_run_the_trap_but_the_other_path_can() {
 #[test]
 fn a_one_armed_case_runs_its_rest_only_when_the_pattern_does_not_match() {
     let source = format!(
-        "{}#unrestricted\nMode is Quiet or Loud\n\npick(n in 0 to 9) Mode:\n    when n < 5 then return Mode.Quiet\n    return Mode.Loud\n\nguard(n in 0 to 9) in 0 to 9:\n    when pick(n) is Quiet then return 1\n    trap(Nothing, Nothing, Nothing())\n    return 2\n\n#entry\nstart() in 0 to 255: return guard(3)\n",
+        "{}#unrestricted\nMode is .Quiet or .Loud\n\npick(n in 0 to 9) Mode:\n    when n < 5 then return Mode.Quiet\n    return Mode.Loud\n\nguard(n in 0 to 9) in 0 to 9:\n    when pick(n) is .Quiet then return 1\n    trap(Nothing, Nothing, Nothing())\n    return 2\n\n#entry\nstart() in 0 to 255: return guard(3)\n",
         prelude()
     );
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

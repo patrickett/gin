@@ -63,13 +63,13 @@ use app.arm64 Word, CallerSaved, branch_link
 -- The C functions this library reaches, each named once. `to_string` is read by the
 -- compiler, so no text reaches the program and a typo is an unknown variant.
 #unrestricted
-Symbol is Putchar
-       or Labs
+Symbol is .Putchar
+       or .Labs
 
 Symbol has
     to_string(self): when self is
-        Putchar then 'putchar'
-        Labs then 'labs'
+        .Putchar then 'putchar'
+        .Labs then 'labs'
 
 OneArgument has
     #register('x0')
@@ -77,15 +77,15 @@ OneArgument has
 
 -- Which letter to print is chosen at run time, from a value that is only a tag.
 #unrestricted
-Mode is Loud
-     or Quiet
-     or Plain
+Mode is .Loud
+     or .Quiet
+     or .Plain
 
 Mode has
     letter(self) in 0 to 255: when self is
-        Loud then 76
-        Quiet then 81
-        Plain then 80
+        .Loud then 76
+        .Quiet then 81
+        .Plain then 80
 
 announce(mode Mode) in 0 to 255:
     put(mode.letter)
@@ -264,9 +264,9 @@ start() in 0 to 255:
 fn an_arm_that_runs_an_instruction_runs_only_when_taken() {
     let (output, mlir) = run("\
 chatty(mode Mode) in 0 to 255: when mode is
-    Loud then announce(Mode.Loud)
-    Quiet then announce(Mode.Quiet)
-    Plain then 0
+    .Loud then announce(Mode.Loud)
+    .Quiet then announce(Mode.Quiet)
+    .Plain then 0
 
 #entry
 start() in 0 to 255: return chatty(Mode.Loud)
@@ -276,9 +276,9 @@ start() in 0 to 255: return chatty(Mode.Loud)
     assert!(mlir.contains("scf.if"), "{mlir}");
     let (output, _) = run("\
 chatty(mode Mode) in 0 to 255: when mode is
-    Loud then announce(Mode.Loud)
-    Quiet then announce(Mode.Quiet)
-    Plain then 0
+    .Loud then announce(Mode.Loud)
+    .Quiet then announce(Mode.Quiet)
+    .Plain then 0
 
 #entry
 start() in 0 to 255: return chatty(Mode.Plain)

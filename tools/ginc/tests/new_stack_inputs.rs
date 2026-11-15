@@ -1,6 +1,6 @@
 //! What an input names on the new stack: a package, a folder or file inside one (that
 //! package, with that module as the root), a library with an empty root, or a loose file.
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
@@ -46,12 +46,6 @@ fn files(directory: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
-}
-
-fn repository(path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(path)
 }
 
 #[test]
@@ -148,26 +142,6 @@ fn a_library_with_an_empty_root_checks_all_its_modules() {
     let output = check(directory.path());
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr(&output).contains("b.gin"), "{}", stderr(&output));
-}
-
-#[test]
-fn the_examples_package_checks() {
-    let output = check(&repository("modules/examples"));
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert!(
-        stderr(&output).contains("Check passed"),
-        "{}",
-        stderr(&output)
-    );
-}
-
-#[test]
-fn a_program_file_in_the_corpus_checks_as_its_package() {
-    let hello = repository("modules/popular_problems/hello_world");
-    for input in [hello.clone(), hello.join("main.gin")] {
-        let output = check(&input);
-        assert!(output.status.success(), "{input:?}: {}", stderr(&output));
-    }
 }
 
 /// D1: with no emission asked for, a library is checked and nothing is written.

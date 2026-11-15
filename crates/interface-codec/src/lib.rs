@@ -29,7 +29,7 @@ use std::fmt::Write as _;
 /// The first bytes of every artifact. Distinct from the old `GINIFACE`.
 pub const MAGIC: &[u8; 6] = b"GINART";
 /// The format version. A reader refuses any other.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 /// The deepest nesting a decoder follows.
 pub const DEPTH_MAX: u32 = 128;
 /// The largest artifact a decoder reads.
@@ -341,13 +341,17 @@ pub fn encode_artifact(header: &Header, signature: &Node, instantiation: &Node) 
         (Layer::Instantiation, instantiation),
     ] {
         let bytes = layer_bytes(layer, header, body);
-        Encoder::new(&mut out)
-            .array(2)
-            .and_then(|e| e.bytes(&bytes))
-            .and_then(|e| e.bytes(&layer_hash(&bytes)))
-            .expect("Vec encoding is infallible");
+        encode_frame(&mut out, &bytes, &layer_hash(&bytes));
     }
     out
+}
+
+fn encode_frame(out: &mut Vec<u8>, bytes: &[u8], hash: &[u8; 32]) {
+    Encoder::new(out)
+        .array(2)
+        .and_then(|e| e.bytes(bytes))
+        .and_then(|e| e.bytes(hash))
+        .expect("Vec encoding is infallible");
 }
 
 struct Reader<'a> {
@@ -536,7 +540,10 @@ pub fn decode_node(bytes: &[u8]) -> Result<Node, CodecError> {
     Ok(node)
 }
 
-fn decode_layer(reader: &mut Reader<'_>, layer: Layer) -> Result<LayerData, CodecError> {
+fn decode_layer<'a>(
+    reader: &mut Reader<'a>,
+    layer: Layer,
+) -> Result<(LayerData, &'a [u8]), CodecError> {
     reader.require_array(2)?;
     let bytes = reader.decoder.bytes().map_err(cbor_error)?;
     let hash: [u8; 32] = reader
@@ -563,7 +570,7 @@ fn decode_layer(reader: &mut Reader<'_>, layer: Layer) -> Result<LayerData, Code
     if layer_bytes(layer, &header, &body) != bytes {
         return Err(CodecError::NonCanonical);
     }
-    Ok(LayerData { header, body, hash })
+    Ok((LayerData { header, body, hash }, bytes))
 }
 
 /// Decode and verify an artifact: magic, version, both hashes, canonical form, equal headers.
@@ -585,15 +592,23 @@ pub fn decode_artifact(bytes: &[u8]) -> Result<Artifact, CodecError> {
     }
     let mut reader = Reader::new(&bytes[MAGIC.len() + 4..]);
     reader.require_array(2)?;
-    let signature = decode_layer(&mut reader, Layer::Signature)?;
-    let instantiation = decode_layer(&mut reader, Layer::Instantiation)?;
+    let (signature, signature_bytes) = decode_layer(&mut reader, Layer::Signature)?;
+    let (instantiation, instantiation_bytes) = decode_layer(&mut reader, Layer::Instantiation)?;
     if reader.remaining() != 0 {
         return Err(CodecError::Trailing);
     }
     if signature.header != instantiation.header {
         return Err(CodecError::HeaderMismatch);
     }
-    if encode_artifact(&signature.header, &signature.body, &instantiation.body) != bytes {
+    let mut canonical = Vec::with_capacity(bytes.len());
+    canonical.extend_from_slice(MAGIC);
+    canonical.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
+    Encoder::new(&mut canonical)
+        .array(2)
+        .expect("Vec encoding is infallible");
+    encode_frame(&mut canonical, signature_bytes, &signature.hash);
+    encode_frame(&mut canonical, instantiation_bytes, &instantiation.hash);
+    if canonical != bytes {
         return Err(CodecError::NonCanonical);
     }
     Ok(Artifact {

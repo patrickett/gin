@@ -568,23 +568,32 @@ impl Context<'_> {
                     // A sum, difference or product of two numbers can be wider than a register
                     // (`left + right` of two 64-bit values): it is worked in 128 bits, exactly,
                     // and brought back by whoever proved it fits.
-                    // Non-negative numbers whose result still fits an unsigned register: the machine
-                    // operation on the same bits is exact (`previous + current` of two numbers
-                    // below 2^63 is below 2^64).
-                    if matches!(
-                        operator,
-                        CheckedArithmetic::Add
-                            | CheckedArithmetic::Subtract
-                            | CheckedArithmetic::Multiply
-                    ) && operands.iter().all(|ty| fits_u64(ty))
+                    // Non-negative numbers whose result still fits an unsigned register: the
+                    // unsigned machine operation on the same bits is exact (`previous + current`
+                    // of two numbers below 2^63 is below 2^64; `a / b` of two `U64`s).
+                    if operands.iter().all(|ty| fits_u64(ty))
                         && fits_u64(&expr.ty)
                         && !(operands.iter().all(|ty| fits_i64(ty)) && fits_i64(&expr.ty))
                     {
                         let operation = match operator {
                             CheckedArithmetic::Add => "arith.addi",
                             CheckedArithmetic::Subtract => "arith.subi",
-                            _ => "arith.muli",
+                            CheckedArithmetic::Multiply => "arith.muli",
+                            CheckedArithmetic::Divide => "arith.divui",
+                            CheckedArithmetic::Remainder => "arith.remui",
+                            CheckedArithmetic::BitAnd => "arith.andi",
+                            CheckedArithmetic::BitOr => "arith.ori",
+                            CheckedArithmetic::BitXor => "arith.xori",
+                            CheckedArithmetic::ShiftLeft => "arith.shli",
+                            CheckedArithmetic::ShiftRight => "arith.shrui",
                         };
+                        if matches!(
+                            operator,
+                            CheckedArithmetic::ShiftLeft | CheckedArithmetic::ShiftRight
+                        ) && !shift_below_register(operands[1])?
+                        {
+                            return None;
+                        }
                         let left = values.get(*left as usize)?.clone()?;
                         let right = values.get(*right as usize)?.clone()?;
                         let name = format!("%t{id}");
@@ -631,6 +640,14 @@ impl Context<'_> {
                     }
                     let left = values.get(*left as usize)?.clone()?;
                     let right = values.get(*right as usize)?.clone()?;
+                    let right = if matches!(operator, CheckedArithmetic::Remainder)
+                        && integer_contains(operands[0], i64::MIN)
+                        && integer_contains(operands[1], -1)
+                    {
+                        remainder_divisor(&right, id, ops)
+                    } else {
+                        right
+                    };
                     let name = format!("%t{id}");
                     let operation = match operator {
                         CheckedArithmetic::Add => "arith.addi",
@@ -651,14 +668,9 @@ impl Context<'_> {
                     if matches!(
                         operator,
                         CheckedArithmetic::ShiftLeft | CheckedArithmetic::ShiftRight
-                    ) {
-                        let SourceType::Integer { lower, upper } = *operands[1] else {
-                            return None;
-                        };
-                        let (lower, upper) = (lower.to_i128()?, upper.to_i128()?);
-                        if lower < 0 || upper > 63 {
-                            return None;
-                        }
+                    ) && !shift_below_register(operands[1])?
+                    {
+                        return None;
                     }
                     ops.push(format!("    {name} = {operation} {left}, {right} : i64"));
                     Some(name)
@@ -756,7 +768,7 @@ impl Context<'_> {
                     } else if fields.is_empty() && self.nullary(*schema) {
                         // A record with nothing in it is only which one it is: its tag.
                         let name = format!("%tag{id}");
-                        let tag = self.tag(*schema)?;
+                        let tag = self.case_tag(&expr.ty)?;
                         ops.push(format!("    {name} = arith.constant {tag} : i64"));
                         Some(name)
                     } else if !self.is_domain(*schema) && self.slotted_record(&expr.ty).is_some() {
@@ -942,11 +954,13 @@ impl Context<'_> {
                     index,
                 } => {
                     let fields = &self.file.aggregates.get(*schema as usize)?.fields;
+                    let subject_ty = &body.expressions[*subject as usize].ty;
+                    let arguments = self.member_arguments(subject_ty, *schema).unwrap_or_default();
                     let mut offset = 1;
                     for field in fields.get(..*index as usize)? {
-                        offset += self.field_width(field)?;
+                        offset += self.member_field_width(field, &arguments)?;
                     }
-                    let width = self.field_width(fields.get(*index as usize)?)?;
+                    let width = self.member_field_width(fields.get(*index as usize)?, &arguments)?;
                     let source = values.get(*subject as usize)?.clone()?;
                     let parts: Vec<&str> = source.split(", ").collect();
                     Some(parts.get(offset..offset + width)?.join(", "))
@@ -1092,7 +1106,7 @@ impl Context<'_> {
                         if !matches!(subject_ty, SourceType::Sum { .. }) {
                             return None;
                         }
-                        let tag = self.tag(member.schema)?;
+                        let tag = self.case_tag(&member.case)?;
                         // A sum with payloads travels as its tag, then the payload registers.
                         let subject = values.get(*subject as usize)?.clone()?;
                         let tag_register = subject.split(", ").next()?.to_owned();
@@ -1140,7 +1154,7 @@ impl Context<'_> {
                             };
                             let mut chosen = arm_value(last, ops, rest.len())?;
                             for (index, arm) in rest.iter().enumerate().rev() {
-                                let tag = self.tag(arm.schema)?;
+                                let tag = self.case_tag(&arm.case)?;
                                 let body_value = arm_value(arm, ops, index)?;
                                 ops.push(format!(
                                     "    %m{id}_{index}t = arith.constant {tag} : i64"
@@ -1175,6 +1189,13 @@ impl Context<'_> {
                         let name = format!("%narrow{id}");
                         ops.push(format!("    {name} = arith.trunci {value} : i128 to i64"));
                         values[id] = Some(name);
+                        continue;
+                    }
+                    // A union widened to one holding all its cases: padded to the wider shape.
+                    if let Some(value) = &value
+                        && matches!((from, &expr.ty), (SourceType::Sum { .. }, SourceType::Sum { .. }))
+                    {
+                        values[id] = Some(self.coerce(value, from, &expr.ty, id, ops)?);
                         continue;
                     }
                     value
@@ -1357,7 +1378,7 @@ impl Context<'_> {
     }
 
     /// `for counter in start to end`, inclusive, as an `scf.for` that yields what it carries.
-    #[allow(clippy::too_many_arguments)] // the lowering walk threads its state explicitly
+    #[allow(clippy::too_many_arguments)]// the lowering walk threads its state explicitly
     fn lower_loop(
         &self,
         body: &CheckedSourceBody,
@@ -1492,7 +1513,7 @@ impl Context<'_> {
     /// assigns. The condition is computed from the carried values in the `before` region and
     /// forwarded with `scf.condition`; the body runs in the `do` region on what it was given.
     /// A region cannot see the other's values, so each names the carried values for itself.
-    #[allow(clippy::too_many_arguments)] // the lowering walk threads its state explicitly
+    #[allow(clippy::too_many_arguments)]// the lowering walk threads its state explicitly
     fn lower_while(
         &self,
         body: &CheckedSourceBody,
@@ -1746,8 +1767,7 @@ impl Context<'_> {
             }
             SourceType::Sum { .. } => {
                 // A member holding an owned array would carry its address out: refused.
-                let schema = self.schema_of(ty)?;
-                for variant in &self.file.aggregates.get(schema as usize)?.variants {
+                for variant in &self.sum_cases(ty)? {
                     let mut inner = Vec::new();
                     self.collect_array_slots(variant, 0, &mut inner, depth + 1)?;
                     if !inner.is_empty() {
@@ -2234,8 +2254,7 @@ impl Context<'_> {
     /// shorter ones padded with zeros: one shape for every member, so a caller and a callee
     /// agree on it by the type alone. One whose members all have no payload is its tag only.
     fn sum_width(&self, ty: &SourceType) -> Option<usize> {
-        let schema = self.schema_of(ty)?;
-        let variants = &self.file.aggregates.get(schema as usize)?.variants;
+        let variants = &self.sum_cases(ty)?;
         let mut tags = Vec::new();
         let mut widest = 0;
         for variant in variants {
@@ -2243,12 +2262,13 @@ impl Context<'_> {
                 return None;
             };
             let member = self.schema_of(variant)?;
-            let tag = self.tag(member)?;
+            let tag = self.case_tag(variant)?;
             if tags.contains(&tag) {
                 return None;
             }
             tags.push(tag);
-            let payload = self.payload_width(member)?;
+            let arguments = self.member_arguments(ty, member)?;
+            let payload = self.payload_width_of(member, &arguments)?;
             widest = widest.max(payload);
         }
         if tags.is_empty() {
@@ -2256,6 +2276,165 @@ impl Context<'_> {
         }
         let total = 1 + widest;
         (total <= REGISTER_LIMIT).then_some(total)
+    }
+
+    /// The cases of the sum `ty` as this instance holds them: a type parameter member is what the
+    /// instance was made with, and one made with a union is that union's cases.
+    fn sum_cases(&self, ty: &SourceType) -> Option<Vec<SourceType>> {
+        let SourceType::Sum { id } = ty else {
+            return None;
+        };
+        let arguments = &self.file.instances.get(*id as usize)?.arguments;
+        let mut cases = Vec::new();
+        for template in &self.file.aggregates.get(self.schema_of(ty)? as usize)?.variants {
+            let SourceType::Generic { index } = template else {
+                // A case of its own, made with the instance's arguments; after
+                // monomorphisation a union member stands where its parameter was, and flattens.
+                let case = self.substituted(*template, arguments).unwrap_or(*template);
+                let made = match case {
+                    SourceType::Sum { .. } => self.sum_cases(&case)?,
+                    other => vec![other],
+                };
+                for case in made {
+                    if !cases.contains(&case) {
+                        cases.push(case);
+                    }
+                }
+                continue;
+            };
+            let argument = *arguments.get(*index as usize)?;
+            let made = match argument {
+                SourceType::Sum { .. } => self.sum_cases(&argument)?,
+                // A range: the union's number case, made with the range's numbers.
+                other if self.range_bounds(&other).is_some() => {
+                    vec![self.parameter_number_case(ty, *index, arguments, other)?]
+                }
+                other => vec![other],
+            };
+            for case in made {
+                if !cases.contains(&case) {
+                    cases.push(case);
+                }
+            }
+        }
+        Some(cases)
+    }
+
+    /// `template` with each type parameter replaced by its argument, as an instance the checker
+    /// made; `None` when it made none.
+    fn substituted(&self, template: SourceType, arguments: &[SourceType]) -> Option<SourceType> {
+        let id = match template {
+            SourceType::Generic { index } => return arguments.get(index as usize).copied(),
+            SourceType::Aggregate { id } | SourceType::Sum { id } => id,
+            other => return Some(other),
+        };
+        let instance = self.file.instances.get(id as usize)?;
+        if instance.arguments.is_empty() {
+            return Some(template);
+        }
+        let mut made = Vec::with_capacity(instance.arguments.len());
+        for argument in &instance.arguments {
+            made.push(self.substituted(*argument, arguments)?);
+        }
+        if made == instance.arguments {
+            return Some(template);
+        }
+        let found = self
+            .file
+            .instances
+            .iter()
+            .position(|other| other.head == instance.head && other.arguments == made)?;
+        Some(match template {
+            SourceType::Sum { .. } => SourceType::Sum { id: found as u32 },
+            _ => SourceType::Aggregate { id: found as u32 },
+        })
+    }
+
+    /// The numbers of a range, as an integer type: the range itself, or a domain's own.
+    fn range_bounds(&self, ty: &SourceType) -> Option<SourceType> {
+        match ty {
+            SourceType::Integer { .. } => Some(*ty),
+            SourceType::Aggregate { .. } => {
+                let aggregate = self.file.aggregates.get(self.schema_of(ty)? as usize)?;
+                if aggregate.kind != AggregateKind::Domain {
+                    return None;
+                }
+                match aggregate.fields.first()?.ty {
+                    integer @ SourceType::Integer { .. } => Some(integer),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The number case of the sum `ty` made with the range `range` for its parameter `index`, as
+    /// the checker made it: the parameter is the range's numbers.
+    fn parameter_number_case(&self, ty: &SourceType, index: u32, arguments: &[SourceType], range: SourceType) -> Option<SourceType> {
+        let name = format!("{}.#number", self.file.aggregates.get(self.schema_of(ty)? as usize)?.name);
+        let layout = self.file.aggregates.iter().position(|aggregate| aggregate.name == name)? as u32;
+        let numbers = self.range_bounds(&range)?;
+        let mut made = arguments.to_vec();
+        *made.get_mut(index as usize)? = numbers;
+        let found = self.file.instances.iter().position(|instance| {
+            matches!(instance.head, CheckedSourceInstanceHead::Nominal { schema } if schema == layout) && instance.arguments == made
+        })?;
+        Some(SourceType::Aggregate { id: found as u32 })
+    }
+
+    /// The type arguments of member `schema` as it stands in `ty`: the member's own instance,
+    /// or, in a sum, the member's arguments read through the sum's (`Value(x)` of `Checked(Small)`
+    /// is `Value(Small)`).
+    fn member_arguments(&self, ty: &SourceType, schema: u32) -> Option<Vec<SourceType>> {
+        match ty {
+            SourceType::Aggregate { id } => Some(self.file.instances.get(*id as usize)?.arguments.clone()),
+            SourceType::Sum { id } => {
+                let sum = self.file.instances.get(*id as usize)?;
+                let variants = &self.sum_cases(ty)?;
+                let variant = variants.iter().find(|variant| self.schema_of(variant) == Some(schema))?;
+                let SourceType::Aggregate { id: member } = variant else {
+                    return None;
+                };
+                self.file
+                    .instances
+                    .get(*member as usize)?
+                    .arguments
+                    .iter()
+                    .map(|argument| match argument {
+                        SourceType::Generic { index } => sum.arguments.get(*index as usize).copied(),
+                        other => Some(*other),
+                    })
+                    .collect()
+            }
+            _ => None,
+        }
+    }
+
+    /// The registers `field` of a member made with `arguments` takes: a field of a type parameter
+    /// is the type the member was made with.
+    fn member_field_width(&self, field: &CheckedSourceField, arguments: &[SourceType]) -> Option<usize> {
+        match field.ty {
+            SourceType::Generic { index } if field.borrow.is_none() => {
+                self.register_width(arguments.get(index as usize)?)
+            }
+            _ => self.field_width(field),
+        }
+    }
+
+    /// The registers the fields of member `schema`, made with `arguments`, take together.
+    fn payload_width_of(&self, schema: u32, arguments: &[SourceType]) -> Option<usize> {
+        let aggregate = self.file.aggregates.get(schema as usize)?;
+        if aggregate.parameters.is_empty() || aggregate.kind != AggregateKind::Record {
+            return self.payload_width(schema);
+        }
+        if arguments.len() != aggregate.parameters.len() {
+            return None;
+        }
+        let mut total = 0;
+        for field in &aggregate.fields {
+            total += self.member_field_width(field, arguments)?;
+        }
+        Some(total)
     }
 
     /// The registers the fields of member `schema` take together.
@@ -2344,18 +2523,17 @@ impl Context<'_> {
         if from == to {
             return Some(value.to_owned());
         }
+        if let (SourceType::Sum { .. }, SourceType::Sum { .. }) = (from, to) {
+            return self.widen_sum(value, from, to, id, ops);
+        }
+        if let Some(placed) = self.into_number_case(value, from, to, id, ops) {
+            return Some(placed);
+        }
         if !matches!(to, SourceType::Sum { .. }) || !matches!(from, SourceType::Aggregate { .. }) {
             return Some(value.to_owned());
         }
         let member = self.schema_of(from)?;
-        let sum = self.schema_of(to)?;
-        let holds = self
-            .file
-            .aggregates
-            .get(sum as usize)?
-            .variants
-            .iter()
-            .any(|variant| self.schema_of(variant) == Some(member));
+        let holds = self.sum_cases(to)?.iter().any(|variant| self.schema_of(variant) == Some(member));
         if !holds {
             return None;
         }
@@ -2368,7 +2546,7 @@ impl Context<'_> {
             let name = format!("%tag{id}");
             ops.push(format!(
                 "    {name} = arith.constant {} : i64",
-                self.tag(member)?
+                self.case_tag(from)?
             ));
             parts.push(name);
             parts.extend(
@@ -2384,6 +2562,105 @@ impl Context<'_> {
             parts.push(name);
         }
         (parts.len() == width).then(|| parts.join(", "))
+    }
+
+    /// `value`, a `from` union, as a `to` union holding all its cases. Tags mean the same in
+    /// every union and payloads start after the tag in both, so the registers are kept and
+    /// zeros pad them to the wider union's width.
+    fn widen_sum(
+        &self,
+        value: &str,
+        from: &SourceType,
+        to: &SourceType,
+        id: usize,
+        ops: &mut Vec<String>,
+    ) -> Option<String> {
+        let narrow = &self.sum_cases(from)?;
+        let wide = &self.sum_cases(to)?;
+        let number = |schema: Option<u32>| {
+            schema.and_then(|schema| self.file.aggregates.get(schema as usize)).is_some_and(|aggregate| aggregate.name.ends_with(".#number"))
+        };
+        let holds = narrow.iter().all(|case| {
+            let case = self.schema_of(case);
+            case.is_some()
+                && wide.iter().any(|other| self.schema_of(other) == case || (number(case) && number(self.schema_of(other))))
+        });
+        if !holds {
+            // A union narrowed to a smaller one holding the case it is known to be (the arm of a
+            // `when` that names that union): the payload past the smaller one's width is dropped.
+            let fits = wide.iter().all(|case| {
+                let case = self.schema_of(case);
+                narrow.iter().any(|other| self.schema_of(other) == case)
+            });
+            if !fits {
+                return None;
+            }
+            let width = self.sum_width(to)?;
+            let parts: Vec<&str> = value.split(", ").filter(|part| !part.is_empty()).collect();
+            return (parts.len() >= width).then(|| parts[..width].join(", "));
+        }
+        let width = self.sum_width(to)?;
+        let mut parts: Vec<String> = value
+            .split(", ")
+            .filter(|part| !part.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if parts.len() != self.sum_width(from)? || parts.len() > width {
+            return None;
+        }
+        while parts.len() < width {
+            let name = format!("%widen{id}_{}", parts.len());
+            ops.push(format!("    {name} = arith.constant 0 : i64"));
+            parts.push(name);
+        }
+        Some(parts.join(", "))
+    }
+
+    /// `value`, a number (an integer or a domain's), as the number case of the sum `to`: the
+    /// case's tag, the number, and zero padding. `None` when `to` holds no numbers.
+    fn into_number_case(
+        &self,
+        value: &str,
+        from: &SourceType,
+        to: &SourceType,
+        id: usize,
+        ops: &mut Vec<String>,
+    ) -> Option<String> {
+        if !matches!(to, SourceType::Sum { .. }) {
+            return None;
+        }
+        let number = matches!(from, SourceType::Integer { .. })
+            || self.schema_of(from).is_some_and(|schema| {
+                self.file.aggregates.get(schema as usize).is_some_and(|aggregate| aggregate.kind == AggregateKind::Domain)
+            });
+        if !number || self.register_width(from)? != 1 || is_wide(from) {
+            return None;
+        }
+        let variants = &self.sum_cases(to)?;
+        let (member, number_case) = variants.iter().find_map(|variant| {
+            let schema = self.schema_of(variant)?;
+            self.file.aggregates.get(schema as usize)?.name.ends_with(".#number").then_some((schema, *variant))
+        })?;
+        let field = self.file.aggregates.get(member as usize)?.fields.first()?;
+        // A parameter number case holds what its instance was made with.
+        let arguments = self.member_arguments(to, member)?;
+        let held = match field.ty {
+            SourceType::Generic { index } => *arguments.get(index as usize)?,
+            other => other,
+        };
+        if self.member_field_width(field, &arguments)? != 1 || is_wide(&held) {
+            return None;
+        }
+        let width = self.sum_width(to)?;
+        let tag = format!("%tag{id}");
+        ops.push(format!("    {tag} = arith.constant {} : i64", self.case_tag(&number_case)?));
+        let mut parts = vec![tag, value.to_owned()];
+        while parts.len() < width {
+            let name = format!("%pad{id}_{}", parts.len());
+            ops.push(format!("    {name} = arith.constant 0 : i64"));
+            parts.push(name);
+        }
+        Some(parts.join(", "))
     }
 
     /// `then_value` or `else_value` by `condition`, register by register.
@@ -2496,9 +2773,11 @@ impl Context<'_> {
             .aggregates
             .get(schema as usize)
             .is_some_and(|aggregate| {
+                // A case of a generic union with no payload ranges over the union's parameters
+                // but still holds nothing: its tag alone.
                 aggregate.kind == AggregateKind::Record
                     && aggregate.fields.is_empty()
-                    && aggregate.parameters.is_empty()
+                    && (aggregate.parameters.is_empty() || aggregate.name.contains('.'))
                     && aggregate.variants.is_empty()
             })
     }
@@ -2525,13 +2804,15 @@ impl Context<'_> {
         match ty {
             SourceType::Aggregate { .. } => self.nullary(schema),
             SourceType::Sum { .. } => {
-                let variants = &self.file.aggregates[schema as usize].variants;
+                let Some(variants) = self.sum_cases(ty) else {
+                    return false;
+                };
                 let mut tags = Vec::new();
-                for variant in variants {
+                for variant in &variants {
                     let Some(member) = self.schema_of(variant) else {
                         return false;
                     };
-                    let Some(tag) = self.nullary(member).then(|| self.tag(member)).flatten() else {
+                    let Some(tag) = self.nullary(member).then(|| self.case_tag(variant)).flatten() else {
                         return false;
                     };
                     if tags.contains(&tag) {
@@ -2545,22 +2826,65 @@ impl Context<'_> {
         }
     }
 
-    /// The runtime value of a variant: a 64-bit hash of its own name, so it means the same
-    /// in every module and wherever a union expects it. Two variants of one union that hash
-    /// alike make the union unlowerable, never ambiguous. A variant with an integer
-    /// discriminant (`Success = 0`) is that integer instead: the layout is guaranteed.
-    fn tag(&self, schema: u32) -> Option<i64> {
+    /// The runtime value of the case `case` (a type): a 64-bit hash of its own name and, for
+    /// one instance of a generic type, its arguments spelled out (`Maybe(Point).None` is not
+    /// `Maybe(Maybe(Point)).None`), so it means the same in every module and wherever a union
+    /// expects it. Two cases of one union that hash alike make the union unlowerable, never
+    /// ambiguous. A case with an integer discriminant (`Success = 0`) is that integer instead:
+    /// the layout is guaranteed. Monomorphisation fixes an instance's discriminant this way.
+    fn case_tag(&self, case: &SourceType) -> Option<i64> {
+        let schema = self.schema_of(case)?;
         let aggregate = self.file.aggregates.get(schema as usize)?;
         if let Some(typecheck::Discriminant::Integer(value)) = &aggregate.discriminant {
             return value.to_i64();
         }
-        let name = &aggregate.name;
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for byte in name.bytes() {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        // A number case is one shape in every union, so it is one tag in every union.
+        if aggregate.name.ends_with(".#number") {
+            return Some(mono::tag_hash("#number"));
         }
-        Some(hash as i64)
+        let arguments = match case {
+            SourceType::Aggregate { id } => &self.file.instances.get(*id as usize)?.arguments,
+            _ => return Some(mono::tag_hash(&aggregate.name)),
+        };
+        let mut spelled = aggregate.name.clone();
+        if !arguments.is_empty() {
+            let mut parts = Vec::with_capacity(arguments.len());
+            for argument in arguments {
+                parts.push(self.spell(argument)?);
+            }
+            spelled.push_str(&format!("({})", parts.join(", ")));
+        }
+        Some(mono::tag_hash(&spelled))
+    }
+
+    /// A concrete type spelled as [`mono::spell`] spells it.
+    fn spell(&self, ty: &SourceType) -> Option<String> {
+        let id = match ty {
+            SourceType::Unit => return Some("()".to_owned()),
+            SourceType::Integer { lower, upper } => return Some(format!("{lower} to {upper}")),
+            SourceType::Aggregate { id }
+            | SourceType::Sum { id }
+            | SourceType::Array { id }
+            | SourceType::Sequence { id }
+            | SourceType::Pointer { id } => *id,
+            _ => return None,
+        };
+        let instance = self.file.instances.get(id as usize)?;
+        let mut parts = Vec::with_capacity(instance.arguments.len());
+        for argument in &instance.arguments {
+            parts.push(self.spell(argument)?);
+        }
+        Some(match instance.head {
+            CheckedSourceInstanceHead::Nominal { schema } => {
+                let name = &self.file.aggregates.get(schema as usize)?.name;
+                if parts.is_empty() { name.clone() } else { format!("{name}({})", parts.join(", ")) }
+            }
+            CheckedSourceInstanceHead::Array { extent } => format!("[{}; {extent}]", parts.first()?),
+            CheckedSourceInstanceHead::Slice => format!("[{}]", parts.first()?),
+            CheckedSourceInstanceHead::Sequence => format!("({})", parts.join(", ")),
+            CheckedSourceInstanceHead::Pointer => format!("*{}", parts.first()?),
+            CheckedSourceInstanceHead::Sized => return None,
+        })
     }
 
     /// Whether any node in `range` runs an instruction, directly or through a call that does.
@@ -2585,7 +2909,7 @@ impl Context<'_> {
 
     /// `%c{id}` chooses between two arms, each lowered inside its own branch of an `scf.if`
     /// that yields the arm's value: an arm that runs an instruction runs it only when taken.
-    #[allow(clippy::too_many_arguments)] // the lowering walk threads its state explicitly
+    #[allow(clippy::too_many_arguments)]// the lowering walk threads its state explicitly
     fn lower_branches(
         &self,
         body: &CheckedSourceBody,
@@ -3076,12 +3400,22 @@ fn compare_nodes(
     if types.iter().all(|ty| fits_wide(ty))
         && (types.iter().any(|ty| is_wide(ty)) || predicate.is_none())
     {
-        let predicate = match comparison {
-            Op::Equal => "eq",
-            Op::Less => "slt",
-            Op::LessOrEqual => "sle",
-            Op::Greater => "sgt",
-            Op::GreaterOrEqual => "sge",
+        // Bits above 2^127 read as negative when signed: a number past `i128::MAX` is compared
+        // unsigned, which needs every operand non-negative.
+        let signed = types.iter().all(|ty| fits_i128(ty));
+        if !signed && !types.iter().all(|ty| non_negative(ty)) {
+            return None;
+        }
+        let predicate = match (comparison, signed) {
+            (Op::Equal, _) => "eq",
+            (Op::Less, true) => "slt",
+            (Op::LessOrEqual, true) => "sle",
+            (Op::Greater, true) => "sgt",
+            (Op::GreaterOrEqual, true) => "sge",
+            (Op::Less, false) => "ult",
+            (Op::LessOrEqual, false) => "ule",
+            (Op::Greater, false) => "ugt",
+            (Op::GreaterOrEqual, false) => "uge",
             _ => return None,
         };
         let left_value = widened(&left_value, types[0], id * 2 + 100_000, ops);
@@ -3126,14 +3460,60 @@ fn copy_bytes(name: &str, source: &str, target: &str, bytes: u64, ops: &mut Vec<
     ops.push(format!("    \"llvm.intr.memcpy\"(%cpt{name}, %cps{name}, %cpn{name}) <{{isVolatile = false}}> : (!llvm.ptr, !llvm.ptr, i64) -> ()"));
 }
 
-/// A number that fits 128 bits (and may be wider than a register).
+/// A shift by 64 or more bits is undefined in the machine: the amount must be provably below
+/// the register width, not only below what the checker allows.
+fn shift_below_register(amount: &SourceType) -> Option<bool> {
+    let SourceType::Integer { lower, upper } = *amount else {
+        return None;
+    };
+    let (lower, upper) = (lower.to_i128()?, upper.to_i128()?);
+    Some(lower >= 0 && upper <= 63)
+}
+
+fn integer_contains(ty: &SourceType, value: i64) -> bool {
+    matches!(ty, SourceType::Integer { lower, upper }
+        if lower.to_i64().is_some_and(|lower| lower <= value)
+            && upper.to_i64().is_some_and(|upper| value <= upper))
+}
+
+// LLVM's signed remainder is undefined for MIN % -1, but n % 1 gives the same zero result.
+fn remainder_divisor(value: &str, id: usize, ops: &mut Vec<String>) -> String {
+    let divisor = format!("%rem_divisor{id}");
+    ops.push(format!(
+        "    %rem_negative_one{id} = arith.constant -1 : i64"
+    ));
+    ops.push(format!("    %rem_one{id} = arith.constant 1 : i64"));
+    ops.push(format!(
+        "    %rem_negative{id} = arith.cmpi eq, {value}, %rem_negative_one{id} : i64"
+    ));
+    ops.push(format!(
+        "    {divisor} = arith.select %rem_negative{id}, %rem_one{id}, {value} : i64"
+    ));
+    divisor
+}
+
+/// A number that fits 128 bits (and may be wider than a register): signed, or non-negative
+/// and unsigned (the product of two `U64`s). 128-bit addition, subtraction and multiplication
+/// are exact modulo 2^128, so either reading of the bits is right for a result of its type.
 fn fits_wide(ty: &SourceType) -> bool {
     let SourceType::Integer { lower, upper } = ty else {
         return false;
     };
-    [lower, upper]
+    let signed = [lower, upper]
         .into_iter()
-        .all(|bound| bound.to_i128().is_some())
+        .all(|bound| bound.to_i128().is_some());
+    signed
+        || [lower, upper]
+            .into_iter()
+            .all(|bound| bound.to_u128().is_some())
+}
+
+fn non_negative(ty: &SourceType) -> bool {
+    matches!(ty, SourceType::Integer { lower, .. } if lower.to_i128().is_some_and(|lower| lower >= 0))
+}
+
+fn fits_i128(ty: &SourceType) -> bool {
+    matches!(ty, SourceType::Integer { lower, upper } if lower.to_i128().is_some() && upper.to_i128().is_some())
 }
 
 /// Whether a number of this type is held in 128 bits: it fits no register, signed or unsigned.
@@ -3276,16 +3656,18 @@ pub fn parameter_layout(
         .map(|names| names.into_iter().map(str::to_owned).collect());
     let sum = match ty {
         SourceType::Sum { .. } => context.schema_of(&ty).and_then(|schema| {
-            let aggregate = context.file.aggregates.get(schema as usize)?;
-            let members: Vec<MemberLayout> = aggregate
-                .variants
+            let _ = schema;
+            let members: Vec<MemberLayout> = context
+                .sum_cases(&ty)?
                 .iter()
                 .filter_map(|variant| {
                     let member = context.schema_of(variant)?;
                     Some(MemberLayout {
                         name: context.file.aggregates[member as usize].name.clone(),
-                        tag: context.tag(member)?,
-                        payload_width: context.payload_width(member),
+                        tag: context.case_tag(variant)?,
+                        payload_width: context
+                            .member_arguments(&ty, member)
+                            .and_then(|arguments| context.payload_width_of(member, &arguments)),
                     })
                 })
                 .collect();

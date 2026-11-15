@@ -193,3 +193,47 @@ fn a_division_in_an_arm_a_chain_guards_runs_only_when_the_chain_holds() {
         |n| if (1..=7).contains(&n) { 9 / n } else { 2 },
     );
 }
+
+// ---- unsigned 64-bit operands past `i64::MAX` ----------------------------------------------
+
+/// Numbers above `i64::MAX` are held in a register as their unsigned bits; a signed division,
+/// remainder or right shift would read them as negative.
+#[test]
+fn unsigned_words_divide_and_shift_as_unsigned() {
+    let source = "\
+d(n in 0 to 9) in 0 to 10:
+    big in 0 to 18446744073709551615: 18446744073709551615 - n
+    return big / 1844674407370955161
+r(n in 0 to 9) in 0 to 9:
+    big in 0 to 18446744073709551615: 18446744073709551615 - n
+    return big % 10
+s(n in 0 to 9) in 0 to 15:
+    big in 0 to 18446744073709551615: 18446744073709551615 - n * 1152921504606846976
+    return big >> 60
+";
+    let text = mlir(source);
+    for op in ["arith.divui", "arith.remui", "arith.shrui"] {
+        assert!(text.contains(op), "{op}: {text}");
+    }
+    run_every_input(source, "d", |n| {
+        ((u64::MAX - n as u64) / 1844674407370955161) as i64
+    });
+    run_every_input(source, "r", |n| ((u64::MAX - n as u64) % 10) as i64);
+    run_every_input(source, "s", |n| {
+        ((u64::MAX - n as u64 * (1 << 60)) >> 60) as i64
+    });
+}
+
+/// The product of two `U64`s reaches past `i128::MAX`: it is held in 128 bits and compared
+/// unsigned, or a product above 2^127 would read as negative and pass for a small one.
+#[test]
+fn a_product_of_unsigned_words_is_compared_unsigned_in_128_bits() {
+    let source = "\
+spread(n in 0 to 9) in 0 to 18446744073709551615: return when n = 0 then 4294967295 else 18446744073709551615 - n
+m(n in 0 to 9) in 0 to 1:
+    x in 0 to 18446744073709551615: spread(n)
+    product: x * x
+    return when product is in 0 to 18446744073709551615 then 1 else 0
+";
+    run_every_input(source, "m", |n| i64::from(n == 0));
+}

@@ -448,6 +448,17 @@ impl<'a> World<'a> {
                 let index = self.file.aggregates.len() as u32;
                 let id = self.file.instances.len() as u32;
                 let mut shell = aggregate.clone();
+                // A case of a generic union is one per argument (`Maybe(Point).None` beside
+                // `Maybe(Maybe(Point)).None`), and a shell has lost its arguments, so its tag is
+                // fixed here from them as the backend spells them. A number case is one in every
+                // union.
+                if !args.is_empty()
+                    && shell.discriminant.is_none()
+                    && aggregate.kind != AggregateKind::Sum
+                    && !name.ends_with(".#number")
+                {
+                    shell.discriminant = Some(typecheck::Discriminant::Integer(tag_hash(&spell(mono)).into()));
+                }
                 shell.parameters.clear();
                 shell.defaults.clear();
                 shell.bounds.clear();
@@ -802,7 +813,20 @@ impl<'a> World<'a> {
                     let mut mapped = Vec::with_capacity(arms.len());
                     for arm in arms {
                         let mut arm = *arm;
-                        arm.schema = self.member_schema(frame, subject_ty, arm.schema, arguments, &chain)?;
+                        // The arm's own case instance names its layout here: a union may hold
+                        // two instances of one layout.
+                        let case = self
+                            .canonical(frame, arm.case, arguments, 0, &chain)
+                            .and_then(|case| self.intern(&case, &chain));
+                        match case.ok().and_then(|case| self.schema_of(case).map(|schema| (case, schema))) {
+                            Some((case, schema)) => {
+                                arm.schema = schema;
+                                arm.case = case;
+                            }
+                            None => {
+                                arm.schema = self.member_schema(frame, subject_ty, arm.schema, arguments, &chain)?;
+                            }
+                        }
                         mapped.push(arm);
                     }
                     if let CheckedSourceBodyKind::Match { arms, .. } = &mut rewritten.expressions[id].kind {
@@ -849,27 +873,72 @@ impl<'a> World<'a> {
         };
         let file = frame.checked();
         let member = match subject {
-            SourceType::Sum { id } => {
-                let instance = &file.instances[id as usize];
-                let CheckedSourceInstanceHead::Nominal { schema: sum } = instance.head else {
-                    return Err(unsupported("a match over something that is not a sum"));
+            SourceType::Sum { .. } => {
+                let name = file.aggregates.get(schema as usize).map(|aggregate| aggregate.name.clone());
+                let home = frame.layout_home(schema as usize).map(str::to_owned);
+                let (Some(name), Some(home)) = (name, home) else {
+                    return Err(unsupported("a match arm with no layout"));
                 };
-                let sum_arguments = instance
-                    .arguments
-                    .iter()
-                    .map(|ty| self.canonical(frame, *ty, arguments, 0, chain))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let variant = file.aggregates[sum as usize].variants.iter().find(|variant| {
-                    matches!(variant, SourceType::Aggregate { id }
-                        if file.instances[*id as usize].head == CheckedSourceInstanceHead::Nominal { schema })
-                });
-                let variant = variant.ok_or_else(|| unsupported("a match arm that is not a member"))?;
-                self.canonical(frame, *variant, &sum_arguments, 0, chain)?
+                let sum = self.canonical(frame, subject, arguments, 0, chain)?;
+                self.member_named(&sum, &home, &name, 0, chain)?
+                    .ok_or_else(|| unsupported("a match arm that is not a member"))?
             }
             other => self.canonical(frame, other, arguments, 0, chain)?,
         };
         let ty = self.intern(&member, chain)?;
         self.schema_of(ty).ok_or_else(|| unsupported("a member with no layout"))
+    }
+
+    /// The member of the concrete union `sum` declared as `name` by `home`: one of its own
+    /// cases, else one a type parameter member brought (a record, or a union's case).
+    fn member_named(
+        &mut self,
+        sum: &MonoType,
+        home: &str,
+        name: &str,
+        depth: u32,
+        chain: &dyn Fn() -> String,
+    ) -> Result<Option<MonoType>, MonoError> {
+        let MonoType::Nominal { home: sum_home, name: sum_name, args } = sum else {
+            return Ok(None);
+        };
+        if depth > self.limits.type_depth_max {
+            return Err(MonoError::Unsupported { what: "a union nested too deeply".to_owned(), chain: chain() });
+        }
+        let Some(module) = self.program.module(sum_home) else {
+            return Ok(None);
+        };
+        let file = module.checked();
+        let Some((_, aggregate)) = file.aggregates.iter().enumerate().find(|(schema, aggregate)| {
+            aggregate.name == *sum_name && module.layout_home(*schema) == Some(sum_home.as_str())
+        }) else {
+            return Ok(None);
+        };
+        let templates = aggregate.variants.clone();
+        for template in &templates {
+            if matches!(template, SourceType::Generic { .. }) {
+                continue;
+            }
+            let made = self.canonical(module, *template, args, depth + 1, chain)?;
+            if matches!(&made, MonoType::Nominal { home: h, name: n, .. } if h == home && n == name) {
+                return Ok(Some(made));
+            }
+        }
+        for template in &templates {
+            let SourceType::Generic { index } = template else {
+                continue;
+            };
+            let Some(argument) = args.get(*index as usize) else {
+                continue;
+            };
+            if matches!(argument, MonoType::Nominal { home: h, name: n, .. } if h == home && n == name) {
+                return Ok(Some(argument.clone()));
+            }
+            if let Some(found) = self.member_named(argument, home, name, depth + 1, chain)? {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
     }
 
     /// How many numbers a value of `ty` is passed as, without the register limit.
@@ -918,6 +987,32 @@ impl<'a> World<'a> {
 
     pub fn function(&self, index: usize) -> &CheckedSourceFunction {
         &self.file.functions[index]
+    }
+}
+
+/// A 64-bit FNV-1a hash of `spelled`: the runtime tag of a case spelled so.
+pub fn tag_hash(spelled: &str) -> i64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in spelled.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash as i64
+}
+
+/// A concrete type spelled out by name, the same in every module: `Maybe(Point)`.
+pub fn spell(mono: &MonoType) -> String {
+    let list = |types: &[MonoType]| types.iter().map(spell).collect::<Vec<_>>().join(", ");
+    match mono {
+        MonoType::Unit => "()".to_owned(),
+        MonoType::Integer(SourceType::Integer { lower, upper }) => format!("{lower} to {upper}"),
+        MonoType::Integer(other) => format!("{other:?}"),
+        MonoType::Nominal { name, args, .. } if args.is_empty() => name.clone(),
+        MonoType::Nominal { name, args, .. } => format!("{name}({})", list(args)),
+        MonoType::Array { extent, element } => format!("[{}; {extent}]", spell(element)),
+        MonoType::Slice(element) => format!("[{}]", spell(element)),
+        MonoType::Sequence(elements) => format!("({})", list(elements)),
+        MonoType::Pointer(element) => format!("*{}", spell(element)),
     }
 }
 

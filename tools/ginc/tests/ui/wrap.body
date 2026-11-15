@@ -53,7 +53,7 @@ Some(
             },
             CheckedSourceBodyExpr {
                 span: SpanId(
-                    84,
+                    83,
                 ),
                 ty: Integer {
                     lower: 0,
@@ -67,7 +67,7 @@ Some(
             },
             CheckedSourceBodyExpr {
                 span: SpanId(
-                    85,
+                    83,
                 ),
                 ty: Integer {
                     lower: 0,
@@ -79,7 +79,7 @@ Some(
             },
             CheckedSourceBodyExpr {
                 span: SpanId(
-                    86,
+                    84,
                 ),
                 ty: Integer {
                     lower: 0,
@@ -104,7 +104,7 @@ Some(
         expressions: [
             CheckedSourceBodyExpr {
                 span: SpanId(
-                    62,
+                    61,
                 ),
                 ty: Integer {
                     lower: 7,
@@ -116,7 +116,7 @@ Some(
             },
             CheckedSourceBodyExpr {
                 span: SpanId(
-                    62,
+                    61,
                 ),
                 ty: Aggregate {
                     id: 0,
@@ -130,7 +130,7 @@ Some(
             },
             CheckedSourceBodyExpr {
                 span: SpanId(
-                    67,
+                    66,
                 ),
                 ty: Integer {
                     lower: 5,
@@ -142,7 +142,7 @@ Some(
             },
             CheckedSourceBodyExpr {
                 span: SpanId(
-                    100,
+                    98,
                 ),
                 ty: Aggregate {
                     id: 0,
@@ -156,7 +156,7 @@ Some(
             },
             CheckedSourceBodyExpr {
                 span: SpanId(
-                    100,
+                    98,
                 ),
                 ty: Integer {
                     lower: 0,
@@ -175,7 +175,7 @@ Some(
             },
             CheckedSourceBodyExpr {
                 span: SpanId(
-                    67,
+                    66,
                 ),
                 ty: Integer {
                     lower: 0,
@@ -187,7 +187,7 @@ Some(
             },
             CheckedSourceBodyExpr {
                 span: SpanId(
-                    67,
+                    66,
                 ),
                 ty: Aggregate {
                     id: 0,
@@ -201,14 +201,14 @@ Some(
             },
             CheckedSourceBodyExpr {
                 span: SpanId(
-                    102,
+                    100,
                 ),
                 ty: Unit,
                 kind: Unit,
             },
             CheckedSourceBodyExpr {
                 span: SpanId(
-                    102,
+                    100,
                 ),
                 ty: Unit,
                 kind: Return {
@@ -217,7 +217,7 @@ Some(
             },
             CheckedSourceBodyExpr {
                 span: SpanId(
-                    103,
+                    101,
                 ),
                 ty: Unit,
                 kind: Block {

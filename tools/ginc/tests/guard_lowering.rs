@@ -303,7 +303,7 @@ fn a_range_for_whose_end_can_be_the_largest_number_is_refused() {
 fn a_one_armed_case_dispatches_on_a_tag() {
     let source = "\
 #unrestricted
-Mode is Quiet or Loud or Silent
+Mode is .Quiet or .Loud or .Silent
 
 pick(n in 0 to 9) Mode:
     when n < 3 then return Mode.Quiet
@@ -311,8 +311,8 @@ pick(n in 0 to 9) Mode:
     return Mode.Silent
 
 level(n in 0 to 9) in 0 to 9:
-    when pick(n) is Loud then return 5
-    when pick(n) is Silent then return 9
+    when pick(n) is .Loud then return 5
+    when pick(n) is .Silent then return 9
     return 1
 ";
     run_every_input(source, "level", |n| {
@@ -400,7 +400,7 @@ scan(n in 0 to 9) in 0 to 50:
 fn a_one_armed_case_can_end_a_loop() {
     let source = "\
 #unrestricted
-Mode is Quiet or Loud
+Mode is .Quiet or .Loud
 
 classify(k in 0 to 9) Mode:
     when k > 6 then return Mode.Loud
@@ -409,7 +409,7 @@ classify(k in 0 to 9) Mode:
 first_loud(n in 0 to 9) in 0 to 10:
     i in 0 to 10: n
     while i < 10 do
-        when classify(i) is Loud then return i
+        when classify(i) is .Loud then return i
         i :: i + 1
     return 10
 ";
@@ -489,7 +489,7 @@ upto(n in 0 to 9) in 0 to 10:
 
 const MODES: &str = "\
 #unrestricted
-Mode is Quiet or Loud or Silent
+Mode is .Quiet or .Loud or .Silent
 
 pick(n in 0 to 9) Mode:
     when n < 3 then return Mode.Quiet
@@ -500,7 +500,7 @@ pick(n in 0 to 9) Mode:
 #[test]
 fn a_value_conditional_on_a_variant_test_runs() {
     let source = format!(
-        "{MODES}\nvolume(n in 0 to 9) in 0 to 9: return when pick(n) is Loud then 5 else 1\n"
+        "{MODES}\nvolume(n in 0 to 9) in 0 to 9: return when pick(n) is .Loud then 5 else 1\n"
     );
     run_every_input_with(&source, "volume", &WHILE_PIPELINE, |n| {
         if (3..6).contains(&n) { 5 } else { 1 }
@@ -510,7 +510,7 @@ fn a_value_conditional_on_a_variant_test_runs() {
 #[test]
 fn a_negated_variant_conditional_runs() {
     let source = format!(
-        "{MODES}\nquiet(n in 0 to 9) in 0 to 9: return when not pick(n) is Loud then 1 else 5\n"
+        "{MODES}\nquiet(n in 0 to 9) in 0 to 9: return when not pick(n) is .Loud then 1 else 5\n"
     );
     run_every_input_with(&source, "quiet", &WHILE_PIPELINE, |n| {
         if (3..6).contains(&n) { 5 } else { 1 }
