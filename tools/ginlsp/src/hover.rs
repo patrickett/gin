@@ -455,6 +455,13 @@ fn named(state: &HoverState, text: &str, word: &str, offset: usize) -> Option<Ca
             }
             if let Some(union) = union.filter(|_| json["kind"] == "type") {
                 checked.definition = union.definition(text);
+            } else if json["shape"] == "record"
+                && json["fields"]
+                    .as_array()
+                    .is_some_and(|fields| fields.is_empty())
+                && let Some(definition) = written_type(&state.written(text), word)
+            {
+                checked.definition = definition;
             }
             card = Some(checked);
         }
@@ -576,7 +583,7 @@ impl HoverState {
     }
 }
 
-/// A type as written: its `is` declaration, or the header and fields of its `has` block.
+/// A type as written: its `is` declaration, or fields/required methods from a `has` block.
 fn written_type(source: &Written<'_>, name: &str) -> Option<String> {
     let text = source.text;
     if let Some(union) = source.unions.iter().find(|u| u.name == name) {
@@ -608,13 +615,50 @@ fn written_type(source: &Written<'_>, name: &str) -> Option<String> {
             .find('\n')
             .map_or(span.end(), |i| name_end + i);
         let mut form = text[start..header_end].trim_end().to_owned();
+        let declaration = source
+            .decls
+            .iter()
+            .find(|d| d.kind == "type" && d.name == name && d.end == span.end());
+        let mut fields = Vec::new();
+        let mut methods = Vec::new();
         for member in members {
-            if let TypeMember::Binding(binding) = &member.value
-                && binding.parameters.is_none()
-            {
-                let field = syntax.span_table.get(member.span_id).extract(text);
+            let TypeMember::Binding(binding) = &member.value else {
+                continue;
+            };
+            let member_span = syntax.span_table.get(member.span_id);
+            if binding.parameters.is_none() {
+                let field = member_span.extract(text);
+                fields.push(field.split_whitespace().collect::<Vec<_>>().join(" "));
+                continue;
+            }
+            if binding.value.is_some() {
+                continue;
+            }
+            let Some(method) = declaration.and_then(|d| {
+                d.members
+                    .iter()
+                    .find(|m| m.start == member_span.start() && m.end == member_span.end())
+            }) else {
+                continue;
+            };
+            let params: Vec<String> = method.params.iter().map(written_param).collect();
+            methods.push(signature(
+                short_name(method),
+                &params,
+                written_result(&method.binder, &method.result).as_deref(),
+                method.contract.as_deref(),
+                &method.alternatives,
+            ));
+        }
+        if fields.is_empty() {
+            for method in methods.into_iter().take(5) {
                 form.push_str("\n    ");
-                form.push_str(&field.split_whitespace().collect::<Vec<_>>().join(" "));
+                form.push_str(&method);
+            }
+        } else {
+            for field in fields {
+                form.push_str("\n    ");
+                form.push_str(&field);
             }
         }
         has_form = Some(form);
@@ -814,28 +858,20 @@ fn local_binding(state: &HoverState, word: &str, offset: usize) -> Option<String
             .map(|(ty, _)| ty)
             .filter(|_| p.name == "self" && p.ty.is_none());
         if let Some(ty) = receiver {
-            let mut card = Card::new(format!("self {ty}"));
-            card.notes.push(format!("parameter of `{owner}`"));
-            return Some(card.markdown());
+            return Some(Card::new(format!("self {ty}")).markdown());
         }
-        let mut card = Card::new(written_param(p));
-        card.notes.push(match p.ty {
-            Some(_) => format!("parameter of `{owner}`"),
-            None => format!("parameter of `{owner}` (type inferred)"),
-        });
-        return Some(card.markdown());
+        return Some(Card::new(written_param(p)).markdown());
     }
     locals
         .iter()
         .rev()
         .find(|(end, l)| l.name == word && *end < offset)
         .map(|(_, l)| {
-            let mut card = Card::new(
+            Card::new(
                 l.ty.as_ref()
                     .map_or_else(|| l.name.clone(), |ty| format!("{} {ty}", l.name)),
-            );
-            card.notes.push(format!("local in `{owner}`"));
-            card.markdown()
+            )
+            .markdown()
         })
 }
 

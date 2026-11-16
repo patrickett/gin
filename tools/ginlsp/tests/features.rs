@@ -370,7 +370,7 @@ fn hover_on_a_parameter_and_nowhere_useful() {
     );
     let param = hover_text(&client.hover(&uri, 1, 5));
     assert!(
-        param.contains("n in 0 to 9") && param.contains("parameter"),
+        param.contains("n in 0 to 9") && !param.contains("parameter"),
         "{param}"
     );
     // Negative controls: inside a comment, on a keyword-free gap, and past the end are null.
