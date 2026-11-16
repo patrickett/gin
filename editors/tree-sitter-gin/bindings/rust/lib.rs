@@ -18,6 +18,7 @@
 
 use tree_sitter::Language;
 
+#[allow(unsafe_code)]
 unsafe extern "C" {
     fn tree_sitter_gin() -> Language;
 }
@@ -25,6 +26,7 @@ unsafe extern "C" {
 /// Get the tree-sitter [Language][] for this grammar.
 ///
 /// [Language]: https://docs.rs/tree-sitter/*/tree_sitter/struct.Language.html
+#[allow(unsafe_code)]
 pub fn language() -> Language {
     unsafe { tree_sitter_gin() }
 }

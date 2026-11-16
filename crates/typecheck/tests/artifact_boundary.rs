@@ -77,8 +77,7 @@ fn parameter_indexes_are_checked_against_the_signature() {
     assert!(matches!(read(&bytes), Err(ArtifactError::Shape(_))));
     let valid = read(&write_artifact(&module(text), &identity()).unwrap()).unwrap();
     let importer =
-        parser::parse_strict("use base double\nanswer() in 0 to 18: return double(4)\n")
-            .unwrap();
+        parser::parse_strict("use base double\nanswer() in 0 to 18: return double(4)\n").unwrap();
     assert!(check_module("app", &importer, &[&valid], Limits::default()).is_ok());
 }
 
@@ -231,8 +230,7 @@ fn materialized_summary_outputs_have_the_layouts_dense_fields() {
     let text = "#unrestricted\nPair has\n  a in 0 to 9\n  b in 0 to 9\nf() Pair: return Pair(a: 1, b: 2)\n";
     let bytes = write_artifact(&module(text), &identity()).unwrap();
     let valid = read(&bytes).unwrap();
-    let importer =
-        parser::parse_strict("use base f\ng() in 0 to 9: return f().b\n").unwrap();
+    let importer = parser::parse_strict("use base f\ng() in 0 to 9: return f().b\n").unwrap();
     assert!(check_module("app", &importer, &[&valid], Limits::default()).is_ok());
     for children in [vec![], vec![Node::Uint(1), Node::Uint(1), Node::Uint(2)]] {
         let mut artifact = decode_artifact(&bytes).unwrap();

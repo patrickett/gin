@@ -22,7 +22,9 @@ fn a_bare_name_beside_a_label_is_the_field_of_that_name() {
 
 #[test]
 fn an_unknown_field_is_rejected() {
-    assert!(check("bad(pair Pair) in 0 to 9:\n    Pair(a: left, b: middle) := pair\n    a\n").is_err());
+    assert!(
+        check("bad(pair Pair) in 0 to 9:\n    Pair(a: left, b: middle) := pair\n    a\n").is_err()
+    );
 }
 
 #[test]

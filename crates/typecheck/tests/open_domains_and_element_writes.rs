@@ -18,25 +18,44 @@ Off is in 0 to cap
 
 #[test]
 fn an_open_domain_takes_part_in_arithmetic() {
-    check(&format!("{OFF}next(a Off and a < cap) Off: return (a + 1) as Off\n")).unwrap();
+    check(&format!(
+        "{OFF}next(a Off and a < cap) Off: return (a + 1) as Off\n"
+    ))
+    .unwrap();
     // The cast is still proved: without the claim the sum can leave the range.
     assert_eq!(
         check(&format!("{OFF}next(a Off) Off: return (a + 1) as Off\n")),
         Err(SourceCheckError::Unproved)
     );
-    check(&format!("{OFF}twice(a Off and a <= 512) Off: return (a * 2) as Off\n")).unwrap();
+    check(&format!(
+        "{OFF}twice(a Off and a <= 512) Off: return (a * 2) as Off\n"
+    ))
+    .unwrap();
 }
 
 #[test]
 fn an_open_domain_is_read_as_a_number_anywhere() {
-    check(&format!("{OFF}read(a Off and a < 10) in 0 to 9:\n    n in Off: a\n    return n\n")).unwrap();
+    check(&format!(
+        "{OFF}read(a Off and a < 10) in 0 to 9:\n    n in Off: a\n    return n\n"
+    ))
+    .unwrap();
 }
 
 #[test]
 fn a_linear_domain_keeps_its_number_private() {
     let linear = "Token is in 0 to 9\nToken has\n    release(self): return\n\n";
-    assert!(check(&format!("{linear}read(a Token) in 0 to 9:\n    n in Token: a\n    return n\n")).is_err());
-    assert!(check(&format!("{linear}next(a Token) Token: return (a + 1) as Token\n")).is_err());
+    assert!(
+        check(&format!(
+            "{linear}read(a Token) in 0 to 9:\n    n in Token: a\n    return n\n"
+        ))
+        .is_err()
+    );
+    assert!(
+        check(&format!(
+            "{linear}next(a Token) Token: return (a + 1) as Token\n"
+        ))
+        .is_err()
+    );
 }
 
 #[test]
@@ -86,18 +105,31 @@ Byte is in 0 to 255
 
 #[test]
 fn a_known_slot_of_an_array_is_written() {
-    check(&format!("{BYTES}put(a mut [Byte; 4]):\n    a.[2] :: 7\n    return\n")).unwrap();
+    check(&format!(
+        "{BYTES}put(a mut [Byte; 4]):\n    a.[2] :: 7\n    return\n"
+    ))
+    .unwrap();
     // Out of bounds is not a slot.
     assert_eq!(
-        check(&format!("{BYTES}put(a mut [Byte; 4]):\n    a.[4] :: 7\n    return\n")),
+        check(&format!(
+            "{BYTES}put(a mut [Byte; 4]):\n    a.[4] :: 7\n    return\n"
+        )),
         Err(SourceCheckError::Type)
     );
 }
 
 #[test]
 fn a_computed_index_must_be_proved_in_bounds() {
-    check(&format!("{BYTES}put(a mut [Byte; 4], i in 0 to 3):\n    a.[i] :: 7\n    return\n")).unwrap();
-    assert!(check(&format!("{BYTES}put(a mut [Byte; 4], i in 0 to 4):\n    a.[i] :: 7\n    return\n")).is_err());
+    check(&format!(
+        "{BYTES}put(a mut [Byte; 4], i in 0 to 3):\n    a.[i] :: 7\n    return\n"
+    ))
+    .unwrap();
+    assert!(
+        check(&format!(
+            "{BYTES}put(a mut [Byte; 4], i in 0 to 4):\n    a.[i] :: 7\n    return\n"
+        ))
+        .is_err()
+    );
     // An index that is an open domain is its number.
     check(&format!(
         "{BYTES}#unrestricted\nSlot is in 0 to 3\n\nput(a mut [Byte; 4], i Slot):\n    a.[i] :: 7\n    return\n"
@@ -107,19 +139,31 @@ fn a_computed_index_must_be_proved_in_bounds() {
 
 #[test]
 fn the_value_is_viewed_as_the_element_type() {
-    assert!(check(&format!("{BYTES}put(a mut [Byte; 4], i in 0 to 3):\n    a.[i] :: 300\n    return\n")).is_err());
+    assert!(
+        check(&format!(
+            "{BYTES}put(a mut [Byte; 4], i in 0 to 3):\n    a.[i] :: 300\n    return\n"
+        ))
+        .is_err()
+    );
 }
 
 #[test]
 fn the_array_must_be_held_exclusively() {
-    assert!(check(&format!("{BYTES}put(a ref [Byte; 4], i in 0 to 3):\n    a.[i] :: 7\n    return\n")).is_err());
+    assert!(
+        check(&format!(
+            "{BYTES}put(a ref [Byte; 4], i in 0 to 3):\n    a.[i] :: 7\n    return\n"
+        ))
+        .is_err()
+    );
 }
 
 #[test]
 fn a_linear_element_is_not_dropped_by_a_write() {
     let linear = "Token has\n    number in 0 to 3\n\n    release(self):\n        Token(number) := self\n        return\n\n";
     assert_eq!(
-        check(&format!("{linear}put(a mut [Token; 4], i in 0 to 3, t Token):\n    a.[i] :: t\n    return\n")),
+        check(&format!(
+            "{linear}put(a mut [Token; 4], i in 0 to 3, t Token):\n    a.[i] :: t\n    return\n"
+        )),
         Err(SourceCheckError::OverwriteLinear)
     );
 }

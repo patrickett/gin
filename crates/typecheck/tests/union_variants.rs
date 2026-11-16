@@ -82,7 +82,11 @@ describe(outcome Outcome) in 0 to 9: when outcome is
         "the declared type is untouched"
     );
     assert!(schema("Outcome.Failed").fields.is_empty());
-    assert_eq!(schema("Outcome.Count").fields.len(), 1, "the wrapper carries the type");
+    assert_eq!(
+        schema("Outcome.Count").fields.len(),
+        1,
+        "the wrapper carries the type"
+    );
     assert_eq!(schema("Outcome").variants.len(), 2);
     // A bare name that matches a type in scope is that type, a member.
     let member = self::module(
@@ -90,8 +94,16 @@ describe(outcome Outcome) in 0 to 9: when outcome is
     )
     .unwrap();
     let file = member.checked();
-    assert!(file.aggregates.iter().all(|aggregate| aggregate.name != "Outcome.Count"));
-    let outcome = file.aggregates.iter().find(|a| a.name == "Outcome").unwrap();
+    assert!(
+        file.aggregates
+            .iter()
+            .all(|aggregate| aggregate.name != "Outcome.Count")
+    );
+    let outcome = file
+        .aggregates
+        .iter()
+        .find(|a| a.name == "Outcome")
+        .unwrap();
     assert_eq!(outcome.variants.len(), 2);
 }
 
@@ -294,7 +306,11 @@ Name is .Red(Red) or .Green
         assert!(names.contains(&expected), "{names:?}");
     }
     let schema = |name: &str| file.aggregates.iter().find(|a| a.name == name).unwrap();
-    assert_eq!(schema("Color.Red").fields.len(), 1, "the wrapper carries the one Red");
+    assert_eq!(
+        schema("Color.Red").fields.len(),
+        1,
+        "the wrapper carries the one Red"
+    );
     assert_eq!(schema("Name.Red").fields.len(), 1);
 }
 
@@ -316,9 +332,16 @@ fn a_variant_cannot_repeat_inside_one_union() {
 fn a_declaration_after_the_union_is_still_the_type_it_names() {
     // Bare, a name declared after the union is that type: a member.
     let member = module("Shape is Circle or .Empty\nCircle has\n    radius in 0 to 9\n").unwrap();
-    assert!(member.checked().aggregates.iter().all(|aggregate| aggregate.name != "Shape.Circle"));
+    assert!(
+        member
+            .checked()
+            .aggregates
+            .iter()
+            .all(|aggregate| aggregate.name != "Shape.Circle")
+    );
     // Dotted, it is a case of the union's own that carries the type.
-    let module = module("Shape is .Circle(Circle) or .Empty\nCircle has\n    radius in 0 to 9\n").unwrap();
+    let module =
+        module("Shape is .Circle(Circle) or .Empty\nCircle has\n    radius in 0 to 9\n").unwrap();
     let file = module.checked();
     let schema = |name: &str| file.aggregates.iter().find(|a| a.name == name).unwrap();
     assert_eq!(schema("Circle").fields.len(), 1);

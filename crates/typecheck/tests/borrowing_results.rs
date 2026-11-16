@@ -23,7 +23,9 @@ Cell has x in 0 to 9
 
 #[test]
 fn a_ref_result_is_a_borrow_of_a_parameter() {
-    accepts(&format!("{BASE}first(c ref Cell) ref Cell: return ref c\nmain(): return\n"));
+    accepts(&format!(
+        "{BASE}first(c ref Cell) ref Cell: return ref c\nmain(): return\n"
+    ));
 }
 
 const VIEW: &str = "\
@@ -60,12 +62,16 @@ eat(h Holder):
 
 fn go(body: &str) -> String {
     let inner: String = body.lines().map(|line| format!("  {line}\n")).collect();
-    format!("{HOLDER}go(flag in 0 to 1):\n  h: Holder(cell: Cell(x: 3))\n  g: Holder(cell: Cell(x: 4))\n{inner}  eat(h)\n  eat(g)\n  return\n")
+    format!(
+        "{HOLDER}go(flag in 0 to 1):\n  h: Holder(cell: Cell(x: 3))\n  g: Holder(cell: Cell(x: 4))\n{inner}  eat(h)\n  eat(g)\n  return\n"
+    )
 }
 
 fn scoped(body: &str) -> String {
     let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
-    format!("{HOLDER}go(flag in 0 to 1):\n  h: Holder(cell: Cell(x: 3))\n  g: Holder(cell: Cell(x: 4))\n  when flag = 0 then\n{inner}  eat(h)\n  eat(g)\n  return\n")
+    format!(
+        "{HOLDER}go(flag in 0 to 1):\n  h: Holder(cell: Cell(x: 3))\n  g: Holder(cell: Cell(x: 4))\n  when flag = 0 then\n{inner}  eat(h)\n  eat(g)\n  return\n"
+    )
 }
 
 #[test]
@@ -73,23 +79,38 @@ fn a_result_keeps_its_source_borrowed_while_it_is_live() {
     // The result is gone with its block, so the source may be moved afterwards.
     accepts(&scoped("c: h.look\npeek(c)"));
     // While it is in scope the source cannot be moved or lent `mut`.
-    rejects(&go("c: h.look\neat(h)\npeek(c)").replace("  eat(h)\n  eat(g)", "  eat(g)"), SourceCheckError::BorrowConflict);
+    rejects(
+        &go("c: h.look\neat(h)\npeek(c)").replace("  eat(h)\n  eat(g)", "  eat(g)"),
+        SourceCheckError::BorrowConflict,
+    );
 }
 
 #[test]
 fn only_the_arguments_the_body_returned_stay_borrowed() {
     // `second` borrows from `other`: `h` is free to change, `g` is not.
     accepts(&scoped("c: h.second(g)\nbump(h)\npeek(c)"));
-    rejects(&scoped("c: h.second(g)\nbump(g)\npeek(c)"), SourceCheckError::BorrowConflict);
+    rejects(
+        &scoped("c: h.second(g)\nbump(g)\npeek(c)"),
+        SourceCheckError::BorrowConflict,
+    );
     // `first` borrows from `self` only.
     accepts(&scoped("c: h.first(g)\nbump(g)\npeek(c)"));
-    rejects(&scoped("c: h.first(g)\nbump(h)\npeek(c)"), SourceCheckError::BorrowConflict);
+    rejects(
+        &scoped("c: h.first(g)\nbump(h)\npeek(c)"),
+        SourceCheckError::BorrowConflict,
+    );
 }
 
 #[test]
 fn a_live_result_blocks_a_mutable_borrow_of_its_source() {
-    rejects(&scoped("c: h.look\nd: h.poke\npeek(c)\npeek(d)"), SourceCheckError::BorrowConflict);
-    rejects(&scoped("c: h.look\nbump(h)\npeek(c)"), SourceCheckError::BorrowConflict);
+    rejects(
+        &scoped("c: h.look\nd: h.poke\npeek(c)\npeek(d)"),
+        SourceCheckError::BorrowConflict,
+    );
+    rejects(
+        &scoped("c: h.look\nbump(h)\npeek(c)"),
+        SourceCheckError::BorrowConflict,
+    );
     // Once the result is gone the source is free again, and two shared results coexist.
     accepts(&scoped("c: h.look\nd: h.look\npeek(c)\npeek(d)"));
     accepts(&scoped("bump(h)\nc: h.look\npeek(c)"));
@@ -131,13 +152,18 @@ eat(o Owner):
 
 fn with_owner(body: &str) -> String {
     let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
-    format!("{VIEWS}go(flag in 0 to 1):\n  o: Owner(cell: Cell(x: 3))\n  when flag = 0 then\n{inner}  eat(o)\n  return\n")
+    format!(
+        "{VIEWS}go(flag in 0 to 1):\n  o: Owner(cell: Cell(x: 3))\n  when flag = 0 then\n{inner}  eat(o)\n  return\n"
+    )
 }
 
 #[test]
 fn a_returned_view_keeps_the_owner_borrowed() {
     accepts(&with_owner("v: o.view\npeek(v.data)"));
-    rejects(&with_owner("v: o.view\nbump(o)\npeek(v.data)"), SourceCheckError::BorrowConflict);
+    rejects(
+        &with_owner("v: o.view\nbump(o)\npeek(v.data)"),
+        SourceCheckError::BorrowConflict,
+    );
     accepts(&with_owner("bump(o)\nv: o.view\npeek(v.data)"));
 }
 
@@ -146,7 +172,10 @@ fn a_result_borrowed_through_a_view_keeps_what_the_view_borrows() {
     accepts(&with_owner("v: o.view\nc: v.look\npeek(c)"));
     // The result is a copy of the view's own borrow of `o`, so `o` stays borrowed even
     // when the view itself is no longer used.
-    rejects(&with_owner("v: o.view\nc: v.look\nbump(o)\npeek(c)"), SourceCheckError::BorrowConflict);
+    rejects(
+        &with_owner("v: o.view\nc: v.look\nbump(o)\npeek(c)"),
+        SourceCheckError::BorrowConflict,
+    );
 }
 
 const OPAQUE: &str = "\
@@ -165,13 +194,18 @@ eat(h Holder):
 
 fn with_opaque(body: &str) -> String {
     let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
-    format!("{OPAQUE}go(flag in 0 to 1):\n  h: Holder(cell: Cell(x: 3))\n  when flag = 0 then\n{inner}  eat(h)\n  return\n")
+    format!(
+        "{OPAQUE}go(flag in 0 to 1):\n  h: Holder(cell: Cell(x: 3))\n  when flag = 0 then\n{inner}  eat(h)\n  return\n"
+    )
 }
 
 #[test]
 fn a_function_without_a_body_borrows_from_every_borrowed_argument() {
     accepts(&with_opaque("c: cell_of(h)\npeek(c)"));
-    rejects(&with_opaque("c: cell_of(h)\nbump(h)\npeek(c)"), SourceCheckError::BorrowConflict);
+    rejects(
+        &with_opaque("c: cell_of(h)\nbump(h)\npeek(c)"),
+        SourceCheckError::BorrowConflict,
+    );
     accepts(&with_opaque("bump(h)\nc: cell_of(h)\npeek(c)"));
 }
 
@@ -202,5 +236,8 @@ fn an_imported_function_keeps_its_result_sources() {
         .map(|_| ())
     };
     assert_eq!(client("c: h.look\npeek(c)"), Ok(()));
-    assert_eq!(client("c: h.look\nbump(h)\npeek(c)"), Err(SourceCheckError::BorrowConflict));
+    assert_eq!(
+        client("c: h.look\nbump(h)\npeek(c)"),
+        Err(SourceCheckError::BorrowConflict)
+    );
 }

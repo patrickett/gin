@@ -359,9 +359,7 @@ impl<'a> Checker<'a> {
             }
             _ => match self.resolve_type(domain, &[])? {
                 SourceType::Integer { lower, upper } => (lower, upper),
-                other => self
-                    .domain_bounds_of(other)
-                    .ok_or(SourceCheckError::Type)?,
+                other => self.domain_bounds_of(other).ok_or(SourceCheckError::Type)?,
             },
         };
         Ok((lower, upper))
@@ -417,9 +415,13 @@ impl<'a> Checker<'a> {
         {
             let entry = &mut self.proof.scalars[position];
             if entry.1 == number && entry.1 < entry.2 {
-                entry.1 = number.checked_add(I256::ONE).ok_or(SourceCheckError::Type)?;
+                entry.1 = number
+                    .checked_add(I256::ONE)
+                    .ok_or(SourceCheckError::Type)?;
             } else if entry.2 == number && entry.1 < entry.2 {
-                entry.2 = number.checked_sub(I256::ONE).ok_or(SourceCheckError::Type)?;
+                entry.2 = number
+                    .checked_sub(I256::ONE)
+                    .ok_or(SourceCheckError::Type)?;
             }
         }
         Ok(())
@@ -520,7 +522,9 @@ impl<'a> Checker<'a> {
     /// A value in a condition: an unrestricted domain is the number it holds; anything else is
     /// itself (and a linear domain is refused as before, since reading it would take it apart).
     pub(super) fn condition_number(&mut self, value: Value) -> Result<Value> {
-        let unrestricted = value.owner.is_some_and(|owner| self.proof.owners[owner].unrestricted);
+        let unrestricted = value
+            .owner
+            .is_some_and(|owner| self.proof.owners[owner].unrestricted);
         if unrestricted && self.domain_bounds_of(value.ty).is_some() {
             // The number the domain holds, with what an earlier condition of this world taught
             // about it (a path that chose `first = 224` cannot then choose `first = 237`).

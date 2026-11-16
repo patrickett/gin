@@ -342,9 +342,7 @@ fn manual_source_erasure_cannot_publish_a_public_replacement_layout() {
         let shortened_body = source
             .span_table
             .insert(ast::Span::new(body_start, body_start + 3));
-        let shortened_item = source
-            .span_table
-            .insert(ast::Span::new(0, body_start + 3));
+        let shortened_item = source.span_table.insert(ast::Span::new(0, body_start + 3));
         let ast::Item::Type(declaration) = &mut source.items[0].value else {
             unreachable!()
         };
@@ -380,11 +378,7 @@ fn manual_source_erasure_cannot_publish_a_public_replacement_layout() {
     }
 }
 
-fn widen_span(
-    source: &mut ast::SourceFile,
-    id: ast::SpanId,
-    end: usize,
-) -> ast::SpanId {
+fn widen_span(source: &mut ast::SourceFile, id: ast::SpanId, end: usize) -> ast::SpanId {
     let start = source.span_table.get(id).start();
     source.span_table.insert(ast::Span::new(start, end))
 }

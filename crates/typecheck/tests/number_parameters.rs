@@ -173,7 +173,9 @@ fn a_claim_names_a_field_of_a_parameter_by_path() {
     ))
     .unwrap();
     assert_eq!(
-        check(&format!("{WINDOW}bad(w ref Win) in 0 to 8: return w.at(0)\n")),
+        check(&format!(
+            "{WINDOW}bad(w ref Win) in 0 to 8: return w.at(0)\n"
+        )),
         Err(SourceCheckError::Unproved)
     );
 }
@@ -256,9 +258,20 @@ fn a_callers_abstract_number_proves_the_callees_claim() {
 fn a_free_function_may_take_a_number_parameter() {
     let base = "#unrestricted\nByte is in 0 to 255\n#unrestricted\nLength is in 0 to 1000\n\nfirst(element, capacity Length, storage ref [element; capacity]) Length: return capacity\n\n";
     // Written ...
-    check(&format!("{base}use_it(s ref [Byte; 16]) Length: return first(Byte, 16, s)\n")).unwrap();
+    check(&format!(
+        "{base}use_it(s ref [Byte; 16]) Length: return first(Byte, 16, s)\n"
+    ))
+    .unwrap();
     // ... or read off the array.
-    check(&format!("{base}use_it(s ref [Byte; 16]) Length: return first(s)\n")).unwrap();
+    check(&format!(
+        "{base}use_it(s ref [Byte; 16]) Length: return first(s)\n"
+    ))
+    .unwrap();
     // It is the array's number, not another.
-    assert!(check(&format!("{base}use_it(s ref [Byte; 16]) Length: return first(Byte, 8, s)\n")).is_err());
+    assert!(
+        check(&format!(
+            "{base}use_it(s ref [Byte; 16]) Length: return first(Byte, 8, s)\n"
+        ))
+        .is_err()
+    );
 }

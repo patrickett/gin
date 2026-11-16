@@ -129,10 +129,9 @@ fn all_annotation_errors_precede_any_constraint_errors() {
 
 #[test]
 fn quota_exhaustion_in_repeated_field_validation_precedes_constraint_lookup() {
-    let source = parser::parse_strict(
-        "Record has\n    #private\n    value in 0 to 9 and >= absent\n",
-    )
-    .unwrap();
+    let source =
+        parser::parse_strict("Record has\n    #private\n    value in 0 to 9 and >= absent\n")
+            .unwrap();
     let mut measured = prepared(&source);
     let start = measured.remaining;
     let schemas = measured.resolve_source_schemas().unwrap();

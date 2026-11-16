@@ -70,9 +70,15 @@ fn the_todo_hole_is_still_an_expression() {
 
 #[test]
 fn load_and_store_directives_mark_the_line_that_follows() {
-    let file = parser::parse_strict("#load\nload(element Type, pointer ref @element, index in 0 to 3) element\n").unwrap();
+    let file = parser::parse_strict(
+        "#load\nload(element Type, pointer ref @element, index in 0 to 3) element\n",
+    )
+    .unwrap();
     assert!(matches!(file.items[0].value, Item::Load));
-    let file = parser::parse_strict("#store\nstore(element Type, pointer ref @element, index in 0 to 3, value element) ()\n").unwrap();
+    let file = parser::parse_strict(
+        "#store\nstore(element Type, pointer ref @element, index in 0 to 3, value element) ()\n",
+    )
+    .unwrap();
     assert!(matches!(file.items[0].value, Item::Store));
     // Any other directive is still an unknown query.
     assert!(parser::parse_strict("#fetch\nf(): return\n").is_err());

@@ -343,7 +343,10 @@ limit := 9
     let identity = identity(base_id(), &[]);
     assert_eq!(sig_hash(&reordered, &identity), base_sig(BASE));
     // Negative control: reordering a union's variants is a change (order is the tag).
-    let swapped = BASE.replace("Shape is .Dot or .Line(Digit)", "Shape is .Line(Digit) or .Dot");
+    let swapped = BASE.replace(
+        "Shape is .Dot or .Line(Digit)",
+        "Shape is .Line(Digit) or .Dot",
+    );
     assert_ne!(base_sig(&swapped), base_sig(BASE));
 }
 
@@ -879,5 +882,9 @@ fn generic_empty_case_metadata_survives_an_artifact_roundtrip() {
     let bytes = write_artifact(&base, &identity).unwrap();
     let mut reader = ArtifactReader::new();
     let restored = reader.read(&bytes, &expectation(&identity)).unwrap();
-    module("app", "use base Slot\nPayload has number in 0 to 16\nempty() Slot(Payload): .Empty\n", &[&restored]);
+    module(
+        "app",
+        "use base Slot\nPayload has number in 0 to 16\nempty() Slot(Payload): .Empty\n",
+        &[&restored],
+    );
 }

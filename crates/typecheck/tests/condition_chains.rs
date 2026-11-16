@@ -29,27 +29,41 @@ Outcome is .Done or .Pending or .Failure(Code)
 
 #[test]
 fn a_chain_of_comparisons_picks_the_first_arm_that_holds() {
-    ok("f(n in 0 to 9) in 0 to 2:\n    return when\n        n < 3 then 0\n        n < 6 then 1\n        else 2\n");
+    ok(
+        "f(n in 0 to 9) in 0 to 2:\n    return when\n        n < 3 then 0\n        n < 6 then 1\n        else 2\n",
+    );
 }
 
 #[test]
 fn a_later_arm_knows_the_earlier_conditions_failed() {
     // `n >= 3` holds in the second arm and `n >= 6` in the else, so these results are exact.
-    ok("f(n in 0 to 9) in 3 to 9:\n    return when\n        n < 3 then 3\n        n < 6 then n\n        else n\n");
-    refused("f(n in 0 to 9) in 4 to 9:\n    return when\n        n < 3 then 4\n        n < 6 then n\n        else n\n");
-    ok("f(n in 0 to 9) in 6 to 9:\n    return when\n        n < 3 then 6\n        n < 6 then 6\n        else n\n");
+    ok(
+        "f(n in 0 to 9) in 3 to 9:\n    return when\n        n < 3 then 3\n        n < 6 then n\n        else n\n",
+    );
+    refused(
+        "f(n in 0 to 9) in 4 to 9:\n    return when\n        n < 3 then 4\n        n < 6 then n\n        else n\n",
+    );
+    ok(
+        "f(n in 0 to 9) in 6 to 9:\n    return when\n        n < 3 then 6\n        n < 6 then 6\n        else n\n",
+    );
 }
 
 #[test]
 fn every_value_is_checked_against_the_result() {
-    refused("f(n in 0 to 9) in 0 to 2:\n    return when\n        n < 3 then 0\n        n < 6 then 1\n        else 3\n");
-    refused("f(n in 0 to 9) in 0 to 2:\n    return when\n        n < 3 then 0\n        n < 6 then 5\n        else 2\n");
+    refused(
+        "f(n in 0 to 9) in 0 to 2:\n    return when\n        n < 3 then 0\n        n < 6 then 1\n        else 3\n",
+    );
+    refused(
+        "f(n in 0 to 9) in 0 to 2:\n    return when\n        n < 3 then 0\n        n < 6 then 5\n        else 2\n",
+    );
 }
 
 #[test]
 fn an_arm_the_intervals_rule_out_is_not_taken() {
     // `n < 0` never holds for a natural, so the first arm's value cannot reach the result.
-    ok("f(n in 0 to 9) in 0 to 2:\n    return when\n        n < 0 then 7\n        n < 5 then 1\n        else 2\n");
+    ok(
+        "f(n in 0 to 9) in 0 to 2:\n    return when\n        n < 0 then 7\n        n < 5 then 1\n        else 2\n",
+    );
 }
 
 #[test]
@@ -92,8 +106,12 @@ fn a_negative_test_without_binders_is_an_arm() {
 
 #[test]
 fn a_chain_in_a_local() {
-    ok("f(n in 0 to 9) in 0 to 2:\n    x in 0 to 2: when\n        n < 3 then 0\n        n < 6 then 1\n        else 2\n    return x\n");
-    refused("f(n in 0 to 9) in 0 to 2:\n    x in 0 to 1: when\n        n < 3 then 0\n        n < 6 then 1\n        else 2\n    return x\n");
+    ok(
+        "f(n in 0 to 9) in 0 to 2:\n    x in 0 to 2: when\n        n < 3 then 0\n        n < 6 then 1\n        else 2\n    return x\n",
+    );
+    refused(
+        "f(n in 0 to 9) in 0 to 2:\n    x in 0 to 1: when\n        n < 3 then 0\n        n < 6 then 1\n        else 2\n    return x\n",
+    );
 }
 
 #[test]
@@ -123,5 +141,7 @@ fn arms_of_different_types_are_refused() {
 /// A chain used where a number is expected must give a number in every arm.
 #[test]
 fn a_chain_arm_naming_a_missing_name_is_refused() {
-    refused("f(n in 0 to 9) in 0 to 2:\n    return when\n        n < 3 then missing\n        else 2\n");
+    refused(
+        "f(n in 0 to 9) in 0 to 2:\n    return when\n        n < 3 then missing\n        else 2\n",
+    );
 }

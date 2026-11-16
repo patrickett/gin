@@ -58,7 +58,11 @@ pub fn read_message<R: BufRead>(reader: &mut R) -> Result<Value, ReadError> {
     let mut seen_any = false;
     for _ in 0..HEADER_LINES_MAX {
         if !read_line_limited(reader, &mut line).map_err(ReadError::Io)? {
-            return Err(if seen_any { ReadError::Frame("stream ended inside the headers".into()) } else { ReadError::Eof });
+            return Err(if seen_any {
+                ReadError::Frame("stream ended inside the headers".into())
+            } else {
+                ReadError::Eof
+            });
         }
         seen_any = true;
         if line.len() > HEADER_LINE_BYTES_MAX {
@@ -74,19 +78,32 @@ pub fn read_message<R: BufRead>(reader: &mut R) -> Result<Value, ReadError> {
             };
             if length > MESSAGE_BYTES_MAX {
                 skip(reader, length).map_err(ReadError::Io)?;
-                return Err(ReadError::Frame(format!("message of {length} bytes exceeds the {MESSAGE_BYTES_MAX} byte limit")));
+                return Err(ReadError::Frame(format!(
+                    "message of {length} bytes exceeds the {MESSAGE_BYTES_MAX} byte limit"
+                )));
             }
             let mut body = vec![0u8; length];
-            reader.read_exact(&mut body).map_err(|error| match error.kind() {
-                io::ErrorKind::UnexpectedEof => ReadError::Frame("stream ended inside a message body".into()),
-                _ => ReadError::Io(error),
-            })?;
-            return serde_json::from_slice(&body).map_err(|error| ReadError::Json(error.to_string()));
+            reader
+                .read_exact(&mut body)
+                .map_err(|error| match error.kind() {
+                    io::ErrorKind::UnexpectedEof => {
+                        ReadError::Frame("stream ended inside a message body".into())
+                    }
+                    _ => ReadError::Io(error),
+                })?;
+            return serde_json::from_slice(&body)
+                .map_err(|error| ReadError::Json(error.to_string()));
         }
         if let Some((name, value)) = text.split_once(':')
-            && name.trim().eq_ignore_ascii_case("content-length") {
-                length = Some(value.trim().parse::<usize>().map_err(|_| format!("invalid Content-Length {:?}", value.trim())));
-            }
+            && name.trim().eq_ignore_ascii_case("content-length")
+        {
+            length = Some(
+                value
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid Content-Length {:?}", value.trim())),
+            );
+        }
     }
     Err(ReadError::Frame("too many header lines".into()))
 }

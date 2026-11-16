@@ -14,8 +14,8 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::commands::JSONL_OPS;
 use crate::check::{Checked, check_package, check_text, read_text};
+use crate::commands::JSONL_OPS;
 use crate::flaw::Flaw;
 use crate::session::{EvalOutcome, EvalWhat, Session, Target, arg_of};
 
@@ -28,9 +28,15 @@ enum Operation {
     #[serde(rename = "$describe")]
     Describe {},
     #[serde(rename = "$check")]
-    Check { source: Option<String>, path: Option<String> },
+    Check {
+        source: Option<String>,
+        path: Option<String>,
+    },
     #[serde(rename = "$holes")]
-    Holes { source: Option<String>, path: Option<String> },
+    Holes {
+        source: Option<String>,
+        path: Option<String>,
+    },
     #[serde(rename = "$eval")]
     Eval {
         expression: Option<String>,
@@ -78,7 +84,13 @@ pub struct Response {
 
 impl Response {
     fn ok(id: Value, kind: &'static str, data: Value) -> Self {
-        Self { id, status: "ok", kind, data, diagnostics: Vec::new() }
+        Self {
+            id,
+            status: "ok",
+            kind,
+            data,
+            diagnostics: Vec::new(),
+        }
     }
 
     fn with(mut self, flaws: &[&Flaw]) -> Self {
@@ -92,7 +104,9 @@ impl Response {
             status: "error",
             kind: "protocol_error",
             data: Value::Null,
-            diagnostics: vec![json!({"code": code, "severity": "error", "message": message.into()})],
+            diagnostics: vec![
+                json!({"code": code, "severity": "error", "message": message.into()}),
+            ],
         }
     }
 
@@ -105,10 +119,22 @@ impl Response {
 pub fn handle_line(session: &mut Session, line: &[u8]) -> (Response, bool) {
     let raw: Value = match serde_json::from_slice(line) {
         Ok(raw) => raw,
-        Err(error) => return (Response::error(Value::Null, "jsonl-invalid-json", error.to_string()), false),
+        Err(error) => {
+            return (
+                Response::error(Value::Null, "jsonl-invalid-json", error.to_string()),
+                false,
+            );
+        }
     };
     let Value::Object(mut object) = raw else {
-        return (Response::error(Value::Null, "jsonl-invalid-request", "request must be an object"), false);
+        return (
+            Response::error(
+                Value::Null,
+                "jsonl-invalid-request",
+                "request must be an object",
+            ),
+            false,
+        );
     };
     let id = object.remove("id").unwrap_or(Value::Null);
     let id_valid = match &id {
@@ -117,27 +143,61 @@ pub fn handle_line(session: &mut Session, line: &[u8]) -> (Response, bool) {
         _ => false,
     };
     if !id_valid {
-        return (Response::error(Value::Null, "jsonl-invalid-id", "id must be an integer or a string of at most 256 bytes"), false);
+        return (
+            Response::error(
+                Value::Null,
+                "jsonl-invalid-id",
+                "id must be an integer or a string of at most 256 bytes",
+            ),
+            false,
+        );
     }
     match object.get("op").and_then(Value::as_str) {
-        None => return (Response::error(id, "jsonl-invalid-request", "request needs a string `op`"), false),
-        Some(op) if !op.strip_prefix('$').is_some_and(|bare| JSONL_OPS.contains(&bare)) => {
+        None => {
+            return (
+                Response::error(id, "jsonl-invalid-request", "request needs a string `op`"),
+                false,
+            );
+        }
+        Some(op)
+            if !op
+                .strip_prefix('$')
+                .is_some_and(|bare| JSONL_OPS.contains(&bare)) =>
+        {
             // Operations are spelled with a `$`; the bare word is the one mistake worth naming.
-            let hint = crate::commands::suggestion(op).map(|s| format!("; did you mean `{s}`?")).unwrap_or_default();
+            let hint = crate::commands::suggestion(op)
+                .map(|s| format!("; did you mean `{s}`?"))
+                .unwrap_or_default();
             let all: Vec<String> = JSONL_OPS.iter().map(|o| format!("${o}")).collect();
-            return (Response::error(id, "jsonl-unknown-op", format!("unknown op `{op}`{hint}; operations: {}", all.join(", "))), false);
+            return (
+                Response::error(
+                    id,
+                    "jsonl-unknown-op",
+                    format!("unknown op `{op}`{hint}; operations: {}", all.join(", ")),
+                ),
+                false,
+            );
         }
         Some(_) => {}
     }
     let operation: Operation = match serde_json::from_value(Value::Object(object)) {
         Ok(operation) => operation,
-        Err(error) => return (Response::error(id, "jsonl-invalid-request", error.to_string()), false),
+        Err(error) => {
+            return (
+                Response::error(id, "jsonl-invalid-request", error.to_string()),
+                false,
+            );
+        }
     };
     let quit = matches!(operation, Operation::Quit {});
     (dispatch(session, id, operation), quit)
 }
 
-fn checked_of(source: Option<String>, path: Option<String>, session: &Session) -> Result<Checked, String> {
+fn checked_of(
+    source: Option<String>,
+    path: Option<String>,
+    session: &Session,
+) -> Result<Checked, String> {
     match (source, path) {
         (Some(_), Some(_)) => Err("give either `source` or `path`, not both".to_owned()),
         (Some(text), None) => Ok(check_text("<source>", &text)),
@@ -184,7 +244,14 @@ fn dispatch(session: &mut Session, id: Value, operation: Operation) -> Response 
                 Response::ok(id, "$holes", data).with(&all)
             }
         },
-        Operation::Eval { expression, call, args, entry, source, path } => {
+        Operation::Eval {
+            expression,
+            call,
+            args,
+            entry,
+            source,
+            path,
+        } => {
             let what = match (expression, call, entry) {
                 (Some(e), None, false) => EvalWhat::Expression(e),
                 (None, Some(function), false) => {
@@ -192,25 +259,50 @@ fn dispatch(session: &mut Session, id: Value, operation: Operation) -> Response 
                     for arg in &args {
                         match arg_of(arg) {
                             Ok(arg) => arguments.push(arg),
-                            Err(message) => return Response::error(id, "jsonl-invalid-request", message),
+                            Err(message) => {
+                                return Response::error(id, "jsonl-invalid-request", message);
+                            }
                         }
                     }
-                    EvalWhat::Call { function, arguments }
+                    EvalWhat::Call {
+                        function,
+                        arguments,
+                    }
                 }
                 (None, None, true) => EvalWhat::Entry,
-                _ => return Response::error(id, "jsonl-invalid-request", "give exactly one of `expression`, `call` (with `args`), or `entry`"),
+                _ => {
+                    return Response::error(
+                        id,
+                        "jsonl-invalid-request",
+                        "give exactly one of `expression`, `call` (with `args`), or `entry`",
+                    );
+                }
             };
             let target = match (source, path) {
-                (Some(_), Some(_)) => return Response::error(id, "jsonl-invalid-request", "give either `source` or `path`, not both"),
+                (Some(_), Some(_)) => {
+                    return Response::error(
+                        id,
+                        "jsonl-invalid-request",
+                        "give either `source` or `path`, not both",
+                    );
+                }
                 (Some(text), None) => Target::Text(text),
                 (None, Some(path)) => Target::Package(path.into()),
                 (None, None) => Target::Session,
             };
             match session.eval(&target, &what) {
-                EvalOutcome::Value { json: value, display, ty } => {
-                    Response::ok(id, "$eval", json!({"known": true, "value": value, "display": display, "type": ty}))
+                EvalOutcome::Value {
+                    json: value,
+                    display,
+                    ty,
+                } => Response::ok(
+                    id,
+                    "$eval",
+                    json!({"known": true, "value": value, "display": display, "type": ty}),
+                ),
+                EvalOutcome::Unknown { reason, .. } => {
+                    Response::ok(id, "$eval", json!({"known": false, "reason": reason}))
                 }
-                EvalOutcome::Unknown { reason, .. } => Response::ok(id, "$eval", json!({"known": false, "reason": reason})),
                 EvalOutcome::Flawed(flaws) => {
                     let refs: Vec<&Flaw> = flaws.iter().collect();
                     let reason = json!({"kind": "flawed", "detail": "the program or expression has flaws, so nothing was run"});
@@ -222,7 +314,11 @@ fn dispatch(session: &mut Session, id: Value, operation: Operation) -> Response 
         Operation::Load { path } => {
             let path = Path::new(&path);
             if path.is_dir() {
-                return Response::error(id, "jsonl-invalid-request", "load takes a .gin file; packages are used with `path` in check, holes and eval");
+                return Response::error(
+                    id,
+                    "jsonl-invalid-request",
+                    "load takes a .gin file; packages are used with `path` in check, holes and eval",
+                );
             }
             match read_text(path) {
                 Ok(text) => declared(id, session.load_text(&text), "$load"),
@@ -234,7 +330,11 @@ fn dispatch(session: &mut Session, id: Value, operation: Operation) -> Response 
             Response::ok(id, "$remove", json!({"removed": removed}))
         }
         Operation::Scope {} => {
-            let entries: Vec<Value> = session.scope().iter().map(|e| json!({"kind": e.kind, "name": e.name, "signature": e.signature})).collect();
+            let entries: Vec<Value> = session
+                .scope()
+                .iter()
+                .map(|e| json!({"kind": e.kind, "name": e.name, "signature": e.signature}))
+                .collect();
             Response::ok(id, "$scope", json!({"entries": entries}))
         }
         Operation::Inspect { name } => {
@@ -245,7 +345,9 @@ fn dispatch(session: &mut Session, id: Value, operation: Operation) -> Response 
             Ok(data) => Response::ok(id, "$save", data),
             Err(notice) => Response::ok(id, "$save", json!({"saved": false, "notices": [notice]})),
         },
-        Operation::Restore { path, verify } => Response::ok(id, "$restore", session.restore(Path::new(&path), verify)),
+        Operation::Restore { path, verify } => {
+            Response::ok(id, "$restore", session.restore(Path::new(&path), verify))
+        }
         Operation::Image {} => {
             let (data, _) = session.image();
             Response::ok(id, "$image", data)
@@ -258,11 +360,20 @@ fn dispatch(session: &mut Session, id: Value, operation: Operation) -> Response 
     }
 }
 
-fn declared(id: Value, result: Result<crate::session::Declared, Vec<Flaw>>, kind: &'static str) -> Response {
+fn declared(
+    id: Value,
+    result: Result<crate::session::Declared, Vec<Flaw>>,
+    kind: &'static str,
+) -> Response {
     match result {
         Err(flaws) => {
             let refs: Vec<&Flaw> = flaws.iter().collect();
-            Response::ok(id, kind, json!({"accepted": false, "added": [], "replaced": [], "image": null})).with(&refs)
+            Response::ok(
+                id,
+                kind,
+                json!({"accepted": false, "added": [], "replaced": [], "image": null}),
+            )
+            .with(&refs)
         }
         Ok(declared) => {
             let all: Vec<&Flaw> = declared.flaws.iter().chain(&declared.warnings).collect();
@@ -300,11 +411,16 @@ fn describe(session: &Session) -> Value {
 }
 
 /// Serve requests from `input` until it ends or a `quit`.
-pub fn serve(session: &mut Session, mut input: impl BufRead, output: &mut impl Write) -> std::io::Result<()> {
+pub fn serve(
+    session: &mut Session,
+    mut input: impl BufRead,
+    output: &mut impl Write,
+) -> std::io::Result<()> {
     let mut line = Vec::new();
     loop {
         line.clear();
-        let read = std::io::Read::take(&mut input, REQUEST_BYTES_MAX as u64 + 1).read_until(b'\n', &mut line)?;
+        let read = std::io::Read::take(&mut input, REQUEST_BYTES_MAX as u64 + 1)
+            .read_until(b'\n', &mut line)?;
         if read == 0 {
             return Ok(());
         }
@@ -319,7 +435,14 @@ pub fn serve(session: &mut Session, mut input: impl BufRead, output: &mut impl W
                     break;
                 }
             }
-            write_response(output, &Response::error(Value::Null, "jsonl-request-too-large", format!("request exceeds {REQUEST_BYTES_MAX} bytes")))?;
+            write_response(
+                output,
+                &Response::error(
+                    Value::Null,
+                    "jsonl-request-too-large",
+                    format!("request exceeds {REQUEST_BYTES_MAX} bytes"),
+                ),
+            )?;
             continue;
         }
         let trimmed = line.strip_suffix(b"\n").unwrap_or(&line);

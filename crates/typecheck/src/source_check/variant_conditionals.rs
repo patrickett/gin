@@ -25,7 +25,12 @@ impl<'a> Checker<'a> {
         let MatchPattern::Variant(pattern) = &test.pattern.value else {
             return Err(SourceCheckError::Unsupported);
         };
-        if negated && pattern.fields.as_ref().is_some_and(|f| !f.binders.value.is_empty()) {
+        if negated
+            && pattern
+                .fields
+                .as_ref()
+                .is_some_and(|f| !f.binders.value.is_empty())
+        {
             // Nothing binds where the pattern did not match.
             return Err(SourceCheckError::Unsupported);
         }
@@ -86,7 +91,10 @@ impl<'a> Checker<'a> {
                         ..subject
                     };
                 }
-                if narrowing && !place && let Some(owner) = subject.owner {
+                if narrowing
+                    && !place
+                    && let Some(owner) = subject.owner
+                {
                     self.charge_flow()?;
                     self.obligate(owner);
                 }

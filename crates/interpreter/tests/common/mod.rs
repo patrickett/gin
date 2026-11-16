@@ -32,7 +32,9 @@ pub fn compiler_or_skip(test: &str) -> Option<PathBuf> {
         Some(path) => Some(path),
         None if require_compiled() => panic!("{test}: the compiler or the LLVM tools are missing"),
         None => {
-            eprintln!("SKIPPED {test}: no ginc binary (cargo build -p ginc) or LLVM tools; interpreter-only checks ran");
+            eprintln!(
+                "SKIPPED {test}: no ginc binary (cargo build -p ginc) or LLVM tools; interpreter-only checks ran"
+            );
             None
         }
     }
@@ -47,7 +49,11 @@ pub fn write(root: &Path, path: &str, text: &str) {
 /// A one-module package directory around `main`.
 pub fn package(main: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
-    write(directory.path(), "mod.flask", "#settings\nmodule: \"diff\"\nversion: 0.1.0\n");
+    write(
+        directory.path(),
+        "mod.flask",
+        "#settings\nmodule: \"diff\"\nversion: 0.1.0\n",
+    );
     write(directory.path(), "main.gin", main);
     directory
 }
@@ -56,7 +62,11 @@ pub fn package(main: &str) -> tempfile::TempDir {
 pub fn two_packages(library: &str, app: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    write(root, "lib/mod.flask", "#settings\nmodule: \"lib\"\nversion: 0.1.0\n");
+    write(
+        root,
+        "lib/mod.flask",
+        "#settings\nmodule: \"lib\"\nversion: 0.1.0\n",
+    );
     write(root, "lib/util/util.gin", library);
     write(
         root,
@@ -78,7 +88,13 @@ pub fn interpreted_inputs(source: &str, function: &str) -> Vec<Result<i128, Erro
                 let mut interpreter = Interpreter::new(&program);
                 interpreter
                     .call(&function, &[], &[Value::integer(n)])
-                    .map(|outcome| outcome.value.as_integer().expect("an integer result").as_i128())
+                    .map(|outcome| {
+                        outcome
+                            .value
+                            .as_integer()
+                            .expect("an integer result")
+                            .as_i128()
+                    })
             })
             .collect()
     })
@@ -90,9 +106,13 @@ pub fn interpreted_entry(root: &Path) -> Result<i128, Error> {
     with_big_stack(move || {
         let program = Program::from_package(&root).expect("the package checks");
         let mut interpreter = Interpreter::new(&program);
-        interpreter
-            .run_entry()
-            .map(|outcome| outcome.value.as_integer().expect("an integer result").as_i128())
+        interpreter.run_entry().map(|outcome| {
+            outcome
+                .value
+                .as_integer()
+                .expect("an integer result")
+                .as_i128()
+        })
     })
 }
 
@@ -104,9 +124,18 @@ fn pipe(program: &str, arguments: &[&str], input: &str) -> String {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
     let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "{program}: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{program}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     String::from_utf8(output.stdout).unwrap()
 }
 
@@ -117,7 +146,12 @@ pub fn compiled_inputs(ginc: &Path, source: &str, function: &str) -> Vec<i32> {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("input.gin");
     std::fs::write(&path, source).unwrap();
-    let output = Command::new(ginc).arg("--emit").arg("mlir").arg(&path).output().unwrap();
+    let output = Command::new(ginc)
+        .arg("--emit")
+        .arg("mlir")
+        .arg(&path)
+        .output()
+        .unwrap();
     assert!(output.status.success(), "{output:?}");
     let text = String::from_utf8(output.stdout).unwrap();
     let start = text.find("module {").unwrap();

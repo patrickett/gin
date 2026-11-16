@@ -19,11 +19,27 @@ fn a_header_names_what_the_call_does_to_a_mut_place() {
     let ClauseItem::Transition(transition) = &contract.value.items[0].value else {
         panic!("transition")
     };
-    assert_eq!(file.span_table.get(contract.value.where_keyword).extract(source), "where");
-    assert_eq!(file.span_table.get(transition.operator).extract(source), "::");
+    assert_eq!(
+        file.span_table
+            .get(contract.value.where_keyword)
+            .extract(source),
+        "where"
+    );
+    assert_eq!(
+        file.span_table.get(transition.operator).extract(source),
+        "::"
+    );
     assert!(matches!(&transition.place.value, Expr::Name(name) if name == "x"));
-    assert_eq!(file.span_table.get(transition.value.span_id).extract(source), "0");
-    assert!(function.value.is_some(), "the body still follows the contract");
+    assert_eq!(
+        file.span_table
+            .get(transition.value.span_id)
+            .extract(source),
+        "0"
+    );
+    assert!(
+        function.value.is_some(),
+        "the body still follows the contract"
+    );
 }
 
 #[test]

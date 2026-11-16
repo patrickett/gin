@@ -1,6 +1,5 @@
 use crate::{
-    Annotation, Contract, Expression, Import, Name, ParameterConvention, SpanId,
-    Spanned,
+    Annotation, Contract, Expression, Import, Name, ParameterConvention, SpanId, Spanned,
     TypeDomain,
 };
 
@@ -26,7 +25,9 @@ pub enum Item {
     Unrestricted,
     /// The written `#instruction('bl')` line. It marks the body-less function that follows
     /// as that machine instruction. `text` is the span of the string literal.
-    Instruction { text: SpanId },
+    Instruction {
+        text: SpanId,
+    },
     /// The written `#load` line. It marks the body-less function that follows as a typed read
     /// of memory: `load(element Type, pointer @element, index N) element`.
     Load,

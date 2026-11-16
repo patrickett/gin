@@ -79,7 +79,10 @@ impl HoleInfo {
 
 fn limits() -> Limits {
     let defaults = Limits::default();
-    Limits { work_max: defaults.work_max * 10, ..defaults }
+    Limits {
+        work_max: defaults.work_max * 10,
+        ..defaults
+    }
 }
 
 pub fn check_failure_flaw(
@@ -98,7 +101,9 @@ pub fn check_failure_flaw(
     }
     let mut flaw = from_diagnostic("check", &by_construct, file, source, decls);
     flaw.claim = Some(general.to_owned());
-    flaw.culprit = failure.culprit.map(|culprit| Located::new(file, source, culprit));
+    flaw.culprit = failure
+        .culprit
+        .map(|culprit| Located::new(file, source, culprit));
     flaw.proved = (!failure.facts.is_empty()).then(|| failure.facts.clone());
     flaw.diagnostic = shared;
     flaw
@@ -121,18 +126,40 @@ pub fn check_text(file: &str, text: &str) -> Checked {
     let parsed = match parser::parse_strict(text) {
         Ok(parsed) => parsed,
         Err(diagnostics) => {
-            let flaws = diagnostics.iter().map(|d| from_diagnostic("parse", d, file, &source, &[])).collect();
-            return Checked { file: file.to_owned(), source, decls: Vec::new(), flaws, warnings: Vec::new(), module: None, holes: Vec::new() };
+            let flaws = diagnostics
+                .iter()
+                .map(|d| from_diagnostic("parse", d, file, &source, &[]))
+                .collect();
+            return Checked {
+                file: file.to_owned(),
+                source,
+                decls: Vec::new(),
+                flaws,
+                warnings: Vec::new(),
+                module: None,
+                holes: Vec::new(),
+            };
         }
     };
     let decls = declarations(&parsed);
-    let recovery = package::check_recovering("main", std::slice::from_ref(&parsed), &[], limits(), package::REMOVALS_MODULE_MAX, &[]);
+    let recovery = package::check_recovering(
+        "main",
+        std::slice::from_ref(&parsed),
+        &[],
+        limits(),
+        package::REMOVALS_MODULE_MAX,
+        &[],
+    );
     let mut flaws: Vec<Flaw> = recovery
         .failures
         .iter()
         .map(|recovered| {
             let mut flaw = check_failure_flaw(&recovered.failure, file, &source, &decls);
-            flaw.knock_on_of = recovered.knock_on_of.iter().map(|removal| removal.name.clone()).collect();
+            flaw.knock_on_of = recovered
+                .knock_on_of
+                .iter()
+                .map(|removal| removal.name.clone())
+                .collect();
             flaw
         })
         .collect();
@@ -140,7 +167,12 @@ pub fn check_text(file: &str, text: &str) -> Checked {
     let mut module = None;
     let mut holes = Vec::new();
     if let Some(checked) = recovery.checked {
-        warnings = checked.checked().notes.iter().map(|n| note_flaw(n, file, &source, &decls)).collect();
+        warnings = checked
+            .checked()
+            .notes
+            .iter()
+            .map(|n| note_flaw(n, file, &source, &decls))
+            .collect();
         holes = holes_of(&checked, &[(file.to_owned(), Arc::clone(&source))]);
         if recovery.removed.is_empty() {
             module = Some(checked);
@@ -148,7 +180,15 @@ pub fn check_text(file: &str, text: &str) -> Checked {
     }
     flaws.sort_by_key(Flaw::sort_key);
     warnings.sort_by_key(Flaw::sort_key);
-    Checked { file: file.to_owned(), source, decls, flaws, warnings, module, holes }
+    Checked {
+        file: file.to_owned(),
+        source,
+        decls,
+        flaws,
+        warnings,
+        module,
+        holes,
+    }
 }
 
 /// Check a package directory. Every flaw of every module is reported, each in its own file;
@@ -156,22 +196,40 @@ pub fn check_text(file: &str, text: &str) -> Checked {
 pub fn check_package(path: &Path) -> Checked {
     let name = path.display().to_string();
     match package::Package::open(path) {
-        Ok(package) => check_opened_package(&name, &package, &|p| std::fs::read_to_string(p).ok()).0,
+        Ok(package) => {
+            check_opened_package(&name, &package, &|p| std::fs::read_to_string(p).ok()).0
+        }
         Err(error) => check_package_unopened(&name, error.to_string()),
     }
 }
 
 fn check_package_unopened(name: &str, message: String) -> Checked {
-    checked_of(name, vec![unlocated(name, "package-load", message)], Vec::new(), Vec::new())
+    checked_of(
+        name,
+        vec![unlocated(name, "package-load", message)],
+        Vec::new(),
+        Vec::new(),
+    )
 }
 
 fn checked_of(name: &str, flaws: Vec<Flaw>, warnings: Vec<Flaw>, holes: Vec<HoleInfo>) -> Checked {
-    Checked { file: name.to_owned(), source: Arc::from(""), decls: Vec::new(), flaws, warnings, module: None, holes }
+    Checked {
+        file: name.to_owned(),
+        source: Arc::from(""),
+        decls: Vec::new(),
+        flaws,
+        warnings,
+        module: None,
+        holes,
+    }
 }
 
 fn unlocated(name: &str, code: &str, message: String) -> Flaw {
     let empty: Arc<str> = Arc::from("");
-    let diagnostic = Diagnostic::new(diagnostic::code::SourceCheckCode::Malformed, message.as_str());
+    let diagnostic = Diagnostic::new(
+        diagnostic::code::SourceCheckCode::Malformed,
+        message.as_str(),
+    );
     let mut flaw = from_diagnostic("check", &diagnostic, name, &empty, &[]);
     flaw.code = code.to_owned();
     flaw
@@ -196,10 +254,23 @@ pub fn check_opened_package(
     };
     match report {
         Ok(report) => {
-            let loaded = report.graph.modules.iter().flat_map(|m| m.paths.iter().cloned()).collect();
+            let loaded = report
+                .graph
+                .modules
+                .iter()
+                .flat_map(|m| m.paths.iter().cloned())
+                .collect();
             (package_checked(name, &report), loaded)
         }
-        Err(error) => (checked_of(name, vec![unlocated(name, "package-load", error.to_string())], Vec::new(), Vec::new()), Vec::new()),
+        Err(error) => (
+            checked_of(
+                name,
+                vec![unlocated(name, "package-load", error.to_string())],
+                Vec::new(),
+                Vec::new(),
+            ),
+            Vec::new(),
+        ),
     }
 }
 
@@ -214,7 +285,11 @@ pub fn package_checked(name: &str, report: &PackageReport) -> Checked {
         }
         holes.extend(holes_of(capsule, &module_files(module)));
     }
-    let mut flaws: Vec<Flaw> = report.flaws.iter().flat_map(|flaw| flaw_of(name, &report.graph, flaw)).collect();
+    let mut flaws: Vec<Flaw> = report
+        .flaws
+        .iter()
+        .flat_map(|flaw| flaw_of(name, &report.graph, flaw))
+        .collect();
     flaws.sort_by_key(|flaw| (flaw.file.clone(), Flaw::sort_key(flaw)));
     warnings.sort_by_key(Flaw::sort_key);
     checked_of(name, flaws, warnings, holes)
@@ -231,11 +306,19 @@ fn module_files(module: &LoadedModule) -> Vec<(String, Arc<str>)> {
 
 /// The path, text and declarations of file `index` of `module`; with no file, the package's name
 /// and no text.
-fn file_of(name: &str, module: &LoadedModule, index: Option<usize>) -> (String, Arc<str>, Vec<Decl>) {
+fn file_of(
+    name: &str,
+    module: &LoadedModule,
+    index: Option<usize>,
+) -> (String, Arc<str>, Vec<Decl>) {
     match index {
         Some(index) => {
             let file = &module.files[index];
-            (module.paths[index].display().to_string(), Arc::clone(&file.text), declarations(file))
+            (
+                module.paths[index].display().to_string(),
+                Arc::clone(&file.text),
+                declarations(file),
+            )
         }
         None => (name.to_owned(), Arc::from(""), Vec::new()),
     }
@@ -255,12 +338,19 @@ fn flaw_of(name: &str, graph: &PackageGraph, flaw: &ModuleFlaw) -> Vec<Flaw> {
         }
         FlawKind::Syntax(failure) => {
             let file = failure.path.display().to_string();
-            failure.diagnostics.iter().map(|d| from_diagnostic("parse", d, &file, &failure.text, &[])).collect()
+            failure
+                .diagnostics
+                .iter()
+                .map(|d| from_diagnostic("parse", d, &file, &failure.text, &[]))
+                .collect()
         }
         FlawKind::EntryOutsideRoot => vec![unlocated(
             name,
             "package-entry",
-            format!("module `{}` marks an `#entry`; only the root module may", module.name),
+            format!(
+                "module `{}` marks an `#entry`; only the root module may",
+                module.name
+            ),
         )],
         FlawKind::Skipped(reason) => vec![unlocated(
             name,
@@ -288,22 +378,46 @@ pub fn path_of(text: &str) -> PathBuf {
 
 /// A type as source would write it, as far as the checked file knows it.
 pub fn show_type(file: &CheckedSourceFile, ty: SourceType, type_parameters: &[String]) -> String {
-    let all = |ids: &[SourceType]| ids.iter().map(|t| show_type(file, *t, type_parameters)).collect::<Vec<_>>().join(", ");
+    let all = |ids: &[SourceType]| {
+        ids.iter()
+            .map(|t| show_type(file, *t, type_parameters))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     match ty {
         SourceType::Unit => "()".to_owned(),
         SourceType::Text => "text".to_owned(),
         SourceType::Integer { lower, upper } => format!("{lower} to {upper}"),
-        SourceType::Generic { index } => type_parameters.get(index as usize).cloned().unwrap_or_else(|| format!("type parameter {index}")),
-        SourceType::Aggregate { id } | SourceType::Sum { id } | SourceType::Array { id } | SourceType::Sequence { id } | SourceType::Pointer { id } => {
+        SourceType::Generic { index } => type_parameters
+            .get(index as usize)
+            .cloned()
+            .unwrap_or_else(|| format!("type parameter {index}")),
+        SourceType::Aggregate { id }
+        | SourceType::Sum { id }
+        | SourceType::Array { id }
+        | SourceType::Sequence { id }
+        | SourceType::Pointer { id } => {
             use typecheck::CheckedSourceInstanceHead as Head;
-            let Some(instance) = file.instances.get(id as usize) else { return "?".to_owned() };
+            let Some(instance) = file.instances.get(id as usize) else {
+                return "?".to_owned();
+            };
             match instance.head {
                 Head::Nominal { schema } => {
-                    let name = file.aggregates.get(schema as usize).map_or("?", |a| a.name.as_str());
-                    if instance.arguments.is_empty() { name.to_owned() } else { format!("{name}({})", all(&instance.arguments)) }
+                    let name = file
+                        .aggregates
+                        .get(schema as usize)
+                        .map_or("?", |a| a.name.as_str());
+                    if instance.arguments.is_empty() {
+                        name.to_owned()
+                    } else {
+                        format!("{name}({})", all(&instance.arguments))
+                    }
                 }
                 Head::Array { extent } => format!("[{}; {extent}]", all(&instance.arguments)),
-                Head::Slice | Head::Sized => format!("[{}; n]", all(&instance.arguments[..1.min(instance.arguments.len())])),
+                Head::Slice | Head::Sized => format!(
+                    "[{}; n]",
+                    all(&instance.arguments[..1.min(instance.arguments.len())])
+                ),
                 Head::Sequence => format!("seq({})", all(&instance.arguments)),
                 Head::Pointer => format!("ptr({})", all(&instance.arguments)),
             }
@@ -313,59 +427,148 @@ pub fn show_type(file: &CheckedSourceFile, ty: SourceType, type_parameters: &[St
 
 fn signature(file: &CheckedSourceFile, index: usize) -> String {
     let f = &file.functions[index];
-    let params = f.parameters.iter().map(|t| show_type(file, *t, &f.type_parameters)).collect::<Vec<_>>().join(", ");
-    format!("{}({params}) -> {}", f.name, show_type(file, f.result, &f.type_parameters))
+    let params = f
+        .parameters
+        .iter()
+        .map(|t| show_type(file, *t, &f.type_parameters))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "{}({params}) -> {}",
+        f.name,
+        show_type(file, f.result, &f.type_parameters)
+    )
 }
 
 /// The holes of `module`, with what is known about each. `files[i]` is file `i` of the module.
 fn holes_of(module: &CheckedSourceModule, files: &[(String, Arc<str>)]) -> Vec<HoleInfo> {
     let checked = module.checked();
-    let notes: Vec<&SourceCheckNote> = checked.notes.iter().filter(|n| n.kind == SourceCheckNoteKind::Hole).collect();
+    let notes: Vec<&SourceCheckNote> = checked
+        .notes
+        .iter()
+        .filter(|n| n.kind == SourceCheckNoteKind::Hole)
+        .collect();
     if notes.is_empty() {
         return Vec::new();
     }
     let parsed: Vec<Vec<Decl>> = files
         .iter()
-        .map(|(_, text)| parser::parse_strict(text).map(|f| declarations(&f)).unwrap_or_default())
+        .map(|(_, text)| {
+            parser::parse_strict(text)
+                .map(|f| declarations(&f))
+                .unwrap_or_default()
+        })
         .collect();
     let own: Vec<usize> = (0..checked.functions.len())
-        .filter(|i| module.function_home(*i).is_some_and(|(home, idx)| home == module.name() && idx as usize == *i))
+        .filter(|i| {
+            module
+                .function_home(*i)
+                .is_some_and(|(home, idx)| home == module.name() && idx as usize == *i)
+        })
         .collect();
     let functions: Vec<String> = own.iter().map(|i| signature(checked, *i)).collect();
-    let types: Vec<String> = checked.aggregates.iter().filter(|a| !a.name.contains('.')).map(|a| a.name.clone()).collect();
+    let types: Vec<String> = checked
+        .aggregates
+        .iter()
+        .filter(|a| !a.name.contains('.'))
+        .map(|a| a.name.clone())
+        .collect();
     // Holes already paired with a recorded `Hole` node, per construct.
     let mut seen: std::collections::BTreeMap<String, usize> = Default::default();
     let mut out = Vec::new();
     for note in notes {
-        let (Some(span), Some(file_index)) = (note.span, note.file) else { continue };
-        let Some((file, source)) = files.get(file_index) else { continue };
+        let (Some(span), Some(file_index)) = (note.span, note.file) else {
+            continue;
+        };
+        let Some((file, source)) = files.get(file_index) else {
+            continue;
+        };
         let decls = &parsed[file_index];
-        let Some(construct) = construct_at(file, source, decls, span) else { continue };
+        let Some(construct) = construct_at(file, source, decls, span) else {
+            continue;
+        };
         let located = Located::new(file, source, span);
         let (params, locals) = decls
             .iter()
-            .flat_map(|d| std::iter::once((d.name.clone(), d.start, d.end, &d.params, &d.locals)).chain(d.members.iter().map(|m| (m.name.clone(), m.start, m.end, &m.params, &m.locals))))
+            .flat_map(|d| {
+                std::iter::once((d.name.clone(), d.start, d.end, &d.params, &d.locals)).chain(
+                    d.members
+                        .iter()
+                        .map(|m| (m.name.clone(), m.start, m.end, &m.params, &m.locals)),
+                )
+            })
             .find(|(name, ..)| *name == construct.name)
-            .map(|(_, _, _, params, locals)| (params.clone(), locals.iter().filter(|(end, _)| *end <= span.start()).map(|(_, l)| (l.name.clone(), l.ty.clone())).collect::<Vec<_>>()))
+            .map(|(_, _, _, params, locals)| {
+                (
+                    params.clone(),
+                    locals
+                        .iter()
+                        .filter(|(end, _)| *end <= span.start())
+                        .map(|(_, l)| (l.name.clone(), l.ty.clone()))
+                        .collect::<Vec<_>>(),
+                )
+            })
             .unwrap_or_default();
         let position = {
             let slot = seen.entry(construct.name.clone()).or_insert(0);
             *slot += 1;
             *slot - 1
         };
-        let function = own.iter().copied().find(|i| checked.functions[*i].name == construct.name);
+        let function = own
+            .iter()
+            .copied()
+            .find(|i| checked.functions[*i].name == construct.name);
         let nodes: Vec<SourceType> = function
             .and_then(|i| checked.bodies[i].as_ref())
-            .map(|b| b.expressions.iter().filter(|e| matches!(e.kind, CheckedSourceBodyKind::Hole)).map(|e| e.ty).collect())
+            .map(|b| {
+                b.expressions
+                    .iter()
+                    .filter(|e| matches!(e.kind, CheckedSourceBodyKind::Hole))
+                    .map(|e| e.ty)
+                    .collect()
+            })
             .unwrap_or_default();
-        let total = checked.notes.iter().filter(|n| n.kind == SourceCheckNoteKind::Hole && n.span.is_some_and(|s| construct_at(file, source, decls, s).is_some_and(|c| c.name == construct.name))).count();
+        let total = checked
+            .notes
+            .iter()
+            .filter(|n| {
+                n.kind == SourceCheckNoteKind::Hole
+                    && n.span.is_some_and(|s| {
+                        construct_at(file, source, decls, s)
+                            .is_some_and(|c| c.name == construct.name)
+                    })
+            })
+            .count();
         let (expected, expected_reason) = match (function, nodes.get(position)) {
-            (Some(i), Some(ty)) if nodes.len() == total => (Some(show_type(checked, *ty, &checked.functions[i].type_parameters)), None),
-            _ => (None, Some("the recorder does not place this hole, so its type is not published")),
+            (Some(i), Some(ty)) if nodes.len() == total => (
+                Some(show_type(
+                    checked,
+                    *ty,
+                    &checked.functions[i].type_parameters,
+                )),
+                None,
+            ),
+            _ => (
+                None,
+                Some("the recorder does not place this hole, so its type is not published"),
+            ),
         };
         let facts: Vec<String> = note.facts.iter().map(fact_text).collect();
-        out.push(HoleInfo { span: located, construct: construct.name, expected, expected_reason, params, locals, functions: functions.clone(), types: types.clone(), facts, proved: note.facts.clone() });
+        out.push(HoleInfo {
+            span: located,
+            construct: construct.name,
+            expected,
+            expected_reason,
+            params,
+            locals,
+            functions: functions.clone(),
+            types: types.clone(),
+            facts,
+            proved: note.facts.clone(),
+        });
     }
-    out.sort_by(|a, b| (a.span.file.as_str(), a.span.byte_start).cmp(&(b.span.file.as_str(), b.span.byte_start)));
+    out.sort_by(|a, b| {
+        (a.span.file.as_str(), a.span.byte_start).cmp(&(b.span.file.as_str(), b.span.byte_start))
+    });
     out
 }

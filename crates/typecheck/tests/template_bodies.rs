@@ -1,9 +1,7 @@
 //! A generic function, or a method of a generic type, is recorded once as a template: its types
 //! may be `Generic`, a call carries the type arguments it applies, and a call through a bound is a
 //! `BoundCall` that is resolved only for a concrete type.
-use typecheck::{
-    CheckedSourceBodyKind, CheckedSourceFile, Limits, SourceType, check_file,
-};
+use typecheck::{CheckedSourceBodyKind, CheckedSourceFile, Limits, SourceType, check_file};
 
 fn check(text: &str) -> CheckedSourceFile {
     let source = parser::parse_strict(text).expect("strict source syntax");
@@ -11,8 +9,14 @@ fn check(text: &str) -> CheckedSourceFile {
 }
 
 fn kinds(file: &CheckedSourceFile, name: &str) -> Vec<CheckedSourceBodyKind> {
-    let index = file.functions.iter().position(|f| f.name == name).expect(name);
-    let body = file.bodies[index].as_ref().unwrap_or_else(|| panic!("{name} has no body"));
+    let index = file
+        .functions
+        .iter()
+        .position(|f| f.name == name)
+        .expect(name);
+    let body = file.bodies[index]
+        .as_ref()
+        .unwrap_or_else(|| panic!("{name} has no body"));
     body.expressions.iter().map(|e| e.kind.clone()).collect()
 }
 
@@ -55,8 +59,16 @@ fn an_identity_function_records_with_generic_types() {
 fn a_method_of_a_generic_type_records_its_destructuring_and_construction() {
     let file = check(SOURCE);
     let nodes = kinds(&file, "Pair.swap");
-    assert!(nodes.iter().any(|k| matches!(k, CheckedSourceBodyKind::Field { index: 1, .. })));
-    assert!(nodes.iter().any(|k| matches!(k, CheckedSourceBodyKind::Construct { .. })));
+    assert!(
+        nodes
+            .iter()
+            .any(|k| matches!(k, CheckedSourceBodyKind::Field { index: 1, .. }))
+    );
+    assert!(
+        nodes
+            .iter()
+            .any(|k| matches!(k, CheckedSourceBodyKind::Construct { .. }))
+    );
 }
 
 #[test]
@@ -79,7 +91,11 @@ fn a_call_through_a_bound_is_a_bound_call_and_the_body_may_have_effects() {
         CheckedSourceBodyKind::BoundCall { generic: 0, method, arguments, .. }
             if method == "release" && arguments == &[0]
     )));
-    let index = file.functions.iter().position(|f| f.name == "dispose").unwrap();
+    let index = file
+        .functions
+        .iter()
+        .position(|f| f.name == "dispose")
+        .unwrap();
     assert!(file.bodies[index].as_ref().unwrap().effects);
 }
 
@@ -87,8 +103,16 @@ fn a_call_through_a_bound_is_a_bound_call_and_the_body_may_have_effects() {
 fn a_match_over_a_generic_sum_records_its_arms_and_payload() {
     let file = check(SOURCE);
     let nodes = kinds(&file, "rewrap");
-    assert!(nodes.iter().any(|k| matches!(k, CheckedSourceBodyKind::Match { .. })));
-    assert!(nodes.iter().any(|k| matches!(k, CheckedSourceBodyKind::VariantField { .. })));
+    assert!(
+        nodes
+            .iter()
+            .any(|k| matches!(k, CheckedSourceBodyKind::Match { .. }))
+    );
+    assert!(
+        nodes
+            .iter()
+            .any(|k| matches!(k, CheckedSourceBodyKind::VariantField { .. }))
+    );
 }
 
 #[test]

@@ -13,15 +13,23 @@ fn one_line_and_broken(single: &str, broken: &str) {
 }
 
 fn rejected(source: &str) {
-    assert!(parser::parse_strict(source).is_err(), "must stay a flaw: {source:?}");
+    assert!(
+        parser::parse_strict(source).is_err(),
+        "must stay a flaw: {source:?}"
+    );
 }
 
 #[test]
 fn use_members_continue_after_a_comma() {
     one_line_and_broken("use core.x A, B, C\n", "use core.x A,\n    B,\n    C\n");
-    one_line_and_broken("use core.x A, B\nuse core.y D\n", "use core.x A,\n    B\nuse core.y D\n");
+    one_line_and_broken(
+        "use core.x A, B\nuse core.y D\n",
+        "use core.x A,\n    B\nuse core.y D\n",
+    );
     let file = parser::parse_strict("use core.x A,\n    B,\n\n    C\n").unwrap();
-    let Item::Import(import) = &file.items[0].value else { panic!("import") };
+    let Item::Import(import) = &file.items[0].value else {
+        panic!("import")
+    };
     assert_eq!(import.entries[0].value.members.len(), 3);
 }
 
@@ -54,9 +62,15 @@ Thing has
         return
 ";
     let file = parser::parse_strict(source).unwrap();
-    let Item::Type(declaration) = &file.items[0].value else { panic!("type") };
-    let TypeBody::Has(members) = &declaration.body.value else { panic!("has") };
-    let TypeMember::Binding(clear) = &members[2].value else { panic!("method") };
+    let Item::Type(declaration) = &file.items[0].value else {
+        panic!("type")
+    };
+    let TypeBody::Has(members) = &declaration.body.value else {
+        panic!("has")
+    };
+    let TypeMember::Binding(clear) = &members[2].value else {
+        panic!("method")
+    };
     assert_eq!(clear.contract.as_ref().unwrap().value.items.len(), 2);
     assert_eq!(members.len(), 4);
 }

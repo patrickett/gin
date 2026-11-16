@@ -74,7 +74,10 @@ fn is_tests_a_number_or_a_member() {
         "x: when darwin is True then 72 else 36\n",
     ] {
         let case = conditional(source);
-        assert!(matches!(case.condition.value, Expr::IsTest(_)), "{source:?}");
+        assert!(
+            matches!(case.condition.value, Expr::IsTest(_)),
+            "{source:?}"
+        );
     }
 }
 
@@ -142,12 +145,18 @@ fn arms(source: &str) -> Vec<ast::MatchArm> {
     let Expr::Match(case) = &expression.value else {
         panic!("case in {source:?}: {:?}", expression.value)
     };
-    case.arms.value.iter().map(|arm| arm.value.clone()).collect()
+    case.arms
+        .value
+        .iter()
+        .map(|arm| arm.value.clone())
+        .collect()
 }
 
 #[test]
 fn an_arm_may_return_on_its_own_line() {
-    let arms = arms("release(self):\n    when self is\n        Pushed then return\n        Failed(_) then return 1\n");
+    let arms = arms(
+        "release(self):\n    when self is\n        Pushed then return\n        Failed(_) then return 1\n",
+    );
     for arm in arms {
         let Expr::Block(block) = &arm.body.value else {
             panic!("a returning arm is a block: {:?}", arm.body)
@@ -158,7 +167,9 @@ fn an_arm_may_return_on_its_own_line() {
 
 #[test]
 fn an_arm_may_return_beside_arms_that_have_values() {
-    let arms = arms("f(self) in 0 to 9: when self is\n    Copied(value) then value\n    AllocError(error) then return error\n");
+    let arms = arms(
+        "f(self) in 0 to 9: when self is\n    Copied(value) then value\n    AllocError(error) then return error\n",
+    );
     assert!(matches!(arms[0].body.value, Expr::Name(_)));
     assert!(matches!(arms[1].body.value, Expr::Block(_)));
 }
@@ -266,7 +277,8 @@ fn is_after_an_arithmetic_subject_is_a_test() {
 
 #[test]
 fn a_membership_statement_is_a_condition_not_a_case() {
-    let source = "f(n in 0 to 99) in 0 to 1:\n    when n is in 0 to 9 then return 1\n    return 0\n";
+    let source =
+        "f(n in 0 to 99) in 0 to 1:\n    when n is in 0 to 9 then return 1\n    return 0\n";
     let file = parser::parse_strict(source).unwrap();
     let Item::Binding(binding) = &file.items[0].value else {
         panic!("binding")
@@ -296,7 +308,10 @@ fn a_case_over_text_has_text_arms_and_an_else_arm() {
     assert_eq!(arms.len(), 3);
     assert!(matches!(arms[0].pattern.value, ast::MatchPattern::Text(_)));
     assert!(matches!(arms[1].pattern.value, ast::MatchPattern::Text(_)));
-    assert!(matches!(arms[2].pattern.value, ast::MatchPattern::Else { .. }));
+    assert!(matches!(
+        arms[2].pattern.value,
+        ast::MatchPattern::Else { .. }
+    ));
 }
 
 #[test]
@@ -306,12 +321,17 @@ fn an_else_arm_takes_a_block_or_a_value_on_the_same_line() {
         "f(): when label() is\n    'a' then 1\n    else\n        2\n",
     ] {
         let arms = arms(source);
-        assert!(matches!(arms[1].pattern.value, ast::MatchPattern::Else { .. }), "{source}");
+        assert!(
+            matches!(arms[1].pattern.value, ast::MatchPattern::Else { .. }),
+            "{source}"
+        );
     }
 }
 
 /// `else then value` is still not an arm: the default has no `then`.
 #[test]
 fn an_else_arm_has_no_then() {
-    assert!(parser::parse_strict("f(): when label() is\n    'a' then 1\n    else then 2\n").is_err());
+    assert!(
+        parser::parse_strict("f(): when label() is\n    'a' then 1\n    else then 2\n").is_err()
+    );
 }

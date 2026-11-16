@@ -4,8 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
-use lsp_types::{Location, SymbolInformation, Url};
 use ast::SourceFile;
+use lsp_types::{Location, SymbolInformation, Url};
 
 use crate::analysis::{canonical, package_root};
 use crate::position::LineIndex;
@@ -37,11 +37,19 @@ pub fn module_files(dir: &Path) -> Vec<PathBuf> {
 
 fn location_in(path: &Path, text: &str, start: usize, end: usize) -> Option<Location> {
     let uri = Url::from_file_path(path).ok()?;
-    Some(Location { uri, range: LineIndex::new(text).range(text, start, end) })
+    Some(Location {
+        uri,
+        range: LineIndex::new(text).range(text, start, end),
+    })
 }
 
 /// Where `name` is declared at the top level of any file of the module in `dir`.
-fn find_in_module(dir: &Path, name: &str, read: Read<'_>, skip: Option<&Path>) -> Option<(PathBuf, String, usize, usize)> {
+fn find_in_module(
+    dir: &Path,
+    name: &str,
+    read: Read<'_>,
+    skip: Option<&Path>,
+) -> Option<(PathBuf, String, usize, usize)> {
     for path in module_files(dir) {
         if skip.is_some_and(|s| canonical(s) == canonical(&path)) {
             continue;
@@ -82,12 +90,17 @@ pub fn definition(path: &Path, text: &str, offset: usize, read: Read<'_>) -> Opt
         return location_in(path, text, d.name_start, d.name_end);
     }
     if let Some(dir) = path.parent()
-        && let Some((found, found_text, s, e)) = find_in_module(dir, word, read, Some(path)) {
-            return location_in(&found, &found_text, s, e);
-        }
+        && let Some((found, found_text, s, e)) = find_in_module(dir, word, read, Some(path))
+    {
+        return location_in(&found, &found_text, s, e);
+    }
     for import in imports(&file) {
-        let Some((exported, _)) = import.members.iter().find(|(_, bound)| bound == word) else { continue };
-        let Some(dir) = module_dir(path, &import.module) else { continue };
+        let Some((exported, _)) = import.members.iter().find(|(_, bound)| bound == word) else {
+            continue;
+        };
+        let Some(dir) = module_dir(path, &import.module) else {
+            continue;
+        };
         if let Some((found, found_text, s, e)) = find_in_module(&dir, exported, read, None) {
             return location_in(&found, &found_text, s, e);
         }
@@ -96,7 +109,9 @@ pub fn definition(path: &Path, text: &str, offset: usize, read: Read<'_>) -> Opt
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
     entries.sort();
     for path in entries {
@@ -109,7 +124,9 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         }
         if path.is_dir() {
             walk(&path, out);
-        } else if path.extension().is_some_and(|e| e == "gin") && std::fs::metadata(&path).is_ok_and(|m| m.len() <= FILE_BYTES_MAX) {
+        } else if path.extension().is_some_and(|e| e == "gin")
+            && std::fs::metadata(&path).is_ok_and(|m| m.len() <= FILE_BYTES_MAX)
+        {
             out.push(path);
         }
     }
@@ -128,18 +145,27 @@ pub fn workspace_symbols(roots: &[PathBuf], query: &str, read: Read<'_>) -> Vec<
         let Some(text) = read(&path) else { continue };
         let Some(file) = parse(&text) else { continue };
         let index = LineIndex::new(&text);
-        let container = path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).map(str::to_owned);
+        let container = path
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .map(str::to_owned);
         for d in declared(&file) {
             if !d.name.to_lowercase().contains(&query) {
                 continue;
             }
-            let Ok(uri) = Url::from_file_path(&path) else { continue };
+            let Ok(uri) = Url::from_file_path(&path) else {
+                continue;
+            };
             out.push(SymbolInformation {
                 name: d.name,
                 kind: d.kind,
                 tags: None,
                 deprecated: None,
-                location: Location { uri, range: index.range(&text, d.name_start, d.name_end) },
+                location: Location {
+                    uri,
+                    range: index.range(&text, d.name_start, d.name_end),
+                },
                 container_name: container.clone(),
             });
             if out.len() >= RESULTS_MAX {

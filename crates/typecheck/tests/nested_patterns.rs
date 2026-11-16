@@ -1,5 +1,7 @@
 //! `Flaw(OutOfMemory)`: a case arm names a variant of the payload union too.
-use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_file_diagnostic, check_module};
+use typecheck::{
+    CheckedSourceModule, Limits, SourceCheckError, check_file_diagnostic, check_module,
+};
 
 const TYPES: &str = "\
 #unrestricted
@@ -15,7 +17,9 @@ Outcome is .Value(Code) or .Flaw(AllocError)
 fn run(tail: &str) -> Result<(), SourceCheckError> {
     let text = format!("{TYPES}{tail}");
     let file = parser::parse_strict(&text).unwrap_or_else(|d| panic!("{text}\n{d:?}"));
-    check_file_diagnostic(&file, Limits::default()).map(|_| ()).map_err(|failure| failure.error)
+    check_file_diagnostic(&file, Limits::default())
+        .map(|_| ())
+        .map_err(|failure| failure.error)
 }
 
 #[test]
@@ -84,21 +88,32 @@ take(w Wrapped) in 0 to 3: return when w is
 ";
     assert_eq!(run(source), Ok(()));
     // A linear payload bound by a nested pattern must still be consumed.
-    let leaked = source.replace("        Token(n) := token\n        return n\n", "        return 2\n");
+    let leaked = source.replace(
+        "        Token(n) := token\n        return n\n",
+        "        return 2\n",
+    );
     assert_eq!(run(&leaked), Err(SourceCheckError::Unconsumed));
 }
 
 #[test]
 fn a_nested_match_works_across_modules() {
-    let library_text = format!("{TYPES}classify(code in 0 to 9) Outcome: return when code < 5 then .Value(code as Code) else .Flaw(.OutOfMemory)\n");
+    let library_text = format!(
+        "{TYPES}classify(code in 0 to 9) Outcome: return when code < 5 then .Value(code as Code) else .Flaw(.OutOfMemory)\n"
+    );
     let library_file = parser::parse_strict(&library_text).unwrap();
-    let library: CheckedSourceModule = check_module("lib.outcome", &library_file, &[], Limits::default()).unwrap_or_else(|e| panic!("{e:?}"));
+    let library: CheckedSourceModule =
+        check_module("lib.outcome", &library_file, &[], Limits::default())
+            .unwrap_or_else(|e| panic!("{e:?}"));
     let client = "use lib.outcome Outcome, classify\n\nrank(n in 0 to 9) in 0 to 3: return when classify(n) is\n    .Value(_) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(.Fragmented) then 2\n";
     let file = parser::parse_strict(client).unwrap();
-    check_module("app.client", &file, &[&library], Limits::default()).unwrap_or_else(|e| panic!("{e:?}"));
+    check_module("app.client", &file, &[&library], Limits::default())
+        .unwrap_or_else(|e| panic!("{e:?}"));
     let missing = client.replace("    .Flaw(.Fragmented) then 2\n", "");
     let file = parser::parse_strict(&missing).unwrap();
-    assert_eq!(check_module("app.client", &file, &[&library], Limits::default()).unwrap_err(), SourceCheckError::Type);
+    assert_eq!(
+        check_module("app.client", &file, &[&library], Limits::default()).unwrap_err(),
+        SourceCheckError::Type
+    );
 }
 
 #[test]
@@ -163,18 +178,59 @@ Outcome is .Value(Code) or .Flaw(code Code, error AllocError)
     let check = |tail: &str| {
         let text = format!("{types}{tail}");
         let file = parser::parse_strict(&text).map_err(|_| SourceCheckError::Malformed)?;
-        check_file_diagnostic(&file, Limits::default()).map(|_| ()).map_err(|failure| failure.error)
+        check_file_diagnostic(&file, Limits::default())
+            .map(|_| ())
+            .map_err(|failure| failure.error)
     };
-    let arms = |flaw: &str, frag: &str| format!("f(r Outcome) in 0 to 9: return when r is\n    .Value(_) then 0\n    {flaw} then 1\n    {frag} then c\n");
-    assert_eq!(check(&arms(".Flaw(_: code, .OutOfMemory: error)", ".Flaw(c: code, .Fragmented: error)")), Ok(()));
+    let arms = |flaw: &str, frag: &str| {
+        format!(
+            "f(r Outcome) in 0 to 9: return when r is\n    .Value(_) then 0\n    {flaw} then 1\n    {frag} then c\n"
+        )
+    };
+    assert_eq!(
+        check(&arms(
+            ".Flaw(_: code, .OutOfMemory: error)",
+            ".Flaw(c: code, .Fragmented: error)"
+        )),
+        Ok(())
+    );
     // Either order of the labels.
-    assert_eq!(check(&arms(".Flaw(.OutOfMemory: error, _: code)", ".Flaw(.Fragmented: error, c: code)")), Ok(()));
+    assert_eq!(
+        check(&arms(
+            ".Flaw(.OutOfMemory: error, _: code)",
+            ".Flaw(.Fragmented: error, c: code)"
+        )),
+        Ok(())
+    );
     // Negative controls: an unknown field label, a field named twice, a missing inner variant.
-    assert_eq!(check(&arms(".Flaw(_: code, .OutOfMemory: missing)", ".Flaw(c: code, .Fragmented: error)")), Err(SourceCheckError::Type));
-    assert_eq!(check(&arms(".Flaw(_: error, .OutOfMemory: error)", ".Flaw(c: code, .Fragmented: error)")), Err(SourceCheckError::Duplicate));
-    assert_eq!(check("f(r Outcome) in 0 to 9: return when r is\n    .Value(_) then 0\n    .Flaw(_: code, .OutOfMemory: error) then 1\n"), Err(SourceCheckError::Type));
+    assert_eq!(
+        check(&arms(
+            ".Flaw(_: code, .OutOfMemory: missing)",
+            ".Flaw(c: code, .Fragmented: error)"
+        )),
+        Err(SourceCheckError::Type)
+    );
+    assert_eq!(
+        check(&arms(
+            ".Flaw(_: error, .OutOfMemory: error)",
+            ".Flaw(c: code, .Fragmented: error)"
+        )),
+        Err(SourceCheckError::Duplicate)
+    );
+    assert_eq!(
+        check(
+            "f(r Outcome) in 0 to 9: return when r is\n    .Value(_) then 0\n    .Flaw(_: code, .OutOfMemory: error) then 1\n"
+        ),
+        Err(SourceCheckError::Type)
+    );
     // The field-first spelling is not the label direction and stays a parse error.
-    assert_eq!(check(&arms(".Flaw(code: _, error: .OutOfMemory)", ".Flaw(c: code, .Fragmented: error)")), Err(SourceCheckError::Malformed));
+    assert_eq!(
+        check(&arms(
+            ".Flaw(code: _, error: .OutOfMemory)",
+            ".Flaw(c: code, .Fragmented: error)"
+        )),
+        Err(SourceCheckError::Malformed)
+    );
 }
 
 const SLOTS: &str = "\
@@ -192,30 +248,53 @@ Step is .Done(tag Count, value Slot) or .Pending
 fn slots(tail: &str) -> Result<(), SourceCheckError> {
     let text = format!("{SLOTS}{tail}");
     let file = parser::parse_strict(&text).map_err(|_| SourceCheckError::Malformed)?;
-    check_file_diagnostic(&file, Limits::default()).map(|_| ()).map_err(|failure| failure.error)
+    check_file_diagnostic(&file, Limits::default())
+        .map(|_| ())
+        .map_err(|failure| failure.error)
 }
 
 #[test]
 fn field_first_is_a_construction_and_pattern_first_is_a_pattern() {
     // Construction: `value: Full(v)` sets the field `value`, `v` already in scope.
-    assert_eq!(slots("make(v Count) Step: return .Done(tag: v, value: .Full(v))\n"), Ok(()));
-    assert_eq!(slots("make(v Count) Step: return Step.Done(tag: v, value: Slot.Full(v))\n"), Ok(()));
+    assert_eq!(
+        slots("make(v Count) Step: return .Done(tag: v, value: .Full(v))\n"),
+        Ok(())
+    );
+    assert_eq!(
+        slots("make(v Count) Step: return Step.Done(tag: v, value: Slot.Full(v))\n"),
+        Ok(())
+    );
     // In a pattern the pattern comes first.
     let arms = "read(s Step) in 0 to 9: return when s is\n    .Pending then 0\n    .Done(.Empty: value, _: tag) then 1\n    .Done(.Full(v): value, _: tag) then v\n";
     assert_eq!(slots(arms), Ok(()));
-    let text = format!("{SLOTS}{}", arms.replace(".Done(.Full(v): value, _: tag)", ".Done(value: .Full(v), _: tag)"));
+    let text = format!(
+        "{SLOTS}{}",
+        arms.replace(
+            ".Done(.Full(v): value, _: tag)",
+            ".Done(value: .Full(v), _: tag)"
+        )
+    );
     let message = format!("{:?}", parser::parse_strict(&text).unwrap_err());
-    assert!(message.contains("in a pattern the pattern comes first"), "{message}");
+    assert!(
+        message.contains("in a pattern the pattern comes first"),
+        "{message}"
+    );
 }
 
 #[test]
 fn a_typed_parameter_default_is_not_supported_yet_even_for_a_nested_construction() {
     // Records have no field defaults; a parameter default with a type is refused by the parser,
     // whatever its value (`3`, `Pending`, `Done(tag: .., value: Full(..))`).
-    for default in ["s Step: .Pending", "s Step: .Done(tag: 1 as Count, value: .Full(2 as Count))"] {
+    for default in [
+        "s Step: .Pending",
+        "s Step: .Done(tag: 1 as Count, value: .Full(2 as Count))",
+    ] {
         let text = format!("{SLOTS}make({default}) in 0 to 9: return 0\n");
         let message = format!("{:?}", parser::parse_strict(&text).unwrap_err());
-        assert!(message.contains("typed parameter defaults are not supported"), "{message}");
+        assert!(
+            message.contains("typed parameter defaults are not supported"),
+            "{message}"
+        );
     }
 }
 
@@ -237,7 +316,9 @@ Step is .Done(Slot) or .Pending
 fn deep(tail: &str) -> Result<(), SourceCheckError> {
     let text = format!("{DEEP}{tail}");
     let file = parser::parse_strict(&text).unwrap_or_else(|d| panic!("{text}\n{d:?}"));
-    check_file_diagnostic(&file, Limits::default()).map(|_| ()).map_err(|failure| failure.error)
+    check_file_diagnostic(&file, Limits::default())
+        .map(|_| ())
+        .map_err(|failure| failure.error)
 }
 
 const ARMS: &str = "f(s Step) in 0 to 9: return when s is\n    .Pending then 0\n    .Done(.Empty) then 1\n    .Done(.Full(.Low)) then 2\n    .Done(.Full(.High(n))) then n\n";
@@ -253,15 +334,36 @@ fn a_pattern_two_levels_deep_is_covered_as_a_tree() {
 #[test]
 fn two_levels_deep_negative_controls() {
     // A missing leaf.
-    assert_eq!(deep(&ARMS.replace("    .Done(.Full(.Low)) then 2\n", "")), Err(SourceCheckError::Type));
+    assert_eq!(
+        deep(&ARMS.replace("    .Done(.Full(.Low)) then 2\n", "")),
+        Err(SourceCheckError::Type)
+    );
     // The same leaf twice.
-    assert_eq!(deep(&ARMS.replace("    .Done(.Full(.Low)) then 2\n", "    .Done(.Full(.Low)) then 2\n    .Done(.Full(.Low)) then 3\n")), Err(SourceCheckError::Duplicate));
+    assert_eq!(
+        deep(&ARMS.replace(
+            "    .Done(.Full(.Low)) then 2\n",
+            "    .Done(.Full(.Low)) then 2\n    .Done(.Full(.Low)) then 3\n"
+        )),
+        Err(SourceCheckError::Duplicate)
+    );
     // A whole payload beside a pattern inside it.
-    assert_eq!(deep(&ARMS.replace("    .Done(.Full(.Low)) then 2\n", "    .Done(.Full(.Low)) then 2\n    .Done(.Full(x)) then 3\n")), Err(SourceCheckError::Duplicate));
+    assert_eq!(
+        deep(&ARMS.replace(
+            "    .Done(.Full(.Low)) then 2\n",
+            "    .Done(.Full(.Low)) then 2\n    .Done(.Full(x)) then 3\n"
+        )),
+        Err(SourceCheckError::Duplicate)
+    );
     // A wrong name at the second level.
     assert!(deep(&ARMS.replace(".Done(.Full(.Low))", ".Done(.Full(.Nowhere))")).is_err());
     // A pattern inside a variant that holds no union.
-    assert_eq!(deep(&ARMS.replace(".Done(.Full(.High(n))) then n", ".Done(.Full(.High(.Low))) then 3")), Err(SourceCheckError::Type));
+    assert_eq!(
+        deep(&ARMS.replace(
+            ".Done(.Full(.High(n))) then n",
+            ".Done(.Full(.High(.Low))) then 3"
+        )),
+        Err(SourceCheckError::Type)
+    );
 }
 
 #[test]
@@ -284,6 +386,9 @@ take(o Outer) in 0 to 3: return when o is
         return n
 ";
     assert_eq!(run(source), Ok(()));
-    let leaked = source.replace("        Token(n) := token\n        return n\n", "        return 3\n");
+    let leaked = source.replace(
+        "        Token(n) := token\n        return n\n",
+        "        return 3\n",
+    );
     assert_eq!(run(&leaked), Err(SourceCheckError::Unconsumed));
 }

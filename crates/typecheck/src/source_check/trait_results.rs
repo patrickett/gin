@@ -40,10 +40,12 @@ impl<'a> Checker<'a> {
         else {
             return Ok(Some(written));
         };
-        Ok(match arguments.get(position).map(|argument| &argument.value) {
-            Some(Argument::Positional(argument)) => Some(argument),
-            _ => None,
-        })
+        Ok(
+            match arguments.get(position).map(|argument| &argument.value) {
+                Some(Argument::Positional(argument)) => Some(argument),
+                _ => None,
+            },
+        )
     }
 
     /// The method's result once its trait has spoken: the written result must be the trait's,

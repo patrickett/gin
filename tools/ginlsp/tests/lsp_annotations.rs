@@ -350,7 +350,9 @@ fn parse(lines: &[String], label: &str) -> Result<Suite, String> {
                 continue;
             };
             if section.path == PACKAGE {
-                return Err(at(format!("{PACKAGE} is verbatim; it takes no annotations")));
+                return Err(at(format!(
+                    "{PACKAGE} is verbatim; it takes no annotations"
+                )));
             }
             let (column, head, query) = match marked {
                 Marker::Clean => {
@@ -429,7 +431,10 @@ impl Session {
         }
         for message in session.server.flush() {
             if message["method"] == "textDocument/publishDiagnostics" {
-                let uri = message["params"]["uri"].as_str().unwrap_or_default().to_owned();
+                let uri = message["params"]["uri"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
                 let list = message["params"]["diagnostics"]
                     .as_array()
                     .cloned()
@@ -462,7 +467,9 @@ fn non_null(value: Value) -> Option<Value> {
 }
 
 fn covers(diagnostic: &Value, line: u32) -> bool {
-    let start = diagnostic["range"]["start"]["line"].as_u64().unwrap_or(u64::MAX);
+    let start = diagnostic["range"]["start"]["line"]
+        .as_u64()
+        .unwrap_or(u64::MAX);
     let end = diagnostic["range"]["end"]["line"].as_u64().unwrap_or(0);
     start <= u64::from(line) && u64::from(line) <= end
 }
@@ -522,7 +529,9 @@ fn span_of_range(range: &Value) -> Option<[u32; 4]> {
 
 fn position_text(location: &Value) -> String {
     let line = location["range"]["start"]["line"].as_u64().unwrap_or(0);
-    let column = location["range"]["start"]["character"].as_u64().unwrap_or(0);
+    let column = location["range"]["start"]["character"]
+        .as_u64()
+        .unwrap_or(0);
     show_position(line as u32, column as u32)
 }
 
@@ -550,9 +559,9 @@ fn check_hover(kind: Kind, expect: &Expect, hover: Option<&Value>) -> Result<(),
             )),
         },
         (Kind::HoverNot, Expect::Text(text)) => match &markdown {
-            Some(md) if md.contains(text.as_str()) => Err(format!(
-                "expected not to contain {text:?}, got: {md:?}"
-            )),
+            Some(md) if md.contains(text.as_str()) => {
+                Err(format!("expected not to contain {text:?}, got: {md:?}"))
+            }
             _ => Ok(()),
         },
         (Kind::HoverRange, Expect::Span(span)) => {
@@ -640,9 +649,7 @@ fn check(
 ) -> Result<(), String> {
     match observed {
         Observed::Hover(hover) => check_hover(kind, expect, hover.as_ref()),
-        Observed::Definition(location) => {
-            check_definition(root, own, expect, location.as_ref())
-        }
+        Observed::Definition(location) => check_definition(root, own, expect, location.as_ref()),
         Observed::Diagnostics(list) => check_diagnostics(expect, list),
     }
 }
@@ -651,9 +658,7 @@ fn verdict(result: Result<(), String>, gap: Option<&str>) -> Option<String> {
     match (result, gap) {
         (Ok(()), None) | (Err(_), Some(_)) => None,
         (Err(detail), None) => Some(detail),
-        (Ok(()), Some(reason)) => Some(format!(
-            "known gap now passes; remove `!gap {reason}`"
-        )),
+        (Ok(()), Some(reason)) => Some(format!("known gap now passes; remove `!gap {reason}`")),
     }
 }
 
@@ -712,7 +717,10 @@ fn check_source(label: &str, source: &str, bless: bool) -> Result<Run, String> {
     let lines: Vec<String> = source.lines().map(str::to_owned).collect();
     let suite = parse(&lines, label)?;
     let dir = tempfile::tempdir().map_err(|e| format!("{label}: {e}"))?;
-    let root = dir.path().canonicalize().map_err(|e| format!("{label}: {e}"))?;
+    let root = dir
+        .path()
+        .canonicalize()
+        .map_err(|e| format!("{label}: {e}"))?;
     for section in &suite.sections {
         let path = root.join(&section.path);
         fs::create_dir_all(path.parent().unwrap_or(&root)).map_err(|e| format!("{label}: {e}"))?;
@@ -807,7 +815,10 @@ fn lsp_annotations() {
         })
         .collect();
     files.sort();
-    assert!(!files.is_empty(), "no test files in {SUITE} match `{filter}`");
+    assert!(
+        !files.is_empty(),
+        "no test files in {SUITE} match `{filter}`"
+    );
     let mut report = Vec::new();
     for file in &files {
         let name = file
@@ -866,16 +877,26 @@ fn harness_blesses_bare_queries_once_and_keeps_other_lines() {
     let (_dir, path) = scratch(source);
     let unanswered = run_file(&path, "case.gin", false).expect("the case parses");
     assert_eq!(unanswered.len(), 3, "{unanswered:?}");
-    assert!(unanswered[0].contains("unanswered; actual:"), "{unanswered:?}");
+    assert!(
+        unanswered[0].contains("unanswered; actual:"),
+        "{unanswered:?}"
+    );
 
     run_file(&path, "case.gin", true).expect("bless");
     let blessed = fs::read_to_string(&path).expect("the blessed file");
     let lines: Vec<&str> = blessed.lines().collect();
     assert_eq!(lines[1], "-- ^ hover: type = 4 to 4");
-    assert!(lines[2].starts_with("-- ^ hover: ") && lines[2].len() > "-- ^ hover: ".len(), "{blessed}");
+    assert!(
+        lines[2].starts_with("-- ^ hover: ") && lines[2].len() > "-- ^ hover: ".len(),
+        "{blessed}"
+    );
     assert_eq!(lines[3], "-- ^ def: 1:1");
     assert!(lines[4].starts_with("-- ^ diag: "), "{blessed}");
-    assert!(run_file(&path, "case.gin", false).expect("the case parses").is_empty());
+    assert!(
+        run_file(&path, "case.gin", false)
+            .expect("the case parses")
+            .is_empty()
+    );
 
     run_file(&path, "case.gin", true).expect("bless again");
     assert_eq!(fs::read_to_string(&path).expect("the file"), blessed);
@@ -885,12 +906,19 @@ fn harness_blesses_bare_queries_once_and_keeps_other_lines() {
 fn clean_fails_when_a_file_publishes_a_diagnostic() {
     assert!(failures_of("limit := 4\n-- clean\n").is_empty());
     let failing = failures_of("bump(n in 0 to 9) in 0 to 9: zz\n-- clean\n");
-    assert!(failing.iter().any(|f| f.contains("`-- clean`")), "{failing:?}");
+    assert!(
+        failing.iter().any(|f| f.contains("`-- clean`")),
+        "{failing:?}"
+    );
 }
 
 #[test]
 fn column_zero_is_reached_only_by_the_at_form() {
     assert!(failures_of("limit := 4\n-- @1 hover: type = 4 to 4\n").is_empty());
-    let error = check_source("case.gin", "limit := 4\n-- @0 hover: type = 4 to 4\n", false);
+    let error = check_source(
+        "case.gin",
+        "limit := 4\n-- @0 hover: type = 4 to 4\n",
+        false,
+    );
     assert!(error.is_err());
 }

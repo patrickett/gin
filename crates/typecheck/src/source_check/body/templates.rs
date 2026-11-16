@@ -41,7 +41,10 @@ impl<'a> Checker<'a> {
         };
         // A case is noted even when not generic: cases of different unions may share a name.
         let instance = &self.module.instances[id as usize];
-        let case = self.module.layouts[instance.schema()].schema.name.contains('.');
+        let case = self.module.layouts[instance.schema()]
+            .schema
+            .name
+            .contains('.');
         if instance.arguments.is_empty() && !case {
             return;
         }
@@ -65,11 +68,20 @@ impl<'a> Checker<'a> {
 
     /// `root` with each `Generic{i}` replaced by `types[i]`. Uncharged and read-only: an
     /// instance that does not exist already is `None`.
-    pub(super) fn peek_substitute(&self, root: SourceType, types: &[SourceType]) -> Option<SourceType> {
+    pub(super) fn peek_substitute(
+        &self,
+        root: SourceType,
+        types: &[SourceType],
+    ) -> Option<SourceType> {
         self.peek_substituted(root, types, 0)
     }
 
-    fn peek_substituted(&self, root: SourceType, types: &[SourceType], depth: usize) -> Option<SourceType> {
+    fn peek_substituted(
+        &self,
+        root: SourceType,
+        types: &[SourceType],
+        depth: usize,
+    ) -> Option<SourceType> {
         if depth > RECORD_DEPTH_MAX {
             return None;
         }
@@ -137,7 +149,12 @@ impl<'a> Checker<'a> {
         let mut omitted = written
             .len()
             .checked_sub(arguments.len() + usize::from(receiver.is_some()))?;
-        if omitted > written.iter().filter(|p| matches!(p, calls::Parameter::Type)).count() {
+        if omitted
+            > written
+                .iter()
+                .filter(|p| matches!(p, calls::Parameter::Type))
+                .count()
+        {
             return None;
         }
         let mut ids = Vec::new();
@@ -194,12 +211,23 @@ impl<'a> Checker<'a> {
             let mut tys = Vec::new();
             for &parameter in mutated {
                 let template = *interface.signature.parameters.get(parameter as usize)?;
-                if !matches!(template, SourceType::Integer { .. } | SourceType::Aggregate { .. }) {
+                if !matches!(
+                    template,
+                    SourceType::Integer { .. } | SourceType::Aggregate { .. }
+                ) {
                     return None;
                 }
                 tys.push(self.peek_substitute(template, &info.types)?);
             }
-            self.record_handed_back(expression.span_id, call, mutated, &tys, &places, arena, scope)?;
+            self.record_handed_back(
+                expression.span_id,
+                call,
+                mutated,
+                &tys,
+                &places,
+                arena,
+                scope,
+            )?;
         }
         Some(call)
     }
@@ -241,10 +269,23 @@ impl<'a> Checker<'a> {
         let index = match value {
             Some(SourceType::Generic { index }) => index,
             Some(_) => return None,
-            None => self.proof.generics.iter().position(|name| *name == head.as_str())? as u32,
+            None => self
+                .proof
+                .generics
+                .iter()
+                .position(|name| *name == head.as_str())? as u32,
         };
         let interface = self.bound_method(index, method)?;
-        Some(self.record_bound(expression, (base, head, value.is_some()), (index, method, &interface), arguments, parameter_count, depth, arena, scope))
+        Some(self.record_bound(
+            expression,
+            (base, head, value.is_some()),
+            (index, method, &interface),
+            arguments,
+            parameter_count,
+            depth,
+            arena,
+            scope,
+        ))
     }
 
     /// The bodiless method `method` of a trait that type parameter `index` is bound to.
@@ -342,12 +383,25 @@ impl<'a> Checker<'a> {
             let mut tys = Vec::new();
             for &parameter in mutated {
                 let template = *interface.signature.parameters.get(parameter as usize)?;
-                if !matches!(template, SourceType::Integer { .. } | SourceType::Aggregate { .. } | SourceType::Generic { .. }) {
+                if !matches!(
+                    template,
+                    SourceType::Integer { .. }
+                        | SourceType::Aggregate { .. }
+                        | SourceType::Generic { .. }
+                ) {
                     return None;
                 }
                 tys.push(self.peek_substitute(template, &info.types)?);
             }
-            self.record_handed_back(expression.span_id, call, mutated, &tys, &places, arena, scope)?;
+            self.record_handed_back(
+                expression.span_id,
+                call,
+                mutated,
+                &tys,
+                &places,
+                arena,
+                scope,
+            )?;
         }
         Some(call)
     }
@@ -375,7 +429,10 @@ impl<'a> Checker<'a> {
             let schema = &layout.schema;
             let declared = schema.variants.is_empty()
                 && !schema.parameters.is_empty()
-                && schema.name.rsplit_once('.').is_some_and(|(_, last)| last == name);
+                && schema
+                    .name
+                    .rsplit_once('.')
+                    .is_some_and(|(_, last)| last == name);
             if declared && found.replace(index).is_some() {
                 return None;
             }
@@ -422,7 +479,9 @@ impl<'a> Checker<'a> {
                     Argument::Named { name, value } => (name.value.as_str(), value),
                     Argument::Typed { .. } => return None,
                     // A variant's first payload is positional even when it has a name.
-                    Argument::Positional(value) if position == 0 && self.is_declared_variant(schema) => {
+                    Argument::Positional(value)
+                        if position == 0 && self.is_declared_variant(schema) =>
+                    {
                         (names.first()?.as_str(), value)
                     }
                     Argument::Positional(value) => match &value.value {
@@ -430,7 +489,10 @@ impl<'a> Checker<'a> {
                         _ => return None,
                     },
                 };
-                (names.iter().position(|candidate| candidate == field)?, value)
+                (
+                    names.iter().position(|candidate| candidate == field)?,
+                    value,
+                )
             };
             let id = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
             let id = self.coerce(id, *types.get(index)?, value.span_id, arena)?;
@@ -465,17 +527,27 @@ impl<'a> Checker<'a> {
                 let CheckedSourceInstanceHead::Nominal { schema: sum_schema } = sum.head else {
                     return None;
                 };
-                for variant in &self.module.layouts.get(sum_schema as usize)?.schema.variants {
+                for variant in &self
+                    .module
+                    .layouts
+                    .get(sum_schema as usize)?
+                    .schema
+                    .variants
+                {
                     let SourceType::Aggregate { id: member } = variant else {
                         continue;
                     };
                     let member_instance = self.module.instances.get(*member as usize)?;
-                    if !matches!(member_instance.head, CheckedSourceInstanceHead::Nominal { .. })
-                        || member_instance.schema() != schema
+                    if !matches!(
+                        member_instance.head,
+                        CheckedSourceInstanceHead::Nominal { .. }
+                    ) || member_instance.schema() != schema
                     {
                         continue;
                     }
-                    let SourceType::Aggregate { id } = self.peek_substitute(*variant, &sum.arguments)? else {
+                    let SourceType::Aggregate { id } =
+                        self.peek_substitute(*variant, &sum.arguments)?
+                    else {
                         return None;
                     };
                     return Some(self.module.instances.get(id as usize)?.arguments.clone());

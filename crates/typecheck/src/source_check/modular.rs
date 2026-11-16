@@ -47,7 +47,12 @@ impl<'a> Checker<'a> {
     }
 
     fn domain_claim(&mut self, expression: &'a Expression) -> Result<DomainClaim> {
-        let Expr::Binary { left, operator, right } = &expression.value else {
+        let Expr::Binary {
+            left,
+            operator,
+            right,
+        } = &expression.value
+        else {
             return Err(SourceCheckError::Unsupported);
         };
         let is_self = |expression: &Expression| matches!(&expression.value, Expr::Name(name) if name == "self");
@@ -61,11 +66,18 @@ impl<'a> Checker<'a> {
                     | BinaryOperator::GreaterOrEqual
             )
         {
-            return Ok(DomainClaim::Compare(operator.value, self.constant_expression(right)?));
+            return Ok(DomainClaim::Compare(
+                operator.value,
+                self.constant_expression(right)?,
+            ));
         }
         // `self % modulus = 0`
         if operator.value == BinaryOperator::Equal
-            && let Expr::Binary { left: inner, operator: modulo, right: modulus } = &left.value
+            && let Expr::Binary {
+                left: inner,
+                operator: modulo,
+                right: modulus,
+            } = &left.value
             && modulo.value == BinaryOperator::Remainder
             && is_self(inner)
             && self.constant_expression(right)? == I256::ZERO
@@ -140,10 +152,15 @@ impl<'a> Checker<'a> {
             if !holds {
                 let detail = match claim {
                     DomainClaim::Compare(operator, number) => {
-                        format!("this number is not shown to be `self {} {number}`, which the domain declares", symbol(operator))
+                        format!(
+                            "this number is not shown to be `self {} {number}`, which the domain declares",
+                            symbol(operator)
+                        )
                     }
                     DomainClaim::Multiple(modulus) => {
-                        format!("this number is not shown to be a multiple of {modulus}, which the domain declares")
+                        format!(
+                            "this number is not shown to be a multiple of {modulus}, which the domain declares"
+                        )
                     }
                 };
                 return Err(self.explain(SourceCheckError::Unproved, detail));

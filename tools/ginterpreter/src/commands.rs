@@ -6,17 +6,23 @@
 
 /// The operations of the JSONL protocol, without the `$`.
 pub const JSONL_OPS: [&str; 14] = [
-    "describe", "check", "holes", "eval", "declare", "remove", "scope", "inspect", "image", "save", "restore", "load", "reset", "quit",
+    "describe", "check", "holes", "eval", "declare", "remove", "scope", "inspect", "image", "save",
+    "restore", "load", "reset", "quit",
 ];
 
 /// The commands of the REPL, without the `$`.
 pub const REPL_COMMANDS: [&str; 14] = [
-    "check", "eval", "type", "holes", "scope", "inspect", "image", "load", "save", "restore", "reset", "remove", "help", "quit",
+    "check", "eval", "type", "holes", "scope", "inspect", "image", "load", "save", "restore",
+    "reset", "remove", "help", "quit",
 ];
 
 /// Every command name, in either mode, without the `$`.
 pub fn all_names() -> Vec<&'static str> {
-    let mut names: Vec<&'static str> = JSONL_OPS.iter().chain(REPL_COMMANDS.iter()).copied().collect();
+    let mut names: Vec<&'static str> = JSONL_OPS
+        .iter()
+        .chain(REPL_COMMANDS.iter())
+        .copied()
+        .collect();
     names.sort_unstable();
     names.dedup();
     names
@@ -27,7 +33,9 @@ pub fn all_names() -> Vec<&'static str> {
 /// language's.
 pub fn repl_command(text: &str) -> Option<(&str, &str)> {
     let after = text.trim_start().strip_prefix('$')?;
-    let end = after.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(after.len());
+    let end = after
+        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .unwrap_or(after.len());
     let (name, rest) = after.split_at(end);
     let boundary = rest.is_empty() || rest.starts_with(char::is_whitespace);
     (boundary && REPL_COMMANDS.contains(&name)).then_some((name, rest.trim()))

@@ -27,7 +27,10 @@ Token has
 
 take(value ref Token) Token: return deref value
 ";
-    assert_eq!(check(source).unwrap_err(), SourceCheckError::MoveOutOfBorrow);
+    assert_eq!(
+        check(source).unwrap_err(),
+        SourceCheckError::MoveOutOfBorrow
+    );
 }
 
 #[test]

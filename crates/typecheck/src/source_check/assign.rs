@@ -478,12 +478,18 @@ impl<'a> Checker<'a> {
     fn holds_generic(&self, owner: usize, depth: u32) -> bool {
         const DEPTH_MAX: u32 = 6;
         let record = &self.proof.owners[owner];
-        if depth > DEPTH_MAX || !record.materialized || !record.moved.is_empty() || record.active.is_some() {
+        if depth > DEPTH_MAX
+            || !record.materialized
+            || !record.moved.is_empty()
+            || record.active.is_some()
+        {
             return false;
         }
         record.children.iter().any(|child| match child.ty {
             SourceType::Generic { .. } => true,
-            SourceType::Aggregate { .. } => child.owner.is_some_and(|inner| self.holds_generic(inner, depth + 1)),
+            SourceType::Aggregate { .. } => child
+                .owner
+                .is_some_and(|inner| self.holds_generic(inner, depth + 1)),
             _ => false,
         })
     }
@@ -518,7 +524,9 @@ impl<'a> Checker<'a> {
                 }
                 _ => match child.owner {
                     Some(inner) if !self.proof.owners[inner].unrestricted => {
-                        if matches!(child.ty, SourceType::Aggregate { .. }) && self.holds_generic(inner, depth + 1) {
+                        if matches!(child.ty, SourceType::Aggregate { .. })
+                            && self.holds_generic(inner, depth + 1)
+                        {
                             self.forget_keeping_values(*child, depth + 1)?;
                         } else {
                             self.forget_contents(inner);
@@ -546,7 +554,11 @@ impl<'a> Checker<'a> {
 impl<'a> Checker<'a> {
     /// After a call's effects are stored: each record the callee was lent satisfies its own
     /// claims again (the callee checked every write it made), so they are assumed.
-    pub(super) fn assume_claims_at(&mut self, place: &'a Expression, below: &[String]) -> Result<()> {
+    pub(super) fn assume_claims_at(
+        &mut self,
+        place: &'a Expression,
+        below: &[String],
+    ) -> Result<()> {
         let (_, index, names) = self.lent_place(place, below)?;
         let Some((_, parents)) = names.split_last() else {
             return Ok(());

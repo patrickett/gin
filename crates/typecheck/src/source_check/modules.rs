@@ -213,9 +213,14 @@ fn check_files(
     // a place an author can be pointed to.
     for trait_name in &imported {
         let prefix = format!("{trait_name}.");
-        module.exports.retain(|(export, _)| !export.starts_with(&prefix));
+        module
+            .exports
+            .retain(|(export, _)| !export.starts_with(&prefix));
     }
-    module.checked.notes.retain(|note| note.file.is_none_or(|file| file < files.len()));
+    module
+        .checked
+        .notes
+        .retain(|note| note.file.is_none_or(|file| file < files.len()));
     Ok(module)
 }
 
@@ -249,7 +254,8 @@ impl<'a> Checker<'a> {
         for symbols in [&mut self.module.type_names, &mut self.module.function_names] {
             let comparisons = (usize::BITS - symbols.len().leading_zeros()) as usize;
             for (name, _) in symbols.iter() {
-                let work = comparisons.checked_mul(name.len() + 1)
+                let work = comparisons
+                    .checked_mul(name.len() + 1)
                     .ok_or(SourceCheckError::Budget)?;
                 prepay(&mut self.remaining, work)?;
             }
@@ -757,7 +763,8 @@ impl<'a> Checker<'a> {
                 self.charge_product(members.len(), method.name.value.len() + 1)?;
                 let own_method = members.iter().find_map(|own| match &own.value {
                     TypeMember::Binding(other)
-                        if diagnostics::is_method(other) && other.name.value == method.name.value =>
+                        if diagnostics::is_method(other)
+                            && other.name.value == method.name.value =>
                     {
                         Some(&**other)
                     }
@@ -802,7 +809,9 @@ impl<'a> Checker<'a> {
                     true,
                     bindings,
                 )?;
-                self.module.provided_from.push((bindings.len() - 1, name.to_owned()));
+                self.module
+                    .provided_from
+                    .push((bindings.len() - 1, name.to_owned()));
             }
         }
         Ok(())
@@ -859,7 +868,9 @@ impl<'a> Checker<'a> {
             return;
         };
         if matches!(value.value, Expr::Hole)
-            || !self.text_of(last.span_id).is_some_and(|text| text.starts_with("return"))
+            || !self
+                .text_of(last.span_id)
+                .is_some_and(|text| text.starts_with("return"))
         {
             return;
         }
@@ -1174,7 +1185,11 @@ impl<'a> Checker<'a> {
         for (position, function) in dependency.functions.iter().enumerate() {
             let origin = &dependency.function_origins[position];
             if let Some(&index) = imported.get(origin) {
-                if function.body.is_some() && self.module.functions[index].as_ref().is_some_and(|f| f.body.is_none()) {
+                if function.body.is_some()
+                    && self.module.functions[index]
+                        .as_ref()
+                        .is_some_and(|f| f.body.is_none())
+                {
                     let mut function = function.clone();
                     remap_function(&mut function, &instances, Some(&types));
                     let own = self.module.functions.len() - self.module.imported.len();
@@ -1613,7 +1628,12 @@ impl<'a> Checker<'a> {
             types.extend_from_slice(&function.signature.parameters);
             types.push(function.signature.result);
             // A caller matches the member of each claimed variant by its type.
-            types.extend(function.variant_postconditions.iter().map(|(member, _)| *member));
+            types.extend(
+                function
+                    .variant_postconditions
+                    .iter()
+                    .map(|(member, _)| *member),
+            );
             types.extend(function.variant_effects.iter().map(|(member, _)| *member));
             // Lowering reads the registers of an instruction from its body's node types.
             if let Some(body) = function.body.as_ref().filter(|body| body.effects) {
@@ -1635,10 +1655,14 @@ impl<'a> Checker<'a> {
                 for expr in body.expressions.iter() {
                     match &expr.kind {
                         CheckedSourceBodyKind::Bundle { .. } => types.push(expr.ty),
-                        CheckedSourceBodyKind::Construct { schema, .. } if self.generic_case(*schema, expr.ty) => {
+                        CheckedSourceBodyKind::Construct { schema, .. }
+                            if self.generic_case(*schema, expr.ty) =>
+                        {
                             types.push(expr.ty)
                         }
-                        CheckedSourceBodyKind::Match { arms, .. } => types.extend(arms.iter().map(|arm| arm.case)),
+                        CheckedSourceBodyKind::Match { arms, .. } => {
+                            types.extend(arms.iter().map(|arm| arm.case))
+                        }
                         _ => {}
                     }
                 }
@@ -1674,7 +1698,11 @@ impl Checker<'_> {
             return false;
         };
         !instance.arguments.is_empty()
-            && self.module.layouts.get(schema as usize).is_some_and(|layout| layout.schema.name.contains('.'))
+            && self
+                .module
+                .layouts
+                .get(schema as usize)
+                .is_some_and(|layout| layout.schema.name.contains('.'))
     }
 }
 
@@ -1816,7 +1844,9 @@ pub(super) fn takes_self(method: &Binding) -> bool {
         .parameters
         .as_ref()
         .and_then(|parameters| parameters.value.first())
-        .is_some_and(|first| first.value.name.value == "self" && receiver_annotation(&first.value.annotation))
+        .is_some_and(|first| {
+            first.value.name.value == "self" && receiver_annotation(&first.value.annotation)
+        })
 }
 
 /// A receiver writes no type: bare `self`, or `self and claim` (refinements with no base).
@@ -1843,7 +1873,9 @@ fn generic_arguments(body: &CheckedSourceBody) -> Vec<SourceType> {
 fn generic_arguments_of(kind: &CheckedSourceBodyKind) -> &[SourceType] {
     match kind {
         CheckedSourceBodyKind::Call { type_arguments, .. } => type_arguments,
-        CheckedSourceBodyKind::BoundCall { trait_arguments, .. } => trait_arguments,
+        CheckedSourceBodyKind::BoundCall {
+            trait_arguments, ..
+        } => trait_arguments,
         _ => &[],
     }
 }
@@ -1913,7 +1945,8 @@ pub(super) fn accessor_field(method: &Binding) -> Option<String> {
 /// An accessor whose body is exactly `return self.field`: reading it is reading the field, with
 /// the field's own type.
 pub(super) fn plain_accessor(method: &Binding) -> bool {
-    let Some(Expr::Block(block)) = method.value.as_ref().map(|value| &value.expression.value) else {
+    let Some(Expr::Block(block)) = method.value.as_ref().map(|value| &value.expression.value)
+    else {
         return false;
     };
     let [statement] = block.statements.as_slice() else {
@@ -1950,7 +1983,12 @@ impl<'a> Checker<'a> {
                 .unwrap_or_default()
         };
         std::iter::once(text(binding.contract.as_ref()))
-            .chain(binding.alternatives.iter().map(|alt| text(alt.value.contract.as_ref())))
+            .chain(
+                binding
+                    .alternatives
+                    .iter()
+                    .map(|alt| text(alt.value.contract.as_ref())),
+            )
             .collect()
     }
 }
@@ -1985,7 +2023,12 @@ impl<'a> Checker<'a> {
                     let Some(target) = remap.types.get(*layout) else {
                         continue;
                     };
-                    if !self.module.type_names.iter().any(|(name, found)| name == mangled && found == target) {
+                    if !self
+                        .module
+                        .type_names
+                        .iter()
+                        .any(|(name, found)| name == mangled && found == target)
+                    {
                         self.module.type_names.push((mangled.clone(), *target));
                     }
                 }

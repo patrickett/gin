@@ -1,11 +1,11 @@
 //! Written domains and predicates, without normalization to semantic bounds.
 
-use diagnostic::Diagnostic;
-use diagnostic::code::SyntaxCode;
 use ast::{
     BinaryOperator, DomainBase, Expr, Expression, Refinement, RefinementPredicate, SpanId, Spanned,
     TypeBody, TypeDomain,
 };
+use diagnostic::Diagnostic;
+use diagnostic::code::SyntaxCode;
 use lexer::TokenKind as Token;
 
 use crate::cursor::{Cursor, ParseError, ParseResult};
@@ -85,9 +85,9 @@ impl Cursor<'_, '_> {
                 Token::ParenOpen | Token::BracketOpen => depth += 1,
                 Token::ParenClose | Token::BracketClose => depth = depth.saturating_sub(1),
                 Token::Newline | Token::Indent | Token::Dedent if depth == 0 => {
-                    let next = self.tokens[index + 1..]
-                        .iter()
-                        .find(|token| !matches!(token.value, Token::Newline | Token::Indent | Token::Dedent));
+                    let next = self.tokens[index + 1..].iter().find(|token| {
+                        !matches!(token.value, Token::Newline | Token::Indent | Token::Dedent)
+                    });
                     if next.map(|token| token.value) != Some(Token::Or) {
                         return false;
                     }

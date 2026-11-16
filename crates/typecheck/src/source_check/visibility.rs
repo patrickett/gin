@@ -50,9 +50,13 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 let detail = if others(name) {
-                    format!("`{name}` is declared in another file of this module; add `use {name}` to this file")
+                    format!(
+                        "`{name}` is declared in another file of this module; add `use {name}` to this file"
+                    )
                 } else if dependency_imports.iter().any(|names| names.contains(&name)) {
-                    format!("`{name}` is imported by another file of this module; import it explicitly in this file too")
+                    format!(
+                        "`{name}` is imported by another file of this module; import it explicitly in this file too"
+                    )
                 } else {
                     continue;
                 };

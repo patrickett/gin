@@ -39,7 +39,10 @@ pub enum Value {
     /// Compile-time text.
     Text(String),
     /// A record, a member of a sum (its payload is its fields), or a named domain (one field).
-    Record { tag: Tag, fields: Vec<Value> },
+    Record {
+        tag: Tag,
+        fields: Vec<Value>,
+    },
 }
 
 impl Value {

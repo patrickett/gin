@@ -65,7 +65,9 @@ fn collect(path: &Path, found: &mut Vec<PathBuf>, errors: &mut Vec<String>) {
         return;
     }
     let mut entries: Vec<PathBuf> = match std::fs::read_dir(path) {
-        Ok(entries) => entries.filter_map(|entry| entry.ok().map(|entry| entry.path())).collect(),
+        Ok(entries) => entries
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .collect(),
         Err(error) => {
             errors.push(format!("{}: {error}", path.display()));
             return;
@@ -73,13 +75,19 @@ fn collect(path: &Path, found: &mut Vec<PathBuf>, errors: &mut Vec<String>) {
     };
     entries.sort();
     for entry in entries {
-        let name = entry.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        let name = entry
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
         let linked = std::fs::symlink_metadata(&entry).is_ok_and(|m| m.file_type().is_symlink());
         if entry.is_dir() {
             if !name.starts_with('.') && name != "target" && !linked {
                 collect(&entry, found, errors);
             }
-        } else if entry.extension().is_some_and(|extension| extension == "gin") {
+        } else if entry
+            .extension()
+            .is_some_and(|extension| extension == "gin")
+        {
             found.push(entry);
         }
     }
@@ -101,7 +109,11 @@ fn report(label: &str, source: &str, error: &FormatError, stderr: &mut dyn Write
             for diagnostic in sorted {
                 diagnostic.print(source, label);
             }
-            let _ = writeln!(stderr, "ginfmt: {label}: not formatted, {} syntax flaw(s)", diagnostics.len());
+            let _ = writeln!(
+                stderr,
+                "ginfmt: {label}: not formatted, {} syntax flaw(s)",
+                diagnostics.len()
+            );
         }
         FormatError::Unverified(_) => {
             let _ = writeln!(stderr, "ginfmt: {label}: {error}");
@@ -171,7 +183,9 @@ pub fn run(
                 continue;
             }
         };
-        let label = path.normalize_diagnostic_path().diagnostic_report_path_from_cwd();
+        let label = path
+            .normalize_diagnostic_path()
+            .diagnostic_report_path_from_cwd();
         match crate::format_with(&source, options) {
             Err(error) => {
                 report(&label, &source, &error, stderr);
@@ -190,9 +204,5 @@ pub fn run(
             }
         }
     }
-    if failed {
-        2
-    } else {
-        i32::from(would_change)
-    }
+    if failed { 2 } else { i32::from(would_change) }
 }

@@ -56,7 +56,10 @@ pub(super) struct Function {
     pub variant_postconditions: Vec<(SourceType, Vec<Constraint>)>,
     /// The `::` transitions of each member of such a result: the caller forgets the place at
     /// the call and learns its value, worked out from the call's arguments, where it matches it.
-    pub variant_effects: Vec<(SourceType, Vec<(postconditions::PlacePath, postconditions::ClauseExpr)>)>,
+    pub variant_effects: Vec<(
+        SourceType,
+        Vec<(postconditions::PlacePath, postconditions::ClauseExpr)>,
+    )>,
     /// How many leading `Type` parameters were not written: a generic type's own parameters,
     /// which a method that takes `self` reads from the receiver's type.
     pub implicit_types: usize,
@@ -139,8 +142,10 @@ impl<'a> Checker<'a> {
             .iter()
             .flat_map(|p| &p.value)
             .filter(|p| {
-                !(matches!(p.annotation.as_ref().map(|a| &a.value), Some(Annotation::Bound { .. }))
-                    && added.contains(&p.name.value.as_str()))
+                !(matches!(
+                    p.annotation.as_ref().map(|a| &a.value),
+                    Some(Annotation::Bound { .. })
+                ) && added.contains(&p.name.value.as_str()))
             })
             .collect();
         self.charge(written.len() * 2 + binding.name.value.len())?;
@@ -159,8 +164,7 @@ impl<'a> Checker<'a> {
         }
         let mut names = Vec::new();
         let mut annotations = Vec::new();
-        for (index, (parameter, position)) in
-            written.iter().zip(&positions[implicit..]).enumerate()
+        for (index, (parameter, position)) in written.iter().zip(&positions[implicit..]).enumerate()
         {
             // Only a method's bare receiver and an instruction's literal omit an annotation.
             let receiver = index == 0
@@ -196,7 +200,9 @@ impl<'a> Checker<'a> {
         let name = match self.proof.receiver {
             _ if self.proof.abstract_trait.is_some() => format!(
                 "{}.{}",
-                self.proof.abstract_trait.map_or("", |t| t.name.value.as_str()),
+                self.proof
+                    .abstract_trait
+                    .map_or("", |t| t.name.value.as_str()),
                 binding.name.value
             ),
             Some(SourceType::Aggregate { id } | SourceType::Sum { id }) => {
@@ -245,11 +251,20 @@ impl<'a> Checker<'a> {
             let shape = match (op, positions.as_slice()) {
                 (
                     MemoryOp::Load,
-                    [Parameter::Type, Parameter::Value(SourceType::Pointer { .. }), Parameter::Value(_)],
+                    [
+                        Parameter::Type,
+                        Parameter::Value(SourceType::Pointer { .. }),
+                        Parameter::Value(_),
+                    ],
                 ) => true,
                 (
                     MemoryOp::Store,
-                    [Parameter::Type, Parameter::Value(SourceType::Pointer { .. }), Parameter::Value(_), Parameter::Value(_)],
+                    [
+                        Parameter::Type,
+                        Parameter::Value(SourceType::Pointer { .. }),
+                        Parameter::Value(_),
+                        Parameter::Value(_),
+                    ],
                 ) => signature.result == SourceType::Unit,
                 _ => false,
             };
@@ -558,7 +573,10 @@ impl<'a> Checker<'a> {
             // it equals what the transition says.
             let mut transition_claims = Vec::new();
             for (member, path, expected) in transitions {
-                let place = expressions.get(path.parameter as usize).ok_or(SourceCheckError::Malformed)?.0;
+                let place = expressions
+                    .get(path.parameter as usize)
+                    .ok_or(SourceCheckError::Malformed)?
+                    .0;
                 let post = self.lent_value(place, &path.fields)?;
                 let claim = Constraint {
                     left: 0,
@@ -582,7 +600,11 @@ impl<'a> Checker<'a> {
             if !interface.variant_postconditions.is_empty() {
                 let mut claims = Vec::new();
                 for (member, post) in &interface.variant_postconditions {
-                    claims.push((self.substitute(*member, &types)?, post.clone(), actual.clone()));
+                    claims.push((
+                        self.substitute(*member, &types)?,
+                        post.clone(),
+                        actual.clone(),
+                    ));
                 }
                 let seen = self.owner_view(value)?;
                 if let Some(owner) = seen.owner {
@@ -593,7 +615,11 @@ impl<'a> Checker<'a> {
             if !interface.postconditions.is_empty() {
                 let mut slots = actual.clone();
                 slots.push(value);
-                if let Err(SourceCheckError::Budget) = self.constraints(&interface.postconditions, &mut slots, true) { return Err(SourceCheckError::Budget) }
+                if let Err(SourceCheckError::Budget) =
+                    self.constraints(&interface.postconditions, &mut slots, true)
+                {
+                    return Err(SourceCheckError::Budget);
+                }
             }
             values.push(self.attach_result_loans(&interface, &expressions, &actual, value)?);
         } else {
@@ -856,7 +882,10 @@ impl<'a> Checker<'a> {
         own: usize,
     ) -> Result<(Vec<usize>, Vec<usize>)> {
         // A trait's bodiless method calls nothing: it is only a signature.
-        if self.instruction_of(binding).is_some() || self.memory_of(binding).is_some() || binding.value.is_none() {
+        if self.instruction_of(binding).is_some()
+            || self.memory_of(binding).is_some()
+            || binding.value.is_none()
+        {
             return Ok((Vec::new(), Vec::new()));
         }
         let body = binding
@@ -950,12 +979,19 @@ impl<'a> Checker<'a> {
                 Expr::Member { base, name }
                     if matches!(&base.value, Expr::Name(head) if !scope.contains(&head.as_str()))
                         && {
-                            let Expr::Name(head) = &base.value else { unreachable!() };
+                            let Expr::Name(head) = &base.value else {
+                                unreachable!()
+                            };
                             let qualified = format!("{head}.{}", name.value);
-                            self.module.function_names.iter().any(|(symbol, index)| *symbol == qualified && *index != own)
+                            self.module
+                                .function_names
+                                .iter()
+                                .any(|(symbol, index)| *symbol == qualified && *index != own)
                         } =>
                 {
-                    let Expr::Name(head) = &base.value else { unreachable!() };
+                    let Expr::Name(head) = &base.value else {
+                        unreachable!()
+                    };
                     let qualified = format!("{head}.{}", name.value);
                     self.charge(self.module.function_names.len() + 1)?;
                     for (symbol, index) in &self.module.function_names {
@@ -964,11 +1000,17 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                Expr::Member { base, name }
-                    if matches!(&base.value, Expr::Name(local) if typed.iter().any(|(n, _)| n == local)) =>
+                Expr::Member { base, name } if matches!(&base.value, Expr::Name(local) if typed.iter().any(|(n, _)| n == local)) =>
                 {
-                    let Expr::Name(local) = &base.value else { unreachable!() };
-                    let head = typed.iter().rev().find(|(n, _)| n == local).map(|(_, t)| *t).unwrap_or_default();
+                    let Expr::Name(local) = &base.value else {
+                        unreachable!()
+                    };
+                    let head = typed
+                        .iter()
+                        .rev()
+                        .find(|(n, _)| n == local)
+                        .map(|(_, t)| *t)
+                        .unwrap_or_default();
                     let qualified = format!("{head}.{}", name.value);
                     self.charge(self.module.function_names.len() + 1)?;
                     let mut found = false;
@@ -982,7 +1024,9 @@ impl<'a> Checker<'a> {
                     // or a trait's; either way nothing local to wait for, apart from a provider.
                     if !found && !self.module.type_names.iter().any(|(t, _)| t == head) {
                         for (symbol, index) in &self.module.function_names {
-                            if symbol.rsplit_once('.').is_some_and(|(_, method)| method == name.value)
+                            if symbol
+                                .rsplit_once('.')
+                                .is_some_and(|(_, method)| method == name.value)
                                 && *index != own
                             {
                                 weak.push(*index);
@@ -1162,7 +1206,13 @@ impl<'a> Checker<'a> {
                         if let MatchPattern::Variant(pattern) = &when.pattern.value
                             && let Some(fields) = &pattern.fields
                         {
-                            inner.extend(fields.binders.value.iter().map(|binder| binder.value.as_str()));
+                            inner.extend(
+                                fields
+                                    .binders
+                                    .value
+                                    .iter()
+                                    .map(|binder| binder.value.as_str()),
+                            );
                         }
                         self.graph_block(&block.value, inner, pending, own, weak)?;
                     }
@@ -1310,7 +1360,13 @@ fn collect_binders<'a>(condition: &'a Expression, scope: &mut Vec<&'a str>) {
                 if let MatchPattern::Variant(pattern) = &test.pattern.value
                     && let Some(fields) = &pattern.fields
                 {
-                    scope.extend(fields.binders.value.iter().map(|binder| binder.value.as_str()));
+                    scope.extend(
+                        fields
+                            .binders
+                            .value
+                            .iter()
+                            .map(|binder| binder.value.as_str()),
+                    );
                 }
             }
             _ => {}
@@ -1328,7 +1384,9 @@ impl<'a> Checker<'a> {
                 Expr::Call { callee, .. } => match &callee.value {
                     Expr::Name(name) => Some(name.as_str()),
                     Expr::Member { base, .. } => match &base.value {
-                        Expr::Name(name) if name.chars().next().is_some_and(char::is_uppercase) => Some(name.as_str()),
+                        Expr::Name(name) if name.chars().next().is_some_and(char::is_uppercase) => {
+                            Some(name.as_str())
+                        }
                         _ => None,
                     },
                     _ => None,
@@ -1339,7 +1397,10 @@ impl<'a> Checker<'a> {
         let annotated = |annotation: &'a Option<Spanned<Annotation>>| -> Option<&'a str> {
             match &annotation.as_ref()?.value {
                 Annotation::Expression(expression) => head(expression),
-                Annotation::Refined { base: Some(expression), .. } => head(expression),
+                Annotation::Refined {
+                    base: Some(expression),
+                    ..
+                } => head(expression),
                 _ => None,
             }
         };
@@ -1354,8 +1415,12 @@ impl<'a> Checker<'a> {
         if let Expr::Block(block) = &body.value {
             for statement in &block.statements {
                 if let Statement::Binding(local) = &statement.value {
-                    let ty = annotated(&local.annotation)
-                        .or_else(|| local.value.as_ref().and_then(|value| head(&value.expression)));
+                    let ty = annotated(&local.annotation).or_else(|| {
+                        local
+                            .value
+                            .as_ref()
+                            .and_then(|value| head(&value.expression))
+                    });
                     if let Some(ty) = ty
                         && ty.chars().next().is_some_and(char::is_uppercase)
                     {
@@ -1394,14 +1459,15 @@ impl<'a> Checker<'a> {
             // (Read from the layout, which an importer has: the names in the source are the
             // defining module's.)
             let named: Vec<usize> = match member {
-                SourceType::Aggregate { id } => self.module.layouts[self.module.instances[id as usize].schema()]
-                    .schema
-                    .fields
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, field)| !field.name.is_empty())
-                    .map(|(index, _)| index)
-                    .collect(),
+                SourceType::Aggregate { id } => self.module.layouts
+                    [self.module.instances[id as usize].schema()]
+                .schema
+                .fields
+                .iter()
+                .enumerate()
+                .filter(|(_, field)| !field.name.is_empty())
+                .map(|(index, _)| index)
+                .collect(),
                 _ => Vec::new(),
             };
             if !named.is_empty() {
@@ -1422,7 +1488,10 @@ impl<'a> Checker<'a> {
     /// out (every claim here is proved where the function returns, or is a trait's signature).
     /// The named payload fields of `member`, a variant: name and type, in field order. A variant
     /// whose one payload is unnamed has none, and no claim can refer to it.
-    pub(super) fn named_payload_fields(&mut self, member: SourceType) -> Result<Vec<(&'a str, SourceType)>> {
+    pub(super) fn named_payload_fields(
+        &mut self,
+        member: SourceType,
+    ) -> Result<Vec<(&'a str, SourceType)>> {
         let SourceType::Aggregate { id } = member else {
             return Ok(Vec::new());
         };
@@ -1430,7 +1499,12 @@ impl<'a> Checker<'a> {
         if !self.is_declared_variant(schema) {
             return Ok(Vec::new());
         }
-        let Some((_, written)) = self.module.variant_field_names.iter().find(|(layout, _)| *layout == schema) else {
+        let Some((_, written)) = self
+            .module
+            .variant_field_names
+            .iter()
+            .find(|(layout, _)| *layout == schema)
+        else {
             return Ok(Vec::new());
         };
         let written = written.clone();
@@ -1445,9 +1519,15 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn compile_variant_claims(&mut self, binding: &'a Binding) -> Result<()> {
-        let contracts: Vec<Option<&'a Spanned<Contract>>> = std::iter::once(binding.contract.as_ref())
-            .chain(binding.alternatives.iter().map(|alt| alt.value.contract.as_ref()))
-            .collect();
+        let contracts: Vec<Option<&'a Spanned<Contract>>> =
+            std::iter::once(binding.contract.as_ref())
+                .chain(
+                    binding
+                        .alternatives
+                        .iter()
+                        .map(|alt| alt.value.contract.as_ref()),
+                )
+                .collect();
         let members = self.proof.variants.clone();
         if members.len() != contracts.len() {
             return Ok(());
@@ -1467,12 +1547,23 @@ impl<'a> Checker<'a> {
             let mark = self.proof.names.len();
             // The slot after the parameters is the result (named by the binder when there is one);
             // the named payload fields of the variant follow, in order.
-            self.proof.names.push((binding.result_binder.as_ref().map_or("", |b| b.value.as_str()), result));
+            self.proof.names.push((
+                binding
+                    .result_binder
+                    .as_ref()
+                    .map_or("", |b| b.value.as_str()),
+                result,
+            ));
             let fields = self.named_payload_fields(member)?;
             let mut field_values = Vec::new();
             for (name, ty) in fields {
-                if self.proof.names[..mark].iter().any(|(other, _)| *other == name) {
-                    let detail = format!("the payload field `{name}` has the name of a parameter; rename one");
+                if self.proof.names[..mark]
+                    .iter()
+                    .any(|(other, _)| *other == name)
+                {
+                    let detail = format!(
+                        "the payload field `{name}` has the name of a parameter; rename one"
+                    );
                     return Err(self.explain(SourceCheckError::Duplicate, detail));
                 }
                 let value = self.input_value(ty)?;
@@ -1488,16 +1579,20 @@ impl<'a> Checker<'a> {
                     while let Some(part) = parts.pop() {
                         match &part.value {
                             Expr::Group(inner) => parts.push(inner),
-                            Expr::Binary { left, operator, right }
-                                if operator.value == BinaryOperator::And =>
-                            {
+                            Expr::Binary {
+                                left,
+                                operator,
+                                right,
+                            } if operator.value == BinaryOperator::And => {
                                 parts.push(right);
                                 parts.push(left);
                             }
                             _ => {
                                 let before = post.len();
                                 match self.relation_constraint(part, &names, &mut post) {
-                                    Err(SourceCheckError::Budget) => return Err(SourceCheckError::Budget),
+                                    Err(SourceCheckError::Budget) => {
+                                        return Err(SourceCheckError::Budget);
+                                    }
                                     Ok(()) => {}
                                     Err(_) => post.truncate(before),
                                 }

@@ -14,9 +14,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ast::{SourceFile, SpanId};
 use diagnostic::Diagnostic;
 use flask::{DependencyKind, FlaskConfig, MANIFEST_NAME};
-use ast::{SourceFile, SpanId};
 
 pub use check::{CheckedPackage, FlawKind, ModuleFlaw, PackageError, PackageReport};
 pub use graph::{GraphError, GraphLimits, PackageGraph};
@@ -233,7 +233,9 @@ impl Package {
                         text,
                         diagnostics,
                     });
-                    files.push(parser::parse_strict_file("", index as u32).expect("an empty file parses"));
+                    files.push(
+                        parser::parse_strict_file("", index as u32).expect("an empty file parses"),
+                    );
                 }
             }
         }
@@ -255,7 +257,9 @@ impl Package {
         let replaced = if self.overlay.is_empty() {
             None
         } else {
-            fs::canonicalize(path).ok().and_then(|canonical| self.overlay.get(&canonical))
+            fs::canonicalize(path)
+                .ok()
+                .and_then(|canonical| self.overlay.get(&canonical))
         };
         let bytes = match replaced {
             Some(text) => text.len() as u64,
@@ -341,4 +345,3 @@ fn source_paths(
     paths.sort();
     Ok(paths)
 }
-

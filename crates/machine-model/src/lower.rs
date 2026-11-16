@@ -10,8 +10,8 @@
 //! leaf function needs no frame. Every lowering is checked against the semantics before
 //! it is returned.
 
-use typecheck::{CheckedSourceBody, CheckedSourceBodyKind, CheckedSourceFunction, SourceType};
 use num_traits::ToPrimitive;
+use typecheck::{CheckedSourceBody, CheckedSourceBodyKind, CheckedSourceFunction, SourceType};
 
 use crate::encode::Convention;
 use crate::instruction::{Instruction, Reg};

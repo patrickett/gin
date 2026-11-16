@@ -1,6 +1,5 @@
 //! Limits and target shared by the direct checker.
 
-
 /// The machine being compiled for, as `#target` reports it while compiling.
 ///
 /// The compiler knows only these primitive facts. Anything else about the target, such as the

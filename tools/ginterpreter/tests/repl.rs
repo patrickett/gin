@@ -9,10 +9,18 @@ fn repl(input: &str) -> (String, String) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{output:?}");
-    (String::from_utf8(output.stdout).unwrap(), String::from_utf8(output.stderr).unwrap())
+    (
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
 }
 
 #[test]
@@ -36,12 +44,22 @@ fn declarations_expressions_flaws_holes_and_commands() {
     assert!(out.contains("ok: added fn five/0"), "{out}");
     assert!(out.contains("6 : 6 to 6"), "{out}");
     assert!(out.lines().any(|l| l == "6 to 6"), "{out}");
-    assert!(out.contains("rejected: 1 flaw(s); the session is unchanged"), "{out}");
+    assert!(
+        out.contains("rejected: 1 flaw(s); the session is unchanged"),
+        "{out}"
+    );
     assert!(out.contains("ok: added fn h/1"), "{out}");
     // Positions are in the accumulated session source (`five` and the rejected text precede it).
-    assert!(out.lines().any(|l| l.starts_with("hole in h at ") && l.ends_with(":12: expected 0 to 9")), "{out}");
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("hole in h at ") && l.ends_with(":12: expected 0 to 9")),
+        "{out}"
+    );
     assert!(out.contains("known: 5 <= n <= 9"), "{out}");
-    assert!(out.contains("function five(") && out.contains("function h("), "{out}");
+    assert!(
+        out.contains("function five(") && out.contains("function h("),
+        "{out}"
+    );
     // `#bogus` is not a command, so it is the language's, and the language does not know it.
     assert!(err.contains("bogus"), "{err}");
     assert!(out.contains("session cleared"), "{out}");
@@ -51,7 +69,10 @@ fn declarations_expressions_flaws_holes_and_commands() {
     assert!(err.contains("source-check-type"), "{err}");
     assert!(err.contains("source-check-unknown-name"), "{err}");
     assert!(err.contains("in `missing()`"), "{err}");
-    assert!(!err.contains("__gin_eval"), "the wrapper is not shown: {err}");
+    assert!(
+        !err.contains("__gin_eval"),
+        "the wrapper is not shown: {err}"
+    );
     assert!(err.contains("source-check-hole"), "{err}");
 }
 
@@ -93,7 +114,10 @@ fn directives_in_expressions_stay_the_languages_and_commands_are_by_name() {
     ));
     assert!(out.contains("4 : 4 to 4"), "{out}");
     assert!(out.contains("3 : 3 to 3"), "{out}");
-    assert!(out.contains("7 : 7 to 7"), "a marker line still starts a declaration: {out}");
+    assert!(
+        out.contains("7 : 7 to 7"),
+        "a marker line still starts a declaration: {out}"
+    );
     assert!(out.contains("0 flaw(s), 0 warning(s)"), "{out}");
     // The `:` spelling is gone: it is not Gin, so it is a syntax error, not a command.
     assert!(err.contains("parse-"), "{err}");
@@ -105,6 +129,12 @@ fn eval_and_check_are_explicit_forms() {
     let (out, _) = repl("five() in 0 to 9: 5\n$eval five() + 1\n$type five()\n$check\n$help\n");
     assert!(out.contains("6 : 6 to 6"), "{out}");
     assert!(out.lines().any(|l| l == "5 to 5"), "{out}");
-    assert!(out.contains("Commands start with `$`; `#` is the language's"), "{out}");
-    assert!(!out.contains(" :inspect") && !out.contains("\n  :"), "{out}");
+    assert!(
+        out.contains("Commands start with `$`; `#` is the language's"),
+        "{out}"
+    );
+    assert!(
+        !out.contains(" :inspect") && !out.contains("\n  :"),
+        "{out}"
+    );
 }

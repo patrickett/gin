@@ -265,10 +265,7 @@ rebuild_pair(element Type, left Slot(element), right Slot(element)) Pair(element
 "
     );
     check("example.pair", &source, &[]).unwrap();
-    let duplicated = source.replace(
-        "right: .Full(right_value)",
-        "right: .Full(left_value)",
-    );
+    let duplicated = source.replace("right: .Full(right_value)", "right: .Full(left_value)");
     assert_ne!(duplicated, source);
     assert_eq!(
         check("example.pair", &duplicated, &[]).unwrap_err(),

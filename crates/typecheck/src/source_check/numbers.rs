@@ -76,7 +76,10 @@ impl<'a> Checker<'a> {
         Ok(output)
     }
 
-    fn parameter_range(&mut self, parameter: &'a Spanned<Parameter>) -> Result<Option<(I256, I256)>> {
+    fn parameter_range(
+        &mut self,
+        parameter: &'a Spanned<Parameter>,
+    ) -> Result<Option<(I256, I256)>> {
         let Some(annotation) = parameter.value.annotation.as_ref() else {
             return Ok(None);
         };
@@ -161,7 +164,11 @@ impl<'a> Checker<'a> {
         if self.proof.numbers.is_empty() {
             return None;
         }
-        let index = self.proof.generics.iter().position(|other| *other == name)? as u32;
+        let index = self
+            .proof
+            .generics
+            .iter()
+            .position(|other| *other == name)? as u32;
         self.proof
             .numbers
             .iter()
@@ -210,7 +217,11 @@ impl<'a> Checker<'a> {
         Ok(Some(*ty))
     }
 
-    pub(super) fn sized_array(&mut self, element: SourceType, number: SourceType) -> Result<SourceType> {
+    pub(super) fn sized_array(
+        &mut self,
+        element: SourceType,
+        number: SourceType,
+    ) -> Result<SourceType> {
         self.intern_instance(CheckedSourceInstanceHead::Sized, vec![element, number])
     }
 
@@ -233,7 +244,10 @@ impl<'a> Checker<'a> {
         let (SourceType::Array { id: a }, SourceType::Array { id: b }) = (left, right) else {
             return false;
         };
-        let (a, b) = (&self.module.instances[a as usize], &self.module.instances[b as usize]);
+        let (a, b) = (
+            &self.module.instances[a as usize],
+            &self.module.instances[b as usize],
+        );
         let dynamic = |head| {
             matches!(
                 head,
@@ -297,14 +311,16 @@ impl<'a> Checker<'a> {
                         return Err(self.explain(SourceCheckError::Type, detail));
                     }
                     if a < lower || a > upper {
-                        let detail = format!("{a} is outside the range {lower} to {upper} this parameter accepts");
+                        let detail = format!(
+                            "{a} is outside the range {lower} to {upper} this parameter accepts"
+                        );
                         return Err(self.explain(SourceCheckError::Type, detail));
                     }
                 }
                 (Some((lower, upper)), generic @ SourceType::Generic { .. }) => {
-                    let inside = self.is_number_generic(generic).is_some_and(|number| {
-                        number.lower >= lower && number.upper <= upper
-                    });
+                    let inside = self
+                        .is_number_generic(generic)
+                        .is_some_and(|number| number.lower >= lower && number.upper <= upper);
                     if !inside {
                         let detail = "this is not a number within the parameter's range".to_owned();
                         return Err(self.explain(SourceCheckError::Type, detail));
@@ -314,7 +330,9 @@ impl<'a> Checker<'a> {
                     let detail = "this parameter takes a number, not a type".to_owned();
                     return Err(self.explain(SourceCheckError::Type, detail));
                 }
-                (None, SourceType::Integer { lower, upper }) if !ranges.is_empty() && lower == upper => {
+                (None, SourceType::Integer { lower, upper })
+                    if !ranges.is_empty() && lower == upper =>
+                {
                     let detail = "this parameter takes a type, not a number".to_owned();
                     return Err(self.explain(SourceCheckError::Type, detail));
                 }
@@ -332,7 +350,10 @@ impl<'a> Checker<'a> {
             .iter()
             .position(|other| *other == name)
             .ok_or(SourceCheckError::UnknownName)? as u32;
-        if self.is_number_generic(SourceType::Generic { index }).is_none() {
+        if self
+            .is_number_generic(SourceType::Generic { index })
+            .is_none()
+        {
             return Err(SourceCheckError::UnknownName);
         }
         Ok(Term::Number(index))
@@ -372,7 +393,9 @@ impl<'a> Checker<'a> {
                         constraint.right = Term::Identity(identity);
                     }
                     _ => {
-                        let detail = "a claim over a number parameter needs the number the call supplies".to_owned();
+                        let detail =
+                            "a claim over a number parameter needs the number the call supplies"
+                                .to_owned();
                         return Err(self.explain(SourceCheckError::Unsupported, detail));
                     }
                 }
@@ -387,16 +410,19 @@ impl<'a> Checker<'a> {
 /// as opposed to using the ones its generic type declares.
 pub(super) fn writes_type_parameters(method: &Binding) -> bool {
     method.parameters.as_ref().is_some_and(|parameters| {
-        parameters.value.iter().any(|parameter| match &parameter.value.annotation {
-            None => parameter.value.name.value != "self",
-            Some(annotation) => match &annotation.value {
-                Annotation::Bound { .. } => true,
-                Annotation::Expression(expression) => {
-                    matches!(&expression.value, Expr::Name(name) if name == "Type")
-                }
-                _ => false,
-            },
-        })
+        parameters
+            .value
+            .iter()
+            .any(|parameter| match &parameter.value.annotation {
+                None => parameter.value.name.value != "self",
+                Some(annotation) => match &annotation.value {
+                    Annotation::Bound { .. } => true,
+                    Annotation::Expression(expression) => {
+                        matches!(&expression.value, Expr::Name(name) if name == "Type")
+                    }
+                    _ => false,
+                },
+            })
     })
 }
 
@@ -408,7 +434,12 @@ impl<'a> Checker<'a> {
         names: &[&str],
         output: &mut Vec<Constraint>,
     ) -> Result<()> {
-        let Expr::Binary { left, operator, right } = &relation.value else {
+        let Expr::Binary {
+            left,
+            operator,
+            right,
+        } = &relation.value
+        else {
             return Err(SourceCheckError::Unsupported);
         };
         self.child(relation.span_id, left.span_id)?;
@@ -417,7 +448,11 @@ impl<'a> Checker<'a> {
         self.comparison(operator)?;
         // `address % 4096 = 0`: the parameter is a multiple of the modulus.
         if operator.value == BinaryOperator::Equal
-            && let Expr::Binary { left: inner, operator: modulo, right: modulus } = &left.value
+            && let Expr::Binary {
+                left: inner,
+                operator: modulo,
+                right: modulus,
+            } = &left.value
             && modulo.value == BinaryOperator::Remainder
             && let Expr::Name(name) = &inner.value
             && self.constant_expression(right)? == I256::ZERO
@@ -454,18 +489,41 @@ impl<'a> Checker<'a> {
         }
         // `buffer.length < cap`: a field of a parameter on the left.
         if let Expr::Member { base, name: field } = &left.value {
-            let Term::Path { slot, field, deeper } = self.path_term(left, base, field, names)? else {
+            let Term::Path {
+                slot,
+                field,
+                deeper,
+            } = self.path_term(left, base, field, names)?
+            else {
                 return Err(SourceCheckError::Malformed);
             };
             // A deeper path on the left (`self.storage.length < cap`) is a term, not a field.
             if !deeper.is_empty() {
-                let term = Term::Path { slot, field, deeper };
+                let term = Term::Path {
+                    slot,
+                    field,
+                    deeper,
+                };
                 let right = self.contract_term(right, names)?;
-                output.push(Constraint { left: 0, left_field: None, left_term: Some(term), modulus: None, operator: operator.value, right });
+                output.push(Constraint {
+                    left: 0,
+                    left_field: None,
+                    left_term: Some(term),
+                    modulus: None,
+                    operator: operator.value,
+                    right,
+                });
                 return Ok(());
             }
             let right = self.contract_term(right, names)?;
-            output.push(Constraint { left: slot, left_field: Some(field), left_term: None, modulus: None, operator: operator.value, right });
+            output.push(Constraint {
+                left: slot,
+                left_field: Some(field),
+                left_term: None,
+                modulus: None,
+                operator: operator.value,
+                right,
+            });
             return Ok(());
         }
         let Expr::Name(name) = &left.value else {
@@ -477,7 +535,14 @@ impl<'a> Checker<'a> {
             .position(|other| *other == name)
             .ok_or(SourceCheckError::UnknownName)?;
         let right = self.contract_term(right, names)?;
-        output.push(Constraint { left: slot, left_field: None, left_term: None, modulus: None, operator: operator.value, right });
+        output.push(Constraint {
+            left: slot,
+            left_field: None,
+            left_term: None,
+            modulus: None,
+            operator: operator.value,
+            right,
+        });
         Ok(())
     }
 
@@ -494,16 +559,27 @@ impl<'a> Checker<'a> {
         self.child(expression.span_id, field.span_id)?;
         self.name(field)?;
         // `self.storage.length`: the path to `storage`, then `length` in its type.
-        if let Expr::Member { base: inner, name: inner_field } = &base.value {
-            let Term::Path { slot, field: first, mut deeper } =
-                self.path_term(base, inner, inner_field, names)?
+        if let Expr::Member {
+            base: inner,
+            name: inner_field,
+        } = &base.value
+        {
+            let Term::Path {
+                slot,
+                field: first,
+                mut deeper,
+            } = self.path_term(base, inner, inner_field, names)?
             else {
                 return Err(SourceCheckError::Malformed);
             };
             let ty = self.path_type(slot, first, &deeper)?;
             let more = self.resolve_member_path(ty, &field.value)?;
             deeper.extend(more);
-            return Ok(Term::Path { slot, field: first, deeper });
+            return Ok(Term::Path {
+                slot,
+                field: first,
+                deeper,
+            });
         }
         let Expr::Name(root) = &base.value else {
             return Err(SourceCheckError::Unsupported);
@@ -514,7 +590,11 @@ impl<'a> Checker<'a> {
             .position(|other| *other == root)
             .ok_or(SourceCheckError::UnknownName)?;
         // The parameters being declared are the first `names.len()` of `proof.names`.
-        let known = self.proof.names.get(slot).filter(|(name, _)| *name == root.as_str());
+        let known = self
+            .proof
+            .names
+            .get(slot)
+            .filter(|(name, _)| *name == root.as_str());
         let Some((_, value)) = known else {
             // A claim written on a type's own field: `cell Cell and cell.count = 1`.
             if self.claim_schema.is_some() {
@@ -532,7 +612,10 @@ impl<'a> Checker<'a> {
         let own_schema = self.proof.receiver_schema == Some(schema);
         // A field is read directly only by its own type; any other claim names an accessor.
         let mut written = field.value.clone();
-        let direct = layout.fields.iter().position(|candidate| candidate.name == written);
+        let direct = layout
+            .fields
+            .iter()
+            .position(|candidate| candidate.name == written);
         if direct.is_none() {
             self.charge(self.accessors.len())?;
             let unfolded = self
@@ -561,7 +644,11 @@ impl<'a> Checker<'a> {
                     }
                     deeper.extend(path);
                 }
-                return Ok(Term::Path { slot, field: first as u32, deeper });
+                return Ok(Term::Path {
+                    slot,
+                    field: first as u32,
+                    deeper,
+                });
             }
         }
         let layout = &self.module.layouts[schema].schema;
@@ -576,7 +663,11 @@ impl<'a> Checker<'a> {
         if direct.is_some() && layout.fields[position].private && !own_schema {
             return Err(SourceCheckError::Privacy);
         }
-        Ok(Term::Path { slot, field: position as u32, deeper: Vec::new() })
+        Ok(Term::Path {
+            slot,
+            field: position as u32,
+            deeper: Vec::new(),
+        })
     }
 
     /// The scalar a `Term::Number` stands for inside the method that declared it.
@@ -655,16 +746,12 @@ pub(super) fn names_array_length(binding: &Binding, name: &str) -> bool {
         Annotation::Refined { base: Some(e), .. } => within(e, name, 0),
         _ => false,
     };
-    binding
-        .parameters
-        .as_ref()
-        .is_some_and(|parameters| {
-            parameters
-                .value
-                .iter()
-                .any(|p| p.value.annotation.as_ref().is_some_and(annotated))
-        })
-        || binding.annotation.as_ref().is_some_and(annotated)
+    binding.parameters.as_ref().is_some_and(|parameters| {
+        parameters
+            .value
+            .iter()
+            .any(|p| p.value.annotation.as_ref().is_some_and(annotated))
+    }) || binding.annotation.as_ref().is_some_and(annotated)
 }
 
 impl<'a> Checker<'a> {
@@ -673,11 +760,17 @@ impl<'a> Checker<'a> {
     /// yet); `member` is one of its fields, or an inline accessor that returns one. A private
     /// field is named only through its accessor.
     fn schema_path_term(&mut self, slot: usize, member: &'a Name) -> Result<Term> {
-        let binding = *self.claim_fields.get(slot).ok_or(SourceCheckError::Unsupported)?;
+        let binding = *self
+            .claim_fields
+            .get(slot)
+            .ok_or(SourceCheckError::Unsupported)?;
         let annotation = binding.annotation.as_ref().ok_or(SourceCheckError::Type)?;
         let base = match &annotation.value {
             Annotation::Expression(expression) => expression,
-            Annotation::Refined { base: Some(expression), .. } => expression,
+            Annotation::Refined {
+                base: Some(expression),
+                ..
+            } => expression,
             _ => return Err(SourceCheckError::Unsupported),
         };
         let head = match &base.value {
@@ -690,23 +783,21 @@ impl<'a> Checker<'a> {
         };
         self.charge(self.module.schemas.len())?;
         // (name, private) of each field of the type, local or imported.
-        let local = self
-            .module
-            .schemas
-            .iter()
-            .position(|declaration| declaration.name.value == *head && matches!(declaration.body.value, TypeBody::Has(_)));
+        let local = self.module.schemas.iter().position(|declaration| {
+            declaration.name.value == *head && matches!(declaration.body.value, TypeBody::Has(_))
+        });
         let fields: Vec<(String, bool)> = match local {
-            Some(target) => self
-                .fields_of(self.module.schemas[target])?
-                .iter()
-                .map(|field| {
-                    let private = field
-                        .attributes
-                        .iter()
-                        .any(|attribute| matches!(attribute.value, FieldAttribute::Private { .. }));
-                    (field.name.value.clone(), private)
-                })
-                .collect(),
+            Some(target) => {
+                self.fields_of(self.module.schemas[target])?
+                    .iter()
+                    .map(|field| {
+                        let private = field.attributes.iter().any(|attribute| {
+                            matches!(attribute.value, FieldAttribute::Private { .. })
+                        });
+                        (field.name.value.clone(), private)
+                    })
+                    .collect()
+            }
             None => {
                 // An imported type: its checked layout lists the fields.
                 self.charge(self.module.type_names.len())?;
@@ -720,7 +811,11 @@ impl<'a> Checker<'a> {
                 if layout.kind != AggregateKind::Record {
                     return Err(SourceCheckError::Unsupported);
                 }
-                layout.fields.iter().map(|field| (field.name.clone(), field.private)).collect()
+                layout
+                    .fields
+                    .iter()
+                    .map(|field| (field.name.clone(), field.private))
+                    .collect()
             }
         };
         let direct = fields.iter().position(|(name, _)| *name == member.value);
@@ -741,14 +836,22 @@ impl<'a> Checker<'a> {
         if direct.is_some() && fields[position].1 && !own {
             return Err(SourceCheckError::Privacy);
         }
-        Ok(Term::Path { slot, field: position as u32, deeper: Vec::new() })
+        Ok(Term::Path {
+            slot,
+            field: position as u32,
+            deeper: Vec::new(),
+        })
     }
 }
 
 impl<'a> Checker<'a> {
     /// The type at `slot`'s `first` field and then `deeper` fields.
     fn path_type(&mut self, slot: usize, first: u32, deeper: &[u32]) -> Result<SourceType> {
-        let (_, value) = *self.proof.names.get(slot).ok_or(SourceCheckError::Unsupported)?;
+        let (_, value) = *self
+            .proof
+            .names
+            .get(slot)
+            .ok_or(SourceCheckError::Unsupported)?;
         let mut ty = self.step_type(value.ty, first)?;
         for next in deeper {
             ty = self.step_type(ty, *next)?;

@@ -372,8 +372,7 @@ fn manual_asts_cannot_erase_or_reclassify_written_sequence_elements() {
         Err(SourceCheckError::Malformed)
     );
 
-    let mut grouped =
-        parser::parse_strict("Marker has\nf Marker: return (Marker,)\n").unwrap();
+    let mut grouped = parser::parse_strict("Marker has\nf Marker: return (Marker,)\n").unwrap();
     let returned = returned_expression(&mut grouped);
     let Expr::Sequence(sequence) = &returned.value else {
         panic!("singleton sequence");

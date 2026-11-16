@@ -329,9 +329,15 @@ impl Frame {
                 let typed = std::mem::take(&mut self.argument_typed);
                 cursor.node(
                     if typed {
-                        Argument::Typed { name, annotation: value.expression }
+                        Argument::Typed {
+                            name,
+                            annotation: value.expression,
+                        }
                     } else {
-                        Argument::Named { name, value: value.expression }
+                        Argument::Named {
+                            name,
+                            value: value.expression,
+                        }
                     },
                     start,
                     end,
@@ -439,13 +445,12 @@ impl Cursor<'_, '_> {
                 continue;
             }
             // `is` ends a condition's subject only when the subject is a single operand.
-            let at_end = if matches!(end, ExpressionEnd::Condition)
-                && self.current() == Some(Token::Is)
-            {
-                !frame.connective_pending() && frame.prefixes.is_empty()
-            } else {
-                end.matches(self.current())
-            };
+            let at_end =
+                if matches!(end, ExpressionEnd::Condition) && self.current() == Some(Token::Is) {
+                    !frame.connective_pending() && frame.prefixes.is_empty()
+                } else {
+                    end.matches(self.current())
+                };
             if !nested && (frame.layout_end || at_end) {
                 return frame.finish_root(self);
             }
@@ -474,7 +479,9 @@ impl Cursor<'_, '_> {
             Some(Token::When) if frame.needs_operand() => self.open_case(frames, end)?,
             Some(Token::Not) if frame.needs_operand() && end.is_value() => {
                 let keyword = self.advance()?.span_id;
-                self.check_expression_depth(u16::try_from(frames.len() / 4 + 2).unwrap_or(u16::MAX))?;
+                self.check_expression_depth(
+                    u16::try_from(frames.len() / 4 + 2).unwrap_or(u16::MAX),
+                )?;
                 frames.push(Frame::new(FrameKind::Not(keyword)));
             }
             Some(Token::Is) if !frame.needs_operand() && end.is_value() => self.parse_is(frame)?,
@@ -525,7 +532,11 @@ impl Cursor<'_, '_> {
                 return Err(self.error(&format!("{found} does not close the {expected} before it")));
             }
             _ if !nested => return frame.finish_root(self).map(Some),
-            _ if frame.kind.opener().is_some_and(|open| self.is_unclosed(open)) => {
+            _ if frame
+                .kind
+                .opener()
+                .is_some_and(|open| self.is_unclosed(open)) =>
+            {
                 let open = frame.kind.opener().expect("delimited");
                 self.report_unclosed(open)?;
                 return Err(self.error("unexpected here inside the unclosed delimiter"));
@@ -681,7 +692,12 @@ impl Cursor<'_, '_> {
             && !frame.needs_operand();
         self.skip_expression_newlines()?;
         // A line break ends a value, as it does a statement; a group holds one.
-        if ends_group && !matches!(self.current(), Some(Token::ParenClose | Token::BracketClose)) {
+        if ends_group
+            && !matches!(
+                self.current(),
+                Some(Token::ParenClose | Token::BracketClose)
+            )
+        {
             self.report("a line break inside `( )` ends the value; join the lines")?;
         }
         Ok(())
@@ -737,7 +753,12 @@ impl Cursor<'_, '_> {
                 break;
             };
             self.checkpoint()?;
-            let open = frames.last().expect("frame").kind.opener().expect("delimited");
+            let open = frames
+                .last()
+                .expect("frame")
+                .kind
+                .opener()
+                .expect("delimited");
             if delimiter == Token::BracketClose || delimiter == Token::ParenClose {
                 self.report_unclosed(open)?;
             }
@@ -940,7 +961,14 @@ impl Cursor<'_, '_> {
             && matches!(&frame.kind, FrameKind::Call { .. })
             && matches!(self.current(), Some(Token::Id))
             && match self.peek(1) {
-                Some(Token::Tag | Token::Ref | Token::Mut | Token::Own | Token::At | Token::BracketOpen) => true,
+                Some(
+                    Token::Tag
+                    | Token::Ref
+                    | Token::Mut
+                    | Token::Own
+                    | Token::At
+                    | Token::BracketOpen,
+                ) => true,
                 Some(Token::Id | Token::In) => in_type,
                 _ => false,
             }

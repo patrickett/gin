@@ -7,7 +7,11 @@ fn check(text: &str) -> Result<CheckedSourceFile, typecheck::SourceCheckError> {
 }
 
 fn returned_kind(checked: &CheckedSourceFile, name: &str) -> CheckedSourceBodyKind {
-    let index = checked.functions.iter().position(|f| f.name == name).unwrap();
+    let index = checked
+        .functions
+        .iter()
+        .position(|f| f.name == name)
+        .unwrap();
     let body = checked.bodies[index].clone().expect("recorded");
     let CheckedSourceBodyKind::Block { result, .. } = body.expressions[body.root as usize].kind
     else {
@@ -21,7 +25,8 @@ fn returned_kind(checked: &CheckedSourceFile, name: &str) -> CheckedSourceBodyKi
 
 #[test]
 fn a_local_then_its_name_is_the_result() {
-    let checked = check("double(n in 0 to 100) in 0 to 200:\n    twice: n + n\n    twice\n").unwrap();
+    let checked =
+        check("double(n in 0 to 100) in 0 to 200:\n    twice: n + n\n    twice\n").unwrap();
     assert!(matches!(
         returned_kind(&checked, "double"),
         CheckedSourceBodyKind::Binary { .. }
@@ -30,7 +35,8 @@ fn a_local_then_its_name_is_the_result() {
 
 #[test]
 fn a_guard_that_returns_precedes_the_tail() {
-    check("pick(n in 0 to 100) in 0 to 200:\n    when n < 50 then return n\n    n + 100\n").unwrap();
+    check("pick(n in 0 to 100) in 0 to 200:\n    when n < 50 then return n\n    n + 100\n")
+        .unwrap();
 }
 
 #[test]

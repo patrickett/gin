@@ -29,7 +29,10 @@ impl<'a> Checker<'a> {
         if self.proof.forced_types.is_some() {
             return None;
         }
-        let explicit = interface.parameters.len().checked_sub(interface.implicit_types)?;
+        let explicit = interface
+            .parameters
+            .len()
+            .checked_sub(interface.implicit_types)?;
         let supplied = written + usize::from(receiver.is_some());
         let omitted = explicit.checked_sub(supplied)?;
         let open_implicit = interface.implicit_types > 0 && receiver.is_none();
@@ -74,7 +77,10 @@ impl<'a> Checker<'a> {
             let detail = format!("`{owner}` has no function `{}`", name.value);
             return Err(self.explain(SourceCheckError::Type, detail));
         };
-        Ok(Some((function, self.module.instances[id as usize].arguments.clone())))
+        Ok(Some((
+            function,
+            self.module.instances[id as usize].arguments.clone(),
+        )))
     }
 
     pub(super) fn generic_scope(&self) -> Vec<(&'a str, SourceType)> {
@@ -82,7 +88,14 @@ impl<'a> Checker<'a> {
             .generics
             .iter()
             .enumerate()
-            .map(|(index, name)| (*name, SourceType::Generic { index: index as u32 }))
+            .map(|(index, name)| {
+                (
+                    *name,
+                    SourceType::Generic {
+                        index: index as u32,
+                    },
+                )
+            })
             .collect()
     }
 
@@ -286,7 +299,12 @@ impl<'a> Checker<'a> {
         let result = self.substitute(interface.signature.result, &types)?;
         self.note_call(expression, &types, result);
         let value = self.apply_outcomes(&interface.summaries, &actual, &types)?;
-        self.apply_effects(interface.effects.as_deref(), &expressions, &passing, &actual)?;
+        self.apply_effects(
+            interface.effects.as_deref(),
+            &expressions,
+            &passing,
+            &actual,
+        )?;
         let value = self.view_as(value, result)?;
         values.push(self.attach_result_loans(&interface, &expressions, &actual, value)?);
         Ok(())

@@ -19,7 +19,9 @@ fn accepts(tail: &str) {
 #[test]
 fn a_bare_variant_in_a_generic_record_constructor_infers_the_type_argument() {
     accepts("make(n Scalar) Buffer(Scalar): return Buffer(target: .Full(n), rest: .Empty)\n");
-    accepts("make(n Scalar) Buffer(Scalar):\n    b: Buffer(target: .Full(n), rest: .Empty)\n    return b\n");
+    accepts(
+        "make(n Scalar) Buffer(Scalar):\n    b: Buffer(target: .Full(n), rest: .Empty)\n    return b\n",
+    );
 }
 
 #[test]
@@ -27,7 +29,9 @@ fn a_qualified_variant_of_a_generic_union_infers_or_explains() {
     accepts("make(n Scalar) Slot(Scalar): return Slot.Full(n)\n");
     accepts("make(n Scalar) Slot(Scalar): return Slot.Empty\n");
     // Negative control: the payload of the wrong type is a `Type` error with a reason.
-    let text = format!("{SLOT}Other has v in 0 to 1\nmake(n Scalar) Slot(Scalar): return Slot.Full(Other(v: 1))\n");
+    let text = format!(
+        "{SLOT}Other has v in 0 to 1\nmake(n Scalar) Slot(Scalar): return Slot.Full(Other(v: 1))\n"
+    );
     let failure = run(&text).unwrap_err();
     assert_eq!(failure.error, SourceCheckError::Type);
     // With no expected type there is nothing to read the instance from: said in words.

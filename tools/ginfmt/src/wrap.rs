@@ -114,14 +114,20 @@ fn first(mut cells: Vec<Cell>) -> Vec<Cell> {
 fn split_before(piece: &Piece, kinds: &[K]) -> Option<Vec<Piece>> {
     let depth = depths(&piece.cells);
     let cuts: Vec<usize> = (1..piece.cells.len())
-        .filter(|&at| depth[at] == 0 && kinds.contains(&piece.cells[at].kind) && !is_comment(&piece.cells[at]))
+        .filter(|&at| {
+            depth[at] == 0 && kinds.contains(&piece.cells[at].kind) && !is_comment(&piece.cells[at])
+        })
         .collect();
     if cuts.is_empty() {
         return None;
     }
     let mut out = Vec::new();
     let mut start = 0;
-    for (n, &cut) in cuts.iter().chain(std::iter::once(&piece.cells.len())).enumerate() {
+    for (n, &cut) in cuts
+        .iter()
+        .chain(std::iter::once(&piece.cells.len()))
+        .enumerate()
+    {
         out.push(Piece {
             indent: piece.indent + if n == 0 { 0 } else { INDENT },
             cells: first(piece.cells[start..cut].to_vec()),
@@ -134,14 +140,20 @@ fn split_before(piece: &Piece, kinds: &[K]) -> Option<Vec<Piece>> {
 }
 
 fn leads_branch(cells: &[Cell]) -> bool {
-    cells.first().is_some_and(|c| matches!(c.kind, K::Then | K::Else))
+    cells
+        .first()
+        .is_some_and(|c| matches!(c.kind, K::Then | K::Else))
 }
 
 /// Break before `then` and `else`. Those of the line's own conditional go one level in; those of
 /// a conditional nested in a branch line up under its `when`.
 fn conditional(piece: &Piece) -> Option<Vec<Piece>> {
     let depth = depths(&piece.cells);
-    let has_when = piece.cells.iter().zip(&depth).any(|(c, &d)| d == 0 && c.kind == K::When);
+    let has_when = piece
+        .cells
+        .iter()
+        .zip(&depth)
+        .any(|(c, &d)| d == 0 && c.kind == K::When);
     // `then` ending the line already breaks there; only a `then` with more after it is cut.
     let last = piece.cells.iter().rposition(|c| !is_comment(c))?;
     let cuts: Vec<usize> = (1..=last)
@@ -181,7 +193,11 @@ fn conditional(piece: &Piece) -> Option<Vec<Piece>> {
             if cell.kind == K::Else {
                 owner.2 = true;
             }
-            indent = if owner.1 { piece.indent + INDENT } else { owner.0 };
+            indent = if owner.1 {
+                piece.indent + INDENT
+            } else {
+                owner.0
+            };
             column = indent;
         } else if at > start {
             column += cell.gap;
@@ -203,12 +219,17 @@ fn conditional(piece: &Piece) -> Option<Vec<Piece>> {
 /// `when c then a else b` as a statement or a value of its own, not an operand in brackets.
 fn vertical_conditional(piece: &Piece) -> Option<Vec<Piece>> {
     // A branch line is split again only when it starts a nested conditional: `else when ...`.
-    let nested = leads_branch(&piece.cells) && piece.cells.get(1).is_some_and(|c| c.kind == K::When);
+    let nested =
+        leads_branch(&piece.cells) && piece.cells.get(1).is_some_and(|c| c.kind == K::When);
     if piece.in_list || (leads_branch(&piece.cells) && !nested) {
         return None;
     }
     let depth = depths(&piece.cells);
-    let has_else = piece.cells.iter().zip(&depth).any(|(c, &d)| d == 0 && c.kind == K::Else);
+    let has_else = piece
+        .cells
+        .iter()
+        .zip(&depth)
+        .any(|(c, &d)| d == 0 && c.kind == K::Else);
     if has_else { conditional(piece) } else { None }
 }
 
@@ -217,7 +238,13 @@ fn declaration(piece: &Piece) -> Option<Vec<Piece>> {
         return None;
     }
     let depth = depths(&piece.cells);
-    let at_zero = |kind: K| piece.cells.iter().zip(&depth).any(|(c, &d)| d == 0 && c.kind == kind);
+    let at_zero = |kind: K| {
+        piece
+            .cells
+            .iter()
+            .zip(&depth)
+            .any(|(c, &d)| d == 0 && c.kind == kind)
+    };
     if at_zero(K::Has) {
         split_before(piece, &[K::And])
     } else if at_zero(K::Is) {
@@ -242,15 +269,21 @@ fn open_list(piece: &Piece, width: usize) -> Option<Vec<Piece>> {
     let all = pairs(&piece.cells);
     let depth = depths(&piece.cells);
     let list_like = |open: usize| {
-        piece.cells[open].kind == K::BracketOpen || (open > 0 && operand_end(piece.cells[open - 1].kind))
+        piece.cells[open].kind == K::BracketOpen
+            || (open > 0 && operand_end(piece.cells[open - 1].kind))
     };
     // `#name(...)` takes its argument on the same line.
     let directive = |open: usize| open >= 2 && piece.cells[open - 2].kind == K::Pound;
     let items = |open: usize, close: usize| {
-        1 + (open + 1..close).filter(|&at| piece.cells[at].kind == K::Comma && depth[at] == depth[open] + 1).count()
+        1 + (open + 1..close)
+            .filter(|&at| piece.cells[at].kind == K::Comma && depth[at] == depth[open] + 1)
+            .count()
     };
-    let usable: Vec<(usize, usize)> =
-        all.iter().copied().filter(|&(o, c)| list_like(o) && !directive(o) && c > o + 1).collect();
+    let usable: Vec<(usize, usize)> = all
+        .iter()
+        .copied()
+        .filter(|&(o, c)| list_like(o) && !directive(o) && c > o + 1)
+        .collect();
     // The leftmost list of several items, as Wadler's outermost group; else one that overflows.
     let chosen = usable
         .iter()
@@ -302,11 +335,28 @@ fn break_after_operator(piece: &Piece, width: usize) -> Option<Vec<Piece>> {
     let depth = depths(&piece.cells);
     let logical = |k: K| matches!(k, K::And | K::Or);
     let arithmetic = |k: K| {
-        matches!(k, K::Plus | K::Minus | K::Star | K::Slash | K::Percent | K::Ampersand | K::Pipe | K::Caret | K::ShiftLeft | K::ShiftRight)
+        matches!(
+            k,
+            K::Plus
+                | K::Minus
+                | K::Star
+                | K::Slash
+                | K::Percent
+                | K::Ampersand
+                | K::Pipe
+                | K::Caret
+                | K::ShiftLeft
+                | K::ShiftRight
+        )
     };
     let candidates = |test: &dyn Fn(K) -> bool| -> Vec<usize> {
         (1..piece.cells.len().saturating_sub(1))
-            .filter(|&at| depth[at] == 0 && test(piece.cells[at].kind) && !piece.cells[at].prefix && !is_comment(&piece.cells[at + 1]))
+            .filter(|&at| {
+                depth[at] == 0
+                    && test(piece.cells[at].kind)
+                    && !piece.cells[at].prefix
+                    && !is_comment(&piece.cells[at + 1])
+            })
             .collect()
     };
     let mut cuts = candidates(&logical);
@@ -327,8 +377,18 @@ fn break_after_operator(piece: &Piece, width: usize) -> Option<Vec<Piece>> {
     }
     let cut = fitting.unwrap_or(cuts[0]) + 1;
     Some(vec![
-        Piece { indent: piece.indent, cells: piece.cells[..cut].to_vec(), in_list: true, declaration: false },
-        Piece { indent: piece.indent + INDENT, cells: first(piece.cells[cut..].to_vec()), in_list: true, declaration: false },
+        Piece {
+            indent: piece.indent,
+            cells: piece.cells[..cut].to_vec(),
+            in_list: true,
+            declaration: false,
+        },
+        Piece {
+            indent: piece.indent + INDENT,
+            cells: first(piece.cells[cut..].to_vec()),
+            in_list: true,
+            declaration: false,
+        },
     ])
 }
 
@@ -337,7 +397,11 @@ fn break_after_operator(piece: &Piece, width: usize) -> Option<Vec<Piece>> {
 fn split_after(piece: &Piece, commas: &[usize], levels: usize) -> Vec<Piece> {
     let mut out = Vec::new();
     let mut start = 0;
-    for (n, &end) in commas.iter().chain(std::iter::once(&(piece.cells.len() - 1))).enumerate() {
+    for (n, &end) in commas
+        .iter()
+        .chain(std::iter::once(&(piece.cells.len() - 1)))
+        .enumerate()
+    {
         out.push(Piece {
             indent: piece.indent + if n == 0 { 0 } else { INDENT * levels },
             cells: first(piece.cells[start..=end].to_vec()),
@@ -356,7 +420,9 @@ fn use_list(piece: &Piece) -> Option<Vec<Piece>> {
     }
     let depth = depths(&piece.cells);
     let commas: Vec<usize> = (0..piece.cells.len().saturating_sub(1))
-        .filter(|&at| depth[at] == 0 && piece.cells[at].kind == K::Comma && !is_comment(&piece.cells[at + 1]))
+        .filter(|&at| {
+            depth[at] == 0 && piece.cells[at].kind == K::Comma && !is_comment(&piece.cells[at + 1])
+        })
         .collect();
     (!commas.is_empty()).then(|| split_after(piece, &commas, 1))
 }
@@ -370,14 +436,30 @@ fn use_list(piece: &Piece) -> Option<Vec<Piece>> {
 // boundaries, nested methods, comments, recovery and formatter idempotence before enabling output.
 fn where_list(piece: &Piece) -> Option<Vec<Piece>> {
     let depth = depths(&piece.cells);
-    let at = piece.cells.iter().zip(&depth).position(|(c, &d)| d == 0 && c.kind == K::Where)?;
+    let at = piece
+        .cells
+        .iter()
+        .zip(&depth)
+        .position(|(c, &d)| d == 0 && c.kind == K::Where)?;
     let comma_after = |from: usize, to: usize, level: usize| -> Vec<usize> {
         (from..to)
-            .filter(|&i| piece.cells[i].kind == K::Comma && depth[i] == level && i + 1 < piece.cells.len() && !is_comment(&piece.cells[i + 1]))
+            .filter(|&i| {
+                piece.cells[i].kind == K::Comma
+                    && depth[i] == level
+                    && i + 1 < piece.cells.len()
+                    && !is_comment(&piece.cells[i + 1])
+            })
             .collect()
     };
-    if piece.cells.get(at + 1).is_some_and(|c| c.kind == K::ParenOpen) {
-        let close = pairs(&piece.cells).into_iter().find(|&(o, _)| o == at + 1)?.1;
+    if piece
+        .cells
+        .get(at + 1)
+        .is_some_and(|c| c.kind == K::ParenOpen)
+    {
+        let close = pairs(&piece.cells)
+            .into_iter()
+            .find(|&(o, _)| o == at + 1)?
+            .1;
         let commas = comma_after(at + 2, close, 1);
         return (!commas.is_empty()).then(|| split_after(piece, &commas, 1));
     }
@@ -423,12 +505,21 @@ pub fn wrap(indent: usize, cells: Vec<Cell>, width: Option<usize>) -> Vec<(usize
         return vec![(indent, cells)];
     };
     let mut done = Vec::new();
-    let mut pending = vec![Piece { indent, cells, in_list: false, declaration: false }];
+    let mut pending = vec![Piece {
+        indent,
+        cells,
+        in_list: false,
+        declaration: false,
+    }];
     pending.reverse();
     let mut budget = 100_000usize;
     while let Some(piece) = pending.pop() {
         budget = budget.saturating_sub(1);
-        match if budget == 0 { None } else { step(&piece, width) } {
+        match if budget == 0 {
+            None
+        } else {
+            step(&piece, width)
+        } {
             Some(pieces) => pending.extend(pieces.into_iter().rev()),
             None => done.push((piece.indent, piece.cells)),
         }
@@ -457,7 +548,12 @@ pub fn breakable_lines(formatted: &str, width: usize) -> Vec<usize> {
         }
         let indent = line.len() - line.trim_start().len();
         if !cells.is_empty() {
-            let piece = Piece { indent, cells: first(cells), in_list: false, declaration: false };
+            let piece = Piece {
+                indent,
+                cells: first(cells),
+                in_list: false,
+                declaration: false,
+            };
             if step(&piece, width).is_some() {
                 found.push(number + 1);
             }

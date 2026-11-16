@@ -13,7 +13,12 @@ impl<'a> Checker<'a> {
                 let range = self.range_of(item.span_id);
                 let directive = matches!(
                     item.value,
-                    Item::Entry | Item::Load | Item::Store | Item::Wrap | Item::Unrestricted | Item::Instruction { .. }
+                    Item::Entry
+                        | Item::Load
+                        | Item::Store
+                        | Item::Wrap
+                        | Item::Unrestricted
+                        | Item::Instruction { .. }
                 );
                 // `#a, #b` on one line is the same two directives as on two lines.
                 let comma = previous_directive

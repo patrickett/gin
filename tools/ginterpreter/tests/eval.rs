@@ -19,19 +19,47 @@ fn stderr(output: &Output) -> &str {
 
 #[test]
 fn submissions_share_declarations_and_accept_negative_literals() {
-    let output = run(&["--eval", "five() in 0 to 9: 5", "--eval", "five() + 1", "--eval", "-1"]);
+    let output = run(&[
+        "--eval",
+        "five() in 0 to 9: 5",
+        "--eval",
+        "five() + 1",
+        "--eval",
+        "-1",
+    ]);
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(stdout(&output).contains("ok: added fn five/0"), "{}", stdout(&output));
-    assert!(stdout(&output).contains("6 : 6 to 6"), "{}", stdout(&output));
-    assert!(stdout(&output).contains("-1 : -1 to -1"), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains("ok: added fn five/0"),
+        "{}",
+        stdout(&output)
+    );
+    assert!(
+        stdout(&output).contains("6 : 6 to 6"),
+        "{}",
+        stdout(&output)
+    );
+    assert!(
+        stdout(&output).contains("-1 : -1 to -1"),
+        "{}",
+        stdout(&output)
+    );
     assert!(stderr(&output).is_empty(), "{}", stderr(&output));
 }
 
 #[test]
 fn multiline_code_is_one_submission_without_a_blank_line() {
-    let output = run(&["--eval", "answer() in 0 to 99:\n    return 40 + 2", "--eval", "answer()"]);
+    let output = run(&[
+        "--eval",
+        "answer() in 0 to 99:\n    return 40 + 2",
+        "--eval",
+        "answer()",
+    ]);
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(stdout(&output).contains("42 : 42 to 42"), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains("42 : 42 to 42"),
+        "{}",
+        stdout(&output)
+    );
 }
 
 #[test]
@@ -47,9 +75,21 @@ fn redefinition_replaces_one_declaration_and_keeps_its_siblings() {
         "second()",
     ]);
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(stdout(&output).contains("replaced fn first/0"), "{}", stdout(&output));
-    let values: Vec<&str> = stdout(&output).lines().filter(|line| line.contains(" : ")).collect();
-    assert_eq!(values, ["42 : 42 to 42", "2 : 2 to 2"], "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains("replaced fn first/0"),
+        "{}",
+        stdout(&output)
+    );
+    let values: Vec<&str> = stdout(&output)
+        .lines()
+        .filter(|line| line.contains(" : "))
+        .collect();
+    assert_eq!(
+        values,
+        ["42 : 42 to 42", "2 : 2 to 2"],
+        "{}",
+        stdout(&output)
+    );
 }
 
 #[test]
@@ -63,16 +103,33 @@ fn a_flaw_fails_the_run_but_a_later_submission_can_repair_it() {
         "missing()",
     ]);
     assert!(!output.status.success());
-    assert!(stderr(&output).contains("source-check-unknown-name"), "{}", stderr(&output));
-    assert!(stdout(&output).contains("4 : 4 to 4"), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains("source-check-unknown-name"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        stdout(&output).contains("4 : 4 to 4"),
+        "{}",
+        stdout(&output)
+    );
 }
 
 #[test]
 fn a_rejected_declaration_fails_the_run_and_leaves_the_session_unchanged() {
-    let output = run(&["--eval", "bad(n in 0 to 9) in 0 to 9: return n - 3", "--eval", "bad(5)"]);
+    let output = run(&[
+        "--eval",
+        "bad(n in 0 to 9) in 0 to 9: return n - 3",
+        "--eval",
+        "bad(5)",
+    ]);
     assert!(!output.status.success());
     assert!(stdout(&output).contains("rejected"), "{}", stdout(&output));
-    assert!(stderr(&output).contains("source-check-type"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("source-check-type"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]
@@ -98,5 +155,9 @@ fn a_command_is_a_submission_and_quit_ends_the_batch() {
 fn eval_and_jsonl_are_exclusive() {
     let output = run(&["--jsonl", "--eval", "1"]);
     assert!(!output.status.success());
-    assert!(stderr(&output).contains("cannot be used with"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("cannot be used with"),
+        "{}",
+        stderr(&output)
+    );
 }

@@ -45,7 +45,12 @@ fn core_int_imports_the_shared_arithmetic_failure() {
         "use core.ops Arithmetic",
     );
     fs::write(&unsigned, without).unwrap();
-    let Err(PackageError::Check { module, path, failure }) = check_all(copied.path()) else {
+    let Err(PackageError::Check {
+        module,
+        path,
+        failure,
+    }) = check_all(copied.path())
+    else {
         panic!("ArithmeticFailure is declared in core.ops and must be imported to be used");
     };
     assert_eq!(module, "core.int");

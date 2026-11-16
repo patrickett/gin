@@ -8,8 +8,8 @@ use serde_json::{Value as Json, json};
 use typecheck::{CheckedSourceBodyKind, CheckedSourceModule};
 
 use crate::check::{Checked, SESSION_FILE, check_package, check_text, show_type};
-use crate::image::Image;
 use crate::flaw::Flaw;
+use crate::image::Image;
 use crate::source::{Split, split};
 
 /// What a declaration submission did.
@@ -40,13 +40,20 @@ pub enum Arg {
 
 pub enum EvalWhat {
     Expression(String),
-    Call { function: String, arguments: Vec<Arg> },
+    Call {
+        function: String,
+        arguments: Vec<Arg>,
+    },
     /// The `#entry` function.
     Entry,
 }
 
 pub enum EvalOutcome {
-    Value { json: Json, display: String, ty: String },
+    Value {
+        json: Json,
+        display: String,
+        ty: String,
+    },
     /// Not known at compile time, and exactly why.
     Unknown { reason: Json, text: String },
     /// The program (or the expression) has flaws; nothing was run.
@@ -114,7 +121,13 @@ impl Session {
         self.ensure_current();
         let checked = self.current.take().expect("current");
         let image = Image::build(&checked);
-        let kept = |i: usize| Some(self.cache.values().any(|(h, _)| *h == image.closure_of_name(&image.defs[i].name)));
+        let kept = |i: usize| {
+            Some(
+                self.cache
+                    .values()
+                    .any(|(h, _)| *h == image.closure_of_name(&image.defs[i].name)),
+            )
+        };
         let json = crate::inspect::image_json(&checked, &image, &kept, self.revision);
         self.current = Some(checked);
         (json, self.revision)
@@ -176,11 +189,16 @@ impl Session {
             Ok(Split::Declarations(parts)) => parts,
             Ok(Split::Empty) => Vec::new(),
             Ok(Split::Expression(_)) => {
-                return Err(vec![message_flaw("a declaration was expected, found an expression; use eval")]);
+                return Err(vec![message_flaw(
+                    "a declaration was expected, found an expression; use eval",
+                )]);
             }
             Err(diagnostics) => {
                 let text: std::sync::Arc<str> = std::sync::Arc::from(source);
-                return Err(diagnostics.iter().map(|d| crate::flaw::from_diagnostic("parse", d, "<submission>", &text, &[])).collect());
+                return Err(diagnostics
+                    .iter()
+                    .map(|d| crate::flaw::from_diagnostic("parse", d, "<submission>", &text, &[]))
+                    .collect());
             }
         };
         let mut next = self.decls.clone();
@@ -197,13 +215,25 @@ impl Session {
                 }
             }
         }
-        let joined: String = next.iter().map(|(_, t)| format!("{}\n\n", t.trim_end())).collect();
+        let joined: String = next
+            .iter()
+            .map(|(_, t)| format!("{}\n\n", t.trim_end()))
+            .collect();
         let checked = check_text(SESSION_FILE, &joined);
         let unchanged = || (Vec::new(), Vec::new());
         if !checked.flaws.is_empty() {
             self.last_flaws = checked.flaws.clone();
             let (changed, kept) = unchanged();
-            return Ok(Declared { accepted: false, changed, kept, revision: self.revision, added, replaced, flaws: checked.flaws, warnings: checked.warnings });
+            return Ok(Declared {
+                accepted: false,
+                changed,
+                kept,
+                revision: self.revision,
+                added,
+                replaced,
+                flaws: checked.flaws,
+                warnings: checked.warnings,
+            });
         }
         // What this declaration changed in the image: a definition whose own text or whose
         // dependencies differ is new state; every other keeps what was derived for it.
@@ -230,16 +260,32 @@ impl Session {
         self.revision += 1;
         let warnings = checked.warnings.clone();
         self.current = Some(checked);
-        Ok(Declared { accepted: true, changed, kept, revision: self.revision, added, replaced, flaws: Vec::new(), warnings })
+        Ok(Declared {
+            accepted: true,
+            changed,
+            kept,
+            revision: self.revision,
+            added,
+            replaced,
+            flaws: Vec::new(),
+            warnings,
+        })
     }
 
     /// Remove a declaration by key or by name (all with that name).
     pub fn remove(&mut self, name: &str) -> Vec<String> {
         self.current = None;
         self.revision += 1;
-        let (keep, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.decls).into_iter().partition(|(key, _)| {
-            key != name && !key.split_whitespace().nth(1).is_some_and(|n| n.split('/').next() == Some(name))
-        });
+        let (keep, gone): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.decls)
+                .into_iter()
+                .partition(|(key, _)| {
+                    key != name
+                        && !key
+                            .split_whitespace()
+                            .nth(1)
+                            .is_some_and(|n| n.split('/').next() == Some(name))
+                });
         self.decls = keep;
         gone.into_iter().map(|(key, _)| key).collect()
     }
@@ -254,7 +300,11 @@ impl Session {
             return checked
                 .decls
                 .iter()
-                .map(|d| ScopeEntry { kind: d.kind, name: d.name.clone(), signature: d.key.clone() })
+                .map(|d| ScopeEntry {
+                    kind: d.kind,
+                    name: d.name.clone(),
+                    signature: d.key.clone(),
+                })
                 .collect();
         };
         scope_of(module)
@@ -280,12 +330,28 @@ impl Session {
         };
         match what {
             EvalWhat::Expression(expression) => eval_expression(&base, expression),
-            EvalWhat::Call { function, arguments } => {
+            EvalWhat::Call {
+                function,
+                arguments,
+            } => {
                 let ty = declared_result(&module, function);
-                typed(run(vec![module], |i| call(i, function, arguments), arguments), ty)
+                typed(
+                    run(vec![module], |i| call(i, function, arguments), arguments),
+                    ty,
+                )
             }
             EvalWhat::Entry => {
-                let ty = module.checked().entry.map(|e| show_type(module.checked(), module.checked().functions[e as usize].result, &[])).unwrap_or_default();
+                let ty = module
+                    .checked()
+                    .entry
+                    .map(|e| {
+                        show_type(
+                            module.checked(),
+                            module.checked().functions[e as usize].result,
+                            &[],
+                        )
+                    })
+                    .unwrap_or_default();
                 typed(run(vec![module], |i| i.run_entry(), &[]), ty)
             }
         }
@@ -311,9 +377,10 @@ pub(crate) fn derive(checked: &Checked, name: &str) -> Json {
     let head = name.split('(').next().unwrap_or(name).trim();
     let mut fresh = crate::inspect::inspect(checked, name);
     if fresh["kind"] == "function"
-        && let Some(value) = crate::inspect::value_of_function(checked, head) {
-            fresh["value"] = value;
-        }
+        && let Some(value) = crate::inspect::value_of_function(checked, head)
+    {
+        fresh["value"] = value;
+    }
     fresh
 }
 
@@ -327,14 +394,39 @@ fn scope_of(module: &CheckedSourceModule) -> Vec<ScopeEntry> {
     let file = module.checked();
     let mut out = Vec::new();
     for (index, f) in file.functions.iter().enumerate() {
-        if module.function_home(index).is_some_and(|(home, own)| home == module.name() && own as usize == index) && !f.name.starts_with("__gin_") {
-            let params = f.parameters.iter().map(|t| show_type(file, *t, &f.type_parameters)).collect::<Vec<_>>().join(", ");
-            let types = if f.type_parameters.is_empty() { String::new() } else { format!("[{}]", f.type_parameters.join(", ")) };
-            out.push(ScopeEntry { kind: "function", name: f.name.clone(), signature: format!("{}{types}({params}) -> {}", f.name, show_type(file, f.result, &f.type_parameters)) });
+        if module
+            .function_home(index)
+            .is_some_and(|(home, own)| home == module.name() && own as usize == index)
+            && !f.name.starts_with("__gin_")
+        {
+            let params = f
+                .parameters
+                .iter()
+                .map(|t| show_type(file, *t, &f.type_parameters))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let types = if f.type_parameters.is_empty() {
+                String::new()
+            } else {
+                format!("[{}]", f.type_parameters.join(", "))
+            };
+            out.push(ScopeEntry {
+                kind: "function",
+                name: f.name.clone(),
+                signature: format!(
+                    "{}{types}({params}) -> {}",
+                    f.name,
+                    show_type(file, f.result, &f.type_parameters)
+                ),
+            });
         }
     }
     for a in file.aggregates.iter().filter(|a| !a.name.contains('.')) {
-        out.push(ScopeEntry { kind: "type", name: a.name.clone(), signature: format!("{:?}", a.kind).to_lowercase() });
+        out.push(ScopeEntry {
+            kind: "type",
+            name: a.name.clone(),
+            signature: format!("{:?}", a.kind).to_lowercase(),
+        });
     }
     out
 }
@@ -345,7 +437,11 @@ fn synthesize(base: &str, expression: &str) -> Result<(CheckedSourceModule, Stri
         // The wrapper function is ours: a flaw inside it is the expression's, not a place in
         // the session's source.
         for flaw in &mut flaws {
-            if flaw.span.as_ref().is_some_and(|s| s.byte_start >= base.len()) {
+            if flaw
+                .span
+                .as_ref()
+                .is_some_and(|s| s.byte_start >= base.len())
+            {
                 flaw.span = None;
                 flaw.construct = None;
                 flaw.file = "<expression>".to_owned();
@@ -356,7 +452,10 @@ fn synthesize(base: &str, expression: &str) -> Result<(CheckedSourceModule, Stri
     })
 }
 
-fn synthesize_inner(base: &str, expression: &str) -> Result<(CheckedSourceModule, String), Vec<Flaw>> {
+fn synthesize_inner(
+    base: &str,
+    expression: &str,
+) -> Result<(CheckedSourceModule, String), Vec<Flaw>> {
     let body: String = expression.lines().collect::<Vec<_>>().join("\n        ");
     let attempt = |annotation: &str| {
         let text = format!("{base}\n__gin_eval() {annotation}:\n    return {body}\n");
@@ -373,7 +472,13 @@ fn synthesize_inner(base: &str, expression: &str) -> Result<(CheckedSourceModule
     }
     let names: Vec<String> = {
         let module = check_once(base)?;
-        module.checked().aggregates.iter().filter(|a| a.parameters.is_empty() && !a.name.contains('.')).map(|a| a.name.clone()).collect()
+        module
+            .checked()
+            .aggregates
+            .iter()
+            .filter(|a| a.parameters.is_empty() && !a.name.contains('.'))
+            .map(|a| a.name.clone())
+            .collect()
     };
     for name in names {
         if let Ok(module) = attempt(&name) {
@@ -389,21 +494,36 @@ fn synthesize_inner(base: &str, expression: &str) -> Result<(CheckedSourceModule
 pub fn check_once(text: &str) -> Result<CheckedSourceModule, Vec<Flaw>> {
     let source: std::sync::Arc<str> = std::sync::Arc::from(text);
     let parsed = parser::parse_strict(text).map_err(|ds| {
-        ds.iter().map(|d| crate::flaw::from_diagnostic("parse", d, SESSION_FILE, &source, &[])).collect::<Vec<_>>()
+        ds.iter()
+            .map(|d| crate::flaw::from_diagnostic("parse", d, SESSION_FILE, &source, &[]))
+            .collect::<Vec<_>>()
     })?;
     let decls = crate::source::declarations(&parsed);
-    typecheck::check_module_diagnostic("main", &parsed, &[], typecheck::Limits::default())
-        .map_err(|failure| vec![crate::check::check_failure_flaw(&failure, SESSION_FILE, &source, &decls)])
+    typecheck::check_module_diagnostic("main", &parsed, &[], typecheck::Limits::default()).map_err(
+        |failure| {
+            vec![crate::check::check_failure_flaw(
+                &failure,
+                SESSION_FILE,
+                &source,
+                &decls,
+            )]
+        },
+    )
 }
 
 fn result_type(module: &CheckedSourceModule) -> String {
     let file = module.checked();
-    let Some(index) = file.functions.iter().position(|f| f.name == "__gin_eval") else { return "?".to_owned() };
+    let Some(index) = file.functions.iter().position(|f| f.name == "__gin_eval") else {
+        return "?".to_owned();
+    };
     if let Some(body) = &file.bodies[index]
-        && let Some(CheckedSourceBodyKind::Block { result, .. }) = body.expressions.get(body.root as usize).map(|e| &e.kind)
-            && let Some(CheckedSourceBodyKind::Return { value }) = body.expressions.get(*result as usize).map(|e| &e.kind) {
-                return show_type(file, body.expressions[*value as usize].ty, &[]);
-            }
+        && let Some(CheckedSourceBodyKind::Block { result, .. }) =
+            body.expressions.get(body.root as usize).map(|e| &e.kind)
+        && let Some(CheckedSourceBodyKind::Return { value }) =
+            body.expressions.get(*result as usize).map(|e| &e.kind)
+    {
+        return show_type(file, body.expressions[*value as usize].ty, &[]);
+    }
     show_type(file, file.functions[index].result, &[])
 }
 
@@ -411,7 +531,11 @@ fn eval_expression(base: &str, expression: &str) -> EvalOutcome {
     match synthesize(base, expression) {
         Err(flaws) => EvalOutcome::Flawed(flaws),
         Ok((module, label)) => {
-            let ty = if label == "integer" { result_type(&module) } else { label };
+            let ty = if label == "integer" {
+                result_type(&module)
+            } else {
+                label
+            };
             let mut outcome = run(vec![module], |i| i.call("__gin_eval", &[], &[]), &[]);
             if let EvalOutcome::Value { ty: slot, .. } = &mut outcome {
                 *slot = ty;
@@ -421,7 +545,11 @@ fn eval_expression(base: &str, expression: &str) -> EvalOutcome {
     }
 }
 
-fn call(interpreter: &mut Interpreter<'_>, function: &str, arguments: &[Arg]) -> Result<interpreter::Outcome, Error> {
+fn call(
+    interpreter: &mut Interpreter<'_>,
+    function: &str,
+    arguments: &[Arg],
+) -> Result<interpreter::Outcome, Error> {
     let values: Vec<Value> = arguments
         .iter()
         .filter_map(|a| match a {
@@ -459,14 +587,21 @@ fn eval_package(path: &Path, what: &EvalWhat) -> EvalOutcome {
     let mut interpreter = Interpreter::new(&program);
     let outcome = match what {
         EvalWhat::Entry => interpreter.run_entry(),
-        EvalWhat::Call { function, arguments } => {
+        EvalWhat::Call {
+            function,
+            arguments,
+        } => {
             if arguments.iter().any(|a| matches!(a, Arg::Unknown)) {
-                return unknown(json!({"kind": "unknown_input", "detail": "an argument is not known at compile time"}));
+                return unknown(
+                    json!({"kind": "unknown_input", "detail": "an argument is not known at compile time"}),
+                );
             }
             call(&mut interpreter, function, arguments)
         }
         EvalWhat::Expression(_) => {
-            return unknown(json!({"kind": "unsupported_target", "detail": "an expression is evaluated against the session or a source text; for a package give a call or the entry"}));
+            return unknown(
+                json!({"kind": "unsupported_target", "detail": "an expression is evaluated against the session or a source text; for a package give a call or the entry"}),
+            );
         }
     };
     finish(&program, outcome)
@@ -507,18 +642,32 @@ fn finish(program: &Program, outcome: Result<interpreter::Outcome, Error>) -> Ev
 pub fn reason_of(error: &Error) -> Json {
     let detail = error.to_string();
     match error {
-        Error::NoBody(function) => json!({"kind": "unrecorded_body", "function": function, "detail": detail}),
+        Error::NoBody(function) => {
+            json!({"kind": "unrecorded_body", "function": function, "detail": detail})
+        }
         Error::Unsupported { what, function } if what.contains("instruction") => {
             json!({"kind": "instruction_refused", "function": function, "detail": detail})
         }
-        Error::Unsupported { function, .. } => json!({"kind": "unsupported", "function": function, "detail": detail}),
-        Error::HoleReached { function, stack, .. } => {
+        Error::Unsupported { function, .. } => {
+            json!({"kind": "unsupported", "function": function, "detail": detail})
+        }
+        Error::HoleReached {
+            function, stack, ..
+        } => {
             json!({"kind": "hole_reached", "function": function, "call_chain": stack, "detail": detail})
         }
-        Error::ArgumentOutOfDomain { function, .. } => json!({"kind": "argument_out_of_domain", "function": function, "detail": detail}),
-        Error::DomainViolated { function, .. } => json!({"kind": "checker_bug", "function": function, "detail": detail}),
-        Error::OutOfFuel(_) | Error::DepthExceeded(_) => json!({"kind": "out_of_fuel", "detail": detail}),
-        Error::NoSuchFunction(_) | Error::Arity { .. } | Error::TypeArity { .. } => json!({"kind": "invalid_call", "detail": detail}),
+        Error::ArgumentOutOfDomain { function, .. } => {
+            json!({"kind": "argument_out_of_domain", "function": function, "detail": detail})
+        }
+        Error::DomainViolated { function, .. } => {
+            json!({"kind": "checker_bug", "function": function, "detail": detail})
+        }
+        Error::OutOfFuel(_) | Error::DepthExceeded(_) => {
+            json!({"kind": "out_of_fuel", "detail": detail})
+        }
+        Error::NoSuchFunction(_) | Error::Arity { .. } | Error::TypeArity { .. } => {
+            json!({"kind": "invalid_call", "detail": detail})
+        }
         _ => json!({"kind": "internal", "detail": detail}),
     }
 }
@@ -527,7 +676,9 @@ pub fn value_json(program: &Program<impl AsRef<[CheckedSourceModule]>>, value: &
     match value {
         Value::Unit => json!({"kind": "unit"}),
         Value::Integer(n) => match i64::try_from(n.as_i128()) {
-            Ok(small) if n.as_i128() == i128::from(small) => json!({"kind": "integer", "value": small}),
+            Ok(small) if n.as_i128() == i128::from(small) => {
+                json!({"kind": "integer", "value": small})
+            }
             _ => json!({"kind": "integer", "value": n.to_string()}),
         },
         Value::Text(text) => json!({"kind": "text", "value": text}),
@@ -548,8 +699,16 @@ pub fn arg_of(json: &Json) -> Result<Arg, String> {
     match json {
         Json::Null => Ok(Arg::Unknown),
         Json::Object(o) if o.contains_key("unknown") => Ok(Arg::Unknown),
-        Json::Number(n) => n.as_i64().map(|v| Arg::Known(Value::integer(i128::from(v)))).ok_or_else(|| "integers must fit 64 bits; pass larger ones as strings".to_owned()),
-        Json::String(s) => s.parse::<i128>().map(|v| Arg::Known(Value::integer(v))).map_err(|_| format!("`{s}` is not an integer")),
-        other => Err(format!("unsupported argument {other}; integers (and null for unknown) only")),
+        Json::Number(n) => n
+            .as_i64()
+            .map(|v| Arg::Known(Value::integer(i128::from(v))))
+            .ok_or_else(|| "integers must fit 64 bits; pass larger ones as strings".to_owned()),
+        Json::String(s) => s
+            .parse::<i128>()
+            .map(|v| Arg::Known(Value::integer(v)))
+            .map_err(|_| format!("`{s}` is not an integer")),
+        other => Err(format!(
+            "unsupported argument {other}; integers (and null for unknown) only"
+        )),
     }
 }

@@ -36,10 +36,12 @@ fn an_explicit_argument_overrides_the_default() {
 #[test]
 fn the_default_is_the_type_the_omitted_form_means() {
     // `Holder(element)` is `Holder(element, Global)`, which is not `Holder(element, Other)`.
-    assert!(check(&format!(
-        "{TYPES}wrong(element, h Holder(element)) Holder(element, Other): h\n"
-    ))
-    .is_err());
+    assert!(
+        check(&format!(
+            "{TYPES}wrong(element, h Holder(element)) Holder(element, Other): h\n"
+        ))
+        .is_err()
+    );
 }
 
 #[test]

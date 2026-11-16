@@ -143,7 +143,9 @@ fn named_and_anonymous_headers_keep_roles_spans_and_owners() {
             contract.value.items[0].value,
             ClauseItem::Claim(RefinementPredicate::Expression(_))
         ));
-        let claim = file.node_at_offset(file.text.find("header").unwrap()).unwrap();
+        let claim = file
+            .node_at_offset(file.text.find("header").unwrap())
+            .unwrap();
         assert_eq!(claim.node.span.extract(&file.text), "header");
         assert!(
             claim

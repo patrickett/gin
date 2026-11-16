@@ -1,19 +1,34 @@
 use super::*;
 
 fn id(version: &str, source: u8) -> ModuleId {
-    ModuleId { package: "pkg".into(), version: version.into(), source: [source; 32], module: "pkg".into() }
+    ModuleId {
+        package: "pkg".into(),
+        version: version.into(),
+        source: [source; 32],
+        module: "pkg".into(),
+    }
 }
 
 fn artifact_of(text: &str, version: &str, source: u8, target: &str) -> Vec<u8> {
     let parsed = parser::parse_strict(text).unwrap_or_else(|error| panic!("{text}\n{error:?}"));
-    let module = check_module("pkg", &parsed, &[], crate::Limits::default()).unwrap_or_else(|error| panic!("{text}\n{error:?}"));
-    let identity = ArtifactIdentity { module: id(version, source), dependencies: Vec::new(), target: target.into(), compiler: "ginc test".into() };
+    let module = check_module("pkg", &parsed, &[], crate::Limits::default())
+        .unwrap_or_else(|error| panic!("{text}\n{error:?}"));
+    let identity = ArtifactIdentity {
+        module: id(version, source),
+        dependencies: Vec::new(),
+        target: target.into(),
+        compiler: "ginc test".into(),
+    };
     write_artifact(&module, &identity).unwrap()
 }
 
 /// Old is version 1.0.0, new 1.1.0 from other source: identities must not make every item differ.
 fn classify(old: &str, new: &str) -> Classification {
-    classify_artifacts(&artifact_of(old, "1.0.0", 1, "t"), &artifact_of(new, "1.1.0", 2, "t")).unwrap()
+    classify_artifacts(
+        &artifact_of(old, "1.0.0", 1, "t"),
+        &artifact_of(new, "1.1.0", 2, "t"),
+    )
+    .unwrap()
 }
 
 const DIGIT: &str = "#unrestricted\nDigit is in 0 to 9\n";
@@ -140,15 +155,23 @@ fn every_row_of_the_table() {
         let got = classify(&old, &new);
         let reasons: Vec<String> = got.changes.iter().map(|c| c.to_string()).collect();
         if got.result != expected || !reasons.join("\n").contains(word) && !word.is_empty() {
-            failures.push(format!("{row}: expected {expected} ({word}), got {} {reasons:?}", got.result));
+            failures.push(format!(
+                "{row}: expected {expected} ({word}), got {} {reasons:?}",
+                got.result
+            ));
         }
         // Negative control for every row: a module against itself is unchanged.
         let same = classify(&old, &old);
         if same.result != Compatibility::Unchanged || !same.changes.is_empty() {
-            failures.push(format!("{row}: old against itself is {} {:?}", same.result, same.changes));
+            failures.push(format!(
+                "{row}: old against itself is {} {:?}",
+                same.result, same.changes
+            ));
         }
         // And the change undone in the other direction is never called unchanged unless it is.
-        if expected != Compatibility::Unchanged && classify(&new, &old).result == Compatibility::Unchanged {
+        if expected != Compatibility::Unchanged
+            && classify(&new, &old).result == Compatibility::Unchanged
+        {
             failures.push(format!("{row}: the reverse change is unchanged"));
         }
     }
@@ -159,7 +182,12 @@ fn every_row_of_the_table() {
 fn edited(text: &str, edit: impl Fn(&mut Node)) -> (Vec<u8>, Vec<u8>) {
     let parsed = parser::parse_strict(text).unwrap();
     let module = check_module("pkg", &parsed, &[], crate::Limits::default()).unwrap();
-    let identity = ArtifactIdentity { module: id("1.0.0", 1), dependencies: Vec::new(), target: "t".into(), compiler: "c".into() };
+    let identity = ArtifactIdentity {
+        module: id("1.0.0", 1),
+        dependencies: Vec::new(),
+        target: "t".into(),
+        compiler: "c".into(),
+    };
     let (header, signature, instantiation) = artifact_nodes(&module, &identity).unwrap();
     let mut changed = signature.clone();
     edit(&mut changed);
@@ -187,13 +215,26 @@ fn visit(node: &mut Node, tag: u64, f: &dyn Fn(&mut Vec<Node>)) {
 fn summaries_are_strict_but_wider_input_ranges_are_compatible() {
     let text = "#unrestricted\nCounter has\n    n in 0 to 100\npeek(k ref Counter) in 0 to 100: return k.n\n";
     let set_ranges = |low: i64, high: i64| {
-        move |fields: &mut Vec<Node>| fields[6] = Node::List(vec![pair(Node::Uint(0), pair(Node::Int(I256::from(low)), Node::Int(I256::from(high))))])
+        move |fields: &mut Vec<Node>| {
+            fields[6] = Node::List(vec![pair(
+                Node::Uint(0),
+                pair(Node::Int(I256::from(low)), Node::Int(I256::from(high))),
+            )])
+        }
     };
     // Base with a range, then wider / narrower.
     let parsed = parser::parse_strict(text).unwrap();
     let module = check_module("pkg", &parsed, &[], crate::Limits::default()).unwrap();
-    assert!(!module.functions[0].summaries.is_empty(), "the function has a summary");
-    let identity = ArtifactIdentity { module: id("1.0.0", 1), dependencies: Vec::new(), target: "t".into(), compiler: "c".into() };
+    assert!(
+        !module.functions[0].summaries.is_empty(),
+        "the function has a summary"
+    );
+    let identity = ArtifactIdentity {
+        module: id("1.0.0", 1),
+        dependencies: Vec::new(),
+        target: "t".into(),
+        compiler: "c".into(),
+    };
     let (header, signature, instantiation) = artifact_nodes(&module, &identity).unwrap();
     let with = |low, high| {
         let mut node = signature.clone();
@@ -201,11 +242,22 @@ fn summaries_are_strict_but_wider_input_ranges_are_compatible() {
         interface_codec::encode_artifact(&header, &node, &instantiation)
     };
     let base = with(10, 20);
-    assert_eq!(classify_artifacts(&base, &with(0, 30)).unwrap().result, Compatibility::Compatible);
-    assert_eq!(classify_artifacts(&base, &with(12, 20)).unwrap().result, Compatibility::Breaking);
-    assert_eq!(classify_artifacts(&base, &with(10, 20)).unwrap().result, Compatibility::Unchanged);
+    assert_eq!(
+        classify_artifacts(&base, &with(0, 30)).unwrap().result,
+        Compatibility::Compatible
+    );
+    assert_eq!(
+        classify_artifacts(&base, &with(12, 20)).unwrap().result,
+        Compatibility::Breaking
+    );
+    assert_eq!(
+        classify_artifacts(&base, &with(10, 20)).unwrap().result,
+        Compatibility::Unchanged
+    );
     // Any other difference (here a disposition) is breaking.
-    let (a, b) = edited(text, |node| visit(node, SUMMARY, &|fields| fields[2] = Node::List(Vec::new())));
+    let (a, b) = edited(text, |node| {
+        visit(node, SUMMARY, &|fields| fields[2] = Node::List(Vec::new()))
+    });
     let got = classify_artifacts(&a, &b).unwrap();
     assert_eq!(got.result, Compatibility::Breaking, "{:?}", got.changes);
 }
@@ -227,9 +279,19 @@ fn generic_defaults_bounds_and_register_layouts() {
     assert_eq!(got.result, Compatibility::Compatible, "{:?}", got.changes);
     // A bound on a function's type parameter removed / added.
     let bounded = "Release has\n    release(self)\ndispose(element has Release, value element):\n    element.release(value)\n    return\n";
-    let (a, b) = edited(bounded, |node| visit(node, SIGNATURE, &|fields| fields[10] = Node::List(vec![Node::Absent])));
-    assert_eq!(classify_artifacts(&a, &b).unwrap().result, Compatibility::Compatible);
-    assert_eq!(classify_artifacts(&b, &a).unwrap().result, Compatibility::Breaking);
+    let (a, b) = edited(bounded, |node| {
+        visit(node, SIGNATURE, &|fields| {
+            fields[10] = Node::List(vec![Node::Absent])
+        })
+    });
+    assert_eq!(
+        classify_artifacts(&a, &b).unwrap().result,
+        Compatibility::Compatible
+    );
+    assert_eq!(
+        classify_artifacts(&b, &a).unwrap().result,
+        Compatibility::Breaking
+    );
     // A private field change of a type with a `#register` field: its layout is observable (D4).
     let text = "#unrestricted\nPoint has\n    #private\n    s in 0 to 9\n    x in 0 to 9\n";
     let (a, b) = edited(text, |node| {
@@ -267,22 +329,48 @@ fn targets_take_the_largest_bump_and_count_added_and_dropped_targets() {
     let f = "f(n in 0 to 9) in 0 to 9: return n\n";
     let g = "f(n in 0 to 9) in 0 to 9: return n\ng() in 0 to 9: return 1\n";
     let h = "f(n in 0 to 8) in 0 to 9: return n\n";
-    let at = |text: &str, target: &str, version: &str| (target.to_owned(), artifact_of(text, version, 1, target));
+    let at = |text: &str, target: &str, version: &str| {
+        (target.to_owned(), artifact_of(text, version, 1, target))
+    };
     let old = vec![at(f, "a", "1.0.0"), at(f, "b", "1.0.0")];
     // One target compatible, the other breaking: breaking wins.
     let new = vec![at(g, "a", "1.1.0"), at(h, "b", "1.1.0")];
     let got = classify_targets(&old, &new).unwrap();
     assert_eq!(got.result, Compatibility::Breaking);
-    assert!(got.changes.iter().any(|c| c.item.ends_with("[b]") && c.result == Compatibility::Breaking));
-    assert!(got.changes.iter().any(|c| c.item.ends_with("[a]") && c.result == Compatibility::Compatible));
+    assert!(
+        got.changes
+            .iter()
+            .any(|c| c.item.ends_with("[b]") && c.result == Compatibility::Breaking)
+    );
+    assert!(
+        got.changes
+            .iter()
+            .any(|c| c.item.ends_with("[a]") && c.result == Compatibility::Compatible)
+    );
     // Both compatible: compatible.
     let new = vec![at(g, "a", "1.1.0"), at(g, "b", "1.1.0")];
-    assert_eq!(classify_targets(&old, &new).unwrap().result, Compatibility::Compatible);
+    assert_eq!(
+        classify_targets(&old, &new).unwrap().result,
+        Compatibility::Compatible
+    );
     // A target added is compatible, one dropped breaking.
-    let more = vec![at(f, "a", "1.1.0"), at(f, "b", "1.1.0"), at(f, "c", "1.1.0")];
-    assert_eq!(classify_targets(&old, &more).unwrap().result, Compatibility::Compatible);
-    assert_eq!(classify_targets(&more, &old).unwrap().result, Compatibility::Breaking);
-    assert_eq!(classify_targets(&old, &old).unwrap().result, Compatibility::Unchanged);
+    let more = vec![
+        at(f, "a", "1.1.0"),
+        at(f, "b", "1.1.0"),
+        at(f, "c", "1.1.0"),
+    ];
+    assert_eq!(
+        classify_targets(&old, &more).unwrap().result,
+        Compatibility::Compatible
+    );
+    assert_eq!(
+        classify_targets(&more, &old).unwrap().result,
+        Compatibility::Breaking
+    );
+    assert_eq!(
+        classify_targets(&old, &old).unwrap().result,
+        Compatibility::Unchanged
+    );
 }
 
 #[test]
@@ -291,11 +379,19 @@ fn another_schema_version_is_unknown_and_another_module_is_refused() {
     let a = artifact_of(f, "1.0.0", 1, "t");
     let mut b = a.clone();
     b[6] = 9;
-    assert_eq!(classify_artifacts(&a, &b).unwrap().result, Compatibility::Unknown);
+    assert_eq!(
+        classify_artifacts(&a, &b).unwrap().result,
+        Compatibility::Unknown
+    );
     let parsed = parser::parse_strict(f).unwrap();
     let module = check_module("pkg", &parsed, &[], crate::Limits::default()).unwrap();
     let mut other = id("1.0.0", 1);
     other.package = "other".into();
-    let identity = ArtifactIdentity { module: other, dependencies: Vec::new(), target: "t".into(), compiler: "ginc test".into() };
+    let identity = ArtifactIdentity {
+        module: other,
+        dependencies: Vec::new(),
+        target: "t".into(),
+        compiler: "ginc test".into(),
+    };
     assert!(classify_artifacts(&a, &write_artifact(&module, &identity).unwrap()).is_err());
 }

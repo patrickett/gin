@@ -329,12 +329,17 @@ fn unchecked(expression: &Expression) -> &Expression {
 fn unchecked_marks_the_whole_cast_or_address_inside_it() {
     let file = parser::parse_strict("raw: #unchecked(address as @Byte)\n").unwrap();
     cast(unchecked(value(&file)));
-    let hit = file.node_at_offset(file.text.find("unchecked").unwrap()).unwrap();
+    let hit = file
+        .node_at_offset(file.text.find("unchecked").unwrap())
+        .unwrap();
     assert_eq!(hit.node.span.extract(&file.text), "unchecked");
 
     // An address, and a marker inside a call argument, each stay with their own operation.
     let file = parser::parse_strict("p: #unchecked(@count)\n").unwrap();
-    assert!(matches!(&unchecked(value(&file)).value, Expr::PrefixedType(_)));
+    assert!(matches!(
+        &unchecked(value(&file)).value,
+        Expr::PrefixedType(_)
+    ));
     let file = parser::parse_strict("p: f(#unchecked(a as @Byte), b)\n").unwrap();
     let Expr::Call { arguments, .. } = &value(&file).value else {
         panic!("call");
@@ -371,14 +376,23 @@ fn the_postfix_marker_is_a_parse_error_everywhere() {
 fn unchecked_alone_or_with_other_argument_shapes_still_parses_as_a_call_for_the_checker_to_judge() {
     // No operand, two operands, a named operand: the parser does not decide the arity.
     let file = parser::parse_strict("p: #unchecked()\n").unwrap();
-    let Expr::Call { arguments, .. } = &value(&file).value else { panic!("call") };
+    let Expr::Call { arguments, .. } = &value(&file).value else {
+        panic!("call")
+    };
     assert!(arguments.value.is_empty());
     let file = parser::parse_strict("p: #unchecked(a, b)\n").unwrap();
-    let Expr::Call { arguments, .. } = &value(&file).value else { panic!("call") };
+    let Expr::Call { arguments, .. } = &value(&file).value else {
+        panic!("call")
+    };
     assert_eq!(arguments.value.len(), 2);
     let file = parser::parse_strict("p: #unchecked(value: a)\n").unwrap();
-    let Expr::Call { arguments, .. } = &value(&file).value else { panic!("call") };
-    assert!(matches!(arguments.value[0].value, ast::Argument::Named { .. }));
+    let Expr::Call { arguments, .. } = &value(&file).value else {
+        panic!("call")
+    };
+    assert!(matches!(
+        arguments.value[0].value,
+        ast::Argument::Named { .. }
+    ));
     // A bare `#unchecked` is the query, not a call.
     let file = parser::parse_strict("p: #unchecked\n").unwrap();
     assert!(matches!(&value(&file).value, Expr::Query { .. }));

@@ -139,7 +139,10 @@ pub(crate) fn normalize(
                 }
                 if continues && line_start {
                     // The conditional goes on: drop the line break before it.
-                    while result.last().is_some_and(|last: &Spanned<Token>| last.value == Token::Newline) {
+                    while result
+                        .last()
+                        .is_some_and(|last: &Spanned<Token>| last.value == Token::Newline)
+                    {
                         result.pop();
                     }
                     statement_starts.truncate(result.len());

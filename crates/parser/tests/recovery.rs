@@ -25,10 +25,7 @@ fn failed_constructs_consume_their_unregistered_indentation_scope() {
             .file
             .node_at_offset(source.find("next").unwrap())
             .unwrap();
-        assert!(matches!(
-            hit.node.kind,
-            ast::SyntaxNodeKind::Name("next")
-        ));
+        assert!(matches!(hit.node.kind, ast::SyntaxNodeKind::Name("next")));
         assert!(
             output
                 .diagnostics

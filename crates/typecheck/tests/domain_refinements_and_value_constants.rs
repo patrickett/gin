@@ -22,28 +22,46 @@ fn a_number_not_shown_to_be_a_multiple_is_refused() {
         "bad(n in 0 to top) Page: return n as Page\n",
         "bad(n in 0 to top and n % 2048 = 0) Page: return n as Page\n",
     ] {
-        assert_eq!(check(&format!("{PAGE}{body}")), Err(SourceCheckError::Unproved), "{body}");
+        assert_eq!(
+            check(&format!("{PAGE}{body}")),
+            Err(SourceCheckError::Unproved),
+            "{body}"
+        );
     }
 }
 
 #[test]
 fn a_parameter_that_claims_the_multiple_proves_it() {
-    check(&format!("{PAGE}ok(n in 0 to top and n % 4096 = 0) Page: return n as Page\n")).unwrap();
+    check(&format!(
+        "{PAGE}ok(n in 0 to top and n % 4096 = 0) Page: return n as Page\n"
+    ))
+    .unwrap();
     // A multiple of a multiple is a multiple.
-    check(&format!("{PAGE}ok(n in 0 to top and n % 8192 = 0) Page: return n as Page\n")).unwrap();
+    check(&format!(
+        "{PAGE}ok(n in 0 to top and n % 8192 = 0) Page: return n as Page\n"
+    ))
+    .unwrap();
 }
 
 #[test]
 fn a_value_of_the_domain_carries_its_refinement() {
-    check(&format!("{PAGE}again(p Page) Page: return (n in Page: p) as Page\n")).unwrap();
+    check(&format!(
+        "{PAGE}again(p Page) Page: return (n in Page: p) as Page\n"
+    ))
+    .unwrap();
 }
 
 #[test]
 fn comparison_refinements_are_settled_by_the_range() {
     let small = "#unrestricted\nSmall is in 0 to 100 and self <= 50\n\n";
-    check(&format!("{small}ok(n in 0 to 50) Small: return n as Small\n")).unwrap();
+    check(&format!(
+        "{small}ok(n in 0 to 50) Small: return n as Small\n"
+    ))
+    .unwrap();
     assert_eq!(
-        check(&format!("{small}bad(n in 0 to 51) Small: return n as Small\n")),
+        check(&format!(
+            "{small}bad(n in 0 to 51) Small: return n as Small\n"
+        )),
         Err(SourceCheckError::Unproved)
     );
 }

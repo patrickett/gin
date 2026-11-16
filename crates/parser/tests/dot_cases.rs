@@ -1,6 +1,9 @@
 //! `.Name`: a case named against its context, in `or` lists, result headers, values and
 //! patterns. A `.` written against what comes before it is still member access.
-use ast::{Annotation, BinaryOperator, Expr, Expression, Item, MatchPattern, SourceFile, Statement, TypeBody};
+use ast::{
+    Annotation, BinaryOperator, Expr, Expression, Item, MatchPattern, SourceFile, Statement,
+    TypeBody,
+};
 
 fn parse(text: &str) -> SourceFile {
     parser::parse_strict(text).unwrap_or_else(|diagnostics| panic!("{text}\n{diagnostics:?}"))
@@ -33,7 +36,12 @@ fn case_name(expression: &Expression) -> Option<&str> {
 #[test]
 fn an_or_list_mixes_cases_and_names() {
     let file = parse("Failure is .Overflow or Other or .Failed(Text)\n");
-    let Expr::Binary { left, operator, right } = &type_body(&file, 0).value else {
+    let Expr::Binary {
+        left,
+        operator,
+        right,
+    } = &type_body(&file, 0).value
+    else {
         panic!("expected an or list");
     };
     assert_eq!(operator.value, BinaryOperator::Or);
@@ -41,7 +49,12 @@ fn an_or_list_mixes_cases_and_names() {
         panic!("expected `.Failed(Text)` as a call: {right:?}");
     };
     assert_eq!(case_name(callee), Some("Failed"));
-    let Expr::Binary { left: first, right: second, .. } = &left.value else {
+    let Expr::Binary {
+        left: first,
+        right: second,
+        ..
+    } = &left.value
+    else {
         panic!("expected the first two members");
     };
     assert_eq!(case_name(first), Some("Overflow"));
@@ -81,7 +94,8 @@ fn a_dot_against_a_call_is_still_a_member() {
 
 #[test]
 fn values_and_patterns_take_cases() {
-    let source = "f(g Grown) Small:\n    when g is\n        .Value(v) then v\n        .Overflow then 0\n";
+    let source =
+        "f(g Grown) Small:\n    when g is\n        .Value(v) then v\n        .Overflow then 0\n";
     let file = parse(source);
     let Item::Binding(binding) = &file.items[0].value else {
         panic!("expected a function");
@@ -100,14 +114,19 @@ fn values_and_patterns_take_cases() {
         .value
         .iter()
         .map(|arm| match &arm.value.pattern.value {
-            MatchPattern::Variant(pattern) => (pattern.dot.is_some(), pattern.constructor.value.as_str()),
+            MatchPattern::Variant(pattern) => {
+                (pattern.dot.is_some(), pattern.constructor.value.as_str())
+            }
             other => panic!("expected a case pattern: {other:?}"),
         })
         .collect();
     assert_eq!(patterns, vec![(true, "Value"), (true, "Overflow")]);
     // The pattern's span includes the dot.
     let first = &case.arms.value[0].value.pattern;
-    assert_eq!(file.span_table.get(first.span_id).extract(&file.text), ".Value(v)");
+    assert_eq!(
+        file.span_table.get(first.span_id).extract(&file.text),
+        ".Value(v)"
+    );
 }
 
 #[test]
@@ -135,12 +154,18 @@ fn a_bare_pattern_has_no_dot() {
 
 #[test]
 fn a_range_may_begin_or_join_an_or_list() {
-    for source in ["Maybe is in 0 to 3 or .Nothing\n", "Maybe is .Nothing or in 0 to 3\n"] {
+    for source in [
+        "Maybe is in 0 to 3 or .Nothing\n",
+        "Maybe is .Nothing or in 0 to 3\n",
+    ] {
         let file = parse(source);
         let Expr::Binary { left, right, .. } = &type_body(&file, 0).value else {
             panic!("expected an or list: {source}");
         };
-        let within = [left, right].into_iter().find(|side| matches!(side.value, Expr::Within { .. })).expect("a range member");
+        let within = [left, right]
+            .into_iter()
+            .find(|side| matches!(side.value, Expr::Within { .. }))
+            .expect("a range member");
         assert_eq!(text(&file, within), "in 0 to 3");
     }
     // A range alone is still the declaration's domain.
@@ -189,15 +214,28 @@ fn a_pattern_may_name_the_case_of_one_instance_of_a_union() {
         .iter()
         .map(|arm| match &arm.value.pattern.value {
             MatchPattern::Variant(pattern) => (
-                pattern.qualifier.as_ref().map(|qualifier| text(&file, qualifier)),
+                pattern
+                    .qualifier
+                    .as_ref()
+                    .map(|qualifier| text(&file, qualifier)),
                 pattern.constructor.value.as_str(),
             ),
             other => panic!("expected a case pattern: {other:?}"),
         })
         .collect();
-    assert_eq!(written, vec![(Some("Maybe(Point)"), "None"), (Some("Maybe"), "None"), (None, "None")]);
+    assert_eq!(
+        written,
+        vec![
+            (Some("Maybe(Point)"), "None"),
+            (Some("Maybe"), "None"),
+            (None, "None")
+        ]
+    );
     let first = &case.arms.value[0].value.pattern;
-    assert_eq!(file.span_table.get(first.span_id).extract(&file.text), "Maybe(Point).None");
+    assert_eq!(
+        file.span_table.get(first.span_id).extract(&file.text),
+        "Maybe(Point).None"
+    );
     // A case pattern with binders is not a qualifier: `Maybe(Point)` alone binds `Point`.
     let file = parse("f(m Nested) Small:\n    when m is\n        Full(v) then v\n");
     let Item::Binding(binding) = &file.items[0].value else {

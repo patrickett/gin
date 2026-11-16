@@ -70,10 +70,9 @@ fn unknown_names_are_attributed_to_the_file_that_wrote_them() {
 
 #[test]
 fn a_single_file_module_matches_the_one_file_entry_point() {
-    let single =
-        parser::parse_strict("five() in 0 to 16: return 5\n").expect("strict fixture");
-    let one = typecheck::check_module("app", &single, &[], Limits::default())
-        .expect("one-file module");
+    let single = parser::parse_strict("five() in 0 to 16: return 5\n").expect("strict fixture");
+    let one =
+        typecheck::check_module("app", &single, &[], Limits::default()).expect("one-file module");
     let many = check_module_files("app", &[single], &[], Limits::default())
         .expect("same module through the multi-file entry");
     assert_eq!(one.checked(), many.checked());
@@ -106,9 +105,13 @@ const IMPORTED: &str = "use Failure\n\n#unrestricted\nOutcome is .Done or .Flaw(
 
 #[test]
 fn a_type_from_a_sibling_file_must_be_imported_by_name() {
-    let failure =
-        check_module_files_diagnostic("app", &files(&[FAILURE, UNIMPORTED]), &[], Limits::default())
-            .expect_err("Failure is declared in another file and never imported");
+    let failure = check_module_files_diagnostic(
+        "app",
+        &files(&[FAILURE, UNIMPORTED]),
+        &[],
+        Limits::default(),
+    )
+    .expect_err("Failure is declared in another file and never imported");
     assert_eq!(failure.error, SourceCheckError::UnknownName);
     assert_eq!(failure.file, Some(1));
     assert!(failure.span.is_some());
@@ -156,7 +159,10 @@ fn a_function_from_a_sibling_file_must_be_imported_by_name() {
 fn a_local_named_like_a_sibling_function_needs_no_import() {
     check_module_files(
         "app",
-        &files(&[CALLEE, "twice(five in 0 to 8) in 0 to 16: return five + five\n"]),
+        &files(&[
+            CALLEE,
+            "twice(five in 0 to 8) in 0 to 16: return five + five\n",
+        ]),
         &[],
         Limits::default(),
     )

@@ -34,21 +34,20 @@ use std::sync::Arc;
 
 pub use annotation::Annotation;
 pub use collection::{
-    ArrayExpression, ArrayLength, LoopExpression, LoopInvariant, NumericSelectExpression, RepeatExpression,
-    SelectExpression, SequenceDelimiters, SequenceExpression,
+    ArrayExpression, ArrayLength, LoopExpression, LoopInvariant, NumericSelectExpression,
+    RepeatExpression, SelectExpression, SequenceDelimiters, SequenceExpression,
 };
 pub use domain::{DomainBase, Refinement, RefinementPredicate, TypeDomain};
 pub use expr::{
-    Argument, AssignStatement, BinaryOperator, Block, ChainArm, ChainExpression, ClauseItem, ConditionalExpression, Contract,
-    DestructureStatement,
-    ElseBranch, Expr, Expression, Guard, IsTest, LiteralKind, MatchArm, MatchExpression, MatchPattern, PatternFields,
-    ReturnStatement, Statement, Transition, UnaryOperator, VariantPattern,
-    WhenIsStatement, WhenStatement,
+    Argument, AssignStatement, BinaryOperator, Block, ChainArm, ChainExpression, ClauseItem,
+    ConditionalExpression, Contract, DestructureStatement, ElseBranch, Expr, Expression, Guard,
+    IsTest, LiteralKind, MatchArm, MatchExpression, MatchPattern, PatternFields, ReturnStatement,
+    Statement, Transition, UnaryOperator, VariantPattern, WhenIsStatement, WhenStatement,
 };
 pub use import::{Import, ImportEntry, ImportMember, ImportSource};
 pub use item::{
-    Binding, BindingConvention, BindingOperator, BindingValue, Convention, FieldAttribute, Item,
-    ExtraResult, Parameter, ResultAlternative, TypeBody, TypeDeclaration, TypeMember,
+    Binding, BindingConvention, BindingOperator, BindingValue, Convention, ExtraResult,
+    FieldAttribute, Item, Parameter, ResultAlternative, TypeBody, TypeDeclaration, TypeMember,
 };
 pub use query::{
     AnnotationKeyword, CollectionPunctuation, Declaration, DeclarationKind, DomainKeyword,

@@ -94,9 +94,14 @@ fn a_claim_on_a_domain_parameter_bounds_the_number_it_holds() {
         Err(SourceCheckError::Unproved)
     );
     // A caller must show the claim ...
-    check(&format!("{OFFSET}{advance}\nstep(at Off and at < cap) Off: return Off.advance(at)\n")).unwrap();
+    check(&format!(
+        "{OFFSET}{advance}\nstep(at Off and at < cap) Off: return Off.advance(at)\n"
+    ))
+    .unwrap();
     assert_eq!(
-        check(&format!("{OFFSET}{advance}\nstep(at Off) Off: return Off.advance(at)\n")),
+        check(&format!(
+            "{OFFSET}{advance}\nstep(at Off) Off: return Off.advance(at)\n"
+        )),
         Err(SourceCheckError::Unproved)
     );
 }
@@ -144,7 +149,9 @@ fn a_claim_may_be_about_a_field_of_a_parameter() {
     ))
     .unwrap();
     assert_eq!(
-        check(&format!("{head}{grow}caller(buffer mut Buf):\n    Buf.grow(buffer)\n    return\n")),
+        check(&format!(
+            "{head}{grow}caller(buffer mut Buf):\n    Buf.grow(buffer)\n    return\n"
+        )),
         Err(SourceCheckError::Unproved)
     );
 }

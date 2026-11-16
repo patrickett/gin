@@ -35,18 +35,17 @@ fn returning_the_wrong_number_of_values_is_a_type_error() {
 
 #[test]
 fn a_value_outside_the_declared_range_is_rejected() {
-    assert!(check(
-        &PAIR.replace("second in 0 to 9:", "second in 0 to 3:")
-    )
-    .is_err());
+    assert!(check(&PAIR.replace("second in 0 to 9:", "second in 0 to 3:")).is_err());
 }
 
 #[test]
 fn an_unknown_result_name_is_rejected() {
-    assert!(check(&format!(
-        "{PAIR}take(pair Pair) in 0 to 9:\n    parts: pair.split()\n    return parts.third\n"
-    ))
-    .is_err());
+    assert!(
+        check(&format!(
+            "{PAIR}take(pair Pair) in 0 to 9:\n    parts: pair.split()\n    return parts.third\n"
+        ))
+        .is_err()
+    );
 }
 
 #[test]

@@ -2,13 +2,13 @@ run() in 0 to 9:
     total := 3
 --  ^ hover: local !gap a local has no hover at its own declaration
     total
---  ^ hover: local
+--  ^ hover: total
 --  ^ hover-range: 4:5-4:10
 
 check() in 0 to 9:
     count in 0 to 9: 2
     count
---  ^ hover: local
+--  ^ hover: count in 0 to 9
 --  ^ hover: count in 0 to 9
 --  ^ hover-range: 10:5-10:10
 -- clean

@@ -36,10 +36,12 @@ impl Cursor<'_, '_> {
         if !matches!(end, ExpressionEnd::Line | ExpressionEnd::ReturnValue) {
             return Err(self.error("loops are unsupported in headers and defaults"));
         }
-        if frames
-            .iter()
-            .any(|frame| matches!(frame.kind, FrameKind::LoopHeader(_) | FrameKind::LoopInvariant(_)))
-        {
+        if frames.iter().any(|frame| {
+            matches!(
+                frame.kind,
+                FrameKind::LoopHeader(_) | FrameKind::LoopInvariant(_)
+            )
+        }) {
             return Err(self.error("loops are unsupported in loop headers"));
         }
         if frames.iter().any(|frame| frame.kind.delimiter().is_some()) {
@@ -133,7 +135,12 @@ impl Cursor<'_, '_> {
         pending: PendingLoop,
         body: Value,
     ) -> ParseResult<()> {
-        let depth = pending.header.depth.max(body.depth).max(pending.invariant.as_ref().map_or(0, |(_, value)| value.depth)) + 1;
+        let depth = pending.header.depth.max(body.depth).max(
+            pending
+                .invariant
+                .as_ref()
+                .map_or(0, |(_, value)| value.depth),
+        ) + 1;
         self.check_expression_depth(depth)?;
         let end = body.expression.span_id;
         let (start, expression) = match pending.head {
@@ -148,7 +155,12 @@ impl Cursor<'_, '_> {
                     binder,
                     in_keyword,
                     iterable: pending.header.expression,
-                    invariant: pending.invariant.map(|(where_keyword, value)| LoopInvariant { where_keyword, condition: value.expression }),
+                    invariant: pending
+                        .invariant
+                        .map(|(where_keyword, value)| LoopInvariant {
+                            where_keyword,
+                            condition: value.expression,
+                        }),
                     do_keyword: pending.do_keyword,
                     body: body.expression,
                 },
@@ -158,7 +170,12 @@ impl Cursor<'_, '_> {
                 LoopExpression::While {
                     while_keyword: keyword,
                     condition: pending.header.expression,
-                    invariant: pending.invariant.map(|(where_keyword, value)| LoopInvariant { where_keyword, condition: value.expression }),
+                    invariant: pending
+                        .invariant
+                        .map(|(where_keyword, value)| LoopInvariant {
+                            where_keyword,
+                            condition: value.expression,
+                        }),
                     do_keyword: pending.do_keyword,
                     body: body.expression,
                 },

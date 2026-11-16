@@ -334,8 +334,7 @@ fn module_work(source: &SourceFile, dependency: &CheckedSourceModule) -> u32 {
 #[test]
 fn imported_type_named_type_shadows_the_builtin_metakind() {
     let library = module("types", "Token has\nType has payload Token\n", &[]);
-    let source =
-        parser::parse_strict("use types Type\nforget(value Type): return\n").unwrap();
+    let source = parser::parse_strict("use types Type\nforget(value Type): return\n").unwrap();
     assert!(matches!(
         check_module("client", &source, &[&library], crate::Limits::default()),
         Err(SourceCheckError::Unconsumed),
@@ -355,8 +354,7 @@ fn imported_type_named_type_shadows_the_builtin_metakind() {
 
 #[test]
 fn publication_uses_parameter_roles_resolved_before_later_shadowing() {
-    let mut source =
-        parser::parse_strict("f(item Type, value item) item: return value\n").unwrap();
+    let mut source = parser::parse_strict("f(item Type, value item) item: return value\n").unwrap();
     source.text = source.text.replace("item", "Type").into();
     let Item::Binding(binding) = &mut source.items[0].value else {
         unreachable!()
@@ -380,9 +378,7 @@ fn publication_uses_parameter_roles_resolved_before_later_shadowing() {
     );
 }
 
-const SUM: &str = concat!(
-    "Slot(element) is .Empty or .Full(element)\n",
-);
+const SUM: &str = concat!("Slot(element) is .Empty or .Full(element)\n",);
 
 #[test]
 fn untouched_sum_children_publish_original_origins_without_variant_products() {
@@ -756,11 +752,9 @@ fn imported_integer_guards_retain_actual_parameter_identity() {
 #[test]
 fn indexed_buffer_default_budget() {
     let limits = crate::Limits::default();
-    let slots =
-        parser::parse_strict(include_str!("../../examples/runtime-slots.gin")).unwrap();
+    let slots = parser::parse_strict(include_str!("../../examples/runtime-slots.gin")).unwrap();
     let slots = check_module("example.slots", &slots, &[], limits).unwrap();
-    let buffer =
-        parser::parse_strict(include_str!("../../examples/indexed-buffer.gin")).unwrap();
+    let buffer = parser::parse_strict(include_str!("../../examples/indexed-buffer.gin")).unwrap();
     let buffer = check_module("example.buffers", &buffer, &[&slots], limits).unwrap();
     assert_eq!(buffer.checked().functions.len(), 9);
 }

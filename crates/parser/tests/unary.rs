@@ -2,8 +2,7 @@ use ast::{BinaryOperator, Expr, Item, UnaryOperator};
 
 #[test]
 fn negation_wraps_postfix_chains_and_binds_before_binary_operators() {
-    let file =
-        parser::parse_strict("value := -service.read(2).field * -(-limit + 1)\n").unwrap();
+    let file = parser::parse_strict("value := -service.read(2).field * -(-limit + 1)\n").unwrap();
     let Item::Binding(binding) = &file.items[0].value else {
         panic!("written binding");
     };

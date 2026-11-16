@@ -9,11 +9,18 @@ const FORMATTED: &str = "run:\n    return 0 -- done\n";
 const FLAWED: &str = "run:\n    return (\n";
 
 fn ginfmt(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ginfmt")).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_ginfmt"))
+        .args(args)
+        .output()
+        .unwrap()
 }
 
 fn ginfmt_in(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ginfmt")).current_dir(dir).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_ginfmt"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap()
 }
 
 fn with_stdin(args: &[&str], input: &str) -> Output {
@@ -24,7 +31,12 @@ fn with_stdin(args: &[&str], input: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
     child.wait_with_output().unwrap()
 }
 
@@ -48,7 +60,10 @@ fn formats_files_in_place_and_exits_zero() {
     assert_eq!(text(&output.stdout), "");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), FORMATTED);
     // A second run changes nothing, which --check confirms.
-    assert_eq!(ginfmt(&["--check", file.to_str().unwrap()]).status.code(), Some(0));
+    assert_eq!(
+        ginfmt(&["--check", file.to_str().unwrap()]).status.code(),
+        Some(0)
+    );
 }
 
 #[test]
@@ -83,7 +98,10 @@ fn directories_are_searched_for_gin_files_only_and_skip_hidden_and_target() {
     let output = ginfmt(&["--check", dir.path().to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(1));
     let listed: Vec<String> = text(&output.stdout).lines().map(str::to_owned).collect();
-    assert_eq!(listed, vec![b.display().to_string(), a.display().to_string()]);
+    assert_eq!(
+        listed,
+        vec![b.display().to_string(), a.display().to_string()]
+    );
     for untouched in [note, hidden, built] {
         assert_eq!(std::fs::read_to_string(untouched).unwrap(), UNFORMATTED);
     }
@@ -139,7 +157,12 @@ fn stdin_flaw_writes_nothing_to_stdout_and_exits_two() {
 
 #[test]
 fn usage_errors_exit_two() {
-    for args in [&[][..], &["--bogus"], &["--stdin", "a.gin"], &["/no/such/file.gin"]] {
+    for args in [
+        &[][..],
+        &["--bogus"],
+        &["--stdin", "a.gin"],
+        &["/no/such/file.gin"],
+    ] {
         let output = ginfmt(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert_eq!(text(&output.stdout), "", "{args:?}");

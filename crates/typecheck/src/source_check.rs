@@ -824,7 +824,11 @@ impl<'a> Checker<'a> {
         // An identifier the parser interned: the same symbol is the same spelling, and the
         // lexer made it an identifier.
         if let Some(same) = self.spelled_at(name.span_id, &name.value)? {
-            return if same { Ok(&name.value) } else { Err(SourceCheckError::Malformed) };
+            return if same {
+                Ok(&name.value)
+            } else {
+                Err(SourceCheckError::Malformed)
+            };
         }
         let text = self.span(name.span_id)?;
         self.charge(text.len())?;
@@ -856,7 +860,11 @@ impl<'a> Checker<'a> {
 
     fn token(&mut self, id: SpanId, expected: &str) -> Result<()> {
         if let Some(same) = self.known_spelling(id, expected)? {
-            return if same { Ok(()) } else { Err(SourceCheckError::Malformed) };
+            return if same {
+                Ok(())
+            } else {
+                Err(SourceCheckError::Malformed)
+            };
         }
         let actual = self.span(id)?;
         self.charge(expected.len())?;
@@ -949,7 +957,9 @@ impl<'a> Checker<'a> {
         let checked_parameters = self.function_parameters(binding, parameters_max)?;
         // A result written as variants declares the variants as its own (`sums.rs`).
         // A provider that writes no result may take its trait's result list.
-        let own = if binding.alternatives.is_empty() && !(sums::writes_no_result(binding) && self.proof.receiver_schema.is_some()) {
+        let own = if binding.alternatives.is_empty()
+            && !(sums::writes_no_result(binding) && self.proof.receiver_schema.is_some())
+        {
             None
         } else {
             self.hidden_result(binding)?

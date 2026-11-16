@@ -15,9 +15,9 @@ mod pattern;
 mod types;
 mod when;
 
+use ast::{SourceFile, SpanTable};
 use cursor::Cursor;
 use diagnostic::{Category, Diagnostic};
-use ast::{SourceFile, SpanTable};
 
 pub use options::{ParseFailure, ParseLimit, ParseLimits, ParseOptions};
 

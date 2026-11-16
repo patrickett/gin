@@ -55,3 +55,97 @@ fn generated_case_types_remain_inspectable() {
         state.inspect_named("Choice.Empty").unwrap()
     ));
 }
+
+#[test]
+fn parameter_and_local_hovers_omit_binding_origin() {
+    let text = "f(x in 0 to 9) in 0 to 9:\n    y := x\n    return y\n";
+    let state = HoverState::new("bindings.gin", text);
+    assert_eq!(
+        state.decls.len(),
+        1,
+        "expected the function declaration to parse"
+    );
+    assert_eq!(state.decls[0].params[0].name, "x");
+    assert_eq!(state.decls[0].locals[0].1.name, "y");
+    let index = LineIndex::new(text);
+
+    let parameter_offset = text.find("x in").unwrap();
+    let local_offset = text.rfind("y\n").unwrap();
+    let parameter = hover(&state, text, &index, parameter_offset).unwrap();
+    let local = hover(&state, text, &index, local_offset).unwrap();
+    let parameter = match parameter.contents {
+        HoverContents::Markup(markup) => markup.value,
+        _ => panic!("expected markdown hover"),
+    };
+    let local = match local.contents {
+        HoverContents::Markup(markup) => markup.value,
+        _ => panic!("expected markdown hover"),
+    };
+
+    assert_eq!(parameter, "```gin\nx in 0 to 9\n```");
+    assert_eq!(local, "```gin\ny\n```");
+    assert!(!parameter.contains("parameter"));
+    assert!(!local.contains("local"));
+}
+
+#[test]
+fn trait_hovers_show_fields_or_required_method_signatures() {
+    let text = concat!(
+        "Record has\n",
+        "    value in 0 to 9\n",
+        "    required(self) Record\n",
+        "\n",
+        "Trait has\n",
+        "    first(self) Self\n",
+        "    provided(self):\n",
+        "        return\n",
+        "    second(self) Self\n",
+        "    third(self) Self\n",
+        "    fourth(self) Self\n",
+        "    fifth(self) Self\n",
+        "    sixth(self) Self\n",
+    );
+    let state = HoverState::new("traits.gin", text);
+    let index = LineIndex::new(text);
+    let record = hover(&state, text, &index, text.find("Record").unwrap()).unwrap();
+    let trait_hover = hover(&state, text, &index, text.find("Trait").unwrap()).unwrap();
+    let record = match record.contents {
+        HoverContents::Markup(markup) => markup.value,
+        _ => panic!("expected markdown hover"),
+    };
+    let trait_hover = match trait_hover.contents {
+        HoverContents::Markup(markup) => markup.value,
+        _ => panic!("expected markdown hover"),
+    };
+
+    assert!(
+        record.contains("Record has\n    value in 0 to 9"),
+        "{record}"
+    );
+    assert!(!record.contains("required("), "{record}");
+    assert!(
+        trait_hover.contains(
+            "Trait has\n    first(self) Self\n    second(self) Self\n    third(self) Self\n    fourth(self) Self\n    fifth(self) Self"
+        ),
+        "{trait_hover}"
+    );
+    assert!(!trait_hover.contains("provided("), "{trait_hover}");
+    assert!(!trait_hover.contains("sixth("), "{trait_hover}");
+}
+
+#[test]
+fn multiplication_trait_hover_shows_its_signature() {
+    let text = "Mul(result) has\n    multiply(self, rhs Self) result\n";
+    let state = HoverState::new("arithmetic.gin", text);
+    let index = LineIndex::new(text);
+    let hover = hover(&state, text, &index, text.find("Mul").unwrap()).unwrap();
+    let hover = match hover.contents {
+        HoverContents::Markup(markup) => markup.value,
+        _ => panic!("expected markdown hover"),
+    };
+
+    assert!(
+        hover.contains("```gin\nMul(result) has\n    multiply(self, rhs Self) result\n```"),
+        "{hover}"
+    );
+}

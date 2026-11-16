@@ -49,7 +49,14 @@ pub fn declared(file: &SourceFile) -> Vec<Declared> {
                 _ => return None,
             };
             let name_span = file.span_table.get(name.span_id);
-            Some(Declared { name: name.value.clone(), kind, name_start: name_span.start(), name_end: name_span.end(), start: span.start(), end: span.end() })
+            Some(Declared {
+                name: name.value.clone(),
+                kind,
+                name_start: name_span.start(),
+                name_end: name_span.end(),
+                start: span.start(),
+                end: span.end(),
+            })
         })
         .collect()
 }
@@ -65,29 +72,56 @@ pub struct Imported {
 pub fn imports(file: &SourceFile) -> Vec<Imported> {
     let mut out = Vec::new();
     for item in &file.items {
-        let Item::Import(import) = &item.value else { continue };
+        let Item::Import(import) = &item.value else {
+            continue;
+        };
         let Import { entries } = &**import;
         for entry in entries {
-            let ImportSource::Module(path) = &entry.value.source.value else { continue };
+            let ImportSource::Module(path) = &entry.value.source.value else {
+                continue;
+            };
             let members = entry
                 .value
                 .members
                 .iter()
                 .filter_map(|m| {
                     let exported = m.value.path.last()?.value.clone();
-                    let bound = m.value.alias.as_ref().map_or_else(|| exported.clone(), |a| a.value.clone());
+                    let bound = m
+                        .value
+                        .alias
+                        .as_ref()
+                        .map_or_else(|| exported.clone(), |a| a.value.clone());
                     Some((exported, bound))
                 })
                 .collect();
-            out.push(Imported { module: path.iter().map(|n| n.value.clone()).collect(), members });
+            out.push(Imported {
+                module: path.iter().map(|n| n.value.clone()).collect(),
+                members,
+            });
         }
     }
     out
 }
 
 #[allow(deprecated)]
-fn symbol(name: String, detail: Option<String>, kind: SymbolKind, range: lsp_types::Range, selection: lsp_types::Range, children: Vec<DocumentSymbol>) -> DocumentSymbol {
-    DocumentSymbol { name, detail, kind, tags: None, deprecated: None, range, selection_range: selection, children: (!children.is_empty()).then_some(children) }
+fn symbol(
+    name: String,
+    detail: Option<String>,
+    kind: SymbolKind,
+    range: lsp_types::Range,
+    selection: lsp_types::Range,
+    children: Vec<DocumentSymbol>,
+) -> DocumentSymbol {
+    DocumentSymbol {
+        name,
+        detail,
+        kind,
+        tags: None,
+        deprecated: None,
+        range,
+        selection_range: selection,
+        children: (!children.is_empty()).then_some(children),
+    }
 }
 
 fn first_line(text: &str) -> String {
@@ -106,7 +140,14 @@ pub fn document_symbols(file: &SourceFile, text: &str, index: &LineIndex) -> Vec
             Item::Binding(b) => {
                 let name = file.span_table.get(b.name.span_id);
                 let header = first_line(&text[span.start()..span.end()]);
-                out.push(symbol(b.name.value.clone(), Some(header), binding_kind(b, false), whole, range(name.start(), name.end()), Vec::new()));
+                out.push(symbol(
+                    b.name.value.clone(),
+                    Some(header),
+                    binding_kind(b, false),
+                    whole,
+                    range(name.start(), name.end()),
+                    Vec::new(),
+                ));
             }
             Item::Type(t) => {
                 let name = file.span_table.get(t.name.span_id);
@@ -117,16 +158,37 @@ pub fn document_symbols(file: &SourceFile, text: &str, index: &LineIndex) -> Vec
                         if let TypeMember::Binding(b) = &member.value {
                             let n = file.span_table.get(b.name.span_id);
                             let header = first_line(&text[member_span.start()..member_span.end()]);
-                            children.push(symbol(b.name.value.clone(), Some(header), binding_kind(b, true), range(member_span.start(), member_span.end()), range(n.start(), n.end()), Vec::new()));
+                            children.push(symbol(
+                                b.name.value.clone(),
+                                Some(header),
+                                binding_kind(b, true),
+                                range(member_span.start(), member_span.end()),
+                                range(n.start(), n.end()),
+                                Vec::new(),
+                            ));
                         }
                     }
                 }
                 let header = first_line(&text[span.start()..span.end()]);
-                out.push(symbol(t.name.value.clone(), Some(header), type_kind(&t.body.value), whole, range(name.start(), name.end()), children));
+                out.push(symbol(
+                    t.name.value.clone(),
+                    Some(header),
+                    type_kind(&t.body.value),
+                    whole,
+                    range(name.start(), name.end()),
+                    children,
+                ));
             }
             Item::Import(_) => {
                 let line = first_line(&text[span.start()..span.end()]);
-                out.push(symbol(line, None, SymbolKind::MODULE, whole, whole, Vec::new()));
+                out.push(symbol(
+                    line,
+                    None,
+                    SymbolKind::MODULE,
+                    whole,
+                    whole,
+                    Vec::new(),
+                ));
             }
             _ => {}
         }

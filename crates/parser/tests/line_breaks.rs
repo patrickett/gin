@@ -395,7 +395,9 @@ fn members_after_has_and_use_stay_members() {
     let ast::TypeBody::Has(members) = &declaration.body.value else {
         panic!("has")
     };
-    let fields = members.iter().filter(|member| matches!(member.value, ast::TypeMember::Binding(_)));
+    let fields = members
+        .iter()
+        .filter(|member| matches!(member.value, ast::TypeMember::Binding(_)));
     assert_eq!(fields.count(), 2);
     assert!(!parse("T has Copy\n    x Int\n    #private\n    y Int\n").flawed);
     same_as_one_line(

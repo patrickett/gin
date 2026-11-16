@@ -16,7 +16,11 @@ fn a_changed_value_is_tracked_across_every_possible_count() {
             "f(n in 0 to 5) in {range}:\n  s in 0 to 5: 0\n  for i in 0 to n do\n    s :: 0\n  return s\n"
         )
     };
-    assert!(check(&source("0 to 0")).is_ok(), "{:?}", check(&source("0 to 0")));
+    assert!(
+        check(&source("0 to 0")).is_ok(),
+        "{:?}",
+        check(&source("0 to 0"))
+    );
     // The control: a body that stores 1 leaves `s` as 0 or 1, not 0.
     let ones = "f(n in 0 to 5) in 0 to 0:\n  s in 0 to 5: 0\n  for i in 0 to n do\n    s :: 1\n  return s\n";
     assert_eq!(check(ones), Err(SourceCheckError::Type));
@@ -33,7 +37,11 @@ fn an_accumulator_is_exact_at_each_stopping_point() {
             "f(n in 0 to 2) in {range}:\n  s in 0 to 9: 0\n  for i in 0 to n do\n    s :: s + 1\n  return s\n"
         )
     };
-    assert!(check(&source("0 to 3")).is_ok(), "{:?}", check(&source("0 to 3")));
+    assert!(
+        check(&source("0 to 3")).is_ok(),
+        "{:?}",
+        check(&source("0 to 3"))
+    );
     assert_eq!(check(&source("0 to 2")), Err(SourceCheckError::Type));
 }
 
@@ -72,7 +80,10 @@ fn a_pass_that_moves_an_outer_owner_fails_when_a_second_pass_is_possible() {
         )
     };
     // Up to two passes: the second would use `r` after it was moved.
-    assert_eq!(check(&source("0 to 1")), Err(SourceCheckError::UseAfterMove));
+    assert_eq!(
+        check(&source("0 to 1")),
+        Err(SourceCheckError::UseAfterMove)
+    );
 }
 
 #[test]

@@ -48,7 +48,8 @@ fn a_public_method_is_callable_from_an_importer() {
 #[test]
 fn a_private_method_is_not_callable_from_an_importer() {
     for call in ["c.bumped", "c.bumped()", "Counter.bumped(c)"] {
-        let client = format!("use case.counters Counter\nread(c Counter) in 0 to 9: return {call}\n");
+        let client =
+            format!("use case.counters Counter\nread(c Counter) in 0 to 9: return {call}\n");
         assert!(
             check("case.client", &client, &[&library()]).is_err(),
             "{call}"

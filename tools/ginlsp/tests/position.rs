@@ -15,7 +15,11 @@ fn utf16_columns_round_trip() {
     assert_eq!(index.position(text, 5), at(0, 3));
     assert_eq!(index.offset(text, at(0, 3)), 5);
     assert_eq!(index.position(text, 7), at(1, 0));
-    assert_eq!(index.position(text, 9), at(1, 1), "e-acute is 2 bytes, 1 unit");
+    assert_eq!(
+        index.position(text, 9),
+        at(1, 1),
+        "e-acute is 2 bytes, 1 unit"
+    );
     assert_eq!(index.offset(text, at(1, 1)), 9);
 }
 
@@ -23,14 +27,26 @@ fn utf16_columns_round_trip() {
 fn out_of_range_positions_clamp() {
     let text = "ab\ncd";
     let index = LineIndex::new(text);
-    assert_eq!(index.offset(text, at(0, 99)), 2, "end of line, before the newline");
-    assert_eq!(index.offset(text, at(9, 0)), 5, "past the last line is the end");
+    assert_eq!(
+        index.offset(text, at(0, 99)),
+        2,
+        "end of line, before the newline"
+    );
+    assert_eq!(
+        index.offset(text, at(9, 0)),
+        5,
+        "past the last line is the end"
+    );
     assert_eq!(index.position(text, 999), at(1, 2));
     // Inside an emoji (between its surrogates) rounds down to the character.
     let emoji = "\u{1F600}";
     let index = LineIndex::new(emoji);
     assert_eq!(index.offset(emoji, at(0, 1)), 4);
-    assert_eq!(index.position(emoji, 2), at(0, 0), "a byte inside a scalar clamps back");
+    assert_eq!(
+        index.position(emoji, 2),
+        at(0, 0),
+        "a byte inside a scalar clamps back"
+    );
 }
 
 #[test]

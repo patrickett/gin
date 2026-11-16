@@ -23,7 +23,10 @@ pub enum Error {
     #[error("no executable body was recorded for `{0}`")]
     NoBody(String),
     #[error("{what} is not supported by the interpreter yet (in `{function}`)")]
-    Unsupported { what: &'static str, function: String },
+    Unsupported {
+        what: &'static str,
+        function: String,
+    },
     #[error("`{function}` was given {value} for a parameter of type {lower} to {upper}")]
     ArgumentOutOfDomain {
         function: String,
@@ -33,7 +36,9 @@ pub enum Error {
     },
     /// A value left the domain the checker proved for its node. The checker or the recorder
     /// is wrong; the program is not at fault.
-    #[error("checker bug: `{function}` node {node} computed {value}, outside the proved {lower} to {upper}")]
+    #[error(
+        "checker bug: `{function}` node {node} computed {value}, outside the proved {lower} to {upper}"
+    )]
     DomainViolated {
         function: String,
         node: u32,
@@ -51,7 +56,11 @@ pub enum Error {
     /// A `#todo` hole was reached. `stack` is the call chain, outermost first, ending in the
     /// function that holds the hole.
     #[error("reached a `#todo` hole in `{function}` (called from {})", .stack.join(" -> "))]
-    HoleReached { function: String, node: u32, stack: Vec<String> },
+    HoleReached {
+        function: String,
+        node: u32,
+        stack: Vec<String>,
+    },
     #[error("ran out of fuel after {0} steps (an infinite loop?)")]
     OutOfFuel(u64),
     #[error("call depth limit of {0} exceeded")]

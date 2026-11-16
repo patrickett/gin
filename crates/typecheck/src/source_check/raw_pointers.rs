@@ -50,7 +50,10 @@ impl<'a> Checker<'a> {
 
     /// The span structure of `#unchecked(value)`, checked like any other query call: the
     /// directive with one positional argument, or an explained refusal.
-    pub(super) fn unchecked_syntax(&mut self, expression: &'a Expression) -> Result<&'a Expression> {
+    pub(super) fn unchecked_syntax(
+        &mut self,
+        expression: &'a Expression,
+    ) -> Result<&'a Expression> {
         let Expr::Call { callee, arguments } = &expression.value else {
             return Err(SourceCheckError::Malformed);
         };
@@ -65,7 +68,8 @@ impl<'a> Checker<'a> {
         self.name(name)?;
         self.charge(4)?;
         let [argument] = arguments.value.as_slice() else {
-            let detail = "`#unchecked` takes exactly one expression: `#unchecked(value)`".to_owned();
+            let detail =
+                "`#unchecked` takes exactly one expression: `#unchecked(value)`".to_owned();
             return Err(self.explain(SourceCheckError::Type, detail));
         };
         self.child(arguments.span_id, argument.span_id)?;
@@ -118,7 +122,9 @@ impl<'a> Checker<'a> {
         };
         if pointee != place_value.ty && Some(pointee) != element {
             // A number cast to a pointer of another type is that number as an address.
-            if matches!(place_value.ty, SourceType::Integer { .. }) || self.is_open_domain(place_value.ty) {
+            if matches!(place_value.ty, SourceType::Integer { .. })
+                || self.is_open_domain(place_value.ty)
+            {
                 return Ok(None);
             }
             let detail = "an address can only be cast to a pointer to the place's own type, or to its element type".to_owned();

@@ -97,7 +97,9 @@ impl<'a> Checker<'a> {
         let narrowing = self.narrows(pattern, schema);
         let unnarrow = match &when.subject.value {
             Expr::Name(name) if narrowing && !returns => {
-                let index = self.local_position(name)?.ok_or(SourceCheckError::Malformed)?;
+                let index = self
+                    .local_position(name)?
+                    .ok_or(SourceCheckError::Malformed)?;
                 Some((name.as_str(), self.proof.names[index].1))
             }
             _ => None,
@@ -113,7 +115,10 @@ impl<'a> Checker<'a> {
             };
         }
         // A narrowing test leaves an unnamed subject a temporary that must still be consumed.
-        if narrowing && !place && let Some(owner) = subject.owner {
+        if narrowing
+            && !place
+            && let Some(owner) = subject.owner
+        {
             self.charge_flow()?;
             self.obligate(owner);
         }

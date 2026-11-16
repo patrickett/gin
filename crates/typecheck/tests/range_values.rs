@@ -27,8 +27,14 @@ fn with(tail: &str) -> String {
 
 #[test]
 fn a_domains_range_is_a_type_argument_and_max_is_exact() {
-    check(&with("top() in 255 to 255: return Range(domain of Byte).max()")).unwrap();
-    check(&with("bottom() in 0 to 0: return Range(domain of Byte).min()")).unwrap();
+    check(&with(
+        "top() in 255 to 255: return Range(domain of Byte).max()",
+    ))
+    .unwrap();
+    check(&with(
+        "bottom() in 0 to 0: return Range(domain of Byte).min()",
+    ))
+    .unwrap();
 }
 
 #[test]
@@ -43,7 +49,9 @@ fn a_written_range_is_a_type_argument_too() {
 fn the_bound_is_exactly_the_bound() {
     // One short of the real top is a wrong answer, not a loose one.
     assert_eq!(
-        check(&with("top() in 0 to 254: return Range(domain of Byte).max()")),
+        check(&with(
+            "top() in 0 to 254: return Range(domain of Byte).max()"
+        )),
         Err(SourceCheckError::Type)
     );
     assert_eq!(
@@ -72,7 +80,9 @@ fn an_empty_range_is_not_a_range() {
 #[test]
 fn a_range_is_not_read_from_something_that_is_not_one() {
     assert_eq!(
-        check(&with("Pair has\n    first Byte\n    second Byte\n\nbad() in 0 to 255: return #lower(Pair)")),
+        check(&with(
+            "Pair has\n    first Byte\n    second Byte\n\nbad() in 0 to 255: return #lower(Pair)"
+        )),
         Err(SourceCheckError::Type)
     );
 }
@@ -95,9 +105,7 @@ fn an_unknown_query_is_still_unsupported() {
 fn a_range_parameter_is_not_known_inside_its_type() {
     // Inside `Range(r)` the ends are some numbers of `r`, not a particular one.
     assert_eq!(
-        check(
-            "Span(r) has\n    value r\n\n    first() in 0 to 0: return #lower(r)\n"
-        ),
+        check("Span(r) has\n    value r\n\n    first() in 0 to 0: return #lower(r)\n"),
         Err(SourceCheckError::Type)
     );
 }

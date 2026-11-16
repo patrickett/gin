@@ -35,7 +35,10 @@ fn holder(methods: &str) -> String {
 const PEEK: &str = "    peek(self ref) data Win where data.len = self.length:\n        region: #unchecked(self.base as ref [Byte; self.count])\n        return Win(len: self.count, data: region)\n    poke(self mut) data WinMut where data.len = self.length:\n        region: #unchecked(self.base as mut [Byte; self.count])\n        return WinMut(len: self.count, data: region)\n";
 
 fn client(body: &str) -> String {
-    format!("{}use_it(h mut Holder and h.length > 0):\n{body}", holder(PEEK))
+    format!(
+        "{}use_it(h mut Holder and h.length > 0):\n{body}",
+        holder(PEEK)
+    )
 }
 
 #[test]
@@ -46,14 +49,27 @@ fn a_view_of_an_origin_is_accepted_and_indexed_with_the_ordinary_bound() {
 
 #[test]
 fn the_cast_needs_its_marker() {
-    let unmarked = holder(&PEEK.replace("#unchecked(self.base as ref [Byte; self.count])", "self.base as ref [Byte; self.count]").replace("#unchecked(self.base as mut [Byte; self.count])", "self.base as mut [Byte; self.count]"));
+    let unmarked = holder(
+        &PEEK
+            .replace(
+                "#unchecked(self.base as ref [Byte; self.count])",
+                "self.base as ref [Byte; self.count]",
+            )
+            .replace(
+                "#unchecked(self.base as mut [Byte; self.count])",
+                "self.base as mut [Byte; self.count]",
+            ),
+    );
     assert_eq!(check(&unmarked), Err(SourceCheckError::MissingAcceptance));
 }
 
 #[test]
 fn a_number_or_a_linear_origin_is_not_an_address() {
     let plain = holder(&PEEK.replace("base Address", "base in 0 to 1000"));
-    let plain = plain.replace("Holder has\n    #private\n    base Address", "Holder has\n    #private\n    base in 0 to 1000");
+    let plain = plain.replace(
+        "Holder has\n    #private\n    base Address",
+        "Holder has\n    #private\n    base in 0 to 1000",
+    );
     assert_eq!(check(&plain), Err(SourceCheckError::Type));
 }
 

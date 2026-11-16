@@ -52,9 +52,17 @@ pub fn scan(source: &str) -> Vec<Tok> {
         if token.kind == TokenKind::FormatStringDelim {
             let end = format_string_end(source, start);
             lexer.skip_to(end);
-            tokens.push(Tok { kind: token.kind, start, end });
+            tokens.push(Tok {
+                kind: token.kind,
+                start,
+                end,
+            });
         } else {
-            tokens.push(Tok { kind: token.kind, start, end });
+            tokens.push(Tok {
+                kind: token.kind,
+                start,
+                end,
+            });
         }
     }
     tokens

@@ -52,14 +52,20 @@ fn the_guard_does_not_survive_the_join() {
 /// When only one path is possible it keeps what it learned, as a sole surviving path does.
 #[test]
 fn a_decided_condition_keeps_its_branch() {
-    ok("f(n in 0 to 9) in 1 to 1:\n    m in 0 to 9: 0\n    when n < 10 then m :: 1\n    return m\n");
-    ok("f(n in 0 to 9) in 2 to 2:\n    m in 0 to 9: 0\n    when n > 20 then m :: 1\n    else m :: 2\n    return m\n");
+    ok(
+        "f(n in 0 to 9) in 1 to 1:\n    m in 0 to 9: 0\n    when n < 10 then m :: 1\n    return m\n",
+    );
+    ok(
+        "f(n in 0 to 9) in 2 to 2:\n    m in 0 to 9: 0\n    when n > 20 then m :: 1\n    else m :: 2\n    return m\n",
+    );
 }
 
 #[test]
 fn a_local_bound_inside_a_branch_ends_with_it() {
     refused("f(n in 0 to 9) in 0 to 9:\n    when n < 5 then\n        t: 1\n    return t\n");
-    ok("f(n in 0 to 9) in 0 to 9:\n    m in 0 to 9: 0\n    when n < 5 then\n        t: 1\n        m :: t\n    return m\n");
+    ok(
+        "f(n in 0 to 9) in 0 to 9:\n    m in 0 to 9: 0\n    when n < 5 then\n        t: 1\n        m :: t\n    return m\n",
+    );
 }
 
 #[test]
@@ -79,15 +85,21 @@ f(n in 0 to 9) in 0 to 3:
 /// guard and then falls through is not supported.
 #[test]
 fn a_branch_that_falls_through_may_not_return_early() {
-    ok("f(n in 0 to 9) in 0 to 9:\n    m: 0\n    when n < 5 then\n        return 1\n    return m\n");
-    refused("f(n in 0 to 9) in 0 to 9:\n    m in 0 to 9: 0\n    when n < 5 then\n        when n < 2 then return 1\n        m :: 2\n    return m\n");
+    ok(
+        "f(n in 0 to 9) in 0 to 9:\n    m: 0\n    when n < 5 then\n        return 1\n    return m\n",
+    );
+    refused(
+        "f(n in 0 to 9) in 0 to 9:\n    m in 0 to 9: 0\n    when n < 5 then\n        when n < 2 then return 1\n        m :: 2\n    return m\n",
+    );
 }
 
 /// Regression: a literal has no identity, so a local reassigned from one literal to another
 /// must still count as changed. Here `m` is 0 or 6, never within `0 to 5`.
 #[test]
 fn a_reassigned_literal_is_a_changed_local() {
-    refused("f(n in 0 to 9) in 0 to 5:\n    m in 0 to 9: 0\n    when n > 6 then m :: 6\n    return m\n");
+    refused(
+        "f(n in 0 to 9) in 0 to 5:\n    m in 0 to 9: 0\n    when n > 6 then m :: 6\n    return m\n",
+    );
     ok("f(n in 0 to 9) in 0 to 6:\n    m in 0 to 9: 0\n    when n > 6 then m :: 6\n    return m\n");
 }
 
@@ -164,10 +176,9 @@ fn a_known_call_folds_through_a_join() {
         let index = file.functions.iter().position(|f| f.name == name).unwrap();
         let body = file.bodies[index].as_ref().expect("recorded");
         assert!(
-            body.expressions.iter().all(|e| !matches!(
-                e.kind,
-                typecheck::CheckedSourceBodyKind::Call { .. }
-            )),
+            body.expressions
+                .iter()
+                .all(|e| !matches!(e.kind, typecheck::CheckedSourceBodyKind::Call { .. })),
             "{name}: {:?}",
             body.expressions
         );

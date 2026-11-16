@@ -6,8 +6,7 @@ use std::process::{Command, Output};
 use serde_json::Value;
 
 const VALID: &str = include_str!("../../../crates/typecheck/examples/source-echo.gin");
-const INVALID: &str =
-    include_str!("../../../crates/typecheck/examples/source-echo-invalid.gin");
+const INVALID: &str = include_str!("../../../crates/typecheck/examples/source-echo-invalid.gin");
 
 fn ginc() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ginc"));

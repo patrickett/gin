@@ -183,7 +183,11 @@ FileId has
             ("Slot", AggregateKind::Sum, Capability::Linear),
             ("FileId", AggregateKind::Domain, Capability::Linear),
             // A union's own variants are recorded after the declared types.
-            ("Slot.Empty", AggregateKind::Record, Capability::Unrestricted),
+            (
+                "Slot.Empty",
+                AggregateKind::Record,
+                Capability::Unrestricted
+            ),
             ("Slot.Full", AggregateKind::Record, Capability::Linear),
         ]
     );

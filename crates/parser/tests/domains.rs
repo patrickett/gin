@@ -210,10 +210,7 @@ fn aliases_and_unions_do_not_become_domains_or_refinement_metadata() {
         "T is in 0 to 9 and has Trait\n",
         "T is in 0 to 9 to 10\n",
     ] {
-        assert!(
-            parser::parse(source).unwrap().has_errors(),
-            "{source}"
-        );
+        assert!(parser::parse(source).unwrap().has_errors(), "{source}");
     }
 }
 

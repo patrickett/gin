@@ -203,10 +203,7 @@ fn a_new_top_level_line_cannot_become_an_alias_of_a_closed_import_block() {
             .file
             .node_at_offset(source.find("next").unwrap())
             .unwrap();
-        assert!(matches!(
-            next.node.kind,
-            ast::SyntaxNodeKind::Name("next")
-        ));
+        assert!(matches!(next.node.kind, ast::SyntaxNodeKind::Name("next")));
     }
 }
 
@@ -217,6 +214,12 @@ fn a_lone_lowercase_name_is_a_current_module_import() {
     let imports = imports(&output.file);
     let five = &imports[0].entries[0].value;
     assert!(matches!(&five.source.value, ImportSource::Current(name) if name.value == "five"));
-    assert!(matches!(&imports[1].entries[0].value.source.value, ImportSource::Module(_)));
-    assert!(matches!(&imports[2].entries[0].value.source.value, ImportSource::Module(_)));
+    assert!(matches!(
+        &imports[1].entries[0].value.source.value,
+        ImportSource::Module(_)
+    ));
+    assert!(matches!(
+        &imports[2].entries[0].value.source.value,
+        ImportSource::Module(_)
+    ));
 }

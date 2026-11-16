@@ -17,7 +17,9 @@ impl<'a> Checker<'a> {
         if !self.is_open_domain(value.ty) {
             return Ok(value);
         }
-        let (lower, upper) = self.domain_bounds_of(value.ty).ok_or(SourceCheckError::Type)?;
+        let (lower, upper) = self
+            .domain_bounds_of(value.ty)
+            .ok_or(SourceCheckError::Type)?;
         let mut inner = self.field_child(value, 0)?;
         inner = self.scalar_facts(inner)?;
         let (narrow_lower, narrow_upper) = (inner.lower.max(lower), inner.upper.min(upper));

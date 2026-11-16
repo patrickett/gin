@@ -3,10 +3,20 @@ use ast::{Argument, Expr, Item, TypeBody};
 
 fn variant_arguments(source: &str) -> Vec<Argument> {
     let file = parser::parse_strict(source).unwrap_or_else(|d| panic!("{source:?}: {d:?}"));
-    let Item::Type(declaration) = &file.items[0].value else { panic!("type") };
-    let TypeBody::Is(root) = &declaration.body.value else { panic!("is") };
-    let Expr::Call { arguments, .. } = &root.value else { panic!("call: {root:?}") };
-    arguments.value.iter().map(|argument| argument.value.clone()).collect()
+    let Item::Type(declaration) = &file.items[0].value else {
+        panic!("type")
+    };
+    let TypeBody::Is(root) = &declaration.body.value else {
+        panic!("is")
+    };
+    let Expr::Call { arguments, .. } = &root.value else {
+        panic!("call: {root:?}")
+    };
+    arguments
+        .value
+        .iter()
+        .map(|argument| argument.value.clone())
+        .collect()
 }
 
 #[test]
@@ -45,15 +55,20 @@ fn a_value_call_still_rejects_two_adjacent_names() {
 fn a_payload_may_be_typed_by_a_type_parameter() {
     let arguments = variant_arguments("Result(element) is Failed(code element, detail element)\n");
     assert_eq!(arguments.len(), 2);
-    assert!(matches!(&arguments[0], Argument::Typed { name, annotation } if name.value == "code" && matches!(&annotation.value, Expr::Name(n) if n == "element")));
+    assert!(
+        matches!(&arguments[0], Argument::Typed { name, annotation } if name.value == "code" && matches!(&annotation.value, Expr::Name(n) if n == "element"))
+    );
 }
 
 #[test]
 fn a_payload_may_be_typed_by_a_range() {
     let arguments = variant_arguments("Result is Aborted(proposal in 1 to 16, other Other)\n");
-    assert!(matches!(&arguments[0], Argument::Typed { name, annotation } if name.value == "proposal" && matches!(annotation.value, Expr::Range { .. })));
+    assert!(
+        matches!(&arguments[0], Argument::Typed { name, annotation } if name.value == "proposal" && matches!(annotation.value, Expr::Range { .. }))
+    );
     assert!(matches!(&arguments[1], Argument::Typed { .. }));
-    let source = "f(n in 0 to 9) Done(count in 0 to 9) or Aborted(code element):\n    return Aborted(n)\n";
+    let source =
+        "f(n in 0 to 9) Done(count in 0 to 9) or Aborted(code element):\n    return Aborted(n)\n";
     parser::parse_strict(source).unwrap_or_else(|d| panic!("{d:?}"));
 }
 

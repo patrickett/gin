@@ -70,20 +70,34 @@ fn text(file: &SourceFile, id: ast::SpanId) -> &str {
 }
 
 fn params(file: &SourceFile, binding: &Binding) -> Vec<ParamInfo> {
-    let Some(list) = &binding.parameters else { return Vec::new() };
+    let Some(list) = &binding.parameters else {
+        return Vec::new();
+    };
     list.value
         .iter()
         .map(|p| ParamInfo {
             name: p.value.name.value.clone(),
-            convention: p.value.convention.as_ref().map(|c| text(file, c.span_id).trim().to_owned()),
-            ty: p.value.annotation.as_ref().map(|a| text(file, a.span_id).trim().to_owned()),
+            convention: p
+                .value
+                .convention
+                .as_ref()
+                .map(|c| text(file, c.span_id).trim().to_owned()),
+            ty: p
+                .value
+                .annotation
+                .as_ref()
+                .map(|a| text(file, a.span_id).trim().to_owned()),
         })
         .collect()
 }
 
 fn locals(file: &SourceFile, binding: &Binding) -> Vec<(usize, LocalInfo)> {
-    let Some(value) = &binding.value else { return Vec::new() };
-    let Expr::Block(block) = &value.expression.value else { return Vec::new() };
+    let Some(value) = &binding.value else {
+        return Vec::new();
+    };
+    let Expr::Block(block) = &value.expression.value else {
+        return Vec::new();
+    };
     block
         .statements
         .iter()
@@ -94,7 +108,10 @@ fn locals(file: &SourceFile, binding: &Binding) -> Vec<(usize, LocalInfo)> {
                     end,
                     LocalInfo {
                         name: local.name.value.clone(),
-                        ty: local.annotation.as_ref().map(|a| text(file, a.span_id).trim().to_owned()),
+                        ty: local
+                            .annotation
+                            .as_ref()
+                            .map(|a| text(file, a.span_id).trim().to_owned()),
                     },
                 ))
             }
@@ -118,14 +135,35 @@ pub fn declarations(file: &SourceFile) -> Vec<Decl> {
             end,
             params: binding.map(|b| params(file, b)).unwrap_or_default(),
             binder: binding.and_then(|b| b.result_binder.as_ref().map(|n| n.value.clone())),
-            result: binding.and_then(|b| b.annotation.as_ref().map(|a| text(file, a.span_id).trim().to_owned())),
-            contract: binding.and_then(|b| b.contract.as_ref().map(|c| text(file, c.span_id).trim().to_owned())),
-            alternatives: binding.map(|b| b.alternatives.iter().map(|a| text(file, a.span_id).trim().to_owned()).collect()).unwrap_or_default(),
+            result: binding.and_then(|b| {
+                b.annotation
+                    .as_ref()
+                    .map(|a| text(file, a.span_id).trim().to_owned())
+            }),
+            contract: binding.and_then(|b| {
+                b.contract
+                    .as_ref()
+                    .map(|c| text(file, c.span_id).trim().to_owned())
+            }),
+            alternatives: binding
+                .map(|b| {
+                    b.alternatives
+                        .iter()
+                        .map(|a| text(file, a.span_id).trim().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default(),
             members: Vec::new(),
             locals: binding.map(|b| locals(file, b)).unwrap_or_default(),
         };
         match &item.value {
-            Item::Private | Item::Entry | Item::Load | Item::Store | Item::Wrap | Item::Unrestricted | Item::Instruction { .. } => {
+            Item::Private
+            | Item::Entry
+            | Item::Load
+            | Item::Store
+            | Item::Wrap
+            | Item::Unrestricted
+            | Item::Instruction { .. } => {
                 marker.get_or_insert(start);
                 continue;
             }
@@ -157,9 +195,19 @@ pub fn declarations(file: &SourceFile) -> Vec<Decl> {
                                 end: span.end(),
                                 params: params(file, b),
                                 binder: b.result_binder.as_ref().map(|n| n.value.clone()),
-                                result: b.annotation.as_ref().map(|a| text(file, a.span_id).trim().to_owned()),
-                                contract: b.contract.as_ref().map(|c| text(file, c.span_id).trim().to_owned()),
-                                alternatives: b.alternatives.iter().map(|a| text(file, a.span_id).trim().to_owned()).collect(),
+                                result: b
+                                    .annotation
+                                    .as_ref()
+                                    .map(|a| text(file, a.span_id).trim().to_owned()),
+                                contract: b
+                                    .contract
+                                    .as_ref()
+                                    .map(|c| text(file, c.span_id).trim().to_owned()),
+                                alternatives: b
+                                    .alternatives
+                                    .iter()
+                                    .map(|a| text(file, a.span_id).trim().to_owned())
+                                    .collect(),
                                 locals: locals(file, b),
                             });
                         }
@@ -184,7 +232,11 @@ pub fn split(source: &str) -> Result<Split, Vec<diagnostic::Diagnostic>> {
         return Ok(Split::Empty);
     }
     let file = parser::parse_strict(source)?;
-    let expressions = file.items.iter().filter(|i| matches!(i.value, Item::Expression(_))).count();
+    let expressions = file
+        .items
+        .iter()
+        .filter(|i| matches!(i.value, Item::Expression(_)))
+        .count();
     if expressions > 0 {
         if file.items.len() == 1 {
             return Ok(Split::Expression(source.trim().to_owned()));
@@ -196,6 +248,12 @@ pub fn split(source: &str) -> Result<Split, Vec<diagnostic::Diagnostic>> {
     }
     let decls = declarations(&file);
     Ok(Split::Declarations(
-        decls.into_iter().map(|d| { let t = source[d.start..d.end].to_owned(); (d, t) }).collect(),
+        decls
+            .into_iter()
+            .map(|d| {
+                let t = source[d.start..d.end].to_owned();
+                (d, t)
+            })
+            .collect(),
     ))
 }

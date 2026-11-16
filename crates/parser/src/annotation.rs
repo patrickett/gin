@@ -1,8 +1,8 @@
 //! Written header roles; no semantic types or inferred refinement subjects.
 
+use ast::{Annotation, SpanId, Spanned};
 use diagnostic::Diagnostic;
 use diagnostic::code::SyntaxCode;
-use ast::{Annotation, SpanId, Spanned};
 use lexer::TokenKind as Token;
 
 use crate::cursor::{Cursor, ParseResult};

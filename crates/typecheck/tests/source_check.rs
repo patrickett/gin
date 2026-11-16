@@ -12,8 +12,7 @@ fn check(text: &str) -> Result<(), SourceCheckError> {
 #[test]
 fn immutable_and_budgeted() {
     let source =
-        parser::parse_strict("echo(value in 0 to 16) in 0 to 16:\n  return value\n")
-            .unwrap();
+        parser::parse_strict("echo(value in 0 to 16) in 0 to 16:\n  return value\n").unwrap();
     let before = source.clone();
     let first = check_file(&source, Limits::default()).unwrap();
     assert_eq!(first, check_file(&source, Limits::default()).unwrap());
@@ -139,8 +138,7 @@ fn malformed_manual_nodes_fail_without_panics() {
 #[test]
 fn exposes_verified_domains() {
     let source =
-        parser::parse_strict("f(value in 0 to 16 and >= 8) in 8 to 16: return value\n")
-            .unwrap();
+        parser::parse_strict("f(value in 0 to 16 and >= 8) in 8 to 16: return value\n").unwrap();
     let checked = check_file(&source, Limits::default()).unwrap();
     let domain = SourceType::Integer {
         lower: 8.into(),
@@ -169,8 +167,7 @@ fn rejects_malformed_literals_and_recovery_nodes() {
             unreachable!()
         };
         binding.value.as_mut().unwrap().expression.span_id = body_span;
-        let ast::Expr::Block(block) = &mut binding.value.as_mut().unwrap().expression.value
-        else {
+        let ast::Expr::Block(block) = &mut binding.value.as_mut().unwrap().expression.value else {
             unreachable!()
         };
         block.statements[0].span_id = body_span;
@@ -188,8 +185,7 @@ fn rejects_malformed_literals_and_recovery_nodes() {
     let ast::Item::Binding(binding) = &mut source.items[0].value else {
         unreachable!()
     };
-    let ast::Expr::Block(block) = &mut binding.value.as_mut().unwrap().expression.value
-    else {
+    let ast::Expr::Block(block) = &mut binding.value.as_mut().unwrap().expression.value else {
         unreachable!()
     };
     let ast::Statement::Return(ret) = &mut block.statements[0].value else {

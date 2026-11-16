@@ -28,11 +28,19 @@ impl<'a> Checker<'a> {
     ) -> Result<SourceType> {
         let key = binding as *const Binding as usize;
         let owner = match self.proof.receiver_schema {
-            Some(schema) => format!("{}.{}", self.module.schemas[schema].name.value, binding.name.value),
+            Some(schema) => format!(
+                "{}.{}",
+                self.module.schemas[schema].name.value, binding.name.value
+            ),
             None => binding.name.value.clone(),
         };
         let stable = format!("{owner}#record");
-        self.anonymous_record_keyed(key, format!("{}.result", binding.name.value), stable, fields)
+        self.anonymous_record_keyed(
+            key,
+            format!("{}.result", binding.name.value),
+            stable,
+            fields,
+        )
     }
 
     /// The stable key of the next labeled-array record made in the function being checked.
@@ -42,7 +50,12 @@ impl<'a> Checker<'a> {
             .module
             .layouts
             .iter()
-            .filter(|layout| layout.key.as_deref().is_some_and(|key| key.starts_with(&prefix)))
+            .filter(|layout| {
+                layout
+                    .key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with(&prefix))
+            })
             .count();
         format!("{prefix}{count}")
     }
@@ -69,17 +82,27 @@ impl<'a> Checker<'a> {
                 let owned = self.module.anonymous_records.len();
                 let origin = Origin {
                     module: self.module.origin.clone(),
-                    declaration: self.module.schemas.len() + self.module.union_variants.len() + owned,
+                    declaration: self.module.schemas.len()
+                        + self.module.union_variants.len()
+                        + owned,
                 };
                 let linear = fields.iter().any(|(_, ty)| {
-                    !matches!(ty, SourceType::Integer { .. } | SourceType::Unit | SourceType::Text)
+                    !matches!(
+                        ty,
+                        SourceType::Integer { .. } | SourceType::Unit | SourceType::Text
+                    )
                 });
                 self.module.layouts.push(Layout {
                     is_case: false,
                     origin,
                     schema: CheckedSourceAggregate {
                         name,
-                        parameters: self.proof.generics.iter().map(|name| (*name).to_owned()).collect(),
+                        parameters: self
+                            .proof
+                            .generics
+                            .iter()
+                            .map(|name| (*name).to_owned())
+                            .collect(),
                         fields: fields
                             .into_iter()
                             .map(|(name, ty)| CheckedSourceField {
@@ -115,7 +138,9 @@ impl<'a> Checker<'a> {
             }
         };
         let arguments = (0..self.proof.generics.len())
-            .map(|index| SourceType::Generic { index: index as u32 })
+            .map(|index| SourceType::Generic {
+                index: index as u32,
+            })
             .collect();
         self.instance(layout, arguments)
     }
@@ -126,7 +151,10 @@ impl<'a> Checker<'a> {
             && self.is_anonymous_record(ty)
         {
             let fields = self.instance_fields(id)?;
-            return fields.get(slot as usize).copied().ok_or(SourceCheckError::Type);
+            return fields
+                .get(slot as usize)
+                .copied()
+                .ok_or(SourceCheckError::Type);
         }
         self.position_type(ty, slot)
     }
@@ -726,11 +754,7 @@ mod tests {
                 "[(.A,)]",
                 "  row: values.[0]\n  value: row.0\n",
             ),
-            (
-                "((Big,),)",
-                "((.A,),)",
-                "  row: values.0\n  value: row.0\n",
-            ),
+            ("((Big,),)", "((.A,),)", "  row: values.0\n  value: row.0\n"),
         ] {
             let library_text = format!(
                 "Big is .A or .B or .C\nFlag is .Seen\n\

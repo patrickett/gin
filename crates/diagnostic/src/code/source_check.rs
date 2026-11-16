@@ -56,10 +56,11 @@ impl Prefix for SourceCheckCode {
 impl Code for SourceCheckCode {
     fn category(&self) -> crate::Category {
         match self {
-            Self::RedundantTerminal | Self::UnreachableCode | Self::Hole | Self::UnusedValue
-            | Self::RedundantReturn => {
-                crate::Category::Warn
-            }
+            Self::RedundantTerminal
+            | Self::UnreachableCode
+            | Self::Hole
+            | Self::UnusedValue
+            | Self::RedundantReturn => crate::Category::Warn,
             _ => crate::Category::Flaw,
         }
     }

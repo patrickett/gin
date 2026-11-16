@@ -38,7 +38,16 @@ impl<'a> Checker<'a> {
         }
         let (connective, leaves) = super::super::guards::conditions(&arm.condition)?;
         if leaves.len() > 1 {
-            return self.record_joined_chain_arm(expression, index, connective, &leaves, parameter_count, depth, arena, scope);
+            return self.record_joined_chain_arm(
+                expression,
+                index,
+                connective,
+                &leaves,
+                parameter_count,
+                depth,
+                arena,
+                scope,
+            );
         }
         let [leaf] = leaves[..] else {
             return None;
@@ -50,12 +59,24 @@ impl<'a> Checker<'a> {
         let then_start = arena.len() as u32;
         let mut inside = scope.clone();
         self.narrow_by_test(&leaf, &test, true, parameter_count, arena, &mut inside);
-        let then = self.record_expr(&arm.value.value, parameter_count, depth + 1, arena, &mut inside)?;
+        let then = self.record_expr(
+            &arm.value.value,
+            parameter_count,
+            depth + 1,
+            arena,
+            &mut inside,
+        )?;
         let else_start = arena.len() as u32;
         let mut rest = scope.clone();
         self.narrow_by_test(&leaf, &test, false, parameter_count, arena, &mut rest);
-        let other =
-            self.record_chain(expression, index + 1, parameter_count, depth + 1, arena, &mut rest)?;
+        let other = self.record_chain(
+            expression,
+            index + 1,
+            parameter_count,
+            depth + 1,
+            arena,
+            &mut rest,
+        )?;
         let region = SelectRegion {
             then_start,
             else_start,
@@ -100,10 +121,27 @@ impl<'a> Checker<'a> {
                 self.narrow_by_test(leaf, test, true, parameter_count, arena, &mut inside);
             }
         }
-        let then = self.record_expr(&arm.value.value, parameter_count, depth + 1, arena, &mut inside)?;
+        let then = self.record_expr(
+            &arm.value.value,
+            parameter_count,
+            depth + 1,
+            arena,
+            &mut inside,
+        )?;
         let else_start = arena.len() as u32;
-        let other = self.record_chain(expression, index + 1, parameter_count, depth + 1, arena, scope)?;
-        let region = SelectRegion { then_start, else_start, exclusive: true };
+        let other = self.record_chain(
+            expression,
+            index + 1,
+            parameter_count,
+            depth + 1,
+            arena,
+            scope,
+        )?;
+        let region = SelectRegion {
+            then_start,
+            else_start,
+            exclusive: true,
+        };
         self.select_node(test, then, other, span, Some(region), arena)
     }
 
@@ -152,7 +190,11 @@ impl<'a> Checker<'a> {
         let member_start = arena.len() as u32;
         let (member_value, other_value, other_start);
         if negated {
-            if pattern.fields.as_ref().is_some_and(|f| !f.binders.value.is_empty()) {
+            if pattern
+                .fields
+                .as_ref()
+                .is_some_and(|f| !f.binders.value.is_empty())
+            {
                 return None;
             }
             member_value = self.record_chain(
@@ -197,7 +239,11 @@ impl<'a> Checker<'a> {
             .map(|(layout, case)| CheckedSourceMatchArm {
                 schema: layout,
                 case,
-                body: if case == named { member_value } else { other_value },
+                body: if case == named {
+                    member_value
+                } else {
+                    other_value
+                },
             })
             .collect();
         let bodies = || [member_value, other_value].into_iter();

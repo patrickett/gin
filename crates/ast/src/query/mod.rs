@@ -9,9 +9,9 @@ use crate::{Annotation, DomainBase, Refinement, RefinementPredicate, TypeDomain,
 use crate::{BindingConvention, GroupPath, ParameterConvention, TypePrefixKind};
 
 use crate::{
-    Argument, BinaryOperator, Binding, BindingOperator, Contract, Convention, Expression, Import,
-    ImportEntry, ImportMember, ImportSource, Item, Name, Parameter, ResultAlternative, Span, Spanned, ClauseItem,
-    Statement, TypeBody, TypeDeclaration, TypeMember,
+    Argument, BinaryOperator, Binding, BindingOperator, ClauseItem, Contract, Convention,
+    Expression, Import, ImportEntry, ImportMember, ImportSource, Item, Name, Parameter,
+    ResultAlternative, Span, Spanned, Statement, TypeBody, TypeDeclaration, TypeMember,
 };
 
 pub use outline::{Declaration, DeclarationKind};

@@ -241,7 +241,10 @@ impl Package {
         std::fs::read_dir(directory).is_ok_and(|entries| {
             entries.filter_map(Result::ok).any(|entry| {
                 let path = entry.path();
-                path.is_file() && path.extension().is_some_and(|ext| ext == crate::SOURCE_EXTENSION)
+                path.is_file()
+                    && path
+                        .extension()
+                        .is_some_and(|ext| ext == crate::SOURCE_EXTENSION)
             })
         })
     }

@@ -36,10 +36,14 @@ fn a_chain_reader_read_twice_is_one_number() {
 
 #[test]
 fn a_read_after_a_write_is_a_different_number() {
-    let source = with("f(w mut Wrap and w.len < 100):\n    before: w.len\n    w.add\n    same(before, w.len)\n    return\n");
+    let source = with(
+        "f(w mut Wrap and w.len < 100):\n    before: w.len\n    w.add\n    same(before, w.len)\n    return\n",
+    );
     assert_eq!(check(&source), Err(SourceCheckError::Unproved));
     // Control: the number is known through the method's own transition.
-    let known = with("f(w mut Wrap and w.len < 100):\n    before: w.len\n    w.add\n    after: w.len\n    return\n");
+    let known = with(
+        "f(w mut Wrap and w.len < 100):\n    before: w.len\n    w.add\n    after: w.len\n    return\n",
+    );
     assert!(check(&known).is_ok(), "{:?}", check(&known));
 }
 
@@ -58,6 +62,8 @@ fn a_method_that_computes_does_not_get_one() {
 #[test]
 fn a_read_after_a_mut_lend_in_a_loop_is_not_the_number_from_before_it() {
     // The loop lends `w` `mut`: what was read before it says nothing of later passes.
-    let source = with("f(w mut Wrap and w.len = 0):\n    i in 0 to 3: 0\n    while i < 3 do\n        z in 0 to 0: w.len\n        w.add\n        i :: i + 1\n    return\n");
+    let source = with(
+        "f(w mut Wrap and w.len = 0):\n    i in 0 to 3: 0\n    while i < 3 do\n        z in 0 to 0: w.len\n        w.add\n        i :: i + 1\n    return\n",
+    );
     assert!(check(&source).is_err(), "{:?}", check(&source));
 }

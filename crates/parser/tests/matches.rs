@@ -148,8 +148,7 @@ fn arm_binder_queries_have_only_their_own_arm_as_ancestor() {
 
 #[test]
 fn bare_and_explicit_nullary_destructuring_are_distinct() {
-    let file =
-        parser::parse_strict("main:\n    Empty := slot\n    Empty() := slot\n").unwrap();
+    let file = parser::parse_strict("main:\n    Empty := slot\n    Empty() := slot\n").unwrap();
     let Expr::Block(body) = &value(&file, 0).value else {
         panic!("block")
     };

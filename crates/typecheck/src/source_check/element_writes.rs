@@ -59,10 +59,12 @@ impl<'a> Checker<'a> {
             }
         }
         // The read proves the index and shows what is there.
-        let old = self.evaluate(&assign.place, None).map_err(|error| match error {
-            SourceCheckError::MoveOutOfBorrow => SourceCheckError::OverwriteLinear,
-            other => other,
-        })?;
+        let old = self
+            .evaluate(&assign.place, None)
+            .map_err(|error| match error {
+                SourceCheckError::MoveOutOfBorrow => SourceCheckError::OverwriteLinear,
+                other => other,
+            })?;
         if self.holds_linear(old) {
             return Err(SourceCheckError::OverwriteLinear);
         }

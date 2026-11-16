@@ -1,8 +1,8 @@
 n := 4
 bump(n in 0 to 9) in 0 to 9: n
---   ^ hover: parameter
+--   ^ hover: n in 0 to 9
 --   ^ hover-not: constant
---                           ^ hover: parameter
+--                           ^ hover: n in 0 to 9
 --                           ^ hover-not: constant
 
 five() in 0 to 9: 5

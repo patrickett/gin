@@ -11,7 +11,11 @@ fn an_integer_local_is_updated_exactly() {
     let source = |range: &str| {
         format!("f() in {range}:\n  n in 0 to 20: 1\n  n +: 4\n  n *: 2\n  n -: 3\n  return n\n")
     };
-    assert!(check(&source("7 to 7")).is_ok(), "{:?}", check(&source("7 to 7")));
+    assert!(
+        check(&source("7 to 7")).is_ok(),
+        "{:?}",
+        check(&source("7 to 7"))
+    );
     assert_eq!(check(&source("6 to 6")), Err(SourceCheckError::Type));
 }
 

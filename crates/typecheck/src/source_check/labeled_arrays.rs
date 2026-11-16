@@ -43,7 +43,8 @@ impl<'a> Checker<'a> {
                         .collect();
                     let key = array as *const ArrayExpression as usize;
                     let stable = self.labeled_record_key();
-                    let ty = self.anonymous_record_keyed(key, "labeled".to_owned(), stable, fields)?;
+                    let ty =
+                        self.anonymous_record_keyed(key, "labeled".to_owned(), stable, fields)?;
                     let SourceType::Aggregate { id } = ty else {
                         return Err(SourceCheckError::Type);
                     };
@@ -120,7 +121,12 @@ impl<'a> Checker<'a> {
         for schema in 0..self.module.layouts.len() {
             if schema >= self.module.schemas.len() && schema < self.module.layouts.len() {
                 // An anonymous record is never the answer to a written label set.
-                if self.module.anonymous_records.iter().any(|(_, layout)| *layout == schema) {
+                if self
+                    .module
+                    .anonymous_records
+                    .iter()
+                    .any(|(_, layout)| *layout == schema)
+                {
                     continue;
                 }
             }

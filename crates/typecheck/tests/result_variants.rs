@@ -23,7 +23,9 @@ fn the_returned_variants_claims_hold() {
 #[test]
 fn a_false_claim_of_the_returned_variant_is_rejected() {
     assert_eq!(
-        check("bad(n in 0 to 9) .Reserved(Code) where (n >= 1) or\n  .Failed(Code) where (n <= 9):\n    return .Reserved(n as Code)\n"),
+        check(
+            "bad(n in 0 to 9) .Reserved(Code) where (n >= 1) or\n  .Failed(Code) where (n <= 9):\n    return .Reserved(n as Code)\n"
+        ),
         Err(SourceCheckError::Unproved)
     );
 }
@@ -43,7 +45,10 @@ fn only_the_claims_of_the_variant_returned_are_proven() {
 
 #[test]
 fn variants_without_claims_are_the_headers_own() {
-    check("plain(n in 0 to 9) .Reserved(Code) or .Failed(Code):\n    return .Reserved(n as Code)\n").unwrap();
+    check(
+        "plain(n in 0 to 9) .Reserved(Code) or .Failed(Code):\n    return .Reserved(n as Code)\n",
+    )
+    .unwrap();
     // Returning a name the header did not declare is refused.
     assert_eq!(
         check("none(n in 0 to 9) .Reserved(Code) or .Failed(Code):\n    return Missing\n"),

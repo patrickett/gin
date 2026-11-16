@@ -786,7 +786,11 @@ impl<'p> Interpreter<'p> {
         };
         // A number case is one shape in every union, so it is one tag in every union.
         let tag = if aggregate.name.ends_with(".#number") {
-            Tag { home: "".into(), name: "#number".into(), instance: "".into() }
+            Tag {
+                home: "".into(),
+                name: "#number".into(),
+                instance: "".into(),
+            }
         } else {
             Tag {
                 home: home.into(),
@@ -812,7 +816,9 @@ impl<'p> Interpreter<'p> {
         let Some(instance) = file.instances.get(id as usize) else {
             return Ok(tag);
         };
-        if instance.head != (CheckedSourceInstanceHead::Nominal { schema: layout }) || instance.arguments.is_empty() {
+        if instance.head != (CheckedSourceInstanceHead::Nominal { schema: layout })
+            || instance.arguments.is_empty()
+        {
             return Ok(tag);
         }
         let arguments = instance.arguments.clone();

@@ -1,5 +1,7 @@
 //! Guards on case arms: `pattern and condition then value`.
-use ast::{SyntaxNodeKind, Expr, Expression, Item, MatchExpression, MatchPattern, SourceFile, Statement};
+use ast::{
+    Expr, Expression, Item, MatchExpression, MatchPattern, SourceFile, Statement, SyntaxNodeKind,
+};
 
 fn returned(file: &SourceFile) -> &Expression {
     let Item::Binding(binding) = &file.items[0].value else {
@@ -69,15 +71,22 @@ f(a Attempt) Outcome:
     assert_eq!(text(first.condition.span_id), "x < y and not y = 3");
     let second = case.arms.value[1].value.guard.as_ref().unwrap();
     assert_eq!(text(second.condition.span_id), "y is Ready or x = 1");
-    assert!(matches!(case.arms.value[2].value.pattern.value, MatchPattern::Else { .. }));
+    assert!(matches!(
+        case.arms.value[2].value.pattern.value,
+        MatchPattern::Else { .. }
+    ));
 }
 
 #[test]
 fn the_guard_keyword_and_condition_are_query_nodes() {
     let file = parser::parse_strict(GUARDED).unwrap();
-    let and = file.node_at_offset(GUARDED.find(" and ").unwrap() + 1).unwrap();
+    let and = file
+        .node_at_offset(GUARDED.find(" and ").unwrap() + 1)
+        .unwrap();
     assert!(matches!(and.node.kind, SyntaxNodeKind::AndKeyword));
-    let condition = file.node_at_offset(GUARDED.find("count.as_num").unwrap()).unwrap();
+    let condition = file
+        .node_at_offset(GUARDED.find("count.as_num").unwrap())
+        .unwrap();
     assert!(matches!(condition.node.kind, SyntaxNodeKind::Name(_)));
 }
 
@@ -91,11 +100,17 @@ later := 2
 ";
     let output = parser::parse(source).unwrap();
     assert!(output.has_errors());
-    assert!(output.file.declaration_outline().any(|entry| entry.name == "later"));
+    assert!(
+        output
+            .file
+            .declaration_outline()
+            .any(|entry| entry.name == "later")
+    );
 }
 
 #[test]
 fn integer_arms_keep_their_rules() {
-    let source = "f(n Int) Int:\n    return when n is\n        1 and n > 0 then 2\n        else 3\n";
+    let source =
+        "f(n Int) Int:\n    return when n is\n        1 and n > 0 then 2\n        else 3\n";
     assert!(parser::parse_strict(source).is_err());
 }

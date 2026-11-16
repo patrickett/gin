@@ -30,15 +30,27 @@ pub struct SourceCheckFailure {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceFact {
     /// `lower <= name <= upper`, the interval the checker proved.
-    Interval { name: String, lower: I256, upper: I256 },
+    Interval {
+        name: String,
+        lower: I256,
+        upper: I256,
+    },
     /// `name` is exactly this value.
     Known { name: String, value: I256 },
     /// `name` is a multiple of `modulus`.
     Multiple { name: String, modulus: I256 },
     /// `name = base + offset`: the same number as `base`, offset by a constant.
-    Offset { name: String, base: String, offset: I256 },
+    Offset {
+        name: String,
+        base: String,
+        offset: I256,
+    },
     /// `left <operator> right`, a relation between two names (`<`, `<=`, `>`, `>=`, `=`).
-    Relation { left: String, operator: &'static str, right: String },
+    Relation {
+        left: String,
+        operator: &'static str,
+        right: String,
+    },
 }
 
 impl From<SourceCheckError> for SourceCheckFailure {
@@ -146,7 +158,12 @@ impl Checker<'_> {
     ) {
         let span = self.span_of(context);
         let located = !span.is_empty() && self.text_of(context).is_some();
-        self.note_located(kind, located.then(|| (span, context.file() as usize)), detail, facts);
+        self.note_located(
+            kind,
+            located.then(|| (span, context.file() as usize)),
+            detail,
+            facts,
+        );
     }
 
     /// Record a non-fatal finding at `span` of the file at `file`, or unlocated.
@@ -201,10 +218,9 @@ impl Checker<'_> {
                 failure.span = Some(span);
                 failure.file = Some(context.file() as usize);
                 // The last expression visited, if it is inside the construct reported.
-                failure.culprit = self
-                    .culprit
-                    .map(|id| self.span_of(id))
-                    .filter(|inner| !inner.is_empty() && span.start() <= inner.start() && inner.end() <= span.end());
+                failure.culprit = self.culprit.map(|id| self.span_of(id)).filter(|inner| {
+                    !inner.is_empty() && span.start() <= inner.start() && inner.end() <= span.end()
+                });
                 failure.facts = self.fact_snapshot();
             }
         }
@@ -224,28 +240,47 @@ impl Checker<'_> {
         };
         let mut facts = Vec::new();
         for (name, value) in &self.proof.names {
-            let SourceType::Integer { .. } = value.ty else { continue };
+            let SourceType::Integer { .. } = value.ty else {
+                continue;
+            };
             let (mut lower, mut upper) = (value.lower, value.upper);
             if let Some(identity) = value.identity {
-                if let Some((_, l, u)) = self.proof.scalars.iter().find(|(id, _, _)| *id == identity) {
+                if let Some((_, l, u)) =
+                    self.proof.scalars.iter().find(|(id, _, _)| *id == identity)
+                {
                     lower = lower.max(*l);
                     upper = upper.min(*u);
                 }
                 for (id, modulus) in &self.proof.multiples {
                     if *id == identity {
-                        facts.push(SourceFact::Multiple { name: (*name).to_owned(), modulus: *modulus });
+                        facts.push(SourceFact::Multiple {
+                            name: (*name).to_owned(),
+                            modulus: *modulus,
+                        });
                     }
                 }
             }
             if lower == upper {
-                facts.push(SourceFact::Known { name: (*name).to_owned(), value: lower });
+                facts.push(SourceFact::Known {
+                    name: (*name).to_owned(),
+                    value: lower,
+                });
             } else {
-                facts.push(SourceFact::Interval { name: (*name).to_owned(), lower, upper });
+                facts.push(SourceFact::Interval {
+                    name: (*name).to_owned(),
+                    lower,
+                    upper,
+                });
             }
             if let Some((base, offset)) = value.affine
-                && let Some(base) = name_of(base).filter(|b| b != name) {
-                    facts.push(SourceFact::Offset { name: (*name).to_owned(), base, offset });
-                }
+                && let Some(base) = name_of(base).filter(|b| b != name)
+            {
+                facts.push(SourceFact::Offset {
+                    name: (*name).to_owned(),
+                    base,
+                    offset,
+                });
+            }
         }
         for (left, operator, right) in &self.proof.facts {
             let symbol = match operator {
@@ -257,7 +292,11 @@ impl Checker<'_> {
                 _ => continue,
             };
             if let (Some(left), Some(right)) = (name_of(*left), name_of(*right)) {
-                facts.push(SourceFact::Relation { left, operator: symbol, right });
+                facts.push(SourceFact::Relation {
+                    left,
+                    operator: symbol,
+                    right,
+                });
             }
         }
         facts

@@ -1,9 +1,10 @@
 //! `=` discriminants and the always-wrap rule for `or` lists, each with negative controls.
-use typecheck::{
-    BodyResolver, CheckedSourceBody, CheckedSourceBodyKind, CheckedSourceCallee, CheckedSourceFile, Discriminant,
-    Evaluated, Limits, SourceCheckError, SourceCheckFailure, check_file_diagnostic, evaluate_value,
-};
 use i256::I256;
+use typecheck::{
+    BodyResolver, CheckedSourceBody, CheckedSourceBodyKind, CheckedSourceCallee, CheckedSourceFile,
+    Discriminant, Evaluated, Limits, SourceCheckError, SourceCheckFailure, check_file_diagnostic,
+    evaluate_value,
+};
 
 fn run(text: &str) -> Result<CheckedSourceFile, SourceCheckFailure> {
     let file = parser::parse_strict(text).unwrap_or_else(|d| panic!("{text}: {d:?}"));
@@ -35,22 +36,36 @@ LogLevel is .Debug = 'debug'
 ";
 
 fn value_of(file: &CheckedSourceFile, name: &str) -> Option<Discriminant> {
-    file.aggregates.iter().find(|a| a.name == name).unwrap().discriminant.clone()
+    file.aggregates
+        .iter()
+        .find(|a| a.name == name)
+        .unwrap()
+        .discriminant
+        .clone()
 }
 
 #[test]
 fn integer_and_text_values_are_recorded_on_each_variant() {
     let file = accepts(EXIT);
-    assert_eq!(value_of(&file, "ExitCode.SecFlaw"), Some(Discriminant::Integer(I256::from(2))));
+    assert_eq!(
+        value_of(&file, "ExitCode.SecFlaw"),
+        Some(Discriminant::Integer(I256::from(2)))
+    );
     assert_eq!(value_of(&file, "ExitCode"), None);
     let file = accepts(LEVEL);
-    assert_eq!(value_of(&file, "LogLevel.Info"), Some(Discriminant::Text("info".to_owned())));
+    assert_eq!(
+        value_of(&file, "LogLevel.Info"),
+        Some(Discriminant::Text("info".to_owned()))
+    );
     accepts("#unrestricted\nSigned is .Low = -5 or .High = 5\n");
 }
 
 #[test]
 fn a_union_with_payloads_has_no_values() {
-    let detail = refuses("#unrestricted\nInt is in 0 to 9\nMixed is .A = 1 or .B(Int)\n", SourceCheckError::Type);
+    let detail = refuses(
+        "#unrestricted\nInt is in 0 to 9\nMixed is .A = 1 or .B(Int)\n",
+        SourceCheckError::Type,
+    );
     assert!(detail.contains("payload"), "{detail}");
 }
 
@@ -68,7 +83,10 @@ fn one_literal_kind_per_union() {
 
 #[test]
 fn values_are_literals() {
-    let detail = refuses("limit := 3\nE is .A = limit or B = 4\n", SourceCheckError::Type);
+    let detail = refuses(
+        "limit := 3\nE is .A = limit or B = 4\n",
+        SourceCheckError::Type,
+    );
     assert!(detail.contains("literal"), "{detail}");
     refuses("E is .A = 1 + 1 or B = 4\n", SourceCheckError::Type);
 }
@@ -84,13 +102,18 @@ fn values_are_unique() {
 #[test]
 fn a_valued_case_is_declared_with_a_dot_and_may_share_a_type_name() {
     accepts("Debug has n in 0 to 1\n#unrestricted\nLevel is .Debug = 1 or .Info = 2\n");
-    let detail = refuses("#unrestricted\nLevel is Debug = 1 or Info = 2\n", SourceCheckError::Type);
+    let detail = refuses(
+        "#unrestricted\nLevel is Debug = 1 or Info = 2\n",
+        SourceCheckError::Type,
+    );
     assert!(detail.contains("with a dot"), "{detail}");
 }
 
 #[test]
 fn value_reads_the_active_variants_literal() {
-    let text = format!("{EXIT}status(code ExitCode) in 0 to 2: return code.value\nfixed in 2 to 2: ExitCode.SecFlaw.value\n");
+    let text = format!(
+        "{EXIT}status(code ExitCode) in 0 to 2: return code.value\nfixed in 2 to 2: ExitCode.SecFlaw.value\n"
+    );
     accepts(&text);
     // The range is exactly the values: 3 is not one of them.
     let narrow = format!("{EXIT}status(code ExitCode) in 0 to 1: return code.value\n");
@@ -117,14 +140,38 @@ impl BodyResolver for NoBodies {
 fn an_integer_value_is_recorded_and_evaluates_per_variant() {
     let text = format!("{EXIT}status(code ExitCode) in 0 to 2: return code.value\n");
     let file = accepts(&text);
-    let index = file.functions.iter().position(|f| f.name == "status").unwrap();
+    let index = file
+        .functions
+        .iter()
+        .position(|f| f.name == "status")
+        .unwrap();
     let body = file.bodies[index].as_ref().expect("recorded");
-    assert!(body.expressions.iter().any(|e| matches!(e.kind, CheckedSourceBodyKind::Match { .. })), "{body:?}");
-    for (variant, expected) in [("ExitCode.Success", 0), ("ExitCode.FirstFlaw", 1), ("ExitCode.SecFlaw", 2)] {
-        let schema = file.aggregates.iter().position(|a| a.name == variant).unwrap() as u32;
-        let argument = Evaluated::Record { schema, fields: Vec::new() };
+    assert!(
+        body.expressions
+            .iter()
+            .any(|e| matches!(e.kind, CheckedSourceBodyKind::Match { .. })),
+        "{body:?}"
+    );
+    for (variant, expected) in [
+        ("ExitCode.Success", 0),
+        ("ExitCode.FirstFlaw", 1),
+        ("ExitCode.SecFlaw", 2),
+    ] {
+        let schema = file
+            .aggregates
+            .iter()
+            .position(|a| a.name == variant)
+            .unwrap() as u32;
+        let argument = Evaluated::Record {
+            schema,
+            fields: Vec::new(),
+        };
         let value = evaluate_value(body, &[argument], &NoBodies, &mut 10_000);
-        assert_eq!(value, Some(Evaluated::Integer(I256::from(expected))), "{variant}");
+        assert_eq!(
+            value,
+            Some(Evaluated::Integer(I256::from(expected))),
+            "{variant}"
+        );
     }
 }
 
@@ -132,10 +179,16 @@ fn an_integer_value_is_recorded_and_evaluates_per_variant() {
 fn a_text_value_folds_on_a_known_variant() {
     let text = format!("{LEVEL}name(): return LogLevel.Warn.value\n");
     let file = accepts(&text);
-    let index = file.functions.iter().position(|f| f.name == "name").unwrap();
+    let index = file
+        .functions
+        .iter()
+        .position(|f| f.name == "name")
+        .unwrap();
     let body = file.bodies[index].as_ref().expect("recorded");
     assert!(
-        body.expressions.iter().any(|e| matches!(&e.kind, CheckedSourceBodyKind::Text(t) if t == "warn")),
+        body.expressions
+            .iter()
+            .any(|e| matches!(&e.kind, CheckedSourceBodyKind::Text(t) if t == "warn")),
         "{body:?}"
     );
 }
@@ -145,14 +198,20 @@ fn a_text_value_folds_on_a_known_variant() {
 #[test]
 fn a_bare_name_that_is_a_type_is_a_member() {
     // The record itself is the member: a `User` is a `Person` with no wrapping.
-    accepts("User has name in 0 to 9\nAdmin has level in 0 to 9\nPerson is User or Admin\nmake(u User) Person: return u\n");
+    accepts(
+        "User has name in 0 to 9\nAdmin has level in 0 to 9\nPerson is User or Admin\nmake(u User) Person: return u\n",
+    );
     // Wrapped, it is a case that shares the type's name.
-    accepts("User has name in 0 to 9\nAdmin has level in 0 to 9\nPerson is .User(User) or .Admin(Admin)\nmake(u User) Person: return Person.User(u)\n");
+    accepts(
+        "User has name in 0 to 9\nAdmin has level in 0 to 9\nPerson is .User(User) or .Admin(Admin)\nmake(u User) Person: return Person.User(u)\n",
+    );
 }
 
 #[test]
 fn a_generic_type_applied_is_a_member() {
-    accepts("#unrestricted\nInt is in 0 to 9\n#unrestricted\nPair(a, b) has first a, second b\n#unrestricted\nEither is Pair(Int, Int) or .Nothing\n");
+    accepts(
+        "#unrestricted\nInt is in 0 to 9\n#unrestricted\nPair(a, b) has first a, second b\n#unrestricted\nEither is Pair(Int, Int) or .Nothing\n",
+    );
 }
 
 #[test]
@@ -162,7 +221,9 @@ fn a_range_in_an_or_list_holds_its_numbers() {
 
 #[test]
 fn a_bare_name_that_is_no_type_is_a_variant_as_before() {
-    accepts("#unrestricted\nColor is .Red or .Blue\nf(c Color) in 0 to 1: when c is\n    .Red then 0\n    .Blue then 1\n");
+    accepts(
+        "#unrestricted\nColor is .Red or .Blue\nf(c Color) in 0 to 1: when c is\n    .Red then 0\n    .Blue then 1\n",
+    );
 }
 
 // The inner-union arm is withdrawn.

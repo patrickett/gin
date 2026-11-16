@@ -2,7 +2,9 @@
 //! The compiler has no `.min` or `.max` of its own; those are library code (`range_values.rs`).
 //! The queries `#size(x)` and `#index_bits(x)` parse but are not defined; `#target` is, and has
 //! its own tests (`target_facts.rs`).
-use typecheck::{CheckedSourceBodyKind, CheckedSourceModule, Limits, SourceCheckError, check_module};
+use typecheck::{
+    CheckedSourceBodyKind, CheckedSourceModule, Limits, SourceCheckError, check_module,
+};
 
 fn check(text: &str) -> Result<CheckedSourceModule, SourceCheckError> {
     let source = parser::parse_strict(text).expect("valid syntax");
@@ -29,9 +31,7 @@ fn a_bound_is_exact() {
 
 #[test]
 fn a_bound_takes_part_in_arithmetic_and_folds() {
-    let source = format!(
-        "{BYTE}\nbelow() in 254 to 254: return #upper(Byte) - 1\n"
-    );
+    let source = format!("{BYTE}\nbelow() in 254 to 254: return #upper(Byte) - 1\n");
     let module = check(&source).expect("checks");
     let file = module.checked();
     let body = file.bodies[0].as_ref().expect("recorded");

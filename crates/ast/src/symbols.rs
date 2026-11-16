@@ -79,7 +79,8 @@ impl FileSymbolsBuilder {
         let symbol = match self.index.get(spelling) {
             Some(&symbol) => symbol,
             None => {
-                let symbol = u32::try_from(self.symbols.names.len()).expect("fewer symbols than spans");
+                let symbol =
+                    u32::try_from(self.symbols.names.len()).expect("fewer symbols than spans");
                 self.symbols.names.push(spelling.into());
                 self.index.insert(spelling.into(), symbol);
                 symbol
@@ -129,6 +130,11 @@ mod tests {
         let second_file = SpanId::SPANS_PER_FILE;
         builder.add(SpanId::new(second_file + 2), "x");
         let symbols = builder.finish(&Arc::from("x"));
-        assert_eq!(symbols.at(SpanId::new(second_file + 2)).map(|s| symbols.name(s).to_owned()), Some("x".into()));
+        assert_eq!(
+            symbols
+                .at(SpanId::new(second_file + 2))
+                .map(|s| symbols.name(s).to_owned()),
+            Some("x".into())
+        );
     }
 }

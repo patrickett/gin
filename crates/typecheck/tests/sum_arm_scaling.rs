@@ -57,7 +57,10 @@ fn decoder_with(arms: usize, arity: usize, bad_arm: Option<usize>, fault: Fault)
         .map(|arm| format!(".I{arm}({})", fields.join(", ")))
         .collect();
     text += &format!("Instruction is {}\n\n", members.join(" or "));
-    text += &format!("decode(instruction Instruction) in 0 to {}:\n", 2 * arity + 2);
+    text += &format!(
+        "decode(instruction Instruction) in 0 to {}:\n",
+        2 * arity + 2
+    );
     text += "    return when instruction is\n";
     for arm in 0..arms {
         let binders = names.join(", ");

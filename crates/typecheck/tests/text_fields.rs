@@ -40,12 +40,19 @@ fn its_text_is_read_while_compiling() {
 #[test]
 fn a_text_field_takes_text_not_a_number() {
     assert_eq!(
-        check(&format!("{REGISTER}x0 Register: Register(architecture: 1, bank: 'general', index: 0)\n")),
+        check(&format!(
+            "{REGISTER}x0 Register: Register(architecture: 1, bank: 'general', index: 0)\n"
+        )),
         Err(SourceCheckError::Type)
     );
 }
 
 #[test]
 fn a_field_must_be_given() {
-    assert!(check(&format!("{REGISTER}x0 Register: Register(architecture: 'a', index: 0)\n")).is_err());
+    assert!(
+        check(&format!(
+            "{REGISTER}x0 Register: Register(architecture: 'a', index: 0)\n"
+        ))
+        .is_err()
+    );
 }

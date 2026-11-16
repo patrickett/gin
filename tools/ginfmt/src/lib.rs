@@ -37,7 +37,10 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { align: Align::Adjacent, width: Some(100) }
+        Self {
+            align: Align::Adjacent,
+            width: Some(100),
+        }
     }
 }
 
@@ -82,9 +85,14 @@ pub fn format_with(source: &str, options: Options) -> Result<String, FormatError
 pub fn format_detailed(source: &str, options: Options) -> Result<(String, bool), FormatError> {
     match verified(source, options) {
         Ok(text) => Ok((text, false)),
-        Err(FormatError::Unverified(_)) if options.width.is_some() => {
-            verified(source, Options { width: None, ..options }).map(|text| (text, true))
-        }
+        Err(FormatError::Unverified(_)) if options.width.is_some() => verified(
+            source,
+            Options {
+                width: None,
+                ..options
+            },
+        )
+        .map(|text| (text, true)),
         Err(error) => Err(error),
     }
 }

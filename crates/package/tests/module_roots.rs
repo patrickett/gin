@@ -26,7 +26,11 @@ fn package(files: &[(&str, &str)]) -> (tempfile::TempDir, Package) {
 }
 
 fn names(graph: &package::PackageGraph) -> Vec<&str> {
-    graph.modules.iter().map(|module| module.name.as_str()).collect()
+    graph
+        .modules
+        .iter()
+        .map(|module| module.name.as_str())
+        .collect()
 }
 
 fn segments(parts: &[&str]) -> Vec<String> {
@@ -44,7 +48,14 @@ fn modules_are_found_in_sorted_order_skipping_target_and_hidden_folders() {
         ("empty/readme.txt", "not source"),
     ]);
     let found = package.module_segments(64).unwrap();
-    assert_eq!(found, [segments(&["a"]), segments(&["a", "deeper"]), segments(&["b"])]);
+    assert_eq!(
+        found,
+        [
+            segments(&["a"]),
+            segments(&["a", "deeper"]),
+            segments(&["b"])
+        ]
+    );
     assert!(!package.has_sources_at(&[]));
     assert!(package.has_sources_at(&segments(&["a"])));
     assert!(!package.has_sources_at(&segments(&["empty"])));
@@ -64,12 +75,20 @@ fn the_number_of_modules_is_bounded() {
 #[test]
 fn a_graph_can_begin_at_a_module_below_the_root() {
     let (_root, package) = package(&[
-        ("main.gin", "use lib.util one\nroot() in 0 to 1: return one()\n"),
+        (
+            "main.gin",
+            "use lib.util one\nroot() in 0 to 1: return one()\n",
+        ),
         ("util/util.gin", ONE),
-        ("app/app.gin", "use lib.util one\nuse lib.deep one as deeper\nentry() in 0 to 1: return one()\n"),
+        (
+            "app/app.gin",
+            "use lib.util one\nuse lib.deep one as deeper\nentry() in 0 to 1: return one()\n",
+        ),
         ("deep/deep.gin", ONE),
     ]);
-    let graph = package.load_graph_at(&segments(&["app"]), GraphLimits::default()).unwrap();
+    let graph = package
+        .load_graph_at(&segments(&["app"]), GraphLimits::default())
+        .unwrap();
     assert_eq!(names(&graph), ["lib.util", "lib.deep", "lib.app"]);
     assert_eq!(graph.root, Some(2));
     // The root module of the package is not part of this run.
@@ -84,7 +103,10 @@ fn a_missing_module_is_named() {
     let (_root, package) = package(&[("main.gin", ONE)]);
     let error = package.load_graph_at(&segments(&["nowhere"]), GraphLimits::default());
     assert!(
-        matches!(error, Err(GraphError::Load(LoadError::ModuleNotFound { .. }))),
+        matches!(
+            error,
+            Err(GraphError::Load(LoadError::ModuleNotFound { .. }))
+        ),
         "{error:?}"
     );
 }
@@ -92,7 +114,10 @@ fn a_missing_module_is_named() {
 #[test]
 fn a_library_with_an_empty_root_is_checked_as_all_its_modules() {
     let (_root, package) = package(&[
-        ("a/a.gin", "use lib.b one\nfirst() in 0 to 1: return one()\n"),
+        (
+            "a/a.gin",
+            "use lib.b one\nfirst() in 0 to 1: return one()\n",
+        ),
         ("b/b.gin", ONE),
         ("c/c.gin", ONE),
     ]);
@@ -100,7 +125,9 @@ fn a_library_with_an_empty_root_is_checked_as_all_its_modules() {
     // Dependency order, and a module reached by an import is loaded once.
     assert_eq!(names(&graph), ["lib.b", "lib.a", "lib.c"]);
     assert_eq!(graph.root, None);
-    let checked = package.check_all(GraphLimits::default(), Limits::default()).unwrap();
+    let checked = package
+        .check_all(GraphLimits::default(), Limits::default())
+        .unwrap();
     assert_eq!(checked.capsules.len(), 3);
     assert_eq!(checked.entry(), None);
 }
@@ -110,7 +137,9 @@ fn a_package_with_no_source_at_all_has_nothing_to_check() {
     let (_root, package) = package(&[("notes.txt", "x")]);
     let graph = package.load_graph_all(GraphLimits::default()).unwrap();
     assert!(graph.modules.is_empty() && graph.root.is_none());
-    let checked = package.check_all(GraphLimits::default(), Limits::default()).unwrap();
+    let checked = package
+        .check_all(GraphLimits::default(), Limits::default())
+        .unwrap();
     assert!(checked.capsules.is_empty());
     assert_eq!(checked.entry(), None);
 }
@@ -131,10 +160,17 @@ fn only_the_selected_root_may_mark_an_entry() {
     let (_root, package) = package(&[("app/app.gin", entry), ("other/other.gin", ONE)]);
     // Selected as the root, the module's entry is the program's.
     let checked = package
-        .check_at(&segments(&["app"]), GraphLimits::default(), Limits::default())
+        .check_at(
+            &segments(&["app"]),
+            GraphLimits::default(),
+            Limits::default(),
+        )
         .unwrap();
     assert!(checked.entry().is_some());
     // Reached by an import of another root, or among all modules, it is not.
     let error = package.check_all(GraphLimits::default(), Limits::default());
-    assert!(matches!(error, Err(PackageError::EntryOutsideRoot { .. })), "{error:?}");
+    assert!(
+        matches!(error, Err(PackageError::EntryOutsideRoot { .. })),
+        "{error:?}"
+    );
 }

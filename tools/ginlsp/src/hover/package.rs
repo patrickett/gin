@@ -36,11 +36,20 @@ impl FileSource {
     fn new(syntax: SourceFile) -> Self {
         let decls = declarations(&syntax);
         let unions = unions(&syntax, &decls);
-        Self { syntax, decls, unions }
+        Self {
+            syntax,
+            decls,
+            unions,
+        }
     }
 
     fn written(&self) -> Written<'_> {
-        Written { text: &self.syntax.text, syntax: Some(&self.syntax), decls: &self.decls, unions: &self.unions }
+        Written {
+            text: &self.syntax.text,
+            syntax: Some(&self.syntax),
+            decls: &self.decls,
+            unions: &self.unions,
+        }
     }
 }
 
@@ -97,7 +106,10 @@ impl PackageHover {
                     names.insert(name.clone(), (capsules.len(), OnceLock::new()));
                 }
             }
-            let dependencies = imports[graph_index].iter().filter_map(|&d| position[d]).collect();
+            let dependencies = imports[graph_index]
+                .iter()
+                .filter_map(|&d| position[d])
+                .collect();
             position[graph_index] = Some(capsules.len());
             modules.push(ModuleSource {
                 files: loaded.files.into_iter().map(FileSource::new).collect(),
@@ -123,10 +135,24 @@ impl PackageHover {
             let capsules = self.program.as_ref();
             let module = &capsules[*index];
             let source = &self.modules[*index];
-            let files: Vec<&str> = source.files.iter().map(|f| f.syntax.text.as_ref()).collect();
-            let decls: Vec<Decl> = source.files.iter().flat_map(|f| f.decls.iter().cloned()).collect();
-            let dependencies: Vec<&CheckedSourceModule> = source.dependencies.iter().map(|&d| &capsules[d]).collect();
-            let scope = QueryScope { module: module.name(), files: &files, dependencies: &dependencies, limits: self.limits };
+            let files: Vec<&str> = source
+                .files
+                .iter()
+                .map(|f| f.syntax.text.as_ref())
+                .collect();
+            let decls: Vec<Decl> = source
+                .files
+                .iter()
+                .flat_map(|f| f.decls.iter().cloned())
+                .collect();
+            let dependencies: Vec<&CheckedSourceModule> =
+                source.dependencies.iter().map(|&d| &capsules[d]).collect();
+            let scope = QueryScope {
+                module: module.name(),
+                files: &files,
+                dependencies: &dependencies,
+                limits: self.limits,
+            };
             let mut json = inspect_module(module, &decls, &scope, name);
             if json["found"] == true {
                 json["defined_in"] = module.name().into();
@@ -145,7 +171,10 @@ impl PackageHover {
     /// describe (a trait, say).
     pub(super) fn declared(&self, name: &str) -> Option<Card> {
         let (index, _) = self.names.get(name)?;
-        let file = self.modules[*index].files.iter().find(|f| f.decls.iter().any(|d| d.name == name))?;
+        let file = self.modules[*index]
+            .files
+            .iter()
+            .find(|f| f.decls.iter().any(|d| d.name == name))?;
         let mut card = declared(&file.written(), name)?;
         let decl = file.decls.iter().find(|d| d.name == name)?;
         card.container = Some(self.program.as_ref()[*index].name().to_owned());
