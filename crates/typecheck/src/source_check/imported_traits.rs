@@ -63,6 +63,42 @@ pub(super) fn extend(
             }
         }
     }
+    // A composed trait carries the declarations it composes with. Pull that closure from the
+    // same capsule so callers need not enumerate implementation details in their use list.
+    let mut cursor = 0;
+    while cursor < pulled.len() {
+        let (dependency, source) = pulled[cursor];
+        cursor += 1;
+        work += source.text.len() + 1;
+        let parsed =
+            parser::parse_strict_file(&source.text, 0).map_err(|_| SourceCheckError::Malformed)?;
+        for item in &parsed.items {
+            let Item::Type(declaration) = &item.value else {
+                continue;
+            };
+            let TypeBody::Has(members) = &declaration.body.value else {
+                continue;
+            };
+            for member in members {
+                let name = match &member.value {
+                    TypeMember::Provision(name) => name.value.as_str(),
+                    TypeMember::ProvisionApplied(_) => continue,
+                    _ => continue,
+                };
+                work += dependencies[dependency].traits.len() + name.len() + 1;
+                if let Some(component) = dependencies[dependency]
+                    .traits
+                    .iter()
+                    .find(|t| t.name == name)
+                    && !pulled
+                        .iter()
+                        .any(|(d, t)| *d == dependency && t.name == component.name)
+                {
+                    pulled.push((dependency, component));
+                }
+            }
+        }
+    }
     if pulled.is_empty() {
         // Looking for trait names is a scan of the `use` lines; it costs nothing unless one is found,
         // so a module that imports no trait is charged what it always was.

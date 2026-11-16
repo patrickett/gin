@@ -77,6 +77,125 @@ check(n Small) Failure: when n = 9 then .Overflow else .DivideByZero
 ";
 
 #[test]
+fn a_shared_add_default_checks_unsigned_and_signed_ranges() {
+    let source = format!(
+        "{}\
+#unrestricted
+Small is in 0 to 9
+Small has Add
+#unrestricted
+Signed is in -9 to 9
+Signed has Add
+
+unsigned(n in 0 to 9) in 0 to 99:
+    a Small: n
+    b Small: 1
+    when a + b is
+        k in Small then k
+        .Overflow then 99
+
+signed(n in 0 to 9) in -9 to 99:
+    a Signed: 0 - n
+    b Signed: -1
+    when a + b is
+        k in Signed then 0 - k
+        .Overflow then 99
+",
+        include_str!("../../../core/ops/arithmetic.gin")
+    );
+    for function in ["unsigned", "signed"] {
+        run_every_input(&source, function, |n| if n == 9 { 99 } else { n + 1 });
+    }
+}
+
+#[test]
+fn composed_arithmetic_runs_all_five_operators_with_shared_failures() {
+    for operator in ["+", "-", "*", "/", "%"] {
+        let source = format!(
+            "{}\
+#unrestricted
+Signed is in -5 to 5
+Signed has Arithmetic
+
+run(n in 0 to 9) in 0 to 99:
+    a Signed: -5
+    b Signed: n - 5
+    when a {operator} b is
+        k in Signed then k + 5
+        .Overflow then 98
+{}",
+            include_str!("../../../core/ops/arithmetic.gin"),
+            if matches!(operator, "/" | "%") {
+                "        .DivideByZero then 99\n"
+            } else {
+                ""
+            },
+        );
+        run_every_input(&source, "run", |n| {
+            let a = -5;
+            let b = n - 5;
+            if matches!(operator, "/" | "%") && b == 0 {
+                return 99;
+            }
+            let result = match operator {
+                "+" => a + b,
+                "-" => a - b,
+                "*" => a * b,
+                "/" => a / b,
+                "%" => a % b,
+                _ => unreachable!(),
+            };
+            if (-5..=5).contains(&result) {
+                result + 5
+            } else {
+                98
+            }
+        });
+    }
+}
+
+#[test]
+fn composed_arithmetic_preserves_full_width_division_and_multiplication() {
+    let source = format!(
+        "{}\
+#unrestricted
+Signed is in -9223372036854775808 to 9223372036854775807
+Signed has Arithmetic
+#unrestricted
+Unsigned is in 0 to 18446744073709551615
+Unsigned has Arithmetic
+
+divide(n in 0 to 9) in 0 to 99:
+    a Signed: -9223372036854775808
+    b Signed: n - 1
+    when a / b is
+        k in Signed then when k = -9223372036854775808 then 42 else 0
+        .Overflow then 98
+        .DivideByZero then 99
+
+multiply(n in 0 to 9) in 0 to 99:
+    a Unsigned: 18446744073709551615
+    b Unsigned: n
+    when a * b is
+        k in Unsigned then when k = 18446744073709551615 then 42 else 0
+        .Overflow then 98
+",
+        include_str!("../../../core/ops/arithmetic.gin")
+    );
+    run_every_input(&source, "divide", |n| match n {
+        0 => 98,
+        1 => 99,
+        2 => 42,
+        _ => 0,
+    });
+    run_every_input(&source, "multiply", |n| match n {
+        0 => 0,
+        1 => 42,
+        _ => 98,
+    });
+}
+
+#[test]
 fn a_flattened_union_is_built_widened_and_matched() {
     let source = format!(
         "{FAILURE}\

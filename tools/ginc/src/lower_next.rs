@@ -565,9 +565,8 @@ impl Context<'_> {
                     // The checked domains prove the exact result fits, so the machine
                     // operation needs no overflow check; it must still fit the i64 placeholder.
                     let operands = [*left, *right].map(|id| &body.expressions[id as usize].ty);
-                    // A sum, difference or product of two numbers can be wider than a register
-                    // (`left + right` of two 64-bit values): it is worked in 128 bits, exactly,
-                    // and brought back by whoever proved it fits.
+                    // An arithmetic result can be wider than a register (including i64::MIN / -1):
+                    // work in 128 bits, exactly, and let the checked range test narrow it.
                     // Non-negative numbers whose result still fits an unsigned register: the
                     // unsigned machine operation on the same bits is exact (`previous + current`
                     // of two numbers below 2^63 is below 2^64; `a / b` of two `U64`s).
@@ -609,6 +608,7 @@ impl Context<'_> {
                             CheckedArithmetic::Add => "arith.addi",
                             CheckedArithmetic::Subtract => "arith.subi",
                             CheckedArithmetic::Multiply => "arith.muli",
+                            CheckedArithmetic::Divide => "arith.divsi",
                             _ => return None,
                         };
                         let left = widened(
@@ -1022,7 +1022,7 @@ impl Context<'_> {
                         // With no region the arms are values only, and a value that reaches an
                         // instruction cannot be selected from: both would run.
                         if region.is_none()
-                            && self.reaches_effect(body, [*then_branch, *else_branch])
+                            && self.reaches_effect(body, [*then_branch, *else_branch], (*left).max(*right))
                         {
                             return None;
                         }
@@ -1130,7 +1130,7 @@ impl Context<'_> {
                         )?
                     } else {
                         if region.is_none()
-                            && self.reaches_effect(body, arms.iter().map(|arm| arm.body))
+                            && self.reaches_effect(body, arms.iter().map(|arm| arm.body), *subject)
                         {
                             return None;
                         }
@@ -2970,15 +2970,20 @@ impl Context<'_> {
         }))
     }
 
-    /// Whether running any of `roots`, or what they depend on, would run an instruction.
+    /// Whether evaluating the arms reaches an unsafe operation not already evaluated before
+    /// the condition or subject. Reusing its value does not repeat its effects.
     fn reaches_effect(
         &self,
         body: &CheckedSourceBody,
         roots: impl IntoIterator<Item = u32>,
+        available_through: u32,
     ) -> bool {
         let mut pending: Vec<u32> = roots.into_iter().collect();
         let mut seen = vec![false; body.expressions.len()];
         while let Some(id) = pending.pop() {
+            if id <= available_through {
+                continue;
+            }
             let Some(expr) = body.expressions.get(id as usize) else {
                 continue;
             };

@@ -272,12 +272,12 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
-    /// Evaluate node `id`. `None` stops the whole evaluation: something it needs is unknown.
+    /// Evaluate node `id`. An unavailable operand leaves this node unknown, not the whole
+    /// body: an enclosing choice may select another arm. Execution limits still stop the run.
     fn step(&mut self, id: usize, fuel: &mut u64) -> Option<()> {
         *fuel = fuel.checked_sub(1)?;
         let body = self.body;
         let expression = &body.expressions[id];
-        let arguments = self.arguments;
         let resolver = self.resolver;
         let depth = self.depth;
         if let CheckedSourceBodyKind::Loop {
@@ -314,8 +314,16 @@ impl Run<'_> {
             self.outs[id] = outs;
             return Some(());
         }
+        self.values[id] = self.value(id);
+        Some(())
+    }
+
+    /// Compute one node without propagating an unknown operand out of the enclosing body.
+    fn value(&self, id: usize) -> Option<Evaluated> {
+        let expression = &self.body.expressions[id];
+        let arguments = self.arguments;
         let values = &self.values;
-        let value = match &expression.kind {
+        match &expression.kind {
             CheckedSourceBodyKind::Integer(value) => Some(Evaluated::Integer(*value)),
             CheckedSourceBodyKind::Text(text) => Some(Evaluated::Text(text.clone())),
             CheckedSourceBodyKind::Parameter { index } => arguments
@@ -437,9 +445,7 @@ impl Run<'_> {
             | CheckedSourceBodyKind::Store { .. }
             | CheckedSourceBodyKind::Return { .. }
             | CheckedSourceBodyKind::Block { .. } => None,
-        };
-        self.values[id] = value;
-        Some(())
+        }
     }
 
     /// Run the passes of a loop: its body nodes, in order, once per number from `start` to

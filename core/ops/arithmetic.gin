@@ -1,24 +1,72 @@
---- `a + b`. `result` is chosen by the provider, so a type decides its own overflow story.
-Add(result) has
+#unrestricted
+ArithmeticFailure is .Overflow or .DivideByZero
+
+--- `a + b`, checked against the provider's range.
+Add has
     #infix('+'), #inline
-    add(self, rhs Self) result
+    add(self, rhs Self) Self or ArithmeticFailure.Overflow:
+        a in Self: self
+        b in Self: rhs
+        sum: a + b
+        when sum is in Self
+            then sum as Self
+            else ArithmeticFailure.Overflow
 
---- `a - b`
-Sub(result) has
+--- `a - b`, checked against the provider's range.
+Sub has
     #infix('-'), #inline
-    subtract(self, rhs Self) result
+    subtract(self, rhs Self) Self or ArithmeticFailure.Overflow:
+        a in Self: self
+        b in Self: rhs
+        difference: a - b
+        when difference is in Self
+            then difference as Self
+            else ArithmeticFailure.Overflow
 
---- `a * b`
-Mul(result) has
+--- `a * b`, checked against the provider's range.
+Mul has
     #infix('*'), #inline
-    multiply(self, rhs Self) result
+    multiply(self, rhs Self) Self or ArithmeticFailure.Overflow:
+        a in Self: self
+        b in Self: rhs
+        product: a * b
+        when product is in Self
+            then product as Self
+            else ArithmeticFailure.Overflow
 
---- `a / b`
-Div(result) has
+--- `a / b`, rejecting zero divisors and results outside the provider's range.
+Div has
     #infix('/'), #inline
-    divide(self, rhs Self) result
+    divide(self, rhs Self) Self or ArithmeticFailure:
+        a in Self: self
+        b in Self: rhs
+        when b < 0 then
+            quotient: a / b
+            return when quotient is in Self
+                then quotient as Self
+                else ArithmeticFailure.Overflow
+        when b = 0 then return ArithmeticFailure.DivideByZero
+        quotient: a / b
+        when quotient is in Self
+            then quotient as Self
+            else ArithmeticFailure.Overflow
 
---- `a % b`
-Rem(result) has
+--- `a % b`, rejecting zero divisors and results outside the provider's range.
+Rem has
     #infix('%'), #inline
-    remainder(self, rhs Self) result
+    remainder(self, rhs Self) Self or ArithmeticFailure:
+        a in Self: self
+        b in Self: rhs
+        when b < 0 then
+            remainder: a % b
+            return when remainder is in Self
+                then remainder as Self
+                else ArithmeticFailure.Overflow
+        when b = 0 then return ArithmeticFailure.DivideByZero
+        remainder: a % b
+        when remainder is in Self
+            then remainder as Self
+            else ArithmeticFailure.Overflow
+
+--- Checked arithmetic with a shared failure type.
+Arithmetic has Add and Sub and Mul and Div and Rem

@@ -1,0 +1,48 @@
+use core.ops Arithmetic, ArithmeticFailure
+
+#unrestricted
+Quarter is in 0 to 3
+Quarter has Arithmetic
+
+#unrestricted
+Temperature is in -5 to 5
+Temperature has Arithmetic
+
+#unrestricted
+Positive is in 2 to 5
+Positive has Arithmetic
+
+#unrestricted
+Negative is in -5 to -2
+Negative has Arithmetic
+
+#unrestricted
+WideUnsigned is in 0 to 18446744073709551615
+WideUnsigned has Arithmetic
+
+#unrestricted
+WideSigned is in -9223372036854775808 to 9223372036854775807
+WideSigned has Arithmetic
+
+overflow() ArithmeticFailure: ArithmeticFailure.Overflow
+divide_by_zero() ArithmeticFailure: ArithmeticFailure.DivideByZero
+
+quarter(a Quarter, b Quarter) in 0 to 99:
+    when a + b is
+        n in Quarter then n
+        .Overflow then 99
+
+temperature(a Temperature, b Temperature) in -5 to 99:
+    when a + b is
+        n in Temperature then n
+        .Overflow then 99
+
+positive(a Positive, b Positive) in 2 to 99:
+    when a + b is
+        n in Positive then n
+        .Overflow then 99
+
+negative(a Negative, b Negative) in -5 to 99:
+    when a + b is
+        n in Negative then n
+        .Overflow then 99

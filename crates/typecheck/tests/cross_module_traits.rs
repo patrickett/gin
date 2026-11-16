@@ -76,6 +76,53 @@ fn an_infix_operator_of_an_imported_trait_is_usable() {
 }
 
 #[test]
+fn an_imported_default_checks_addition_against_each_providers_range() {
+    let ops = check(
+        "core.ops",
+        include_str!("../../../core/ops/arithmetic.gin"),
+        &[],
+    )
+    .unwrap();
+    let client = "\
+use core.ops Add
+#unrestricted
+Small is in 0 to 9
+Small has Add
+#unrestricted
+Signed is in -10 to 10
+Signed has Add
+";
+    let checked = check("app", client, &[&ops]).unwrap();
+    for name in ["Small.add", "Signed.add"] {
+        assert_eq!(function(&checked, name).infix, Some(InfixOperator::Add));
+    }
+    assert_ne!(
+        function(&checked, "Small.add").result,
+        function(&checked, "Signed.add").result
+    );
+    assert_eq!(
+        checked
+            .checked()
+            .aggregates
+            .iter()
+            .filter(|aggregate| aggregate.name.ends_with(".Overflow"))
+            .count(),
+        1,
+        "both providers must use the shared failure case"
+    );
+
+    let unchecked = include_str!("../../../core/ops/arithmetic.gin").replace(
+        "when sum is in Self\n            then sum as Self\n            else ArithmeticFailure.Overflow",
+        "sum as Self",
+    );
+    let ops = check("core.ops", &unchecked, &[]).unwrap();
+    assert_eq!(
+        check("app", client, &[&ops]).err(),
+        Some(SourceCheckError::Unproved)
+    );
+}
+
+#[test]
 fn a_parameterized_imported_trait_takes_its_arguments() {
     // The result of `add` is the trait's argument, `Wide`: left off, it is supplied.
     let client = "use lib.ops Add\nCount is in 0 to 9\n#unrestricted\nWide is in 0 to 18\nCount has Add(Wide)\n    add(self, rhs Self):\n        a in Self: self\n        b in Self: rhs\n        return (a + b) as Wide\n";

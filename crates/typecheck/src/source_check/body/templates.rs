@@ -26,11 +26,16 @@ impl<'a> Checker<'a> {
             types: types.to_vec(),
             result,
         };
-        self.proof.call_info.push((expression.span_id, info));
+        let key = (expression.span_id, self.proof.receiver_schema);
+        self.proof.call_info.push((key, info));
     }
 
     /// The checker built a value of the generic type `ty` at `expression`.
-    pub(in crate::source_check) fn note_construct(&mut self, expression: &Expression, ty: SourceType) {
+    pub(in crate::source_check) fn note_construct(
+        &mut self,
+        expression: &Expression,
+        ty: SourceType,
+    ) {
         let (SourceType::Aggregate { id } | SourceType::Sum { id }) = ty else {
             return;
         };
@@ -44,15 +49,17 @@ impl<'a> Checker<'a> {
             types: Vec::new(),
             result: ty,
         };
-        self.proof.call_info.push((expression.span_id, info));
+        let key = (expression.span_id, self.proof.receiver_schema);
+        self.proof.call_info.push((key, info));
     }
 
     pub(super) fn info_of(&self, span: SpanId) -> Option<&CallInfo> {
+        let key = (span, self.proof.receiver_schema);
         self.proof
             .call_info
             .iter()
             .rev()
-            .find(|(other, _)| *other == span)
+            .find(|(other, _)| *other == key)
             .map(|(_, info)| info)
     }
 

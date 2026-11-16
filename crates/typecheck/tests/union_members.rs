@@ -138,6 +138,29 @@ fn a_result_list_may_hold_a_dotted_case_and_a_union() {
 }
 
 #[test]
+fn a_result_list_can_name_a_shared_case_without_the_rest_of_its_union() {
+    let source = format!(
+        "{FAILURE}\n\
+         grow(n Small) Small or Failure.Overflow:\n\
+         \x20   when n = 9 then Failure.Overflow else (n + 1) as Small\n\
+         run(n Small) in 0 to 99:\n\
+         \x20   when grow(n) is\n\
+         \x20       k in Small then k\n\
+         \x20       .Overflow then 99\n"
+    );
+    let file = accepts(&source);
+    assert_eq!(cases(&file, "grow"), ["Failure.Overflow", "grow.#number"]);
+    refuses(
+        &source.replace("then Failure.Overflow", "then Failure.DivideByZero"),
+        SourceCheckError::Type,
+    );
+    refuses(
+        &source.replace("Small or Failure.Overflow", "Small or Failure.Missing"),
+        SourceCheckError::UnknownName,
+    );
+}
+
+#[test]
 fn a_record_is_a_member_and_is_returned_without_wrapping() {
     accepts(
         "#unrestricted\nPoint has x in 0 to 9\n#unrestricted\nShape is Point or .Empty\n\

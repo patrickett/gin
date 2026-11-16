@@ -1275,6 +1275,10 @@ impl<'a> Checker<'a> {
                     return None;
                 };
                 let test = self.record_leaf(&leaf, parameter_count, depth, arena, scope)?;
+                if let Some(truth) = Self::recorded_test_truth(&test, arena) {
+                    let branch = if truth { &case.then_branch } else { &case.else_branch };
+                    return self.record_expr(branch, parameter_count, depth + 1, arena, scope);
+                }
                 // An arm that changes a local of the enclosing body gives it beside its value: the
                 // arms are recorded once to learn which, then again ending in bundles.
                 let kept = scope.len();
@@ -4425,6 +4429,36 @@ impl<'a> Checker<'a> {
         Some(number)
     }
 
+    /// Whether a test is decided by its recorded operand ranges. Infeasible arms must not
+    /// be recorded: narrowing their operands can produce an empty interval.
+    fn recorded_test_truth(test: &ExitTest, arena: &[CheckedSourceBodyExpr]) -> Option<bool> {
+        let ExitTest::Compare {
+            relation,
+            left,
+            right,
+            upper,
+        } = test
+        else {
+            return None;
+        };
+        let number = |node: u32| match arena[node as usize].ty {
+            SourceType::Integer { lower, upper } => Some(Value::integer(lower, upper)),
+            _ => None,
+        };
+        let left = number(*left)?;
+        let right = match upper {
+            Some(upper) => super::guards::Operand::Range(number(*right)?, number(*upper)?),
+            None => super::guards::Operand::One(number(*right)?),
+        };
+        if !relation.possible(left, right) {
+            Some(false)
+        } else if !relation.negate().possible(left, right) {
+            Some(true)
+        } else {
+            None
+        }
+    }
+
     /// `then` if `test` holds and `other` if it does not, as a node.
     fn select_node(
         &mut self,
@@ -5243,6 +5277,16 @@ impl<'a> Checker<'a> {
         let mut tests = Vec::new();
         for leaf in &leaves {
             tests.push(self.record_leaf(leaf, parameter_count, depth, arena, scope)?);
+        }
+        if let [test] = tests.as_slice()
+            && let Some(truth) = Self::recorded_test_truth(test, arena)
+        {
+            let branch = if truth {
+                &when.then_block.value.statements
+            } else {
+                rest
+            };
+            return self.record_branch(branch, parameter_count, depth, arena, &mut scope.clone());
         }
         let narrowing: Vec<ExitTest> = tests.clone();
         let tests = self.combine_tests(tests, connective, span, arena)?;

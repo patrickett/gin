@@ -356,7 +356,10 @@ impl<'a> Checker<'a> {
         &mut self,
         binding: &'a Binding,
     ) -> Result<Option<(SourceType, Vec<SourceType>)>> {
-        let key = binding as *const Binding as usize;
+        let key = (
+            binding as *const Binding as usize,
+            self.proof.receiver_schema,
+        );
         if let Some((_, sum, members)) = self.module.hidden_results.iter().find(|(other, _, _)| *other == key) {
             return Ok(Some((*sum, members.clone())));
         }
@@ -401,7 +404,7 @@ impl<'a> Checker<'a> {
     fn provider_result(
         &mut self,
         binding: &'a Binding,
-        key: usize,
+        key: (usize, Option<usize>),
     ) -> Result<Option<(SourceType, Vec<SourceType>)>> {
         // A provider that writes no result takes its trait's result list.
         let inherits = writes_no_result(binding);
@@ -474,7 +477,7 @@ impl<'a> Checker<'a> {
         trait_generics.extend(trait_parameters.iter().copied());
         trait_generics.extend(trait_written.iter().copied());
         let owner = format!("{}.{}", declaration.name.value, method.name.value);
-        let trait_key = method as *const Binding as usize;
+        let trait_key = (method as *const Binding as usize, None);
         let built = self.build_hidden(method, trait_key, &trait_generics, owner);
         let Some((sum, _)) = built? else {
             return Ok(None);
@@ -598,7 +601,7 @@ impl<'a> Checker<'a> {
     fn build_hidden(
         &mut self,
         binding: &'a Binding,
-        key: usize,
+        key: (usize, Option<usize>),
         generics: &[&'a str],
         owner: String,
     ) -> Result<Option<(SourceType, Vec<SourceType>)>> {
@@ -625,10 +628,15 @@ impl<'a> Checker<'a> {
                 continue;
             };
             match &expression.value {
+                Expr::Name(name) if name == "Self" && self.proof.receiver.is_some() => {
+                    typed.push((shapes.len(), Written::Type(expression)));
+                }
                 Expr::Name(name) if self.named_type(name).is_some() => typed.push((shapes.len(), Written::Type(expression))),
                 Expr::Name(name) => {
                     shapes.push((name, None, expression));
                 }
+                // A qualified case is an existing type, not a new local result case.
+                Expr::Member { .. } => typed.push((shapes.len(), Written::Type(expression))),
                 Expr::Case { name, .. } => shapes.push((spelled(name).unwrap_or(""), None, expression)),
                 Expr::Call { callee, arguments } if matches!(&callee.value, Expr::Name(name) if self.applies_type(name, &arguments.value)) => {
                     typed.push((shapes.len(), Written::Type(expression)));

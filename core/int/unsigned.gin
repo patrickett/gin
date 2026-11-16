@@ -1,142 +1,29 @@
-use core.ops Add, Sub, Mul, Div, Rem
-use ArithmeticFailure
+use core.ops Arithmetic, ArithmeticFailure
 
 #unrestricted
 UnsignedTinyInt is in 0 to 255
+UnsignedTinyInt has Arithmetic
 
 #unrestricted
 UnsignedTinyIntResult is UnsignedTinyInt or ArithmeticFailure
 
-UnsignedTinyInt has Add(UnsignedTinyIntResult) and Sub(UnsignedTinyIntResult) and Mul(UnsignedTinyIntResult) and Div(UnsignedTinyIntResult) and Rem(UnsignedTinyIntResult)
-    add(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        sum: a + b
-        when sum is in UnsignedTinyInt then sum as Self else .Overflow
-
-    subtract(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        difference: a - b
-        when difference is in UnsignedTinyInt then difference as Self else .Overflow
-
-    multiply(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        product: a * b
-        when product is in UnsignedTinyInt then product as Self else .Overflow
-
-    divide(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        when b = 0 then .DivideByZero else (a / b) as Self
-
-    remainder(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        when b = 0 then .DivideByZero else (a % b) as Self
-
 #unrestricted
 UnsignedSmallInt is in 0 to 65535
+UnsignedSmallInt has Arithmetic
 
 #unrestricted
 UnsignedSmallIntResult is UnsignedSmallInt or ArithmeticFailure
 
-UnsignedSmallInt has Add(UnsignedSmallIntResult) and Sub(UnsignedSmallIntResult) and Mul(UnsignedSmallIntResult) and Div(UnsignedSmallIntResult) and Rem(UnsignedSmallIntResult)
-    add(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        sum: a + b
-        when sum is in UnsignedSmallInt then sum as Self else .Overflow
-
-    subtract(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        difference: a - b
-        when difference is in UnsignedSmallInt then difference as Self else .Overflow
-
-    multiply(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        product: a * b
-        when product is in UnsignedSmallInt then product as Self else .Overflow
-
-    divide(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        when b = 0 then .DivideByZero else (a / b) as Self
-
-    remainder(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        when b = 0 then .DivideByZero else (a % b) as Self
-
 #unrestricted
 UnsignedInt is in 0 to 4294967295
+UnsignedInt has Arithmetic
 
 #unrestricted
 UnsignedIntResult is UnsignedInt or ArithmeticFailure
 
-UnsignedInt has Add(UnsignedIntResult) and Sub(UnsignedIntResult) and Mul(UnsignedIntResult) and Div(UnsignedIntResult) and Rem(UnsignedIntResult)
-    add(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        sum: a + b
-        when sum is in UnsignedInt then sum as Self else .Overflow
-
-    subtract(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        difference: a - b
-        when difference is in UnsignedInt then difference as Self else .Overflow
-
-    multiply(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        product: a * b
-        when product is in UnsignedInt then product as Self else .Overflow
-
-    divide(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        when b = 0 then .DivideByZero else (a / b) as Self
-
-    remainder(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        when b = 0 then .DivideByZero else (a % b) as Self
-
 #unrestricted
 UnsignedBigInt is in 0 to 18446744073709551615
+UnsignedBigInt has Arithmetic
 
 #unrestricted
 UnsignedBigIntResult is UnsignedBigInt or ArithmeticFailure
-
-UnsignedBigInt has Add(UnsignedBigIntResult) and Sub(UnsignedBigIntResult) and Mul(UnsignedBigIntResult) and Div(UnsignedBigIntResult) and Rem(UnsignedBigIntResult)
-    add(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        sum: a + b
-        when sum is in UnsignedBigInt then sum as Self else .Overflow
-
-    subtract(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        difference: a - b
-        when difference is in UnsignedBigInt then difference as Self else .Overflow
-
-    multiply(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        product: a * b
-        when product is in UnsignedBigInt then product as Self else .Overflow
-
-    divide(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        when b = 0 then .DivideByZero else (a / b) as Self
-
-    remainder(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
-        when b = 0 then .DivideByZero else (a % b) as Self

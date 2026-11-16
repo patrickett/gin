@@ -166,7 +166,7 @@ impl<'a> Checker<'a> {
             wrapping: self.module.schema_wrap[schema],
             defaults: self.parameter_defaults(schema)?,
             bounds: self.parameter_bounds(schema),
-            provides: self.provided_traits(schema),
+            provides: self.provided_traits(schema)?,
             borrowing,
             numbers: self.number_ranges(schema)?,
             domain_claims: self.domain_claims(declaration)?,

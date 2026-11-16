@@ -34,20 +34,19 @@ fn core_checks() {
 }
 
 #[test]
-fn core_int_names_its_sibling_imports() {
+fn core_int_imports_the_shared_arithmetic_failure() {
     let copied = tempfile::tempdir().unwrap();
     copy(&core(), copied.path());
     let unsigned = copied.path().join("int/unsigned.gin");
     let text = fs::read_to_string(&unsigned).unwrap();
-    assert!(text.lines().any(|line| line == "use ArithmeticFailure"));
-    let without: String = text
-        .lines()
-        .filter(|line| *line != "use ArithmeticFailure")
-        .map(|line| format!("{line}\n"))
-        .collect();
+    assert!(text.contains("use core.ops Arithmetic, ArithmeticFailure"));
+    let without = text.replace(
+        "use core.ops Arithmetic, ArithmeticFailure",
+        "use core.ops Arithmetic",
+    );
     fs::write(&unsigned, without).unwrap();
     let Err(PackageError::Check { module, path, failure }) = check_all(copied.path()) else {
-        panic!("ArithmeticFailure is declared in failure.gin and must be imported to be used");
+        panic!("ArithmeticFailure is declared in core.ops and must be imported to be used");
     };
     assert_eq!(module, "core.int");
     assert_eq!(path, Some(unsigned));

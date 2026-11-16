@@ -63,9 +63,9 @@ pub(super) struct ModuleState<'a> {
     /// The records a function that returns several named values returns, by binding address:
     /// their layouts, which are built the first time the function is checked.
     pub(super) anonymous_records: Vec<(usize, usize)>,
-    /// The sum a function with inline result variants returns, by binding address: its type and
-    /// its variants, built the first time the function's header is read.
-    pub(super) hidden_results: Vec<(usize, SourceType, Vec<SourceType>)>,
+    /// The sum a function with inline result variants returns, by binding address and receiver
+    /// schema. A default shares its binding across providers, but each resolves `Self` separately.
+    pub(super) hidden_results: Vec<((usize, Option<usize>), SourceType, Vec<SourceType>)>,
     /// The layouts of the variants of those sums: their first payload may be given unlabeled.
     pub(super) hidden_variants: Vec<usize>,
     /// The function marked by `#entry`, as an index into `functions`.
@@ -140,10 +140,10 @@ pub(super) struct ProofState<'a> {
     /// The type a call is expected to yield, for the type arguments its arguments leave open
     /// (`inference.rs`). Set by `evaluate_call`, taken by `call_tasks`.
     pub(super) call_expected: Option<SourceType>,
-    /// What the checker decided at each call or construction made inside a generic body, by the
-    /// expression's span, so that recording a template body does not resolve types again. Kept
-    /// across bodies (spans are unique, and a body checked again may not repeat its calls).
-    pub(super) call_info: Vec<(SpanId, CallInfo)>,
+    /// What the checker decided at each call or construction, by expression span and receiver
+    /// schema: default bodies share spans across providers. Kept across checks because a body
+    /// checked again may not repeat its calls.
+    pub(super) call_info: Vec<((SpanId, Option<usize>), CallInfo)>,
     /// The operator the method being checked implements through `#infix`.
     pub(super) infix: Option<InfixOperator>,
     /// The method being checked is a trait default, so its result type is inferred from
@@ -160,7 +160,10 @@ pub(super) struct ProofState<'a> {
     /// The position of the variant this world returned, among the written ones.
     pub(super) exit_variant: Option<usize>,
     /// The transitions a caller learns where each member is matched.
-    pub(super) variant_effects: Vec<(SourceType, Vec<(postconditions::PlacePath, postconditions::ClauseExpr)>)>,
+    pub(super) variant_effects: Vec<(
+        SourceType,
+        Vec<(postconditions::PlacePath, postconditions::ClauseExpr)>,
+    )>,
     /// The function's `where` claims over its parameters and its result, as constraints a
     /// caller assumes after the call (the result is the slot after the parameters).
     pub(super) postconditions: Vec<contracts::Constraint>,

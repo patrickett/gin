@@ -79,6 +79,73 @@ fn the_provided_operator_evaluates_through_the_trait_default() {
 }
 
 #[test]
+fn checked_addition_defaults_use_each_receivers_range_at_runtime() {
+    let source = format!(
+        "{}\
+#unrestricted
+Small is in 0 to 9
+Small has Add
+#unrestricted
+Signed is in -10 to 10
+Signed has Add
+#unrestricted
+Wide is in 0 to 18446744073709551615
+Wide has Add
+
+small(a Small, b Small) in -1 to 9:
+    when a + b is
+        n in Small then n
+        .Overflow then -1
+
+signed(a Signed, b Signed) in -11 to 10:
+    when a + b is
+        n in Signed then n
+        .Overflow then -11
+
+wide(a Wide, b Wide) in -1 to 18446744073709551615:
+    when a + b is
+        n in Wide then n
+        .Overflow then -1
+",
+        include_str!("../../../core/ops/arithmetic.gin")
+    );
+    let file = parser::parse_strict(&source).unwrap();
+    let checked = typecheck::check_file_diagnostic(&file, Limits::default()).unwrap();
+    let value = |n: i128| Evaluated::Integer(I256::from(n));
+    let receiver = |domain, n| Evaluated::Record {
+        schema: checked
+            .aggregates
+            .iter()
+            .position(|ty| ty.name == domain)
+            .unwrap() as u32,
+        fields: vec![value(n)],
+    };
+    let max = i128::from(u64::MAX);
+    for (function, domain, a, b, expected) in [
+        ("small", "Small", 0, 0, 0),
+        ("small", "Small", 4, 5, 9),
+        ("small", "Small", 9, 1, -1),
+        ("signed", "Signed", -10, 0, -10),
+        ("signed", "Signed", -10, -1, -11),
+        ("signed", "Signed", 10, 1, -11),
+        ("signed", "Signed", -10, 10, 0),
+        ("wide", "Wide", max - 1, 1, max),
+        ("wide", "Wide", max, 1, -1),
+        ("wide", "Wide", max, max, -1),
+    ] {
+        assert_eq!(
+            run(
+                &checked,
+                function,
+                &[receiver(domain, a), receiver(domain, b)]
+            ),
+            Some(value(expected)),
+            "{function}({a}, {b})"
+        );
+    }
+}
+
+#[test]
 fn a_wrapping_domain_evaluates_to_the_residue_and_a_plain_one_is_refused() {
     let wrapping = format!("{}inc(x Byte) Byte: return x + 1\n", byte(", #wrap"));
     let checked = check(&wrapping).unwrap();

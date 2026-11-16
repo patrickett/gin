@@ -338,13 +338,17 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// A `has` block of methods with no fields, no parameters and no provisions.
+    /// A `has` block containing only methods and trait provisions.
     fn is_trait(&self, declaration: &TypeDeclaration) -> bool {
         let TypeBody::Has(members) = &declaration.body.value else {
             return false;
         };
-        let method = |member: &Spanned<TypeMember>| matches!(&member.value, TypeMember::Binding(binding) if diagnostics::is_method(binding));
-        !members.is_empty() && members.iter().all(method)
+        let trait_member = |member: &Spanned<TypeMember>| match &member.value {
+            TypeMember::Binding(binding) => diagnostics::is_method(binding),
+            TypeMember::Provision(_) | TypeMember::ProvisionApplied(_) => true,
+            _ => false,
+        };
+        !members.is_empty() && members.iter().all(trait_member)
     }
 
     /// Whether the method being checked belongs to a linear domain.
@@ -580,9 +584,9 @@ impl<'a> Checker<'a> {
         bounds
     }
 
-    /// The traits a type lists: the provisions of its own `has` block, or of the block that
-    /// gives a domain or union its methods.
-    pub(super) fn provided_traits(&self, schema: usize) -> Vec<String> {
+    /// All traits a type provides, including composed components. The exported layout keeps
+    /// this closure so an importer need not import the trait declarations to check a bound.
+    pub(super) fn provided_traits(&mut self, schema: usize) -> Result<Vec<String>> {
         let mut traits = Vec::new();
         let blocks = [
             Some(self.module.schemas[schema]),
@@ -593,18 +597,17 @@ impl<'a> Checker<'a> {
                 continue;
             };
             for member in members {
-                match &member.value {
-                    TypeMember::Provision(name) => traits.push(name.value.clone()),
-                    TypeMember::ProvisionApplied(applied) => {
-                        if let Some(name) = bound_trait_name(applied) {
-                            traits.push(name.to_owned());
-                        }
+                let Some((name, _, _)) = Self::provision_parts(member) else { continue };
+                let declaration = self.trait_named(name)?.0;
+                for provided in self.trait_closure(declaration)? {
+                    self.charge(traits.len() + provided.name.value.len() + 1)?;
+                    if !traits.contains(&provided.name.value) {
+                        traits.push(provided.name.value.clone());
                     }
-                    _ => {}
                 }
             }
         }
-        traits
+        Ok(traits)
     }
 
     /// Whether `ty`, supplied for a parameter bounded by `trait_name`, provides it: a nominal type
@@ -616,16 +619,30 @@ impl<'a> Checker<'a> {
             // checked against what the signature asks of it (`Copy`'s `CopyResult(Self)` needs `Release`).
             SourceType::Generic { index: 0 } if self.proof.abstract_trait.is_some() => Ok(true),
             SourceType::Generic { index } => {
-                Ok(self.proof.bounds.iter().any(|(generic, bound)| {
-                    *generic == index && bound_trait_name(bound) == Some(trait_name)
-                }))
+                let bounds: Vec<_> = self.proof.bounds.iter()
+                    .filter(|(generic, _)| *generic == index)
+                    .filter_map(|(_, bound)| bound_trait_name(bound))
+                    .collect();
+                for name in bounds {
+                    if name == trait_name {
+                        return Ok(true);
+                    }
+                    if let Some((declaration, _)) = self.module.traits.iter()
+                        .find(|(declaration, _)| declaration.name.value == name).copied()
+                        && self.trait_closure(declaration)?.iter()
+                            .any(|component| component.name.value == trait_name)
+                    {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
             }
             SourceType::Aggregate { id } | SourceType::Sum { id } => {
                 let schema = self.module.instances[id as usize].schema();
                 // A type of this module is read from its declaration: a field of another type
                 // can name it before its layout is compiled.
                 let provided = if schema < self.module.schemas.len() {
-                    self.provided_traits(schema)
+                    self.provided_traits(schema)?
                 } else {
                     self.module.layouts[schema].schema.provides.clone()
                 };
