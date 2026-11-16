@@ -5,8 +5,8 @@ mod imports;
 mod type_prefix;
 
 use crate::{
-    Argument, Binding, ClauseItem, Expr, Expression, Item, Name, Parameter, SourceFile, Span, SpanId, Spanned,
-    Statement, TypeDeclaration, TypeMember,
+    Argument, Binding, ClauseItem, Expr, Expression, Item, Name, Parameter, SourceFile, Span,
+    SpanId, Spanned, Statement, TypeDeclaration, TypeMember,
 };
 
 use super::{Declaration, NodeAtOffset, SyntaxNode, SyntaxNodeKind as Kind};
@@ -317,7 +317,13 @@ impl<'syntax> Lookup<'syntax> {
                     Kind::PatternDelimiter(crate::GroupDelimiter::Open),
                     pattern.open,
                 );
-                for (at, (binder, selector)) in pattern.binders.value.iter().zip(&pattern.selectors).enumerate() {
+                for (at, (binder, selector)) in pattern
+                    .binders
+                    .value
+                    .iter()
+                    .zip(&pattern.selectors)
+                    .enumerate()
+                {
                     // A pattern written in place of a binder is a pattern of its own.
                     if let Some(Some(inner)) = pattern.nested.get(at) {
                         self.add(index, Kind::VariantPattern(&inner.value), inner.span_id);
@@ -508,7 +514,11 @@ impl<'syntax> Lookup<'syntax> {
             self.add(index, Kind::ExtraResult(extra), extra.span_id);
         }
         for alternative in &binding.alternatives {
-            self.add(index, Kind::ResultAlternative(alternative), alternative.span_id);
+            self.add(
+                index,
+                Kind::ResultAlternative(alternative),
+                alternative.span_id,
+            );
         }
         if let Some(value) = &binding.value {
             self.add(

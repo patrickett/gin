@@ -15,7 +15,11 @@ fn view(methods: &str) -> String {
 
 fn accepts(methods: &str) {
     let source = view(methods);
-    assert!(check(&source).is_ok(), "{methods}: {:?}", check(&source).map(|_| ()));
+    assert!(
+        check(&source).is_ok(),
+        "{methods}: {:?}",
+        check(&source).map(|_| ())
+    );
 }
 
 fn rejects(methods: &str, error: SourceCheckError) {
@@ -103,7 +107,11 @@ fn an_unchecked_address_without_the_marker_is_missing_acceptance() {
         "  number(p @Length) Length: return p as Length\n",
         "  retype(p @Length) @Self: return p as @Self\n",
     ] {
-        assert_eq!(accepted_error(methods), Some(SourceCheckError::MissingAcceptance), "{methods}");
+        assert_eq!(
+            accepted_error(methods),
+            Some(SourceCheckError::MissingAcceptance),
+            "{methods}"
+        );
     }
 }
 
@@ -146,7 +154,11 @@ fn the_marker_on_a_checked_operation_is_an_error() {
         "  f(n in 0 to 100) Length: return #unchecked(n)\n",
         "  f(n in 0 to 100) Length: return #unchecked((n + 1))\n",
     ] {
-        assert_eq!(accepted_error(methods), Some(SourceCheckError::UnneededAcceptance), "{methods}");
+        assert_eq!(
+            accepted_error(methods),
+            Some(SourceCheckError::UnneededAcceptance),
+            "{methods}"
+        );
     }
 }
 
@@ -156,12 +168,16 @@ fn the_innermost_marker_accepts_and_an_outer_one_around_it_is_unneeded() {
     accepts("  pointer(self ref) @element: return #unchecked((@self.data) as @element)\n");
     // A marker around a marker: the inner one is used, the outer one accepts nothing.
     assert_eq!(
-        accepted_error("  pointer(self ref) @element: return #unchecked(#unchecked((@self.data) as @element))\n"),
+        accepted_error(
+            "  pointer(self ref) @element: return #unchecked(#unchecked((@self.data) as @element))\n"
+        ),
         Some(SourceCheckError::UnneededAcceptance),
     );
     // An inner marker only around the address leaves the cast unaccepted by it, but the outer
     // marker accepts the cast: both are used.
-    accepts("  pointer(self ref) @element: return #unchecked((#unchecked(@self.data)) as @element)\n");
+    accepts(
+        "  pointer(self ref) @element: return #unchecked((#unchecked(@self.data)) as @element)\n",
+    );
 }
 
 #[test]
@@ -171,7 +187,11 @@ fn the_directive_takes_exactly_one_positional_expression() {
         "  f(n in 0 to 100) Length: return #unchecked(n, n)\n",
         "  f(n in 0 to 100) Length: return #unchecked(value: n)\n",
     ] {
-        assert_eq!(accepted_error(methods), Some(SourceCheckError::Type), "{methods}");
+        assert_eq!(
+            accepted_error(methods),
+            Some(SourceCheckError::Type),
+            "{methods}"
+        );
     }
 }
 

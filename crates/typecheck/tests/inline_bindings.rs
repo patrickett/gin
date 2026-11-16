@@ -25,5 +25,6 @@ fn the_bound_name_does_not_leak() {
 
 #[test]
 fn it_works_as_a_local_initializer_and_inside_arithmetic() {
-    check("bump(n in 0 to 50) in 0 to 255:\n    next: ((m in 0 to 100: n) + 1)\n    next\n").unwrap();
+    check("bump(n in 0 to 50) in 0 to 255:\n    next: ((m in 0 to 100: n) + 1)\n    next\n")
+        .unwrap();
 }

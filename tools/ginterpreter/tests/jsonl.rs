@@ -12,13 +12,22 @@ fn run_raw(input: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
     child.wait_with_output().unwrap()
 }
 
 fn lines(output: &Output) -> Vec<Value> {
     assert!(output.status.success(), "{output:?}");
-    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     String::from_utf8(output.stdout.clone())
         .unwrap()
         .lines()
@@ -36,7 +45,12 @@ fn one(request: Value) -> Value {
 }
 
 fn codes(response: &Value) -> Vec<String> {
-    response["diagnostics"].as_array().unwrap().iter().map(|d| d["code"].as_str().unwrap().to_owned()).collect()
+    response["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["code"].as_str().unwrap().to_owned())
+        .collect()
 }
 
 const TRAP: &str = "#unrestricted\nNothing has\n\n#instruction('brk #0')\ntrap(input Type, output Type, inputs input) output\n\nrisky() in 0 to 9:\n    trap(Nothing, Nothing, Nothing())\n    return 2\n\n";
@@ -45,14 +59,25 @@ const TRAP: &str = "#unrestricted\nNothing has\n\n#instruction('brk #0')\ntrap(i
 
 #[test]
 fn describe_names_the_protocol_and_every_response_echoes_its_id() {
-    let replies = session(&[json!({"id":"a","op":"$describe"}), json!({"id":7,"op":"$scope"})]);
+    let replies = session(&[
+        json!({"id":"a","op":"$describe"}),
+        json!({"id":7,"op":"$scope"}),
+    ]);
     assert_eq!(replies[0]["id"], "a");
     assert_eq!(replies[0]["v"], 1);
     assert_eq!(replies[0]["status"], "ok");
     assert_eq!(replies[0]["data"]["protocol"], "ginterpreter/1");
     assert_eq!(replies[1]["id"], 7);
-    let ops: Vec<&str> = replies[0]["data"]["operations"].as_array().unwrap().iter().map(|o| o["name"].as_str().unwrap()).collect();
-    for op in ["$check", "$holes", "$eval", "$declare", "$reset", "$load", "$inspect", "$image", "$save", "$restore"] {
+    let ops: Vec<&str> = replies[0]["data"]["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["name"].as_str().unwrap())
+        .collect();
+    for op in [
+        "$check", "$holes", "$eval", "$declare", "$reset", "$load", "$inspect", "$image", "$save",
+        "$restore",
+    ] {
         assert!(ops.contains(&op), "{ops:?}");
     }
     // Every operation and every response kind is spelled with a `$`.
@@ -90,7 +115,10 @@ fn malformed_requests_are_structured_errors_and_the_session_goes_on() {
 
 #[test]
 fn an_oversized_request_is_refused_and_the_next_is_served() {
-    let big = format!("{{\"id\":1,\"op\":\"$check\",\"source\":\"{}\"}}\n", "x".repeat(1024 * 1024 + 10));
+    let big = format!(
+        "{{\"id\":1,\"op\":\"$check\",\"source\":\"{}\"}}\n",
+        "x".repeat(1024 * 1024 + 10)
+    );
     let input = format!("{big}{{\"id\":2,\"op\":\"$describe\"}}\n");
     let replies = lines(&run_raw(&input));
     assert_eq!(codes(&replies[0]), ["jsonl-request-too-large"]);
@@ -127,23 +155,47 @@ fn a_flaw_has_a_code_an_exact_span_its_construct_and_the_claim() {
     assert_eq!(flaw["stage"], "check");
     // The checker locates the enclosing construct: here the whole function, bytes 0 to 38.
     let span = &flaw["span"];
-    assert_eq!((span["byte_start"].as_u64(), span["byte_end"].as_u64()), (Some(0), Some(38)));
+    assert_eq!(
+        (span["byte_start"].as_u64(), span["byte_end"].as_u64()),
+        (Some(0), Some(38))
+    );
     assert_eq!(&BAD[0..38], BAD.trim_end());
-    assert_eq!((span["start"]["line"].as_u64(), span["start"]["column"].as_u64()), (Some(1), Some(1)));
-    assert_eq!((span["end"]["line"].as_u64(), span["end"]["column"].as_u64()), (Some(1), Some(39)));
+    assert_eq!(
+        (
+            span["start"]["line"].as_u64(),
+            span["start"]["column"].as_u64()
+        ),
+        (Some(1), Some(1))
+    );
+    assert_eq!(
+        (span["end"]["line"].as_u64(), span["end"]["column"].as_u64()),
+        (Some(1), Some(39))
+    );
     assert_eq!(span["file"], "<source>");
     assert_eq!(flaw["construct"]["kind"], "function");
     assert_eq!(flaw["construct"]["name"], "f");
     assert_eq!(flaw["claim"], "source type check failed");
     // The exact expression being checked, inside that construct.
     let culprit = &flaw["culprit"];
-    assert_eq!((culprit["byte_start"].as_u64(), culprit["byte_end"].as_u64()), (Some(33), Some(38)));
+    assert_eq!(
+        (culprit["byte_start"].as_u64(), culprit["byte_end"].as_u64()),
+        (Some(33), Some(38))
+    );
     assert_eq!(&BAD[33..38], "n - 3");
-    assert_eq!((culprit["start"]["column"].as_u64(), culprit["end"]["column"].as_u64()), (Some(34), Some(39)));
+    assert_eq!(
+        (
+            culprit["start"]["column"].as_u64(),
+            culprit["end"]["column"].as_u64()
+        ),
+        (Some(34), Some(39))
+    );
     // The facts the checker had proved there, and what the function declared.
     let proved = flaw["facts"]["proved"].as_array().unwrap();
     assert_eq!(proved.len(), 1, "{proved:?}");
-    assert_eq!(proved[0], json!({"kind":"interval","name":"n","lower":0,"upper":9,"text":"0 <= n <= 9"}));
+    assert_eq!(
+        proved[0],
+        json!({"kind":"interval","name":"n","lower":0,"upper":9,"text":"0 <= n <= 9"})
+    );
     assert_eq!(flaw["facts"]["declared_parameters"][0]["name"], "n");
     assert_eq!(flaw["facts"]["declared_parameters"][0]["type"], "in 0 to 9");
 }
@@ -163,7 +215,9 @@ fn a_syntax_error_is_a_parse_stage_flaw_with_a_span() {
     let flaw = &reply["diagnostics"][0];
     assert_eq!(flaw["stage"], "parse");
     assert_eq!(flaw["severity"], "flaw");
-    assert!(flaw["span"]["byte_end"].as_u64().unwrap() >= flaw["span"]["byte_start"].as_u64().unwrap());
+    assert!(
+        flaw["span"]["byte_end"].as_u64().unwrap() >= flaw["span"]["byte_start"].as_u64().unwrap()
+    );
 }
 
 #[test]
@@ -173,7 +227,17 @@ fn independent_flaws_are_all_reported_and_knock_ons_say_so() {
     let flaws = reply["diagnostics"].as_array().unwrap();
     let named: Vec<(&str, Vec<&str>)> = flaws
         .iter()
-        .map(|f| (f["construct"]["name"].as_str().unwrap(), f["knock_on_of"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect()))
+        .map(|f| {
+            (
+                f["construct"]["name"].as_str().unwrap(),
+                f["knock_on_of"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|n| n.as_str().unwrap())
+                    .collect(),
+            )
+        })
         .collect();
     assert_eq!(named, [("f", vec![]), ("g", vec!["f"])]);
     // Ordered by position, deterministic.
@@ -183,13 +247,20 @@ fn independent_flaws_are_all_reported_and_knock_ons_say_so() {
 #[test]
 fn a_package_path_is_checked_with_the_file_of_the_flaw() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("mod.flask"), "#settings\nmodule: \"p\"\nversion: 0.1.0\n").unwrap();
+    std::fs::write(
+        dir.path().join("mod.flask"),
+        "#settings\nmodule: \"p\"\nversion: 0.1.0\n",
+    )
+    .unwrap();
     std::fs::write(dir.path().join("main.gin"), BAD).unwrap();
     let reply = one(json!({"id":1,"op":"$check","path":dir.path().to_str().unwrap()}));
     assert_eq!(reply["data"]["complete"], false);
     let flaw = &reply["diagnostics"][0];
     assert_eq!(flaw["code"], "source-check-type");
-    assert!(flaw["span"]["file"].as_str().unwrap().ends_with("main.gin"), "{flaw}");
+    assert!(
+        flaw["span"]["file"].as_str().unwrap().ends_with("main.gin"),
+        "{flaw}"
+    );
     assert_eq!(flaw["span"]["byte_end"], 38);
     let missing = one(json!({"id":2,"op":"$check","path":"/definitely/not/here.gin"}));
     assert_eq!(missing["status"], "error");
@@ -213,9 +284,22 @@ fn a_hole_is_listed_with_its_type_scope_and_facts() {
     assert_eq!(hole["in_scope"]["functions"][0], "h(0 to 9) -> 0 to 9");
     // The facts where the hole stands: the guard `n < 5` failed, so `n` is 5 to 9; `base` is known.
     let facts = hole["facts"].as_array().unwrap();
-    assert!(facts.contains(&json!({"kind":"interval","name":"n","lower":5,"upper":9,"text":"5 <= n <= 9"})), "{facts:?}");
-    assert!(facts.contains(&json!({"kind":"known","name":"base","value":2,"text":"base = 2"})), "{facts:?}");
-    assert!(hole["fact_claims"].as_array().unwrap().contains(&json!("5 <= n <= 9")));
+    assert!(
+        facts.contains(
+            &json!({"kind":"interval","name":"n","lower":5,"upper":9,"text":"5 <= n <= 9"})
+        ),
+        "{facts:?}"
+    );
+    assert!(
+        facts.contains(&json!({"kind":"known","name":"base","value":2,"text":"base = 2"})),
+        "{facts:?}"
+    );
+    assert!(
+        hole["fact_claims"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("5 <= n <= 9"))
+    );
     // The span is the `#todo` token itself.
     let start = hole["span"]["byte_start"].as_u64().unwrap() as usize;
     let end = hole["span"]["byte_end"].as_u64().unwrap() as usize;
@@ -246,7 +330,11 @@ fn a_hole_is_rechecked_after_each_edit() {
 fn holes_in_a_program_with_a_flaw_are_marked_incomplete() {
     let reply = one(json!({"id":1,"op":"$holes","source":format!("{HOLE}{BAD}")}));
     assert_eq!(reply["data"]["complete"], false);
-    assert_eq!(reply["data"]["holes"].as_array().unwrap().len(), 1, "the hole in the part that checks is still listed");
+    assert_eq!(
+        reply["data"]["holes"].as_array().unwrap().len(),
+        1,
+        "the hole in the part that checks is still listed"
+    );
 }
 
 // ---- eval ----------------------------------------------------------------------------
@@ -260,7 +348,10 @@ fn an_expression_with_known_inputs_is_evaluated() {
     ]);
     assert_eq!(replies[1]["data"]["known"], true);
     assert_eq!(replies[1]["data"]["display"], "6");
-    assert_eq!(replies[1]["data"]["value"], json!({"kind":"integer","value":6}));
+    assert_eq!(
+        replies[1]["data"]["value"],
+        json!({"kind":"integer","value":6})
+    );
     assert_eq!(replies[2]["data"]["value"]["value"], 5);
     assert_eq!(replies[2]["data"]["type"], "0 to 9");
 }
@@ -275,7 +366,10 @@ fn records_and_sums_come_back_structured() {
     ]);
     assert_eq!(replies[1]["data"]["display"], "Point(x: 2, y: 4)");
     assert_eq!(replies[1]["data"]["type"], "Point");
-    assert_eq!(replies[1]["data"]["value"]["fields"][1], json!({"name":"y","value":{"kind":"integer","value":4}}));
+    assert_eq!(
+        replies[1]["data"]["value"]["fields"][1],
+        json!({"name":"y","value":{"kind":"integer","value":4}})
+    );
     assert_eq!(replies[2]["data"]["display"], "Loud");
     assert_eq!(replies[2]["data"]["type"], "Mode");
     assert_eq!(replies[2]["data"]["value"]["kind"], "record");
@@ -304,7 +398,10 @@ fn a_reached_hole_gives_its_call_chain_and_an_untaken_one_never_fires() {
     assert_eq!(taken["data"]["known"], false);
     assert_eq!(taken["data"]["reason"]["kind"], "hole_reached");
     assert_eq!(taken["data"]["reason"]["function"], "inner");
-    assert_eq!(taken["data"]["reason"]["call_chain"], json!(["outer", "inner"]));
+    assert_eq!(
+        taken["data"]["reason"]["call_chain"],
+        json!(["outer", "inner"])
+    );
     let untaken = one(json!({"id":2,"op":"$eval","source":source,"call":"outer","args":[3]}));
     assert_eq!(untaken["data"]["known"], true);
     assert_eq!(untaken["data"]["value"]["value"], 4);
@@ -341,8 +438,16 @@ fn a_flawed_expression_or_program_runs_nothing_and_reports_the_flaw() {
 #[test]
 fn a_package_entry_is_evaluated() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("mod.flask"), "#settings\nmodule: \"p\"\nversion: 0.1.0\n").unwrap();
-    std::fs::write(dir.path().join("main.gin"), "#entry\nstart() in 0 to 255: 42\n").unwrap();
+    std::fs::write(
+        dir.path().join("mod.flask"),
+        "#settings\nmodule: \"p\"\nversion: 0.1.0\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("main.gin"),
+        "#entry\nstart() in 0 to 255: 42\n",
+    )
+    .unwrap();
     let reply = one(json!({"id":1,"op":"$eval","entry":true,"path":dir.path().to_str().unwrap()}));
     assert_eq!(reply["data"]["value"]["value"], 42);
 }
@@ -359,7 +464,12 @@ fn a_flawed_declaration_is_rejected_and_leaves_the_session_unchanged() {
     ]);
     assert_eq!(replies[1]["data"]["accepted"], false);
     assert_eq!(codes(&replies[1]), ["source-check-type"]);
-    let names: Vec<&str> = replies[2]["data"]["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+    let names: Vec<&str> = replies[2]["data"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
     assert_eq!(names, ["five"]);
     assert_eq!(replies[3]["data"]["value"]["value"], 5);
 }
@@ -395,8 +505,16 @@ fn replace_remove_reset_and_load() {
 fn a_hole_reached_by_a_relation_lists_it() {
     let source = "f(n in 0 to 9, m in 0 to 9) in 0 to 9:\n    when n < m then\n        return #todo\n    return 1\n";
     let reply = one(json!({"id":1,"op":"$holes","source":source}));
-    let facts = reply["data"]["holes"][0]["facts"].as_array().unwrap().clone();
-    assert!(facts.iter().any(|f| f["kind"] == "relation" && f["text"] == "n < m"), "{facts:?}");
+    let facts = reply["data"]["holes"][0]["facts"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        facts
+            .iter()
+            .any(|f| f["kind"] == "relation" && f["text"] == "n < m"),
+        "{facts:?}"
+    );
 }
 
 #[test]
@@ -404,7 +522,13 @@ fn a_hole_warning_carries_its_facts_too_and_an_unlocated_flaw_has_none() {
     let reply = one(json!({"id":1,"op":"$check","source":HOLE}));
     let warning = &reply["diagnostics"][0];
     assert_eq!(warning["code"], "source-check-hole");
-    assert!(warning["facts"]["proved"].as_array().unwrap().iter().any(|f| f["text"] == "5 <= n <= 9"));
+    assert!(
+        warning["facts"]["proved"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["text"] == "5 <= n <= 9")
+    );
     // A syntax error arose before the checker held any fact.
     let parse = one(json!({"id":2,"op":"$check","source":"f(: return\n"}));
     assert!(parse["diagnostics"][0]["facts"].is_null());
@@ -413,14 +537,26 @@ fn a_hole_warning_carries_its_facts_too_and_an_unlocated_flaw_has_none() {
 
 #[test]
 fn the_old_spellings_are_unknown_ops_that_suggest_the_dollar_spelling() {
-    for (op, suggestion) in [("check", Some("$check")), ("inspect", Some("$inspect")), (":inspect", Some("$inspect")), ("#inspect", Some("$inspect")), ("restore", Some("$restore")), ("nonsense", None), ("#nonsense", None), ("$nonsense", None)] {
+    for (op, suggestion) in [
+        ("check", Some("$check")),
+        ("inspect", Some("$inspect")),
+        (":inspect", Some("$inspect")),
+        ("#inspect", Some("$inspect")),
+        ("restore", Some("$restore")),
+        ("nonsense", None),
+        ("#nonsense", None),
+        ("$nonsense", None),
+    ] {
         let reply = one(json!({"id":7,"op":op}));
         assert_eq!(reply["status"], "error", "{op}");
         assert_eq!(codes(&reply), ["jsonl-unknown-op"], "{op}");
         assert_eq!(reply["id"], 7);
         let message = reply["diagnostics"][0]["message"].as_str().unwrap();
         match suggestion {
-            Some(s) => assert!(message.contains(&format!("did you mean `{s}`")), "{op}: {message}"),
+            Some(s) => assert!(
+                message.contains(&format!("did you mean `{s}`")),
+                "{op}: {message}"
+            ),
             None => assert!(!message.contains("did you mean"), "{op}: {message}"),
         }
         assert!(message.contains("$declare"), "{message}");
@@ -441,8 +577,17 @@ fn every_response_kind_is_the_dollar_name_of_its_operation() {
         json!({"id":9,"op":"$reset"}),
         json!({"id":10,"op":"$quit"}),
     ]);
-    let kinds: Vec<&str> = replies.iter().map(|r| r["kind"].as_str().unwrap()).collect();
-    assert_eq!(kinds, ["$declare", "$check", "$holes", "$eval", "$inspect", "$image", "$scope", "$remove", "$reset", "$quit"]);
+    let kinds: Vec<&str> = replies
+        .iter()
+        .map(|r| r["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "$declare", "$check", "$holes", "$eval", "$inspect", "$image", "$scope", "$remove",
+            "$reset", "$quit"
+        ]
+    );
 }
 
 #[test]

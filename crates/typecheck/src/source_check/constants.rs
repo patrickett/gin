@@ -134,7 +134,10 @@ impl<'a> Checker<'a> {
             .map(|(_, value)| *value)
             .ok_or(SourceCheckError::UnknownName)?;
         self.reserve_name(name)?;
-        self.module.constants.imported.push((name.to_owned(), value));
+        self.module
+            .constants
+            .imported
+            .push((name.to_owned(), value));
         Ok(())
     }
 
@@ -222,7 +225,10 @@ impl<'a> Checker<'a> {
         }
         self.module.constants.local[index].state = State::Active;
         self.module.constants.depth += 1;
-        let body = binding.value.as_ref().ok_or(SourceCheckError::MissingBody)?;
+        let body = binding
+            .value
+            .as_ref()
+            .ok_or(SourceCheckError::MissingBody)?;
         self.token(body.operator.span_id, ":=")?;
         let value = self.constant_expression(&body.expression);
         self.module.constants.depth -= 1;
@@ -303,7 +309,11 @@ impl<'a> Checker<'a> {
                     self.charge(wanted.len() + 1)?;
                     let taken = wanted == self.target.triple;
                     self.charge(1)?;
-                    tasks.push(if taken { (&case.then_branch, false) } else { (&case.else_branch, false) });
+                    tasks.push(if taken {
+                        (&case.then_branch, false)
+                    } else {
+                        (&case.else_branch, false)
+                    });
                 }
                 // `#target.register_bits`: a fact about the machine, known now.
                 Expr::Member { base, name }
@@ -323,13 +333,20 @@ impl<'a> Checker<'a> {
         Ok(value)
     }
 
-    fn constant_binary(&mut self, operator: BinaryOperator, left: I256, right: I256) -> Result<I256> {
+    fn constant_binary(
+        &mut self,
+        operator: BinaryOperator,
+        left: I256,
+        right: I256,
+    ) -> Result<I256> {
         let overflow = SourceCheckError::Overflow;
         // The arithmetic itself is `eval::exact_binary`, shared with every other consumer.
         let result = eval::exact_binary(operator, left, right);
         // A shift by a usable amount has always cost one unit; the budget is unchanged.
-        if matches!(operator, BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight)
-            && !matches!(result, eval::Exact::ShiftAmount(_))
+        if matches!(
+            operator,
+            BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
+        ) && !matches!(result, eval::Exact::ShiftAmount(_))
         {
             self.charge(1)?;
         }
@@ -340,7 +357,10 @@ impl<'a> Checker<'a> {
                 Err(self.explain(overflow, detail))
             }
             eval::Exact::Overflow => {
-                let detail = format!("`{left} {} {right}` has no exact value here", binary_symbol(operator).unwrap_or("?"));
+                let detail = format!(
+                    "`{left} {} {right}` has no exact value here",
+                    binary_symbol(operator).unwrap_or("?")
+                );
                 Err(self.explain(overflow, detail))
             }
             eval::Exact::NotArithmetic => Err(SourceCheckError::Unsupported),

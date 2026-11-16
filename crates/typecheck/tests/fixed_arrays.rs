@@ -174,7 +174,11 @@ read(values mut [Small; 2], index in 0 to 1) Small:
     return values.[index]
 ";
     let wide = numbers.replace("index in 0 to 1", "index in 0 to 2");
-    assert!(check("ok.unknown_index", numbers, &[]).is_ok(), "{:?}", check("ok.unknown_index", numbers, &[]));
+    assert!(
+        check("ok.unknown_index", numbers, &[]).is_ok(),
+        "{:?}",
+        check("ok.unknown_index", numbers, &[])
+    );
     assert!(check("past.unknown_index", &wide, &[]).is_err());
 }
 

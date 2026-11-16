@@ -88,10 +88,7 @@ fn occupied_insertion_returns_the_buffer_and_the_proposed_value() {
 #[test]
 fn failure_preserves_the_old_payload_and_returns_the_correct_proposal() {
     let library = library();
-    let swapped = BUFFER.replace(
-        "Full(previous)), value)",
-        "Full(value)), value: previous)",
-    );
+    let swapped = BUFFER.replace("Full(previous)), value)", "Full(value)), value: previous)");
     assert_ne!(swapped, BUFFER);
     let swapped_library = library_from(&swapped).unwrap();
     for (expected, returned) in [("previous", "old_number"), ("next", "new_number")] {

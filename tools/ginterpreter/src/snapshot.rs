@@ -48,14 +48,22 @@ impl Session {
         self.current = Some(checked);
         let checksum = hex(fnv(body.to_string().as_bytes()));
         let file = json!({"format": FORMAT, "checksum": checksum, "body": body});
-        let text = serde_json::to_string_pretty(&file).map_err(|e| notice("snapshot_unwritable", e.to_string()))?;
+        let text = serde_json::to_string_pretty(&file)
+            .map_err(|e| notice("snapshot_unwritable", e.to_string()))?;
         let temporary = path.with_extension("tmp-snapshot");
-        std::fs::write(&temporary, &text).map_err(|e| notice("snapshot_unwritable", format!("{}: {e}", temporary.display())))?;
+        std::fs::write(&temporary, &text).map_err(|e| {
+            notice(
+                "snapshot_unwritable",
+                format!("{}: {e}", temporary.display()),
+            )
+        })?;
         std::fs::rename(&temporary, path).map_err(|e| {
             let _ = std::fs::remove_file(&temporary);
             notice("snapshot_unwritable", format!("{}: {e}", path.display()))
         })?;
-        Ok(json!({"path": path.display().to_string(), "declarations": self.decls.len(), "cached_entries": self.cache.len(), "checksum": checksum, "revision": self.revision}))
+        Ok(
+            json!({"path": path.display().to_string(), "declarations": self.decls.len(), "cached_entries": self.cache.len(), "checksum": checksum, "revision": self.revision}),
+        )
     }
 
     /// Restore from `path`. Never panics and never leaves the session half changed: it either
@@ -68,44 +76,82 @@ impl Session {
         let refused = |notices: Vec<Value>| json!({"restored": false, "notices": notices});
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
-            Err(e) => return refused(vec![notice("snapshot_unreadable", format!("{}: {e}", path.display()))]),
+            Err(e) => {
+                return refused(vec![notice(
+                    "snapshot_unreadable",
+                    format!("{}: {e}", path.display()),
+                )]);
+            }
         };
         let file: Value = match serde_json::from_str(&text) {
             Ok(file) => file,
             Err(e) => return refused(vec![notice("snapshot_corrupt", format!("not JSON: {e}"))]),
         };
         if file["format"] != FORMAT {
-            return refused(vec![notice("snapshot_version", format!("format {} is not {FORMAT}", file["format"]))]);
+            return refused(vec![notice(
+                "snapshot_version",
+                format!("format {} is not {FORMAT}", file["format"]),
+            )]);
         }
         let body = &file["body"];
         if file["checksum"].as_str() != Some(hex(fnv(body.to_string().as_bytes())).as_str()) {
-            return refused(vec![notice("snapshot_corrupt", "the checksum does not match the contents")]);
+            return refused(vec![notice(
+                "snapshot_corrupt",
+                "the checksum does not match the contents",
+            )]);
         }
         let Some(declarations) = body["declarations"].as_array().and_then(|list| {
-            list.iter().map(|d| Some((d["key"].as_str()?.to_owned(), d["text"].as_str()?.to_owned()))).collect::<Option<Vec<_>>>()
+            list.iter()
+                .map(|d| {
+                    Some((
+                        d["key"].as_str()?.to_owned(),
+                        d["text"].as_str()?.to_owned(),
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()
         }) else {
-            return refused(vec![notice("snapshot_corrupt", "the declarations are missing or malformed")]);
+            return refused(vec![notice(
+                "snapshot_corrupt",
+                "the declarations are missing or malformed",
+            )]);
         };
         // Re-check what was saved: it is only trusted as far as it checks now.
-        let joined: String = declarations.iter().map(|(_, t)| format!("{}\n\n", t.trim_end())).collect();
+        let joined: String = declarations
+            .iter()
+            .map(|(_, t)| format!("{}\n\n", t.trim_end()))
+            .collect();
         let checked = check_text(SESSION_FILE, &joined);
         if !checked.flaws.is_empty() {
-            let mut n = notice("snapshot_does_not_check", format!("{} flaw(s) when re-checked; the session is unchanged", checked.flaws.len()));
+            let mut n = notice(
+                "snapshot_does_not_check",
+                format!(
+                    "{} flaw(s) when re-checked; the session is unchanged",
+                    checked.flaws.len()
+                ),
+            );
             n["flaws"] = json!(checked.flaws.iter().map(|f| f.json()).collect::<Vec<_>>());
             return refused(vec![n]);
         }
         let image = Image::build(&checked);
         let mut notices = Vec::new();
         let target = typecheck::Limits::default().target;
-        let same_target = body["target"]["triple"] == target.triple && body["target"]["register_bits"] == target.register_bits;
+        let same_target = body["target"]["triple"] == target.triple
+            && body["target"]["register_bits"] == target.register_bits;
         if !same_target {
-            notices.push(notice("snapshot_target_changed", "saved for another target; derived state is dropped and recomputed"));
+            notices.push(notice(
+                "snapshot_target_changed",
+                "saved for another target; derived state is dropped and recomputed",
+            ));
         }
         let mut cache = std::collections::HashMap::new();
         let (mut kept, mut dropped, mut mismatched) = (Vec::new(), Vec::new(), Vec::new());
         for entry in body["cache"].as_array().into_iter().flatten() {
-            let (Some(name), Some(saved)) = (entry["name"].as_str(), entry["closure"].as_str()) else {
-                notices.push(notice("snapshot_entry_ignored", "a cache entry is malformed"));
+            let (Some(name), Some(saved)) = (entry["name"].as_str(), entry["closure"].as_str())
+            else {
+                notices.push(notice(
+                    "snapshot_entry_ignored",
+                    "a cache entry is malformed",
+                ));
                 continue;
             };
             let head = name.split('(').next().unwrap_or(name).trim();
@@ -129,20 +175,39 @@ impl Session {
                 dropped.push(name.to_owned());
             }
         }
-        let stale: Vec<&String> = dropped.iter().filter(|name| !mismatched.contains(name)).collect();
+        let stale: Vec<&String> = dropped
+            .iter()
+            .filter(|name| !mismatched.contains(name))
+            .collect();
         if !stale.is_empty() {
-            notices.push(notice("snapshot_stale", format!("{} entr{} no longer match their definitions and will be recomputed", stale.len(), if stale.len() == 1 { "y" } else { "ies" })));
+            notices.push(notice(
+                "snapshot_stale",
+                format!(
+                    "{} entr{} no longer match their definitions and will be recomputed",
+                    stale.len(),
+                    if stale.len() == 1 { "y" } else { "ies" }
+                ),
+            ));
         }
         for name in &mismatched {
             notices.push(notice("snapshot_mismatch", format!("the saved value of `{name}` differs from what its definition derives now; the recomputed value is used")));
         }
         // Definitions whose closure hash differs from the saved one, for the report.
-        let saved: BTreeMap<&str, &str> = body["definitions"].as_array().into_iter().flatten().filter_map(|d| Some((d["key"].as_str()?, d["closure"].as_str()?))).collect();
+        let saved: BTreeMap<&str, &str> = body["definitions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| Some((d["key"].as_str()?, d["closure"].as_str()?)))
+            .collect();
         let changed: Vec<String> = image
             .defs
             .iter()
             .enumerate()
-            .filter(|(i, d)| saved.get(d.key.as_str()).is_none_or(|s| *s != hex(image.closure[*i])))
+            .filter(|(i, d)| {
+                saved
+                    .get(d.key.as_str())
+                    .is_none_or(|s| *s != hex(image.closure[*i]))
+            })
             .map(|(_, d)| d.key.clone())
             .collect();
         self.decls = declarations;

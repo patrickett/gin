@@ -67,7 +67,11 @@ impl<'a> Checker<'a> {
     /// The type `name` stands for, when it is an alias.
     pub(super) fn alias_type(&mut self, name: &str) -> Result<Option<SourceType>> {
         self.charge(self.module.aliases.len() + 1)?;
-        let Some(position) = self.module.aliases.iter().position(|alias| alias.name == name)
+        let Some(position) = self
+            .module
+            .aliases
+            .iter()
+            .position(|alias| alias.name == name)
         else {
             return Ok(None);
         };

@@ -85,10 +85,17 @@ impl Inputs {
         let mut input_ranges = Vec::new();
         for &root in &self.roots {
             let value = self.values[root];
-            let (Some(identity), SourceType::Integer { lower, upper }) = (value.identity, self.nodes[root].ty) else {
+            let (Some(identity), SourceType::Integer { lower, upper }) =
+                (value.identity, self.nodes[root].ty)
+            else {
                 continue;
             };
-            let Some(&(_, low, high)) = checker.proof.scalars.iter().find(|(id, _, _)| *id == identity) else {
+            let Some(&(_, low, high)) = checker
+                .proof
+                .scalars
+                .iter()
+                .find(|(id, _, _)| *id == identity)
+            else {
                 continue;
             };
             if low > lower || high < upper {
@@ -144,8 +151,7 @@ impl Inputs {
                 // and a view owns nothing it holds.
                 SourceType::Aggregate { .. } | SourceType::Sum { .. }
                     if self.values[index].owner.is_some_and(|owner| {
-                        checker.proof.owners[owner].unrestricted
-                            || checker.proof.owners[owner].view
+                        checker.proof.owners[owner].unrestricted || checker.proof.owners[owner].view
                     }) =>
                 {
                     Disposition::Scalar

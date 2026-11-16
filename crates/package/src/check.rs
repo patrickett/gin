@@ -229,15 +229,24 @@ fn check_module(
         skip(progress, index, reason);
         (None, Vec::new())
     } else {
-        let budget = policy
-            .removals_module_max
-            .min(policy.removals_package_max.saturating_sub(progress.removals));
+        let budget = policy.removals_module_max.min(
+            policy
+                .removals_package_max
+                .saturating_sub(progress.removals),
+        );
         let recovery = {
             let dependencies: Vec<&CheckedSourceModule> = graph.imports[index]
                 .iter()
                 .filter_map(|&dependency| progress.capsules[dependency].as_ref())
                 .collect();
-            check_recovering(&module.name, &module.files, &dependencies, limits, budget, &visible)
+            check_recovering(
+                &module.name,
+                &module.files,
+                &dependencies,
+                limits,
+                budget,
+                &visible,
+            )
         };
         progress.removals += recovery.removed.len();
         for failure in recovery.failures {
@@ -262,7 +271,9 @@ fn check_module(
             }
             Some(checked) => (Some(checked), recovery.removed),
             None => {
-                let reason = recovery.stopped.unwrap_or_else(|| "it could not be checked".to_owned());
+                let reason = recovery
+                    .stopped
+                    .unwrap_or_else(|| "it could not be checked".to_owned());
                 skip(progress, index, reason);
                 (None, Vec::new())
             }
@@ -347,4 +358,3 @@ impl ModuleFlaw {
         }
     }
 }
-

@@ -14,7 +14,10 @@ fn body(file: &SourceFile) -> &Block {
 
 fn when(file: &SourceFile, index: usize) -> &WhenStatement {
     let Statement::When(when) = &body(file).statements[index].value else {
-        panic!("when statement at {index}: {:?}", body(file).statements[index].value)
+        panic!(
+            "when statement at {index}: {:?}",
+            body(file).statements[index].value
+        )
     };
     when
 }
@@ -30,7 +33,10 @@ fn a_guard_that_returns_on_one_line_is_a_statement() {
         Statement::Return(_)
     ));
     assert!(guard.else_branch.is_none());
-    assert!(matches!(body(&file).statements[1].value, Statement::Return(_)));
+    assert!(matches!(
+        body(&file).statements[1].value,
+        Statement::Return(_)
+    ));
 }
 
 #[test]
@@ -83,7 +89,10 @@ fn the_value_form_is_still_an_expression() {
     let Statement::Return(ret) = &body(&file).statements[0].value else {
         panic!("return")
     };
-    assert!(matches!(ret.value.as_ref().unwrap().value, Expr::Conditional(_)));
+    assert!(matches!(
+        ret.value.as_ref().unwrap().value,
+        Expr::Conditional(_)
+    ));
 }
 
 #[test]
@@ -165,7 +174,10 @@ fn when_statements_nest_inside_loop_blocks() {
 
 fn when_is(file: &SourceFile, index: usize) -> &ast::WhenIsStatement {
     let Statement::WhenIs(when) = &body(file).statements[index].value else {
-        panic!("one-armed case at {index}: {:?}", body(file).statements[index].value)
+        panic!(
+            "one-armed case at {index}: {:?}",
+            body(file).statements[index].value
+        )
     };
     when
 }

@@ -4,10 +4,7 @@ use typecheck::{
     CheckedSourceBodyKind, CheckedSourceModule, Limits, SourceCheckError, Target, check_module,
 };
 
-fn check_for(
-    text: &str,
-    target: Target,
-) -> Result<CheckedSourceModule, SourceCheckError> {
+fn check_for(text: &str, target: Target) -> Result<CheckedSourceModule, SourceCheckError> {
     let source = parser::parse_strict(text).expect("valid syntax");
     let limits = Limits {
         target,
@@ -42,7 +39,12 @@ fn a_case_over_the_triple_picks_the_code_for_the_target() {
         (Target::AARCH64_LINUX, 0),
     ] {
         let module = check_for(PICK, target).expect("checks");
-        assert_eq!(number(&module, "syscall_number"), Some(expected), "{}", target.triple);
+        assert_eq!(
+            number(&module, "syscall_number"),
+            Some(expected),
+            "{}",
+            target.triple
+        );
     }
 }
 

@@ -419,7 +419,8 @@ impl<'a> Checker<'a> {
             edges.push(dependencies);
         }
         self.check_cycles(&edges)?;
-        self.validate_sums().map_err(|error| self.failure(error, SpanId::INVALID))?;
+        self.validate_sums()
+            .map_err(|error| self.failure(error, SpanId::INVALID))?;
         for schema in 0..self.module.schemas.len() {
             self.validate_schema_layout(schema)
                 .map_err(|error| self.failure(error, self.module.schemas[schema].body.span_id))?;
@@ -1085,7 +1086,10 @@ impl<'a> Checker<'a> {
         // A case with no payload holds nothing, whatever it is applied to.
         if let CheckedSourceInstanceHead::Nominal { schema } = head
             && self.module.layouts[schema as usize].schema.capability == Capability::Unrestricted
-            && !(self.module.layouts[schema as usize].schema.fields.is_empty()
+            && !(self.module.layouts[schema as usize]
+                .schema
+                .fields
+                .is_empty()
                 && self.is_declared_variant(schema as usize))
             && let Some(offender) = arguments.iter().find(|argument| {
                 !matches!(argument, SourceType::Generic { .. })
@@ -1172,7 +1176,10 @@ impl<'a> Checker<'a> {
             if let SourceType::Sum { id } = actual {
                 let actual = self.sum_variants(id)?;
                 self.charge_product(actual.len(), variants.len())?;
-                if actual.iter().all(|variant| self.case_fits(*variant, &variants)) {
+                if actual
+                    .iter()
+                    .all(|variant| self.case_fits(*variant, &variants))
+                {
                     return Ok(());
                 }
             } else if self.case_fits(actual, &variants) {
@@ -2151,7 +2158,9 @@ impl<'a> Checker<'a> {
         if let Expr::Case { name, .. } = &callee.value {
             self.child(callee.span_id, name.span_id)?;
             self.dotted_use = true;
-            let tasks = self.construct_tasks(expression, name, arguments, expected, visited, pending, values);
+            let tasks = self.construct_tasks(
+                expression, name, arguments, expected, visited, pending, values,
+            );
             self.dotted_use = false;
             return tasks;
         }
@@ -2203,7 +2212,9 @@ impl<'a> Checker<'a> {
             );
         }
         self.proof.call_expected = None;
-        self.construct_tasks(expression, callee, arguments, expected, visited, pending, values)
+        self.construct_tasks(
+            expression, callee, arguments, expected, visited, pending, values,
+        )
     }
 
     /// `Type(...)`, `Union.Variant(...)` or a case of the expected type built with its payload.

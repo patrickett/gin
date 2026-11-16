@@ -167,7 +167,8 @@ fn the_target_register_width_reaches_the_bounds() {
     // On 32 bits the top is 2^32 - 1, so the claim holds; on 64 bits it does not.
     compile_with("case.t32", &source, &[], 32).expect("checks on 32 bits");
     assert!(compile_with("case.t64", &source, &[], 64).is_err());
-    let wide = format!("{TARGET_LIBRARY}ok(x in 0 to max_length) in 0 to 18446744073709551615: x\n");
+    let wide =
+        format!("{TARGET_LIBRARY}ok(x in 0 to max_length) in 0 to 18446744073709551615: x\n");
     compile_with("case.t64", &wide, &[], 64).expect("checks on 64 bits");
 }
 
@@ -194,7 +195,10 @@ ok(x in 0 to max_length) in 0 to 4294967295: x
 #[test]
 fn an_unknown_constant_is_still_unknown() {
     let source = "#unrestricted\nBad is in 0 to nowhere\n";
-    assert!(matches!(compile(source), Err(SourceCheckError::UnknownName)));
+    assert!(matches!(
+        compile(source),
+        Err(SourceCheckError::UnknownName)
+    ));
 }
 
 #[test]
@@ -226,7 +230,9 @@ fn an_integer_constant_may_be_chosen_by_the_target() {
     let file = parser::parse_strict(ok).unwrap();
     assert!(typecheck::check_file(&file, typecheck::Limits::default()).is_ok());
     // Negative controls: the other branch is not the one taken, and 6 is out of range.
-    let other = ok.replace("then 1 else 5", "then 9 else 5").replace("return 5", "return 6");
+    let other = ok
+        .replace("then 1 else 5", "then 9 else 5")
+        .replace("return 5", "return 6");
     let file = parser::parse_strict(&other).unwrap();
     assert!(typecheck::check_file(&file, typecheck::Limits::default()).is_err());
 }

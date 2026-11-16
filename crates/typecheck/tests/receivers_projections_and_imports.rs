@@ -17,8 +17,16 @@ const NUMBERS: &str = "#unrestricted\nByte is in 0 to 255\n\n#unrestricted\nPair
 fn a_field_of_a_call_result_is_taken() {
     check(&format!("{NUMBERS}pick() Byte: return make().second\n")).unwrap();
     // A call of known arguments is worked out at check time, so the field is exactly 2.
-    check(&format!("{NUMBERS}pick() in 2 to 2:\n    return make().second\n")).unwrap();
-    assert!(check(&format!("{NUMBERS}pick() in 1 to 1:\n    return make().second\n")).is_err());
+    check(&format!(
+        "{NUMBERS}pick() in 2 to 2:\n    return make().second\n"
+    ))
+    .unwrap();
+    assert!(
+        check(&format!(
+            "{NUMBERS}pick() in 1 to 1:\n    return make().second\n"
+        ))
+        .is_err()
+    );
     assert!(check(&format!("{NUMBERS}pick() Byte: return make().third\n")).is_err());
 }
 
@@ -32,7 +40,8 @@ fn the_other_fields_of_a_linear_result_must_not_owe_an_ending() {
     );
 }
 
-const COUNTER: &str = "cap := 1024\n#unrestricted\nOff is in 0 to cap\n\nBuf has\n    length Off\n\n";
+const COUNTER: &str =
+    "cap := 1024\n#unrestricted\nOff is in 0 to cap\n\nBuf has\n    length Off\n\n";
 
 #[test]
 fn a_receiver_may_carry_claims() {

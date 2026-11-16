@@ -74,7 +74,10 @@ fn several_guards_try_in_order() {
 
 #[test]
 fn a_guard_does_not_cover_its_member() {
-    refused(&case("    .Done then 0\n    .Failure(c) and c < 5 then 1\n", "0 to 1"));
+    refused(&case(
+        "    .Done then 0\n    .Failure(c) and c < 5 then 1\n",
+        "0 to 1",
+    ));
     // The unguarded arm may come first only when nothing follows it for the member.
     refused(&case(
         "    .Done then 0\n    .Failure(c) then 2\n    .Failure(c) and c < 5 then 1\n",
@@ -84,7 +87,10 @@ fn a_guard_does_not_cover_its_member() {
 
 #[test]
 fn a_guard_on_the_only_arm_for_a_member_still_needs_a_default() {
-    refused(&case("    .Done and 1 < 2 then 0\n    .Failure(c) then 1\n", "0 to 1"));
+    refused(&case(
+        "    .Done and 1 < 2 then 0\n    .Failure(c) then 1\n",
+        "0 to 1",
+    ));
 }
 
 #[test]

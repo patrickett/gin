@@ -80,7 +80,10 @@ impl Flaw {
     }
 
     pub fn json(&self) -> Value {
-        let declared = self.construct.as_ref().map(|c| c.params.iter().map(param_json).collect::<Vec<_>>());
+        let declared = self
+            .construct
+            .as_ref()
+            .map(|c| c.params.iter().map(param_json).collect::<Vec<_>>());
         let facts = match (&self.proved, declared) {
             (None, None) => Value::Null,
             (proved, declared) => json!({
@@ -113,7 +116,10 @@ impl Flaw {
         if self.span.is_some() {
             self.diagnostic.print(&self.source, &self.file);
         } else {
-            eprintln!("{}: {}[{}]: {}", self.file, self.severity, self.code, self.message);
+            eprintln!(
+                "{}: {}[{}]: {}",
+                self.file, self.severity, self.code, self.message
+            );
         }
     }
 
@@ -137,11 +143,23 @@ fn big(n: &i256::I256) -> Value {
 pub fn fact_json(fact: &SourceFact) -> Value {
     let text = fact_text(fact);
     match fact {
-        SourceFact::Interval { name, lower, upper } => json!({"kind":"interval","name":name,"lower":big(lower),"upper":big(upper),"text":text}),
-        SourceFact::Known { name, value } => json!({"kind":"known","name":name,"value":big(value),"text":text}),
-        SourceFact::Multiple { name, modulus } => json!({"kind":"multiple","name":name,"modulus":big(modulus),"text":text}),
-        SourceFact::Offset { name, base, offset } => json!({"kind":"offset","name":name,"base":base,"offset":big(offset),"text":text}),
-        SourceFact::Relation { left, operator, right } => json!({"kind":"relation","left":left,"operator":operator,"right":right,"text":text}),
+        SourceFact::Interval { name, lower, upper } => {
+            json!({"kind":"interval","name":name,"lower":big(lower),"upper":big(upper),"text":text})
+        }
+        SourceFact::Known { name, value } => {
+            json!({"kind":"known","name":name,"value":big(value),"text":text})
+        }
+        SourceFact::Multiple { name, modulus } => {
+            json!({"kind":"multiple","name":name,"modulus":big(modulus),"text":text})
+        }
+        SourceFact::Offset { name, base, offset } => {
+            json!({"kind":"offset","name":name,"base":base,"offset":big(offset),"text":text})
+        }
+        SourceFact::Relation {
+            left,
+            operator,
+            right,
+        } => json!({"kind":"relation","left":left,"operator":operator,"right":right,"text":text}),
     }
 }
 
@@ -160,7 +178,11 @@ pub fn construct_at(file: &str, source: &str, decls: &[Decl], span: Span) -> Opt
         let range = Span::new(s, e);
         Located::new(file, source, range)
     };
-    if let Some(member) = decl.members.iter().find(|m| m.start <= start && end <= m.end) {
+    if let Some(member) = decl
+        .members
+        .iter()
+        .find(|m| m.start <= start && end <= m.end)
+    {
         return Some(Construct {
             kind: "method",
             name: member.name.clone(),
@@ -188,10 +210,16 @@ pub fn from_diagnostic(
     let located = (!d.span.is_empty()).then(|| Located::new(file, source, d.span));
     Flaw {
         code: d.code.slug().to_string(),
-        severity: if d.category == Category::Flaw { "flaw" } else { "warning" },
+        severity: if d.category == Category::Flaw {
+            "flaw"
+        } else {
+            "warning"
+        },
         stage,
         message: d.message.clone(),
-        construct: located.as_ref().and_then(|_| construct_at(file, source, decls, d.span)),
+        construct: located
+            .as_ref()
+            .and_then(|_| construct_at(file, source, decls, d.span)),
         span: located,
         claim: None,
         culprit: None,

@@ -82,7 +82,13 @@ fn an_unknown_member_records_every_arm() {
         panic!("a parameter of a sum is matched at run time");
     };
     let schemas: Vec<u32> = arms.iter().map(|arm| arm.schema).collect();
-    assert_eq!(schemas, [schema(&checked, "ArmRegister.X0"), schema(&checked, "ArmRegister.X1")]);
+    assert_eq!(
+        schemas,
+        [
+            schema(&checked, "ArmRegister.X0"),
+            schema(&checked, "ArmRegister.X1")
+        ]
+    );
 }
 
 #[test]
@@ -120,8 +126,7 @@ pick() in 0 to 256:
 
 #[test]
 fn a_call_on_a_known_member_folds() {
-    let checked =
-        check("seven() in 0 to 256: return contents(.X0(Register(contents: 7)))\n");
+    let checked = check("seven() in 0 to 256: return contents(.X0(Register(contents: 7)))\n");
     let body = body(&checked, "seven");
     assert_eq!(
         returned(&body),

@@ -9,14 +9,29 @@ fn union_body(source: &str) -> ast::SourceFile {
     parser::parse_strict(source).unwrap_or_else(|d| panic!("{source:?}: {d:?}"))
 }
 
-fn variants(expression: &Expression, out: &mut Vec<(String, Option<LiteralKind>, bool)>, text: &str, file: &ast::SourceFile) {
+fn variants(
+    expression: &Expression,
+    out: &mut Vec<(String, Option<LiteralKind>, bool)>,
+    text: &str,
+    file: &ast::SourceFile,
+) {
     match &expression.value {
-        Expr::Binary { left, operator, right } if operator.value == BinaryOperator::Or => {
+        Expr::Binary {
+            left,
+            operator,
+            right,
+        } if operator.value == BinaryOperator::Or => {
             variants(left, out, text, file);
             variants(right, out, text, file);
         }
-        Expr::Binary { left, operator, right } if operator.value == BinaryOperator::Equal => {
-            let Expr::Name(name) = &left.value else { panic!("variant name: {left:?}") };
+        Expr::Binary {
+            left,
+            operator,
+            right,
+        } if operator.value == BinaryOperator::Equal => {
+            let Expr::Name(name) = &left.value else {
+                panic!("variant name: {left:?}")
+            };
             let (kind, negative) = match &right.value {
                 Expr::Literal(kind) => (*kind, false),
                 Expr::Unary { operand, .. } => match &operand.value {
@@ -35,8 +50,12 @@ fn variants(expression: &Expression, out: &mut Vec<(String, Option<LiteralKind>,
 
 fn written(source: &str) -> Vec<(String, Option<LiteralKind>, bool)> {
     let file = union_body(source);
-    let Item::Type(declaration) = &file.items[0].value else { panic!("type") };
-    let TypeBody::Is(root) = &declaration.body.value else { panic!("is") };
+    let Item::Type(declaration) = &file.items[0].value else {
+        panic!("type")
+    };
+    let TypeBody::Is(root) = &declaration.body.value else {
+        panic!("is")
+    };
     let mut out = Vec::new();
     variants(root, &mut out, &file.text, &file);
     out
@@ -47,13 +66,23 @@ fn integer_and_text_discriminants_on_one_line() {
     use LiteralKind::{Integer, String};
     assert_eq!(
         written("ExitCode is Success = 0 or FirstFlaw = 1 or SecFlaw = 2\n"),
-        [("Success".into(), Some(Integer), false), ("FirstFlaw".into(), Some(Integer), false), ("SecFlaw".into(), Some(Integer), false)]
+        [
+            ("Success".into(), Some(Integer), false),
+            ("FirstFlaw".into(), Some(Integer), false),
+            ("SecFlaw".into(), Some(Integer), false)
+        ]
     );
     assert_eq!(
         written("LogLevel is Debug = 'debug' or Info = 'info'\n"),
-        [("Debug".into(), Some(String), false), ("Info".into(), Some(String), false)]
+        [
+            ("Debug".into(), Some(String), false),
+            ("Info".into(), Some(String), false)
+        ]
     );
-    assert_eq!(written("Signed is Low = -1 or High = 1\n")[0], ("Low".into(), Some(Integer), true));
+    assert_eq!(
+        written("Signed is Low = -1 or High = 1\n")[0],
+        ("Low".into(), Some(Integer), true)
+    );
 }
 
 #[test]

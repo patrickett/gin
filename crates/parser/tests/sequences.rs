@@ -138,8 +138,7 @@ fn grouped_headers_use_syntax_not_type_names_in_every_role() {
 #[test]
 fn return_lists_and_parenthesized_sequences_share_one_expression_shape() {
     let file =
-        parser::parse_strict("bare() (T,T): return a,b\nparen() (T,T): return (a,b)\n")
-            .unwrap();
+        parser::parse_strict("bare() (T,T): return a,b\nparen() (T,T): return (a,b)\n").unwrap();
     for index in 0..2 {
         let Expr::Block(block) = &value(&file, index).value else {
             panic!("return body")

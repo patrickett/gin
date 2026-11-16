@@ -29,13 +29,7 @@ paired(p Pair) in 0 to 18: return p.sum()
 
 fn check(name: &str, text: &str, dependencies: &[&CheckedSourceModule]) -> CheckedSourceModule {
     let source = parser::parse_strict(text).unwrap();
-    typecheck::check_module(
-        name,
-        &source,
-        dependencies,
-        typecheck::Limits::default(),
-    )
-    .unwrap()
+    typecheck::check_module(name, &source, dependencies, typecheck::Limits::default()).unwrap()
 }
 
 fn lib_identity() -> ArtifactIdentity {

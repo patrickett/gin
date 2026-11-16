@@ -32,15 +32,13 @@ fn an_array_result_is_not_a_unit_result() {
 #[test]
 fn a_while_loop_that_never_ends_stops_the_path_and_a_finite_range_loop_is_checked() {
     // A range loop is checked once for any number of passes (see `range_loops.rs`).
-    let range = parser::parse_strict(
-        "scan:\n    for index in 0 to 1 do\n        index\n    return\n",
-    )
-    .expect("supported loop syntax");
+    let range =
+        parser::parse_strict("scan:\n    for index in 0 to 1 do\n        index\n    return\n")
+            .expect("supported loop syntax");
     assert!(check_file(&range, Limits::default()).is_ok());
     // A `while` whose condition always holds never ends: the path stops there, as at a `return`.
-    let unbounded =
-        parser::parse_strict("scan:\n    while 0 < 1 do\n        0\n    return\n")
-            .expect("supported loop syntax");
+    let unbounded = parser::parse_strict("scan:\n    while 0 < 1 do\n        0\n    return\n")
+        .expect("supported loop syntax");
     assert!(check_file(&unbounded, Limits::default()).is_ok());
     // A function that gives a number is fine too: what a loop that does not end gives is never seen.
     let result =
@@ -48,8 +46,10 @@ fn a_while_loop_that_never_ends_stops_the_path_and_a_finite_range_loop_is_checke
             .expect("supported loop syntax");
     assert!(check_file(&result, Limits::default()).is_ok());
     // Negative control: a loop that can end still needs what follows it to give the result.
-    let ends = parser::parse_strict("scan(n in 0 to 3) in 0 to 1:\n    while n < 2 do\n        0\n    return 5\n")
-        .expect("supported loop syntax");
+    let ends = parser::parse_strict(
+        "scan(n in 0 to 3) in 0 to 1:\n    while n < 2 do\n        0\n    return 5\n",
+    )
+    .expect("supported loop syntax");
     assert!(check_file(&ends, Limits::default()).is_err());
 }
 

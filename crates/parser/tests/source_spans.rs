@@ -1,8 +1,8 @@
 use ast::{
     Annotation, Argument, Binding, Convention, DomainBase, Expr, Expression, GroupPath, Import,
-    ImportSource, Item, Parameter, Refinement, RefinementPredicate, ReturnStatement,
-    SourceFile, Span, SpanId, Spanned, Statement, TypeBody, TypeDeclaration, TypeDomain,
-    TypeMember, TypePrefixKind,
+    ImportSource, Item, Parameter, Refinement, RefinementPredicate, ReturnStatement, SourceFile,
+    Span, SpanId, Spanned, Statement, TypeBody, TypeDeclaration, TypeDomain, TypeMember,
+    TypePrefixKind,
 };
 
 enum Work<'a> {
@@ -912,7 +912,12 @@ fn check_contract<'a>(
 ) {
     use ast::ClauseItem;
     contained(file, parent, contract.span_id);
-    check_keyword(file, contract.span_id, contract.value.where_keyword, "where");
+    check_keyword(
+        file,
+        contract.span_id,
+        contract.value.where_keyword,
+        "where",
+    );
     assert_eq!(
         contract.value.joiners.len(),
         contract.value.items.len().saturating_sub(1)
@@ -1357,9 +1362,7 @@ fn check_expression<'a>(
     contained(file, parent, span);
     match &expression.value {
         Expr::Sequence(sequence) => {
-            if let ast::SequenceDelimiters::Parenthesized { open, close } =
-                sequence.delimiters
-            {
+            if let ast::SequenceDelimiters::Parenthesized { open, close } = sequence.delimiters {
                 contained(file, span, open);
                 contained(file, span, close);
             } else {
@@ -1645,7 +1648,11 @@ fn check_expression<'a>(
                         }
                         work.push(Work::Expression(pattern.span_id, expression));
                     }
-                    ast::MatchPattern::Domain { binder, in_keyword, domain } => {
+                    ast::MatchPattern::Domain {
+                        binder,
+                        in_keyword,
+                        domain,
+                    } => {
                         if let Some(binder) = binder {
                             contained(file, pattern.span_id, binder.span_id);
                             ordered_ids(file, &[binder.span_id, *in_keyword]);

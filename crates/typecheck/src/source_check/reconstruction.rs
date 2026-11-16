@@ -240,7 +240,9 @@ mod tests {
         let indirect = checker.pointer_type(pointer).unwrap();
         let address = checker.input_value(indirect).unwrap();
         checker.acceptances.push((SpanId::INVALID, false));
-        let result = checker.reconstruct(SpanId::INVALID, address, pointer).unwrap();
+        let result = checker
+            .reconstruct(SpanId::INVALID, address, pointer)
+            .unwrap();
         assert!(result.owner.is_none());
         assert_ne!(result.identity, address.identity);
     }
@@ -459,10 +461,9 @@ mod tests {
     #[test]
     fn manual_cast_nodes_validate_tokens_order_exact_edges_and_trivia() {
         for mutation in 0..7 {
-            let mut source = parser::parse_strict(
-                "Marker has\nf(p @Marker) Marker: return p as Marker\n",
-            )
-            .unwrap();
+            let mut source =
+                parser::parse_strict("Marker has\nf(p @Marker) Marker: return p as Marker\n")
+                    .unwrap();
             let span = returned(&mut source).span_id;
             let range = source.span_table.get(span).to_range();
             let expression = returned(&mut source);
@@ -503,10 +504,9 @@ mod tests {
     #[test]
     fn manual_pointer_nodes_cannot_erase_prefix_or_inject_nontrivia() {
         for mutation in 0..5 {
-            let mut source = parser::parse_strict(
-                "Marker has\nf(p @ Marker) Marker: return p as Marker\n",
-            )
-            .unwrap();
+            let mut source =
+                parser::parse_strict("Marker has\nf(p @ Marker) Marker: return p as Marker\n")
+                    .unwrap();
             let Item::Binding(binding) = &mut source.items[1].value else {
                 unreachable!()
             };

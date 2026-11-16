@@ -19,7 +19,9 @@ fn an_arm_that_falls_through_checks_and_the_body_goes_on() {
 
 #[test]
 fn it_may_be_the_last_statement() {
-    let source = format!("{BOOL}run(flag Bool):\n    count in 0 to 9: 0\n    when flag is .True then\n        count :: 5\n");
+    let source = format!(
+        "{BOOL}run(flag Bool):\n    count in 0 to 9: 0\n    when flag is .True then\n        count :: 5\n"
+    );
     assert_eq!(check(&source), Ok(()));
 }
 
@@ -55,7 +57,12 @@ fn a_linear_value_consumed_in_the_arm_only_is_refused_as_unconsumed() {
     let source = format!(
         "{RESOURCE}run(flag Bool):\n    t: Token(n: 1)\n    when flag is .True then\n        t.release\n    return\n"
     );
-    assert_eq!(check(&source), Err(SourceCheckError::Unconsumed), "{:?}", check(&source));
+    assert_eq!(
+        check(&source),
+        Err(SourceCheckError::Unconsumed),
+        "{:?}",
+        check(&source)
+    );
     // Control: ended on both paths, it is accepted.
     let both = format!(
         "{RESOURCE}run(flag Bool):\n    t: Token(n: 1)\n    when flag is .True then\n        t.release\n    when flag is .False then\n        t.release\n    return\n"
@@ -92,15 +99,21 @@ fn narrowing_to_the_member_applies_only_inside_the_arm() {
 
 #[test]
 fn an_arm_that_returns_keeps_its_old_meaning() {
-    let source = format!("{OUTCOME}run(o Outcome) in 0 to 1:\n    when o is .Failed(_) then\n        return 1\n    return 0\n");
+    let source = format!(
+        "{OUTCOME}run(o Outcome) in 0 to 1:\n    when o is .Failed(_) then\n        return 1\n    return 0\n"
+    );
     assert_eq!(check(&source), Ok(()));
     // A guard that returns still needs something after it at the start of a function.
-    let last = format!("{OUTCOME}run(o Outcome) in 0 to 1:\n    when o is .Failed(_) then\n        return 1\n");
+    let last = format!(
+        "{OUTCOME}run(o Outcome) in 0 to 1:\n    when o is .Failed(_) then\n        return 1\n"
+    );
     assert!(check(&last).is_err());
 }
 
 #[test]
 fn an_else_branch_is_still_not_supported() {
-    let source = format!("{BOOL}run(flag Bool):\n    when flag is .True then\n        return\n    else\n        return\n");
+    let source = format!(
+        "{BOOL}run(flag Bool):\n    when flag is .True then\n        return\n    else\n        return\n"
+    );
     assert!(check(&source).is_err());
 }

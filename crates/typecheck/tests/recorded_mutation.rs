@@ -42,9 +42,14 @@ fn a_reassigned_local_evaluates_to_its_latest_value() {
 
 #[test]
 fn compound_assignment_evaluates_like_the_expanded_form() {
-    let source = "f(a in 0 to 9) in 0 to 99:\n  n in 0 to 99: a\n  n +: 4\n  n *: 3\n  n -: 2\n  return n\n";
+    let source =
+        "f(a in 0 to 9) in 0 to 99:\n  n in 0 to 99: a\n  n +: 4\n  n *: 3\n  n -: 2\n  return n\n";
     for a in [0, 1, 5, 9] {
-        assert_eq!(run(source, "f", &[int(a)]), Some(int((a + 4) * 3 - 2)), "{a}");
+        assert_eq!(
+            run(source, "f", &[int(a)]),
+            Some(int((a + 4) * 3 - 2)),
+            "{a}"
+        );
     }
 }
 
@@ -127,7 +132,11 @@ fn a_loop_can_carry_several_values_and_branch() {
 fn a_loop_may_run_a_loop_of_its_own() {
     let source = "f(n in 0 to 4) in 0 to 400:\n  s in 0 to 400: 0\n  for i in 1 to n do\n    for j in 1 to i do\n      s +: 1\n  return s\n";
     for n in 0..=4i64 {
-        assert_eq!(run(source, "f", &[int(n)]), Some(int(n * (n + 1) / 2)), "{n}");
+        assert_eq!(
+            run(source, "f", &[int(n)]),
+            Some(int(n * (n + 1) / 2)),
+            "{n}"
+        );
     }
 }
 

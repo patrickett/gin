@@ -65,7 +65,10 @@ fn a_value_bound_to_underscore_is_dropped_on_purpose() {
 #[test]
 fn a_call_with_no_result_is_not_an_unused_value() {
     assert_eq!(
-        unused(&format!("h():\n    return\nf(x {N}) {N}:\n    h()\n    return x\n")).unwrap(),
+        unused(&format!(
+            "h():\n    return\nf(x {N}) {N}:\n    h()\n    return x\n"
+        ))
+        .unwrap(),
         Vec::<String>::new()
     );
 }

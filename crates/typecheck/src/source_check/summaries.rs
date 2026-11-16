@@ -79,8 +79,10 @@ impl Summary {
     pub(super) fn absorb_ranges(&mut self, other: &Self) {
         let mut joined = Vec::new();
         for &(input, low, high) in &self.input_ranges {
-            if let Some(&(_, other_low, other_high)) =
-                other.input_ranges.iter().find(|(found, _, _)| *found == input)
+            if let Some(&(_, other_low, other_high)) = other
+                .input_ranges
+                .iter()
+                .find(|(found, _, _)| *found == input)
             {
                 joined.push((input, low.min(other_low), high.max(other_high)));
             }

@@ -601,7 +601,9 @@ impl<'a> Checker<'a> {
         // borrowed parameter's.
         let word = if exclusive { "mut" } else { "ref" };
         let detail = if borrowed {
-            format!("`{root}` is already borrowed, but the field takes a new borrow: write `{word} {root}`")
+            format!(
+                "`{root}` is already borrowed, but the field takes a new borrow: write `{word} {root}`"
+            )
         } else {
             format!("`{root}` is a value, but the field holds a borrow: write `{word} {root}`")
         };

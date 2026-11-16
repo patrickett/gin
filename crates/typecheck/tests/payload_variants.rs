@@ -25,7 +25,9 @@ fn a_generic_union_ranges_over_its_parameters() {
 fn a_linear_payload_left_in_the_other_arm_is_unconsumed() {
     // `fallback` is owned, and the `Yield` arm never uses it.
     assert_eq!(
-        check("Step(element) is .Yield(element) or .Done\n\ntake(element, step Step(element), fallback element) element:\n    return when step is\n        .Yield(value) then value\n        .Done then fallback\n"),
+        check(
+            "Step(element) is .Yield(element) or .Done\n\ntake(element, step Step(element), fallback element) element:\n    return when step is\n        .Yield(value) then value\n        .Done then fallback\n"
+        ),
         Err(SourceCheckError::Unconsumed)
     );
 }

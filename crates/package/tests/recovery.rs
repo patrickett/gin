@@ -46,7 +46,10 @@ fn flaws_in<'a>(report: &'a PackageReport, module: &str) -> Vec<&'a ModuleFlaw> 
         .collect()
 }
 
-fn capsule_of<'a>(report: &'a PackageReport, module: &str) -> Option<&'a typecheck::CheckedSourceModule> {
+fn capsule_of<'a>(
+    report: &'a PackageReport,
+    module: &str,
+) -> Option<&'a typecheck::CheckedSourceModule> {
     let index = report.graph.modules.iter().position(|m| m.name == module)?;
     report.capsules[index].as_ref()
 }
@@ -55,8 +58,14 @@ fn capsule_of<'a>(report: &'a PackageReport, module: &str) -> Option<&'a typeche
 fn an_independent_module_checks_while_a_flawed_one_is_reported() {
     let (_root, package) = package(&[("a/a.gin", BAD), ("b/b.gin", GOOD)]);
     let report = collect_all(&package);
-    assert!(capsule_of(&report, "app.b").is_some(), "b checks on its own");
-    assert!(capsule_of(&report, "app.a").is_some(), "a recovers without its flawed declaration");
+    assert!(
+        capsule_of(&report, "app.b").is_some(),
+        "b checks on its own"
+    );
+    assert!(
+        capsule_of(&report, "app.a").is_some(),
+        "a recovers without its flawed declaration"
+    );
     let a = flaws_in(&report, "app.a");
     assert_eq!(a.len(), 1, "{a:?}");
     assert!(matches!(a[0].kind, FlawKind::Check(_)));
@@ -75,8 +84,14 @@ fn flawed_declarations_in_two_files_of_one_module_are_both_reported() {
     assert_eq!(flaws.len(), 2, "{flaws:?}");
     let mut files: Vec<_> = flaws.iter().map(|f| f.path.clone().unwrap()).collect();
     files.sort();
-    assert!(files[0].ends_with("main.gin") && files[1].ends_with("other.gin"), "{files:?}");
-    let later = flaws.iter().find(|f| !f.knock_on_of.is_empty()).expect("the second flaw follows a removal");
+    assert!(
+        files[0].ends_with("main.gin") && files[1].ends_with("other.gin"),
+        "{files:?}"
+    );
+    let later = flaws
+        .iter()
+        .find(|f| !f.knock_on_of.is_empty())
+        .expect("the second flaw follows a removal");
     assert_eq!(later.knock_on_of.len(), 1);
     assert!(later.knock_on_of[0].qualified().starts_with("app."));
     assert!(capsule_of(&report, "app").is_some());
@@ -86,17 +101,26 @@ fn flawed_declarations_in_two_files_of_one_module_are_both_reported() {
 fn a_dependent_of_a_set_aside_declaration_gets_a_knock_on_flaw() {
     let (_root, package) = package(&[
         ("main.gin", "use app.util six\nagain() in 0 to 9: 1\n"),
-        ("util/util.gin", "six(n in 0 to 9) in 0 to 9: n - 3\nfive() in 0 to 16: 5\n"),
+        (
+            "util/util.gin",
+            "six(n in 0 to 9) in 0 to 9: n - 3\nfive() in 0 to 16: 5\n",
+        ),
     ]);
     let report = collect_root(&package);
-    assert!(report.capsules.iter().all(Option::is_some), "both modules recover");
+    assert!(
+        report.capsules.iter().all(Option::is_some),
+        "both modules recover"
+    );
     let util = flaws_in(&report, "app.util");
     assert_eq!(util.len(), 1, "{util:?}");
     assert!(util[0].knock_on_of.is_empty());
     let main = flaws_in(&report, "app");
     assert_eq!(main.len(), 1, "{main:?}");
     assert!(
-        main[0].knock_on_of.iter().any(|removal| removal.qualified() == "app.util.six"),
+        main[0]
+            .knock_on_of
+            .iter()
+            .any(|removal| removal.qualified() == "app.util.six"),
         "{:?}",
         main[0].knock_on_of
     );
@@ -110,16 +134,22 @@ fn a_syntax_error_in_one_module_does_not_stop_another() {
     assert!(capsule_of(&report, "app.bad").is_none());
     let bad = flaws_in(&report, "app.bad");
     assert!(
-        bad.iter().any(|f| matches!(f.kind, FlawKind::Syntax(_)) && f.path.as_ref().unwrap().ends_with("bad.gin")),
+        bad.iter().any(|f| matches!(f.kind, FlawKind::Syntax(_))
+            && f.path.as_ref().unwrap().ends_with("bad.gin")),
         "{bad:?}"
     );
-    assert!(bad.iter().any(|f| matches!(&f.kind, FlawKind::Skipped(reason) if reason.contains("syntax"))));
+    assert!(
+        bad.iter()
+            .any(|f| matches!(&f.kind, FlawKind::Skipped(reason) if reason.contains("syntax")))
+    );
     assert!(flaws_in(&report, "app.good").is_empty());
 }
 
 #[test]
 fn a_module_that_cannot_recover_is_skipped_and_its_dependents_say_why() {
-    let flawed: String = (0..=REMOVALS_MODULE_MAX).map(|i| format!("f{i}(n in 0 to 9) in 0 to 9: n - 3\n")).collect();
+    let flawed: String = (0..=REMOVALS_MODULE_MAX)
+        .map(|i| format!("f{i}(n in 0 to 9) in 0 to 9: n - 3\n"))
+        .collect();
     let (_root, package) = package(&[
         ("main.gin", "use app.lib f0\nagain() in 0 to 9: 1\n"),
         ("lib/lib.gin", flawed.as_str()),
@@ -128,19 +158,34 @@ fn a_module_that_cannot_recover_is_skipped_and_its_dependents_say_why() {
     assert!(capsule_of(&report, "app.lib").is_none());
     assert!(capsule_of(&report, "app").is_none());
     let lib = flaws_in(&report, "app.lib");
-    let checks = lib.iter().filter(|f| matches!(f.kind, FlawKind::Check(_))).count();
+    let checks = lib
+        .iter()
+        .filter(|f| matches!(f.kind, FlawKind::Check(_)))
+        .count();
     assert_eq!(checks, REMOVALS_MODULE_MAX + 1);
-    assert!(matches!(&lib.last().unwrap().kind, FlawKind::Skipped(reason) if reason.contains("more than")));
+    assert!(
+        matches!(&lib.last().unwrap().kind, FlawKind::Skipped(reason) if reason.contains("more than"))
+    );
     let main = flaws_in(&report, "app");
     assert_eq!(main.len(), 1, "{main:?}");
-    assert!(matches!(&main[0].kind, FlawKind::Skipped(reason) if reason.contains("`app.lib`")), "{main:?}");
+    assert!(
+        matches!(&main[0].kind, FlawKind::Skipped(reason) if reason.contains("`app.lib`")),
+        "{main:?}"
+    );
     assert!(main[0].file.is_none() && main[0].path.is_none());
 }
 
 #[test]
 fn strict_checks_still_stop_at_the_first_flaw() {
-    let (_root, package) = package(&[("main.gin", "one(n in 0 to 9) in 0 to 9: n - 3\ntwo(n in 0 to 9) in 0 to 9: n - 4\n")]);
-    assert!(package.check(GraphLimits::default(), Limits::default()).is_err());
+    let (_root, package) = package(&[(
+        "main.gin",
+        "one(n in 0 to 9) in 0 to 9: n - 3\ntwo(n in 0 to 9) in 0 to 9: n - 4\n",
+    )]);
+    assert!(
+        package
+            .check(GraphLimits::default(), Limits::default())
+            .is_err()
+    );
     let report = collect_root(&package);
     assert_eq!(flaws_in(&report, "app").len(), 2);
 }

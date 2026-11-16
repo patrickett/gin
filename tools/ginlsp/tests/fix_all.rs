@@ -7,7 +7,8 @@ use common::{Client, uri};
 use serde_json::{Value, json};
 use std::fs;
 
-const TWO_RETURNS: &str = "a(n in 0 to 9) in 0 to 9:\n    m: n\n    return m\n\nb(n in 0 to 9) in 0 to 9: return n\n";
+const TWO_RETURNS: &str =
+    "a(n in 0 to 9) in 0 to 9:\n    m: n\n    return m\n\nb(n in 0 to 9) in 0 to 9: return n\n";
 const FIXED: &str = "a(n in 0 to 9) in 0 to 9:\n    m: n\n    m\n\nb(n in 0 to 9) in 0 to 9: n\n";
 
 fn temp_file(name: &str, text: &str) -> (tempfile::TempDir, String) {
@@ -30,7 +31,10 @@ fn code_actions(client: &mut Client, uri: &str, only: Option<Value>) -> Vec<Valu
         "textDocument/codeAction",
         json!({"textDocument": {"uri": uri}, "range": whole_file(), "context": context}),
     );
-    reply["result"].as_array().unwrap_or_else(|| panic!("{reply}")).clone()
+    reply["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{reply}"))
+        .clone()
 }
 
 #[test]
@@ -42,7 +46,10 @@ fn the_capability_advertises_the_action_kinds() {
     );
     let kinds = &reply["result"]["capabilities"]["codeActionProvider"]["codeActionKinds"];
     for kind in ["quickfix", "refactor.rewrite", "source.fixAll.gin"] {
-        assert!(kinds.as_array().unwrap().iter().any(|k| k == kind), "{kinds}");
+        assert!(
+            kinds.as_array().unwrap().iter().any(|k| k == kind),
+            "{kinds}"
+        );
     }
     client.notify("initialized", json!({}));
     assert_eq!(client.shutdown(), 0);
@@ -55,7 +62,11 @@ fn fix_all_removes_every_redundant_return_when_source_actions_are_asked_for() {
     client.open(&uri, TWO_RETURNS);
     assert_eq!(client.diagnostics(&uri).len(), 2);
 
-    for only in [json!(["source.fixAll"]), json!(["source"]), json!(["source.fixAll.gin"])] {
+    for only in [
+        json!(["source.fixAll"]),
+        json!(["source"]),
+        json!(["source.fixAll.gin"]),
+    ] {
         let actions = code_actions(&mut client, &uri, Some(only.clone()));
         assert_eq!(actions.len(), 1, "{only}: {actions:?}");
         assert_eq!(actions[0]["kind"], "source.fixAll.gin");
@@ -70,10 +81,17 @@ fn fix_all_removes_every_redundant_return_when_source_actions_are_asked_for() {
     }
 
     let quick = code_actions(&mut client, &uri, Some(json!(["quickfix"])));
-    assert!(quick.iter().all(|a| a["kind"] != "source.fixAll.gin"), "{quick:?}");
+    assert!(
+        quick.iter().all(|a| a["kind"] != "source.fixAll.gin"),
+        "{quick:?}"
+    );
     assert!(!quick.is_empty(), "quick fixes stay when asked for");
 
-    assert!(code_actions(&mut client, &uri, None).iter().all(|a| a["kind"] != "source.fixAll.gin"));
+    assert!(
+        code_actions(&mut client, &uri, None)
+            .iter()
+            .all(|a| a["kind"] != "source.fixAll.gin")
+    );
 
     client.change(&uri, 2, FIXED);
     assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());

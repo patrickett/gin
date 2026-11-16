@@ -125,7 +125,10 @@ impl<'a> Checker<'a> {
             });
         }
         let written = self.source_fields(schema)?;
-        let siblings: Vec<&str> = written.iter().map(|field| field.name.value.as_str()).collect();
+        let siblings: Vec<&str> = written
+            .iter()
+            .map(|field| field.name.value.as_str())
+            .collect();
         for field in written {
             self.validate_field(field)?;
             let (ty, borrow, length) = self.resolve_field_annotation(

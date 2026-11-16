@@ -69,7 +69,9 @@ struct Indents {
 
 impl Indents {
     fn new() -> Self {
-        Self { stack: vec![(0, 0)] }
+        Self {
+            stack: vec![(0, 0)],
+        }
     }
 
     fn place_code(&mut self, column: usize) -> usize {
@@ -88,7 +90,13 @@ impl Indents {
 
     /// Comments never open or close a body, so they only look the stack up.
     fn place_comment(&self, column: usize) -> usize {
-        let at = self.stack.iter().rev().find(|entry| entry.0 <= column).copied().expect("root entry");
+        let at = self
+            .stack
+            .iter()
+            .rev()
+            .find(|entry| entry.0 <= column)
+            .copied()
+            .expect("root entry");
         if at.0 == column { at.1 } else { at.1 + INDENT }
     }
 }
@@ -96,8 +104,16 @@ impl Indents {
 fn operand_end(kind: K) -> bool {
     matches!(
         kind,
-        K::Id | K::Tag | K::Int | K::Float | K::String | K::FormatStringDelim
-            | K::ParenClose | K::BracketClose | K::SelfInstance | K::SelfTag
+        K::Id
+            | K::Tag
+            | K::Int
+            | K::Float
+            | K::String
+            | K::FormatStringDelim
+            | K::ParenClose
+            | K::BracketClose
+            | K::SelfInstance
+            | K::SelfTag
     )
 }
 
@@ -131,7 +147,11 @@ fn space_before(tokens: &[Tok], index: usize) -> bool {
     // `.Name`, a case: spaced like an operand where one starts (`return .Empty`, `or .Empty`).
     // After an operand it is spaced as written: `f(x) .Empty` starts a result, `f(x).field`
     // reads a member.
-    if next.kind == K::Dot && tokens.get(index + 1).is_some_and(|name| name.kind == K::Tag) {
+    if next.kind == K::Dot
+        && tokens
+            .get(index + 1)
+            .is_some_and(|name| name.kind == K::Tag)
+    {
         if matches!(prev.kind, K::ParenOpen | K::BracketOpen) {
             return false;
         }
@@ -166,10 +186,16 @@ fn field_lines(file: &SourceFile) -> FieldLines {
     let mut names = HashSet::new();
     let text: &str = &file.text;
     for item in &file.items {
-        let ast::Item::Type(declaration) = &item.value else { continue };
-        let TypeBody::Has(members) = &declaration.body.value else { continue };
+        let ast::Item::Type(declaration) = &item.value else {
+            continue;
+        };
+        let TypeBody::Has(members) = &declaration.body.value else {
+            continue;
+        };
         for member in members {
-            let TypeMember::Binding(binding) = &member.value else { continue };
+            let TypeMember::Binding(binding) = &member.value else {
+                continue;
+            };
             let name = binding.name.resolve_span(&file.span_table);
             let end = member.resolve_span(&file.span_table).end();
             let single_line = !text[name.start()..end.max(name.start())].contains('\n');
@@ -192,17 +218,28 @@ fn discriminant_operators(file: &SourceFile) -> Vec<(usize, usize)> {
     use ast::{BinaryOperator, Expr};
     let mut found = Vec::new();
     for (index, item) in file.items.iter().enumerate() {
-        let ast::Item::Type(declaration) = &item.value else { continue };
-        let TypeBody::Is(root) = &declaration.body.value else { continue };
+        let ast::Item::Type(declaration) = &item.value else {
+            continue;
+        };
+        let TypeBody::Is(root) = &declaration.body.value else {
+            continue;
+        };
         let mut pending = vec![root];
         while let Some(expression) = pending.pop() {
-            if let Expr::Binary { left, operator, right } = &expression.value {
+            if let Expr::Binary {
+                left,
+                operator,
+                right,
+            } = &expression.value
+            {
                 match operator.value {
                     BinaryOperator::Or => {
                         pending.push(left);
                         pending.push(right);
                     }
-                    BinaryOperator::Equal if matches!(left.value, Expr::Name(_) | Expr::Case { .. }) => {
+                    BinaryOperator::Equal
+                        if matches!(left.value, Expr::Name(_) | Expr::Case { .. }) =>
+                    {
                         found.push((operator.resolve_span(&file.span_table).start(), index));
                     }
                     _ => {}
@@ -214,14 +251,30 @@ fn discriminant_operators(file: &SourceFile) -> Vec<(usize, usize)> {
 }
 
 /// Pad the `=` of discriminants on adjacent lines of one declaration to one column, as fields are.
-fn align_discriminants(lines: &[Line], placed: &[usize], built: &mut [Option<Vec<Cell>>], operators: &[(usize, usize)]) {
+fn align_discriminants(
+    lines: &[Line],
+    placed: &[usize],
+    built: &mut [Option<Vec<Cell>>],
+    operators: &[(usize, usize)],
+) {
     let position = |at: usize| -> Option<(usize, usize)> {
-        let index = lines[at].tokens.iter().position(|t| operators.iter().any(|(start, _)| *start == t.start))?;
-        let declaration = operators.iter().find(|(start, _)| *start == lines[at].tokens[index].start)?.1;
+        let index = lines[at]
+            .tokens
+            .iter()
+            .position(|t| operators.iter().any(|(start, _)| *start == t.start))?;
+        let declaration = operators
+            .iter()
+            .find(|(start, _)| *start == lines[at].tokens[index].start)?
+            .1;
         Some((index, declaration))
     };
     let column = |cells: &[Cell], indent: usize, index: usize| -> usize {
-        indent + cells[..index].iter().enumerate().map(|(n, c)| if n == 0 { 0 } else { c.gap } + c.text.chars().count()).sum::<usize>()
+        indent
+            + cells[..index]
+                .iter()
+                .enumerate()
+                .map(|(n, c)| if n == 0 { 0 } else { c.gap } + c.text.chars().count())
+                .sum::<usize>()
     };
     let mut at = 0;
     while at < lines.len() {
@@ -237,7 +290,11 @@ fn align_discriminants(lines: &[Line], placed: &[usize], built: &mut [Option<Vec
             let widest = (at..=end)
                 .map(|line| {
                     let (index, _) = position(line).expect("in the run");
-                    column(built[line].as_ref().expect("code line"), placed[line], index)
+                    column(
+                        built[line].as_ref().expect("code line"),
+                        placed[line],
+                        index,
+                    )
                 })
                 .max()
                 .unwrap_or(0);
@@ -254,7 +311,11 @@ fn align_discriminants(lines: &[Line], placed: &[usize], built: &mut [Option<Vec
 
 /// Columns from the start of `cells` to the start of `cells[index]`.
 fn offset_of(cells: &[Cell], index: usize) -> usize {
-    cells[..index].iter().enumerate().map(|(n, c)| if n == 0 { 0 } else { c.gap } + c.text.chars().count()).sum::<usize>()
+    cells[..index]
+        .iter()
+        .enumerate()
+        .map(|(n, c)| if n == 0 { 0 } else { c.gap } + c.text.chars().count())
+        .sum::<usize>()
         + if index == 0 { 0 } else { cells[index].gap }
 }
 
@@ -287,17 +348,27 @@ fn align_branches(lines: &[Line], placed: &mut [usize], built: &[Option<Vec<Cell
         if lines[at].is_comment_only() || !matches!(cells[0].kind, K::Then | K::Else) {
             continue;
         }
-        let anchor = (0..at)
-            .rev()
-            .find(|&above| built[above].is_some() && !lines[above].is_comment_only() && lines[above].column < lines[at].column);
+        let anchor = (0..at).rev().find(|&above| {
+            built[above].is_some()
+                && !lines[above].is_comment_only()
+                && lines[above].column < lines[at].column
+        });
         let Some(anchor) = anchor else { continue };
         let above = built[anchor].as_ref().expect("code line");
         let top = outside_brackets(above);
         let kinds: Vec<K> = top.iter().map(|&i| above[i].kind).collect();
-        if matches!(kinds.first(), Some(K::Then | K::Else)) && kinds.get(1) == Some(&K::When) && !kinds[2..].contains(&K::Then) {
+        if matches!(kinds.first(), Some(K::Then | K::Else))
+            && kinds.get(1) == Some(&K::When)
+            && !kinds[2..].contains(&K::Then)
+        {
             placed[at] = placed[anchor] + offset_of(above, top[1]);
-        } else if cells[0].kind == K::Else && !kinds.contains(&K::When) && !kinds.contains(&K::Else) {
-            if let Some(then) = top.iter().copied().find(|&i| i > 0 && above[i].kind == K::Then && i + 1 < above.len()) {
+        } else if cells[0].kind == K::Else && !kinds.contains(&K::When) && !kinds.contains(&K::Else)
+        {
+            if let Some(then) = top
+                .iter()
+                .copied()
+                .find(|&i| i > 0 && above[i].kind == K::Then && i + 1 < above.len())
+            {
                 placed[at] = placed[anchor] + offset_of(above, then);
             }
         }
@@ -338,7 +409,11 @@ pub fn print(source: &str, file: &SourceFile, options: Options) -> String {
         let is_attribute = |at: usize| lines[at].tokens.first().is_some_and(|t| t.kind == K::Pound);
         let mut run: Vec<usize> = Vec::new();
         let mut flush = |run: &mut Vec<usize>| {
-            let width = run.iter().map(|&at| lines[at].tokens[0].end - lines[at].tokens[0].start).max().unwrap_or(0);
+            let width = run
+                .iter()
+                .map(|&at| lines[at].tokens[0].end - lines[at].tokens[0].start)
+                .max()
+                .unwrap_or(0);
             for &at in run.iter() {
                 name_width[at] = width;
             }
@@ -347,7 +422,10 @@ pub fn print(source: &str, file: &SourceFile, options: Options) -> String {
         for at in 0..lines.len() {
             if is_field(at) && run.last().is_none_or(|&last| placed[last] == placed[at]) {
                 run.push(at);
-            } else if options.align == Align::ThroughAttributes && is_attribute(at) && !run.is_empty() {
+            } else if options.align == Align::ThroughAttributes
+                && is_attribute(at)
+                && !run.is_empty()
+            {
                 // Transparent: keeps the run open.
             } else {
                 flush(&mut run);
@@ -378,7 +456,11 @@ pub fn print(source: &str, file: &SourceFile, options: Options) -> String {
             let text = token.text(source);
             cells.push(Cell {
                 kind: token.kind,
-                text: if token.is_comment() { text.trim_end().to_owned() } else { text.to_owned() },
+                text: if token.is_comment() {
+                    text.trim_end().to_owned()
+                } else {
+                    text.to_owned()
+                },
                 gap,
                 prefix: is_prefix(&line.tokens, index),
             });

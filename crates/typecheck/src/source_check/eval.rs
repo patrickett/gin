@@ -379,7 +379,11 @@ impl Run<'_> {
             // subject does not take may hold a meaningless value, and is never read.
             CheckedSourceBodyKind::Match { subject, arms, .. } => match known(values, *subject)? {
                 // Twin cases (two instances of one layout) are not told apart by a layout alone.
-                Evaluated::Record { schema, .. } => match arms.iter().filter(|arm| arm.schema == *schema).collect::<Vec<_>>()[..] {
+                Evaluated::Record { schema, .. } => match arms
+                    .iter()
+                    .filter(|arm| arm.schema == *schema)
+                    .collect::<Vec<_>>()[..]
+                {
                     [arm] => known(values, arm.body).cloned(),
                     _ => None,
                 },

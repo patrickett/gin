@@ -955,12 +955,15 @@ impl Context<'_> {
                 } => {
                     let fields = &self.file.aggregates.get(*schema as usize)?.fields;
                     let subject_ty = &body.expressions[*subject as usize].ty;
-                    let arguments = self.member_arguments(subject_ty, *schema).unwrap_or_default();
+                    let arguments = self
+                        .member_arguments(subject_ty, *schema)
+                        .unwrap_or_default();
                     let mut offset = 1;
                     for field in fields.get(..*index as usize)? {
                         offset += self.member_field_width(field, &arguments)?;
                     }
-                    let width = self.member_field_width(fields.get(*index as usize)?, &arguments)?;
+                    let width =
+                        self.member_field_width(fields.get(*index as usize)?, &arguments)?;
                     let source = values.get(*subject as usize)?.clone()?;
                     let parts: Vec<&str> = source.split(", ").collect();
                     Some(parts.get(offset..offset + width)?.join(", "))
@@ -1193,7 +1196,10 @@ impl Context<'_> {
                     }
                     // A union widened to one holding all its cases: padded to the wider shape.
                     if let Some(value) = &value
-                        && matches!((from, &expr.ty), (SourceType::Sum { .. }, SourceType::Sum { .. }))
+                        && matches!(
+                            (from, &expr.ty),
+                            (SourceType::Sum { .. }, SourceType::Sum { .. })
+                        )
                     {
                         values[id] = Some(self.coerce(value, from, &expr.ty, id, ops)?);
                         continue;
@@ -1378,7 +1384,7 @@ impl Context<'_> {
     }
 
     /// `for counter in start to end`, inclusive, as an `scf.for` that yields what it carries.
-    #[allow(clippy::too_many_arguments)]// the lowering walk threads its state explicitly
+    #[allow(clippy::too_many_arguments)] // the lowering walk threads its state explicitly
     fn lower_loop(
         &self,
         body: &CheckedSourceBody,
@@ -1513,7 +1519,7 @@ impl Context<'_> {
     /// assigns. The condition is computed from the carried values in the `before` region and
     /// forwarded with `scf.condition`; the body runs in the `do` region on what it was given.
     /// A region cannot see the other's values, so each names the carried values for itself.
-    #[allow(clippy::too_many_arguments)]// the lowering walk threads its state explicitly
+    #[allow(clippy::too_many_arguments)] // the lowering walk threads its state explicitly
     fn lower_while(
         &self,
         body: &CheckedSourceBody,
@@ -2286,7 +2292,12 @@ impl Context<'_> {
         };
         let arguments = &self.file.instances.get(*id as usize)?.arguments;
         let mut cases = Vec::new();
-        for template in &self.file.aggregates.get(self.schema_of(ty)? as usize)?.variants {
+        for template in &self
+            .file
+            .aggregates
+            .get(self.schema_of(ty)? as usize)?
+            .variants
+        {
             let SourceType::Generic { index } = template else {
                 // A case of its own, made with the instance's arguments; after
                 // monomorphisation a union member stands where its parameter was, and flattens.
@@ -2370,9 +2381,22 @@ impl Context<'_> {
 
     /// The number case of the sum `ty` made with the range `range` for its parameter `index`, as
     /// the checker made it: the parameter is the range's numbers.
-    fn parameter_number_case(&self, ty: &SourceType, index: u32, arguments: &[SourceType], range: SourceType) -> Option<SourceType> {
-        let name = format!("{}.#number", self.file.aggregates.get(self.schema_of(ty)? as usize)?.name);
-        let layout = self.file.aggregates.iter().position(|aggregate| aggregate.name == name)? as u32;
+    fn parameter_number_case(
+        &self,
+        ty: &SourceType,
+        index: u32,
+        arguments: &[SourceType],
+        range: SourceType,
+    ) -> Option<SourceType> {
+        let name = format!(
+            "{}.#number",
+            self.file.aggregates.get(self.schema_of(ty)? as usize)?.name
+        );
+        let layout = self
+            .file
+            .aggregates
+            .iter()
+            .position(|aggregate| aggregate.name == name)? as u32;
         let numbers = self.range_bounds(&range)?;
         let mut made = arguments.to_vec();
         *made.get_mut(index as usize)? = numbers;
@@ -2387,11 +2411,15 @@ impl Context<'_> {
     /// is `Value(Small)`).
     fn member_arguments(&self, ty: &SourceType, schema: u32) -> Option<Vec<SourceType>> {
         match ty {
-            SourceType::Aggregate { id } => Some(self.file.instances.get(*id as usize)?.arguments.clone()),
+            SourceType::Aggregate { id } => {
+                Some(self.file.instances.get(*id as usize)?.arguments.clone())
+            }
             SourceType::Sum { id } => {
                 let sum = self.file.instances.get(*id as usize)?;
                 let variants = &self.sum_cases(ty)?;
-                let variant = variants.iter().find(|variant| self.schema_of(variant) == Some(schema))?;
+                let variant = variants
+                    .iter()
+                    .find(|variant| self.schema_of(variant) == Some(schema))?;
                 let SourceType::Aggregate { id: member } = variant else {
                     return None;
                 };
@@ -2401,7 +2429,9 @@ impl Context<'_> {
                     .arguments
                     .iter()
                     .map(|argument| match argument {
-                        SourceType::Generic { index } => sum.arguments.get(*index as usize).copied(),
+                        SourceType::Generic { index } => {
+                            sum.arguments.get(*index as usize).copied()
+                        }
                         other => Some(*other),
                     })
                     .collect()
@@ -2412,7 +2442,11 @@ impl Context<'_> {
 
     /// The registers `field` of a member made with `arguments` takes: a field of a type parameter
     /// is the type the member was made with.
-    fn member_field_width(&self, field: &CheckedSourceField, arguments: &[SourceType]) -> Option<usize> {
+    fn member_field_width(
+        &self,
+        field: &CheckedSourceField,
+        arguments: &[SourceType],
+    ) -> Option<usize> {
         match field.ty {
             SourceType::Generic { index } if field.borrow.is_none() => {
                 self.register_width(arguments.get(index as usize)?)
@@ -2533,7 +2567,10 @@ impl Context<'_> {
             return Some(value.to_owned());
         }
         let member = self.schema_of(from)?;
-        let holds = self.sum_cases(to)?.iter().any(|variant| self.schema_of(variant) == Some(member));
+        let holds = self
+            .sum_cases(to)?
+            .iter()
+            .any(|variant| self.schema_of(variant) == Some(member));
         if !holds {
             return None;
         }
@@ -2578,12 +2615,16 @@ impl Context<'_> {
         let narrow = &self.sum_cases(from)?;
         let wide = &self.sum_cases(to)?;
         let number = |schema: Option<u32>| {
-            schema.and_then(|schema| self.file.aggregates.get(schema as usize)).is_some_and(|aggregate| aggregate.name.ends_with(".#number"))
+            schema
+                .and_then(|schema| self.file.aggregates.get(schema as usize))
+                .is_some_and(|aggregate| aggregate.name.ends_with(".#number"))
         };
         let holds = narrow.iter().all(|case| {
             let case = self.schema_of(case);
             case.is_some()
-                && wide.iter().any(|other| self.schema_of(other) == case || (number(case) && number(self.schema_of(other))))
+                && wide.iter().any(|other| {
+                    self.schema_of(other) == case || (number(case) && number(self.schema_of(other)))
+                })
         });
         if !holds {
             // A union narrowed to a smaller one holding the case it is known to be (the arm of a
@@ -2631,7 +2672,10 @@ impl Context<'_> {
         }
         let number = matches!(from, SourceType::Integer { .. })
             || self.schema_of(from).is_some_and(|schema| {
-                self.file.aggregates.get(schema as usize).is_some_and(|aggregate| aggregate.kind == AggregateKind::Domain)
+                self.file
+                    .aggregates
+                    .get(schema as usize)
+                    .is_some_and(|aggregate| aggregate.kind == AggregateKind::Domain)
             });
         if !number || self.register_width(from)? != 1 || is_wide(from) {
             return None;
@@ -2639,7 +2683,12 @@ impl Context<'_> {
         let variants = &self.sum_cases(to)?;
         let (member, number_case) = variants.iter().find_map(|variant| {
             let schema = self.schema_of(variant)?;
-            self.file.aggregates.get(schema as usize)?.name.ends_with(".#number").then_some((schema, *variant))
+            self.file
+                .aggregates
+                .get(schema as usize)?
+                .name
+                .ends_with(".#number")
+                .then_some((schema, *variant))
         })?;
         let field = self.file.aggregates.get(member as usize)?.fields.first()?;
         // A parameter number case holds what its instance was made with.
@@ -2653,7 +2702,10 @@ impl Context<'_> {
         }
         let width = self.sum_width(to)?;
         let tag = format!("%tag{id}");
-        ops.push(format!("    {tag} = arith.constant {} : i64", self.case_tag(&number_case)?));
+        ops.push(format!(
+            "    {tag} = arith.constant {} : i64",
+            self.case_tag(&number_case)?
+        ));
         let mut parts = vec![tag, value.to_owned()];
         while parts.len() < width {
             let name = format!("%pad{id}_{}", parts.len());
@@ -2812,7 +2864,11 @@ impl Context<'_> {
                     let Some(member) = self.schema_of(variant) else {
                         return false;
                     };
-                    let Some(tag) = self.nullary(member).then(|| self.case_tag(variant)).flatten() else {
+                    let Some(tag) = self
+                        .nullary(member)
+                        .then(|| self.case_tag(variant))
+                        .flatten()
+                    else {
                         return false;
                     };
                     if tags.contains(&tag) {
@@ -2877,9 +2933,15 @@ impl Context<'_> {
         Some(match instance.head {
             CheckedSourceInstanceHead::Nominal { schema } => {
                 let name = &self.file.aggregates.get(schema as usize)?.name;
-                if parts.is_empty() { name.clone() } else { format!("{name}({})", parts.join(", ")) }
+                if parts.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{name}({})", parts.join(", "))
+                }
             }
-            CheckedSourceInstanceHead::Array { extent } => format!("[{}; {extent}]", parts.first()?),
+            CheckedSourceInstanceHead::Array { extent } => {
+                format!("[{}; {extent}]", parts.first()?)
+            }
             CheckedSourceInstanceHead::Slice => format!("[{}]", parts.first()?),
             CheckedSourceInstanceHead::Sequence => format!("({})", parts.join(", ")),
             CheckedSourceInstanceHead::Pointer => format!("*{}", parts.first()?),
@@ -2909,7 +2971,7 @@ impl Context<'_> {
 
     /// `%c{id}` chooses between two arms, each lowered inside its own branch of an `scf.if`
     /// that yields the arm's value: an arm that runs an instruction runs it only when taken.
-    #[allow(clippy::too_many_arguments)]// the lowering walk threads its state explicitly
+    #[allow(clippy::too_many_arguments)] // the lowering walk threads its state explicitly
     fn lower_branches(
         &self,
         body: &CheckedSourceBody,

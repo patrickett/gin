@@ -90,7 +90,11 @@ impl<'syntax> Lookup<'syntax> {
                 self.add(index, Kind::LoopKeyword(LoopKeyword::In), *in_keyword);
                 self.expression(index, iterable);
                 if let Some(invariant) = invariant {
-                    self.add(index, Kind::LoopKeyword(LoopKeyword::Where), invariant.where_keyword);
+                    self.add(
+                        index,
+                        Kind::LoopKeyword(LoopKeyword::Where),
+                        invariant.where_keyword,
+                    );
                     self.expression(index, &invariant.condition);
                 }
                 self.add(index, Kind::LoopKeyword(LoopKeyword::Do), *do_keyword);
@@ -106,7 +110,11 @@ impl<'syntax> Lookup<'syntax> {
                 self.add(index, Kind::LoopKeyword(LoopKeyword::While), *while_keyword);
                 self.expression(index, condition);
                 if let Some(invariant) = invariant {
-                    self.add(index, Kind::LoopKeyword(LoopKeyword::Where), invariant.where_keyword);
+                    self.add(
+                        index,
+                        Kind::LoopKeyword(LoopKeyword::Where),
+                        invariant.where_keyword,
+                    );
                     self.expression(index, &invariant.condition);
                 }
                 self.add(index, Kind::LoopKeyword(LoopKeyword::Do), *do_keyword);

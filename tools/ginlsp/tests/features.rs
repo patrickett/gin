@@ -203,18 +203,12 @@ fn closing_a_document_clears_its_diagnostics() {
 #[test]
 fn editing_an_open_dependency_rechecks_importers_in_both_directions() {
     let dir = package(&[
-        (
-            "main.gin",
-            "use app.util five\nagain() in 0 to 3: five()\n",
-        ),
+        ("main.gin", "use app.util five\nagain() in 0 to 3: five()\n"),
         ("util/five.gin", UTIL),
     ]);
     let (main, util) = (file_uri(&dir, "main.gin"), file_uri(&dir, "util/five.gin"));
     let mut client = Client::initialized(&[]);
-    client.open(
-        &main,
-        "use app.util five\nagain() in 0 to 3: five()\n",
-    );
+    client.open(&main, "use app.util five\nagain() in 0 to 3: five()\n");
     assert_eq!(client.diagnostics(&main).len(), 1);
     client.open(&util, "five() in 0 to 3: 3\n");
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
@@ -389,8 +383,7 @@ fn hover_on_a_parameter_and_nowhere_useful() {
 #[test]
 fn positions_count_utf16_units() {
     // The emoji is two UTF-16 units and four bytes, so the word after it is at 5 and byte 7.
-    let text =
-        "-- \u{1F600}\nfive() in 0 to 9: 5 -- \u{1F600} \u{e9}\nsix() in 0 to 9: 6\n";
+    let text = "-- \u{1F600}\nfive() in 0 to 9: 5 -- \u{1F600} \u{e9}\nsix() in 0 to 9: 6\n";
     let (_dir, uri) = temp_file("utf.gin", text);
     let mut client = Client::initialized(&[]);
     client.open(&uri, text);
@@ -531,7 +524,10 @@ fn go_to_definition_finds_declarations_in_the_file_the_module_and_through_import
     ]);
     let (main, util) = (file_uri(&dir, "main.gin"), file_uri(&dir, "util/five.gin"));
     let mut client = Client::initialized(&[]);
-    client.open(&main, "use app.util five\nagain() in 0 to 16: five()\nlocal() in 0 to 16: again()\n");
+    client.open(
+        &main,
+        "use app.util five\nagain() in 0 to 16: five()\nlocal() in 0 to 16: again()\n",
+    );
     let def = |client: &mut Client, line: u32, character: u32| {
         client.request("textDocument/definition", json!({"textDocument": {"uri": main}, "position": {"line": line, "character": character}}))
     };
@@ -567,10 +563,7 @@ fn go_to_definition_finds_a_sibling_file_of_the_same_module() {
     ]);
     let main = file_uri(&dir, "main.gin");
     let mut client = Client::initialized(&[]);
-    client.open(
-        &main,
-        "use app.util five\nagain() in 0 to 16: other()\n",
-    );
+    client.open(&main, "use app.util five\nagain() in 0 to 16: other()\n");
     let reply = client.request(
         "textDocument/definition",
         json!({"textDocument": {"uri": main}, "position": {"line": 1, "character": 22}}),
@@ -669,7 +662,8 @@ fn a_guarded_nested_arm_needs_its_fallback_and_the_field_first_label_is_reported
 
 #[test]
 fn a_redundant_return_is_a_warning_on_the_keyword_with_quick_fixes_that_omit_it() {
-    let text = "a(n in 0 to 9) in 0 to 9:\n    m: n\n    return m\n\nb(n in 0 to 9) in 0 to 9: return n\n";
+    let text =
+        "a(n in 0 to 9) in 0 to 9:\n    m: n\n    return m\n\nb(n in 0 to 9) in 0 to 9: return n\n";
     let (_dir, uri) = temp_file("ret.gin", text);
     let mut client = Client::initialized(&[]);
     client.open(&uri, text);
@@ -690,7 +684,9 @@ fn a_redundant_return_is_a_warning_on_the_keyword_with_quick_fixes_that_omit_it(
             "context": {"diagnostics": [d]},
         }),
     );
-    let actions = reply["result"].as_array().unwrap_or_else(|| panic!("{reply}"));
+    let actions = reply["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{reply}"));
     assert_eq!(actions.len(), 2, "{actions:?}");
     assert_eq!(actions[0]["kind"], "quickfix");
     assert_eq!(actions[0]["isPreferred"], true);
@@ -699,7 +695,13 @@ fn a_redundant_return_is_a_warning_on_the_keyword_with_quick_fixes_that_omit_it(
         edits,
         &json!([{"range": {"start": {"line": 2, "character": 4}, "end": {"line": 2, "character": 11}}, "newText": ""}])
     );
-    assert_eq!(actions[1]["edit"]["changes"][&uri].as_array().unwrap().len(), 2);
+    assert_eq!(
+        actions[1]["edit"]["changes"][&uri]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     // Without diagnostics in the request, the published ones at the range are used.
     let reply = client.request(
         "textDocument/codeAction",
@@ -707,7 +709,9 @@ fn a_redundant_return_is_a_warning_on_the_keyword_with_quick_fixes_that_omit_it(
     );
     assert_eq!(reply["result"].as_array().unwrap().len(), 2, "{reply}");
     // Applied, the warnings are gone.
-    let fixed = text.replace("    return m", "    m").replace(": return n", ": n");
+    let fixed = text
+        .replace("    return m", "    m")
+        .replace(": return n", ": n");
     client.change(&uri, 2, &fixed);
     assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());
     client.shutdown();
@@ -728,7 +732,9 @@ fn a_nested_when_offers_a_rewrite_to_a_chain() {
         })
     };
     let reply = client.request("textDocument/codeAction", at(28));
-    let actions = reply["result"].as_array().unwrap_or_else(|| panic!("{reply}"));
+    let actions = reply["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{reply}"));
     assert_eq!(actions.len(), 1, "{actions:?}");
     assert_eq!(actions[0]["kind"], "refactor.rewrite");
     assert_eq!(

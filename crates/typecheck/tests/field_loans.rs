@@ -57,37 +57,70 @@ fn a_call_can_lend_one_field_while_another_is_borrowed() {
 #[test]
 fn overlapping_places_still_conflict() {
     // The same field.
-    rejects("h: mut p.a\nk: ref p.a\npoke(h)\nlook(k)\n", SourceCheckError::BorrowConflict);
-    rejects("h: mut p.a\nk: mut p.a\npoke(h)\npoke(k)\n", SourceCheckError::BorrowConflict);
-    rejects("h: ref p.a\nk: mut p.a\nlook(h)\npoke(k)\n", SourceCheckError::BorrowConflict);
+    rejects(
+        "h: mut p.a\nk: ref p.a\npoke(h)\nlook(k)\n",
+        SourceCheckError::BorrowConflict,
+    );
+    rejects(
+        "h: mut p.a\nk: mut p.a\npoke(h)\npoke(k)\n",
+        SourceCheckError::BorrowConflict,
+    );
+    rejects(
+        "h: ref p.a\nk: mut p.a\nlook(h)\npoke(k)\n",
+        SourceCheckError::BorrowConflict,
+    );
 }
 
 #[test]
 fn a_field_overlaps_the_whole_and_the_parts_inside_it() {
     // The whole against a part, either way round.
-    rejects("h: mut p\nk: ref p.b\npoke(h)\nlook(k)\n", SourceCheckError::BorrowConflict);
-    rejects("h: mut p.b\nk: ref p\npoke(h)\nlook(k)\n", SourceCheckError::BorrowConflict);
+    rejects(
+        "h: mut p\nk: ref p.b\npoke(h)\nlook(k)\n",
+        SourceCheckError::BorrowConflict,
+    );
+    rejects(
+        "h: mut p.b\nk: ref p\npoke(h)\nlook(k)\n",
+        SourceCheckError::BorrowConflict,
+    );
     // A part inside a field.
-    rejects("h: mut p.a\nk: ref p.a.n\npoke(h)\nlook(k)\n", SourceCheckError::BorrowConflict);
-    rejects("h: mut p.a.n\nk: ref p.a\npoke(h)\nlook(k)\n", SourceCheckError::BorrowConflict);
+    rejects(
+        "h: mut p.a\nk: ref p.a.n\npoke(h)\nlook(k)\n",
+        SourceCheckError::BorrowConflict,
+    );
+    rejects(
+        "h: mut p.a.n\nk: ref p.a\npoke(h)\nlook(k)\n",
+        SourceCheckError::BorrowConflict,
+    );
 }
 
 #[test]
 fn a_field_loan_still_forbids_moving_the_whole() {
-    rejects("h: ref p.a\nPair(a, b) := p\nlook(h)\n", SourceCheckError::BorrowConflict);
-    rejects("h: mut p.a\nPair(a, b) := p\npoke(h)\n", SourceCheckError::BorrowConflict);
+    rejects(
+        "h: ref p.a\nPair(a, b) := p\nlook(h)\n",
+        SourceCheckError::BorrowConflict,
+    );
+    rejects(
+        "h: mut p.a\nPair(a, b) := p\npoke(h)\n",
+        SourceCheckError::BorrowConflict,
+    );
 }
 
 #[test]
 fn a_write_to_a_field_is_blocked_only_by_a_loan_that_overlaps_it() {
     accepts("h: ref p.a\np.b.n :: 4\nlook(h)\n");
-    rejects("h: ref p.a\np.a.n :: 4\nlook(h)\n", SourceCheckError::BorrowConflict);
+    rejects(
+        "h: ref p.a\np.a.n :: 4\nlook(h)\n",
+        SourceCheckError::BorrowConflict,
+    );
 }
 
 #[test]
 fn reading_a_field_is_blocked_only_by_an_exclusive_loan_that_overlaps_it() {
     accepts("h: mut p.a\nlook(p.b)\npoke(h)\n");
-    rejects("h: mut p.a\nlook(p.a)\npoke(h)\n", SourceCheckError::BorrowConflict);
+    rejects(
+        "h: mut p.a\nlook(p.a)\npoke(h)\n",
+        SourceCheckError::BorrowConflict,
+    );
 }
 
 #[test]
@@ -123,13 +156,16 @@ fn views(body: &str) -> String {
 
 #[test]
 fn views_over_different_fields_coexist() {
-    let source = views("v: MutView(data: mut p.a)\nw: MutView(data: mut p.b)\npoke(v.data)\npoke(w.data)\n");
+    let source =
+        views("v: MutView(data: mut p.a)\nw: MutView(data: mut p.b)\npoke(v.data)\npoke(w.data)\n");
     assert!(check(&source).is_ok(), "{:?}", check(&source));
 }
 
 #[test]
 fn views_over_the_same_field_conflict() {
-    let source = views("v: MutView(data: mut p.a)\nw: View(data: ref p.a, k: 1)\npoke(v.data)\nlook(w.data)\n");
+    let source = views(
+        "v: MutView(data: mut p.a)\nw: View(data: ref p.a, k: 1)\npoke(v.data)\nlook(w.data)\n",
+    );
     assert_eq!(check(&source), Err(SourceCheckError::BorrowConflict));
 }
 
@@ -154,8 +190,9 @@ fn a_dynamic_length_array_is_only_held_behind_a_borrow() {
     let owned = "Holder has\n  len in 0 to 9\n  data [Cell; len]\nCell has n in 0 to 9\n";
     assert_eq!(check(owned), Err(SourceCheckError::Type));
     for kind in ["ref", "mut"] {
-        let borrowed =
-            format!("Holder has\n  len in 0 to 9\n  data {kind} [Cell; len]\nCell has n in 0 to 9\n");
+        let borrowed = format!(
+            "Holder has\n  len in 0 to 9\n  data {kind} [Cell; len]\nCell has n in 0 to 9\n"
+        );
         assert!(check(&borrowed).is_ok(), "{kind}: {:?}", check(&borrowed));
     }
     // A fixed-size array is still owned.

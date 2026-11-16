@@ -1,8 +1,9 @@
 //! Flat consuming-pattern syntax only; resolution and ownership belong later.
 
 use ast::{
-    Argument, AssignStatement, BinaryOperator, BindingOperator, DestructureStatement, Expr, Expression, LiteralKind,
-    MatchPattern, PatternFields, Spanned, Statement, UnaryOperator, VariantPattern,
+    Argument, AssignStatement, BinaryOperator, BindingOperator, DestructureStatement, Expr,
+    Expression, LiteralKind, MatchPattern, PatternFields, Spanned, Statement, UnaryOperator,
+    VariantPattern,
 };
 use lexer::TokenKind as Token;
 
@@ -33,7 +34,10 @@ impl Cursor<'_, '_> {
     }
 
     /// A pattern; `nested` allows a binder position to hold a pattern of its own (a case arm).
-    pub(crate) fn parse_match_pattern_nested(&mut self, nested: bool) -> ParseResult<(Spanned<MatchPattern>, u16)> {
+    pub(crate) fn parse_match_pattern_nested(
+        &mut self,
+        nested: bool,
+    ) -> ParseResult<(Spanned<MatchPattern>, u16)> {
         // `in Domain`: a membership test, `x is in Byte` or `x is in 0 to 9`; `n in Domain`, the
         // number of a union that holds numbers, bound to `n`.
         let binder = if self.current() == Some(Token::Id) && self.peek(1) == Some(Token::In) {
@@ -48,7 +52,11 @@ impl Cursor<'_, '_> {
             let end = domain.span_id;
             self.check_expression_depth(2)?;
             let pattern = self.node(
-                MatchPattern::Domain { binder, in_keyword, domain },
+                MatchPattern::Domain {
+                    binder,
+                    in_keyword,
+                    domain,
+                },
                 start.unwrap_or(in_keyword),
                 end,
             );
@@ -304,16 +312,22 @@ impl Cursor<'_, '_> {
             }
             _ => return false,
         };
-        matches!(self.tokens.get(dot).map(|token| token.value), Some(Token::Dot))
-            && matches!(self.tokens.get(dot + 1).map(|token| token.value), Some(Token::Tag))
-            && self.touches(dot - 1, dot)
+        matches!(
+            self.tokens.get(dot).map(|token| token.value),
+            Some(Token::Dot)
+        ) && matches!(
+            self.tokens.get(dot + 1).map(|token| token.value),
+            Some(Token::Tag)
+        ) && self.touches(dot - 1, dot)
             && self.touches(dot, dot + 1)
     }
 
     /// Whether the tokens at `left` and `right` are written against each other.
     fn touches(&self, left: usize, right: usize) -> bool {
         match (self.tokens.get(left), self.tokens.get(right)) {
-            (Some(left), Some(right)) => self.spans.get(left.span_id).end() == self.spans.get(right.span_id).start(),
+            (Some(left), Some(right)) => {
+                self.spans.get(left.span_id).end() == self.spans.get(right.span_id).start()
+            }
             _ => false,
         }
     }
@@ -337,20 +351,34 @@ impl Cursor<'_, '_> {
                     self.advance()?;
                 }
                 Some(Token::ParenClose) => {}
-                _ => return Err(self.error("expected ',' or ')' in the arguments of a case's union")),
+                _ => {
+                    return Err(
+                        self.error("expected ',' or ')' in the arguments of a case's union")
+                    );
+                }
             }
         }
         let close = self.advance()?.span_id;
         let arguments = self.node(arguments, open, close);
         let start = callee.span_id;
-        Ok(self.node(Expr::Call { callee: Box::new(callee), arguments }, start, close))
+        Ok(self.node(
+            Expr::Call {
+                callee: Box::new(callee),
+                arguments,
+            },
+            start,
+            close,
+        ))
     }
 
-    pub(crate) fn parse_variant_pattern_nested(&mut self, nested: bool) -> ParseResult<Spanned<VariantPattern>> {
+    pub(crate) fn parse_variant_pattern_nested(
+        &mut self,
+        nested: bool,
+    ) -> ParseResult<Spanned<VariantPattern>> {
         if !self.at_case_name() {
-            return Err(self.error(
-                "expected a constructor pattern; nested patterns are unsupported",
-            ));
+            return Err(
+                self.error("expected a constructor pattern; nested patterns are unsupported")
+            );
         }
         let qualifier = if self.at_qualified_case() {
             Some(Box::new(self.parse_case_qualifier()?))
@@ -363,7 +391,11 @@ impl Cursor<'_, '_> {
             None
         };
         let constructor = self.parse_name()?;
-        let start = qualifier.as_ref().map(|qualifier| qualifier.span_id).or(dot).unwrap_or(constructor.span_id);
+        let start = qualifier
+            .as_ref()
+            .map(|qualifier| qualifier.span_id)
+            .or(dot)
+            .unwrap_or(constructor.span_id);
         if self.current() != Some(Token::ParenOpen) {
             return Ok(self.node(
                 VariantPattern {
@@ -402,7 +434,9 @@ impl Cursor<'_, '_> {
                             ));
                         }
                         if self.current() != Some(Token::Id) {
-                            return Err(self.error("expected a field name after the colon of a pattern binder"));
+                            return Err(self.error(
+                                "expected a field name after the colon of a pattern binder",
+                            ));
                         }
                         selectors.push(Some(self.parse_name()?));
                     } else {
@@ -415,7 +449,9 @@ impl Cursor<'_, '_> {
                     binder_required = true;
                 }
                 // `Flaw(OutOfMemory)`: a pattern in place of a binder, in a case arm only.
-                Some(Token::Tag | Token::Dot) if nested && binder_required && self.at_case_name() => {
+                Some(Token::Tag | Token::Dot)
+                    if nested && binder_required && self.at_case_name() =>
+                {
                     let pattern = self.parse_variant_pattern_nested(true)?;
                     binders.push(pattern.value.constructor.clone());
                     inner.push(Some(Box::new(pattern)));
@@ -423,7 +459,9 @@ impl Cursor<'_, '_> {
                     if self.current() == Some(Token::Colon) {
                         self.advance()?;
                         if self.current() != Some(Token::Id) {
-                            return Err(self.error("expected a field name after the colon of a nested pattern"));
+                            return Err(self.error(
+                                "expected a field name after the colon of a nested pattern",
+                            ));
                         }
                         selectors.push(Some(self.parse_name()?));
                     } else {
@@ -432,7 +470,11 @@ impl Cursor<'_, '_> {
                     binder_required = false;
                 }
                 None | Some(Token::Then | Token::ColonEq | Token::Dedent) => break,
-                _ => return Err(self.error("expected a flat pattern binder or ','; nested patterns are unsupported")),
+                _ => {
+                    return Err(self.error(
+                        "expected a flat pattern binder or ','; nested patterns are unsupported",
+                    ));
+                }
             }
         }
         let close = if self.current() == Some(Token::ParenClose) {

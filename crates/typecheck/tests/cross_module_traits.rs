@@ -1,9 +1,7 @@
 //! A trait of another module: a capsule keeps its exported traits' declarations, and an
 //! importer that names one gets it as its own, so `Type has Trait` works as in the defining
 //! module. A trait the importer does not name is still unknown.
-use typecheck::{
-    CheckedSourceModule, InfixOperator, Limits, SourceCheckError, check_module,
-};
+use typecheck::{CheckedSourceModule, InfixOperator, Limits, SourceCheckError, check_module};
 
 fn check(
     name: &str,
@@ -37,7 +35,10 @@ fn ops() -> CheckedSourceModule {
     check("lib.ops", OPS, &[]).unwrap()
 }
 
-fn function<'a>(module: &'a CheckedSourceModule, name: &str) -> &'a typecheck::CheckedSourceFunction {
+fn function<'a>(
+    module: &'a CheckedSourceModule,
+    name: &str,
+) -> &'a typecheck::CheckedSourceFunction {
     module
         .checked()
         .functions
@@ -48,15 +49,25 @@ fn function<'a>(module: &'a CheckedSourceModule, name: &str) -> &'a typecheck::C
 
 #[test]
 fn a_trait_of_another_module_can_be_provided() {
-    let client = "use lib.ops Closes\nCount is in 0 to 9\nCount has Closes\n    close(self): return\n";
+    let client =
+        "use lib.ops Closes\nCount is in 0 to 9\nCount has Closes\n    close(self): return\n";
     let checked = check("app", client, &[&ops()]).unwrap();
-    assert!(checked.checked().functions.iter().any(|f| f.name == "Count.close"));
+    assert!(
+        checked
+            .checked()
+            .functions
+            .iter()
+            .any(|f| f.name == "Count.close")
+    );
 }
 
 #[test]
 fn a_required_method_must_be_written() {
     let client = "use lib.ops Closes\nCount is in 0 to 9\nCount has Closes\n";
-    assert_eq!(check("app", client, &[&ops()]).err(), Some(SourceCheckError::MissingBody));
+    assert_eq!(
+        check("app", client, &[&ops()]).err(),
+        Some(SourceCheckError::MissingBody)
+    );
 }
 
 #[test]
@@ -80,9 +91,15 @@ fn a_parameterized_imported_trait_takes_its_arguments() {
     // The result of `add` is the trait's argument, `Wide`: left off, it is supplied.
     let client = "use lib.ops Add\nCount is in 0 to 9\n#unrestricted\nWide is in 0 to 18\nCount has Add(Wide)\n    add(self, rhs Self):\n        a in Self: self\n        b in Self: rhs\n        return (a + b) as Wide\n";
     let checked = check("app", client, &[&ops()]).unwrap();
-    assert_eq!(function(&checked, "Count.add").infix, Some(InfixOperator::Add));
+    assert_eq!(
+        function(&checked, "Count.add").infix,
+        Some(InfixOperator::Add)
+    );
     let wrong = "use lib.ops Add\nCount is in 0 to 9\nCount has Add\n    add(self, rhs Self) in 0 to 18: return 0\n";
-    assert_eq!(check("app", wrong, &[&ops()]).err(), Some(SourceCheckError::Type));
+    assert_eq!(
+        check("app", wrong, &[&ops()]).err(),
+        Some(SourceCheckError::Type)
+    );
 }
 
 #[test]
@@ -96,26 +113,46 @@ fn a_bound_may_name_an_imported_trait() {
 #[test]
 fn a_trait_the_importer_did_not_name_is_unknown() {
     let client = "use lib.ops Closes\nCount is in 0 to 9\nCount has Numeric\n";
-    assert_eq!(check("app", client, &[&ops()]).err(), Some(SourceCheckError::UnknownName));
+    assert_eq!(
+        check("app", client, &[&ops()]).err(),
+        Some(SourceCheckError::UnknownName)
+    );
     let none = "Count is in 0 to 9\nCount has Closes\n    close(self): return\n";
-    assert_eq!(check("app", none, &[&ops()]).err(), Some(SourceCheckError::UnknownName));
+    assert_eq!(
+        check("app", none, &[&ops()]).err(),
+        Some(SourceCheckError::UnknownName)
+    );
 }
 
 #[test]
 fn an_unknown_member_of_the_module_is_still_unknown() {
     let client = "use lib.ops Missing\n";
-    assert_eq!(check("app", client, &[&ops()]).err(), Some(SourceCheckError::UnknownName));
+    assert_eq!(
+        check("app", client, &[&ops()]).err(),
+        Some(SourceCheckError::UnknownName)
+    );
 }
 
 #[test]
 fn a_local_name_clashing_with_an_imported_trait_is_a_duplicate() {
     let client = "use lib.ops Closes\nCloses has\n    close(self)\n";
-    assert_eq!(check("app", client, &[&ops()]).err(), Some(SourceCheckError::Duplicate));
+    assert_eq!(
+        check("app", client, &[&ops()]).err(),
+        Some(SourceCheckError::Duplicate)
+    );
 }
 
 #[test]
 fn the_importer_does_not_reexport_the_trait() {
-    let middle = check("mid", "use lib.ops Closes\nCount is in 0 to 9\nCount has Closes\n    close(self): return\n", &[&ops()]).unwrap();
+    let middle = check(
+        "mid",
+        "use lib.ops Closes\nCount is in 0 to 9\nCount has Closes\n    close(self): return\n",
+        &[&ops()],
+    )
+    .unwrap();
     let top = "use mid Closes\n";
-    assert_eq!(check("app", top, &[&middle]).err(), Some(SourceCheckError::UnknownName));
+    assert_eq!(
+        check("app", top, &[&middle]).err(),
+        Some(SourceCheckError::UnknownName)
+    );
 }

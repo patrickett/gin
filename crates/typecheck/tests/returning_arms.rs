@@ -45,7 +45,8 @@ fn the_returned_value_is_checked_against_the_result() {
 /// go on to what follows.
 #[test]
 fn a_returning_arm_in_a_statement_leaves_the_function() {
-    let body = "    when o is\n        .Done then 7\n        .Failure(c) then return 5\n    return 2\n";
+    let body =
+        "    when o is\n        .Done then 7\n        .Failure(c) then return 5\n    return 2\n";
     ok(&format!("{OUTCOME}\nrun(o Outcome) in 2 to 5:\n{body}"));
     // Both exits are in the result: 5 from the arm, 2 from after the case.
     refused(&format!("{OUTCOME}\nrun(o Outcome) in 2 to 4:\n{body}"));

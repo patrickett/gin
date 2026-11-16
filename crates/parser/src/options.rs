@@ -1,8 +1,8 @@
 use std::fmt;
 
+use ast::Span;
 use diagnostic::Diagnostic;
 use diagnostic::code::SyntaxCode;
-use ast::Span;
 
 /// Configurable work budgets, not Gin language limits.
 ///

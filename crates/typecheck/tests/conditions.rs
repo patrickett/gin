@@ -30,7 +30,9 @@ fn a_negated_guard_leaves_the_opposite_fact() {
 /// `not (a and b)` is `not a or not b`: it fails only when both hold, so `2 <= n <= 7`.
 #[test]
 fn not_of_an_and_is_an_or_of_the_negations() {
-    ok("f(n in 0 to 9) in 0 to 5:\n    when not (n >= 2 and n <= 7) then return 0\n    return n - 2\n");
+    ok(
+        "f(n in 0 to 9) in 0 to 5:\n    when not (n >= 2 and n <= 7) then return 0\n    return n - 2\n",
+    );
     // Negative control: one side alone does not bound `n - 2` below.
     refused("f(n in 0 to 9) in 0 to 5:\n    when not (n >= 2) then return 0\n    return n - 3\n");
 }
@@ -38,7 +40,9 @@ fn not_of_an_and_is_an_or_of_the_negations() {
 #[test]
 fn not_of_an_or_is_an_and_of_the_negations() {
     // Inside the block both negations hold: `n >= 2` and `n <= 7`.
-    ok("f(n in 0 to 9) in 0 to 5:\n    when not (n < 2 or n > 7) then return n - 2\n    return 0\n");
+    ok(
+        "f(n in 0 to 9) in 0 to 5:\n    when not (n < 2 or n > 7) then return n - 2\n    return 0\n",
+    );
 }
 
 /// `n is 3` is `n = 3`: inside the block `n` is 3.
@@ -66,13 +70,19 @@ fn a_double_negation_is_the_condition() {
 
 #[test]
 fn a_joined_conditional_may_be_negated() {
-    ok("f(n in 0 to 9) in 1 to 8:\n    m in 0 to 9: 0\n    when not (n < 5) then m :: 8\n    else m :: 1\n    return m\n");
-    refused("f(n in 0 to 9) in 2 to 8:\n    m in 0 to 9: 0\n    when not (n < 5) then m :: 8\n    else m :: 1\n    return m\n");
+    ok(
+        "f(n in 0 to 9) in 1 to 8:\n    m in 0 to 9: 0\n    when not (n < 5) then m :: 8\n    else m :: 1\n    return m\n",
+    );
+    refused(
+        "f(n in 0 to 9) in 2 to 8:\n    m in 0 to 9: 0\n    when not (n < 5) then m :: 8\n    else m :: 1\n    return m\n",
+    );
 }
 
 #[test]
 fn a_while_condition_may_be_negated() {
-    ok("f() in 0 to 10:\n    i in 0 to 10: 0\n    while not i >= 10 do\n        i :: i + 1\n    return i\n");
+    ok(
+        "f() in 0 to 10:\n    i in 0 to 10: 0\n    while not i >= 10 do\n        i :: i + 1\n    return i\n",
+    );
     // `is` inside `not`, the draft's `while not remaining is 0`.
     ok("f() in 0 to 10:\n    i in 0 to 10: 3\n    while not i is 10 do\n        i :: i + 1\n    return i\n".replace("not i is 10", "not i >= 10").as_str());
 }
@@ -156,7 +166,9 @@ run(n in 0 to 9) in 0 to 1: return when attempt(n) is .Done then 1 else 0
 #[test]
 fn a_mix_of_and_with_or_after_negation_is_not_yet_supported() {
     assert!(matches!(
-        check("f(n in 0 to 9) in 0 to 9:\n    when not (n < 2 and n > 7 or n = 5) then return 0\n    return n\n"),
+        check(
+            "f(n in 0 to 9) in 0 to 9:\n    when not (n < 2 and n > 7 or n = 5) then return 0\n    return n\n"
+        ),
         Err(SourceCheckError::Unsupported)
     ));
 }
@@ -164,7 +176,9 @@ fn a_mix_of_and_with_or_after_negation_is_not_yet_supported() {
 #[test]
 fn a_variant_test_mixed_into_a_comparison_is_not_yet_supported() {
     assert!(matches!(
-        check(&format!("{MODE}\nf(n in 0 to 9) in 0 to 9:\n    when (pick(n) is Loud) and n > 2 then return 1\n    return 0\n")),
+        check(&format!(
+            "{MODE}\nf(n in 0 to 9) in 0 to 9:\n    when (pick(n) is Loud) and n > 2 then return 1\n    return 0\n"
+        )),
         Err(SourceCheckError::Unsupported)
     ));
 }

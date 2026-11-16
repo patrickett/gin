@@ -1,6 +1,4 @@
-use ast::{
-    Argument, BinaryOperator, Expr, Expression, Item, SourceFile, SyntaxNodeKind, TypeBody,
-};
+use ast::{Argument, BinaryOperator, Expr, Expression, Item, SourceFile, SyntaxNodeKind, TypeBody};
 use parser::{ParseFailure, ParseLimit, ParseLimits, ParseOptions, parse_with_options};
 
 const SUM_TYPES: &str = include_str!("../../test-fixtures/fixtures/type_sum_generic_payloads.gin");
@@ -244,11 +242,26 @@ fn missing_alternatives_keep_the_type_hole_and_later_declarations() {
 fn an_indented_line_continues_any_expression_like_one_line() {
     // Indentation, not the operator, decides continuation: each pair parses alike.
     for (broken, single) in [
-        ("value := First\n    or Second\n", "value := First or Second\n"),
-        ("value := First or\n    Second\n", "value := First or Second\n"),
-        ("Choice is First\n    and Second\n", "Choice is First and Second\n"),
-        ("Choice is First and\n    Second\n", "Choice is First and Second\n"),
-        ("Choice is First +\n    Second\n", "Choice is First + Second\n"),
+        (
+            "value := First\n    or Second\n",
+            "value := First or Second\n",
+        ),
+        (
+            "value := First or\n    Second\n",
+            "value := First or Second\n",
+        ),
+        (
+            "Choice is First\n    and Second\n",
+            "Choice is First and Second\n",
+        ),
+        (
+            "Choice is First and\n    Second\n",
+            "Choice is First and Second\n",
+        ),
+        (
+            "Choice is First +\n    Second\n",
+            "Choice is First + Second\n",
+        ),
     ] {
         let broken = parser::parse(broken).unwrap();
         let single = parser::parse(single).unwrap();
@@ -260,7 +273,11 @@ fn an_indented_line_continues_any_expression_like_one_line() {
 #[test]
 fn inside_parentheses_a_leading_or_is_still_a_flaw() {
     let source = "Choice is Box(First\n    or Second)\n";
-    assert!(parser::parse(source).expect("bounded invalid source").has_errors());
+    assert!(
+        parser::parse(source)
+            .expect("bounded invalid source")
+            .has_errors()
+    );
     assert!(parser::parse_strict(source).is_err());
 }
 
@@ -271,7 +288,11 @@ fn existing_nested_newline_operators_keep_their_written_shape() {
         "Choice is (First or\n    Second)\n",
     );
     // A line break ends the value inside a group, so a leading `or` there is a flaw (D3).
-    assert!(parser::parse("Choice is (First\n    or Second)\n").unwrap().has_errors());
+    assert!(
+        parser::parse("Choice is (First\n    or Second)\n")
+            .unwrap()
+            .has_errors()
+    );
     assert_same_body(
         "Choice is Box(First or Second)\n",
         "Choice is Box(First or\n    Second)\n",

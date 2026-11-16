@@ -65,11 +65,18 @@ pub(super) enum Term {
     /// claim at a call (see `numbers.rs`).
     Identity(u32),
     /// A field of a parameter: `self.len`. The field is a position in its record.
-    Path { slot: usize, field: u32, deeper: Vec<u32> },
+    Path {
+        slot: usize,
+        field: u32,
+        deeper: Vec<u32>,
+    },
     /// `left + right`, `left - right` or `left * right`, worked out over intervals.
     Arithmetic(CheckedArithmetic, Box<Term>, Box<Term>),
     /// `#size(T)` or `#alignment(T)` of a type that is still a type parameter here.
-    Layout { alignment: bool, ty: SourceType },
+    Layout {
+        alignment: bool,
+        ty: SourceType,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -171,7 +178,9 @@ impl<'a> Checker<'a> {
                     let right = self.contract_term(right, names)?;
                     output.push(Constraint {
                         left,
-                        left_field: None, left_term: None, modulus: None,
+                        left_field: None,
+                        left_term: None,
+                        modulus: None,
                         operator: operator.value,
                         right,
                     });
@@ -210,7 +219,9 @@ impl<'a> Checker<'a> {
                     let right = self.contract_term(expression, names)?;
                     output.push(Constraint {
                         left,
-                        left_field: None, left_term: None, modulus: None,
+                        left_field: None,
+                        left_term: None,
+                        modulus: None,
                         operator,
                         right,
                     });
@@ -436,7 +447,10 @@ impl<'a> Checker<'a> {
             // `call(...).field`: the call's result is evaluated and the field taken out of it.
             // The other fields go with the temporary, so none may still owe an ending.
             let layout = &self.module.layouts[schema].schema;
-            let position = layout.fields.iter().position(|field| field.name == name.value);
+            let position = layout
+                .fields
+                .iter()
+                .position(|field| field.name == name.value);
             let Some(position) = position else {
                 return Err(SourceCheckError::UnknownName);
             };
@@ -474,7 +488,10 @@ impl<'a> Checker<'a> {
             name.value.len() + 1,
         )?;
         let layout = &self.module.layouts[schema].schema;
-        let direct = layout.fields.iter().position(|field| field.name == name.value);
+        let direct = layout
+            .fields
+            .iter()
+            .position(|field| field.name == name.value);
         // Not a field: an inline accessor of the type reads the field it returns, whether or
         // not that field is private (the accessor is the type's own public reading of it).
         let accessed = match direct {
@@ -494,7 +511,10 @@ impl<'a> Checker<'a> {
                     let head = Name::new(head.to_owned(), name.span_id);
                     let mut current = self.projection_value_unchecked(value, &head)?;
                     for segment in rest.split('.') {
-                        current = self.projection_value(current, &Name::new(segment.to_owned(), name.span_id))?;
+                        current = self.projection_value(
+                            current,
+                            &Name::new(segment.to_owned(), name.span_id),
+                        )?;
                     }
                     return Ok(current);
                 }
@@ -511,7 +531,9 @@ impl<'a> Checker<'a> {
         let layout = &self.module.layouts[schema].schema;
         let index = direct.or(accessed).ok_or(SourceCheckError::UnknownName)?;
         if layout.kind == AggregateKind::Domain
-            || (accessed.is_none() && schema >= self.module.schemas.len() && layout.fields[index].private)
+            || (accessed.is_none()
+                && schema >= self.module.schemas.len()
+                && layout.fields[index].private)
         {
             return Err(SourceCheckError::Privacy);
         }

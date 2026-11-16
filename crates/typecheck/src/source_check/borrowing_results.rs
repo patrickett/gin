@@ -39,7 +39,14 @@ impl<'a> Checker<'a> {
                 .generics
                 .iter()
                 .enumerate()
-                .map(|(index, name)| (*name, SourceType::Generic { index: index as u32 }))
+                .map(|(index, name)| {
+                    (
+                        *name,
+                        SourceType::Generic {
+                            index: index as u32,
+                        },
+                    )
+                })
                 .collect();
             return self
                 .resolve_type(&prefix.target, &scope)
@@ -113,7 +120,11 @@ impl<'a> Checker<'a> {
     /// A returned handle holds `handle`, a loan on a borrowed parameter: remember which
     /// parameter, so a call keeps that argument borrowed while its result is live.
     pub(super) fn note_result_source(&mut self, handle: LoanRef, exclusive: bool) -> Result<()> {
-        let parameters = self.proof.parameter_passing.len().min(self.proof.names.len());
+        let parameters = self
+            .proof
+            .parameter_passing
+            .len()
+            .min(self.proof.names.len());
         self.charge(parameters)?;
         let argument = self.proof.names[..parameters]
             .iter()
@@ -192,9 +203,10 @@ impl<'a> Checker<'a> {
         let mut loans: Vec<LoanRef> = Vec::new();
         for source in &interface.result_sources {
             self.charge(2)?;
-            let (Some((expression, _)), Some(argument)) =
-                (expressions.get(source.argument), actual.get(source.argument))
-            else {
+            let (Some((expression, _)), Some(argument)) = (
+                expressions.get(source.argument),
+                actual.get(source.argument),
+            ) else {
                 return Err(SourceCheckError::Malformed);
             };
             let inner = self.handles_in(*argument)?;
@@ -203,9 +215,9 @@ impl<'a> Checker<'a> {
                     loans.push(loan);
                 }
             };
-            let exclusive_inner = inner.iter().any(|handle| {
-                self.loan_of(*handle).is_some_and(|loan| loan.exclusive)
-            });
+            let exclusive_inner = inner
+                .iter()
+                .any(|handle| self.loan_of(*handle).is_some_and(|loan| loan.exclusive));
             for handle in &inner {
                 take(*handle, &mut loans);
             }

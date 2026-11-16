@@ -2,7 +2,9 @@
 //!
 //! Text exists only while compiling, so the compiler picks the arm: the checker checks every arm
 //! (it does not know which text), and the recorder, which does, keeps only the chosen one.
-use typecheck::{CheckedSourceBodyKind, CheckedSourceModule, Limits, SourceCheckError, check_module};
+use typecheck::{
+    CheckedSourceBodyKind, CheckedSourceModule, Limits, SourceCheckError, check_module,
+};
 
 fn check(text: &str) -> Result<CheckedSourceModule, SourceCheckError> {
     let source = parser::parse_strict(text).expect("valid syntax");
@@ -64,7 +66,8 @@ a() in 0 to 2: return when label() is
 
 #[test]
 fn text_is_an_open_set_so_a_case_over_it_needs_else() {
-    let source = "label() : 'x'\n\na() in 0 to 9: return when label() is\n    'x' then 1\n    'y' then 2\n";
+    let source =
+        "label() : 'x'\n\na() in 0 to 9: return when label() is\n    'x' then 1\n    'y' then 2\n";
     assert!(check(source).is_err());
 }
 
@@ -76,7 +79,8 @@ fn a_repeated_text_is_a_duplicate() {
 
 #[test]
 fn else_must_be_the_last_arm() {
-    let source = "label() : 'x'\n\na() in 0 to 9: return when label() is\n    else 3\n    'x' then 1\n";
+    let source =
+        "label() : 'x'\n\na() in 0 to 9: return when label() is\n    else 3\n    'x' then 1\n";
     // An `else` that opens the arms is read as continuing the line above, so it is refused
     // while parsing; either way the program is not accepted.
     assert!(

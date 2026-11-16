@@ -14,11 +14,7 @@ fn module(name: &str, text: &str, dependencies: &[&CheckedSourceModule]) -> Chec
 fn returned_call(
     module: &CheckedSourceModule,
     function: usize,
-) -> (
-    CheckedSourceCallee,
-    Vec<u32>,
-    typecheck::CheckedSourceBody,
-) {
+) -> (CheckedSourceCallee, Vec<u32>, typecheck::CheckedSourceBody) {
     let body = module.checked().bodies[function]
         .clone()
         .expect("call body was recorded");
@@ -29,8 +25,9 @@ fn returned_call(
     let CheckedSourceBodyKind::Return { value } = body.expressions[result as usize].kind else {
         panic!("block ends in a return");
     };
-    let CheckedSourceBodyKind::Call { callee, arguments, .. } =
-        body.expressions[value as usize].kind.clone()
+    let CheckedSourceBodyKind::Call {
+        callee, arguments, ..
+    } = body.expressions[value as usize].kind.clone()
     else {
         panic!("return carries a call");
     };

@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use interpreter::{Interpreter, Program};
 use serde_json::{Value as Json, json};
 use typecheck::{
-    AggregateKind, Borrowing, Capability, CheckedSourceBodyKind, CheckedSourceInstanceHead, CheckedSourceModule,
-    DomainClaim, SourceType,
+    AggregateKind, Borrowing, Capability, CheckedSourceBodyKind, CheckedSourceInstanceHead,
+    CheckedSourceModule, DomainClaim, SourceType,
 };
 
 use crate::check::{Checked, show_type};
@@ -47,11 +47,24 @@ fn check_query(ctx: &Ctx<'_>, extra: &str) -> Result<CheckedSourceModule, String
     let host = format!("{}\n{extra}\n", scope.files[ctx.host]);
     let mut parsed = Vec::with_capacity(scope.files.len());
     for (index, text) in scope.files.iter().enumerate() {
-        let text = if index == ctx.host { host.as_str() } else { text };
+        let text = if index == ctx.host {
+            host.as_str()
+        } else {
+            text
+        };
         let file = u32::try_from(index).map_err(|_| "the module has too many files".to_owned())?;
-        parsed.push(parser::parse_strict_file(text, file).map_err(|_| "the query does not parse".to_owned())?);
+        parsed.push(
+            parser::parse_strict_file(text, file)
+                .map_err(|_| "the query does not parse".to_owned())?,
+        );
     }
-    typecheck::check_module_files_diagnostic(scope.module, &parsed, scope.dependencies, scope.limits).map_err(|failure| {
+    typecheck::check_module_files_diagnostic(
+        scope.module,
+        &parsed,
+        scope.dependencies,
+        scope.limits,
+    )
+    .map_err(|failure| {
         let source: std::sync::Arc<str> = std::sync::Arc::from(host.as_str());
         crate::check::check_failure_flaw(&failure, scope.module, &source, &[]).message
     })
@@ -60,9 +73,16 @@ fn check_query(ctx: &Ctx<'_>, extra: &str) -> Result<CheckedSourceModule, String
 /// The integer the checker computes for `expression` (a `#size(..)` query), or its explanation.
 /// The query's module holds every type it names, so it runs without its dependencies.
 fn query_int(ctx: &Ctx<'_>, declarations: &str, expression: &str) -> Result<i128, String> {
-    let module = check_query(ctx, &format!("{declarations}\n{QUERY}() in 0 to 1000000000000000: {expression}"))?;
+    let module = check_query(
+        ctx,
+        &format!("{declarations}\n{QUERY}() in 0 to 1000000000000000: {expression}"),
+    )?;
     match Interpreter::new(std::slice::from_ref(&module)).call(QUERY, &[], &[]) {
-        Ok(outcome) => outcome.value.as_integer().map(|n| n.as_i128()).ok_or_else(|| "the query is not a number".to_owned()),
+        Ok(outcome) => outcome
+            .value
+            .as_integer()
+            .map(|n| n.as_i128())
+            .ok_or_else(|| "the query is not a number".to_owned()),
         Err(error) => Err(error.to_string()),
     }
 }
@@ -71,7 +91,13 @@ fn query_int(ctx: &Ctx<'_>, declarations: &str, expression: &str) -> Result<i128
 fn host_of(files: &[&str], name: &str) -> usize {
     files
         .iter()
-        .position(|text| parser::parse_strict(text).is_ok_and(|file| crate::source::declarations(&file).iter().any(|d| d.name == name)))
+        .position(|text| {
+            parser::parse_strict(text).is_ok_and(|file| {
+                crate::source::declarations(&file)
+                    .iter()
+                    .any(|d| d.name == name)
+            })
+        })
         .unwrap_or(0)
 }
 
@@ -106,7 +132,12 @@ pub fn inspect(checked: &Checked, name: &str) -> Json {
         return json!({"found": false, "reason": {"kind": "flawed", "detail": "the session does not check; fix its flaws first"}});
     };
     let files = [checked.source.as_ref()];
-    let scope = QueryScope { module: module.name(), files: &files, dependencies: &[], limits: typecheck::Limits::default() };
+    let scope = QueryScope {
+        module: module.name(),
+        files: &files,
+        dependencies: &[],
+        limits: typecheck::Limits::default(),
+    };
     inspect_module(module, &checked.decls, &scope, name)
 }
 
@@ -139,7 +170,12 @@ pub fn inspect_module(
             "value": {"kind": "integer", "value": value.to_string()}, "type": format!("{value} to {value}")});
     }
     let functions: Vec<usize> = (0..file.functions.len())
-        .filter(|i| file.functions[*i].name == head && module.function_home(*i).is_some_and(|(h, o)| h == module.name() && o as usize == *i))
+        .filter(|i| {
+            file.functions[*i].name == head
+                && module
+                    .function_home(*i)
+                    .is_some_and(|(h, o)| h == module.name() && o as usize == *i)
+        })
         .collect();
     if !functions.is_empty() {
         return function_json(&ctx, head, &functions);
@@ -180,7 +216,9 @@ fn type_json(ctx: &Ctx<'_>, schema: usize, applied: Option<&str>) -> Json {
         })
         .collect();
     let member_of = |ty: &SourceType| -> Option<usize> {
-        let SourceType::Aggregate { id } = ty else { return None };
+        let SourceType::Aggregate { id } = ty else {
+            return None;
+        };
         match file.instances.get(*id as usize)?.head {
             CheckedSourceInstanceHead::Nominal { schema } => Some(schema as usize),
             _ => None,
@@ -197,7 +235,9 @@ fn type_json(ctx: &Ctx<'_>, schema: usize, applied: Option<&str>) -> Json {
         .collect();
     let domain = (a.kind == AggregateKind::Domain).then(|| {
         let bounds = match a.fields.first().map(|f| f.ty) {
-            Some(SourceType::Integer { lower, upper }) => json!({"lower": lower.to_string(), "upper": upper.to_string()}),
+            Some(SourceType::Integer { lower, upper }) => {
+                json!({"lower": lower.to_string(), "upper": upper.to_string()})
+            }
             _ => Json::Null,
         };
         let claims: Vec<String> = a.domain_claims.iter().map(claim_text).collect();
@@ -236,8 +276,17 @@ fn type_json(ctx: &Ctx<'_>, schema: usize, applied: Option<&str>) -> Json {
 
 fn signature(file: &typecheck::CheckedSourceFile, index: usize) -> String {
     let f = &file.functions[index];
-    let params = f.parameters.iter().map(|t| show_type(file, *t, &f.type_parameters)).collect::<Vec<_>>().join(", ");
-    format!("{}({params}) -> {}", f.name, show_type(file, f.result, &f.type_parameters))
+    let params = f
+        .parameters
+        .iter()
+        .map(|t| show_type(file, *t, &f.type_parameters))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "{}({params}) -> {}",
+        f.name,
+        show_type(file, f.result, &f.type_parameters)
+    )
 }
 
 /// The lowering's register layout of the type written `text`. The session's own checked file
@@ -284,14 +333,24 @@ fn layout_json(ctx: &Ctx<'_>, schema: usize, applied: Option<&str>) -> Json {
                        "alignment": size_json(query_int(ctx, "", &format!("#alignment({text})")))})
             })
             .collect();
-        let why = unavailable("symbolic", format!("it depends on the type parameters {}; a size exists once they are given", a.parameters.join(", ")));
+        let why = unavailable(
+            "symbolic",
+            format!(
+                "it depends on the type parameters {}; a size exists once they are given",
+                a.parameters.join(", ")
+            ),
+        );
         return json!({"size": why, "alignment": why, "registers": why, "applications": applications});
     }
     let text = applied.map_or_else(|| a.name.clone(), str::to_owned);
     let size = query_int(ctx, "", &format!("#size({text})"));
     let alignment = query_int(ctx, "", &format!("#alignment({text})"));
     let registers = registers_of(ctx, &text);
-    let offsets = if a.kind == AggregateKind::Record && applied.is_none() { offsets_json(ctx, schema, &size) } else { Json::Null };
+    let offsets = if a.kind == AggregateKind::Record && applied.is_none() {
+        offsets_json(ctx, schema, &size)
+    } else {
+        Json::Null
+    };
     json!({"size": size_json(size), "alignment": size_json(alignment), "field_offsets": offsets, "registers": registers})
 }
 
@@ -305,7 +364,9 @@ fn offsets_json(ctx: &Ctx<'_>, schema: usize, total: &Result<i128, String>) -> J
     for (i, f) in a.fields.iter().enumerate() {
         texts.push(match f.ty {
             SourceType::Integer { lower, upper } => {
-                declarations.push_str(&format!("\n#unrestricted\nGinField{i} is in {lower} to {upper}\n"));
+                declarations.push_str(&format!(
+                    "\n#unrestricted\nGinField{i} is in {lower} to {upper}\n"
+                ));
                 Some(format!("GinField{i}"))
             }
             SourceType::Aggregate { .. } => Some(show_type(file, f.ty, &[])),
@@ -316,10 +377,22 @@ fn offsets_json(ctx: &Ctx<'_>, schema: usize, total: &Result<i128, String>) -> J
     let mut out = Vec::new();
     for (f, text) in a.fields.iter().zip(&texts) {
         let Some(text) = text else {
-            return unavailable("not_defined_yet", format!("the field `{}` has a type the layout queries do not name yet", f.name));
+            return unavailable(
+                "not_defined_yet",
+                format!(
+                    "the field `{}` has a type the layout queries do not name yet",
+                    f.name
+                ),
+            );
         };
-        let (Ok(size), Ok(alignment)) = (query_int(ctx, &declarations, &format!("#size({text})")), query_int(ctx, &declarations, &format!("#alignment({text})"))) else {
-            return unavailable("not_defined_yet", format!("the checker defines no layout for the field `{}`", f.name));
+        let (Ok(size), Ok(alignment)) = (
+            query_int(ctx, &declarations, &format!("#size({text})")),
+            query_int(ctx, &declarations, &format!("#alignment({text})")),
+        ) else {
+            return unavailable(
+                "not_defined_yet",
+                format!("the checker defines no layout for the field `{}`", f.name),
+            );
         };
         offset = (offset + alignment - 1) / alignment * alignment;
         out.push(json!({"name": f.name, "offset": offset, "size": size, "alignment": alignment}));
@@ -414,21 +487,44 @@ pub fn value_in_program(
         return None;
     }
     let ty = show_type(file, f.result, &[]);
-    Some(match Interpreter::new(&modules[..=module_index]).call(name, &[], &[]) {
-        Ok(outcome) => json!({"known": true, "value": value_json(program, &outcome.value), "display": program.render(&outcome.value), "type": ty}),
-        Err(error) => json!({"known": false, "type": ty, "reason": crate::session::reason_of(&error)}),
-    })
+    Some(
+        match Interpreter::new(&modules[..=module_index]).call(name, &[], &[]) {
+            Ok(outcome) => {
+                json!({"known": true, "value": value_json(program, &outcome.value), "display": program.render(&outcome.value), "type": ty})
+            }
+            Err(error) => {
+                json!({"known": false, "type": ty, "reason": crate::session::reason_of(&error)})
+            }
+        },
+    )
 }
 
 /// The whole image: definitions and their dependencies, the constants and aliases folded, the
 /// target facts the checker folds, and the instances monomorphization has asked for.
-pub fn image_json(checked: &Checked, image: &Image, kept: &dyn Fn(usize) -> Option<bool>, revision: u64) -> Json {
+pub fn image_json(
+    checked: &Checked,
+    image: &Image,
+    kept: &dyn Fn(usize) -> Option<bool>,
+    revision: u64,
+) -> Json {
     let target = typecheck::Limits::default().target;
     let (constants, aliases, instances) = match &checked.module {
         Some(m) => (
-            m.constants().iter().map(|(n, v)| json!({"name": n, "value": v.to_string()})).collect::<Vec<_>>(),
-            m.aliases().iter().map(|(n, t)| json!({"name": n, "target": show_type(m.checked(), *t, &[])})).collect::<Vec<_>>(),
-            ginc::instance_layouts(&[m]).map(|l| l.into_iter().map(|i| json!({"name": i.name, "requested_by": i.requested_by})).collect::<Vec<_>>()).unwrap_or_default(),
+            m.constants()
+                .iter()
+                .map(|(n, v)| json!({"name": n, "value": v.to_string()}))
+                .collect::<Vec<_>>(),
+            m.aliases()
+                .iter()
+                .map(|(n, t)| json!({"name": n, "target": show_type(m.checked(), *t, &[])}))
+                .collect::<Vec<_>>(),
+            ginc::instance_layouts(&[m])
+                .map(|l| {
+                    l.into_iter()
+                        .map(|i| json!({"name": i.name, "requested_by": i.requested_by}))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default(),
         ),
         None => (Vec::new(), Vec::new(), Vec::new()),
     };

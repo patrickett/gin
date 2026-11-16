@@ -50,14 +50,16 @@ impl<'a> Checker<'a> {
         };
         child = self.view_as(child, element)?;
         if extent > 1 && self.capability_of(element) != Capability::Unrestricted {
-            let detail = "repeating a value copies it, so its type must be `#unrestricted`".to_owned();
+            let detail =
+                "repeating a value copies it, so its type must be `#unrestricted`".to_owned();
             return Err(self.explain(SourceCheckError::Type, detail));
         }
         self.release(child)?;
         let ty = self.array_type(element, extent)?;
         let value = self.fresh_value(ty)?;
         let owner = value.owner.ok_or(SourceCheckError::Type)?;
-        self.proof.owners[owner].drained = extent == 0 || self.capability_of(element) == Capability::Unrestricted;
+        self.proof.owners[owner].drained =
+            extent == 0 || self.capability_of(element) == Capability::Unrestricted;
         self.obligate(owner);
         values.push(value);
         Ok(())

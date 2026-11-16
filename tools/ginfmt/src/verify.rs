@@ -21,7 +21,11 @@ pub fn parse_clean(source: &str) -> Result<SourceFile, String> {
 
 fn spelling(source: &str, token: &Tok) -> String {
     let text = token.text(source);
-    if token.is_comment() { text.trim_end().to_owned() } else { text.to_owned() }
+    if token.is_comment() {
+        text.trim_end().to_owned()
+    } else {
+        text.to_owned()
+    }
 }
 
 /// Every token but newlines, comments included, as written.
@@ -46,11 +50,15 @@ pub fn fingerprint(source: &str, file: &SourceFile) -> String {
         out.push_str(&rest[..at]);
         let digits = &rest[at + "SpanId(".len()..];
         let length = digits.find(')').expect("SpanId debug closes");
-        let id: u32 = digits[..length].parse().expect("SpanId debug holds a number");
+        let id: u32 = digits[..length]
+            .parse()
+            .expect("SpanId debug holds a number");
         let span = file.span_table.get(SpanId::from(id));
         let covered = &source[span.start()..span.end()];
         out.push('«');
-        for token in scan(covered).iter().filter(|t| t.kind != TokenKind::Newline && t.kind != TokenKind::Comma && !t.is_comment()) {
+        for token in scan(covered).iter().filter(|t| {
+            t.kind != TokenKind::Newline && t.kind != TokenKind::Comma && !t.is_comment()
+        }) {
             out.push_str(token.text(covered));
             out.push(' ');
         }
@@ -72,7 +80,9 @@ pub fn comments(source: &str) -> Vec<(String, usize, bool)> {
         match token.kind {
             TokenKind::Newline => line_has_code = false,
             TokenKind::Comma => {}
-            _ if token.is_comment() => found.push((spelling(source, token), code_before, line_has_code)),
+            _ if token.is_comment() => {
+                found.push((spelling(source, token), code_before, line_has_code))
+            }
             _ => {
                 code_before += 1;
                 line_has_code = true;
@@ -122,8 +132,15 @@ pub fn check_comments(before: &str, after: &str) -> Result<(), String> {
     if first.len() != second.len() {
         return Err(format!("{} comments became {}", first.len(), second.len()));
     }
-    let at = first.iter().zip(&second).position(|(a, b)| a != b).expect("lists differ");
-    Err(format!("comment {at} changed: {:?} became {:?}", first[at], second[at]))
+    let at = first
+        .iter()
+        .zip(&second)
+        .position(|(a, b)| a != b)
+        .expect("lists differ");
+    Err(format!(
+        "comment {at} changed: {:?} became {:?}",
+        first[at], second[at]
+    ))
 }
 
 /// (a) Formatting the formatted text changes nothing.
@@ -133,7 +150,14 @@ pub fn check_idempotent(format: &dyn Fn(&str) -> String, source: &str) -> Result
     if once == twice {
         Ok(())
     } else {
-        let line = once.lines().zip(twice.lines()).position(|(a, b)| a != b).unwrap_or_else(|| once.lines().count());
-        Err(format!("second pass differs from the first at line {}", line + 1))
+        let line = once
+            .lines()
+            .zip(twice.lines())
+            .position(|(a, b)| a != b)
+            .unwrap_or_else(|| once.lines().count());
+        Err(format!(
+            "second pass differs from the first at line {}",
+            line + 1
+        ))
     }
 }

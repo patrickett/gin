@@ -96,7 +96,10 @@ fn text(file: &SourceFile, span: ast::SpanId) -> String {
 }
 
 fn top_level_texts(file: &SourceFile) -> Vec<String> {
-    file.items.iter().map(|item| text(file, item.span_id)).collect()
+    file.items
+        .iter()
+        .map(|item| text(file, item.span_id))
+        .collect()
 }
 
 fn body_texts(file: &SourceFile) -> Vec<String> {
@@ -107,7 +110,11 @@ fn body_texts(file: &SourceFile) -> Vec<String> {
     else {
         return Vec::new();
     };
-    block.statements.iter().map(|s| text(file, s.span_id)).collect()
+    block
+        .statements
+        .iter()
+        .map(|s| text(file, s.span_id))
+        .collect()
 }
 
 #[test]
@@ -115,13 +122,21 @@ fn every_unclosed_delimiter_is_a_flaw() {
     for case in all() {
         let output = parser::parse(case.source).unwrap();
         assert!(output.has_errors(), "must be a flaw: {:?}", case.source);
-        assert!(parser::parse_strict(case.source).is_err(), "{:?}", case.source);
+        assert!(
+            parser::parse_strict(case.source).is_err(),
+            "{:?}",
+            case.source
+        );
     }
 }
 
 #[test]
 fn a_following_declaration_is_recovered_at_top_level() {
-    for source in ["y: (2 * x\nz: 1\n", "y: ((2 * x)\nz: 1\n", "y: (2 * x\n    - 3\nz: 1\n"] {
+    for source in [
+        "y: (2 * x\nz: 1\n",
+        "y: ((2 * x)\nz: 1\n",
+        "y: (2 * x\n    - 3\nz: 1\n",
+    ] {
         let output = parser::parse(source).unwrap();
         let names: Vec<_> = output.file.declaration_outline().map(|e| e.name).collect();
         assert_eq!(names, ["y", "z"], "{source:?}");
@@ -159,7 +174,12 @@ fn the_line_after_an_unclosed_delimiter_is_not_swallowed() {
         };
         let file = parser::parse(case.source).unwrap().file;
         let texts = top_level_texts(&file);
-        assert_eq!(texts.last().map(String::as_str), Some(survivor), "{:?}", case.source);
+        assert_eq!(
+            texts.last().map(String::as_str),
+            Some(survivor),
+            "{:?}",
+            case.source
+        );
         assert_eq!(texts.len(), 2, "{:?}: {texts:?}", case.source);
     }
     for case in IN_A_BODY {
@@ -190,6 +210,10 @@ fn a_mismatched_closer_names_the_opener_it_does_not_match() {
         assert!(output.has_errors());
         let first = &output.diagnostics[0];
         assert_eq!(&source[first.span.to_range()], closer, "{source:?}");
-        assert!(first.message.contains("`(`"), "{source:?}: {:?}", first.message);
+        assert!(
+            first.message.contains("`(`"),
+            "{source:?}: {:?}",
+            first.message
+        );
     }
 }

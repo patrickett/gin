@@ -1,6 +1,6 @@
+use ast::{CommentKind, FileSymbols, FileSymbolsBuilder, Span, SpanId, SpanTable, Spanned};
 use diagnostic::code::{LexCode, SyntaxCode};
 use diagnostic::{Diagnostic, DiagnosticCode};
-use ast::{CommentKind, FileSymbols, FileSymbolsBuilder, Span, SpanId, SpanTable, Spanned};
 use lexer::{Lexer, Token as RawToken, TokenKind as Token};
 
 use crate::{ParseFailure, ParseLimit, ParseOptions};
@@ -86,8 +86,14 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
     pub(crate) fn symbols(&self, text: &std::sync::Arc<str>) -> FileSymbols {
         let mut builder = FileSymbolsBuilder::default();
         for token in &self.tokens {
-            if matches!(token.value, Token::Id | Token::Tag | Token::SelfTag | Token::SelfInstance) {
-                builder.add(token.span_id, self.spans.get(token.span_id).extract(self.source));
+            if matches!(
+                token.value,
+                Token::Id | Token::Tag | Token::SelfTag | Token::SelfInstance
+            ) {
+                builder.add(
+                    token.span_id,
+                    self.spans.get(token.span_id).extract(self.source),
+                );
             }
         }
         builder.finish(text)

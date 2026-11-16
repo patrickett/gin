@@ -249,7 +249,11 @@ fn a_binder_may_name_its_field() {
     let fields = destructure.pattern.value.fields.as_ref().unwrap();
     assert_eq!(fields.binders.value.len(), 2);
     assert_eq!(
-        fields.selectors.iter().map(Option::is_some).collect::<Vec<_>>(),
+        fields
+            .selectors
+            .iter()
+            .map(Option::is_some)
+            .collect::<Vec<_>>(),
         [true, false]
     );
 }

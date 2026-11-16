@@ -184,10 +184,7 @@ fn noncanonical_spelling_diagnostics_respect_the_diagnostic_budget() {
         ..Default::default()
     };
     assert!(matches!(
-        parser::parse_with_options(
-            "read(value is in Byte) is in Byte: return value\n",
-            options
-        ),
+        parser::parse_with_options("read(value is in Byte) is in Byte: return value\n", options),
         Err(parser::ParseFailure::LimitExceeded {
             limit: parser::ParseLimit::Diagnostics,
             ..

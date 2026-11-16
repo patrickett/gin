@@ -133,7 +133,15 @@ fn resolved_layouts_retain_order_privacy_and_generic_structure() {
             .collect::<Vec<_>>(),
         // The union's own variants (`Slot.Empty`, `Slot.Full`) are layouts of the union, after the
         // declared types; they are not types of the module.
-        ["Slot", "Box", "Marker", "Bounds", "Container", "Slot.Empty", "Slot.Full"]
+        [
+            "Slot",
+            "Box",
+            "Marker",
+            "Bounds",
+            "Container",
+            "Slot.Empty",
+            "Slot.Full"
+        ]
     );
     let bounds = &schemas[3];
     assert_eq!(bounds.fields[0].name, "lower");

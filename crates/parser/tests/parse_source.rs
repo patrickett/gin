@@ -299,8 +299,7 @@ fn tab_indentation_preserves_the_original_source() {
 #[test]
 fn adapter_diagnostics_preserve_raw_crlf_offsets() {
     let source = "x := 1\r\ny := 2\r\n";
-    let errors =
-        parser::parse_strict(source).expect_err("adapter reports raw unknown CR markers");
+    let errors = parser::parse_strict(source).expect_err("adapter reports raw unknown CR markers");
     assert_eq!(errors.len(), 2);
     for error in errors {
         assert_eq!(error.code.slug(), "lex-unexpected-character");

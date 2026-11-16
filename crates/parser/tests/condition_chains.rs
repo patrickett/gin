@@ -43,7 +43,10 @@ fn guard_arms_end_in_a_required_else() {
     assert_eq!(text(chain.arms[0].value.condition.span_id), "status < 0");
     assert_eq!(text(chain.arms[0].value.then_keyword), "then");
     assert_eq!(text(chain.arms[0].value.value.span_id), "1");
-    assert_eq!(text(chain.arms[1].span_id), "status = 4 and not status = 5 then 2");
+    assert_eq!(
+        text(chain.arms[1].span_id),
+        "status = 4 and not status = 5 then 2"
+    );
     assert_eq!(text(chain.else_keyword), "else");
     assert_eq!(text(chain.otherwise.span_id), "3");
     assert!(text(returned(&file).span_id).starts_with("when\n"));
@@ -71,7 +74,10 @@ f(r Result) Out:
         assert!(matches!(test.pattern.value, MatchPattern::Variant(_)));
     }
     let text = |span| file.span_table.get(span).extract(source);
-    assert_eq!(text(chain.arms[0].value.condition.span_id), "r is Failed(error)");
+    assert_eq!(
+        text(chain.arms[0].value.condition.span_id),
+        "r is Failed(error)"
+    );
     assert_eq!(text(chain.arms[0].value.value.span_id), "Wrapped(error)");
     assert_eq!(text(chain.arms[1].value.value.span_id), "Deeper");
 }
@@ -171,7 +177,8 @@ fn one_line_conditionals_and_subject_cases_are_unchanged() {
     let source = "f(r Result) in 0 to 1:\n  return when r is Failed(e) then 1 else 0\n";
     let file = parser::parse_strict(source).unwrap();
     assert!(matches!(returned(&file).value, Expr::Conditional(_)));
-    let source = "f(r Result) in 0 to 1:\n  return when r is\n    Failed(e) then 1\n    .Fine then 0\n";
+    let source =
+        "f(r Result) in 0 to 1:\n  return when r is\n    Failed(e) then 1\n    .Fine then 0\n";
     let file = parser::parse_strict(source).unwrap();
     assert!(matches!(returned(&file).value, Expr::Match(_)));
 }
@@ -181,13 +188,20 @@ fn every_chain_token_is_a_query_child_in_source_order() {
     let file = parser::parse_strict(GUARDS).unwrap();
     let offset = |needle: &str| GUARDS.find(needle).unwrap();
     let kind = |needle: &str| {
-        format!("{:?}", file.node_at_offset(offset(needle)).unwrap().node.kind)
+        format!(
+            "{:?}",
+            file.node_at_offset(offset(needle)).unwrap().node.kind
+        )
     };
     assert_eq!(kind("when"), "WhenKeyword");
     assert_eq!(kind("then 1"), "ThenKeyword");
     assert_eq!(kind("else"), "ElseKeyword");
     let hit = file.node_at_offset(offset("then 2")).unwrap();
-    assert!(hit.ancestors.iter().any(|node| format!("{:?}", node.kind) == "Chain"));
+    assert!(
+        hit.ancestors
+            .iter()
+            .any(|node| format!("{:?}", node.kind) == "Chain")
+    );
 }
 
 #[test]
@@ -219,7 +233,9 @@ f(x in 0 to 9) in 0 to 9:
 ";
     let flaws = parser::parse_strict(source).unwrap_err();
     assert!(
-        flaws.iter().any(|d| d.message.contains("expected the condition arms to end after 'else'")),
+        flaws.iter().any(|d| d
+            .message
+            .contains("expected the condition arms to end after 'else'")),
         "{flaws:?}"
     );
 }

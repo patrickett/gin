@@ -17,7 +17,11 @@ impl<'a> Checker<'a> {
             Term::Constant(number) => Value::integer(*number, *number),
             Term::Number(index) => self.number_term_value(*index)?,
             Term::Identity(identity) => self.identity_value(*identity)?,
-            Term::Path { slot, field, deeper } => {
+            Term::Path {
+                slot,
+                field,
+                deeper,
+            } => {
                 let mut value = self.field_child(values[*slot], *field)?;
                 for next in deeper {
                     value = self.field_child(value, *next)?;
@@ -56,7 +60,10 @@ impl<'a> Checker<'a> {
             ),
             Term::Layout { alignment, ty } => {
                 let ty = self.substitute(*ty, types)?;
-                Term::Layout { alignment: *alignment, ty }
+                Term::Layout {
+                    alignment: *alignment,
+                    ty,
+                }
             }
             Term::Number(index) => match types.get(*index as usize) {
                 Some(SourceType::Integer { lower, upper }) if lower == upper => {
@@ -75,7 +82,11 @@ impl<'a> Checker<'a> {
         names: &[&str],
     ) -> Result<Option<Term>> {
         match &expression.value {
-            Expr::Binary { left, operator, right } => {
+            Expr::Binary {
+                left,
+                operator,
+                right,
+            } => {
                 let Some(arithmetic) =
                     InfixOperator::from_binary(operator.value).and_then(InfixOperator::arithmetic)
                 else {
@@ -86,7 +97,11 @@ impl<'a> Checker<'a> {
                 self.child(expression.span_id, right.span_id)?;
                 let left = self.contract_term(left, names)?;
                 let right = self.contract_term(right, names)?;
-                Ok(Some(Term::Arithmetic(arithmetic, Box::new(left), Box::new(right))))
+                Ok(Some(Term::Arithmetic(
+                    arithmetic,
+                    Box::new(left),
+                    Box::new(right),
+                )))
             }
             Expr::Call { callee, arguments }
                 if matches!(&callee.value, Expr::Query { name, .. }

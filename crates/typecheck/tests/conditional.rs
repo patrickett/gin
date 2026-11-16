@@ -191,9 +191,20 @@ fn a_library_ordering_records_and_evaluates_to_true_or_false() {
     );
     let checked = check(&source).unwrap();
     let schema = |name: &str| {
-        checked.aggregates.iter().position(|a| a.name == name).unwrap_or_else(|| {
-            panic!("{name} in {:?}", checked.aggregates.iter().map(|a| &a.name).collect::<Vec<_>>())
-        }) as u32
+        checked
+            .aggregates
+            .iter()
+            .position(|a| a.name == name)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{name} in {:?}",
+                    checked
+                        .aggregates
+                        .iter()
+                        .map(|a| &a.name)
+                        .collect::<Vec<_>>()
+                )
+            }) as u32
     };
     let count = |n: i64| Evaluated::Record {
         schema: schema("Count"),

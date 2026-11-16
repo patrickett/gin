@@ -24,10 +24,7 @@ pub(crate) fn header_end(binding: &Binding) -> SpanId {
         .alternatives
         .last()
         .map(|alternative| alternative.span_id)
-        .or(binding
-            .contract
-            .as_ref()
-            .map(|clause| clause.span_id))
+        .or(binding.contract.as_ref().map(|clause| clause.span_id))
         .or(binding.extra_results.last().map(|extra| extra.span_id))
         .or(binding
             .annotation
@@ -217,7 +214,9 @@ impl Cursor<'_, '_> {
         }
         let where_keyword = self.advance()?.span_id;
         // A result variant's claims are parenthesized, and joined by `and` or `,`.
-        let open = self.starts_claim_group().then_some(())
+        let open = self
+            .starts_claim_group()
+            .then_some(())
             .map(|()| self.advance().map(|token| token.span_id))
             .transpose()?;
         let mut items = Vec::new();
@@ -244,7 +243,10 @@ impl Cursor<'_, '_> {
         } else {
             None
         };
-        let (start, end) = (where_keyword, close.unwrap_or(items.last().expect("one").span_id));
+        let (start, end) = (
+            where_keyword,
+            close.unwrap_or(items.last().expect("one").span_id),
+        );
         Ok(Some(self.node(
             Contract {
                 where_keyword,
@@ -386,16 +388,18 @@ impl Cursor<'_, '_> {
         };
         matches!(
             self.tokens.get(close + 1).map(|token| token.value),
-            None | Some(
-                Token::Or | Token::Colon | Token::ColonEq | Token::Newline | Token::Dedent
-            )
+            None | Some(Token::Or | Token::Colon | Token::ColonEq | Token::Newline | Token::Dedent)
         )
     }
 
     fn parse_clause_item(&mut self, grouped: bool) -> ParseResult<Spanned<ClauseItem>> {
         use crate::expr::ExpressionEnd::{HeaderGroupItem, HeaderPostcondition};
         // Inside parentheses the items are joined by `and`, so a claim ends at one.
-        let end = if grouped { HeaderGroupItem } else { HeaderPostcondition };
+        let end = if grouped {
+            HeaderGroupItem
+        } else {
+            HeaderPostcondition
+        };
         if self.starts_transition() {
             let place = self.parse_place()?;
             let start = place.span_id;
@@ -589,7 +593,9 @@ impl Cursor<'_, '_> {
         // `f(x) .Empty or ...`: a result that starts with a case, set apart from the `)` (a
         // `.` written against it is a member of the call).
         if let (Some(close), Some(dot), Some(name)) = (
-            index.checked_sub(1).and_then(|before| self.tokens.get(before)),
+            index
+                .checked_sub(1)
+                .and_then(|before| self.tokens.get(before)),
             self.tokens.get(index),
             self.tokens.get(index + 1),
         ) && dot.value == Token::Dot

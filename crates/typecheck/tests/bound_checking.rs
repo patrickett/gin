@@ -30,23 +30,34 @@ Wrapped(element has Release) has
 
 #[test]
 fn a_type_that_provides_the_trait_is_accepted() {
-    check(&format!("{PRELUDE}hold(value Good) Wrapped(Good): Wrapped(value: value)\n")).unwrap();
+    check(&format!(
+        "{PRELUDE}hold(value Good) Wrapped(Good): Wrapped(value: value)\n"
+    ))
+    .unwrap();
 }
 
 #[test]
 fn a_type_that_does_not_is_rejected_where_it_is_applied() {
     assert_eq!(
-        check(&format!("{PRELUDE}hold(value Bad) Wrapped(Bad): Wrapped(value: value)\n")),
+        check(&format!(
+            "{PRELUDE}hold(value Bad) Wrapped(Bad): Wrapped(value: value)\n"
+        )),
         Err(SourceCheckError::Type)
     );
 }
 
 #[test]
 fn a_call_that_supplies_a_type_argument_is_checked() {
-    let dispose = "dispose(element has Release, value element):\n    element.release(value)\n    return\n\n";
-    check(&format!("{PRELUDE}{dispose}use_it(value Good): dispose(Good, value)\n")).unwrap();
+    let dispose =
+        "dispose(element has Release, value element):\n    element.release(value)\n    return\n\n";
+    check(&format!(
+        "{PRELUDE}{dispose}use_it(value Good): dispose(Good, value)\n"
+    ))
+    .unwrap();
     assert_eq!(
-        check(&format!("{PRELUDE}{dispose}use_it(value Bad): dispose(Bad, value)\n")),
+        check(&format!(
+            "{PRELUDE}{dispose}use_it(value Bad): dispose(Bad, value)\n"
+        )),
         Err(SourceCheckError::Type)
     );
 }

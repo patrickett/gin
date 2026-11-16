@@ -83,8 +83,7 @@ fn every_written_convention_is_a_suffix_not_an_inferred_receiver_mode() {
         );
         assert!(parameter.annotation.is_some());
     }
-    let file =
-        parser::parse_strict("Thing has method(self, other Byte): return self\n").unwrap();
+    let file = parser::parse_strict("Thing has method(self, other Byte): return self\n").unwrap();
     let method_members = members(&file, 0);
     let parameters = &method_members[0].parameters.as_ref().unwrap().value;
     assert!(
@@ -185,8 +184,7 @@ fn fields_receivers_and_method_returns_reuse_all_four_annotation_forms() {
     }
     // Syntax does not decide whether mutating a Byte receiver is legal.
     assert!(
-        parser::parse_strict("Thing has method(self mut in Byte) in Byte: return self\n")
-            .is_ok()
+        parser::parse_strict("Thing has method(self mut in Byte) in Byte: return self\n").is_ok()
     );
 }
 

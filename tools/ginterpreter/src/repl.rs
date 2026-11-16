@@ -77,7 +77,10 @@ pub fn submit(session: &mut Session, text: &str, out: &mut impl Write) -> std::i
         }
         Err(diagnostics) => {
             let source: std::sync::Arc<str> = std::sync::Arc::from(text);
-            let flaws: Vec<Flaw> = diagnostics.iter().map(|d| crate::flaw::from_diagnostic("parse", d, "<input>", &source, &[])).collect();
+            let flaws: Vec<Flaw> = diagnostics
+                .iter()
+                .map(|d| crate::flaw::from_diagnostic("parse", d, "<input>", &source, &[]))
+                .collect();
             print_flaws(&flaws);
         }
         Ok(Split::Empty) => {}
@@ -100,7 +103,11 @@ pub fn submit(session: &mut Session, text: &str, out: &mut impl Write) -> std::i
             }
             Ok(declared) => {
                 print_flaws(&declared.flaws);
-                writeln!(out, "rejected: {} flaw(s); the session is unchanged", declared.flaws.len())?;
+                writeln!(
+                    out,
+                    "rejected: {} flaw(s); the session is unchanged",
+                    declared.flaws.len()
+                )?;
             }
         },
     }
@@ -108,21 +115,41 @@ pub fn submit(session: &mut Session, text: &str, out: &mut impl Write) -> std::i
 }
 
 /// Evaluate an expression against the session and print what is known.
-fn evaluate(session: &mut Session, expression: &str, out: &mut impl Write) -> std::io::Result<bool> {
-    match session.eval(&Target::Session, &EvalWhat::Expression(expression.to_owned())) {
+fn evaluate(
+    session: &mut Session,
+    expression: &str,
+    out: &mut impl Write,
+) -> std::io::Result<bool> {
+    match session.eval(
+        &Target::Session,
+        &EvalWhat::Expression(expression.to_owned()),
+    ) {
         EvalOutcome::Value { display, ty, .. } => writeln!(out, "{display} : {ty}")?,
         EvalOutcome::Unknown { reason, text } => {
-            writeln!(out, "not known at compile time ({}): {text}", reason["kind"].as_str().unwrap_or("unknown"))?;
+            writeln!(
+                out,
+                "not known at compile time ({}): {text}",
+                reason["kind"].as_str().unwrap_or("unknown")
+            )?;
         }
         EvalOutcome::Flawed(flaws) => {
             print_flaws(&flaws);
-            writeln!(out, "{} flaw(s); nothing was run", flaws.iter().filter(|f| f.is_flaw()).count())?;
+            writeln!(
+                out,
+                "{} flaw(s); nothing was run",
+                flaws.iter().filter(|f| f.is_flaw()).count()
+            )?;
         }
     }
     Ok(true)
 }
 
-fn command_line(session: &mut Session, name: &str, rest: &str, out: &mut impl Write) -> std::io::Result<bool> {
+fn command_line(
+    session: &mut Session,
+    name: &str,
+    rest: &str,
+    out: &mut impl Write,
+) -> std::io::Result<bool> {
     match name {
         "quit" => return Ok(false),
         "help" => writeln!(out, "{HELP}")?,
@@ -147,7 +174,13 @@ fn command_line(session: &mut Session, name: &str, rest: &str, out: &mut impl Wr
             };
             print_flaws(&checked.flaws);
             print_flaws(&checked.warnings);
-            writeln!(out, "{} flaw(s), {} warning(s), {} hole(s)", checked.flaws.len(), checked.warnings.len(), checked.holes.len())?;
+            writeln!(
+                out,
+                "{} flaw(s), {} warning(s), {} hole(s)",
+                checked.flaws.len(),
+                checked.warnings.len(),
+                checked.holes.len()
+            )?;
         }
         "reset" => {
             session.reset();
@@ -183,10 +216,19 @@ fn command_line(session: &mut Session, name: &str, rest: &str, out: &mut impl Wr
                     writeln!(out, "  known: {fact}")?;
                 }
                 for p in &hole.params {
-                    writeln!(out, "  parameter {}{}", p.name, p.ty.as_ref().map(|t| format!(" {t}")).unwrap_or_default())?;
+                    writeln!(
+                        out,
+                        "  parameter {}{}",
+                        p.name,
+                        p.ty.as_ref().map(|t| format!(" {t}")).unwrap_or_default()
+                    )?;
                 }
                 for (name, ty) in &hole.locals {
-                    writeln!(out, "  local {name}{}", ty.as_ref().map(|t| format!(" {t}")).unwrap_or_default())?;
+                    writeln!(
+                        out,
+                        "  local {name}{}",
+                        ty.as_ref().map(|t| format!(" {t}")).unwrap_or_default()
+                    )?;
                 }
             }
         }
@@ -197,15 +239,31 @@ fn command_line(session: &mut Session, name: &str, rest: &str, out: &mut impl Wr
         }
         "inspect" => {
             let data = session.inspect(rest);
-            writeln!(out, "{}", serde_json::to_string_pretty(&data).unwrap_or_default())?;
+            writeln!(
+                out,
+                "{}",
+                serde_json::to_string_pretty(&data).unwrap_or_default()
+            )?;
         }
         "image" => {
             let (data, _) = session.image();
-            writeln!(out, "{}", serde_json::to_string_pretty(&data).unwrap_or_default())?;
+            writeln!(
+                out,
+                "{}",
+                serde_json::to_string_pretty(&data).unwrap_or_default()
+            )?;
         }
         "save" => match session.save(Path::new(rest)) {
-            Ok(data) => writeln!(out, "saved {} declaration(s), {} cached entr(ies) to {rest}", data["declarations"], data["cached_entries"])?,
-            Err(notice) => writeln!(out, "not saved: {}", notice["detail"].as_str().unwrap_or(""))?,
+            Ok(data) => writeln!(
+                out,
+                "saved {} declaration(s), {} cached entr(ies) to {rest}",
+                data["declarations"], data["cached_entries"]
+            )?,
+            Err(notice) => writeln!(
+                out,
+                "not saved: {}",
+                notice["detail"].as_str().unwrap_or("")
+            )?,
         },
         "restore" => {
             let (path, verify) = match rest.strip_suffix("--verify") {
@@ -214,17 +272,35 @@ fn command_line(session: &mut Session, name: &str, rest: &str, out: &mut impl Wr
             };
             let data = session.restore(Path::new(path), verify);
             if data["restored"] == true {
-                writeln!(out, "restored {} declaration(s); kept {} derived entr(ies)", data["declarations"], data["kept"].as_array().map_or(0, Vec::len))?;
+                writeln!(
+                    out,
+                    "restored {} declaration(s); kept {} derived entr(ies)",
+                    data["declarations"],
+                    data["kept"].as_array().map_or(0, Vec::len)
+                )?;
             } else {
                 writeln!(out, "not restored")?;
             }
             for n in data["notices"].as_array().into_iter().flatten() {
-                writeln!(out, "  {}: {}", n["kind"].as_str().unwrap_or(""), n["detail"].as_str().unwrap_or(""))?;
+                writeln!(
+                    out,
+                    "  {}: {}",
+                    n["kind"].as_str().unwrap_or(""),
+                    n["detail"].as_str().unwrap_or("")
+                )?;
             }
         }
         "remove" => {
             let removed = session.remove(rest);
-            writeln!(out, "removed {}", if removed.is_empty() { "nothing".to_owned() } else { removed.join(", ") })?;
+            writeln!(
+                out,
+                "removed {}",
+                if removed.is_empty() {
+                    "nothing".to_owned()
+                } else {
+                    removed.join(", ")
+                }
+            )?;
         }
         "load" => match read_text(Path::new(rest)) {
             Err(message) => {
@@ -233,7 +309,11 @@ fn command_line(session: &mut Session, name: &str, rest: &str, out: &mut impl Wr
             }
             Ok(text) => match session.load_text(&text) {
                 Err(flaws) => print_flaws(&flaws),
-                Ok(declared) if declared.accepted => writeln!(out, "loaded {} declaration(s)", declared.added.len() + declared.replaced.len())?,
+                Ok(declared) if declared.accepted => writeln!(
+                    out,
+                    "loaded {} declaration(s)",
+                    declared.added.len() + declared.replaced.len()
+                )?,
                 Ok(declared) => {
                     print_flaws(&declared.flaws);
                     writeln!(out, "not loaded: {} flaw(s)", declared.flaws.len())?;
@@ -262,9 +342,14 @@ fn complete(buffer: &str) -> bool {
     let trimmed = last.trim();
     // A bare `#word` (or `#instruction('..')`) is a marker for the line after it; `#size(x)` is a
     // directive in an expression, which is whole.
-    let marker = trimmed.strip_prefix('#').is_some_and(|rest| rest.chars().all(|c| c.is_alphanumeric() || c == '_') && !rest.is_empty())
-        || trimmed.starts_with("#instruction(");
-    if marker || [" has", " is", ":", " or", " then", " else", " do"].iter().any(|end| trimmed.ends_with(end)) {
+    let marker = trimmed.strip_prefix('#').is_some_and(|rest| {
+        rest.chars().all(|c| c.is_alphanumeric() || c == '_') && !rest.is_empty()
+    }) || trimmed.starts_with("#instruction(");
+    if marker
+        || [" has", " is", ":", " or", " then", " else", " do"]
+            .iter()
+            .any(|end| trimmed.ends_with(end))
+    {
         return false;
     }
     // A single line that is a directive in an expression (`#size(Point)`) is whole.
@@ -277,7 +362,11 @@ fn complete(buffer: &str) -> bool {
 /// Run each submission whole, in order, against one session: the batch form (`--eval`). A failed
 /// submission does not stop the rest, so a later one can repair it. Returns whether every
 /// submission was free of flaws; a `$quit` ends the batch early.
-pub fn run_batch(session: &mut Session, submissions: &[String], out: &mut impl Write) -> std::io::Result<bool> {
+pub fn run_batch(
+    session: &mut Session,
+    submissions: &[String],
+    out: &mut impl Write,
+) -> std::io::Result<bool> {
     let mut succeeded = true;
     for text in submissions {
         let before = flaws_shown();
@@ -294,7 +383,10 @@ pub fn run_batch(session: &mut Session, submissions: &[String], out: &mut impl W
 pub fn run(session: &mut Session, out: &mut impl Write) -> std::io::Result<()> {
     let interactive = std::io::stdin().is_terminal();
     if interactive {
-        writeln!(out, "ginterpreter: a Gin session. :help for commands, :quit to leave.")?;
+        writeln!(
+            out,
+            "ginterpreter: a Gin session. :help for commands, :quit to leave."
+        )?;
         let mut editor = match rustyline::DefaultEditor::new() {
             Ok(editor) => editor,
             Err(error) => return Err(std::io::Error::other(error.to_string())),
@@ -322,7 +414,11 @@ pub fn run(session: &mut Session, out: &mut impl Write) -> std::io::Result<()> {
 }
 
 /// The same loop over any reader, for pipes and tests.
-pub fn run_lines(session: &mut Session, input: impl BufRead, out: &mut impl Write) -> std::io::Result<()> {
+pub fn run_lines(
+    session: &mut Session,
+    input: impl BufRead,
+    out: &mut impl Write,
+) -> std::io::Result<()> {
     let mut buffer = String::new();
     for line in input.lines() {
         if !step(session, &mut buffer, &line?, out)? {
@@ -335,7 +431,12 @@ pub fn run_lines(session: &mut Session, input: impl BufRead, out: &mut impl Writ
     Ok(())
 }
 
-fn step(session: &mut Session, buffer: &mut String, line: &str, out: &mut impl Write) -> std::io::Result<bool> {
+fn step(
+    session: &mut Session,
+    buffer: &mut String,
+    line: &str,
+    out: &mut impl Write,
+) -> std::io::Result<bool> {
     if line.trim().is_empty() {
         if buffer.trim().is_empty() {
             buffer.clear();

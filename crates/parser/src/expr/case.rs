@@ -1,9 +1,9 @@
 //! Case and ordinary arm-body continuations share the expression frame stack.
 
 use ast::{
-    AssignStatement, Binding, BindingOperator, BindingValue, Block, ConditionalExpression,
-    DestructureStatement, ElseBranch, Guard, MatchArm, MatchExpression, MatchPattern,
-    ReturnStatement, Statement, VariantPattern, ChainArm, ChainExpression,
+    AssignStatement, Binding, BindingOperator, BindingValue, Block, ChainArm, ChainExpression,
+    ConditionalExpression, DestructureStatement, ElseBranch, Guard, MatchArm, MatchExpression,
+    MatchPattern, ReturnStatement, Statement, VariantPattern,
 };
 
 use super::returns::PendingReturnValue;
@@ -103,10 +103,12 @@ impl Cursor<'_, '_> {
                 self.error("case expressions are unsupported in headers and parameter defaults")
             );
         }
-        if frames
-            .iter()
-            .any(|frame| matches!(frame.kind, FrameKind::LoopHeader(_) | FrameKind::LoopInvariant(_)))
-        {
+        if frames.iter().any(|frame| {
+            matches!(
+                frame.kind,
+                FrameKind::LoopHeader(_) | FrameKind::LoopInvariant(_)
+            )
+        }) {
             return Err(self.error("case expressions are unsupported in loop headers"));
         }
         // `when a < b then x else y` on one line may sit in a call or a group; arms on later
@@ -115,7 +117,10 @@ impl Cursor<'_, '_> {
             .iter()
             .map(|token| token.value)
             .find(|token| {
-                matches!(token, Token::Then | Token::Newline | Token::ParenClose | Token::BracketClose)
+                matches!(
+                    token,
+                    Token::Then | Token::Newline | Token::ParenClose | Token::BracketClose
+                )
             })
             == Some(Token::Then);
         if !one_line && frames.iter().any(|frame| frame.kind.delimiter().is_some()) {
@@ -504,7 +509,13 @@ impl Cursor<'_, '_> {
             unreachable!()
         };
         pending.arm = Some((condition, then));
-        self.chain_push_arm(pending, Value { expression: value, depth: 1 });
+        self.chain_push_arm(
+            pending,
+            Value {
+                expression: value,
+                depth: 1,
+            },
+        );
         Ok(())
     }
 
@@ -633,7 +644,11 @@ impl Cursor<'_, '_> {
         let mut guard = None;
         let (pattern, pattern_depth, then) = if self.current() == Some(Token::Else) {
             let else_keyword = self.advance()?.span_id;
-            let pattern = self.node(MatchPattern::Else { else_keyword }, else_keyword, else_keyword);
+            let pattern = self.node(
+                MatchPattern::Else { else_keyword },
+                else_keyword,
+                else_keyword,
+            );
             (pattern, 1, self.missing_span())
         } else {
             let (pattern, pattern_depth) = self.parse_match_pattern_nested(true)?;
@@ -880,12 +895,8 @@ impl Cursor<'_, '_> {
         let head = if self.current() == Some(Token::Return) {
             let start = self.advance()?.span_id;
             if matches!(self.current(), None | Some(Token::Newline | Token::Dedent)) {
-                let statement = Spanned::new(
-                    Statement::Return(ReturnStatement {
-                        value: None,
-                    }),
-                    start,
-                );
+                let statement =
+                    Spanned::new(Statement::Return(ReturnStatement { value: None }), start);
                 let FrameKind::Block { statements, .. } =
                     &mut frames.last_mut().expect("block").kind
                 else {
@@ -1008,7 +1019,11 @@ impl Cursor<'_, '_> {
         let depth = pending.depth + 1;
         self.check_expression_depth(depth)?;
         let start = pending.head.when_keyword;
-        let statement = self.node(pending.head.into_statement(then_block, else_branch), start, end);
+        let statement = self.node(
+            pending.head.into_statement(then_block, else_branch),
+            start,
+            end,
+        );
         let FrameKind::Block {
             statements,
             depth: block_depth,

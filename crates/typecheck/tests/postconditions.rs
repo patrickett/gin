@@ -14,7 +14,11 @@ fn a_caller_knows_what_a_call_left_in_the_place_it_lent() {
     let source = |range: &str| {
         format!("{RESET}f(a in 0 to 9) in {range}:\n  n in 0 to 9: a\n  reset(n)\n  return n\n")
     };
-    assert!(check(&source("0 to 0")).is_ok(), "{:?}", check(&source("0 to 0")));
+    assert!(
+        check(&source("0 to 0")).is_ok(),
+        "{:?}",
+        check(&source("0 to 0"))
+    );
     // The control: without the clause the call is forgotten and the same program is refused.
     let silent = source("0 to 0").replace(" where x :: 0", "");
     assert_eq!(check(&silent), Err(SourceCheckError::Type));
@@ -36,8 +40,13 @@ inc(x mut in 0 to 9) where x :: when x < 9 then x + 1 else x:
 
 #[test]
 fn a_clause_may_say_how_the_new_value_follows_from_the_old() {
-    let known = |range: &str| format!("{INC}f() in {range}:\n  n in 0 to 9: 4\n  inc(n)\n  return n\n");
-    assert!(check(&known("5 to 5")).is_ok(), "{:?}", check(&known("5 to 5")));
+    let known =
+        |range: &str| format!("{INC}f() in {range}:\n  n in 0 to 9: 4\n  inc(n)\n  return n\n");
+    assert!(
+        check(&known("5 to 5")).is_ok(),
+        "{:?}",
+        check(&known("5 to 5"))
+    );
     assert_eq!(check(&known("4 to 4")), Err(SourceCheckError::Type));
     // At the top of the range it saturates, which the caller also knows.
     let top = format!("{INC}f() in 9 to 9:\n  n in 0 to 9: 9\n  inc(n)\n  return n\n");
@@ -47,9 +56,8 @@ fn a_clause_may_say_how_the_new_value_follows_from_the_old() {
 #[test]
 fn an_unknown_start_is_known_by_its_difference() {
     // Whatever `a` is, a call that adds one leaves `n` one above it (when it was below 9).
-    let source = format!(
-        "{INC}f(a in 0 to 8) in 1 to 1:\n  n in 0 to 9: a\n  inc(n)\n  return n - a\n"
-    );
+    let source =
+        format!("{INC}f(a in 0 to 8) in 1 to 1:\n  n in 0 to 9: a\n  inc(n)\n  return n - a\n");
     assert!(check(&source).is_ok(), "{:?}", check(&source));
 }
 
@@ -61,7 +69,10 @@ fn what_is_not_provably_that_value_is_refused() {
     assert!(check(same).is_ok(), "{:?}", check(same));
     let differs = "same(x mut in 0 to 9) where x :: x * 1:\n  x :: x * 0\n  return\n";
     assert_eq!(check(differs), Err(SourceCheckError::Unproved));
-    let wrong = INC.replace("where x :: when x < 9 then x + 1", "where x :: when x < 9 then x + 2");
+    let wrong = INC.replace(
+        "where x :: when x < 9 then x + 1",
+        "where x :: when x < 9 then x + 2",
+    );
     assert_eq!(check(&wrong), Err(SourceCheckError::Unproved));
     // Adding a number that is not a constant is now tracked by its definition
     // The promise is kept. A different one is still refused.
@@ -78,9 +89,15 @@ fn a_place_the_body_never_writes_is_unchanged_after_the_call() {
             "set(x mut in 0 to 9, y mut in 0 to 9):\n  y :: 0\n  return\nf() in {range}:\n  a in 0 to 9: 4\n  b in 0 to 9: 5\n  set(a, b)\n  return a\n"
         )
     };
-    assert!(check(&source("4 to 4")).is_ok(), "{:?}", check(&source("4 to 4")));
+    assert!(
+        check(&source("4 to 4")).is_ok(),
+        "{:?}",
+        check(&source("4 to 4"))
+    );
     // The place it does write, with no clause, is forgotten.
-    let forgotten = source("4 to 4").replace("return a", "return b").replace("in 4 to 4", "in 0 to 0");
+    let forgotten = source("4 to 4")
+        .replace("return a", "return b")
+        .replace("in 4 to 4", "in 0 to 0");
     assert_eq!(check(&forgotten), Err(SourceCheckError::Type));
 }
 
@@ -90,9 +107,17 @@ fn record_fields_have_their_own_clauses_and_frame() {
     let source = |tail: &str, range: &str| {
         format!("{record}f() in {range}:\n  q: P(x: 1, y: 5)\n  step(q)\n  return {tail}\n")
     };
-    assert!(check(&source("q.x", "5 to 5")).is_ok(), "{:?}", check(&source("q.x", "5 to 5")));
+    assert!(
+        check(&source("q.x", "5 to 5")).is_ok(),
+        "{:?}",
+        check(&source("q.x", "5 to 5"))
+    );
     // The field the function does not mention is unchanged.
-    assert!(check(&source("q.y", "5 to 5")).is_ok(), "{:?}", check(&source("q.y", "5 to 5")));
+    assert!(
+        check(&source("q.y", "5 to 5")).is_ok(),
+        "{:?}",
+        check(&source("q.y", "5 to 5"))
+    );
     assert_eq!(check(&source("q.x", "1 to 1")), Err(SourceCheckError::Type));
 }
 

@@ -2,9 +2,7 @@
 //! domain takes the congruent value inside it. Arithmetic on domain values comes from a
 //! `Numeric` trait, since nominal values have no implicit arithmetic.
 use i256::I256;
-use typecheck::{
-    Capability, CheckedSourceFile, Limits, SourceCheckError, check_file, wrap_into,
-};
+use typecheck::{Capability, CheckedSourceFile, Limits, SourceCheckError, check_file, wrap_into};
 
 const NUMERIC: &str = "\
 Numeric has

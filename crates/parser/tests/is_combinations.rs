@@ -112,7 +112,10 @@ f(a Pick, b Pick) Int:
     let (left, right) = binary(&chain.arms[1].value.condition, BinaryOperator::Or);
     is_test(left);
     is_test(right);
-    assert!(matches!(chain.arms[2].value.condition.value, Expr::Unary { .. }));
+    assert!(matches!(
+        chain.arms[2].value.condition.value,
+        Expr::Unary { .. }
+    ));
 }
 
 #[test]
@@ -173,5 +176,10 @@ fn recovery_keeps_later_declarations() {
     let source = "f(a Pick) Int:\n    return when a is X and then 1 else 2\nlater := 2\n";
     let output = parser::parse(source).unwrap();
     assert!(output.has_errors());
-    assert!(output.file.declaration_outline().any(|entry| entry.name == "later"));
+    assert!(
+        output
+            .file
+            .declaration_outline()
+            .any(|entry| entry.name == "later")
+    );
 }

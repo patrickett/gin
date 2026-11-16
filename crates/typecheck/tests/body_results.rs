@@ -6,7 +6,9 @@ fn assert_one_result(file: &CheckedSourceFile, label: &str) -> usize {
     let mut blocks = 0;
     for (index, body) in file.bodies.iter().enumerate() {
         let Some(body) = body else { continue };
-        let Kind::Block { statements, result } = &body.expressions[body.root as usize].kind else { continue };
+        let Kind::Block { statements, result } = &body.expressions[body.root as usize].kind else {
+            continue;
+        };
         blocks += 1;
         let returns: Vec<u32> = statements
             .iter()
@@ -16,10 +18,23 @@ fn assert_one_result(file: &CheckedSourceFile, label: &str) -> usize {
             })
             .collect();
         let Kind::Return { value } = body.expressions[*result as usize].kind else {
-            panic!("{label}: `{}` result is not a return", file.functions[index].name);
+            panic!(
+                "{label}: `{}` result is not a return",
+                file.functions[index].name
+            );
         };
-        assert_eq!(returns.first(), Some(&value), "{label}: `{}`", file.functions[index].name);
-        assert_eq!(returns.len(), 1, "{label}: `{}` has several returns", file.functions[index].name);
+        assert_eq!(
+            returns.first(),
+            Some(&value),
+            "{label}: `{}`",
+            file.functions[index].name
+        );
+        assert_eq!(
+            returns.len(),
+            1,
+            "{label}: `{}` has several returns",
+            file.functions[index].name
+        );
     }
     blocks
 }
@@ -47,10 +62,11 @@ fn the_result_of_every_recorded_body_is_its_first_and_only_return() {
         if path.extension().is_some_and(|e| e == "gin") {
             let text = std::fs::read_to_string(&path).unwrap();
             if let Ok(parsed) = parser::parse_strict(&text)
-                && let Ok(file) = check_file(&parsed, Limits::default()) {
-                    blocks += assert_one_result(&file, &path.display().to_string());
-                    files += 1;
-                }
+                && let Ok(file) = check_file(&parsed, Limits::default())
+            {
+                blocks += assert_one_result(&file, &path.display().to_string());
+                files += 1;
+            }
         }
     }
     // Negative control: the check looked at something.

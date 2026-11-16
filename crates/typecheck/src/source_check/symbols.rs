@@ -82,7 +82,11 @@ impl<'a> Checker<'a> {
         let files = self.files;
         for file in files {
             // A file whose text was replaced after parsing is read by its spellings alone.
-            let names: &[Box<str>] = if file.symbols.describe(&file.text) { file.symbols.names() } else { &[] };
+            let names: &[Box<str>] = if file.symbols.describe(&file.text) {
+                file.symbols.names()
+            } else {
+                &[]
+            };
             let mut mapped = Vec::with_capacity(names.len());
             for name in names {
                 self.charge(name.len() + 1)?;
@@ -125,7 +129,11 @@ impl<'a> Checker<'a> {
     /// the token interned by the parser and `text` an occurrence of the source already read.
     /// Only the source's own strings are in the memo, so text built elsewhere never matches.
     pub(super) fn known_spelling(&mut self, span: SpanId, text: &str) -> Result<Option<bool>> {
-        let Some(&symbol) = self.symbols.by_address.get(&(text.as_ptr() as usize, text.len())) else {
+        let Some(&symbol) = self
+            .symbols
+            .by_address
+            .get(&(text.as_ptr() as usize, text.len()))
+        else {
             return Ok(None);
         };
         let Some(at) = self.symbol_at(span)? else {
@@ -136,7 +144,11 @@ impl<'a> Checker<'a> {
 
     /// The method `method` of the layout `layout`: the layout's name interned once, the method's
     /// read from its span.
-    pub(super) fn layout_method(&mut self, layout: usize, method: &'a Name) -> Result<Option<usize>> {
+    pub(super) fn layout_method(
+        &mut self,
+        layout: usize,
+        method: &'a Name,
+    ) -> Result<Option<usize>> {
         if self.symbols.methods.is_some() {
             let owner = match self.symbols.layouts.get(&layout) {
                 Some(&owner) => owner,
@@ -157,7 +169,11 @@ impl<'a> Checker<'a> {
     }
 
     /// The method `method` of the type or trait named `owner` in the source.
-    pub(super) fn named_method(&mut self, owner: &'a str, method: &'a Name) -> Result<Option<usize>> {
+    pub(super) fn named_method(
+        &mut self,
+        owner: &'a str,
+        method: &'a Name,
+    ) -> Result<Option<usize>> {
         if self.symbols.methods.is_some() {
             let owner_symbol = self.source_symbol(owner)?;
             let method_symbol = self.name_symbol(method.span_id, &method.value)?;
@@ -170,7 +186,11 @@ impl<'a> Checker<'a> {
 
     fn indexed_pair(&mut self, owner: Sym, method: Sym) -> Result<Option<Option<usize>>> {
         self.charge(1)?;
-        let methods = self.symbols.methods.as_ref().expect("checked by the caller");
+        let methods = self
+            .symbols
+            .methods
+            .as_ref()
+            .expect("checked by the caller");
         Ok(match methods.get(&(owner, method)) {
             None => Some(None),
             Some(Indexed::One(target)) => Some(Some(*target)),
@@ -204,7 +224,13 @@ impl<'a> Checker<'a> {
 
     /// Index the final type and function tables by name, and methods by owner and name.
     pub(super) fn index_symbols(&mut self) -> Result<()> {
-        let work = self.module.type_names.iter().chain(&self.module.function_names).map(|(name, _)| name.len() + 2).sum();
+        let work = self
+            .module
+            .type_names
+            .iter()
+            .chain(&self.module.function_names)
+            .map(|(name, _)| name.len() + 2)
+            .sum();
         self.charge(work)?;
         let types = index_table(&mut self.symbols, &self.module.type_names);
         let functions = index_table(&mut self.symbols, &self.module.function_names);
@@ -242,7 +268,10 @@ impl<'a> Checker<'a> {
             let symbol = self.intern(&name)?;
             self.symbols.declared.insert(symbol);
         }
-        self.symbols.absorbed = (self.module.type_names.len(), self.module.function_names.len());
+        self.symbols.absorbed = (
+            self.module.type_names.len(),
+            self.module.function_names.len(),
+        );
         Ok(())
     }
 
@@ -261,9 +290,17 @@ impl<'a> Checker<'a> {
 
     /// The type or function named by `symbol`: `Some(found)` when the index decides it,
     /// `None` when it is not built or the name is declared more than once.
-    pub(super) fn indexed_symbol(&mut self, symbol: Sym, function: bool) -> Result<Option<Option<usize>>> {
+    pub(super) fn indexed_symbol(
+        &mut self,
+        symbol: Sym,
+        function: bool,
+    ) -> Result<Option<Option<usize>>> {
         self.charge(1)?;
-        let index = if function { &self.symbols.functions } else { &self.symbols.types };
+        let index = if function {
+            &self.symbols.functions
+        } else {
+            &self.symbols.types
+        };
         Ok(index.as_ref().and_then(|index| match index.get(&symbol) {
             None => Some(None),
             Some(Indexed::One(target)) => Some(Some(*target)),
@@ -272,12 +309,17 @@ impl<'a> Checker<'a> {
     }
 
     /// The method `owner.method`: `Some(found)` when the index decides it.
-    pub(super) fn indexed_method(&mut self, owner: &str, method: &str) -> Result<Option<Option<usize>>> {
+    pub(super) fn indexed_method(
+        &mut self,
+        owner: &str,
+        method: &str,
+    ) -> Result<Option<Option<usize>>> {
         if self.symbols.methods.is_none() {
             return Ok(None);
         }
         self.charge(owner.len() + method.len() + 2)?;
-        let (Some(owner), Some(method)) = (self.symbols.find(owner), self.symbols.find(method)) else {
+        let (Some(owner), Some(method)) = (self.symbols.find(owner), self.symbols.find(method))
+        else {
             // A name never interned is no method's.
             return Ok(Some(None));
         };
@@ -306,6 +348,13 @@ impl<'a> Checker<'a> {
             self.symbols.item_names = Some(counts);
         }
         self.charge(1)?;
-        Ok(self.symbols.item_names.as_ref().expect("built above").get(&symbol).copied().unwrap_or(0) as usize)
+        Ok(self
+            .symbols
+            .item_names
+            .as_ref()
+            .expect("built above")
+            .get(&symbol)
+            .copied()
+            .unwrap_or(0) as usize)
     }
 }

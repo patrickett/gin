@@ -114,7 +114,7 @@ impl<'a> Checker<'a> {
                 .copied()
                 .and_then(|sibling| self.domain_number(sibling).ok())
                 .and_then(|number| number.identity);
-                if let (Some(owner), Some(identity)) = (child.owner, identity) {
+            if let (Some(owner), Some(identity)) = (child.owner, identity) {
                 self.proof.owners[owner].extent = Some(identity);
             }
         }
@@ -364,8 +364,10 @@ impl<'a> Checker<'a> {
         let Expr::Array(array) = &prefixed.target.value else {
             return Ok(None);
         };
-        if !matches!(prefixed.keyword.value, TypePrefixKind::Ref | TypePrefixKind::Mut)
-            || prefixed.group.is_some()
+        if !matches!(
+            prefixed.keyword.value,
+            TypePrefixKind::Ref | TypePrefixKind::Mut
+        ) || prefixed.group.is_some()
             || array.length.is_none()
             || array.elements.len() != 1
         {
@@ -376,14 +378,18 @@ impl<'a> Checker<'a> {
         };
         self.cast_syntax(expression, value, *as_keyword, target)?;
         let exclusive = prefixed.keyword.value == TypePrefixKind::Mut;
-        self.keyword(prefixed.keyword.span_id, if exclusive { "mut" } else { "ref" })?;
+        self.keyword(
+            prefixed.keyword.span_id,
+            if exclusive { "mut" } else { "ref" },
+        )?;
         self.child(target.span_id, prefixed.keyword.span_id)?;
         self.child(target.span_id, prefixed.target.span_id)?;
         self.array_syntax(&prefixed.target, array)?;
         self.charge(4)?;
         self.require_acceptance(expression.span_id, "viewing an address as an array")?;
         if !self.is_place(value)? {
-            let detail = "the address of a view is read from a place, so the view can borrow it".to_owned();
+            let detail =
+                "the address of a view is read from a place, so the view can borrow it".to_owned();
             return Err(self.explain(SourceCheckError::Unsupported, detail));
         }
         let source = self.project_place(value)?;
@@ -449,7 +455,11 @@ impl<'a> Checker<'a> {
             && fields[0].borrow.is_none()
     }
 
-    pub(super) fn text_as_bytes(&mut self, text: Value, expected: SourceType) -> Result<Option<Value>> {
+    pub(super) fn text_as_bytes(
+        &mut self,
+        text: Value,
+        expected: SourceType,
+    ) -> Result<Option<Value>> {
         let SourceType::Aggregate { id } = expected else {
             return Ok(None);
         };
@@ -463,7 +473,10 @@ impl<'a> Checker<'a> {
             return Ok(None);
         }
         // Only a literal carries its length.
-        let Some((length, _)) = text.integer_domain.filter(|(low, high)| low == high && *low == text.lower) else {
+        let Some((length, _)) = text
+            .integer_domain
+            .filter(|(low, high)| low == high && *low == text.lower)
+        else {
             return Err(SourceCheckError::Type);
         };
         let typed = self.instance_fields(id)?;

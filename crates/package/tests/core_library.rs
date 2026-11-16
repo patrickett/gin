@@ -46,7 +46,12 @@ fn core_int_names_its_sibling_imports() {
         .map(|line| format!("{line}\n"))
         .collect();
     fs::write(&unsigned, without).unwrap();
-    let Err(PackageError::Check { module, path, failure }) = check_all(copied.path()) else {
+    let Err(PackageError::Check {
+        module,
+        path,
+        failure,
+    }) = check_all(copied.path())
+    else {
         panic!("ArithmeticFailure is declared in failure.gin and must be imported to be used");
     };
     assert_eq!(module, "core.int");

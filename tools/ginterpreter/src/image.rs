@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 
 use serde_json::{Value, json};
-use typecheck::{CheckedSourceBodyKind as Kind, CheckedSourceCallee, CheckedSourceModule, SourceType};
+use typecheck::{
+    CheckedSourceBodyKind as Kind, CheckedSourceCallee, CheckedSourceModule, SourceType,
+};
 
 use crate::check::Checked;
 use crate::source::Decl;
@@ -66,7 +68,9 @@ fn hash_of(text: &str) -> u64 {
 }
 
 fn identifiers(text: &str) -> BTreeSet<&str> {
-    text.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty() && !w.starts_with(|c: char| c.is_ascii_digit())).collect()
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty() && !w.starts_with(|c: char| c.is_ascii_digit()))
+        .collect()
 }
 
 impl Image {
@@ -77,7 +81,14 @@ impl Image {
             .iter()
             .map(|d: &Decl| {
                 let text = source[d.start..d.end].to_owned();
-                Def { key: d.key.clone(), name: d.name.clone(), kind: d.kind, mentions_target: text.contains("#target"), text, uses: BTreeMap::new() }
+                Def {
+                    key: d.key.clone(),
+                    name: d.name.clone(),
+                    kind: d.kind,
+                    mentions_target: text.contains("#target"),
+                    text,
+                    uses: BTreeMap::new(),
+                }
             })
             .collect();
         // By name: every definition that is called `name`, a type's `has` blocks included.
@@ -92,7 +103,13 @@ impl Image {
         for (index, def) in defs.iter_mut().enumerate() {
             let words = identifiers(&def.text);
             for word in words {
-                for target in by_name.get(word).into_iter().flatten().copied().filter(|t| *t != index) {
+                for target in by_name
+                    .get(word)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|t| *t != index)
+                {
                     def.uses.entry(target).or_insert("text");
                 }
             }
@@ -117,7 +134,9 @@ impl Image {
     }
 
     pub fn used_by(&self, index: usize) -> Vec<usize> {
-        (0..self.defs.len()).filter(|i| self.defs[*i].uses.contains_key(&index)).collect()
+        (0..self.defs.len())
+            .filter(|i| self.defs[*i].uses.contains_key(&index))
+            .collect()
     }
 
     /// Everything that would be affected by a change to `index`: its users, transitively.
@@ -136,7 +155,9 @@ impl Image {
     }
 
     pub fn find(&self, name: &str) -> Vec<usize> {
-        (0..self.defs.len()).filter(|i| self.defs[*i].name == name || self.defs[*i].key == name).collect()
+        (0..self.defs.len())
+            .filter(|i| self.defs[*i].name == name || self.defs[*i].key == name)
+            .collect()
     }
 
     /// A hash that changes when any definition called `name`, or anything they use, changes.
@@ -244,18 +265,26 @@ fn checker_edges(
     };
     let type_owners = |ty: SourceType, out: &mut Vec<usize>| {
         if let SourceType::Aggregate { id } | SourceType::Sum { id } = ty
-            && let Some(typecheck::CheckedSourceInstanceHead::Nominal { schema }) = file.instances.get(id as usize).map(|i| i.head) {
-                out.extend(schema_owners(schema as usize));
-            }
+            && let Some(typecheck::CheckedSourceInstanceHead::Nominal { schema }) =
+                file.instances.get(id as usize).map(|i| i.head)
+        {
+            out.extend(schema_owners(schema as usize));
+        }
     };
     let mut edges = Vec::new();
     let mut exact = BTreeSet::new();
     let name_of = |callee: CheckedSourceCallee| match callee {
-        CheckedSourceCallee::Local { function } => file.functions.get(function as usize).map(|f| f.name.as_str()),
+        CheckedSourceCallee::Local { function } => file
+            .functions
+            .get(function as usize)
+            .map(|f| f.name.as_str()),
         CheckedSourceCallee::Dependency { .. } => None,
     };
     for (index, function) in file.functions.iter().enumerate() {
-        if module.function_home(index).is_none_or(|(home, own)| home != module.name() || own as usize != index) {
+        if module
+            .function_home(index)
+            .is_none_or(|(home, own)| home != module.name() || own as usize != index)
+        {
             continue;
         }
         let from = owners(&function.name);
@@ -263,12 +292,19 @@ fn checker_edges(
             exact.extend(from.iter().copied());
         }
         let mut to = Vec::new();
-        function.parameters.iter().chain([&function.result]).for_each(|t| type_owners(*t, &mut to));
+        function
+            .parameters
+            .iter()
+            .chain([&function.result])
+            .for_each(|t| type_owners(*t, &mut to));
         if let Some(body) = &file.bodies[index] {
             for node in &body.expressions {
                 type_owners(node.ty, &mut to);
                 match &node.kind {
-                    Kind::Call { callee: CheckedSourceCallee::Local { function }, .. } => {
+                    Kind::Call {
+                        callee: CheckedSourceCallee::Local { function },
+                        ..
+                    } => {
                         if let Some(f) = file.functions.get(*function as usize) {
                             to.extend(owners(&f.name));
                         }
@@ -287,7 +323,9 @@ fn checker_edges(
     // Calls the recorder replaced by their value leave no call in the body: the checker kept
     // which callee each one was.
     for (caller, callee) in &file.folds {
-        let Some(caller) = file.functions.get(*caller as usize) else { continue };
+        let Some(caller) = file.functions.get(*caller as usize) else {
+            continue;
+        };
         for f in owners(&caller.name) {
             for t in name_of(*callee).map(owners).unwrap_or_default() {
                 edges.push((f, t, "folded"));

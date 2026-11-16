@@ -35,7 +35,9 @@ fn an_accessor_in_a_field_claim_unfolds_to_the_private_field() {
 
 #[test]
 fn a_field_claim_through_an_accessor_is_enforced_at_construction() {
-    let bad = with("Holder has\n    cell Cell and cell.used_count = 1\nmake() Holder: return Holder(cell: Cell(used: 2))");
+    let bad = with(
+        "Holder has\n    cell Cell and cell.used_count = 1\nmake() Holder: return Holder(cell: Cell(used: 2))",
+    );
     assert_eq!(check(&bad).map(|_| ()), Err(SourceCheckError::Unproved));
 }
 
@@ -51,7 +53,10 @@ fn an_accessor_in_a_parameter_claim_is_proved_at_the_call() {
 fn an_accessor_unfolds_in_a_where_transition() {
     check(&with("main(): return")).unwrap();
     // The body sets 2 where the transition promises 1.
-    assert_eq!(check(&format!("{CELL}main(): return\n")).map(|_| ()), Err(SourceCheckError::Unproved));
+    assert_eq!(
+        check(&format!("{CELL}main(): return\n")).map(|_| ()),
+        Err(SourceCheckError::Unproved)
+    );
 }
 
 #[test]
@@ -87,16 +92,26 @@ Span(item) has
 fn a_where_transition_works_in_a_method_of_a_generic_type() {
     // The type parameter `item` is inferred and takes no argument, so `self` and `n` keep their
     // positions for the transition (they used to be refused as `Unsupported`).
-    let ok = SPAN.replace("    wrong(self mut) where self.length :: 0:\n        self.count :: 1\n        return\n", "");
+    let ok = SPAN.replace(
+        "    wrong(self mut) where self.length :: 0:\n        self.count :: 1\n        return\n",
+        "",
+    );
     assert_eq!(check(&format!("{ok}main(): return\n")).map(|_| ()), Ok(()));
     // Negative control: a body that does not make the promised transition is still unproved.
-    assert_eq!(check(&format!("{SPAN}main(): return\n")).map(|_| ()), Err(SourceCheckError::Unproved));
+    assert_eq!(
+        check(&format!("{SPAN}main(): return\n")).map(|_| ()),
+        Err(SourceCheckError::Unproved)
+    );
 }
 
 mod across_modules {
     use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_module};
 
-    fn module(name: &str, text: &str, deps: &[&CheckedSourceModule]) -> Result<CheckedSourceModule, SourceCheckError> {
+    fn module(
+        name: &str,
+        text: &str,
+        deps: &[&CheckedSourceModule],
+    ) -> Result<CheckedSourceModule, SourceCheckError> {
         let source = parser::parse_strict(text).expect("strict fixture");
         check_module(name, &source, deps, Limits::default())
     }
@@ -121,10 +136,18 @@ Cell has
     #[test]
     fn across_modules_a_private_field_a_non_accessor_and_a_wrong_value_are_refused() {
         let library = module("lib.cell", LIBRARY, &[]).unwrap();
-        let private = "use lib.cell Cell\nHolder has\n    cell Cell and cell.used = 1\nmain(): return\n";
-        assert_eq!(module("app", private, &[&library]).map(|_| ()), Err(SourceCheckError::Privacy));
-        let method = "use lib.cell Cell\nHolder has\n    cell Cell and cell.shifted = 1\nmain(): return\n";
-        assert_eq!(module("app", method, &[&library]).map(|_| ()), Err(SourceCheckError::Unsupported));
+        let private =
+            "use lib.cell Cell\nHolder has\n    cell Cell and cell.used = 1\nmain(): return\n";
+        assert_eq!(
+            module("app", private, &[&library]).map(|_| ()),
+            Err(SourceCheckError::Privacy)
+        );
+        let method =
+            "use lib.cell Cell\nHolder has\n    cell Cell and cell.shifted = 1\nmain(): return\n";
+        assert_eq!(
+            module("app", method, &[&library]).map(|_| ()),
+            Err(SourceCheckError::Unsupported)
+        );
     }
 }
 
@@ -152,9 +175,11 @@ Outer has
 
     #[test]
     fn an_accessor_may_read_through_a_field_and_another_accessor() {
-        let ok = format!("{NESTED}need(o Outer and o.length = 0): return\nmain(): need(Outer.make())\n");
+        let ok =
+            format!("{NESTED}need(o Outer and o.length = 0): return\nmain(): need(Outer.make())\n");
         assert_eq!(check(&ok), Ok(()));
-        let wrong = format!("{NESTED}need(o Outer and o.length = 1): return\nmain(): need(Outer.make())\n");
+        let wrong =
+            format!("{NESTED}need(o Outer and o.length = 1): return\nmain(): need(Outer.make())\n");
         assert_eq!(check(&wrong), Err(SourceCheckError::Unproved));
     }
 
@@ -163,20 +188,27 @@ Outer has
     #[test]
     fn a_bound_call_may_lend_mut_and_pass_a_type() {
         // G-F: a call through a bound on a `mut` value, with a type argument.
-        let ok = format!("{MAKER}use_it(m has Maker, x Type, a mut m) Thing(x): return a.make(x)\nmain(): return\n");
+        let ok = format!(
+            "{MAKER}use_it(m has Maker, x Type, a mut m) Thing(x): return a.make(x)\nmain(): return\n"
+        );
         assert_eq!(check(&ok), Ok(()));
         // Without the bound there is no `make` to call.
-        let unbound = format!("{MAKER}use_it(m Type, x Type, a mut m) Thing(x): return a.make(x)\nmain(): return\n");
+        let unbound = format!(
+            "{MAKER}use_it(m Type, x Type, a mut m) Thing(x): return a.make(x)\nmain(): return\n"
+        );
         assert!(check(&unbound).is_err());
     }
 
     #[test]
     fn a_provider_promises_the_trait_claims() {
         let base = "Counter has\n    next(self mut) n in 0 to 9 where n = 1\nOne has Counter\n    k in 0 to 9\n";
-        let same = format!("{base}    next(self mut) n in 0 to 9 where n = 1: return 1\nmain(): return\n");
+        let same =
+            format!("{base}    next(self mut) n in 0 to 9 where n = 1: return 1\nmain(): return\n");
         assert_eq!(check(&same), Ok(()));
         // A provider that promises less (or something else) is refused.
-        let other = format!("{base}    next(self mut) n in 0 to 9 where n >= 0: return 1\nmain(): return\n");
+        let other = format!(
+            "{base}    next(self mut) n in 0 to 9 where n >= 0: return 1\nmain(): return\n"
+        );
         assert_eq!(check(&other), Err(SourceCheckError::Type));
     }
 }

@@ -110,9 +110,7 @@ impl<'a> GinMachine<'a> {
             let [Evaluated::Integer(value)] = word.as_slice() else {
                 return Err(GinError::Unevaluated("Word"));
             };
-            *slot = value
-                .to_u64()
-                .ok_or(GinError::Unevaluated("Register"))?;
+            *slot = value.to_u64().ok_or(GinError::Unevaluated("Register"))?;
         }
         Ok(registers)
     }

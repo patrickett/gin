@@ -56,7 +56,10 @@ pub(super) fn extend(
                     let Some(found) = traits.iter().find(|t| t.name == name.value) else {
                         continue;
                     };
-                    if !pulled.iter().any(|(d, t)| *d == index && t.name == found.name) {
+                    if !pulled
+                        .iter()
+                        .any(|(d, t)| *d == index && t.name == found.name)
+                    {
                         pulled.push((index, found));
                     }
                 }
@@ -88,7 +91,11 @@ pub(super) fn extend(
 impl<'a> Checker<'a> {
     /// The text of each trait this module declares itself (not those it imported), for the
     /// capsule to keep.
-    pub(super) fn exported_traits(&mut self, own_files: usize, module: &str) -> Result<Vec<TraitSource>> {
+    pub(super) fn exported_traits(
+        &mut self,
+        own_files: usize,
+        module: &str,
+    ) -> Result<Vec<TraitSource>> {
         let mut traits = Vec::new();
         for index in 0..self.module.traits.len() {
             let (declaration, item) = self.module.traits[index];
@@ -112,14 +119,21 @@ impl<'a> Checker<'a> {
     /// `text` with each capitalized name that this module resolves to a type (its own or
     /// imported) respelled uniquely, and the table of those spellings. A name the trait declares
     /// itself, a trait, or anything this module does not know is left as written.
-    fn home_resolved(&mut self, text: &str, own: &str, module: &str) -> Result<(String, Vec<(String, usize)>)> {
+    fn home_resolved(
+        &mut self,
+        text: &str,
+        own: &str,
+        module: &str,
+    ) -> Result<(String, Vec<(String, usize)>)> {
         // `core.iter` -> `CoreIter`: a name made of letters alone is a type name to the lexer.
         let suffix: String = module
             .split(['.', '_'])
             .filter(|part| !part.is_empty())
             .map(|part| {
                 let mut chars = part.chars();
-                chars.next().map_or_else(String::new, |first| first.to_ascii_uppercase().to_string() + chars.as_str())
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_ascii_uppercase().to_string() + chars.as_str()
+                })
             })
             .collect();
         let mut output = String::with_capacity(text.len());
@@ -147,7 +161,12 @@ impl<'a> Checker<'a> {
                 && !self.module.traits.iter().any(|(t, _)| t.name.value == word);
             self.charge(self.module.type_names.len() + 1)?;
             let layout = if known {
-                self.module.type_names.iter().rev().find(|(n, _)| n == word).map(|(_, l)| *l)
+                self.module
+                    .type_names
+                    .iter()
+                    .rev()
+                    .find(|(n, _)| n == word)
+                    .map(|(_, l)| *l)
             } else {
                 None
             };

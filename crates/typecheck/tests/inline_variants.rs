@@ -33,7 +33,9 @@ fn a_variant_may_share_a_types_name_only_when_it_wraps() {
         "{CODE}check(n in 0 to 9) .Fine or .Code(Code):\n    when n < 5 then\n        return .Fine\n    return .Code(n as Code)\n"
     ));
     // Bare, `Code` is the type, a range: the result holds its numbers.
-    accepts(&format!("{CODE}check(n in 0 to 9) .Fine or Code:\n    when n < 5 then\n        return .Fine\n    return n as Code\n"));
+    accepts(&format!(
+        "{CODE}check(n in 0 to 9) .Fine or Code:\n    when n < 5 then\n        return .Fine\n    return n as Code\n"
+    ));
 }
 
 #[test]
@@ -56,7 +58,9 @@ fn a_duplicate_variant_is_refused() {
 fn the_variants_are_not_names_of_the_module() {
     // `Fine` is the function's variant, not a value of the module.
     refuses(
-        &format!("{CODE}check(n in 0 to 9) .Fine or .Failed(Code):\n    return .Fine\n\nuse_it: return .Fine\n"),
+        &format!(
+            "{CODE}check(n in 0 to 9) .Fine or .Failed(Code):\n    return .Fine\n\nuse_it: return .Fine\n"
+        ),
         SourceCheckError::UnknownName,
     );
 }
@@ -78,7 +82,10 @@ fn a_claim_the_returned_variant_does_not_meet_is_refused() {
     );
     let failure = run(&text).expect_err("n < 5 does not give n < 3");
     assert!(
-        matches!(failure.error, SourceCheckError::Unproved | SourceCheckError::Type),
+        matches!(
+            failure.error,
+            SourceCheckError::Unproved | SourceCheckError::Type
+        ),
         "{failure:?}"
     );
 }
@@ -200,7 +207,9 @@ check(n in 0 to 9) .Fine where (n < 5) or .Failed(Code) where (n >= 5):
 
 #[test]
 fn each_variants_claims_are_proved_at_its_own_return() {
-    accepts(&format!("{CLAIMED}use_it(n in 0 to 9) in 0 to 1: when check(n) is\n    .Fine then 0\n    .Failed(_) then 1\n"));
+    accepts(&format!(
+        "{CLAIMED}use_it(n in 0 to 9) in 0 to 1: when check(n) is\n    .Fine then 0\n    .Failed(_) then 1\n"
+    ));
     // Negative controls: a claim that is false where its variant is returned is refused, for
     // either variant.
     for wrong in [
@@ -211,7 +220,13 @@ fn each_variants_claims_are_proved_at_its_own_return() {
             "#unrestricted\nCode is in 0 to 9\n\n{wrong}\n    when n < 5 then\n        return .Fine\n    return .Failed(n as Code)\n"
         );
         let failure = run(&text).expect_err(&text);
-        assert!(matches!(failure.error, SourceCheckError::Unproved | SourceCheckError::Type), "{failure:?}");
+        assert!(
+            matches!(
+                failure.error,
+                SourceCheckError::Unproved | SourceCheckError::Type
+            ),
+            "{failure:?}"
+        );
     }
 }
 
@@ -229,17 +244,24 @@ fn make(header: &str, body: &str) -> String {
     format!("{SPAN}{header}:\n{body}")
 }
 
-const MAKE_BODY: &str = "    when n > 5 then\n        return .Failed\n    return .Made(Span(start: 0, length: n))\n";
+const MAKE_BODY: &str =
+    "    when n > 5 then\n        return .Failed\n    return .Made(Span(start: 0, length: n))\n";
 
 #[test]
 fn a_claim_over_a_named_payload_is_proved_and_assumed_per_variant() {
     let source = format!(
         "{}\nlength_of(n in 0 to 3) in 0 to 3: when make(n) is\n    .Made(found) then found.length\n    .Failed then 0\n",
-        make("make(n in 0 to 9) .Made(span Span) where (span.length = n) or .Failed", MAKE_BODY)
+        make(
+            "make(n in 0 to 9) .Made(span Span) where (span.length = n) or .Failed",
+            MAKE_BODY
+        )
     );
     accepts(&source);
     // Negative controls. The claim is false where the variant is returned:
-    let wrong = make("make(n in 0 to 9) .Made(span Span) where (span.length = 0) or .Failed", MAKE_BODY);
+    let wrong = make(
+        "make(n in 0 to 9) .Made(span Span) where (span.length = 0) or .Failed",
+        MAKE_BODY,
+    );
     assert!(run(&wrong).is_err(), "span.length = 0 does not hold");
     // An importer assumes the claim of the variant it matched.
     let client = "\
@@ -251,7 +273,10 @@ length_of(n in 0 to 3) in 0 to 3: when make(n) is
 ";
     let with_claim = module(
         "demo.spans",
-        &make("make(n in 0 to 9) .Made(span Span) where (span.length = n) or .Failed", MAKE_BODY),
+        &make(
+            "make(n in 0 to 9) .Made(span Span) where (span.length = n) or .Failed",
+            MAKE_BODY,
+        ),
         &[],
     )
     .expect("library");
@@ -262,16 +287,28 @@ length_of(n in 0 to 3) in 0 to 3: when make(n) is
 
 #[test]
 fn an_unnamed_payload_cannot_be_named_by_a_claim() {
-    let text = make("make(n in 0 to 9) .Made(Span) where (span.length = n) or .Failed", MAKE_BODY);
+    let text = make(
+        "make(n in 0 to 9) .Made(Span) where (span.length = n) or .Failed",
+        MAKE_BODY,
+    );
     let failure = run(&text).expect_err("no name for the payload");
     assert_eq!(failure.error, SourceCheckError::UnknownName, "{failure:?}");
 }
 
 #[test]
 fn field_names_are_unique_and_do_not_shadow_parameters() {
-    refuses(&make("make(n in 0 to 9) .Made(a Span, a Span) or .Failed", "    return .Failed\n"), SourceCheckError::Duplicate);
+    refuses(
+        &make(
+            "make(n in 0 to 9) .Made(a Span, a Span) or .Failed",
+            "    return .Failed\n",
+        ),
+        SourceCheckError::Duplicate,
+    );
     let detail = refuses(
-        &make("make(n in 0 to 9) .Made(n Span) where (n.length = 1) or .Failed", MAKE_BODY),
+        &make(
+            "make(n in 0 to 9) .Made(n Span) where (n.length = 1) or .Failed",
+            MAKE_BODY,
+        ),
         SourceCheckError::Duplicate,
     );
     assert!(detail.contains("name of a parameter"), "{detail}");
@@ -402,19 +439,25 @@ fn provider(header: &str, extra: &str) -> String {
 #[test]
 fn a_provider_must_repeat_the_traits_variants_and_claims() {
     // The same header conforms.
-    accepts(&provider("make(self, n in 0 to 9) .Fine or .Failed(Code) where (n >= 5)", ""));
+    accepts(&provider(
+        "make(self, n in 0 to 9) .Fine or .Failed(Code) where (n >= 5)",
+        "",
+    ));
     // Negative controls, each refused as `Type` (a mismatch with the trait), none as a crash.
     for wrong in [
-        "make(self, n in 0 to 9) .Fine or .Broken(Code) where (n >= 5)",    // wrong variant name
-        "make(self, n in 0 to 9) .Fine or .Failed(Plain) where (n >= 5)",   // wrong payload
-        "make(self, n in 0 to 9) .Fine",                                    // missing variant
-        "make(self, n in 0 to 9) .Failed(Code) or .Fine",                    // different order
-        "make(self, n in 0 to 9) .Fine or .Failed(Code) where (n >= 6)",     // claim mismatch
-        "make(self, n in 0 to 9) .Fine or .Failed(Code) or .Extra",           // extra variant
+        "make(self, n in 0 to 9) .Fine or .Broken(Code) where (n >= 5)", // wrong variant name
+        "make(self, n in 0 to 9) .Fine or .Failed(Plain) where (n >= 5)", // wrong payload
+        "make(self, n in 0 to 9) .Fine",                                 // missing variant
+        "make(self, n in 0 to 9) .Failed(Code) or .Fine",                // different order
+        "make(self, n in 0 to 9) .Fine or .Failed(Code) where (n >= 6)", // claim mismatch
+        "make(self, n in 0 to 9) .Fine or .Failed(Code) or .Extra",      // extra variant
     ] {
         let failure = run(&provider(wrong, "")).expect_err(wrong);
         assert!(
-            matches!(failure.error, SourceCheckError::Type | SourceCheckError::MissingBody),
+            matches!(
+                failure.error,
+                SourceCheckError::Type | SourceCheckError::MissingBody
+            ),
             "{wrong}: {failure:?}"
         );
     }
@@ -471,12 +514,8 @@ main in 0 to 1:
     return rank(Plain, Plain(k: 1), 7)
 ";
     let source = parser::parse_strict(client).unwrap();
-    let result = typecheck::check_module_diagnostic(
-        "app.client",
-        &source,
-        &[&library],
-        Limits::default(),
-    );
+    let result =
+        typecheck::check_module_diagnostic("app.client", &source, &[&library], Limits::default());
     if let Err(failure) = result {
         panic!("{failure:?}");
     }
@@ -497,7 +536,9 @@ fn a_variant_field_may_be_typed_by_a_type_parameter_or_a_range() {
         SourceCheckError::Type,
     );
     // Inline results declare them too.
-    accepts("check(n in 0 to 9) .Fine(count in 0 to 9) or .Failed(code in 1 to 3):\n    return .Fine(n)\n");
+    accepts(
+        "check(n in 0 to 9) .Fine(count in 0 to 9) or .Failed(code in 1 to 3):\n    return .Fine(n)\n",
+    );
 }
 
 #[test]
@@ -530,7 +571,10 @@ rank(kind has Maker(Code), m kind) in 0 to 9: return when m.make(4 as Code) is
     accepts(text);
     // Negative controls: a payload other than the provision's argument, and a provision that
     // does not give the trait its parameter.
-    let wrong = text.replace("make(self, value Code) .Made(Code) or .Empty:", "make(self, value Code) .Made(Wide) or .Empty:");
+    let wrong = text.replace(
+        "make(self, value Code) .Made(Code) or .Empty:",
+        "make(self, value Code) .Made(Wide) or .Empty:",
+    );
     assert!(run(&wrong).is_err());
     let bare = text.replace("Plain has Maker(Code)", "Plain has Maker");
     assert!(run(&bare).is_err());

@@ -38,10 +38,12 @@ fn the_receiver_is_moved_by_a_method_that_takes_self() {
 #[test]
 fn a_method_result_keeps_the_receivers_type_arguments() {
     // The swapped pair is a Pair of the same element, not of something else.
-    assert!(check(&format!(
-        "{PAIR}Other has\nwrong(element, p Pair(element)) Other: p.swap()\n"
-    ))
-    .is_err());
+    assert!(
+        check(&format!(
+            "{PAIR}Other has\nwrong(element, p Pair(element)) Other: p.swap()\n"
+        ))
+        .is_err()
+    );
 }
 
 #[test]

@@ -160,7 +160,10 @@ pub(super) struct ProofState<'a> {
     /// The position of the variant this world returned, among the written ones.
     pub(super) exit_variant: Option<usize>,
     /// The transitions a caller learns where each member is matched.
-    pub(super) variant_effects: Vec<(SourceType, Vec<(postconditions::PlacePath, postconditions::ClauseExpr)>)>,
+    pub(super) variant_effects: Vec<(
+        SourceType,
+        Vec<(postconditions::PlacePath, postconditions::ClauseExpr)>,
+    )>,
     /// The function's `where` claims over its parameters and its result, as constraints a
     /// caller assumes after the call (the result is the slot after the parameters).
     pub(super) postconditions: Vec<contracts::Constraint>,

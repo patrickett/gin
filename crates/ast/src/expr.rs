@@ -110,10 +110,16 @@ pub struct IsTest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Argument {
     Positional(Expression),
-    Named { name: Name, value: Expression },
+    Named {
+        name: Name,
+        value: Expression,
+    },
     /// `name Type`, a payload field declared in place: `Reserved(storage Vacant(x))` in an `or`
     /// list or an inline result header. Not a value; the checker reads it in type position only.
-    Typed { name: Name, annotation: Expression },
+    Typed {
+        name: Name,
+        annotation: Expression,
+    },
 }
 
 /// Literal token categories, not runtime types or decoded constant values.

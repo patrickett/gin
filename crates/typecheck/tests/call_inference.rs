@@ -79,10 +79,7 @@ fn the_claim_is_checked_against_the_inferred_number() {
 
 #[test]
 fn the_expected_type_fills_what_the_arguments_leave_open() {
-    check(&with(
-        "make() Meter(16):\n    return Meter.start()",
-    ))
-    .unwrap();
+    check(&with("make() Meter(16):\n    return Meter.start()")).unwrap();
     check(&with(
         "make():\n    m Meter(16): Meter.start()\n    Meter(used) := m\n    return",
     ))
@@ -168,7 +165,13 @@ Cell(element, capacity Length) has
 ";
     check(source).unwrap();
     // The abstract number is that number, not another.
-    assert!(check(&source.replace("Self:\n        return Cell.over", "Cell(element, 8):\n        return Cell.over")).is_err());
+    assert!(
+        check(&source.replace(
+            "Self:\n        return Cell.over",
+            "Cell(element, 8):\n        return Cell.over"
+        ))
+        .is_err()
+    );
 }
 
 const BOUND: &str = "\
@@ -192,9 +195,14 @@ Wrapped(element has Release) has
 
 #[test]
 fn the_bound_is_checked_after_inference() {
-    check(&format!("{BOUND}hold(v Good) Wrapped(Good): Wrapped.around(v)\n")).unwrap();
+    check(&format!(
+        "{BOUND}hold(v Good) Wrapped(Good): Wrapped.around(v)\n"
+    ))
+    .unwrap();
     assert_eq!(
-        check(&format!("{BOUND}hold(v Bad) Wrapped(Bad): Wrapped.around(v)\n")),
+        check(&format!(
+            "{BOUND}hold(v Bad) Wrapped(Bad): Wrapped.around(v)\n"
+        )),
         Err(SourceCheckError::Type)
     );
 }
@@ -260,26 +268,33 @@ nothing(element) Slot(element): .Empty
 #[test]
 fn the_explicit_free_function_style_is_unchanged() {
     check(&format!("{FREE}use_it(b Byte) Byte: identity(Byte, b)\n")).unwrap();
-    assert!(check(&format!("{FREE}use_it(b Byte) Length: identity(Length, b)\n")).is_err());
+    assert!(
+        check(&format!(
+            "{FREE}use_it(b Byte) Length: identity(Length, b)\n"
+        ))
+        .is_err()
+    );
 }
 
 #[test]
 fn a_free_function_may_omit_its_leading_type_argument() {
     check(&format!("{FREE}use_it(b Byte) Byte: identity(b)\n")).unwrap();
-    check(&format!("{FREE}use_it(a Byte, b Byte) Pair(Byte): both(a, b)\n")).unwrap();
-}
-
-#[test]
-fn a_free_function_takes_the_omitted_type_from_the_expected_type() {
     check(&format!(
-        "{FREE}use_it() Slot(Byte): nothing()\n"
+        "{FREE}use_it(a Byte, b Byte) Pair(Byte): both(a, b)\n"
     ))
     .unwrap();
 }
 
 #[test]
+fn a_free_function_takes_the_omitted_type_from_the_expected_type() {
+    check(&format!("{FREE}use_it() Slot(Byte): nothing()\n")).unwrap();
+}
+
+#[test]
 fn an_omitted_type_nothing_determines_is_named() {
-    let message = detail(&format!("{FREE}use_it():\n    p := nothing()\n    return\n"));
+    let message = detail(&format!(
+        "{FREE}use_it():\n    p := nothing()\n    return\n"
+    ));
     assert!(message.contains("`element`"), "{message}");
 }
 
@@ -298,5 +313,10 @@ fn the_inferred_type_may_be_the_callers_generic() {
 
 #[test]
 fn too_many_arguments_stay_an_error() {
-    assert!(check(&format!("{FREE}use_it(b Byte) Byte: identity(Byte, b, b)\n")).is_err());
+    assert!(
+        check(&format!(
+            "{FREE}use_it(b Byte) Byte: identity(Byte, b, b)\n"
+        ))
+        .is_err()
+    );
 }

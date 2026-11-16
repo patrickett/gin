@@ -120,7 +120,12 @@ pub fn check_recovering(
 }
 
 fn stopped(failures: Vec<Recovered>, removed: Vec<Removal>, reason: String) -> ModuleRecovery {
-    ModuleRecovery { checked: None, failures, removed, stopped: Some(reason) }
+    ModuleRecovery {
+        checked: None,
+        failures,
+        removed,
+        stopped: Some(reason),
+    }
 }
 
 /// The file and top-level declaration whose range holds the failure's span.
@@ -161,7 +166,11 @@ pub fn declaration_ranges(file: &SourceFile) -> Vec<DeclRange> {
             }
         };
         let decl_start = marker.take().unwrap_or(start);
-        out.push(DeclRange { name, start: decl_start, end });
+        out.push(DeclRange {
+            name,
+            start: decl_start,
+            end,
+        });
     }
     out
 }
@@ -180,9 +189,6 @@ pub fn blank_source_range(text: &str, start: usize, end: usize) -> String {
     }
     let out = String::from_utf8(out).expect("replacing UTF-8 bytes with ASCII preserves UTF-8");
     assert_eq!(out.len(), text.len());
-    assert_eq!(
-        out.matches('\n').count(),
-        text.matches('\n').count()
-    );
+    assert_eq!(out.matches('\n').count(), text.matches('\n').count());
     out
 }

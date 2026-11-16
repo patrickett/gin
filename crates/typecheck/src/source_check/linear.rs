@@ -121,7 +121,12 @@ impl<'a> Checker<'a> {
                 .then(|| value.lower.to_i128())
                 .flatten()
         };
-        let (first, second) = match (left.identity, right.identity, constant(left), constant(right)) {
+        let (first, second) = match (
+            left.identity,
+            right.identity,
+            constant(left),
+            constant(right),
+        ) {
             (Some(l), Some(r), _, _) => (l, Operand::Identity(r)),
             (Some(l), None, _, Some(c)) => (l, Operand::Constant(c)),
             // `c + x` is `x + c`; `c - x` is `x + result = c`, a reflected definition.
@@ -167,7 +172,11 @@ impl<'a> Checker<'a> {
 
     /// The rows describing the numbers related to `roots`, and those numbers. `None` when the
     /// component is too large, or a bound does not fit the elimination's integers.
-    fn linear_system(&mut self, roots: &[u32], extra: usize) -> Result<Option<(Vec<u32>, Vec<Row>)>> {
+    fn linear_system(
+        &mut self,
+        roots: &[u32],
+        extra: usize,
+    ) -> Result<Option<(Vec<u32>, Vec<Row>)>> {
         let mut variables: Vec<u32> = Vec::new();
         for root in roots {
             if !variables.contains(root) {
@@ -212,7 +221,10 @@ impl<'a> Checker<'a> {
             for (index, c) in entries {
                 coefficients[*index] += *c;
             }
-            Row { coefficients, bound }
+            Row {
+                coefficients,
+                bound,
+            }
         };
         self.charge(variables.len() * 2)?;
         for (index, id) in variables.iter().enumerate() {
@@ -221,7 +233,10 @@ impl<'a> Checker<'a> {
                     rows.push(row(&[(index, 1)], upper));
                 }
                 if let Some(lower) = lower.to_i128() {
-                    rows.push(row(&[(index, -1)], lower.checked_neg().ok_or(SourceCheckError::Overflow)?));
+                    rows.push(row(
+                        &[(index, -1)],
+                        lower.checked_neg().ok_or(SourceCheckError::Overflow)?,
+                    ));
                 }
             }
         }
@@ -245,14 +260,20 @@ impl<'a> Checker<'a> {
                 Operand::Constant(c) if d.reflect => {
                     // result + left = c
                     rows.push(row(&[(result, 1), (left, 1)], c));
-                    rows.push(row(&[(result, -1), (left, -1)], c.checked_neg().ok_or(SourceCheckError::Overflow)?));
+                    rows.push(row(
+                        &[(result, -1), (left, -1)],
+                        c.checked_neg().ok_or(SourceCheckError::Overflow)?,
+                    ));
                 }
                 Operand::Constant(c) => {
                     let c = if d.subtract { c.checked_neg() } else { Some(c) }
                         .ok_or(SourceCheckError::Overflow)?;
                     // result - left = c
                     rows.push(row(&[(result, 1), (left, -1)], c));
-                    rows.push(row(&[(result, -1), (left, 1)], c.checked_neg().ok_or(SourceCheckError::Overflow)?));
+                    rows.push(row(
+                        &[(result, -1), (left, 1)],
+                        c.checked_neg().ok_or(SourceCheckError::Overflow)?,
+                    ));
                 }
             }
         }
@@ -277,7 +298,11 @@ impl<'a> Checker<'a> {
 
     /// The tightest interval for variable `target` that the rows imply, by eliminating every
     /// other variable. `None` when elimination gave up or the rows contradict each other.
-    fn project(&mut self, mut rows: Vec<Row>, target: usize) -> Result<Option<(Option<i128>, Option<i128>)>> {
+    fn project(
+        &mut self,
+        mut rows: Vec<Row>,
+        target: usize,
+    ) -> Result<Option<(Option<i128>, Option<i128>)>> {
         let width = rows.first().map_or(0, |row| row.coefficients.len());
         let mut remaining: Vec<usize> = (0..width).filter(|v| *v != target).collect();
         rows = Self::merge_rows(rows);
@@ -318,9 +343,11 @@ impl<'a> Checker<'a> {
                         bound: 0,
                     };
                     for i in 0..width {
-                        let value = p.coefficients[i]
-                            .checked_mul(b)
-                            .and_then(|x| n.coefficients[i].checked_mul(a).and_then(|y| x.checked_add(y)));
+                        let value = p.coefficients[i].checked_mul(b).and_then(|x| {
+                            n.coefficients[i]
+                                .checked_mul(a)
+                                .and_then(|y| x.checked_add(y))
+                        });
                         let Some(value) = value else { return Ok(None) };
                         combined.coefficients[i] = value;
                     }
@@ -370,10 +397,17 @@ impl<'a> Checker<'a> {
                     if a.bound.checked_add(b.bound) != Some(0) {
                         continue;
                     }
-                    if !a.coefficients.iter().zip(&b.coefficients).all(|(x, y)| x.checked_neg() == Some(*y)) {
+                    if !a
+                        .coefficients
+                        .iter()
+                        .zip(&b.coefficients)
+                        .all(|(x, y)| x.checked_neg() == Some(*y))
+                    {
                         continue;
                     }
-                    if let Some(v) = (0..width).find(|v| *v != target && a.coefficients[*v].abs() == 1) {
+                    if let Some(v) =
+                        (0..width).find(|v| *v != target && a.coefficients[*v].abs() == 1)
+                    {
                         found = Some((i, j, v));
                         break 'search;
                     }
@@ -399,12 +433,19 @@ impl<'a> Checker<'a> {
                 let factor = c * e_v;
                 let mut replaced = row.clone();
                 for k in 0..width {
-                    match equation.coefficients[k].checked_mul(factor).and_then(|x| row.coefficients[k].checked_sub(x)) {
+                    match equation.coefficients[k]
+                        .checked_mul(factor)
+                        .and_then(|x| row.coefficients[k].checked_sub(x))
+                    {
                         Some(value) => replaced.coefficients[k] = value,
                         None => overflow = true,
                     }
                 }
-                match equation.bound.checked_mul(factor).and_then(|x| row.bound.checked_sub(x)) {
+                match equation
+                    .bound
+                    .checked_mul(factor)
+                    .and_then(|x| row.bound.checked_sub(x))
+                {
                     Some(bound) => replaced.bound = bound,
                     None => overflow = true,
                 }
@@ -419,7 +460,11 @@ impl<'a> Checker<'a> {
 
     /// Rows with the same coefficients collapse to the one with the smallest bound.
     fn merge_rows(mut rows: Vec<Row>) -> Vec<Row> {
-        rows.sort_by(|a, b| a.coefficients.cmp(&b.coefficients).then(a.bound.cmp(&b.bound)));
+        rows.sort_by(|a, b| {
+            a.coefficients
+                .cmp(&b.coefficients)
+                .then(a.bound.cmp(&b.bound))
+        });
         rows.dedup_by(|later, earlier| later.coefficients == earlier.coefficients);
         rows
     }
@@ -429,7 +474,10 @@ impl<'a> Checker<'a> {
         let Some((variables, rows)) = self.linear_system(&[identity], 0)? else {
             return Ok(None);
         };
-        let target = variables.iter().position(|v| *v == identity).ok_or(SourceCheckError::Type)?;
+        let target = variables
+            .iter()
+            .position(|v| *v == identity)
+            .ok_or(SourceCheckError::Type)?;
         Ok(match self.project(rows, target)? {
             Some((Some(lower), Some(upper))) => Some((I256::from(lower), I256::from(upper))),
             _ => None,
@@ -459,8 +507,14 @@ impl<'a> Checker<'a> {
         equal[l] -= 1;
         equal[r] += 1;
         let negated: Vec<i128> = equal.iter().map(|c| -c).collect();
-        rows.push(Row { coefficients: equal, bound: 0 });
-        rows.push(Row { coefficients: negated, bound: 0 });
+        rows.push(Row {
+            coefficients: equal,
+            bound: 0,
+        });
+        rows.push(Row {
+            coefficients: negated,
+            bound: 0,
+        });
         let Some((lower, upper)) = self.project(rows, d)? else {
             return Ok(false);
         };
@@ -483,7 +537,12 @@ impl<'a> Checker<'a> {
                 .then(|| value.lower.to_i128())
                 .flatten()
         };
-        let (first, second) = match (left.identity, right.identity, constant(left), constant(right)) {
+        let (first, second) = match (
+            left.identity,
+            right.identity,
+            constant(left),
+            constant(right),
+        ) {
             (Some(l), Some(r), _, _) => (l, Operand::Identity(r)),
             (Some(l), None, _, Some(c)) => (l, Operand::Constant(c)),
             (None, Some(r), Some(c), _) => (r, Operand::Constant(c)),

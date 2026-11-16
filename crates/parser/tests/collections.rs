@@ -333,11 +333,7 @@ fn for_and_while_require_do_and_retain_missing_keyword_body_and_later_declaratio
                 format!("{header}{keyword}\n    local := 1\n    return local\nlater := 2\n");
             let output = parser::parse(&source).unwrap();
             assert_eq!(output.has_errors(), !written, "{source}");
-            assert_eq!(
-                parser::parse_strict(&source).is_ok(),
-                written,
-                "{source}"
-            );
+            assert_eq!(parser::parse_strict(&source).is_ok(), written, "{source}");
             let Item::Expression(expression) = &output.file.items[0].value else {
                 panic!("loop retained")
             };

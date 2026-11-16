@@ -18,7 +18,9 @@ fn a_bare_name_declares_a_type_parameter() {
 
 #[test]
 fn it_means_the_same_as_the_explicit_kind() {
-    let bare = format!("{PAIR}swap(element, p Pair(element)) Pair(element):\n    Pair(left, right) := p\n    Pair(left: right, right: left)\n");
+    let bare = format!(
+        "{PAIR}swap(element, p Pair(element)) Pair(element):\n    Pair(left, right) := p\n    Pair(left: right, right: left)\n"
+    );
     let explicit = bare.replace("swap(element,", "swap(element Type,");
     check(&bare).unwrap();
     check(&explicit).unwrap();

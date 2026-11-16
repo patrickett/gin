@@ -19,8 +19,7 @@ fn a_guard_that_returns_checks() {
 /// The rest of the body knows the guard failed: `n >= 2`, so `n - 2` stays inside `0 to 7`.
 #[test]
 fn the_negated_guard_holds_after_it() {
-    let source =
-        "f(n in 0 to 9) in 0 to 7:\n    when n < 2 then return 0\n    return n - 2\n";
+    let source = "f(n in 0 to 9) in 0 to 7:\n    when n < 2 then return 0\n    return n - 2\n";
     let checked = check(source);
     assert!(checked.is_ok(), "{:?}", checked.err());
 }
@@ -172,7 +171,8 @@ fn a_known_call_folds_through_the_guard() {
 /// `a or b`: when it fails both comparisons failed, so `n` lies in `2 to 7`.
 #[test]
 fn a_failed_or_negates_every_comparison() {
-    let source = "f(n in 0 to 9) in 0 to 5:\n    when n < 2 or n > 7 then return 0\n    return n - 2\n";
+    let source =
+        "f(n in 0 to 9) in 0 to 5:\n    when n < 2 or n > 7 then return 0\n    return n - 2\n";
     let checked = check(source);
     assert!(checked.is_ok(), "{:?}", checked.err());
 }
@@ -203,8 +203,7 @@ fn a_failed_and_gains_no_fact() {
 
 #[test]
 fn mixing_and_with_or_is_not_yet_supported() {
-    let source =
-        "f(n in 0 to 9) in 0 to 9:\n    when n < 2 or n > 7 and n < 9 then return 0\n    return n\n";
+    let source = "f(n in 0 to 9) in 0 to 9:\n    when n < 2 or n > 7 and n < 9 then return 0\n    return n\n";
     assert!(matches!(check(source), Err(SourceCheckError::Unsupported)));
 }
 
@@ -224,7 +223,9 @@ fn a_long_or_stays_linear() {
 fn and_and_or_conditions_are_recorded() {
     for condition in ["n < 2 or n > 7", "n > 2 and n < 6"] {
         let kinds = recorded(
-            &format!("f(n in 0 to 9) in 0 to 9:\n    when {condition} then return 0\n    return n\n"),
+            &format!(
+                "f(n in 0 to 9) in 0 to 9:\n    when {condition} then return 0\n    return n\n"
+            ),
             "f",
         )
         .expect("the body is recorded");

@@ -421,9 +421,7 @@ fn local_bindings_stay_inside_the_source_body() {
         &mut file,
         "return count",
         0,
-        Statement::Return(ReturnStatement {
-            value: Some(value),
-        }),
+        Statement::Return(ReturnStatement { value: Some(value) }),
     );
     let block = Block {
         statements: vec![binding, returned],
@@ -443,9 +441,7 @@ fn returns_stay_in_body_order_including_unreachable_syntax() {
         &mut file,
         "return 1",
         0,
-        Statement::Return(ReturnStatement {
-            value: Some(value),
-        }),
+        Statement::Return(ReturnStatement { value: Some(value) }),
     );
     let hole = node(&mut file, "#todo", 0, Expr::Hole);
     let hole = Spanned::new(Statement::Expression(hole.clone()), hole.span_id);
@@ -502,9 +498,7 @@ fn bare_return_is_not_a_synthesized_unit_expression() {
         &mut file,
         "return",
         0,
-        Statement::Return(ReturnStatement {
-            value: None,
-        }),
+        Statement::Return(ReturnStatement { value: None }),
     );
     let Statement::Return(returned) = &statement.value else {
         panic!("expected the written return");

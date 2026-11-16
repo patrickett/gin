@@ -26,9 +26,18 @@ fn pipe(program: &str, arguments: &[&str], input: &str) -> String {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
     let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "{program}: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{program}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     String::from_utf8(output.stdout).unwrap()
 }
 
@@ -58,7 +67,11 @@ fn run_every_input(source: &str, function: &str, expected: impl Fn(i64) -> i64) 
     let file = directory.path().join("lowered.ll");
     std::fs::write(&file, llvm).unwrap();
     for n in 0..=9i64 {
-        let status = Command::new("lli").arg(&file).args(vec!["x"; n as usize]).status().unwrap();
+        let status = Command::new("lli")
+            .arg(&file)
+            .args(vec!["x"; n as usize])
+            .status()
+            .unwrap();
         assert_eq!(status.code(), Some(expected(n) as i32), "{function}({n})");
     }
 }

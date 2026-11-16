@@ -489,7 +489,11 @@ impl<'a> Checker<'a> {
                     let Expr::Chain(chain) = &expression.value else {
                         return Err(SourceCheckError::Malformed);
                     };
-                    pending.push(EvalTask::Expression(&chain.arms[index].value.value, expected, false));
+                    pending.push(EvalTask::Expression(
+                        &chain.arms[index].value.value,
+                        expected,
+                        false,
+                    ));
                 } else {
                     pending.push(EvalTask::Chain(expression, index + 1, expected));
                 }

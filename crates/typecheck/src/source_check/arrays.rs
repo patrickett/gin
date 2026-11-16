@@ -628,7 +628,9 @@ mod tests {
                 check_module("client", &source, &[&library], crate::Limits::default()).unwrap_err(),
                 SourceCheckError::Type
             );
-            let source = parser::parse_strict(&format!("{client}    .C then .Seen\n  return seen\n")).unwrap();
+            let source =
+                parser::parse_strict(&format!("{client}    .C then .Seen\n  return seen\n"))
+                    .unwrap();
             let module =
                 check_module("client", &source, &[&library], crate::Limits::default()).unwrap();
             assert_eq!(module.summaries("observe").len(), 1);

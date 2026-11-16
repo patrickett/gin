@@ -15,9 +15,7 @@ fn bare_return_sequence_queries_keep_commas_without_synthetic_delimiters() {
     let value = Spanned::with_range(&mut spans, Expr::Sequence(Box::new(sequence)), 7..10);
     let statement = Spanned::with_range(
         &mut spans,
-        Statement::Return(ReturnStatement {
-            value: Some(value),
-        }),
+        Statement::Return(ReturnStatement { value: Some(value) }),
         0..text.len(),
     );
     let expression = Spanned::with_range(

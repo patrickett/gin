@@ -39,10 +39,12 @@ fn a_released_value_cannot_be_used_again() {
 
 #[test]
 fn an_unbounded_parameter_has_no_methods() {
-    assert!(check(&format!(
-        "{RELEASE}dispose(element, value element):\n    element.release(value)\n    return\n"
-    ))
-    .is_err());
+    assert!(
+        check(&format!(
+            "{RELEASE}dispose(element, value element):\n    element.release(value)\n    return\n"
+        ))
+        .is_err()
+    );
 }
 
 #[test]

@@ -6,12 +6,15 @@
 //! a local with its annotation. All numbers (size, alignment, offsets, registers, values) are
 //! the checker's and lowering's, through `ginterpreter::inspect`.
 
+use ast::{
+    BinaryOperator, Expr, Expression, Item, LiteralKind, SourceFile, SyntaxNodeKind, TypeBody,
+    TypeMember,
+};
 use ginterpreter::check::{Checked, HoleInfo, check_text};
 use ginterpreter::inspect::{inspect, value_of_function};
 use ginterpreter::source::{Decl, Member, ParamInfo, declarations};
 use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind};
 use serde_json::Value as Json;
-use ast::{BinaryOperator, Expr, Expression, Item, LiteralKind, SourceFile, SyntaxNodeKind, TypeBody, TypeMember};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -76,24 +79,42 @@ fn unions(syntax: &SourceFile, decls: &[Decl]) -> Vec<Union> {
         .items
         .iter()
         .filter_map(|item| {
-            let Item::Type(declaration) = &item.value else { return None };
-            let TypeBody::Is(body) = &declaration.body.value else { return None };
+            let Item::Type(declaration) = &item.value else {
+                return None;
+            };
+            let TypeBody::Is(body) = &declaration.body.value else {
+                return None;
+            };
             let mut arms = Vec::new();
             or_arms(body, &mut arms);
             if arms.len() < 2 {
                 return None;
             }
-            let variants: Vec<Variant> = arms.into_iter().filter_map(|arm| variant(syntax, arm)).collect();
+            let variants: Vec<Variant> = arms
+                .into_iter()
+                .filter_map(|arm| variant(syntax, arm))
+                .collect();
             let name = declaration.name.value.clone();
-            let start = decls.iter().find(|d| d.name == name && d.kind == "type").map_or_else(|| syntax.span_table.get(item.span_id).start(), |d| d.start);
-            Some(Union { name, start, variants })
+            let start = decls
+                .iter()
+                .find(|d| d.name == name && d.kind == "type")
+                .map_or_else(|| syntax.span_table.get(item.span_id).start(), |d| d.start);
+            Some(Union {
+                name,
+                start,
+                variants,
+            })
         })
         .collect()
 }
 
 fn or_arms<'a>(expression: &'a Expression, arms: &mut Vec<&'a Expression>) {
     match &expression.value {
-        Expr::Binary { left, operator, right } if operator.value == BinaryOperator::Or => {
+        Expr::Binary {
+            left,
+            operator,
+            right,
+        } if operator.value == BinaryOperator::Or => {
             or_arms(left, arms);
             or_arms(right, arms);
         }
@@ -111,11 +132,25 @@ fn variant(syntax: &SourceFile, arm: &Expression) -> Option<Variant> {
         Expr::Case { name, .. } => name.as_ref(),
         _ => head,
     };
-    let Expr::Name(name) = &head.value else { return None };
+    let Expr::Name(name) = &head.value else {
+        return None;
+    };
     let name_span = syntax.span_table.get(head.span_id);
-    let written = syntax.span_table.get(arm.span_id).extract(&syntax.text).split_whitespace().collect::<Vec<_>>().join(" ");
+    let written = syntax
+        .span_table
+        .get(arm.span_id)
+        .extract(&syntax.text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     let arm_start = syntax.span_table.get(arm.span_id).start();
-    Some(Variant { arm_start, name: name.to_string(), name_start: name_span.start(), name_end: name_span.end(), written })
+    Some(Variant {
+        arm_start,
+        name: name.to_string(),
+        name_start: name_span.start(),
+        name_end: name_span.end(),
+        written,
+    })
 }
 
 impl HoverState {
@@ -212,8 +247,13 @@ fn inspection_cache(checked: &Checked, decls: &[Decl]) -> BTreeMap<String, OnceL
 }
 
 fn module_path(file: &Path) -> String {
-    let stem = || file.file_stem().map_or_else(|| "main".to_owned(), |s| s.to_string_lossy().into_owned());
-    let Some(root) = package_root(file) else { return stem() };
+    let stem = || {
+        file.file_stem()
+            .map_or_else(|| "main".to_owned(), |s| s.to_string_lossy().into_owned())
+    };
+    let Some(root) = package_root(file) else {
+        return stem();
+    };
     let name = ::package::Package::open(&root).map_or_else(
         |_| {
             root.file_name()
@@ -221,8 +261,16 @@ fn module_path(file: &Path) -> String {
         },
         |p| p.name().to_owned(),
     );
-    let below = file.parent().and_then(|dir| dir.strip_prefix(&root).ok()).into_iter().flat_map(Path::components).map(|c| c.as_os_str().to_string_lossy().into_owned());
-    std::iter::once(name).chain(below).collect::<Vec<_>>().join(".")
+    let below = file
+        .parent()
+        .and_then(|dir| dir.strip_prefix(&root).ok())
+        .into_iter()
+        .flat_map(Path::components)
+        .map(|c| c.as_os_str().to_string_lossy().into_owned());
+    std::iter::once(name)
+        .chain(below)
+        .collect::<Vec<_>>()
+        .join(".")
 }
 
 impl HoverState {
@@ -230,7 +278,9 @@ impl HoverState {
     fn home(&self, container: Option<String>) -> String {
         match container.as_deref() {
             None | Some("main") => self.module.clone(),
-            Some(c) => c.strip_prefix("main.").map_or_else(|| c.to_owned(), |rest| format!("{}.{rest}", self.module)),
+            Some(c) => c
+                .strip_prefix("main.")
+                .map_or_else(|| c.to_owned(), |rest| format!("{}.{rest}", self.module)),
         }
     }
 }
@@ -242,8 +292,18 @@ pub fn word_at(text: &str, offset: usize) -> Option<(usize, usize)> {
     if !text.is_char_boundary(offset) {
         return None;
     }
-    let start = text[..offset].char_indices().rev().take_while(|(_, c)| is_word(*c)).last().map_or(offset, |(i, _)| i);
-    let end = offset + text[offset..].char_indices().take_while(|(_, c)| is_word(*c)).last().map_or(0, |(i, c)| i + c.len_utf8());
+    let start = text[..offset]
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| is_word(*c))
+        .last()
+        .map_or(offset, |(i, _)| i);
+    let end = offset
+        + text[offset..]
+            .char_indices()
+            .take_while(|(_, c)| is_word(*c))
+            .last()
+            .map_or(0, |(i, c)| i + c.len_utf8());
     let word = &text[start..end];
     (!word.is_empty() && !word.starts_with(|c: char| c.is_ascii_digit())).then_some((start, end))
 }
@@ -266,42 +326,86 @@ fn in_string(syntax: &SourceFile, offset: usize) -> bool {
 }
 
 pub fn hover(state: &HoverState, text: &str, index: &LineIndex, offset: usize) -> Option<Hover> {
-    if state.syntax.as_ref().is_some_and(|s| in_comment(s, offset) || in_string(s, offset)) {
+    if state
+        .syntax
+        .as_ref()
+        .is_some_and(|s| in_comment(s, offset) || in_string(s, offset))
+    {
         return None;
     }
     // A `#todo` hole: the type it stands for and what is known there.
-    if let Some(hole) = state.original.holes.iter().find(|h| h.span.byte_start <= offset && offset <= h.span.byte_end) {
-        return Some(markup(hole_markdown(hole), index.range(text, hole.span.byte_start, hole.span.byte_end)));
+    if let Some(hole) = state
+        .original
+        .holes
+        .iter()
+        .find(|h| h.span.byte_start <= offset && offset <= h.span.byte_end)
+    {
+        return Some(markup(
+            hole_markdown(hole),
+            index.range(text, hole.span.byte_start, hole.span.byte_end),
+        ));
     }
-    if text.get(offset..).is_some_and(|rest| rest.starts_with('#')) && word_at(text, offset).is_none() {
+    if text.get(offset..).is_some_and(|rest| rest.starts_with('#'))
+        && word_at(text, offset).is_none()
+    {
         let (_, end) = word_at(text, offset + 1)?;
-        return marker_markdown(text, offset, end).map(|(body, end)| markup(body, index.range(text, offset, end)));
+        return marker_markdown(text, offset, end)
+            .map(|(body, end)| markup(body, index.range(text, offset, end)));
     }
     let (start, end) = word_at(text, offset)?;
     let written = &text[start..end];
     let range = index.range(text, start, end);
     if text[..start].ends_with('#')
-        && let Some((body, end)) = marker_markdown(text, start - 1, end) {
-            return Some(markup(body, index.range(text, start - 1, end)));
-        }
+        && let Some((body, end)) = marker_markdown(text, start - 1, end)
+    {
+        return Some(markup(body, index.range(text, start - 1, end)));
+    }
     if let Some(body) = local_binding(state, written, offset) {
         return Some(markup(body, range));
     }
-    let at_variant = state.unions.iter().find_map(|u| u.variants.iter().find(|v| v.name_start <= offset && offset <= v.name_end).map(|v| (u, v)));
+    let at_variant = state.unions.iter().find_map(|u| {
+        u.variants
+            .iter()
+            .find(|v| v.name_start <= offset && offset <= v.name_end)
+            .map(|v| (u, v))
+    });
     if let Some((union, variant)) = at_variant {
-        return Some(markup(variant_card(state, union, variant).markdown(), range));
+        return Some(markup(
+            variant_card(state, union, variant).markdown(),
+            range,
+        ));
     }
     if let Some((ty, member)) = method_declared_at(state, text, written, offset) {
-        return Some(markup(method_card(state, text, ty, member).markdown(), range));
+        return Some(markup(
+            method_card(state, text, ty, member).markdown(),
+            range,
+        ));
     }
-    let qualifier = text[..start].strip_suffix('.').map(|before| &before[word_at(before, before.len()).map_or(before.len(), |(s, _)| s)..]);
+    let qualifier = text[..start]
+        .strip_suffix('.')
+        .map(|before| &before[word_at(before, before.len()).map_or(before.len(), |(s, _)| s)..]);
     if let Some(qualifier) = qualifier {
-        let qualified_variant = state.unions.iter().filter(|u| u.name == qualifier).find_map(|u| u.variants.iter().find(|v| v.name == written).map(|v| (u, v)));
+        let qualified_variant = state
+            .unions
+            .iter()
+            .filter(|u| u.name == qualifier)
+            .find_map(|u| {
+                u.variants
+                    .iter()
+                    .find(|v| v.name == written)
+                    .map(|v| (u, v))
+            });
         if let Some((union, variant)) = qualified_variant {
-            return Some(markup(variant_card(state, union, variant).markdown(), range));
+            return Some(markup(
+                variant_card(state, union, variant).markdown(),
+                range,
+            ));
         }
         if let Some((ty, member)) = method_named(state, written, owning_type(state, offset)) {
-            return Some(markup(method_card(state, text, ty, member).markdown(), range));
+            return Some(markup(
+                method_card(state, text, ty, member).markdown(),
+                range,
+            ));
         }
     }
     let word = match written {
@@ -312,10 +416,19 @@ pub fn hover(state: &HoverState, text: &str, index: &LineIndex, offset: usize) -
         return Some(markup(card.markdown(), range));
     }
     if let Some((ty, member)) = method_named(state, word, owning_type(state, offset)) {
-        return Some(markup(method_card(state, text, ty, member).markdown(), range));
+        return Some(markup(
+            method_card(state, text, ty, member).markdown(),
+            range,
+        ));
     }
-    let (union, variant) = state.unions.iter().find_map(|u| u.variants.iter().find(|v| v.name == word).map(|v| (u, v)))?;
-    Some(markup(variant_card(state, union, variant).markdown(), range))
+    let (union, variant) = state
+        .unions
+        .iter()
+        .find_map(|u| u.variants.iter().find(|v| v.name == word).map(|v| (u, v)))?;
+    Some(markup(
+        variant_card(state, union, variant).markdown(),
+        range,
+    ))
 }
 
 /// A top-level type, alias, constant or function named `word`: the checker's view when the
@@ -346,7 +459,9 @@ fn named(state: &HoverState, text: &str, word: &str, offset: usize) -> Option<Ca
             card = Some(checked);
         }
     }
-    let mut card = card.or_else(|| declared(&state.written(text), word)).or_else(|| state.package.as_ref()?.declared(word))?;
+    let mut card = card
+        .or_else(|| declared(&state.written(text), word))
+        .or_else(|| state.package.as_ref()?.declared(word))?;
     card.container = Some(state.home(card.container.take()));
     card.docs = docs.or(card.docs.take());
     Some(card)
@@ -354,30 +469,60 @@ fn named(state: &HoverState, text: &str, word: &str, offset: usize) -> Option<Ca
 
 /// The type whose declaration (a `has` block's methods included) contains `offset`.
 fn owning_type(state: &HoverState, offset: usize) -> Option<&str> {
-    state.decls.iter().filter(|d| d.kind == "type" && d.start <= offset && offset <= d.end).min_by_key(|d| d.end - d.start).map(|d| d.name.as_str())
+    state
+        .decls
+        .iter()
+        .filter(|d| d.kind == "type" && d.start <= offset && offset <= d.end)
+        .min_by_key(|d| d.end - d.start)
+        .map(|d| d.name.as_str())
 }
 
 fn methods(state: &HoverState) -> impl Iterator<Item = (&str, &Member)> {
-    state.decls.iter().filter(|d| d.kind == "type").flat_map(|d| d.members.iter().map(move |m| (d.name.as_str(), m)))
+    state
+        .decls
+        .iter()
+        .filter(|d| d.kind == "type")
+        .flat_map(|d| d.members.iter().map(move |m| (d.name.as_str(), m)))
 }
 
 fn short_name(member: &Member) -> &str {
-    member.name.rsplit_once('.').map_or(member.name.as_str(), |(_, short)| short)
+    member
+        .name
+        .rsplit_once('.')
+        .map_or(member.name.as_str(), |(_, short)| short)
 }
 
 /// The method whose own name, where it is declared, is the word at `offset`.
-fn method_declared_at<'a>(state: &'a HoverState, text: &str, word: &str, offset: usize) -> Option<(&'a str, &'a Member)> {
+fn method_declared_at<'a>(
+    state: &'a HoverState,
+    text: &str,
+    word: &str,
+    offset: usize,
+) -> Option<(&'a str, &'a Member)> {
     methods(state).find(|(_, m)| {
         short_name(m) == word
-            && text.get(m.start..m.end).and_then(|t| t.find(word)).is_some_and(|i| m.start + i <= offset && offset <= m.start + i + word.len())
+            && text
+                .get(m.start..m.end)
+                .and_then(|t| t.find(word))
+                .is_some_and(|i| m.start + i <= offset && offset <= m.start + i + word.len())
     })
 }
 
 /// A method called `word`, preferring one of the type the cursor is inside.
-fn method_named<'a>(state: &'a HoverState, word: &str, owner: Option<&str>) -> Option<(&'a str, &'a Member)> {
-    let mut candidates = methods(state).filter(|(_, m)| short_name(m) == word).peekable();
+fn method_named<'a>(
+    state: &'a HoverState,
+    word: &str,
+    owner: Option<&str>,
+) -> Option<(&'a str, &'a Member)> {
+    let mut candidates = methods(state)
+        .filter(|(_, m)| short_name(m) == word)
+        .peekable();
     let first = *candidates.peek()?;
-    Some(candidates.find(|(ty, _)| Some(*ty) == owner).unwrap_or(first))
+    Some(
+        candidates
+            .find(|(ty, _)| Some(*ty) == owner)
+            .unwrap_or(first),
+    )
 }
 
 /// A method, the way rust-analyzer shows one: its type above it and its signature.
@@ -388,7 +533,13 @@ fn method_card(state: &HoverState, text: &str, ty: &str, member: &Member) -> Car
     let mut card = checked.map_or_else(
         || {
             let params: Vec<String> = member.params.iter().map(written_param).collect();
-            let mut card = Card::new(signature(short_name(member), &params, written_result(&member.binder, &member.result).as_deref(), member.contract.as_deref(), &member.alternatives));
+            let mut card = Card::new(signature(
+                short_name(member),
+                &params,
+                written_result(&member.binder, &member.result).as_deref(),
+                member.contract.as_deref(),
+                &member.alternatives,
+            ));
             card.container = Some(format!("main.{ty}"));
             card
         },
@@ -416,7 +567,12 @@ struct Written<'a> {
 
 impl HoverState {
     fn written<'a>(&'a self, text: &'a str) -> Written<'a> {
-        Written { text, syntax: self.syntax.as_ref(), decls: &self.decls, unions: &self.unions }
+        Written {
+            text,
+            syntax: self.syntax.as_ref(),
+            decls: &self.decls,
+            unions: &self.unions,
+        }
     }
 }
 
@@ -429,12 +585,18 @@ fn written_type(source: &Written<'_>, name: &str) -> Option<String> {
     let syntax = source.syntax?;
     let mut has_form = None;
     for item in &syntax.items {
-        let Item::Type(declaration) = &item.value else { continue };
+        let Item::Type(declaration) = &item.value else {
+            continue;
+        };
         if declaration.name.value != name {
             continue;
         }
         let span = syntax.span_table.get(item.span_id);
-        let start = source.decls.iter().find(|d| d.kind == "type" && d.name == name && d.end == span.end()).map_or(span.start(), |d| d.start);
+        let start = source
+            .decls
+            .iter()
+            .find(|d| d.kind == "type" && d.name == name && d.end == span.end())
+            .map_or(span.start(), |d| d.start);
         let TypeBody::Has(members) = &declaration.body.value else {
             return text.get(start..span.end()).map(|t| t.trim_end().to_owned());
         };
@@ -442,7 +604,9 @@ fn written_type(source: &Written<'_>, name: &str) -> Option<String> {
             continue;
         }
         let name_end = syntax.span_table.get(declaration.name.span_id).end();
-        let header_end = text[name_end..span.end()].find('\n').map_or(span.end(), |i| name_end + i);
+        let header_end = text[name_end..span.end()]
+            .find('\n')
+            .map_or(span.end(), |i| name_end + i);
         let mut form = text[start..header_end].trim_end().to_owned();
         for member in members {
             if let TypeMember::Binding(binding) = &member.value
@@ -495,8 +659,16 @@ fn variant_card(state: &HoverState, union: &Union, variant: &Variant) -> Card {
     if let Some(json) = state.inspect_named(&union.name) {
         let qualified = format!("{}.{}", union.name, variant.name);
         let sum = &json["layout"]["registers"]["sum"];
-        if let Some(member) = sum["members"].as_array().into_iter().flatten().find(|m| m["name"] == qualified.as_str()) {
-            card.notes.push(format!("payload registers = {}, padding = {}, tag registers = {}", member["payload_registers"], member["padding"], sum["tag_registers"]));
+        if let Some(member) = sum["members"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|m| m["name"] == qualified.as_str())
+        {
+            card.notes.push(format!(
+                "payload registers = {}, padding = {}, tag registers = {}",
+                member["payload_registers"], member["padding"], sum["tag_registers"]
+            ));
         }
     }
     card
@@ -510,7 +682,13 @@ fn flaw_in_declaration(state: &HoverState, offset: usize) -> Option<String> {
 }
 
 fn markup(value: String, range: lsp_types::Range) -> Hover {
-    Hover { contents: HoverContents::Markup(MarkupContent { kind: MarkupKind::Markdown, value }), range: Some(range) }
+    Hover {
+        contents: HoverContents::Markup(MarkupContent {
+            kind: MarkupKind::Markdown,
+            value,
+        }),
+        range: Some(range),
+    }
 }
 
 /// A hover laid out the way rust-analyzer lays one out: the module, the definition as source,
@@ -525,7 +703,10 @@ struct Card {
 
 impl Card {
     fn new(definition: String) -> Self {
-        Self { definition, ..Self::default() }
+        Self {
+            definition,
+            ..Self::default()
+        }
     }
 
     fn markdown(&self) -> String {
@@ -535,7 +716,9 @@ impl Card {
             head.push_str("\n\n");
         }
         head.push_str(&gin_block(&self.definition));
-        let sections = std::iter::once(head).chain(self.notes.iter().filter(|n| !n.is_empty()).cloned()).chain(self.docs.clone());
+        let sections = std::iter::once(head)
+            .chain(self.notes.iter().filter(|n| !n.is_empty()).cloned())
+            .chain(self.docs.clone());
         sections.collect::<Vec<_>>().join("\n\n---\n\n")
     }
 }
@@ -546,13 +729,19 @@ fn gin_block(code: &str) -> String {
 
 /// The `---` doc comment directly above the declaration that starts at byte `start`.
 fn doc_comment(text: &str, start: usize) -> Option<String> {
-    let above = &text[..text[..start.min(text.len())].rfind('\n').map_or(0, |i| i + 1)];
+    let above = &text[..text[..start.min(text.len())]
+        .rfind('\n')
+        .map_or(0, |i| i + 1)];
     let mut lines: Vec<&str> = above
         .lines()
         .rev()
         .map(str::trim_start)
         .take_while(|l| l.starts_with("---") && !l.starts_with("----"))
-        .map(|l| l["---".len()..].strip_prefix(' ').unwrap_or(&l["---".len()..]))
+        .map(|l| {
+            l["---".len()..]
+                .strip_prefix(' ')
+                .unwrap_or(&l["---".len()..])
+        })
         .collect();
     lines.reverse();
     (!lines.is_empty()).then(|| lines.join("\n"))
@@ -561,24 +750,41 @@ fn doc_comment(text: &str, start: usize) -> Option<String> {
 /// The annotation a checker type is written with: a range takes `in`, anything else is a name.
 fn annotation(ty: &str) -> String {
     let range = ty.starts_with(|c: char| c.is_ascii_digit() || c == '-') && ty.contains(" to ");
-    if range { format!("in {ty}") } else { ty.to_owned() }
+    if range {
+        format!("in {ty}")
+    } else {
+        ty.to_owned()
+    }
 }
 
 fn written_param(p: &ParamInfo) -> String {
-    let convention = p.convention.as_deref().map(|c| format!("{c} ")).unwrap_or_default();
+    let convention = p
+        .convention
+        .as_deref()
+        .map(|c| format!("{c} "))
+        .unwrap_or_default();
     match &p.ty {
         Some(ty) => format!("{convention}{} {ty}", p.name),
         None => format!("{convention}{}", p.name),
     }
 }
 
-fn signature(name: &str, params: &[String], result: Option<&str>, contract: Option<&str>, alternatives: &[String]) -> String {
+fn signature(
+    name: &str,
+    params: &[String],
+    result: Option<&str>,
+    contract: Option<&str>,
+    alternatives: &[String],
+) -> String {
     let mut out = format!("{name}({})", params.join(", "));
     if let Some(result) = result {
         out.push_str(&format!(" {result}"));
     }
     for alternative in alternatives {
-        out.push_str(&format!(" or {}", alternative.trim_start_matches("or ").trim()));
+        out.push_str(&format!(
+            " or {}",
+            alternative.trim_start_matches("or ").trim()
+        ));
     }
     if let Some(contract) = contract {
         out.push_str(&format!(" {contract}"));
@@ -591,12 +797,22 @@ fn local_binding(state: &HoverState, word: &str, offset: usize) -> Option<String
     let enclosing = state
         .decls
         .iter()
-        .flat_map(|d| d.members.iter().map(|m| (m.start, m.end, &m.name, &m.params, &m.locals)).chain(std::iter::once((d.start, d.end, &d.name, &d.params, &d.locals))))
+        .flat_map(|d| {
+            d.members
+                .iter()
+                .map(|m| (m.start, m.end, &m.name, &m.params, &m.locals))
+                .chain(std::iter::once((
+                    d.start, d.end, &d.name, &d.params, &d.locals,
+                )))
+        })
         .filter(|(start, end, ..)| *start <= offset && offset <= *end)
         .min_by_key(|(start, end, ..)| end - start);
     let (_, _, owner, params, locals) = enclosing?;
     if let Some(p) = params.iter().find(|p| p.name == word) {
-        let receiver = owner.rsplit_once('.').map(|(ty, _)| ty).filter(|_| p.name == "self" && p.ty.is_none());
+        let receiver = owner
+            .rsplit_once('.')
+            .map(|(ty, _)| ty)
+            .filter(|_| p.name == "self" && p.ty.is_none());
         if let Some(ty) = receiver {
             let mut card = Card::new(format!("self {ty}"));
             card.notes.push(format!("parameter of `{owner}`"));
@@ -609,11 +825,18 @@ fn local_binding(state: &HoverState, word: &str, offset: usize) -> Option<String
         });
         return Some(card.markdown());
     }
-    locals.iter().rev().find(|(end, l)| l.name == word && *end < offset).map(|(_, l)| {
-        let mut card = Card::new(l.ty.as_ref().map_or_else(|| l.name.clone(), |ty| format!("{} {ty}", l.name)));
-        card.notes.push(format!("local in `{owner}`"));
-        card.markdown()
-    })
+    locals
+        .iter()
+        .rev()
+        .find(|(end, l)| l.name == word && *end < offset)
+        .map(|(_, l)| {
+            let mut card = Card::new(
+                l.ty.as_ref()
+                    .map_or_else(|| l.name.clone(), |ty| format!("{} {ty}", l.name)),
+            );
+            card.notes.push(format!("local in `{owner}`"));
+            card.markdown()
+        })
 }
 
 /// A top-level declaration, as written.
@@ -623,10 +846,22 @@ fn declared(source: &Written<'_>, word: &str) -> Option<Card> {
     let definition = match decl.kind {
         "function" => {
             let params: Vec<String> = decl.params.iter().map(written_param).collect();
-            signature(&decl.name, &params, written_result(&decl.binder, &decl.result).as_deref(), decl.contract.as_deref(), &decl.alternatives)
+            signature(
+                &decl.name,
+                &params,
+                written_result(&decl.binder, &decl.result).as_deref(),
+                decl.contract.as_deref(),
+                &decl.alternatives,
+            )
         }
         "type" => written_type(source, word).unwrap_or_else(|| decl.name.clone()),
-        _ => text.get(decl.start..decl.end).and_then(|t| t.lines().find(|l| l.starts_with(word))).map_or_else(|| decl.name.clone(), |line| line.trim_end_matches(':').trim().to_owned()),
+        _ => text
+            .get(decl.start..decl.end)
+            .and_then(|t| t.lines().find(|l| l.starts_with(word)))
+            .map_or_else(
+                || decl.name.clone(),
+                |line| line.trim_end_matches(':').trim().to_owned(),
+            ),
     };
     Some(Card::new(definition))
 }
@@ -635,7 +870,11 @@ fn hole_markdown(hole: &HoleInfo) -> String {
     let mut out = String::from("**`#todo` hole**");
     match &hole.expected {
         Some(expected) => out.push_str(&format!(" in `{}`: expected `{expected}`", hole.construct)),
-        None => out.push_str(&format!(" in `{}`: {}", hole.construct, hole.expected_reason.unwrap_or("expected type unknown"))),
+        None => out.push_str(&format!(
+            " in `{}`: {}",
+            hole.construct,
+            hole.expected_reason.unwrap_or("expected type unknown")
+        )),
     }
     if !hole.facts.is_empty() {
         out.push_str("\n\nKnown here:\n");
@@ -669,7 +908,10 @@ fn layout_note(layout: &Json) -> String {
         }
     }
     if layout["registers"]["available"] == true {
-        parts.push(format!("registers = {} of {}", layout["registers"]["registers"], layout["registers"]["limit"]));
+        parts.push(format!(
+            "registers = {} of {}",
+            layout["registers"]["registers"], layout["registers"]["limit"]
+        ));
     }
     parts.join(", ")
 }
@@ -680,19 +922,29 @@ fn inspect_card(json: &Json) -> Card {
         Some("type") => type_card(json),
         Some("function") => function_card(json),
         Some("constant") => {
-            let value = json["value"]["value"].as_str().map_or_else(|| json["value"]["value"].to_string(), str::to_owned);
+            let value = json["value"]["value"]
+                .as_str()
+                .map_or_else(|| json["value"]["value"].to_string(), str::to_owned);
             let mut card = Card::new(format!("{} := {value}", str_of(json, "name")));
             card.notes.push(format!("type = {}", str_of(json, "type")));
             card.container = json["defined_in"].as_str().map(str::to_owned);
             card
         }
         Some("alias") => {
-            let mut card = Card::new(format!("{} is {}", str_of(json, "name"), str_of(json, "target")));
+            let mut card = Card::new(format!(
+                "{} is {}",
+                str_of(json, "name"),
+                str_of(json, "target")
+            ));
             card.notes.push(layout_note(&json["target_layout"]));
             card.container = json["defined_in"].as_str().map(str::to_owned);
             card
         }
-        other => Card::new(format!("{} -- {}", str_of(json, "name"), other.unwrap_or("unknown kind"))),
+        other => Card::new(format!(
+            "{} -- {}",
+            str_of(json, "name"),
+            other.unwrap_or("unknown kind")
+        )),
     }
 }
 
@@ -705,15 +957,29 @@ fn type_card(json: &Json) -> Card {
         out.push_str("#wrap\n");
     }
     out.push_str(str_of(json, "name"));
-    let parameters: Vec<&str> = json["parameters"].as_array().into_iter().flatten().map(|p| str_of(p, "name")).collect();
+    let parameters: Vec<&str> = json["parameters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| str_of(p, "name"))
+        .collect();
     if !parameters.is_empty() {
         out.push_str(&format!("({})", parameters.join(", ")));
     }
     match json["shape"].as_str() {
         Some("domain") => {
             let bounds = &json["domain"]["bounds"];
-            out.push_str(&format!(" is in {} to {}", bounds["lower"].as_str().unwrap_or("?"), bounds["upper"].as_str().unwrap_or("?")));
-            for claim in json["domain"]["claims"].as_array().into_iter().flatten().filter_map(Json::as_str) {
+            out.push_str(&format!(
+                " is in {} to {}",
+                bounds["lower"].as_str().unwrap_or("?"),
+                bounds["upper"].as_str().unwrap_or("?")
+            ));
+            for claim in json["domain"]["claims"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Json::as_str)
+            {
                 out.push_str(&format!(" and {claim}"));
             }
         }
@@ -723,12 +989,20 @@ fn type_card(json: &Json) -> Card {
                 .into_iter()
                 .flatten()
                 .map(|v| {
-                    let payload: Vec<String> = v["payload"].as_array().into_iter().flatten().map(|p| match str_of(p, "name") {
+                    let payload: Vec<String> = v["payload"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|p| match str_of(p, "name") {
                             "" => annotation(str_of(p, "type")),
                             name => format!("{name} {}", annotation(str_of(p, "type"))),
                         })
                         .collect();
-                    if payload.is_empty() { str_of(v, "name").to_owned() } else { format!("{}({})", str_of(v, "name"), payload.join(", ")) }
+                    if payload.is_empty() {
+                        str_of(v, "name").to_owned()
+                    } else {
+                        format!("{}({})", str_of(v, "name"), payload.join(", "))
+                    }
                 })
                 .collect();
             out.push_str(" is ");
@@ -743,8 +1017,16 @@ fn type_card(json: &Json) -> Card {
                 .flatten()
                 .enumerate()
                 .map(|(i, f)| {
-                    let at = offsets.and_then(|o| o.get(i)).map(|o| format!("-- size = {}, align = {}, offset = {}", o["size"], o["alignment"], o["offset"]));
-                    (format!("{} {}", str_of(f, "name"), annotation(str_of(f, "type"))), at)
+                    let at = offsets.and_then(|o| o.get(i)).map(|o| {
+                        format!(
+                            "-- size = {}, align = {}, offset = {}",
+                            o["size"], o["alignment"], o["offset"]
+                        )
+                    });
+                    (
+                        format!("{} {}", str_of(f, "name"), annotation(str_of(f, "type"))),
+                        at,
+                    )
                 })
                 .collect();
             let width = fields.iter().map(|(f, _)| f.len()).max().unwrap_or(0);
@@ -763,7 +1045,11 @@ fn type_card(json: &Json) -> Card {
 }
 
 fn function_card(json: &Json) -> Card {
-    let (owner, short) = str_of(json, "name").rsplit_once('.').map_or((None, str_of(json, "name")), |(owner, short)| (Some(owner), short));
+    let (owner, short) = str_of(json, "name")
+        .rsplit_once('.')
+        .map_or((None, str_of(json, "name")), |(owner, short)| {
+            (Some(owner), short)
+        });
     let overloads: Vec<&Json> = json["overloads"].as_array().into_iter().flatten().collect();
     let signatures: Vec<String> = overloads
         .iter()
@@ -776,19 +1062,43 @@ fn function_card(json: &Json) -> Card {
                     if p["name"] == "self" && p["written"].is_null() {
                         return "self".to_owned();
                     }
-                    let ty = p["written"].as_str().map_or_else(|| annotation(str_of(p, "type")), str::to_owned);
-                    let convention = p["convention"].as_str().map(|c| format!("{c} ")).unwrap_or_default();
+                    let ty = p["written"]
+                        .as_str()
+                        .map_or_else(|| annotation(str_of(p, "type")), str::to_owned);
+                    let convention = p["convention"]
+                        .as_str()
+                        .map(|c| format!("{c} "))
+                        .unwrap_or_default();
                     match p["name"].as_str() {
                         Some(name) => format!("{convention}{name} {ty}"),
                         None => format!("{convention}{ty}"),
                     }
                 })
                 .collect();
-            let written = o["result"]["written"].as_str().map_or_else(|| annotation(str_of(&o["result"], "type")), str::to_owned);
-            let result = o["result"]["binder"].as_str().map_or_else(|| written.clone(), |binder| format!("{binder} {written}"));
-            let alternatives: Vec<String> = o["result_alternatives"].as_array().into_iter().flatten().filter_map(Json::as_str).map(str::to_owned).collect();
+            let written = o["result"]["written"]
+                .as_str()
+                .map_or_else(|| annotation(str_of(&o["result"], "type")), str::to_owned);
+            let result = o["result"]["binder"]
+                .as_str()
+                .map_or_else(|| written.clone(), |binder| format!("{binder} {written}"));
+            let alternatives: Vec<String> = o["result_alternatives"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Json::as_str)
+                .map(str::to_owned)
+                .collect();
             let private = if o["private"] == true { "private " } else { "" };
-            format!("{private}{}", signature(short, &params, Some(&result), o["claims"].as_str(), &alternatives))
+            format!(
+                "{private}{}",
+                signature(
+                    short,
+                    &params,
+                    Some(&result),
+                    o["claims"].as_str(),
+                    &alternatives
+                )
+            )
         })
         .collect();
     let mut card = Card::new(signatures.join("\n"));
@@ -799,7 +1109,8 @@ fn function_card(json: &Json) -> Card {
     };
     let value = &json["value"];
     if value["known"] == true {
-        card.notes.push(format!("value = {}", str_of(value, "display")));
+        card.notes
+            .push(format!("value = {}", str_of(value, "display")));
     }
     card
 }

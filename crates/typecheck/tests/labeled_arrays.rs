@@ -33,7 +33,10 @@ fn the_expected_record_names_the_type() {
 
 #[test]
 fn nested_labeled_arrays_take_their_fields_types() {
-    check(&with("c Pair: [left: [arch: 'x', index: 1], right: [arch: 'y', index: 2]]")).unwrap();
+    check(&with(
+        "c Pair: [left: [arch: 'x', index: 1], right: [arch: 'y', index: 2]]",
+    ))
+    .unwrap();
 }
 
 #[test]
@@ -59,7 +62,9 @@ fn a_wrong_label_or_value_is_refused() {
 #[test]
 fn two_records_with_the_same_fields_are_ambiguous_without_a_type() {
     assert_eq!(
-        check(&with("#unrestricted\nTwin has\n    arch Text\n    index in 0 to 255\n\nd := [arch: 'x', index: 3]")),
+        check(&with(
+            "#unrestricted\nTwin has\n    arch Text\n    index in 0 to 255\n\nd := [arch: 'x', index: 3]"
+        )),
         Err(SourceCheckError::Duplicate)
     );
 }

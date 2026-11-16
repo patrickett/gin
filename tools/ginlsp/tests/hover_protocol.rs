@@ -93,10 +93,16 @@ fn a_full_text_change_is_visible_to_the_next_hover() {
     let mut client = Client::initialized(&[]);
     client.open(&uri, "five() in 0 to 9: return 5\n");
     let before = hover_text(&client.hover(&uri, 0, 1));
-    assert!(before.contains("five() in 0 to 9") && before.contains("value = 5"), "{before}");
+    assert!(
+        before.contains("five() in 0 to 9") && before.contains("value = 5"),
+        "{before}"
+    );
     client.change(&uri, 2, "five() in 0 to 16: return 7\n");
     let after = hover_text(&client.hover(&uri, 0, 1));
-    assert!(after.contains("five() in 0 to 16") && after.contains("value = 7"), "{after}");
+    assert!(
+        after.contains("five() in 0 to 16") && after.contains("value = 7"),
+        "{after}"
+    );
     // Negative control: the old signature is gone.
     assert!(!after.contains("0 to 9"), "{after}");
     client.shutdown();
@@ -113,7 +119,11 @@ fn a_renamed_function_is_null_under_its_old_name_and_resolves_under_the_new() {
     client.change(&uri, 2, renamed);
     let old = client.hover(&uri, 1, 27);
     assert!(old.get("error").is_none(), "{old}");
-    assert_eq!(old["result"], Value::Null, "the old name is no longer declared: {old}");
+    assert_eq!(
+        old["result"],
+        Value::Null,
+        "the old name is no longer declared: {old}"
+    );
     let new = hover_text(&client.hover(&uri, 0, 1));
     assert!(new.contains("six() in 0 to 9"), "{new}");
     client.shutdown();
@@ -132,7 +142,10 @@ fn a_burst_of_change_then_hover_in_one_write_sees_the_change() {
     client.send_raw(&bytes);
     let reply = client.wait(|m| m["id"] == json!(500) && m.get("method").is_none());
     let text = hover_text(&reply);
-    assert!(text.contains("five() in 0 to 16") && text.contains("value = 7"), "{text}");
+    assert!(
+        text.contains("five() in 0 to 16") && text.contains("value = 7"),
+        "{text}"
+    );
 
     // Two changes and two hovers in one write: each hover sees the edits before it, in order.
     let mut bytes = full_change(&uri, 3, "five() in 0 to 16: return 9\n");
@@ -173,7 +186,10 @@ fn a_range_edit_after_a_multibyte_character_lands_in_utf16_units() {
     bytes.extend(hover_request(600, &uri, 1, 1));
     client.send_raw(&bytes);
     let next_line = client.wait(|m| m["id"] == json!(600) && m.get("method").is_none());
-    assert!(hover_text(&next_line).contains("six() in 0 to 9"), "{next_line}");
+    assert!(
+        hover_text(&next_line).contains("six() in 0 to 9"),
+        "{next_line}"
+    );
     assert_eq!(
         next_line["result"]["range"],
         json!({"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 3}}),
@@ -210,7 +226,10 @@ fn a_closed_document_has_no_hover_and_a_reopened_one_shows_its_new_text() {
     let mut client = Client::initialized(&[]);
     client.open(&uri, text);
     assert!(hover_text(&client.hover(&uri, 0, 1)).contains("five()"));
-    client.notify("textDocument/didClose", json!({"textDocument": {"uri": uri}}));
+    client.notify(
+        "textDocument/didClose",
+        json!({"textDocument": {"uri": uri}}),
+    );
     assert_eq!(client.hover(&uri, 0, 1)["result"], Value::Null);
     client.open(&uri, "six() in 0 to 9: return 6\n");
     let reopened = hover_text(&client.hover(&uri, 0, 1));
@@ -234,7 +253,10 @@ fn editing_one_open_document_leaves_hover_on_another_correct() {
     client.open(&b, "five() in 0 to 9: return 5\n");
     client.change(&a, 2, "alpha() in 0 to 9: return 7\n");
     let on_b = hover_text(&client.hover(&b, 0, 1));
-    assert!(on_b.contains("five() in 0 to 9") && on_b.contains("value = 5"), "{on_b}");
+    assert!(
+        on_b.contains("five() in 0 to 9") && on_b.contains("value = 5"),
+        "{on_b}"
+    );
     let on_a = hover_text(&client.hover(&a, 0, 1));
     assert!(on_a.contains("value = 7"), "{on_a}");
     // Negative control: the other document's name is not visible in the edited one.
@@ -252,7 +274,10 @@ fn a_locally_declared_name_in_a_package_file_hovers() {
     let mut client = Client::initialized(&[]);
     client.open(&main, MAIN);
     let local = hover_text(&client.hover(&main, 1, 1));
-    assert!(local.contains("again() in 0 to 16") && !local.contains("no detail"), "{local}");
+    assert!(
+        local.contains("again() in 0 to 16") && !local.contains("no detail"),
+        "{local}"
+    );
     // Negative control: the closing `)` after the call gives nothing.
     assert_eq!(client.hover(&main, 1, 32)["result"], Value::Null);
     client.shutdown();
@@ -303,7 +328,10 @@ fn every_request_gets_exactly_one_response_over_mixed_edits_and_hovers() {
     for (id, value) in &expected {
         let reply = client.wait(|m| m["id"] == json!(id) && m.get("method").is_none());
         let text = hover_text(&reply);
-        assert!(text.contains(&format!("value = {value}")), "id {id}: {text}");
+        assert!(
+            text.contains(&format!("value = {value}")),
+            "id {id}: {text}"
+        );
     }
     // No request was answered twice, and nothing answered an id nobody sent.
     assert!(
@@ -326,7 +354,10 @@ fn imported_hover_and_local_values_follow_unsaved_dependency_edits() {
     client.change(&util, 2, "five() in 0 to 16: return 7\n");
     assert!(hover_text(&client.hover(&main, 1, 27)).contains("value = 7"));
     assert!(hover_text(&client.hover(&main, 1, 1)).contains("value = 7"));
-    assert_eq!(fs::read_to_string(dir.path().join("util/five.gin")).unwrap(), UTIL);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("util/five.gin")).unwrap(),
+        UTIL
+    );
     client.shutdown();
 }
 
@@ -334,7 +365,11 @@ fn imported_hover_and_local_values_follow_unsaved_dependency_edits() {
 fn sibling_and_dependency_constants_and_aliases_hover_without_leaking_names() {
     let main_text = "use answer\nuse app.util Pointer, Byte\npick(p Pointer) Pointer: p\nvalue() in 0 to 9: answer\n";
     let util_text = "#unrestricted\nByte is in 0 to 9\nPointer is @Byte\nsecret := 8\n";
-    let dir = package(&[("main.gin", main_text), ("answer.gin", "answer := 5\n"), ("util/types.gin", util_text)]);
+    let dir = package(&[
+        ("main.gin", main_text),
+        ("answer.gin", "answer := 5\n"),
+        ("util/types.gin", util_text),
+    ]);
     let main = file_uri(&dir, "main.gin");
     let answer = file_uri(&dir, "answer.gin");
     let mut client = Client::initialized(&[]);

@@ -11,7 +11,10 @@ use ginterpreter::session::Session;
 use ginterpreter::{jsonl, repl};
 
 #[derive(Parser)]
-#[command(version, about = "Check Gin code, list its holes, and evaluate what is known at compile time")]
+#[command(
+    version,
+    about = "Check Gin code, list its holes, and evaluate what is known at compile time"
+)]
 struct Args {
     /// Speak the JSONL protocol on stdio instead of the REPL.
     #[arg(long, conflicts_with = "eval")]

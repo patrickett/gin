@@ -25,7 +25,10 @@ fn source(calls: usize) -> String {
 
 fn check(calls: usize) -> Result<(), typecheck::SourceCheckFailure> {
     let files = [parser::parse_strict_file(&source(calls), 0).unwrap()];
-    let limits = Limits { work_max: u32::MAX / 2, ..Limits::default() };
+    let limits = Limits {
+        work_max: u32::MAX / 2,
+        ..Limits::default()
+    };
     check_module_files_diagnostic("case.fixture", &files, &[], limits).map(|_| ())
 }
 
@@ -40,6 +43,9 @@ fn outcome_combinations_beyond_the_cap_are_refused_with_the_function_named() {
     assert_eq!(failure.error, SourceCheckError::WorldLimit);
     let detail = failure.detail.expect("the refusal explains itself");
     assert!(detail.contains("`run`"), "{detail}");
-    assert!(detail.contains("more than 2048 outcome combinations"), "{detail}");
+    assert!(
+        detail.contains("more than 2048 outcome combinations"),
+        "{detail}"
+    );
     assert!(failure.culprit.is_some());
 }
