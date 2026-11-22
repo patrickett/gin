@@ -154,11 +154,17 @@ impl<'a> Checker<'a> {
     /// `number as Domain`: the number viewed in the domain, accepted when its range is proved to
     /// fit. Nothing is converted at run time.
     pub(super) fn number_cast(&mut self, value: Value, target: SourceType) -> Result<Value> {
-        let number = self.domain_number(value).map_err(|error| match error {
-            SourceCheckError::Type => SourceCheckError::Type,
-            other => other,
-        })?;
-        self.scalar(number)?;
+        let number = match self.domain_number(value) {
+            Ok(number) if matches!(number.ty, SourceType::Integer { .. }) => number,
+            Ok(_) | Err(SourceCheckError::Type) => {
+                let detail = format!(
+                    "`as` views a number as another number type, but this is {}",
+                    self.value_phrase(value)
+                );
+                return Err(self.explain(SourceCheckError::Type, detail));
+            }
+            Err(other) => return Err(other),
+        };
         self.view_as(number, target)
     }
 }

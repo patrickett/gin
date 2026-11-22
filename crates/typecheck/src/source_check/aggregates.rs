@@ -1399,6 +1399,47 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `ty` as a message names it: a nominal type by name, an integer by its range.
+    pub(super) fn type_phrase(&self, ty: SourceType) -> String {
+        match ty {
+            SourceType::Aggregate { .. } | SourceType::Sum { .. } => {
+                format!("`{}`", self.type_label(ty))
+            }
+            SourceType::Integer { lower, upper } => format!("a number in {lower} to {upper}"),
+            other => self.type_label(other),
+        }
+    }
+
+    /// `value` as a message names it: a case of a union is named with the union it came in,
+    /// since the other cases are why it is not what is expected.
+    pub(super) fn value_phrase(&self, value: Value) -> String {
+        let Some(id) = value.sum else {
+            return self.type_phrase(value.ty);
+        };
+        let schema = self.module.instances[id as usize].schema();
+        let cases: Vec<String> = self.module.layouts[schema]
+            .schema
+            .variants
+            .iter()
+            .map(|case| self.case_phrase(*case))
+            .collect();
+        format!("a union ({}), whose cases a `when` tells apart", cases.join(" or "))
+    }
+
+    /// A case of a union as a message names it: the number case by the numbers it holds.
+    fn case_phrase(&self, case: SourceType) -> String {
+        let label = self.type_label(case);
+        match label.strip_suffix(".#number") {
+            Some(_) => self
+                .number_range_of(case)
+                .map_or_else(
+                    || "a number".to_owned(),
+                    |(lower, upper)| format!("a number in {lower} to {upper}"),
+                ),
+            None => format!("`{label}`"),
+        }
+    }
+
     /// What a value of `ty` may do. This is the single place that decides: a type is linear
     /// unless it is a scalar or a nominal type that opted in with `#unrestricted`. Anything
     /// not positively known to be unrestricted stays linear.
