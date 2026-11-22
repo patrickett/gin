@@ -4245,6 +4245,33 @@ impl<'a> Checker<'a> {
                 Statement::Destructure(pattern) => {
                     self.record_destructure(pattern, parameter_count, depth, arena, scope)?;
                 }
+                // The ends of a named domain's range are the numbers it declares.
+                Statement::RangeDestructure(pattern) => {
+                    let Expr::Unary { operator, operand } = &pattern.value.value else {
+                        return None;
+                    };
+                    let Expr::Name(type_name) = &operand.value else {
+                        return None;
+                    };
+                    if operator.value != UnaryOperator::DomainOf {
+                        return None;
+                    }
+                    let schema = &self.module.layouts[self.recorded_record(type_name)?].schema;
+                    let Some(SourceType::Integer { lower, upper }) =
+                        schema.fields.first().map(|field| field.ty)
+                    else {
+                        return None;
+                    };
+                    if schema.kind != AggregateKind::Domain {
+                        return None;
+                    }
+                    for (name, end) in [(&pattern.lower, lower), (&pattern.upper, upper)] {
+                        if name.value != "_" {
+                            let node = push_integer(arena, name.span_id, end);
+                            scope.push((name.value.as_str(), node));
+                        }
+                    }
+                }
                 Statement::Binding(local) => {
                     // A plain `name: value`; anything written beyond that is not recorded.
                     let plain = local.parameters.is_none()

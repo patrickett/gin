@@ -43,7 +43,13 @@ impl<'a> Checker<'a> {
         match ty {
             SourceType::Integer { .. } => Ok(ty),
             other => {
-                let (lower, upper) = self.domain_bounds_of(other).ok_or(SourceCheckError::Type)?;
+                let Some((lower, upper)) = self.domain_bounds_of(other) else {
+                    let detail = format!(
+                        "`domain of` reads the range a number type declares, but this is {}",
+                        self.type_phrase(other)
+                    );
+                    return Err(self.explain(SourceCheckError::Type, detail));
+                };
                 Ok(SourceType::Integer { lower, upper })
             }
         }
@@ -72,6 +78,64 @@ impl<'a> Checker<'a> {
             return Err(self.explain(SourceCheckError::Type, detail));
         }
         Ok(SourceType::Integer { lower, upper })
+    }
+
+    /// `lower to upper := range`: the two ends of a range, each bound to its name. The range is
+    /// a type (`domain of Byte`, `1 to 9`, a type parameter), so both ends are known while
+    /// compiling; of a type parameter each is some value of it.
+    pub(super) fn range_ends(
+        &mut self,
+        pattern: &'a RangeDestructureStatement,
+        parent: SpanId,
+    ) -> Result<()> {
+        self.child(parent, pattern.lower.span_id)?;
+        self.child(parent, pattern.to_keyword)?;
+        self.child(parent, pattern.upper.span_id)?;
+        self.child(parent, pattern.operator.span_id)?;
+        self.child(parent, pattern.value.span_id)?;
+        self.token(pattern.to_keyword, "to")?;
+        self.token(pattern.operator.span_id, ":=")?;
+        self.charge(4)?;
+        let scope = self.generic_scope();
+        let ty = self.resolve_type(&pattern.value, &scope)?;
+        // A declared domain stands for the range it holds.
+        let ty = match self.domain_bounds_of(ty) {
+            Some((lower, upper)) => SourceType::Integer { lower, upper },
+            None => ty,
+        };
+        let ends = match ty {
+            SourceType::Integer { lower, upper } => {
+                [Value::integer(lower, lower), Value::integer(upper, upper)]
+            }
+            // A range not known yet: each end is some value inside it.
+            generic @ SourceType::Generic { .. } => {
+                let mut ends = [self.fresh_value(generic)?, self.fresh_value(generic)?];
+                for end in &mut ends {
+                    // The compiler makes it, as the machine makes an `#instruction` result, and
+                    // an end of a range is a number: free to copy and to leave unused.
+                    if let Some(owner) = end.owner {
+                        self.proof.owners[owner].drained = true;
+                        self.proof.owners[owner].unrestricted = true;
+                        self.proof.owners[owner].live = false;
+                    }
+                }
+                ends
+            }
+            other => {
+                let detail = format!(
+                    "`lower to upper :=` takes a range apart, but this is {}",
+                    self.type_phrase(other)
+                );
+                return Err(self.explain(SourceCheckError::Type, detail));
+            }
+        };
+        for (name, end) in [&pattern.lower, &pattern.upper].into_iter().zip(ends) {
+            let name = self.name(name)?;
+            if name != "_" {
+                self.insert(name, end)?;
+            }
+        }
+        Ok(())
     }
 
     /// `#lower(T)` or `#upper(T)`.
@@ -146,6 +210,36 @@ impl<'a> Checker<'a> {
     /// The query a function body is made of, when it is nothing else: `return #upper(r)`.
     pub(super) fn bound_query_of(&self, binding: &Binding) -> Option<BoundQuery> {
         let mut expression = &binding.value.as_ref()?.expression;
+        // `_lower to upper := r` then `upper`: one end of a range parameter, and nothing else.
+        if let Expr::Block(block) = &expression.value
+            && let [taken, answered] = block.statements.as_slice()
+            && let Statement::RangeDestructure(pattern) = &taken.value
+        {
+            let (Statement::Expression(answer)
+            | Statement::Return(ReturnStatement {
+                value: Some(answer),
+            })) = &answered.value
+            else {
+                return None;
+            };
+            let Expr::Name(answer) = &answer.value else {
+                return None;
+            };
+            let upper = match answer {
+                name if *name == pattern.upper.value => true,
+                name if *name == pattern.lower.value => false,
+                _ => return None,
+            };
+            let Expr::Name(parameter) = &pattern.value.value else {
+                return None;
+            };
+            let generic = self
+                .proof
+                .generics
+                .iter()
+                .position(|name| *name == parameter.as_str())?;
+            return Some(BoundQuery { upper, generic });
+        }
         if let Expr::Block(block) = &expression.value {
             let [statement] = block.statements.as_slice() else {
                 return None;

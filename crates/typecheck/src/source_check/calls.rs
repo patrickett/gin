@@ -1166,6 +1166,10 @@ impl<'a> Checker<'a> {
                         );
                     }
                 }
+                Statement::RangeDestructure(pattern) => {
+                    self.charge(2)?;
+                    scope.extend([pattern.lower.value.as_str(), pattern.upper.value.as_str()]);
+                }
                 Statement::Return(ret) => {
                     self.charge(1)?;
                     if let Some(value) = &ret.value {

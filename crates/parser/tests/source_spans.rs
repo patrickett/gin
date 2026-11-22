@@ -840,6 +840,24 @@ fn check_file(file: &SourceFile) {
                         contained(file, statement.span_id, pattern.operator.span_id);
                         work.push(Work::Expression(statement.span_id, &pattern.value));
                     }
+                    Statement::RangeDestructure(range) => {
+                        contained(file, statement.span_id, range.lower.span_id);
+                        contained(file, statement.span_id, range.to_keyword);
+                        contained(file, statement.span_id, range.upper.span_id);
+                        contained(file, statement.span_id, range.operator.span_id);
+                        assert_eq!(check_span(file, range.to_keyword).extract(&file.text), "to");
+                        ordered_ids(
+                            file,
+                            &[
+                                range.lower.span_id,
+                                range.to_keyword,
+                                range.upper.span_id,
+                                range.operator.span_id,
+                                range.value.span_id,
+                            ],
+                        );
+                        work.push(Work::Expression(statement.span_id, &range.value));
+                    }
                     Statement::Assign(assign) => {
                         contained(file, statement.span_id, assign.place.span_id);
                         contained(file, statement.span_id, assign.operator);

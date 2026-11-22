@@ -363,6 +363,18 @@ pub struct DestructureStatement {
     pub value: Expression,
 }
 
+/// `lower to upper := range`: the two ends of a range, each bound to a name. The pattern is
+/// written as a range is; `_` discards an end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RangeDestructureStatement {
+    pub lower: Name,
+    pub to_keyword: SpanId,
+    pub upper: Name,
+    /// Only `:=` is accepted: the ends of a range are known while compiling.
+    pub operator: Spanned<BindingOperator>,
+    pub value: Expression,
+}
+
 /// `place :: value`: the place holds the value afterwards. The place is a local or a field
 /// path `a.b.c`; whether it may be reassigned is decided later.
 ///
@@ -384,6 +396,8 @@ pub enum Statement {
     Assign(AssignStatement),
     /// Flat consuming-pattern syntax, without inferred ownership transfers.
     Destructure(DestructureStatement),
+    /// `lower to upper := range`: a range taken apart into its two ends.
+    RangeDestructure(RangeDestructureStatement),
     Expression(Expression),
     /// The statement span includes `return`; no value is a bare return.
     Return(ReturnStatement),

@@ -148,6 +148,11 @@ impl Cursor<'_, '_> {
                 self.require_line_end()?;
                 append_statement(items, bodies, statement);
             }
+            _ if in_statements(bodies) && self.starts_range_destructure() => {
+                let statement = self.parse_range_destructure()?;
+                self.require_line_end()?;
+                append_statement(items, bodies, statement);
+            }
             _ if self.starts_binding()
                 || matches!(bodies.last(), Some(Body::Has(_)))
                     && self.current() == Some(Token::Id) =>
@@ -215,6 +220,8 @@ impl Cursor<'_, '_> {
             self.parse_assignment()?
         } else if self.starts_destructure() {
             self.parse_destructure()?
+        } else if self.starts_range_destructure() {
+            self.parse_range_destructure()?
         } else {
             let expression = self.parse_expression()?;
             let span = expression.span_id;

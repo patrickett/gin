@@ -83,6 +83,7 @@ pub enum SyntaxNodeKind<'syntax> {
     InlineKeyword,
     InfixOperator,
     Destructure(&'syntax crate::DestructureStatement),
+    RangeDestructure(&'syntax crate::RangeDestructureStatement),
     MatchPattern(&'syntax Spanned<crate::MatchPattern>),
     /// The containing `SyntaxNode` supplies the span for this borrowed source variant.
     VariantPattern(&'syntax crate::VariantPattern),
@@ -167,6 +168,7 @@ impl fmt::Debug for SyntaxNodeKind<'_> {
             Self::InlineKeyword => "InlineKeyword",
             Self::InfixOperator => "InfixOperator",
             Self::Destructure(_) => "Destructure",
+            Self::RangeDestructure(_) => "RangeDestructure",
             Self::MatchPattern(_) => "MatchPattern",
             Self::VariantPattern(_) => "VariantPattern",
             Self::PatternBinderList(_) => "PatternBinderList",

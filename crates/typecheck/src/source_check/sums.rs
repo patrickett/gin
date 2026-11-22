@@ -3524,6 +3524,9 @@ impl<'a> Checker<'a> {
                 Statement::Destructure(pattern) => {
                     self.destructure_tasks(pattern, statement.span_id, pending)?;
                 }
+                Statement::RangeDestructure(pattern) => {
+                    pending.push(EvalTask::RangeEnds(pattern, statement.span_id));
+                }
                 Statement::Assign(assign) => {
                     self.child(statement.span_id, assign.place.span_id)?;
                     if let Some(compound) = &assign.compound {
@@ -3905,6 +3908,7 @@ impl<'a> Checker<'a> {
                 }
                 values.push(value);
             }
+            EvalTask::RangeEnds(pattern, parent) => self.range_ends(pattern, parent)?,
             EvalTask::Destructure(pattern) => {
                 let value = values.pop().ok_or(SourceCheckError::Malformed)?;
                 self.bind_pattern(&pattern.value, pattern.span_id, value)?;

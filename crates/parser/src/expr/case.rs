@@ -3,7 +3,7 @@
 use ast::{
     AssignStatement, Binding, BindingOperator, BindingValue, Block, ChainArm, ChainExpression,
     ConditionalExpression, DestructureStatement, ElseBranch, Guard, MatchArm, MatchExpression,
-    MatchPattern, ReturnStatement, Statement, VariantPattern,
+    MatchPattern, Name, RangeDestructureStatement, ReturnStatement, Statement, VariantPattern,
 };
 
 use super::returns::PendingReturnValue;
@@ -76,6 +76,7 @@ pub(super) enum StatementHead {
     },
     Binding(Box<Binding>, Spanned<BindingOperator>),
     Destructure(Spanned<VariantPattern>, Spanned<BindingOperator>),
+    RangeDestructure(Name, SpanId, Name, Spanned<BindingOperator>),
     Assign(Expression, Option<Spanned<BinaryOperator>>, SpanId),
 }
 
@@ -863,6 +864,16 @@ impl Cursor<'_, '_> {
                     value,
                 }),
             ),
+            StatementHead::RangeDestructure(lower, to_keyword, upper, operator) => (
+                lower.span_id,
+                Statement::RangeDestructure(RangeDestructureStatement {
+                    lower,
+                    to_keyword,
+                    upper,
+                    operator,
+                    value,
+                }),
+            ),
         };
         Ok((self.node(statement, start, end), depth))
     }
@@ -917,6 +928,9 @@ impl Cursor<'_, '_> {
             let pattern = self.parse_variant_pattern()?;
             let operator = Spanned::new(BindingOperator::ColonEquals, self.advance()?.span_id);
             StatementHead::Destructure(pattern, operator)
+        } else if self.starts_range_destructure() {
+            let (lower, to_keyword, upper, operator) = self.parse_range_pattern()?;
+            StatementHead::RangeDestructure(lower, to_keyword, upper, operator)
         } else if self.starts_binding() {
             let binding = self.parse_binding_header(BindingContext::Value)?;
             let operator = match self.current() {

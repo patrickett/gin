@@ -2,8 +2,8 @@
 
 use ast::{
     Argument, AssignStatement, BinaryOperator, BindingOperator, DestructureStatement, Expr,
-    Expression, LiteralKind, MatchPattern, PatternFields, Spanned, Statement, UnaryOperator,
-    VariantPattern,
+    Expression, LiteralKind, MatchPattern, Name, PatternFields, RangeDestructureStatement,
+    Spanned, Statement, UnaryOperator, VariantPattern,
 };
 use lexer::TokenKind as Token;
 
@@ -147,6 +147,44 @@ impl Cursor<'_, '_> {
             return false;
         };
         self.tokens.get(close + 1).map(|token| token.value) == Some(Token::ColonEq)
+    }
+
+    /// `lower to upper :=`: a range pattern, written as a range is.
+    pub(crate) fn starts_range_destructure(&self) -> bool {
+        self.current() == Some(Token::Id)
+            && self.peek(1) == Some(Token::To)
+            && self.peek(2) == Some(Token::Id)
+            && self.peek(3) == Some(Token::ColonEq)
+    }
+
+    /// The pattern and operator of `lower to upper := range`, up to its value.
+    pub(crate) fn parse_range_pattern(
+        &mut self,
+    ) -> ParseResult<(Name, SpanId, Name, Spanned<BindingOperator>)> {
+        assert!(self.starts_range_destructure());
+        let lower = self.parse_name()?;
+        let to_keyword = self.advance()?.span_id;
+        let upper = self.parse_name()?;
+        let operator = Spanned::new(BindingOperator::ColonEquals, self.advance()?.span_id);
+        Ok((lower, to_keyword, upper, operator))
+    }
+
+    pub(crate) fn parse_range_destructure(&mut self) -> ParseResult<Spanned<Statement>> {
+        let (lower, to_keyword, upper, operator) = self.parse_range_pattern()?;
+        let start = lower.span_id;
+        let value = self.parse_expression()?;
+        let end = value.span_id;
+        Ok(self.node(
+            Statement::RangeDestructure(RangeDestructureStatement {
+                lower,
+                to_keyword,
+                upper,
+                operator,
+                value,
+            }),
+            start,
+            end,
+        ))
     }
 
     /// `name`, or a field path `a.b.c`, followed by `::` or by an operator and a colon.
