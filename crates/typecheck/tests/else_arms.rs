@@ -29,8 +29,9 @@ fn the_else_arm_is_checked_against_the_result() {
 
 #[test]
 fn an_else_with_nothing_left_to_take_is_refused() {
-    let source =
-        with("f(s S) in 0 to 1: when s is\n    .A then 1\n    .B(n) then 0\n    .C then 0\n    else 0\n");
+    let source = with(
+        "f(s S) in 0 to 1: when s is\n    .A then 1\n    .B(n) then 0\n    .C then 0\n    else 0\n",
+    );
     assert_eq!(check(&source).map(|_| ()), Err(SourceCheckError::Duplicate));
 }
 

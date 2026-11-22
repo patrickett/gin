@@ -25,13 +25,17 @@ fn the_declared_bounds_are_numbers() {
 /// They are exact: a result that does not hold the bound is refused.
 #[test]
 fn a_bound_is_exact() {
-    let source = format!("{BYTE}\ntop() in 0 to 254:\n    _lower to upper := domain of Byte\n    return upper\n");
+    let source = format!(
+        "{BYTE}\ntop() in 0 to 254:\n    _lower to upper := domain of Byte\n    return upper\n"
+    );
     assert!(check(&source).is_err());
 }
 
 #[test]
 fn a_bound_takes_part_in_arithmetic_and_folds() {
-    let source = format!("{BYTE}\nbelow() in 254 to 254:\n    _lower to upper := domain of Byte\n    return upper - 1\n");
+    let source = format!(
+        "{BYTE}\nbelow() in 254 to 254:\n    _lower to upper := domain of Byte\n    return upper - 1\n"
+    );
     let module = check(&source).expect("checks");
     let file = module.checked();
     let body = file.bodies[0].as_ref().expect("recorded");
@@ -82,7 +86,9 @@ fn the_bound_queries_are_gone() {
 
 #[test]
 fn an_end_is_discarded_with_an_underscore() {
-    let source = format!("{BYTE}\ntop() in 255 to 255:\n    _ to upper := domain of Byte\n    return upper\n");
+    let source = format!(
+        "{BYTE}\ntop() in 255 to 255:\n    _ to upper := domain of Byte\n    return upper\n"
+    );
     let checked = check(&source);
     assert!(checked.is_ok(), "{:?}", checked.err());
 }

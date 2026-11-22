@@ -116,9 +116,13 @@ fn a_type_mismatch_names_what_is_expected_and_what_was_found() {
         message.contains("0 to 5") && message.contains("0 to 9"),
         "{message}"
     );
-    let record = "#unrestricted\nA has x in 0 to 9\n#unrestricted\nB has x in 0 to 9\nf(a A) B: a\n";
+    let record =
+        "#unrestricted\nA has x in 0 to 9\n#unrestricted\nB has x in 0 to 9\nf(a A) B: a\n";
     let message = detail(record, SourceCheckError::Type);
-    assert!(message.contains("`B`") && message.contains("`A`"), "{message}");
+    assert!(
+        message.contains("`B`") && message.contains("`A`"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -132,5 +136,8 @@ fn a_cast_of_a_union_says_that_as_takes_a_number() {
 fn a_case_no_arm_takes_is_named() {
     let text = "#unrestricted\nS is .A or .B or .C\nf(s S) in 0 to 1: when s is\n    .A then 1\n    .C then 0\n";
     let message = detail(text, SourceCheckError::Type);
-    assert!(message.contains("`S.B`") && message.contains("`else`"), "{message}");
+    assert!(
+        message.contains("`S.B`") && message.contains("`else`"),
+        "{message}"
+    );
 }

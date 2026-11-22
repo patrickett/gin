@@ -40,9 +40,10 @@ pub use collection::{
 pub use domain::{DomainBase, Refinement, RefinementPredicate, TypeDomain};
 pub use expr::{
     Argument, AssignStatement, BinaryOperator, Block, ChainArm, ChainExpression, ClauseItem,
-    ConditionalExpression, Contract, DestructureStatement, RangeDestructureStatement, ElseBranch, Expr, Expression, Guard,
-    IsTest, LiteralKind, MatchArm, MatchExpression, MatchPattern, PatternFields, ReturnStatement,
-    Statement, Transition, UnaryOperator, VariantPattern, WhenIsStatement, WhenStatement,
+    ConditionalExpression, Contract, DestructureStatement, ElseBranch, Expr, Expression, Guard,
+    IsTest, LiteralKind, MatchArm, MatchExpression, MatchPattern, PatternFields,
+    RangeDestructureStatement, ReturnStatement, Statement, Transition, UnaryOperator,
+    VariantPattern, WhenIsStatement, WhenStatement,
 };
 pub use import::{Import, ImportEntry, ImportMember, ImportSource};
 pub use item::{
