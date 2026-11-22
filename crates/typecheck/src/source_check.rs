@@ -554,6 +554,8 @@ struct Checker<'a> {
     dotted_use: bool,
     /// The number case the last `in` arm of a `when` named, for the arms' coverage.
     number_arm_case: Option<SourceType>,
+    /// A case the `else` arm of the `when` last checked by `match_arm` takes.
+    else_arm_case: Option<SourceType>,
     /// The body recorded for the function being checked; `None` until recorded.
     body: Option<CheckedSourceBody>,
     /// A domain conversion happened in the body being checked; its recording would not
@@ -698,6 +700,7 @@ impl<'a> Checker<'a> {
             narrow_subjects: Vec::new(),
             dotted_use: false,
             number_arm_case: None,
+            else_arm_case: None,
             body: None,
             conversions_checked: 0,
             conversions_recorded: 0,

@@ -127,3 +127,10 @@ fn a_cast_of_a_union_says_that_as_takes_a_number() {
     let message = detail(text, SourceCheckError::Type);
     assert!(message.contains("`as`"), "{message}");
 }
+
+#[test]
+fn a_case_no_arm_takes_is_named() {
+    let text = "#unrestricted\nS is .A or .B or .C\nf(s S) in 0 to 1: when s is\n    .A then 1\n    .C then 0\n";
+    let message = detail(text, SourceCheckError::Type);
+    assert!(message.contains("`S.B`") && message.contains("`else`"), "{message}");
+}
