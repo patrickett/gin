@@ -864,16 +864,18 @@ impl<'a> Checker<'a> {
 
     fn token(&mut self, id: SpanId, expected: &str) -> Result<()> {
         if let Some(same) = self.known_spelling(id, expected)? {
-            return if same {
-                Ok(())
-            } else {
-                Err(SourceCheckError::Malformed)
-            };
+            if same {
+                return Ok(());
+            }
+            let actual = self.span(id)?;
+            let detail = format!("`{expected}` is expected here, not `{actual}`");
+            return Err(self.explain(SourceCheckError::Malformed, detail));
         }
         let actual = self.span(id)?;
         self.charge(expected.len())?;
         if actual != expected {
-            return Err(SourceCheckError::Malformed);
+            let detail = format!("`{expected}` is expected here, not `{actual}`");
+            return Err(self.explain(SourceCheckError::Malformed, detail));
         }
         Ok(())
     }

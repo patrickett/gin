@@ -1,10 +1,10 @@
 one(n in 0 to 9) in 0 to 9: n - 3
--- @1 diag: source type check failed
+-- @1 diag: a number in 0 to 9 is expected here, but this is a number in
 good() in 0 to 9: 1
 
 -- file: other.gin
 two(n in 0 to 9) in 0 to 9: n - 4
--- @1 diag: source type check failed
+-- @1 diag: a number in 0 to 9 is expected here, but this is a number in
 
 -- file: mod.flask
 #settings

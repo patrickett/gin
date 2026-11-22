@@ -108,3 +108,22 @@ fn a_record_with_a_do_nothing_terminal_is_also_noted() {
     let checked = run("#unrestricted\nP has\n    x in 0 to 1\n    drop(self): return\n").unwrap();
     assert_eq!(checked.notes.len(), 1);
 }
+
+#[test]
+fn a_type_mismatch_names_what_is_expected_and_what_was_found() {
+    let message = detail("f(n in 0 to 9) in 0 to 5: n\n", SourceCheckError::Type);
+    assert!(
+        message.contains("0 to 5") && message.contains("0 to 9"),
+        "{message}"
+    );
+    let record = "#unrestricted\nA has x in 0 to 9\n#unrestricted\nB has x in 0 to 9\nf(a A) B: a\n";
+    let message = detail(record, SourceCheckError::Type);
+    assert!(message.contains("`B`") && message.contains("`A`"), "{message}");
+}
+
+#[test]
+fn a_cast_of_a_union_says_that_as_takes_a_number() {
+    let text = "#unrestricted\nD is in 0 to 9\n#unrestricted\nS is .A or .B\nf(s S) D: s as D\n";
+    let message = detail(text, SourceCheckError::Type);
+    assert!(message.contains("`as`"), "{message}");
+}

@@ -2282,7 +2282,17 @@ impl<'a> Checker<'a> {
         }
         value = self.scalar_facts(value)?;
         value = self.convert_domain(value, expected)?;
-        self.compatible(expected, value.ty)?;
+        if let Err(error) = self.compatible(expected, value.ty) {
+            if error != SourceCheckError::Type {
+                return Err(error);
+            }
+            let detail = format!(
+                "{} is expected here, but this is {}",
+                self.type_phrase(expected),
+                self.value_phrase(value)
+            );
+            return Err(self.explain(error, detail));
+        }
         if let SourceType::Integer { lower, upper } = expected {
             value.integer_domain = Some((lower, upper));
         }

@@ -10,7 +10,7 @@ bad(n in 0 to 9) in 0 to 9: n - 3
 --  ^ hover-range: 5:5-5:6
 --                          ^ hover: n in 0 to 9
 --                          ^ hover-range: 5:29-5:30
--- @1 diag: source type check failed
+-- @1 diag: a number in 0 to 9 is expected here, but this is a number in
 
 good() in 0 to 9: 1
 -- @1 hover: good() in 0 to 9
