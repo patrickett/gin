@@ -1,6 +1,6 @@
 //! A range is a value: `domain of T` and `a to b` are accepted where a type argument goes, and
-//! `#lower(r)` / `#upper(r)` read its ends at check time. The compiler has no `.min` or `.max` of
-//! its own for a library type: `Range(r)` is ordinary library code built on these two queries.
+//! `lower to upper := r` takes it apart at check time. The compiler has no `.min` or `.max` of
+//! its own for a library type: `Range(r)` is ordinary library code built on that pattern.
 use typecheck::{Limits, SourceCheckError, check_file};
 
 fn check(text: &str) -> Result<(), SourceCheckError> {
@@ -12,9 +12,13 @@ const RANGE: &str = "\
 Range(r) has
     value r
 
-    min() r: return #lower(r)
+    min() r:
+        lower to _upper := r
+        return lower
 
-    max() r: return #upper(r)
+    max() r:
+        _lower to upper := r
+        return upper
 
 #unrestricted
 Byte is in 0 to 255
@@ -81,16 +85,22 @@ fn an_empty_range_is_not_a_range() {
 fn a_range_is_not_read_from_something_that_is_not_one() {
     assert_eq!(
         check(&with(
-            "Pair has\n    first Byte\n    second Byte\n\nbad() in 0 to 255: return #lower(Pair)"
+            "Pair has\n    first Byte\n    second Byte\n\nbad() in 0 to 255:\n    lower to _upper := domain of Pair\n    return lower"
         )),
         Err(SourceCheckError::Type)
     );
 }
 
 #[test]
-fn the_queries_read_a_domain_directly() {
-    check(&with("top() in 255 to 255: return #upper(Byte)")).unwrap();
-    check(&with("bottom() in 0 to 0: return #lower(Byte)")).unwrap();
+fn a_domain_is_taken_apart_directly() {
+    check(&with(
+        "top() in 255 to 255:\n    _lower to upper := domain of Byte\n    return upper"
+    ))
+    .unwrap();
+    check(&with(
+        "bottom() in 0 to 0:\n    lower to _upper := domain of Byte\n    return lower"
+    ))
+    .unwrap();
 }
 
 #[test]
@@ -105,7 +115,7 @@ fn an_unknown_query_is_still_unsupported() {
 fn a_range_parameter_is_not_known_inside_its_type() {
     // Inside `Range(r)` the ends are some numbers of `r`, not a particular one.
     assert_eq!(
-        check("Span(r) has\n    value r\n\n    first() in 0 to 0: return #lower(r)\n"),
+        check("Span(r) has\n    value r\n\n    first() in 0 to 0:\n        lower to _upper := r\n        return lower\n"),
         Err(SourceCheckError::Type)
     );
 }

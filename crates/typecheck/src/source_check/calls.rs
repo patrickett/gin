@@ -74,7 +74,7 @@ pub(super) struct Function {
     pub result_borrow: Option<BorrowKind>,
     /// The arguments (among the value parameters) the result stays borrowed from.
     pub result_sources: Vec<borrowing_results::ResultSource>,
-    /// Whole body is `return #lower(r)` / `#upper(r)`: a call that knows `r` answers exactly.
+    /// Whole body takes one end of the range `r`: a call that knows `r` answers exactly.
     pub bound_query: Option<range_bounds::BoundQuery>,
     /// Why the recorder declined the body, when it did.
     pub decline: Option<BodyDecline>,

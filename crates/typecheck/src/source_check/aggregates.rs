@@ -1824,11 +1824,11 @@ impl<'a> Checker<'a> {
                         pending.push(EvalTask::Expression(value, expected, false));
                     }
                 }
-                Expr::Call { callee, arguments } if matches!(&callee.value, Expr::Query { name, .. } if matches!(name.value.as_str(), "lower" | "upper" | "size" | "alignment")) =>
+                Expr::Call { callee, arguments } if matches!(&callee.value, Expr::Query { name, .. } if matches!(name.value.as_str(), "size" | "alignment")) =>
                 {
                     let value = self.bound_query(expression, callee, arguments)?;
                     // A query that is one number is a constant to whoever records the body. One
-                    // over a type parameter (`#lower(r)` in `Range(r)`) is one number only in the
+                    // over a type parameter (`#size(element)` in `List(element)`) is one number only in the
                     // world checked here, not in every instance, so it is not.
                     let generic = arguments.value.iter().any(|argument| {
                         matches!(&argument.value, Argument::Positional(Spanned { value: Expr::Name(name), .. })

@@ -627,7 +627,7 @@ struct Checker<'a> {
     recorded_decline: Option<BodyDecline>,
     recorded_folds: Vec<CheckedSourceCallee>,
     recording_folds: Vec<CheckedSourceCallee>,
-    /// Compile-time queries (`#size(T)`, `#alignment(T)`, `#lower(r)`, `#upper(r)`) the checker
+    /// Compile-time queries (`#size(T)`, `#alignment(T)`) the checker
     /// settled to one number, by the expression's span, for the recorder to emit as constants.
     query_values: Vec<(SpanId, I256)>,
     /// `#unchecked(...)` markers in scope: the span of the operand of each, and whether

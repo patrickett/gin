@@ -41,9 +41,15 @@ Word is in 0 to 4294967295
 bytes_for(max in 0 to 4294967295) in 1 to 4:
     return when max <= 255 then 1 else when max <= 65535 then 2 else when max <= 16777215 then 3 else 4
 
-byte_width() in 1 to 4: return bytes_for(#upper(Byte))
-short_width() in 1 to 4: return bytes_for(#upper(Short))
-word_width() in 1 to 4: return bytes_for(#upper(Word))
+byte_width() in 1 to 4:
+    _lower to upper := domain of Byte
+    return bytes_for(upper)
+short_width() in 1 to 4:
+    _lower to upper := domain of Short
+    return bytes_for(upper)
+word_width() in 1 to 4:
+    _lower to upper := domain of Word
+    return bytes_for(upper)
 
 index_width() in 1 to 8: return when #target.register_bits <= 32 then 4 else 8
 index_in_use() in 1 to 8: return index_width()
