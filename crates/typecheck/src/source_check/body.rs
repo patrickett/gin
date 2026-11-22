@@ -3403,9 +3403,9 @@ impl<'a> Checker<'a> {
                 let partial = case.arms.value.iter().any(|other| {
                     other.value.guard.is_some()
                         || matches!(&other.value.pattern.value, MatchPattern::Variant(pattern)
-                            if pattern.fields.as_ref().is_some_and(|fields| {
-                                fields.nested.iter().any(Option::is_some)
-                            }))
+                        if pattern.fields.as_ref().is_some_and(|fields| {
+                            fields.nested.iter().any(Option::is_some)
+                        }))
                 });
                 if partial || !pending.is_empty() {
                     return None;

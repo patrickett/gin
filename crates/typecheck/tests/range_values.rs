@@ -94,11 +94,11 @@ fn a_range_is_not_read_from_something_that_is_not_one() {
 #[test]
 fn a_domain_is_taken_apart_directly() {
     check(&with(
-        "top() in 255 to 255:\n    _lower to upper := domain of Byte\n    return upper"
+        "top() in 255 to 255:\n    _lower to upper := domain of Byte\n    return upper",
     ))
     .unwrap();
     check(&with(
-        "bottom() in 0 to 0:\n    lower to _upper := domain of Byte\n    return lower"
+        "bottom() in 0 to 0:\n    lower to _upper := domain of Byte\n    return lower",
     ))
     .unwrap();
 }
@@ -115,7 +115,9 @@ fn an_unknown_query_is_still_unsupported() {
 fn a_range_parameter_is_not_known_inside_its_type() {
     // Inside `Range(r)` the ends are some numbers of `r`, not a particular one.
     assert_eq!(
-        check("Span(r) has\n    value r\n\n    first() in 0 to 0:\n        lower to _upper := r\n        return lower\n"),
+        check(
+            "Span(r) has\n    value r\n\n    first() in 0 to 0:\n        lower to _upper := r\n        return lower\n"
+        ),
         Err(SourceCheckError::Type)
     );
 }

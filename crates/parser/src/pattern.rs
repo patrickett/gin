@@ -2,8 +2,8 @@
 
 use ast::{
     Argument, AssignStatement, BinaryOperator, BindingOperator, DestructureStatement, Expr,
-    Expression, LiteralKind, MatchPattern, Name, PatternFields, RangeDestructureStatement,
-    Spanned, Statement, UnaryOperator, VariantPattern,
+    Expression, LiteralKind, MatchPattern, Name, PatternFields, RangeDestructureStatement, Spanned,
+    Statement, UnaryOperator, VariantPattern,
 };
 use lexer::TokenKind as Token;
 

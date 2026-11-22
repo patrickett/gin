@@ -1425,19 +1425,20 @@ impl<'a> Checker<'a> {
             .iter()
             .map(|case| self.case_phrase(*case))
             .collect();
-        format!("a union ({}), whose cases a `when` tells apart", cases.join(" or "))
+        format!(
+            "a union ({}), whose cases a `when` tells apart",
+            cases.join(" or ")
+        )
     }
 
     /// A case of a union as a message names it: the number case by the numbers it holds.
     fn case_phrase(&self, case: SourceType) -> String {
         let label = self.type_label(case);
         match label.strip_suffix(".#number") {
-            Some(_) => self
-                .number_range_of(case)
-                .map_or_else(
-                    || "a number".to_owned(),
-                    |(lower, upper)| format!("a number in {lower} to {upper}"),
-                ),
+            Some(_) => self.number_range_of(case).map_or_else(
+                || "a number".to_owned(),
+                |(lower, upper)| format!("a number in {lower} to {upper}"),
+            ),
             None => format!("`{label}`"),
         }
     }
