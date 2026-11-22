@@ -3425,6 +3425,55 @@ impl<'a> Checker<'a> {
                 number_arms.push((low, high, body, arm_start, schema));
                 continue;
             }
+            // `else value`: one body for every case no arm before it took.
+            if matches!(arm.value.pattern.value, MatchPattern::Else { .. }) {
+                // Guarded and nested arms take part of a case; what is left of it is not a case.
+                let partial = case.arms.value.iter().any(|other| {
+                    other.value.guard.is_some()
+                        || matches!(&other.value.pattern.value, MatchPattern::Variant(pattern)
+                            if pattern.fields.as_ref().is_some_and(|fields| {
+                                fields.nested.iter().any(Option::is_some)
+                            }))
+                });
+                if partial || !pending.is_empty() {
+                    return None;
+                }
+                let cases = arm_cases
+                    .clone()
+                    .unwrap_or_else(|| self.recorded_variants(arena[subject as usize].ty));
+                for member_case in cases {
+                    let SourceType::Aggregate { id } = member_case else {
+                        return None;
+                    };
+                    let schema = self.module.instances[id as usize].schema() as u32;
+                    if arms
+                        .iter()
+                        .any(|taken: &CheckedSourceMatchArm| taken.case == member_case)
+                        || known.is_some_and(|member| member != schema)
+                        || known_case.is_some_and(|known| known != member_case)
+                    {
+                        continue;
+                    }
+                    let start = arena.len() as u32;
+                    let body = self.record_expr(
+                        &arm.value.body,
+                        parameter_count,
+                        depth + 1,
+                        arena,
+                        scope,
+                    )?;
+                    if *scope != outer {
+                        return None;
+                    }
+                    starts.push(start);
+                    arms.push(CheckedSourceMatchArm {
+                        schema,
+                        case: member_case,
+                        body,
+                    });
+                }
+                continue;
+            }
             let MatchPattern::Variant(pattern) = &arm.value.pattern.value else {
                 return None;
             };

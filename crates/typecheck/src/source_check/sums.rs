@@ -2940,9 +2940,54 @@ impl<'a> Checker<'a> {
         // The ranges of the arms that take the union's numbers, which together must hold them.
         let mut number_ranges: Vec<(I256, I256)> = Vec::new();
         let mut number_schema: Option<usize> = None;
-        for arm in &expression.arms.value {
+        self.else_arm_case = None;
+        let last = expression.arms.value.len().saturating_sub(1);
+        for (position, arm) in expression.arms.value.iter().enumerate() {
             self.child(expression.arms.span_id, arm.span_id)?;
             self.child(arm.span_id, arm.pattern.span_id)?;
+            // `else value`: every case no arm before it took. It is the last arm, has no `then`,
+            // and must take something.
+            if let MatchPattern::Else { else_keyword } = &arm.pattern.value {
+                self.child(arm.span_id, *else_keyword)?;
+                self.token(*else_keyword, "else")?;
+                self.child(arm.span_id, arm.body.span_id)?;
+                if position != last {
+                    let detail = "`else` is the last arm: it takes every case not named before it"
+                        .to_owned();
+                    return Err(self.explain(SourceCheckError::Type, detail));
+                }
+                if let Some((owed_schema, owed_path)) = owed.take() {
+                    separated.push((owed_schema, owed_path));
+                }
+                for (schema, paths) in nested.clone() {
+                    if !seen.contains(&schema) && self.paths_cover(&paths, 0)? {
+                        seen.push(schema);
+                    }
+                }
+                if let Some(schema) = number_schema.take() {
+                    let case = self.number_arm_case.ok_or(SourceCheckError::Malformed)?;
+                    self.number_coverage(schema, &mut number_ranges)?;
+                    seen.push(case);
+                }
+                self.charge_product(heads.len(), seen.len() + 1)?;
+                let rest: Vec<SourceType> = heads
+                    .iter()
+                    .copied()
+                    .filter(|head| !seen.contains(head))
+                    .collect();
+                let Some(first) = rest.first().copied() else {
+                    let detail =
+                        "this `else` takes nothing: the arms before it name every case".to_owned();
+                    return Err(self.explain(SourceCheckError::Duplicate, detail));
+                };
+                self.else_arm_case = Some(first);
+                if rest.contains(&active) {
+                    selected.push(&arm.value);
+                }
+                seen.extend(rest);
+                nested.clear();
+                continue;
+            }
             // A guard does not cover its member: only an arm without one counts below.
             let guarded = arm.guard.is_some();
             if let Some(guard) = &arm.guard {
@@ -3124,7 +3169,19 @@ impl<'a> Checker<'a> {
             seen.push(case);
         }
         if seen.len() != heads.len() || selected.is_empty() {
-            return Err(SourceCheckError::Type);
+            let missing: Vec<String> = heads
+                .iter()
+                .filter(|head| !seen.contains(head))
+                .map(|head| format!("`{}`", self.type_label(*head)))
+                .collect();
+            if missing.is_empty() {
+                return Err(SourceCheckError::Type);
+            }
+            let detail = format!(
+                "no arm takes {}; name each case, or end with `else`",
+                missing.join(" or ")
+            );
+            return Err(self.explain(SourceCheckError::Type, detail));
         }
         Ok(selected)
     }
@@ -3202,6 +3259,16 @@ impl<'a> Checker<'a> {
                 continue;
             }
             if chosen_here {
+                continue;
+            }
+            if matches!(arm.pattern.value, MatchPattern::Else { .. }) {
+                let ty = self.else_arm_case.ok_or(SourceCheckError::Malformed)?;
+                pending.push(EvalTask::ValidateArm(
+                    &arm.value,
+                    ty,
+                    expected,
+                    subject.owner,
+                ));
                 continue;
             }
             if let MatchPattern::Domain { domain, .. } = &arm.pattern.value {
@@ -3982,8 +4049,13 @@ impl<'a> Checker<'a> {
             MatchPattern::Domain { binder, domain, .. } => {
                 self.bind_number(binder.as_ref(), domain, subject)?;
             }
-            // A text or `else` arm belongs to a case over text, which does not come through here.
-            MatchPattern::Text(_) | MatchPattern::Else { .. } => {
+            // `else` names no binder, so it ends the value, as an arm that unpacks nothing does.
+            MatchPattern::Else { .. } => {
+                self.materialize_children(subject)?;
+                self.release(subject)?;
+            }
+            // A text arm belongs to a case over text, which does not come through here.
+            MatchPattern::Text(_) => {
                 return Err(SourceCheckError::Type);
             }
         }
