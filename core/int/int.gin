@@ -1,0 +1,29 @@
+use core.ops Arithmetic, ArithmeticFailure, Bounded
+
+#unrestricted
+TinyInt is in 0 to 255
+TinyInt has Arithmetic and Bounded
+
+#unrestricted
+TinyIntResult is TinyInt or ArithmeticFailure
+
+#unrestricted
+SmallInt is in 0 to 65535
+SmallInt has Arithmetic and Bounded
+
+#unrestricted
+SmallIntResult is SmallInt or ArithmeticFailure
+
+#unrestricted
+Int is in 0 to 4294967295
+Int has Arithmetic and Bounded
+
+#unrestricted
+IntResult is Int or ArithmeticFailure
+
+#unrestricted
+BigInt is in 0 to 18446744073709551615
+BigInt has Arithmetic and Bounded
+
+#unrestricted
+BigIntResult is BigInt or ArithmeticFailure

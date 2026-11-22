@@ -37,14 +37,14 @@ fn core_checks() {
 fn core_int_imports_the_shared_arithmetic_failure() {
     let copied = tempfile::tempdir().unwrap();
     copy(&core(), copied.path());
-    let unsigned = copied.path().join("int/unsigned.gin");
-    let text = fs::read_to_string(&unsigned).unwrap();
+    let ints = copied.path().join("int/int.gin");
+    let text = fs::read_to_string(&ints).unwrap();
     assert!(text.contains("use core.ops Arithmetic, ArithmeticFailure"));
     let without = text.replace(
         "use core.ops Arithmetic, ArithmeticFailure",
         "use core.ops Arithmetic",
     );
-    fs::write(&unsigned, without).unwrap();
+    fs::write(&ints, without).unwrap();
     let Err(PackageError::Check {
         module,
         path,
@@ -54,6 +54,6 @@ fn core_int_imports_the_shared_arithmetic_failure() {
         panic!("ArithmeticFailure is declared in core.ops and must be imported to be used");
     };
     assert_eq!(module, "core.int");
-    assert_eq!(path, Some(unsigned));
+    assert_eq!(path, Some(ints));
     assert_eq!(failure.error, SourceCheckError::UnknownName);
 }
