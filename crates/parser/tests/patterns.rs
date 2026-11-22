@@ -257,3 +257,28 @@ fn a_binder_may_name_its_field() {
         [true, false]
     );
 }
+
+#[test]
+fn a_range_is_taken_apart_into_its_ends() {
+    let source = "main:\n    lower to _upper := domain of Byte\n    return lower\n";
+    let file = parser::parse_strict(source).unwrap();
+    let Statement::RangeDestructure(range) = &body(&file).statements[0].value else {
+        panic!("a range destructure");
+    };
+    assert_eq!(range.lower.value, "lower");
+    assert_eq!(range.upper.value, "_upper");
+    assert!(matches!(
+        body(&file).statements[1].value,
+        Statement::Return(_)
+    ));
+}
+
+#[test]
+fn a_range_expression_is_not_a_range_pattern() {
+    let source = "main:\n    span: 1 to 9\n    return span\n";
+    let file = parser::parse_strict(source).unwrap();
+    assert!(matches!(
+        body(&file).statements[0].value,
+        Statement::Binding(_)
+    ));
+}

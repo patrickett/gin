@@ -237,6 +237,16 @@ impl<'syntax> Lookup<'syntax> {
                 );
                 self.expression(index, &pattern.value);
             }
+            Kind::RangeDestructure(pattern) => {
+                self.name(index, &pattern.lower);
+                self.name(index, &pattern.upper);
+                self.add(
+                    index,
+                    Kind::BindingOperator(&pattern.operator),
+                    pattern.operator.span_id,
+                );
+                self.expression(index, &pattern.value);
+            }
             Kind::MatchPattern(pattern) => match &pattern.value {
                 crate::MatchPattern::Variant(variant) => {
                     self.add(index, Kind::VariantPattern(variant), pattern.span_id);
@@ -663,6 +673,9 @@ impl<'syntax> Lookup<'syntax> {
         match &statement.value {
             Statement::Destructure(pattern) => {
                 self.add(index, Kind::Destructure(pattern), statement.span_id);
+            }
+            Statement::RangeDestructure(pattern) => {
+                self.add(index, Kind::RangeDestructure(pattern), statement.span_id);
             }
             Statement::Assign(assign) => {
                 self.add(index, Kind::Assign(assign), statement.span_id);

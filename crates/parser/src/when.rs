@@ -111,6 +111,7 @@ impl Cursor<'_, '_> {
             let statement = matches!(self.current(), Some(Token::Newline | Token::Return))
                 || self.starts_assignment()
                 || self.starts_destructure()
+                || self.starts_range_destructure()
                 || self.expression_statement_follows()?;
             if statement {
                 head = Some(WhenHead {

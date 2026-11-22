@@ -74,6 +74,8 @@ pub(super) enum EvalTask<'a> {
     /// `(name in Domain: value)`: the value, viewed in the domain; the name is not kept.
     BindView(&'a Binding, Option<SourceType>),
     Destructure(&'a Spanned<VariantPattern>),
+    /// `lower to upper := range`: bind the two ends of the range.
+    RangeEnds(&'a RangeDestructureStatement, SpanId),
     Scope(Vec<(&'a str, Value)>, Vec<&'a str>),
     Arm(&'a MatchArm, Value, Option<SourceType>),
     /// A detached check of an arm no world selects: the arm, the variant its pattern names, the

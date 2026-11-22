@@ -45,6 +45,16 @@ pub(super) fn collect<'a>(file: &SourceFile, nodes: &Nodes<'a>) -> Vec<Local<'a>
                         pattern(&destructure.pattern.value, scope, &mut locals);
                     }
                 }
+                Statement::RangeDestructure(range) => {
+                    if let Some(scope) = following_scope(file, nodes, index) {
+                        for name in [&range.lower, &range.upper] {
+                            locals.push(Local {
+                                name: &name.value,
+                                scope,
+                            });
+                        }
+                    }
+                }
                 Statement::WhenIs(when) => {
                     if let MatchPattern::Variant(variant) = &when.pattern.value {
                         pattern(

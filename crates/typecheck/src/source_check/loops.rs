@@ -1166,6 +1166,8 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Statement::Destructure(pattern) => pending.push(&pattern.value),
+                // A range is a type: nothing in it is evaluated.
+                Statement::RangeDestructure(_) => {}
             }
         }
         Ok(())

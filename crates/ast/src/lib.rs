@@ -40,7 +40,7 @@ pub use collection::{
 pub use domain::{DomainBase, Refinement, RefinementPredicate, TypeDomain};
 pub use expr::{
     Argument, AssignStatement, BinaryOperator, Block, ChainArm, ChainExpression, ClauseItem,
-    ConditionalExpression, Contract, DestructureStatement, ElseBranch, Expr, Expression, Guard,
+    ConditionalExpression, Contract, DestructureStatement, RangeDestructureStatement, ElseBranch, Expr, Expression, Guard,
     IsTest, LiteralKind, MatchArm, MatchExpression, MatchPattern, PatternFields, ReturnStatement,
     Statement, Transition, UnaryOperator, VariantPattern, WhenIsStatement, WhenStatement,
 };
