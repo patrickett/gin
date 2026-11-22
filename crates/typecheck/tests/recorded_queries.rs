@@ -29,8 +29,8 @@ fn root_integer(file: &CheckedSourceFile, name: &str) -> Option<i128> {
 }
 
 #[test]
-fn size_alignment_lower_and_upper_with_known_arguments_are_constants() {
-    let file = check(&format!("{POINT}size() in 0 to 255: return #size(Point)\nalign() in 0 to 255: return #alignment(Point)\nlow() in 0 to 255: return #lower(Small)\nhigh() in 0 to 255: return #upper(Small)\nbytes() in 0 to 255: return #size(Small)\n")).unwrap();
+fn size_alignment_and_the_ends_of_a_known_range_are_constants() {
+    let file = check(&format!("{POINT}size() in 0 to 255: return #size(Point)\nalign() in 0 to 255: return #alignment(Point)\nlow() in 0 to 255:\n    lower to _upper := domain of Small\n    return lower\nhigh() in 0 to 255:\n    _lower to upper := domain of Small\n    return upper\nbytes() in 0 to 255: return #size(Small)\n")).unwrap();
     assert_eq!(root_integer(&file, "size"), Some(4));
     assert_eq!(root_integer(&file, "align"), Some(2));
     assert_eq!(root_integer(&file, "low"), Some(3));

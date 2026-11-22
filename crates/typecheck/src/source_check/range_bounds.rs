@@ -1,19 +1,19 @@
-//! Ranges as type arguments and the compile-time queries `#lower(T)` and `#upper(T)`.
+//! Ranges as type arguments, and taking one apart: `lower to upper := range`.
 //!
 //! The compiler knows no `.min` or `.max` of its own for a user type: `domain of T` and
 //! `a to b` are range values, a type argument takes one (`Range(domain of Byte)`), and the
-//! library writes `min` and `max` itself. The one primitive it offers for that is reading
-//! the ends of a range: `#lower(r)` and `#upper(r)` are the integers a range type starts and
-//! ends at, known at check time, like `#target.register_bits`.
+//! library writes `min` and `max` itself. The one primitive it offers for that is the pattern
+//! a range is written as: `lower to upper := domain of Byte` binds the integers the range
+//! starts and ends at, known at check time, like `#target.register_bits`.
 //!
-//! Inside a generic body `r` is not known, so the query is some value of `r` (it is in the
-//! range). A function whose whole body is one such query is marked, so a call that knows the
-//! range (`Range(domain of Byte).max()`) answers with the exact number.
+//! Inside a generic body `r` is not known, so each end is some value of `r` (it is in the
+//! range). A function whose whole body takes one end of a range parameter is marked, so a call
+//! that knows the range (`Range(domain of Byte).max()`) answers with the exact number.
 use num_traits::ConstOne;
 
 use super::*;
 
-/// `#lower(T)` or `#upper(T)`, and the type parameter it reads.
+/// The end of a range parameter a function answers with, and the type parameter it reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct BoundQuery {
     pub upper: bool,
@@ -138,7 +138,7 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// `#lower(T)` or `#upper(T)`.
+    /// `#size(T)` or `#alignment(T)`.
     pub(super) fn bound_query(
         &mut self,
         expression: &'a Expression,
@@ -155,13 +155,9 @@ impl<'a> Checker<'a> {
         self.token(*hash, "#")?;
         self.name(query)?;
         self.charge(4)?;
-        let upper = match query.value.as_str() {
-            "lower" => false,
-            "upper" => true,
-            "size" | "alignment" => true,
-            _ => return Err(SourceCheckError::Unsupported),
-        };
-        let layout = matches!(query.value.as_str(), "size" | "alignment");
+        if !matches!(query.value.as_str(), "size" | "alignment") {
+            return Err(SourceCheckError::Unsupported);
+        }
         let [argument] = arguments.value.as_slice() else {
             return Err(SourceCheckError::Type);
         };
@@ -178,38 +174,12 @@ impl<'a> Checker<'a> {
                 SourceCheckError::UnknownName => SourceCheckError::Unsupported,
                 other => other,
             })?;
-        if layout {
-            return self.layout_query(ty, query.value == "alignment");
-        }
-        // A declared domain stands for the range it holds.
-        let ty = match self.domain_bounds_of(ty) {
-            Some((lower, upper)) => SourceType::Integer { lower, upper },
-            None => ty,
-        };
-        match ty {
-            SourceType::Integer { lower, upper: top } => {
-                let bound = if upper { top } else { lower };
-                Ok(Value::integer(bound, bound))
-            }
-            // A range not known yet: some value inside it.
-            generic @ SourceType::Generic { .. } => {
-                let value = self.fresh_value(generic)?;
-                // The compiler makes it, as the machine makes an `#instruction` result.
-                if let Some(owner) = value.owner {
-                    self.proof.owners[owner].drained = true;
-                }
-                Ok(value)
-            }
-            _ => {
-                let detail = format!("`#{}` reads the ends of a range", query.value);
-                Err(self.explain(SourceCheckError::Type, detail))
-            }
-        }
+        self.layout_query(ty, query.value == "alignment")
     }
 
-    /// The query a function body is made of, when it is nothing else: `return #upper(r)`.
+    /// The end of a range parameter a function body answers with, when it does nothing else.
     pub(super) fn bound_query_of(&self, binding: &Binding) -> Option<BoundQuery> {
-        let mut expression = &binding.value.as_ref()?.expression;
+        let expression = &binding.value.as_ref()?.expression;
         // `_lower to upper := r` then `upper`: one end of a range parameter, and nothing else.
         if let Expr::Block(block) = &expression.value
             && let [taken, answered] = block.statements.as_slice()
@@ -240,42 +210,7 @@ impl<'a> Checker<'a> {
                 .position(|name| *name == parameter.as_str())?;
             return Some(BoundQuery { upper, generic });
         }
-        if let Expr::Block(block) = &expression.value {
-            let [statement] = block.statements.as_slice() else {
-                return None;
-            };
-            let Statement::Return(ReturnStatement { value: Some(value) }) = &statement.value else {
-                return None;
-            };
-            expression = value;
-        }
-        let Expr::Call { callee, arguments } = &expression.value else {
-            return None;
-        };
-        let Expr::Query { name, .. } = &callee.value else {
-            return None;
-        };
-        let upper = match name.value.as_str() {
-            "lower" => false,
-            "upper" => true,
-            _ => return None,
-        };
-        let [argument] = arguments.value.as_slice() else {
-            return None;
-        };
-        let Argument::Positional(Spanned {
-            value: Expr::Name(parameter),
-            ..
-        }) = &argument.value
-        else {
-            return None;
-        };
-        let generic = self
-            .proof
-            .generics
-            .iter()
-            .position(|name| *name == parameter.as_str())?;
-        Some(BoundQuery { upper, generic })
+        None
     }
 
     /// What a call of a bound-query function answers when the range is known.

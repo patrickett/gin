@@ -932,7 +932,7 @@ impl<'m> Table<'m> {
                         })
                         .collect(),
                 ),
-                // A call that knows `r` answers `#lower(r)`/`#upper(r)` exactly: the importer's
+                // A call that knows `r` answers with an end of the range exactly: the importer's
                 // checker reads it, so it is signature.
                 Node::option(function.bound_query.as_ref(), |query| {
                     Node::record(

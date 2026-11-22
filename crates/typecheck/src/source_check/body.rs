@@ -1124,8 +1124,8 @@ impl<'a> Checker<'a> {
             Expr::Match(case) => {
                 self.record_match(expression, case, parameter_count, depth, arena, scope)
             }
-            // A compile-time query the checker settled to one number (`#size(T)`, `#alignment(T)`,
-            // `#lower(r)`, `#upper(r)` with known arguments) is that number. One that depends on
+            // A compile-time query the checker settled to one number (`#size(T)`, `#alignment(T)`
+            // with known arguments) is that number. One that depends on
             // a type parameter is an interval, not a number, and is not recorded.
             Expr::Call { callee, .. }
                 if matches!(&callee.value, Expr::Query { .. })
@@ -1190,34 +1190,6 @@ impl<'a> Checker<'a> {
                     )),
                     _ => None,
                 }
-            }
-            // `#lower(T)` / `#upper(T)` of a named domain are the numbers it declares.
-            Expr::Call { callee, arguments } if matches!(&callee.value, Expr::Query { name, .. } if matches!(name.value.as_str(), "lower" | "upper")) =>
-            {
-                let Expr::Query { name: query, .. } = &callee.value else {
-                    return None;
-                };
-                let [argument] = arguments.value.as_slice() else {
-                    return None;
-                };
-                let Argument::Positional(Spanned {
-                    value: Expr::Name(type_name),
-                    ..
-                }) = &argument.value
-                else {
-                    return None;
-                };
-                let schema = &self.module.layouts[self.recorded_record(type_name)?].schema;
-                let Some(SourceType::Integer { lower, upper }) =
-                    schema.fields.first().map(|field| field.ty)
-                else {
-                    return None;
-                };
-                if schema.kind != AggregateKind::Domain {
-                    return None;
-                }
-                let bound = if query.value == "lower" { lower } else { upper };
-                Some(push_integer(arena, span, bound))
             }
             Expr::Call { callee, arguments } => self.record_call(
                 expression,
