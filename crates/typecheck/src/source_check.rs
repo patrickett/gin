@@ -602,6 +602,8 @@ struct Checker<'a> {
     target: crate::Target,
     remaining: u32,
     flow_remaining: u32,
+    /// The budget that ran out was the ownership-flow one, not the work one.
+    flow_exhausted: bool,
     /// The culprit of the most recent explained error, kept with the error it describes.
     detail: Option<(SourceCheckError, String)>,
     /// The function whose worlds are being enumerated, for naming it in `WorldLimit`.
@@ -735,6 +737,7 @@ impl<'a> Checker<'a> {
             target: limits.target,
             remaining: limits.work_max,
             flow_remaining: limits.flow_work_max,
+            flow_exhausted: false,
             parameters_max: limits.parameters_max,
             definitions_max: limits.definitions_max,
             module: ModuleState::default(),
@@ -781,10 +784,11 @@ impl<'a> Checker<'a> {
     }
 
     fn charge_flow(&mut self) -> Result<()> {
-        self.flow_remaining = self
-            .flow_remaining
-            .checked_sub(1)
-            .ok_or(SourceCheckError::Budget)?;
+        let Some(remaining) = self.flow_remaining.checked_sub(1) else {
+            self.flow_exhausted = true;
+            return Err(SourceCheckError::Budget);
+        };
+        self.flow_remaining = remaining;
         Ok(())
     }
 

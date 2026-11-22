@@ -209,26 +209,48 @@ fn caught_errors_cannot_leave_context_for_a_later_failure() {
 }
 
 #[test]
-fn budgets_and_non_source_module_failures_are_unlocated() {
+fn a_budget_failure_is_located_where_the_budget_ran_out() {
     let source = parser::parse_strict("good() in 0 to 9: return 1\n").unwrap();
-    for limits in [
-        crate::Limits {
-            work_max: 0,
-            ..crate::Limits::default()
-        },
-        crate::Limits {
-            definitions_max: 0,
-            ..crate::Limits::default()
-        },
-        crate::Limits {
-            flow_work_max: 0,
-            ..crate::Limits::default()
-        },
+    for (limits, budget) in [
+        (
+            crate::Limits {
+                work_max: 0,
+                ..crate::Limits::default()
+            },
+            "work",
+        ),
+        (
+            crate::Limits {
+                flow_work_max: 0,
+                ..crate::Limits::default()
+            },
+            "ownership-flow",
+        ),
     ] {
         let failure = check_file_diagnostic(&source, limits).unwrap_err();
-        assert_eq!(failure, SourceCheckError::Budget.into());
+        assert_eq!(failure.error, SourceCheckError::Budget);
         assert_eq!(check_file(&source, limits), Err(failure.error));
+        if let Some(detail) = &failure.detail {
+            assert!(failure.span.is_some());
+            assert!(detail.contains(&format!("{budget} budget")), "{detail}");
+            assert!(failure.facts.is_empty());
+        }
     }
+    let limits = crate::Limits {
+        flow_work_max: 0,
+        ..crate::Limits::default()
+    };
+    let failure = check_file_diagnostic(&source, limits).unwrap_err();
+    assert_eq!(
+        failure.span,
+        Some(source.span_table.get(source.items[0].span_id))
+    );
+    let limits = crate::Limits {
+        definitions_max: 0,
+        ..crate::Limits::default()
+    };
+    let failure = check_file_diagnostic(&source, limits).unwrap_err();
+    assert_eq!(failure, SourceCheckError::Budget.into());
     for name in ["", "not a module"] {
         let failure =
             check_module_diagnostic(name, &source, &[], crate::Limits::default()).unwrap_err();
@@ -239,6 +261,6 @@ fn budgets_and_non_source_module_failures_are_unlocated() {
         checker
             .failure(SourceCheckError::Budget, source.items[0].span_id)
             .span,
-        None
+        Some(source.span_table.get(source.items[0].span_id))
     );
 }
