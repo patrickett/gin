@@ -7,8 +7,9 @@ pub(super) type DiagnosticResult<T> = std::result::Result<T, SourceCheckFailure>
 ///
 /// A span identifies an enclosing declaration, schema body, or import being checked,
 /// not necessarily the precise culprit. This is first-error context, not production
-/// diagnostic parity or multi-error checking. Global failures (including budgets)
-/// and failures without an established valid source context have no span.
+/// diagnostic parity or multi-error checking. A budget failure is located where the budget
+/// ran out, which need not be what spent it. Failures without an established valid source
+/// context have no span.
 ///
 /// No source text, AST, or dependency source is retained in this value.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,15 +213,25 @@ impl Checker<'_> {
             .as_ref()
             .filter(|(kind, _)| *kind == error)
             .map(|(_, text)| text.clone());
-        if error != SourceCheckError::Budget {
-            let span = self.span_of(context);
-            if !span.is_empty() && self.text_of(context).is_some() {
-                failure.span = Some(span);
-                failure.file = Some(context.file() as usize);
-                // The last expression visited, if it is inside the construct reported.
-                failure.culprit = self.culprit.map(|id| self.span_of(id)).filter(|inner| {
-                    !inner.is_empty() && span.start() <= inner.start() && inner.end() <= span.end()
-                });
+        let span = self.span_of(context);
+        if !span.is_empty() && self.text_of(context).is_some() {
+            failure.span = Some(span);
+            failure.file = Some(context.file() as usize);
+            // The last expression visited, if it is inside the construct reported.
+            failure.culprit = self.culprit.map(|id| self.span_of(id)).filter(|inner| {
+                !inner.is_empty() && span.start() <= inner.start() && inner.end() <= span.end()
+            });
+            if error == SourceCheckError::Budget {
+                // Where the budget ran out, which every declaration of the file spent from.
+                let budget = if self.flow_exhausted {
+                    "ownership-flow"
+                } else {
+                    "work"
+                };
+                failure.detail = Some(format!(
+                    "the checker's {budget} budget for this file ran out while checking this; the budget is shared by the whole file, so what came before spent part of it"
+                ));
+            } else {
                 failure.facts = self.fact_snapshot();
             }
         }
