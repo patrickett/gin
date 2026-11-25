@@ -60,7 +60,8 @@ ReturnStmt            = Token::Return [ Expression ]
 BodyExprs             = Expression { ItemSep Expression } ;
 
 TagDecl               = Token::Tag TagId [ TypeParams ]
-                        ( Token::Is TagExpr | Token::Has TagMembers )
+                        ( Token::Is TagExpr
+                        | Token::Has ( TagMembers | Token::ParenOpen Token::ParenClose ) )
                         [ Token::Extern ] ;
 TypeParams            = Token::ParenOpen [ TypeApplyArg { ItemSep TypeApplyArg } ] Token::ParenClose ;
 TagId                 = Token::Tag ;
