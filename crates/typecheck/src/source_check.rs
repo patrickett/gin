@@ -362,6 +362,8 @@ pub struct CheckedSourceFunction {
     /// The trait this method came from, when a provided trait added it to its type rather than
     /// the type writing it.
     pub provided_by: Option<String>,
+    // TODO(instruction-body): decide whether an `#instruction` may have a Gin body as well, used
+    // where the instruction is unavailable or for the checker to verify; today a body is refused.
     /// `#instruction('bl $target')`: this function has no body and is that machine
     /// instruction. `$name` places the compile-time text a call gives for `name`.
     pub instruction: Option<String>,
