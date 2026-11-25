@@ -113,6 +113,34 @@ fn a_binding_in_the_domain_of_a_type_lowers_and_runs() {
     assert_eq!(run(&DOMAIN_OF.replace("widen(90)", "widen(1)")), Some(5));
 }
 
+/// A domain named only inside a body, never in a signature, still lowers: here a loop carries
+/// two wrapping `Word`s and counts the trailing zeros of `n`.
+const BODY_ONLY: &str = "#unrestricted
+#wrap
+Word is in 0 to 18446744073709551615
+
+zeros(n in 1 to 255) in 0 to 64:
+    v Word: n
+    i Word: 64
+    while v > 0 do
+        v :: v << 1
+        i :: i - 1
+    count in domain of Word: i
+    when count > 64 then 64 else count
+
+#entry
+main in 0 to 64:
+    return zeros(N)
+";
+
+#[test]
+fn a_domain_named_only_in_a_body_lowers_and_runs() {
+    for (n, zeros) in [(1, 0), (8, 3), (96, 5), (128, 7)] {
+        let source = BODY_ONLY.replace("zeros(N)", &format!("zeros({n})"));
+        assert_eq!(run(&source), Some(zeros), "zeros({n})");
+    }
+}
+
 /// A record named only inside a body, changed in a loop.
 const BODY_ONLY_RECORD: &str = "#unrestricted
 Tally has
