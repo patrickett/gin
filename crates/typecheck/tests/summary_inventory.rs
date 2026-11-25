@@ -279,9 +279,11 @@ fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
     for (name, text, dependency, expected_cost) in [
         // 4521 -> 4525: every type name looked up first asks the (empty) alias list.
         // re-pinned 2026-11-04 ((4539, 30) -> (4484, 30)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
-        ("origins", ORIGIN_CLIENT, &library, (4138, 30)),
+        // 2026-11-21: origins 4138 -> 4139: the library's generic union keeps its own cases.
+        ("origins", ORIGIN_CLIENT, &library, (4139, 30)),
         // re-pinned 2026-11-04 ((7755, 58) -> (7765, 58)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
-        ("guards", GUARD_CLIENT, &guards, (7188, 58)),
+        // 2026-11-21: guards 7188 -> 7189: the library's generic union keeps its own cases.
+        ("guards", GUARD_CLIENT, &guards, (7189, 58)),
         ("sparse", SPARSE_CLIENT, &sparse, (1687, 14)),
         // re-pinned 2026-11-04 ((2667, 27) -> (2408, 27)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         ("fresh", FRESH_CLIENT, &fresh, (2458, 27)),

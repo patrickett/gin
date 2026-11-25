@@ -1572,10 +1572,17 @@ impl<'a> Checker<'a> {
                 continue;
             }
             used[id as usize] = true;
-            let instance = &self.module.instances[id as usize];
-            let count = instance.arguments.len();
+            let count = self.module.instances[id as usize].arguments.len();
             self.charge(count)?;
             pending.extend_from_slice(&self.module.instances[id as usize].arguments);
+            // A union instance's own cases are part of it, though no argument names them; a
+            // union made with no arguments has its cases as declared types already.
+            if let SourceType::Sum { .. } = ty
+                && count > 0
+            {
+                pending.extend(self.instance_own_cases(ty)?);
+                used.resize(self.module.instances.len(), false);
+            }
         }
         // Instances are interned after their argument instances. This is an
         // iterative topological remap, not a recursive clone of a type tree.

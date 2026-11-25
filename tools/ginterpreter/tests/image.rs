@@ -89,10 +89,11 @@ fn a_sum_lists_variants_with_payloads_and_its_register_shape() {
     assert_eq!(sum["total_registers"], 3);
     assert_eq!(sum["members"][0]["padding"], 1);
     assert_eq!(sum["members"][1]["padding"], 0);
-    // Negative control: the checker defines no byte size for a sum, and says so rather than
-    // inventing one from the registers.
-    assert_eq!(d["layout"]["size"]["available"], false);
-    assert_eq!(d["layout"]["size"]["reason"]["kind"], "not_defined_yet");
+    assert_eq!(
+        d["layout"]["size"],
+        json!({"available":true,"value":2,"unit":"bytes"})
+    );
+    assert_eq!(d["layout"]["alignment"]["value"], 1);
 }
 
 fn ginc() -> Option<PathBuf> {

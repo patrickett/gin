@@ -20,5 +20,9 @@ thiserror = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
+name = "union_layout"
+harness = false
+
+[[bench]]
 name = "record_layout"
 harness = false

@@ -119,7 +119,9 @@ fn shared_work_and_flow_boundaries_are_characterized_before_state_moves() {
         // 7218 -> 7219: every type name looked up first asks the (empty) alias list.
         // 7247 -> 6703 (flow 138 -> 135), 2026-11-04: `Slot` declares its own variants, so the
         // fixture no longer declares the records `Empty` and `Full`.
-        ("worlds", WORLDS, &[][..], (6729, 135)),
+        // 2026-11-21: worlds 6729 -> 6750: a kept instance of a generic union keeps its own
+        // cases too (`modules.rs`, `compact_instances`).
+        ("worlds", WORLDS, &[][..], (6750, 135)),
         // 2226 -> 2227: a constant stored by a transition is given an identity (one charge).
         ("integers", INTEGERS, &[][..], (2268, 12)),
         ("imports", CLIENT, &[&dependency][..], (2435, 19)),

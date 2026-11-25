@@ -1731,6 +1731,33 @@ impl<'a> Checker<'a> {
         self.instance(layout, arguments)
     }
 
+    /// Every case the union of the instance `union` declares itself, made as [`Self::instance_case`]
+    /// makes one: the instance holds them, built or not.
+    pub(super) fn instance_own_cases(&mut self, union: SourceType) -> Result<Vec<SourceType>> {
+        let SourceType::Sum { id } = union else {
+            return Ok(Vec::new());
+        };
+        let schema = self.module.instances[id as usize].schema();
+        let layouts: Vec<usize> = self
+            .module
+            .union_variants
+            .iter()
+            .filter(|(owner, _, _)| *owner == schema)
+            .map(|(_, _, layout)| *layout)
+            .collect();
+        self.charge(layouts.len() + 1)?;
+        let mut cases = Vec::with_capacity(layouts.len());
+        for layout in layouts {
+            let arguments = if self.module.layouts[layout].schema.parameters.is_empty() {
+                Vec::new()
+            } else {
+                self.module.instances[id as usize].arguments.clone()
+            };
+            cases.push(self.instance(layout, arguments)?);
+        }
+        Ok(cases)
+    }
+
     pub(super) fn written_variants(
         &mut self,
         schema: usize,

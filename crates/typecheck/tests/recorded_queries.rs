@@ -100,8 +100,7 @@ fn a_query_that_depends_on_a_type_parameter_is_recorded_as_a_layout_node() {
 
 #[test]
 fn a_query_the_checker_does_not_define_is_still_refused() {
-    let text = format!(
-        "{POINT}Shape is Single or Pair\nSingle has value in 0 to 100\nPair has first in 0 to 100\nsize() in 0 to 255: return #size(Shape)\n"
-    );
-    assert!(check(&text).is_err());
+    // Arrays have no layout here yet (sums now do).
+    let text = format!("{POINT}size() in 0 to 255: return #size([Point; 2])\n");
+    assert_eq!(check(&text).err(), Some(SourceCheckError::Unsupported));
 }
