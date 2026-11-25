@@ -1732,17 +1732,8 @@ impl<'a> Checker<'a> {
                 is_keyword: None,
                 domain,
             } if domain.refinements.is_empty() => match &domain.base.value {
-                DomainBase::Expression(expression) if matches!(&expression.value, Expr::Name(name) if name == "Self") =>
-                {
-                    let (lower, upper) = self.domain_bounds_of(self.proof.receiver?)?;
-                    Some(SourceType::Integer { lower, upper })
-                }
-                // `in SignedBigInt`: the number a domain holds, in the domain's range.
-                DomainBase::Expression(expression) => {
-                    let ty = self.resolve_type(expression, &self.generic_scope()).ok()?;
-                    let (lower, upper) = self.domain_bounds_of(ty)?;
-                    Some(SourceType::Integer { lower, upper })
-                }
+                // `in domain of SignedBigInt`: the number a domain holds, in the domain's range.
+                DomainBase::Expression(expression) => self.recorded_range(expression),
                 // Integer ranges stay unrecorded: only nominal locals are in this slice.
                 DomainBase::Range { .. } => None,
             },
@@ -4223,7 +4214,7 @@ impl<'a> Checker<'a> {
                             // conversion for that, so the recording counts none.
                             let is_self = matches!(&annotation.value, Annotation::Domain { domain, .. }
                                 if matches!(&domain.base.value, DomainBase::Expression(e)
-                                    if matches!(&e.value, Expr::Name(name) if name == "Self")));
+                                    if domain_of(e).is_some_and(|name| name == "Self")));
                             let reads_number = !is_self
                                 && matches!(declared, SourceType::Integer { .. })
                                 && matches!(arena[node as usize].ty, SourceType::Aggregate { .. });
@@ -4509,17 +4500,27 @@ impl<'a> Checker<'a> {
                 let end = self.record_expr(end, parameter_count, depth + 1, arena, scope)?;
                 Some((known_integer(arena, start)?, known_integer(arena, end)?))
             }
-            Expr::Name(name) => {
-                let schema = &self.module.layouts[self.recorded_record(name)?].schema;
-                let Some(SourceType::Integer { lower, upper }) =
-                    schema.fields.first().map(|field| field.ty)
-                else {
-                    return None;
-                };
-                (schema.kind == AggregateKind::Domain).then_some((lower, upper))
-            }
-            _ => None,
+            _ => match self.recorded_range(domain)? {
+                SourceType::Integer { lower, upper } => Some((lower, upper)),
+                _ => None,
+            },
         }
+    }
+
+    /// The range `domain of T` names, `T` a domain of this module or `Self`.
+    fn recorded_range(&mut self, expression: &'a Expression) -> Option<SourceType> {
+        let name = domain_of(expression)?;
+        let domain = if name == "Self" {
+            self.proof.receiver?
+        } else {
+            let schema = self.recorded_record(name)?;
+            if self.module.layouts[schema].schema.kind != AggregateKind::Domain {
+                return None;
+            }
+            self.recorded_instance(schema)?
+        };
+        let (lower, upper) = self.domain_bounds_of(domain)?;
+        Some(SourceType::Integer { lower, upper })
     }
 
     /// Both sides of a relation, recorded; both must be numbers.
@@ -7044,5 +7045,16 @@ fn describe_construct(expression: &Expression) -> (DeclineKind, String) {
         Expr::Literal(_) => (Form, "a literal".to_owned()),
         Expr::Name(name) => (Form, format!("the name `{name}`")),
         _ => (Form, "an expression form".to_owned()),
+    }
+}
+
+/// The type name in `domain of Name`.
+fn domain_of(expression: &Expression) -> Option<&str> {
+    let Expr::Unary { operator, operand } = &expression.value else {
+        return None;
+    };
+    match &operand.value {
+        Expr::Name(name) if operator.value == UnaryOperator::DomainOf => Some(name),
+        _ => None,
     }
 }

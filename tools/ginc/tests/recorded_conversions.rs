@@ -1,8 +1,9 @@
 //! Shapes the recorder reproduces so that a program lowers as the checker proved it: a
 //! membership test whose upper bound the operand's interval already meets (a domain wider than
-//! the machine word), an `#unrestricted` domain read as the number a result `in D` holds, a
-//! choice between members of a sum whose arms change a local, and a `mut` call on an owned
-//! record parameter. Each is built and run natively, with a case on either side of its choice.
+//! the machine word), an `#unrestricted` domain read as the number a result `in domain of D`
+//! holds, a binding `in domain of D`, a choice between members of a sum whose arms change a
+//! local, and a `mut` call on an owned record parameter. Each is built and run natively, with a
+//! case on either side of its choice.
 use std::path::Path;
 use std::process::Command;
 
@@ -42,7 +43,7 @@ fn run(main: &str) -> Option<i32> {
         .code()
 }
 
-/// `value is in Size` over a signed word: the upper bound (2^64 - 1) is past every word, so
+/// `value is in domain of Size` over a signed word: the upper bound (2^64 - 1) is past every word, so
 /// only the lower bound is compared.
 fn membership(argument: &str) -> String {
     format!(
@@ -50,7 +51,7 @@ fn membership(argument: &str) -> String {
 Size is in 0 to 18446744073709551615
 
 fits(value in -9223372036854775808 to 9223372036854775807) in 0 to 1:
-    return when value is in Size then 1 else 0
+    return when value is in domain of Size then 1 else 0
 
 #entry
 main in 0 to 1:
@@ -74,13 +75,13 @@ Code is in -100 to 100
 Holder has
     code Code
 
-    read(self ref) in Code:
+    read(self ref) in domain of Code:
         return self.code
 
 #entry
 main in 0 to 100:
     holder: Holder(code: 42)
-    value in Code: holder.read
+    value in domain of Code: holder.read
     return when value < 0 then 0 else value
 ";
 
@@ -89,6 +90,27 @@ fn an_open_domain_is_returned_as_the_number_a_result_in_it_holds() {
     assert_eq!(run(OPEN_READ), Some(42));
     // Negative control: a negative code takes the other arm.
     assert_eq!(run(&OPEN_READ.replace("code: 42", "code: -7")), Some(0));
+}
+
+/// `x in domain of D: …` binds a number in `D`'s range, from a literal or from a `D` value.
+const DOMAIN_OF: &str = "#unrestricted
+Tiny is in 0 to 100
+
+widen(t Tiny) in 0 to 200:
+    x in domain of Tiny: 4
+    y in domain of Tiny: t
+    x + y
+
+#entry
+main in 0 to 200:
+    return widen(90)
+";
+
+#[test]
+fn a_binding_in_the_domain_of_a_type_lowers_and_runs() {
+    assert_eq!(run(DOMAIN_OF), Some(94));
+    // Negative control: a different value gives a different sum.
+    assert_eq!(run(&DOMAIN_OF.replace("widen(90)", "widen(1)")), Some(5));
 }
 
 const CHANGED_ARMS: &str = "#unrestricted

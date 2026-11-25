@@ -29,8 +29,8 @@ TinyResult is Tiny or Failure
 Tiny has Add(TinyResult)
 --       ^ hover: Add(result) has
     add(self, rhs Self):
-        a in Self: self
---           ^ hover: size = 1
-        b in Self: rhs
+        a in domain of Self: self
+--                     ^ hover: size = 1
+        b in domain of Self: rhs
         sum: a + b
-        when sum is in Tiny then sum as Self else .Overflow
+        when sum is in domain of Tiny then sum as Self else .Overflow

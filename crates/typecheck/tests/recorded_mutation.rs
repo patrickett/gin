@@ -71,7 +71,7 @@ fn an_assignment_to_a_nominal_local_converts_like_a_binding() {
 Level is in 0 to 9
 Level has
   get(self) in 0 to 9:
-    a in Self: self
+    a in domain of Self: self
     return a
 f(a in 0 to 9) in 0 to 9:
   l Level: 1

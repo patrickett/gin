@@ -1567,22 +1567,17 @@ impl<'a> Checker<'a> {
             self.token(keyword, "in")?;
         }
         self.child(domain.span_id, domain.base.span_id)?;
-        // `in Self`: inside a domain's methods, the integer range the domain holds.
-        if let DomainBase::Expression(expression) = &domain.base.value
-            && matches!(&expression.value, Expr::Name(name) if name == "Self")
-            && let Some(bounds) = self.proof.receiver.and_then(|r| self.domain_bounds_of(r))
-        {
-            self.token(expression.span_id, "Self")?;
-            self.child(domain.base.span_id, expression.span_id)?;
-            return Ok(bounds);
-        }
-        // `in Byte`, `in domain of Byte`: the range a declared domain holds.
+        // `in domain of Byte`: the range a declared domain holds. A bare `in Byte` is refused: a
+        // domain is a value its range constrains, not a range.
         if let DomainBase::Expression(expression) = &domain.base.value {
             self.child(domain.base.span_id, expression.span_id)?;
             let scope = self.generic_scope();
-            let ty = self.resolve_type(expression, &scope)?;
-            return match self.domain_type(ty)? {
+            return match self.resolve_type(expression, &scope)? {
                 SourceType::Integer { lower, upper } => Ok((lower, upper)),
+                other if self.domain_bounds_of(other).is_some() => {
+                    let detail = "a domain is a value its range constrains, not a range: write `in domain of` it for the range it holds".to_owned();
+                    Err(self.explain(SourceCheckError::Type, detail))
+                }
                 _ => Err(SourceCheckError::Type),
             };
         }

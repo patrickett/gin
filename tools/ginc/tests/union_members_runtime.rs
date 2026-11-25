@@ -104,14 +104,14 @@ unsigned(n in 0 to 9) in 0 to 99:
     a Small: n
     b Small: 1
     when a + b is
-        k in Small then k
+        k in domain of Small then k
         .Overflow then 99
 
 signed(n in 0 to 9) in -9 to 99:
     a Signed: 0 - n
     b Signed: -1
     when a + b is
-        k in Signed then 0 - k
+        k in domain of Signed then 0 - k
         .Overflow then 99
 ",
         include_str!("../../../core/ops/arithmetic.gin")
@@ -134,7 +134,7 @@ run(n in 0 to 9) in 0 to 99:
     a Signed: -5
     b Signed: n - 5
     when a {operator} b is
-        k in Signed then k + 5
+        k in domain of Signed then k + 5
         .Overflow then 98
 {}",
             include_str!("../../../core/ops/arithmetic.gin"),
@@ -182,7 +182,7 @@ divide(n in 0 to 9) in 0 to 99:
     a Signed: -9223372036854775808
     b Signed: n - 1
     when a / b is
-        k in Signed then when k = -9223372036854775808 then 42 else 0
+        k in domain of Signed then when k = -9223372036854775808 then 42 else 0
         .Overflow then 98
         .DivideByZero then 99
 
@@ -190,7 +190,7 @@ multiply(n in 0 to 9) in 0 to 99:
     a Unsigned: 18446744073709551615
     b Unsigned: n
     when a * b is
-        k in Unsigned then when k = 18446744073709551615 then 42 else 0
+        k in domain of Unsigned then when k = 18446744073709551615 then 42 else 0
         .Overflow then 98
 ",
         include_str!("../../../core/ops/arithmetic.gin")
@@ -337,7 +337,7 @@ Small is in 0 to 9
 
 Small has Grow
     grow(self):
-        n in Self: self
+        n in domain of Self: self
         when n = 9 then .Failed(.Overflow) else .Value((n + 1) as Self)
 
 run(n in 0 to 9) in 0 to 9:
@@ -427,9 +427,9 @@ Word is in 0 to 18446744073709551615
 Next is Word or .Overflow
 
 next(w Word) Next:
-    a in Word: w
+    a in domain of Word: w
     sum: a + 1
-    when sum is in Word then sum as Word else .Overflow
+    when sum is in domain of Word then sum as Word else .Overflow
 
 run(n in 0 to 9) in 0 to 99:
     big in 0 to 18446744073709551615: 18446744073709551615 - n
@@ -613,9 +613,9 @@ Checked(x) is x or Failure
 Small is in 0 to 9
 
 grow(n Small) Checked(Small):
-    a in Small: n
+    a in domain of Small: n
     sum: a + 1
-    when sum is in Small then sum else .Overflow
+    when sum is in domain of Small then sum else .Overflow
 
 run(n in 0 to 9) in 0 to 99:
     s Small: n
