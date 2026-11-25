@@ -37,7 +37,7 @@ pub(crate) fn lower_capsules(
             "the root module is outside the capsule inventory".to_owned(),
         ));
     }
-    let program = crate::mono::Program::new(capsules.iter().copied());
+    let program = analysis::mono::Program::new(capsules.iter().copied());
     let mut skipped = Vec::new();
     let mut texts = Vec::with_capacity(capsules.len());
     for (index, module) in capsules.iter().enumerate() {

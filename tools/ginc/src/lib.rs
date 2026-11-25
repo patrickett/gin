@@ -8,10 +8,6 @@ pub use pipeline::{failure_details, note_code};
 pub mod cli;
 pub mod compile;
 mod lower_next;
-pub use lower_next::{
-    InstanceLayout, MemberLayout, RegisterLayout, SumLayout, instance_layouts, parameter_layout,
-};
-mod mono;
 pub mod reporting;
 
 #[cfg(test)]

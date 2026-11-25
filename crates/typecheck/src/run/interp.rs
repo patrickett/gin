@@ -476,14 +476,15 @@ impl<'p> Interpreter<'p> {
                         format!("no arm for member {}", tag.name),
                     ));
                 };
-                if let (Some(nesting), Some(region)) =
-                    (&frame.nesting, Self::match_region(body, id))
-                    && self.lazy_arms(frame.module, body, id as usize).is_some()
-                {
+                if let (Some(nesting), Some(region), Some((member, others))) = (
+                    &frame.nesting,
+                    Self::match_region(body, id),
+                    self.lazy_arms(frame.module, body, id as usize),
+                ) {
                     let range = if arm == region.member_body {
-                        region.member_start as usize..region.other_start as usize
+                        member
                     } else {
-                        region.other_start as usize..id as usize
+                        others
                     };
                     let level = nesting[id as usize] + 1;
                     self.run_effects(frame, range, level)?;
@@ -503,14 +504,12 @@ impl<'p> Interpreter<'p> {
                 let holds = crate::compare(*comparison, left, right).ok_or_else(|| {
                     Self::inconsistent(frame, id, "a selection by a non-comparison")
                 })?;
-                if let (Some(nesting), Some(region)) = (&frame.nesting, region)
-                    && self.lazy_arms(frame.module, body, id as usize).is_some()
-                {
-                    let range = if holds {
-                        region.then_start as usize..region.else_start as usize
-                    } else {
-                        region.else_start as usize..id as usize
-                    };
+                if let (Some(nesting), Some(_), Some((taken, other))) = (
+                    &frame.nesting,
+                    region,
+                    self.lazy_arms(frame.module, body, id as usize),
+                ) {
+                    let range = if holds { taken } else { other };
                     let level = nesting[id as usize] + 1;
                     self.run_effects(frame, range, level)?;
                 }

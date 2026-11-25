@@ -44,14 +44,14 @@ negate(flag Bool) Bool: when flag is
 ";
 
 #[test]
-fn a_when_over_a_union_is_a_compare_and_select() {
+fn a_when_over_a_union_is_a_compare_and_a_branch() {
     let text = mlir(BOOL);
     assert!(
         text.contains("func.func @to_number(%arg0: i64) -> i64"),
         "{text}"
     );
     assert!(text.contains("arith.cmpi eq, %arg0"), "{text}");
-    assert!(text.contains("arith.select"), "{text}");
+    assert!(text.contains("scf.if"), "{text}");
 }
 
 #[test]

@@ -138,10 +138,10 @@ fn a_chain_whose_other_arm_runs_an_instruction_runs_it_only_there() {
     assert!(branch < otherwise && otherwise < trap, "{text}");
 }
 
-/// Pure arms keep the cheap branch-free form.
+/// Pure arms are branches too: LLVM turns cheap ones into a select itself.
 #[test]
-fn pure_arms_are_still_a_select() {
+fn pure_arms_are_branches_too() {
     let source = "guard(n in 0 to 9) in 0 to 9:\n    when n < 5 then return 1\n    return 2\n\n#entry\nstart() in 0 to 255: return guard(3)\n";
     let text = String::from_utf8(mlir(source).stdout).unwrap();
-    assert!(!text.contains("scf.if"), "{text}");
+    assert!(text.contains("scf.if"), "{text}");
 }

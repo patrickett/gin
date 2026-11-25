@@ -1,10 +1,10 @@
 //! Control flow lowers to MLIR and the lowered function computes what the source says for every
-//! input: guards that return and fall-through conditionals become compares and selects, and
+//! input: guards that return and fall-through conditionals become compares and branches, and
 //! `while` becomes `scf.while`.
 //!
 //! `when n < 2 then return 0` followed by the rest of the body is a choice between the two
-//! values. The arms are computed together, which is sound
-//! only for pure arms; the first test pins the shape, the second runs it.
+//! values, each arm in its own branch so that only the arm taken runs; the first test pins the
+//! shape, the second runs it.
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -42,16 +42,17 @@ fn module(output: &str) -> String {
 }
 
 #[test]
-fn the_guards_are_compares_and_selects_with_the_first_outermost() {
+fn the_guards_are_compares_and_branches_with_the_first_outermost() {
     let (_directory, path) = fixture(SOURCE);
     let text = emit(&path);
-    assert!(text.contains("arith.cmpi slt"), "{text}");
-    assert!(text.contains("arith.cmpi sgt"), "{text}");
-    assert_eq!(text.matches("arith.select").count(), 2, "{text}");
-    assert!(!text.contains("cf.cond_br"), "{text}");
-    // The last select is the first guard: it chooses between 0 and the later guards' result.
-    let last = text.rfind("arith.select").unwrap();
-    assert!(text[last..].contains("%const1"), "{text}");
+    assert_eq!(text.matches("scf.if").count(), 2, "{text}");
+    assert!(!text.contains("arith.select"), "{text}");
+    // The first guard's test comes first, and the second's is inside its `else`.
+    let outer = text.find("scf.if").unwrap();
+    let less = text.find("arith.cmpi slt").unwrap();
+    let greater = text.find("arith.cmpi sgt").unwrap();
+    assert!(less < outer && outer < greater, "{text}");
+    assert!(text[outer..greater].contains("} else {"), "{text}");
 }
 
 /// Run the lowered `function` for each `n` in `0..=9`, passing `n` as the number of arguments
@@ -61,7 +62,9 @@ fn run_every_input(source: &str, function: &str, expected: impl Fn(i32) -> i32) 
         source,
         function,
         &[
+            "--convert-scf-to-cf",
             "--convert-arith-to-llvm",
+            "--convert-cf-to-llvm",
             "--convert-func-to-llvm",
             "--reconcile-unrealized-casts",
         ],
@@ -219,6 +222,29 @@ fn a_while_loop_compares_a_domain_as_its_number() {
         "{small}down(n Small) in 0 to 3:\n    v Small: n\n    while v > 3 do\n        v :: v - 1\n    v\n"
     );
     run_every_input_with(&down, "down", &WHILE_PIPELINE, |n| n.min(3));
+}
+
+/// A number above 2^63 is compared unsigned: read signed it would be negative and the loop
+/// would never run.
+#[test]
+fn a_while_loop_compares_an_unsigned_word_unsigned() {
+    let source = "\
+#unrestricted, #wrap
+Word is in 0 to 18446744073709551615
+
+halved(n in 0 to 9) Word:
+    v Word: 18446744073709551615 - n
+    while v > 9 do
+        v :: v >> 1
+    v
+";
+    run_every_input_with(source, "halved", &WHILE_PIPELINE, |n| {
+        let mut v = u64::MAX - n as u64;
+        while v > 9 {
+            v >>= 1;
+        }
+        v as i32
+    });
 }
 
 /// Two locals carried, with a conditional inside the body.
@@ -578,6 +604,80 @@ pick(n in 0 to 9) in 0 to 9:
     run_every_input_with(source, "pick", &WHILE_PIPELINE, |n| {
         if (3..=6).contains(&n) { n } else { 0 }
     });
+}
+
+/// `not n = 0` is recorded as `n = 0` with the arms swapped: the division still sits only in the
+/// branch taken when `n` is not 0, so it never divides by zero.
+const SHARE: &str = "\
+share(n in 0 to 9) in 0 to 60: when not n = 0 then 60 / n else 0
+";
+
+#[test]
+fn a_negated_test_branches_with_each_arm_in_its_own_branch() {
+    let (_directory, path) = fixture(SHARE);
+    let text = emit(&path);
+    assert!(text.contains("scf.if"), "{text}");
+    // The division is in the `else` of `n = 0`, after the `then` that yields 0.
+    let divide = text.find("arith.divsi").unwrap();
+    let otherwise = text.find("} else {").unwrap();
+    assert!(otherwise < divide, "{text}");
+    run_every_input(SHARE, "share", |n| if n == 0 { 0 } else { 60 / n });
+}
+
+#[test]
+fn a_negated_test_is_evaluated_at_compile_time_by_the_arm_it_takes() {
+    let source = format!("{SHARE}\nboth() in 0 to 120: share(0) + share(5)\n");
+    let (_directory, path) = fixture(&source);
+    let text = emit(&path);
+    let both = &text[text.find("@both").unwrap()..];
+    assert!(both.contains("arith.constant 12 : i64"), "{text}");
+}
+
+/// The arms of `pick` give a number and a union's own case: each arm becomes the union's number
+/// case inside its own branch, so the choice is branches, not a select.
+#[test]
+fn an_arm_converted_to_a_union_is_its_own_branch() {
+    let source = "\
+#unrestricted
+Gappy is in 0 to 3 or in 10 to 12 or .Nothing
+
+pick(n in 0 to 9) Gappy: when n < 4 then n else when n < 7 then n + 6 else .Nothing
+";
+    let (_directory, path) = fixture(source);
+    let text = emit(&path);
+    assert_eq!(text.matches("scf.if").count(), 2, "{text}");
+    assert!(!text.contains("arith.select"), "{text}");
+}
+
+/// `n is in 1 to 9` is two comparisons; they are chosen on as one, so each arm is a branch of its
+/// own and the division runs only when `n` is in the range.
+const MEMBERSHIP: &str = "\
+inside(n in 0 to 9) in 0 to 60: when n is in 1 to 9 then 60 / n else 0
+
+outside(n in 0 to 9) in 0 to 60:
+    when not n is in 1 to 9 then return 0
+    60 / n
+";
+
+#[test]
+fn a_membership_test_branches_with_each_arm_in_its_own_branch() {
+    let (_directory, path) = fixture(MEMBERSHIP);
+    let text = emit(&path);
+    assert_eq!(text.matches("scf.if").count(), 2, "{text}");
+    for function in ["inside", "outside"] {
+        run_every_input(MEMBERSHIP, function, |n| if n == 0 { 0 } else { 60 / n });
+    }
+}
+
+#[test]
+fn a_membership_test_is_evaluated_at_compile_time_by_the_arm_it_takes() {
+    let source = format!(
+        "{MEMBERSHIP}\nboth() in 0 to 240: inside(0) + inside(5) + outside(0) + outside(6)\n"
+    );
+    let (_directory, path) = fixture(&source);
+    let text = emit(&path);
+    let both = &text[text.find("@both").unwrap()..];
+    assert!(both.contains("arith.constant 22 : i64"), "{text}");
 }
 
 /// A loop goes on while every test of an `and` holds, or while one of an `or` does; each pass

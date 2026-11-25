@@ -254,11 +254,14 @@ fn a_two_module_package_emits_one_mlir_module_per_gin_module() {
     assert!(util < app, "dependencies are emitted first: {stdout}");
     assert_eq!(stdout.matches("```mlir").count(), 2, "{stdout}");
     assert!(
-        stdout.contains("func.func @\"app.util.five\"() -> i64 {"),
+        stdout.contains("func.func @\"app.util.five\"() -> i64 attributes"),
         "{stdout}"
     );
+    // `id` is small and pure: the app holds a copy for LLVM to inline, not emitted itself.
     assert!(
-        stdout.contains("func.func private @\"app.util.id\"(i64) -> i64"),
+        stdout[app..].contains(
+            "func.func @\"app.util.id\"(%arg0: i64) -> i64 attributes {llvm.linkage = #llvm.linkage<available_externally>"
+        ),
         "{stdout}"
     );
     assert!(
@@ -266,7 +269,7 @@ fn a_two_module_package_emits_one_mlir_module_per_gin_module() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("func.func @\"app.wrapped\"(%arg0: i64) -> i64 {"),
+        stdout.contains("func.func @\"app.wrapped\"(%arg0: i64) -> i64 attributes"),
         "{stdout}"
     );
     assert_eq!(files(directory.path()), before);
@@ -398,18 +401,20 @@ fn a_domain_program_emits_modular_arithmetic_only_where_it_wraps() {
     assert!(!String::from_utf8(output.stdout).unwrap().contains("remsi"));
 }
 
+/// `x + 1` of a 64-bit `Word` is computed in 128 bits and wrapped back by keeping its low 64.
 #[test]
-fn a_domain_wider_than_the_i64_placeholder_fails_closed() {
+fn a_sum_past_a_64_bit_domain_wraps_back_into_it() {
     let source = format!(
-        "{NUMERIC}#unrestricted, #wrap\nWord is in 0 to 18446744073709551615\nWord has Numeric\ninc(x Word) Word: return x + 1\n"
+        "{NUMERIC}#unrestricted, #wrap\nWord is in 0 to 18446744073709551615\nWord has Numeric\ninc(x Word) Word: x + 1\n"
     );
     let (_directory, path) = fixture(&source);
     let output = command(&path).output().unwrap();
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("arith.trunci"));
 }
 
 #[test]
-fn a_conditional_lowers_to_a_comparison_and_a_select() {
+fn a_conditional_lowers_to_a_comparison_and_a_branch() {
     let source = concat!(
         "max(a in 0 to 9, b in 0 to 9) in 0 to 9: return when a < b then b else a\n",
         "chain(a in 0 to 9) in 0 to 2:\n",
@@ -420,7 +425,7 @@ fn a_conditional_lowers_to_a_comparison_and_a_select() {
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("arith.cmpi slt"), "{stdout}");
-    assert_eq!(stdout.matches("arith.select").count(), 3, "{stdout}");
+    assert_eq!(stdout.matches("scf.if").count(), 3, "{stdout}");
 }
 
 #[test]
@@ -519,7 +524,7 @@ fn operations_on_known_values_never_reach_the_output() {
 }
 
 /// Two numbers below 2^63 sum to a number below 2^64: held in an unsigned register, the machine
-/// addition is exact. A sum past 2^64 has no register to be returned in, so it fails closed.
+/// addition is exact. A sum past 2^128 has no registers to be returned in, so it fails closed.
 #[test]
 fn arithmetic_is_exact_in_an_unsigned_register_and_fails_closed_past_it() {
     let (_directory, path) =
@@ -528,7 +533,7 @@ fn arithmetic_is_exact_in_an_unsigned_register_and_fails_closed_past_it() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("arith.addi"));
     let (_directory, path) = fixture(
-        "wide(a in 0 to 18446744073709551615) in 0 to 36893488147419103230: return a + a\n",
+        "wide(a in 0 to 340282366920938463463374607431768211455) in 0 to 680564733841876926926749214863536422910: a + a\n",
     );
     let output = command(&path).output().unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");

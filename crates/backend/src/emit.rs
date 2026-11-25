@@ -231,7 +231,16 @@ impl NativeCompiler {
         timings.lowering = start.elapsed();
 
         let start = std::time::Instant::now();
-        let text = fixed_module.as_operation().to_string();
+        // The purity attributes (`nounwind`, `memory(none)`, `willreturn`) ride on each
+        // `func.func` as `llvm.passthrough`, the only way to hand LLVM a function attribute
+        // MLIR has no field for. They let LLVM drop, hoist and merge calls and inline across
+        // modules. MLIR 22 keeps the attribute's `llvm.` prefix when it converts the function
+        // to an `llvm.func`, which reads only `passthrough`, so without this rename LLVM
+        // never sees them.
+        let text = fixed_module
+            .as_operation()
+            .to_string()
+            .replace("llvm.passthrough = ", "passthrough = ");
         timings.lowering += start.elapsed();
         drop(lowering_profile);
         Some(text)

@@ -18,13 +18,19 @@
 //! because each one is a constraint on an operand. There is never a clobber list, whose
 //! unknown names LLVM ignores silently; what an instruction destroys is an output.
 
-use crate::mono::{self, MonoLimits, Program};
+use analysis::Facts;
+use analysis::branches::{branch_arms, holding_probability};
+use analysis::mono::{self, MonoLimits, Program};
+use analysis::purity::Purity;
+use analysis::registers::{
+    REGISTER_LIMIT, SumForm, fits_i64, fits_register, fits_u64, fits_wide, integer_type, is_wide,
+};
 use num_traits::ToPrimitive;
 use std::collections::BTreeSet;
 use typecheck::{
     AggregateKind, CheckedArithmetic, CheckedSourceBody, CheckedSourceBodyKind,
-    CheckedSourceCallee, CheckedSourceField, CheckedSourceFile, CheckedSourceFunction,
-    CheckedSourceInstanceHead, CheckedSourceModule, SourceType,
+    CheckedSourceCallee, CheckedSourceFile, CheckedSourceFunction, CheckedSourceInstanceHead,
+    CheckedSourceModule, SourceType,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -36,9 +42,36 @@ pub enum LowerNextError {
     #[error("emitted MLIR failed to verify: {0}")]
     InvalidMlir(String),
     #[error("{0}")]
-    Instantiation(#[from] crate::mono::MonoError),
+    Instantiation(#[from] mono::MonoError),
     #[error("{0}")]
     Generic(String),
+}
+
+/// The LLVM attributes of a function of `purity`. No Gin function unwinds.
+fn function_attributes(purity: Purity) -> String {
+    let mut attributes = vec!["\"nounwind\""];
+    if purity.memory_free {
+        attributes.push("[\"memory\", \"0\"]");
+        if purity.returns {
+            attributes.push("\"willreturn\"");
+        }
+    }
+    format!("llvm.passthrough = [{}]", attributes.join(", "))
+}
+
+/// `values` as runs of consecutive values, `(first, count)`, lowest first.
+fn value_runs(values: impl Iterator<Item = i64>) -> Vec<(i64, i64)> {
+    let mut sorted: Vec<i64> = values.collect();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut runs: Vec<(i64, i64)> = Vec::new();
+    for value in sorted {
+        match runs.last_mut() {
+            Some((first, count)) if first.checked_add(*count) == Some(value) => *count += 1,
+            _ => runs.push((value, 1)),
+        }
+    }
+    runs
 }
 
 /// A single file has no module name, so its symbols stay bare.
@@ -103,33 +136,35 @@ pub fn lower_program(
 
 struct Context<'a> {
     module: &'a str,
-    file: &'a CheckedSourceFile,
-    dependencies: &'a [&'a CheckedSourceModule],
+    /// What is known of the file; its methods answer for this context too.
+    facts: Facts<'a>,
     /// Functions of `file` that another module defines and this one only calls.
     externals: &'a BTreeSet<usize>,
     /// Text literals used at run time, by content: one read-only global each, per module.
     texts: std::cell::RefCell<Vec<Vec<u8>>>,
-    /// The file is a world, where the instances of every module are one set of ids.
-    world: bool,
     /// Stack slots of the function being lowered: `llvm.alloca`s that go in its entry block.
     slots: std::cell::RefCell<Vec<String>>,
+}
+
+impl<'a> std::ops::Deref for Context<'a> {
+    type Target = Facts<'a>;
+
+    fn deref(&self) -> &Facts<'a> {
+        &self.facts
+    }
 }
 
 /// A function this module calls but does not define.
 struct Declaration {
     symbol: String,
+    /// The attributes of its definition, which another module declares it with too.
+    attributes: String,
     parameters: usize,
     /// How many numbers it gives back.
     results: usize,
     /// A link symbol named at a `#instruction` call: it has no signature, only an address.
     external: bool,
 }
-
-/// The most numbers a record may hold and still travel in registers; see `register_width`.
-const REGISTER_LIMIT: usize = 16;
-
-/// The maximum flattened register width accepted for a value held in a stack slot.
-const SLOT_REGISTERS_MAX: usize = 512;
 
 fn lower_checked(
     module: &str,
@@ -160,11 +195,13 @@ fn lower_checked_tolerating(
     assert_eq!(file.functions.len(), file.bodies.len());
     let context = Context {
         module,
-        file,
-        dependencies,
+        facts: Facts {
+            file,
+            dependencies,
+            world: world.is_some(),
+        },
         externals,
         texts: std::cell::RefCell::new(Vec::new()),
-        world: world.is_some(),
         slots: std::cell::RefCell::new(Vec::new()),
     };
     if let Some(entry) = file.entry
@@ -255,8 +292,24 @@ fn lower_checked_tolerating(
             bytes.len()
         ));
     }
-    for declaration in &declarations {
-        output.push_str(&declare(declaration));
+    // A copy may call functions of its module this one does not: each is copied or declared too.
+    let mut next = 0;
+    while let Some(declaration) = declarations.get(next) {
+        match context.inline_copy(declaration) {
+            Some((copy, needed)) => {
+                output.push_str(&copy);
+                for called in needed {
+                    if !declarations
+                        .iter()
+                        .any(|known| known.symbol == called.symbol)
+                    {
+                        declarations.push(called);
+                    }
+                }
+            }
+            None => output.push_str(&declare(declaration)),
+        }
+        next += 1;
     }
     output.push_str(&text);
     if let Some(entry) = file.entry {
@@ -276,6 +329,86 @@ struct Instruction<'a> {
 }
 
 impl Context<'_> {
+    /// The low 128 bits of node `node`, read by the wrap `reader`: a value already made, or an
+    /// addition, subtraction, multiplication, bit operation or left shift of such, made here.
+    fn modular(
+        &self,
+        body: &CheckedSourceBody,
+        node: u32,
+        reader: usize,
+        values: &[Option<String>],
+        ops: &mut Vec<String>,
+    ) -> Option<String> {
+        let expr = body.expressions.get(node as usize)?;
+        if let Some(value) = values.get(node as usize)?.as_ref() {
+            if self.wide_number(&expr.ty) {
+                return Some(value.clone());
+            }
+            if !fits_register(&expr.ty) {
+                return None;
+            }
+            let name = format!("%mw{node}_{reader}");
+            let extend = if fits_i64(&expr.ty) {
+                "arith.extsi"
+            } else {
+                "arith.extui"
+            };
+            ops.push(format!("    {name} = {extend} {value} : i64 to i128"));
+            return Some(name);
+        }
+        let CheckedSourceBodyKind::Binary {
+            operator,
+            left,
+            right,
+        } = expr.kind
+        else {
+            return None;
+        };
+        let operation = modular_operation(operator)?;
+        if operator == CheckedArithmetic::ShiftLeft
+            && !shift_below(&body.expressions[right as usize].ty, 128)?
+        {
+            return None;
+        }
+        let left = self.modular(body, left, reader, values, ops)?;
+        let right = self.modular(body, right, reader, values, ops)?;
+        let name = format!("%m{node}_{reader}");
+        ops.push(format!("    {name} = {operation} {left}, {right} : i128"));
+        Some(name)
+    }
+
+    /// Whether `ty`, a parameter type of `callee` written in its own module, is a 128-bit number.
+    fn wide_parameter(&self, callee: CheckedSourceCallee, ty: &SourceType) -> bool {
+        match callee {
+            CheckedSourceCallee::Dependency { dependency, .. } if self.module_world_differs() => {
+                self.dependency(dependency)
+                    .is_some_and(|there| there.wide_number(ty))
+            }
+            _ => self.wide_number(ty),
+        }
+    }
+
+    /// `value`, a `ty`, as an `i128`: a 128-bit number already is one, and a number in a
+    /// register, or a domain over one, is extended by its sign.
+    /// The extension, when one is made, is named `%aw{name}`.
+    fn as_wide(&self, value: &str, ty: &SourceType, name: &str, ops: &mut Vec<String>) -> String {
+        if self.wide_number(ty) {
+            return value.to_owned();
+        }
+        let number = self
+            .domain_of(ty)
+            .and_then(|schema| self.file.aggregates.get(schema)?.fields.first())
+            .map_or(*ty, |field| field.ty);
+        let name = format!("%aw{name}");
+        let extend = if fits_i64(&number) {
+            "arith.extsi"
+        } else {
+            "arith.extui"
+        };
+        ops.push(format!("    {name} = {extend} {value} : i64 to i128"));
+        name
+    }
+
     fn lower_function(
         &self,
         function: &CheckedSourceFunction,
@@ -313,7 +446,7 @@ impl Context<'_> {
         }
         let mut parameters = Vec::new();
         for (index, ty) in function.parameters.iter().enumerate() {
-            match self.register_width(ty).ok_or_else(unsupported)? {
+            match self.passing_width(ty).ok_or_else(unsupported)? {
                 1 => parameters.push(format!("%arg{index}: i64")),
                 width => parameters.extend((0..width).map(|k| format!("%arg{index}_{k}: i64"))),
             }
@@ -331,7 +464,7 @@ impl Context<'_> {
         let mut results: Vec<&str> = Vec::new();
         results.extend(std::iter::repeat_n(
             "i64",
-            self.register_width(&function.result)
+            self.passing_width(&function.result)
                 .ok_or_else(unsupported)?,
         ));
         for &index in &function.mutated {
@@ -358,15 +491,19 @@ impl Context<'_> {
         if function.result != SourceType::Unit {
             let value = values[returned as usize].clone().ok_or_else(unsupported)?;
             let given = &body.expressions[returned as usize].ty;
-            let value = self
-                .coerce(
+            let value = if self.wide_number(&function.result) {
+                let value = self.as_wide(&value, given, "r", &mut ops);
+                split_wide(&value, body.expressions.len(), &mut ops)
+            } else {
+                self.coerce(
                     &value,
                     given,
                     &function.result,
                     body.expressions.len(),
                     &mut ops,
                 )
-                .ok_or_else(unsupported)?;
+                .ok_or_else(unsupported)?
+            };
             returning.push(value);
         }
         for output in &body.outputs {
@@ -395,7 +532,7 @@ impl Context<'_> {
         // A `mut` parameter hands back the array it was given, written in place: an array put in
         // its place by the body is copied into the given one (its own slot ends here).
         let mut position = self
-            .register_width(&function.result)
+            .passing_width(&function.result)
             .ok_or_else(unsupported)?;
         for &index in &function.mutated {
             let ty = function
@@ -436,9 +573,20 @@ impl Context<'_> {
         }
         // An instance is emitted by every module that needs it, under one symbol.
         let linkage = match function.name.starts_with(mono::ABSOLUTE) {
-            true => " attributes {llvm.linkage = #llvm.linkage<linkonce_odr>}",
+            true => "llvm.linkage = #llvm.linkage<linkonce_odr>, ",
             false => "",
         };
+        let purity = self
+            .file
+            .functions
+            .iter()
+            .position(|other| std::ptr::eq(other, function))
+            .map_or(Purity::NONE, |index| {
+                self.purity(CheckedSourceCallee::Local {
+                    function: index as u32,
+                })
+            });
+        let linkage = format!(" attributes {{{linkage}{}}}", function_attributes(purity));
         let mut slots = self.slots.borrow_mut();
         slots.extend(ops);
         let ops = std::mem::take(&mut *slots);
@@ -459,9 +607,9 @@ impl Context<'_> {
         ops: &mut Vec<String>,
         declarations: &mut Vec<Declaration>,
     ) -> Option<Vec<Option<String>>> {
-        // Loop bodies, and the arms of a choice that must not run both, are regions of their
-        // own: one definition, shared with the evaluator.
-        let nesting = typecheck::regions::nesting(body, &|kind| self.guarded(kind));
+        // Loop bodies, and the arms of a choice, are regions of their own: one definition, shared
+        // with the evaluator. Every arm that is its own run of nodes is a branch.
+        let nesting = typecheck::regions::nesting_by(body, &|id| branch_arms(body, id));
         let mut values = vec![None; body.expressions.len()];
         let all = 0..body.expressions.len();
         self.lower_range(body, all, 0, &nesting, &mut values, ops, declarations)?;
@@ -487,6 +635,10 @@ impl Context<'_> {
             }
             let expr = &body.expressions[id];
             let value = match &expr.kind {
+                CheckedSourceBodyKind::Parameter { index } if self.wide_number(&expr.ty) => {
+                    let parts = [format!("%arg{index}_0"), format!("%arg{index}_1")];
+                    Some(join_wide(&parts, id, ops))
+                }
                 CheckedSourceBodyKind::Parameter { index } => {
                     match self.register_width(&expr.ty)? {
                         0 => None,
@@ -551,6 +703,15 @@ impl Context<'_> {
                     }
                     None
                 }
+                // Held in 128 bits: the constant's bit pattern, read as a signed `i128`.
+                CheckedSourceBodyKind::Integer(value) if is_wide(&expr.ty) => {
+                    let bits = value
+                        .to_i128()
+                        .or_else(|| value.to_u128().map(|u| u as i128))?;
+                    let name = format!("%const{}", ops.len());
+                    ops.push(format!("    {name} = arith.constant {bits} : i128"));
+                    Some(name)
+                }
                 CheckedSourceBodyKind::Integer(value) => {
                     let bits = register_bits(value.to_i128()?)?;
                     let name = format!("%const{}", ops.len());
@@ -589,7 +750,7 @@ impl Context<'_> {
                         if matches!(
                             operator,
                             CheckedArithmetic::ShiftLeft | CheckedArithmetic::ShiftRight
-                        ) && !shift_below_register(operands[1])?
+                        ) && !shift_below(operands[1], 64)?
                         {
                             return None;
                         }
@@ -609,6 +770,19 @@ impl Context<'_> {
                             CheckedArithmetic::Subtract => "arith.subi",
                             CheckedArithmetic::Multiply => "arith.muli",
                             CheckedArithmetic::Divide => "arith.divsi",
+                            CheckedArithmetic::BitAnd => "arith.andi",
+                            CheckedArithmetic::BitOr => "arith.ori",
+                            CheckedArithmetic::BitXor => "arith.xori",
+                            CheckedArithmetic::ShiftLeft if shift_below(operands[1], 128)? => {
+                                "arith.shli"
+                            }
+                            CheckedArithmetic::ShiftRight if shift_below(operands[1], 128)? => {
+                                match (fits_i128(operands[0]), non_negative(operands[0])) {
+                                    (true, _) => "arith.shrsi",
+                                    (false, true) => "arith.shrui",
+                                    (false, false) => return None,
+                                }
+                            }
                             _ => return None,
                         };
                         let left = widened(
@@ -633,6 +807,12 @@ impl Context<'_> {
                         } else {
                             values[id] = Some(name);
                         }
+                        continue;
+                    }
+                    // Exact, it needs more than 128 bits: only its low 128 bits can be made, so it
+                    // is made where a wrap that keeps no more than those reads it (`modular`).
+                    if !fits_wide(&expr.ty) && modular_operation(*operator).is_some() {
+                        values[id] = None;
                         continue;
                     }
                     if !operands.iter().all(|ty| fits_i64(ty)) || !fits_i64(&expr.ty) {
@@ -668,7 +848,7 @@ impl Context<'_> {
                     if matches!(
                         operator,
                         CheckedArithmetic::ShiftLeft | CheckedArithmetic::ShiftRight
-                    ) && !shift_below_register(operands[1])?
+                    ) && !shift_below(operands[1], 64)?
                     {
                         return None;
                     }
@@ -684,6 +864,12 @@ impl Context<'_> {
                         let value = values.get(*argument as usize)?.as_ref()?;
                         let expected = target.parameters.get(position)?;
                         let given = &body.expressions[*argument as usize].ty;
+                        if self.wide_number(given) || self.wide_parameter(*callee, expected) {
+                            let value =
+                                self.as_wide(value, given, &format!("a{id}_{position}"), ops);
+                            operands.push(split_wide(&value, format!("{id}_{position}"), ops));
+                            continue;
+                        }
                         operands.push(self.coerce_argument(
                             *callee,
                             value,
@@ -702,7 +888,11 @@ impl Context<'_> {
                     {
                         return None;
                     }
-                    let returned = self.register_width(&expr.ty)?;
+                    // A result is in the callee module's form of its sum: refused if this one differs.
+                    if !self.same_form_there(*callee, &expr.ty, &target.result)? {
+                        return None;
+                    }
+                    let returned = self.passing_width(&expr.ty)?;
                     let count = returned + self.mutated_width(*callee)?;
                     let name = (count > 0).then(|| format!("%call{id}"));
                     self.lower_call(
@@ -720,6 +910,10 @@ impl Context<'_> {
                     };
                     match (returned, count) {
                         (0, _) => None,
+                        _ if self.wide_number(&expr.ty) => {
+                            let parts = [format!("{name}#0"), format!("{name}#1")];
+                            Some(join_wide(&parts, id, ops))
+                        }
                         (_, 1) => Some(name),
                         (width, _) => Some(
                             (0..width)
@@ -761,6 +955,14 @@ impl Context<'_> {
                     })
                 }
                 // A domain is its integer: building one and reading it are the identity.
+                CheckedSourceBodyKind::Construct { fields, .. } if self.wide_number(&expr.ty) => {
+                    let [field] = fields[..] else {
+                        return None;
+                    };
+                    let value = values.get(field as usize)?.as_ref()?;
+                    let given = &body.expressions[field as usize].ty;
+                    Some(self.as_wide(value, given, &format!("k{id}"), ops))
+                }
                 CheckedSourceBodyKind::Construct { schema, fields } => {
                     // Registers going into an instruction are read from this node there.
                     if !fields.is_empty() && self.registers(*schema).is_some() {
@@ -768,7 +970,7 @@ impl Context<'_> {
                     } else if fields.is_empty() && self.nullary(*schema) {
                         // A record with nothing in it is only which one it is: its tag.
                         let name = format!("%tag{id}");
-                        let tag = self.case_tag(&expr.ty)?;
+                        let tag = self.case_identity(&expr.ty)?;
                         ops.push(format!("    {name} = arith.constant {tag} : i64"));
                         Some(name)
                     } else if !self.is_domain(*schema) && self.slotted_record(&expr.ty).is_some() {
@@ -784,8 +986,13 @@ impl Context<'_> {
                             let value = values.get(*field as usize)?.clone()?;
                             let given = &body.expressions[*field as usize].ty;
                             let expected = &declared.get(position)?.ty;
-                            let value =
-                                self.coerce(&value, given, expected, id * 64 + position, ops)?;
+                            let value = self.field_registers(
+                                &value,
+                                given,
+                                expected,
+                                id * 64 + position,
+                                ops,
+                            )?;
                             names.extend(value.split(", ").map(str::to_owned));
                         }
                         if names.len() != width {
@@ -819,7 +1026,7 @@ impl Context<'_> {
                             let value = values.get(*field as usize)?.clone()?;
                             let given = &body.expressions[*field as usize].ty;
                             let expected = &declared.get(position)?.ty;
-                            names.push(self.coerce(
+                            names.push(self.field_registers(
                                 &value,
                                 given,
                                 expected,
@@ -899,6 +1106,11 @@ impl Context<'_> {
                         Some(registers[start..end].join(", "))
                     }
                 }
+                CheckedSourceBodyKind::Field { record, index: 0 }
+                    if self.wide_number(&body.expressions[*record as usize].ty) =>
+                {
+                    values.get(*record as usize)?.clone()
+                }
                 CheckedSourceBodyKind::Field { record, index } => {
                     let record_ty = &body.expressions[*record as usize].ty;
                     if let CheckedSourceBodyKind::Instruction { .. } =
@@ -934,20 +1146,25 @@ impl Context<'_> {
                             ));
                             parts.push(format!("%fv{id}_{k}"));
                         }
-                        Some(parts.join(", "))
+                        self.field_value(&expr.ty, parts, id, ops)
                     } else if self.domain_of(record_ty).is_none() {
                         // A field of a record of numbers is its slice of the registers.
                         let (offset, width) = self.field_slot(record_ty, *index as usize)?;
                         let source = values.get(*record as usize)?.clone()?;
-                        let parts: Vec<&str> = source.split(", ").collect();
-                        Some(parts.get(offset..offset + width)?.join(", "))
+                        let parts: Vec<String> = source.split(", ").map(str::to_owned).collect();
+                        self.field_value(
+                            &expr.ty,
+                            parts.get(offset..offset + width)?.to_vec(),
+                            id,
+                            ops,
+                        )
                     } else if *index != 0 {
                         return None;
                     } else {
                         values.get(*record as usize)?.clone()
                     }
                 }
-                // A payload field of a sum: its slice of the registers after the tag.
+                // A payload field of a sum: its slice of the member's payload registers.
                 CheckedSourceBodyKind::VariantField {
                     subject,
                     schema,
@@ -958,26 +1175,56 @@ impl Context<'_> {
                     let arguments = self
                         .member_arguments(subject_ty, *schema)
                         .unwrap_or_default();
-                    let mut offset = 1;
+                    let mut offset = 0;
                     for field in fields.get(..*index as usize)? {
                         offset += self.member_field_width(field, &arguments)?;
                     }
                     let width =
                         self.member_field_width(fields.get(*index as usize)?, &arguments)?;
+                    let registers = self.payload_registers(subject_ty, *schema)?;
                     let source = values.get(*subject as usize)?.clone()?;
                     let parts: Vec<&str> = source.split(", ").collect();
-                    Some(parts.get(offset..offset + width)?.join(", "))
+                    let mut field = Vec::with_capacity(width);
+                    for k in registers.get(offset..offset + width)? {
+                        field.push((*parts.get(*k)?).to_owned());
+                    }
+                    self.field_value(&expr.ty, field, id, ops)
                 }
                 CheckedSourceBodyKind::Wrap { operand } => {
                     let SourceType::Integer { lower, upper } = expr.ty else {
                         return None;
                     };
                     let operand_ty = &body.expressions[*operand as usize].ty;
+                    // A range of 2^128 numbers keeps exactly the low 128 bits.
+                    if upper.checked_sub(lower).and_then(|span| span.to_u128()) == Some(u128::MAX) {
+                        values[id] = Some(self.modular(body, *operand, id, values, ops)?);
+                        continue;
+                    }
+                    if values.get(*operand as usize)?.is_none() {
+                        let narrow = (i128::from(i64::MIN), i128::from(i64::MAX));
+                        let bounds = (lower.to_i128()?, upper.to_i128()?);
+                        if bounds != narrow && bounds != (0, i128::from(u64::MAX)) {
+                            return None;
+                        }
+                        let x = self.modular(body, *operand, id, values, ops)?;
+                        let name = format!("%cut{id}");
+                        ops.push(format!("    {name} = arith.trunci {x} : i128 to i64"));
+                        values[id] = Some(name);
+                        continue;
+                    }
                     let x = values.get(*operand as usize)?.clone()?;
                     let bounds = (lower.to_i128()?, upper.to_i128()?);
+                    // Reducing into the signed or unsigned 64-bit range keeps the low 64 bits,
+                    // which a register already holds either way.
+                    let signed = (i128::from(i64::MIN), i128::from(i64::MAX));
+                    let unsigned = (0, i128::from(u64::MAX));
+                    let register = bounds == signed || bounds == unsigned;
+                    if register && fits_register(operand_ty) {
+                        values[id] = Some(x);
+                        continue;
+                    }
                     if is_wide(operand_ty) {
-                        // Reducing a 128-bit number into the signed 64-bit range is cutting it.
-                        if bounds != (i128::from(i64::MIN), i128::from(i64::MAX)) {
+                        if !register {
                             return None;
                         }
                         let name = format!("%cut{id}");
@@ -987,8 +1234,10 @@ impl Context<'_> {
                     }
                     lower_wrap(id, bounds, operand_ty, &x, ops)?
                 }
-                // Both branches are computed, so a branch that would run an instruction cannot
-                // be selected from: it would run when it is not taken.
+                // Each arm that is its own run of nodes is a branch, as Rust's `if` is: only the
+                // arm taken runs, and LLVM turns cheap branches into a select itself. Arms a chain
+                // of `and`/`or` shares are computed together and selected from, so an arm that
+                // would run an instruction there cannot be lowered: it would run when not taken.
                 CheckedSourceBodyKind::Select {
                     comparison,
                     left,
@@ -997,24 +1246,23 @@ impl Context<'_> {
                     else_branch,
                     region,
                 } => {
+                    let arms = branch_arms(body, id);
                     if let Some(region) = region
-                        && self.range_effectful(body, region.then_start as usize..id)
+                        && (arms.is_some()
+                            || self.range_effectful(body, region.then_start as usize..id))
                     {
-                        // An arm that runs an instruction must run it only when taken, so its
-                        // nodes go in a branch. Arms a chain of `and`/`or` shares cannot move.
-                        let width = self.register_width(&expr.ty)?;
-                        if !region.exclusive {
-                            return None;
-                        }
+                        let (taken, other) = arms?;
+                        let width = if is_wide(&expr.ty) {
+                            1
+                        } else {
+                            self.register_width(&expr.ty)?
+                        };
                         compare_nodes(*comparison, (*left, *right), body, values, id, ops)?;
                         self.lower_branches(
                             body,
                             id,
-                            (
-                                region.then_start as usize..region.else_start as usize,
-                                *then_branch,
-                            ),
-                            (region.else_start as usize..id, *else_branch),
+                            (taken, *then_branch),
+                            (other, *else_branch),
                             (width, &expr.ty),
                             nesting,
                             values,
@@ -1085,19 +1333,21 @@ impl Context<'_> {
                         }
                     }
                 }
-                // A `when` over variants that are only tags: one compare and select per arm but
-                // the last, which every other tag falls to. Arms are computed together, so an
-                // arm that would run an instruction cannot be lowered.
+                // A `when` the checker split into tests of one member (two arms, or arms that
+                // call): a branch for each, so only the arm taken runs. Otherwise one compare
+                // and select per arm but the last, which every other member falls to: the arms
+                // are computed together, so an arm that would run an instruction cannot be.
                 CheckedSourceBodyKind::Match {
                     subject,
                     arms,
                     region,
                 } => {
+                    let arms_branch = branch_arms(body, id);
                     if let Some(region) = region
-                        && self.range_effectful(body, region.member_start as usize..id)
+                        && (arms_branch.is_some()
+                            || self.range_effectful(body, region.member_start as usize..id))
                     {
-                        // A test of one member whose arm runs an instruction: two branches. Both
-                        // yield one number, or nothing (a unit `when` run for its effects).
+                        let (member_range, others_range) = arms_branch?;
                         let width = self.register_width(&expr.ty)?;
                         let member = arms.iter().find(|arm| arm.body == region.member_body)?;
                         let others: Vec<u32> = arms
@@ -1113,22 +1363,19 @@ impl Context<'_> {
                         if !matches!(subject_ty, SourceType::Sum { .. }) {
                             return None;
                         }
-                        let tag = self.case_tag(&member.case)?;
-                        // A sum with payloads travels as its tag, then the payload registers.
                         let subject = values.get(*subject as usize)?.clone()?;
-                        let tag_register = subject.split(", ").next()?.to_owned();
-                        ops.push(format!("    %mt{id} = arith.constant {tag} : i64"));
-                        ops.push(format!(
-                            "    %c{id} = arith.cmpi eq, {tag_register}, %mt{id} : i64"
-                        ));
+                        self.member_test(
+                            subject_ty,
+                            &subject,
+                            &member.case,
+                            &format!("c{id}"),
+                            ops,
+                        )?;
                         self.lower_branches(
                             body,
                             id,
-                            (
-                                region.member_start as usize..region.other_start as usize,
-                                region.member_body,
-                            ),
-                            (region.other_start as usize..id, other),
+                            (member_range, region.member_body),
+                            (others_range, other),
                             (width, &expr.ty),
                             nesting,
                             values,
@@ -1150,7 +1397,6 @@ impl Context<'_> {
                                 return None;
                             }
                             let subject = values.get(*subject as usize)?.clone()?;
-                            let tag_register = subject.split(", ").next()?.to_owned();
                             let (last, rest) = arms.split_last()?;
                             let arm_value = |arm: &typecheck::CheckedSourceMatchArm,
                                              ops: &mut Vec<String>,
@@ -1161,17 +1407,17 @@ impl Context<'_> {
                             };
                             let mut chosen = arm_value(last, ops, rest.len())?;
                             for (index, arm) in rest.iter().enumerate().rev() {
-                                let tag = self.case_tag(&arm.case)?;
                                 let body_value = arm_value(arm, ops, index)?;
-                                ops.push(format!(
-                                    "    %m{id}_{index}t = arith.constant {tag} : i64"
-                                ));
-                                ops.push(format!(
-                                "    %m{id}_{index}c = arith.cmpi eq, {tag_register}, %m{id}_{index}t : i64"
-                            ));
+                                let test = self.member_test(
+                                    subject_ty,
+                                    &subject,
+                                    &arm.case,
+                                    &format!("m{id}_{index}c"),
+                                    ops,
+                                )?;
                                 chosen = self.select_registers(
                                     &format!("m{id}_{index}s"),
-                                    &format!("%m{id}_{index}c"),
+                                    &test,
                                     &body_value,
                                     &chosen,
                                     ops,
@@ -1268,7 +1514,10 @@ impl Context<'_> {
                     let total: usize = widths.iter().sum();
                     let offset: usize = widths[..*index as usize].iter().sum();
                     let width = widths[*index as usize];
-                    Some(if total == 1 {
+                    let part = |k: usize| format!("%loop{looped}#{k}");
+                    Some(if self.wide_number(&expr.ty) {
+                        join_wide(&[part(offset), part(offset + 1)], format!("wr{id}"), ops)
+                    } else if total == 1 {
                         format!("%loop{looped}")
                     } else {
                         (offset..offset + width)
@@ -1467,6 +1716,8 @@ impl Context<'_> {
             let mut accumulators = Vec::new();
             for (index, carry) in carried.iter().enumerate() {
                 let initial = values.get(carry.initial as usize)?.clone()?;
+                let initial =
+                    self.carried_registers(body, carry, initial, format!("fi{id}_{index}"), ops);
                 let parts: Vec<&str> = initial.split(", ").collect();
                 if parts.len() != widths[index] {
                     return None;
@@ -1488,7 +1739,13 @@ impl Context<'_> {
         ));
         values[counter as usize] = Some(format!("%cnt{id}"));
         for (index, carry) in carried.iter().enumerate() {
-            values[carry.placeholder as usize] = Some(named("acc", index).join(", "));
+            values[carry.placeholder as usize] = self.carried_value(
+                body,
+                carry,
+                named("acc", index),
+                format!("fa{id}_{index}"),
+                ops,
+            );
         }
         self.lower_range(
             body,
@@ -1503,6 +1760,8 @@ impl Context<'_> {
             let mut nexts = Vec::new();
             for (index, carry) in carried.iter().enumerate() {
                 let next = values.get(carry.next as usize)?.clone()?;
+                let next =
+                    self.carried_registers(body, carry, next, format!("fn{id}_{index}"), ops);
                 let parts: Vec<String> = next.split(", ").map(str::to_owned).collect();
                 if parts.len() != widths[index] {
                     return None;
@@ -1517,6 +1776,71 @@ impl Context<'_> {
         }
         ops.push("    }".to_string());
         Some(())
+    }
+
+    /// A record field's registers from the value given for it: a 128-bit number is split into
+    /// its low and high bits, anything else is coerced to the declared type.
+    fn field_registers(
+        &self,
+        value: &str,
+        given: &SourceType,
+        expected: &SourceType,
+        position: usize,
+        ops: &mut Vec<String>,
+    ) -> Option<String> {
+        if !self.wide_number(expected) {
+            return self.coerce(value, given, expected, position, ops);
+        }
+        let wide = self.as_wide(value, given, &format!("f{position}"), ops);
+        Some(split_wide(&wide, format!("f{position}"), ops))
+    }
+
+    /// The value a field's `registers` hold, the reverse of `field_registers`.
+    fn field_value(
+        &self,
+        ty: &SourceType,
+        registers: Vec<String>,
+        id: usize,
+        ops: &mut Vec<String>,
+    ) -> Option<String> {
+        if !self.wide_number(ty) {
+            return Some(registers.join(", "));
+        }
+        let [low, high] = <[String; 2]>::try_from(registers).ok()?;
+        Some(join_wide(&[low, high], format!("f{id}"), ops))
+    }
+
+    /// A value a loop carries, as the registers it is carried in: a 128-bit number is split
+    /// into its low and high bits; any other value is its registers already.
+    fn carried_registers(
+        &self,
+        body: &CheckedSourceBody,
+        carry: &typecheck::CheckedSourceLoopCarry,
+        value: String,
+        name: String,
+        ops: &mut Vec<String>,
+    ) -> String {
+        if self.wide_number(&body.expressions[carry.placeholder as usize].ty) {
+            split_wide(&value, name, ops)
+        } else {
+            value
+        }
+    }
+
+    /// The value a loop's carried `registers` hold, the reverse of `carried_registers`.
+    fn carried_value(
+        &self,
+        body: &CheckedSourceBody,
+        carry: &typecheck::CheckedSourceLoopCarry,
+        registers: Vec<String>,
+        name: String,
+        ops: &mut Vec<String>,
+    ) -> Option<String> {
+        if !self.wide_number(&body.expressions[carry.placeholder as usize].ty) {
+            return Some(registers.join(", "));
+        }
+        let [low, high] = <[String; 2]>::try_from(registers).ok()?;
+        Some(join_wide(&[low, high], name, ops))
     }
 
     /// `while left <comparison> right do body` as an `scf.while` that carries what the body
@@ -1544,15 +1868,17 @@ impl Context<'_> {
         declarations: &mut Vec<Declaration>,
     ) -> Option<()> {
         let count = carried.len();
-        if !fits_i64(&body.expressions[left as usize].ty)
-            || !fits_i64(&body.expressions[right as usize].ty)
-        {
-            return None;
-        }
+        let operands = [left, right].map(|node| &body.expressions[node as usize].ty);
+        let predicate = match (comparison, negated) {
+            (typecheck::InfixOperator::Equal, true) => {
+                comparison_predicate(comparison, operands).map(|_| "ne")
+            }
+            _ => comparison_predicate(comparison, operands),
+        }?;
         // Each carried value is one register or, for a record, several.
         let widths = self.carry_widths(body, carried)?;
         for (carry, width) in carried.iter().zip(&widths) {
-            if *width == 1 && !fits_i64(&body.expressions[carry.placeholder as usize].ty) {
+            if *width == 1 && !fits_register(&body.expressions[carry.placeholder as usize].ty) {
                 // A domain or pointer is one register; a plain number must fit one.
                 if matches!(
                     body.expressions[carry.placeholder as usize].ty,
@@ -1563,15 +1889,6 @@ impl Context<'_> {
             }
         }
         let total: usize = widths.iter().sum();
-        let predicate = match (comparison, negated) {
-            (typecheck::InfixOperator::Equal, false) => "eq",
-            (typecheck::InfixOperator::Equal, true) => "ne",
-            (typecheck::InfixOperator::Less, _) => "slt",
-            (typecheck::InfixOperator::LessOrEqual, _) => "sle",
-            (typecheck::InfixOperator::Greater, _) => "sgt",
-            (typecheck::InfixOperator::GreaterOrEqual, _) => "sge",
-            _ => return None,
-        };
         let types = vec!["i64"; total].join(", ");
         // The registers of carry `index`, named `prefix{id}_{index}` (`_{r}` when several).
         let named = |prefix: &str, index: usize| -> Vec<String> {
@@ -1586,6 +1903,8 @@ impl Context<'_> {
         let mut initials = Vec::new();
         for (index, carry) in carried.iter().enumerate() {
             let initial = values.get(carry.initial as usize)?.clone()?;
+            let initial =
+                self.carried_registers(body, carry, initial, format!("wi{id}_{index}"), ops);
             let parts: Vec<&str> = initial.split(", ").collect();
             if parts.len() != widths[index] {
                 return None;
@@ -1614,7 +1933,13 @@ impl Context<'_> {
         ops.push(header);
         // The condition, from the values carried into the pass.
         for (index, carry) in carried.iter().enumerate() {
-            values[carry.placeholder as usize] = Some(named("acc", index).join(", "));
+            values[carry.placeholder as usize] = self.carried_value(
+                body,
+                carry,
+                named("acc", index),
+                format!("wa{id}_{index}"),
+                ops,
+            );
         }
         self.lower_range(
             body,
@@ -1663,7 +1988,13 @@ impl Context<'_> {
             ops.push(format!("    ^bb0({arguments}):"));
         }
         for (index, carry) in carried.iter().enumerate() {
-            values[carry.placeholder as usize] = Some(named("arg", index).join(", "));
+            values[carry.placeholder as usize] = self.carried_value(
+                body,
+                carry,
+                named("arg", index),
+                format!("wb{id}_{index}"),
+                ops,
+            );
         }
         self.lower_range(
             body,
@@ -1677,6 +2008,7 @@ impl Context<'_> {
         let mut nexts = Vec::new();
         for (index, carry) in carried.iter().enumerate() {
             let next = values.get(carry.next as usize)?.clone()?;
+            let next = self.carried_registers(body, carry, next, format!("wn{id}_{index}"), ops);
             let parts: Vec<String> = next.split(", ").map(str::to_owned).collect();
             if parts.len() != widths[index] {
                 return None;
@@ -1690,138 +2022,6 @@ impl Context<'_> {
         }
         ops.push("    }".to_string());
         Some(())
-    }
-
-    /// The registers each carried value of a loop takes.
-    fn carry_widths(
-        &self,
-        body: &CheckedSourceBody,
-        carried: &[typecheck::CheckedSourceLoopCarry],
-    ) -> Option<Vec<usize>> {
-        carried
-            .iter()
-            .map(|carry| self.register_width(&body.expressions[carry.placeholder as usize].ty))
-            .collect()
-    }
-
-    /// The width in bits an element of type `ty` takes in memory, and whether it is signed: the
-    /// narrowest of 8, 16, 32 and 64 bits that holds its range. A raw address takes 64.
-    /// An owned array of a known length whose element is a number in memory: its element's width
-    /// in bits and its length.
-    fn owned_array(&self, ty: &SourceType) -> Option<(u32, u32)> {
-        let SourceType::Array { id } = ty else {
-            return None;
-        };
-        let instance = self.file.instances.get(*id as usize)?;
-        let CheckedSourceInstanceHead::Array { extent } = instance.head else {
-            return None;
-        };
-        let (bits, _) = self.memory_element(instance.arguments.first()?)?;
-        Some((bits, extent))
-    }
-
-    /// The owned arrays a value of `ty` holds, by the register that holds each one's address and
-    /// its size in bytes. `None` when an owned array sits where no register names it (inside a
-    /// sum): such a value is not passed at all, so no address can outlive its slot.
-    fn array_slots(&self, ty: &SourceType) -> Option<Vec<(usize, u64)>> {
-        let mut found = Vec::new();
-        self.collect_array_slots(ty, 0, &mut found, 0)?;
-        Some(found)
-    }
-
-    fn collect_array_slots(
-        &self,
-        ty: &SourceType,
-        base: usize,
-        found: &mut Vec<(usize, u64)>,
-        depth: usize,
-    ) -> Option<()> {
-        if depth > 8 {
-            return None;
-        }
-        if let Some((bits, extent)) = self.owned_array(ty) {
-            found.push((base, u64::from(bits / 8) * u64::from(extent)));
-            return Some(());
-        }
-        if let Some(width) = self.slotted_record(ty) {
-            found.push((base, 8 * width as u64));
-            return Some(());
-        }
-        match ty {
-            SourceType::Aggregate { id } => {
-                let instance = self.file.instances.get(*id as usize)?;
-                let CheckedSourceInstanceHead::Nominal { schema } = instance.head else {
-                    return Some(());
-                };
-                let aggregate = self.file.aggregates.get(schema as usize)?;
-                if aggregate.kind != AggregateKind::Record {
-                    return Some(());
-                }
-                let mut offset = base;
-                for field in &aggregate.fields {
-                    let field_ty = match field.ty {
-                        SourceType::Generic { index } => *instance.arguments.get(index as usize)?,
-                        other => other,
-                    };
-                    if field.borrow.is_none() {
-                        self.collect_array_slots(&field_ty, offset, found, depth + 1)?;
-                    }
-                    offset +=
-                        if field.borrow.is_some() && matches!(field.ty, SourceType::Array { .. }) {
-                            1
-                        } else {
-                            self.register_width(&field_ty).unwrap_or(0)
-                        };
-                }
-                Some(())
-            }
-            SourceType::Sum { .. } => {
-                // A member holding an owned array would carry its address out: refused.
-                for variant in &self.sum_cases(ty)? {
-                    let mut inner = Vec::new();
-                    self.collect_array_slots(variant, 0, &mut inner, depth + 1)?;
-                    if !inner.is_empty() {
-                        return None;
-                    }
-                }
-                Some(())
-            }
-            _ => Some(()),
-        }
-    }
-
-    fn memory_element(&self, ty: &SourceType) -> Option<(u32, bool)> {
-        let range = match ty {
-            SourceType::Integer { lower, upper } => Some((*lower, *upper)),
-            SourceType::Pointer { .. } => return Some((64, false)),
-            _ => {
-                let schema = self.domain_of(ty)?;
-                match self.file.aggregates.get(schema)?.fields.first()?.ty {
-                    SourceType::Integer { lower, upper } => Some((lower, upper)),
-                    _ => None,
-                }
-            }
-        }?;
-        let element = SourceType::Integer {
-            lower: range.0,
-            upper: range.1,
-        };
-        if !fits_register(&element) {
-            return None;
-        }
-        let (lower, upper) = (range.0.to_i128()?, range.1.to_i128()?);
-        let signed = lower < 0;
-        let fits = |bits: u32| {
-            if signed {
-                lower >= -(1i128 << (bits - 1)) && upper < (1i128 << (bits - 1))
-            } else {
-                lower >= 0 && upper < (1i128 << bits)
-            }
-        };
-        [8, 16, 32, 64]
-            .into_iter()
-            .find(|bits| fits(*bits))
-            .map(|bits| (bits, signed))
     }
 
     /// The address of element `index` of `pointer`, an `i64` register holding an address.
@@ -1940,6 +2140,7 @@ impl Context<'_> {
             if declare && !declarations.iter().any(|known| known.symbol == target) {
                 declarations.push(Declaration {
                     symbol: target.clone(),
+                    attributes: self.imported_attributes(&target),
                     parameters: function.parameters.len(),
                     results: self.register_width(&function.result)?,
                     external: false,
@@ -1957,6 +2158,7 @@ impl Context<'_> {
         if !declarations.iter().any(|known| known.symbol == target) {
             declarations.push(Declaration {
                 symbol: target.clone(),
+                attributes: String::new(),
                 parameters: 0,
                 results: 0,
                 external: true,
@@ -1974,30 +2176,6 @@ impl Context<'_> {
             true => name.to_owned(),
             false => format!("{}.{name}", self.module),
         }
-    }
-
-    /// The registers of a record's fields in order, when every field names one and fits it.
-    fn registers(&self, schema: u32) -> Option<Vec<&str>> {
-        let aggregate = self.file.aggregates.get(schema as usize)?;
-        let fields = aggregate.fields.iter();
-        fields
-            .map(|field| {
-                self.machine_type(&field.ty)?;
-                field.register.as_deref()
-            })
-            .collect()
-    }
-
-    fn record_registers(&self, ty: &SourceType) -> Option<Vec<&str>> {
-        let SourceType::Aggregate { id } = ty else {
-            return None;
-        };
-        let CheckedSourceInstanceHead::Nominal { schema } =
-            self.file.instances.get(*id as usize)?.head
-        else {
-            return None;
-        };
-        self.registers(schema)
     }
 
     fn lower_call(
@@ -2022,17 +2200,7 @@ impl Context<'_> {
         // A result holding owned arrays is given back in slots of this function's.
         let slots_wanted = match callee {
             CheckedSourceCallee::Dependency { dependency, .. } if self.module_world_differs() => {
-                let module = self.dependencies.get(dependency as usize)?;
-                let context = Context {
-                    module: module.name(),
-                    file: module.checked(),
-                    dependencies: &[],
-                    externals: &BTreeSet::new(),
-                    texts: std::cell::RefCell::new(Vec::new()),
-                    world: false,
-                    slots: std::cell::RefCell::new(Vec::new()),
-                };
-                context.array_slots(&target.result)?
+                self.dependency(dependency)?.array_slots(&target.result)?
             }
             _ => self.array_slots(&target.result)?,
         };
@@ -2061,6 +2229,7 @@ impl Context<'_> {
         if foreign && !declarations.iter().any(|known| known.symbol == symbol) {
             declarations.push(Declaration {
                 symbol: symbol.clone(),
+                attributes: function_attributes(self.purity(callee)),
                 parameters: operands.len(),
                 results: results.map_or(0, |(_, count)| count),
                 external: false,
@@ -2099,401 +2268,198 @@ impl Context<'_> {
         }
     }
 
-    /// The schema of the linear or unrestricted domain `ty` names, when it is one.
-    fn domain_of(&self, ty: &SourceType) -> Option<usize> {
-        let SourceType::Aggregate { id } = ty else {
-            return None;
-        };
-        let CheckedSourceInstanceHead::Nominal { schema } =
-            self.file.instances.get(*id as usize)?.head
-        else {
-            return None;
-        };
-        self.is_domain(schema).then_some(schema as usize)
-    }
-
-    fn is_domain(&self, schema: u32) -> bool {
-        self.file
-            .aggregates
-            .get(schema as usize)
-            .is_some_and(|aggregate| {
-                aggregate.kind == AggregateKind::Domain
-                    && aggregate
-                        .fields
-                        .first()
-                        .is_some_and(|field| fits_register(&field.ty))
-            })
-    }
-
-    /// The MLIR type of a value of `ty`: an integer, a domain, which is its integer, or a
-    /// value that is only which variant it is, which is its tag.
-    /// How many numbers a value of this type is passed as: one for a number, a domain or a
-    /// tag, none for unit, and for a record of such the sum of its fields.
-    ///
-    /// A record travels in registers only up to `REGISTER_LIMIT` numbers; wider values use
-    /// stack slots. The representation depends on the type alone so callers and callees
-    /// in different modules always agree.
-    ///
-    /// The limit is 16: wide records are passed by their stack-slot address.
-    /// How many numbers a value of `ty` is, with no limit; `None` where it has no register form.
-    fn flat_width(&self, ty: &SourceType, depth: usize) -> Option<usize> {
-        if depth > 16 {
-            return None;
-        }
-        if matches!(ty, SourceType::Unit) {
-            return Some(0);
-        }
-        if self.machine_type(ty).is_some() {
-            return Some(1);
-        }
-        let SourceType::Aggregate { .. } = ty else {
-            return None;
-        };
-        let aggregate = self.file.aggregates.get(self.schema_of(ty)? as usize)?;
-        if aggregate.kind != AggregateKind::Record {
-            return None;
-        }
-        let mut total = 0;
-        for field in &aggregate.fields {
-            total += if (field.borrow.is_some() && matches!(field.ty, SourceType::Array { .. }))
-                || self.owned_array(&field.ty).is_some()
-            {
-                1
-            } else {
-                self.flat_width(&field.ty, depth + 1)?
-            };
-        }
-        Some(total)
-    }
-
-    /// A field's registers. A borrowed array (`data ref [element; len]`) is the address of its
-    /// first element, one register; its length is the sibling field.
-    fn field_width(&self, field: &CheckedSourceField) -> Option<usize> {
-        if field.borrow.is_some() && matches!(field.ty, SourceType::Array { .. }) {
-            return Some(1);
-        }
-        self.register_width(&field.ty)
-    }
-
-    fn register_width(&self, ty: &SourceType) -> Option<usize> {
-        if matches!(ty, SourceType::Unit) {
-            return Some(0);
-        }
-        // An owned array of a known length is held in a stack slot and passed by its address.
-        if self.owned_array(ty).is_some() {
-            return Some(1);
-        }
-        if self.machine_type(ty).is_some() {
-            return Some(1);
-        }
-        if let SourceType::Sum { .. } = ty {
-            return self.sum_width(ty);
-        }
-        // A bundle of an exit's result and outputs: its parts' registers, no tag.
-        if let SourceType::Sequence { .. } = ty {
-            return self
-                .bundle_offsets(ty)
-                .map(|offsets| *offsets.last().unwrap_or(&0));
-        }
-        let SourceType::Aggregate { id } = ty else {
-            return None;
-        };
-        let instance = self.file.instances.get(*id as usize)?;
-        let CheckedSourceInstanceHead::Nominal { schema } = instance.head else {
-            return None;
-        };
-        let aggregate = self.file.aggregates.get(schema as usize)?;
-        if aggregate.kind != AggregateKind::Record {
-            return None;
-        }
-        let total = self.spread_width(ty)?;
-        if total > REGISTER_LIMIT {
-            // Wider than the registers: held in a stack slot and passed by its address.
-            return (total <= SLOT_REGISTERS_MAX).then_some(1);
-        }
-        (1..=REGISTER_LIMIT).contains(&total).then_some(total)
-    }
-
-    /// Where each part of a bundle (a `Sequence`) begins in its registers, then its width.
-    fn bundle_offsets(&self, ty: &SourceType) -> Option<Vec<usize>> {
-        let SourceType::Sequence { id } = ty else {
-            return None;
-        };
-        let instance = self.file.instances.get(*id as usize)?;
-        let mut offsets = vec![0];
-        for part in &instance.arguments {
-            let next = offsets.last()? + self.register_width(part)?;
-            offsets.push(next);
-        }
-        Some(offsets)
-    }
-
-    /// The registers a record's fields take laid out one after another, whatever its class.
-    fn spread_width(&self, ty: &SourceType) -> Option<usize> {
-        let SourceType::Aggregate { id } = ty else {
-            return None;
-        };
-        let instance = self.file.instances.get(*id as usize)?;
-        let CheckedSourceInstanceHead::Nominal { schema } = instance.head else {
-            return None;
-        };
-        let aggregate = self.file.aggregates.get(schema as usize)?;
-        if aggregate.kind != AggregateKind::Record {
-            return None;
-        }
-        let mut total = 0;
-        for field in &aggregate.fields {
-            total += match field.ty {
-                // A field of a type parameter is the type the instance was made with.
-                SourceType::Generic { index } if field.borrow.is_none() => {
-                    self.register_width(instance.arguments.get(index as usize)?)?
-                }
-                _ => self.field_width(field)?,
-            };
-        }
-        Some(total)
-    }
-
-    /// A record held in a stack slot because it is wider than the registers: its spread width.
-    fn slotted_record(&self, ty: &SourceType) -> Option<usize> {
-        let width = self.spread_width(ty)?;
-        (width > REGISTER_LIMIT && width <= SLOT_REGISTERS_MAX).then_some(width)
-    }
-
-    /// A sum that holds payloads travels as its tag then the widest payload any member has,
-    /// shorter ones padded with zeros: one shape for every member, so a caller and a callee
-    /// agree on it by the type alone. One whose members all have no payload is its tag only.
-    fn sum_width(&self, ty: &SourceType) -> Option<usize> {
-        let variants = &self.sum_cases(ty)?;
-        let mut tags = Vec::new();
-        let mut widest = 0;
-        for variant in variants {
-            let SourceType::Aggregate { .. } = variant else {
-                return None;
-            };
-            let member = self.schema_of(variant)?;
-            let tag = self.case_tag(variant)?;
-            if tags.contains(&tag) {
-                return None;
-            }
-            tags.push(tag);
-            let arguments = self.member_arguments(ty, member)?;
-            let payload = self.payload_width_of(member, &arguments)?;
-            widest = widest.max(payload);
-        }
-        if tags.is_empty() {
-            return None;
-        }
-        let total = 1 + widest;
-        (total <= REGISTER_LIMIT).then_some(total)
-    }
-
-    /// The cases of the sum `ty` as this instance holds them: a type parameter member is what the
-    /// instance was made with, and one made with a union is that union's cases.
-    fn sum_cases(&self, ty: &SourceType) -> Option<Vec<SourceType>> {
-        let SourceType::Sum { id } = ty else {
-            return None;
-        };
-        let arguments = &self.file.instances.get(*id as usize)?.arguments;
-        let mut cases = Vec::new();
-        for template in &self
-            .file
-            .aggregates
-            .get(self.schema_of(ty)? as usize)?
-            .variants
-        {
-            let SourceType::Generic { index } = template else {
-                // A case of its own, made with the instance's arguments; after
-                // monomorphisation a union member stands where its parameter was, and flattens.
-                let case = self.substituted(*template, arguments).unwrap_or(*template);
-                let made = match case {
-                    SourceType::Sum { .. } => self.sum_cases(&case)?,
-                    other => vec![other],
-                };
-                for case in made {
-                    if !cases.contains(&case) {
-                        cases.push(case);
-                    }
-                }
-                continue;
-            };
-            let argument = *arguments.get(*index as usize)?;
-            let made = match argument {
-                SourceType::Sum { .. } => self.sum_cases(&argument)?,
-                // A range: the union's number case, made with the range's numbers.
-                other if self.range_bounds(&other).is_some() => {
-                    vec![self.parameter_number_case(ty, *index, arguments, other)?]
-                }
-                other => vec![other],
-            };
-            for case in made {
-                if !cases.contains(&case) {
-                    cases.push(case);
-                }
-            }
-        }
-        Some(cases)
-    }
-
-    /// `template` with each type parameter replaced by its argument, as an instance the checker
-    /// made; `None` when it made none.
-    fn substituted(&self, template: SourceType, arguments: &[SourceType]) -> Option<SourceType> {
-        let id = match template {
-            SourceType::Generic { index } => return arguments.get(index as usize).copied(),
-            SourceType::Aggregate { id } | SourceType::Sum { id } => id,
-            other => return Some(other),
-        };
-        let instance = self.file.instances.get(id as usize)?;
-        if instance.arguments.is_empty() {
-            return Some(template);
-        }
-        let mut made = Vec::with_capacity(instance.arguments.len());
-        for argument in &instance.arguments {
-            made.push(self.substituted(*argument, arguments)?);
-        }
-        if made == instance.arguments {
-            return Some(template);
-        }
-        let found = self
-            .file
-            .instances
-            .iter()
-            .position(|other| other.head == instance.head && other.arguments == made)?;
-        Some(match template {
-            SourceType::Sum { .. } => SourceType::Sum { id: found as u32 },
-            _ => SourceType::Aggregate { id: found as u32 },
-        })
-    }
-
-    /// The numbers of a range, as an integer type: the range itself, or a domain's own.
-    fn range_bounds(&self, ty: &SourceType) -> Option<SourceType> {
-        match ty {
-            SourceType::Integer { .. } => Some(*ty),
-            SourceType::Aggregate { .. } => {
-                let aggregate = self.file.aggregates.get(self.schema_of(ty)? as usize)?;
-                if aggregate.kind != AggregateKind::Domain {
-                    return None;
-                }
-                match aggregate.fields.first()?.ty {
-                    integer @ SourceType::Integer { .. } => Some(integer),
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
-    }
-
-    /// The number case of the sum `ty` made with the range `range` for its parameter `index`, as
-    /// the checker made it: the parameter is the range's numbers.
-    fn parameter_number_case(
+    /// An `i1` that holds when `value`, a `ty`, is its member `case`.
+    fn member_test(
         &self,
         ty: &SourceType,
-        index: u32,
-        arguments: &[SourceType],
-        range: SourceType,
-    ) -> Option<SourceType> {
-        let name = format!(
-            "{}.#number",
-            self.file.aggregates.get(self.schema_of(ty)? as usize)?.name
-        );
-        let layout = self
-            .file
-            .aggregates
-            .iter()
-            .position(|aggregate| aggregate.name == name)? as u32;
-        let numbers = self.range_bounds(&range)?;
-        let mut made = arguments.to_vec();
-        *made.get_mut(index as usize)? = numbers;
-        let found = self.file.instances.iter().position(|instance| {
-            matches!(instance.head, CheckedSourceInstanceHead::Nominal { schema } if schema == layout) && instance.arguments == made
-        })?;
-        Some(SourceType::Aggregate { id: found as u32 })
-    }
-
-    /// The type arguments of member `schema` as it stands in `ty`: the member's own instance,
-    /// or, in a sum, the member's arguments read through the sum's (`Value(x)` of `Checked(Small)`
-    /// is `Value(Small)`).
-    fn member_arguments(&self, ty: &SourceType, schema: u32) -> Option<Vec<SourceType>> {
-        match ty {
-            SourceType::Aggregate { id } => {
-                Some(self.file.instances.get(*id as usize)?.arguments.clone())
+        value: &str,
+        case: &SourceType,
+        name: &str,
+        ops: &mut Vec<String>,
+    ) -> Option<String> {
+        let parts: Vec<&str> = value.split(", ").collect();
+        match self.sum_form(ty) {
+            SumForm::Tagged => {
+                let tag = self.tag_in(ty, case)?;
+                ops.push(format!("    %{name}t = arith.constant {tag} : i64"));
+                ops.push(format!(
+                    "    %{name} = arith.cmpi eq, {}, %{name}t : i64",
+                    parts.first()?
+                ));
             }
-            SourceType::Sum { id } => {
-                let sum = self.file.instances.get(*id as usize)?;
-                let variants = &self.sum_cases(ty)?;
-                let variant = variants
-                    .iter()
-                    .find(|variant| self.schema_of(variant) == Some(schema))?;
-                let SourceType::Aggregate { id: member } = variant else {
+            SumForm::Niche {
+                carrier,
+                register,
+                others,
+                ..
+            } => {
+                let held = parts.get(register)?;
+                if let Some((_, value)) = others.iter().find(|(other, _)| other == case) {
+                    ops.push(format!("    %{name}v = arith.constant {value} : i64"));
+                    ops.push(format!(
+                        "    %{name} = arith.cmpi eq, {held}, %{name}v : i64"
+                    ));
+                } else if *case == carrier {
+                    // The carrier is every value no other member is: outside each run of their
+                    // values, one unsigned compare a run (`held - first >= count`).
+                    let mut held_by_carrier = format!("%{name}y");
+                    ops.push(format!("    {held_by_carrier} = arith.constant true"));
+                    for (k, (first, count)) in value_runs(others.iter().map(|(_, v)| *v))
+                        .into_iter()
+                        .enumerate()
+                    {
+                        ops.push(format!("    %{name}f{k} = arith.constant {first} : i64"));
+                        ops.push(format!("    %{name}c{k} = arith.constant {count} : i64"));
+                        ops.push(format!(
+                            "    %{name}o{k} = arith.subi {held}, %{name}f{k} : i64"
+                        ));
+                        ops.push(format!(
+                            "    %{name}n{k} = arith.cmpi uge, %{name}o{k}, %{name}c{k} : i64"
+                        ));
+                        ops.push(format!(
+                            "    %{name}a{k} = arith.andi {held_by_carrier}, %{name}n{k} : i1"
+                        ));
+                        held_by_carrier = format!("%{name}a{k}");
+                    }
+                    ops.push(format!(
+                        "    %{name} = arith.andi {held_by_carrier}, {held_by_carrier} : i1"
+                    ));
+                } else {
                     return None;
-                };
-                self.file
-                    .instances
-                    .get(*member as usize)?
-                    .arguments
-                    .iter()
-                    .map(|argument| match argument {
-                        SourceType::Generic { index } => {
-                            sum.arguments.get(*index as usize).copied()
-                        }
-                        other => Some(*other),
-                    })
-                    .collect()
+                }
             }
-            _ => None,
         }
+        Some(format!("%{name}"))
     }
 
-    /// The registers `field` of a member made with `arguments` takes: a field of a type parameter
-    /// is the type the member was made with.
-    fn member_field_width(
+    /// The payload registers of member `case` in `value`, a `ty` known to be that member.
+    fn payload_of(&self, ty: &SourceType, value: &str, case: &SourceType) -> Option<String> {
+        let parts: Vec<&str> = value.split(", ").filter(|part| !part.is_empty()).collect();
+        let mut payload = Vec::new();
+        for k in self.payload_registers(ty, self.schema_of(case)?)? {
+            payload.push(*parts.get(k)?);
+        }
+        Some(payload.join(", "))
+    }
+
+    /// Member `case`, whose payload registers are `payload`, as a value of the sum `to`. A number
+    /// case becomes `to`'s number case.
+    fn encode_member(
         &self,
-        field: &CheckedSourceField,
-        arguments: &[SourceType],
-    ) -> Option<usize> {
-        match field.ty {
-            SourceType::Generic { index } if field.borrow.is_none() => {
-                self.register_width(arguments.get(index as usize)?)
+        payload: &str,
+        case: &SourceType,
+        to: &SourceType,
+        id: usize,
+        ops: &mut Vec<String>,
+    ) -> Option<String> {
+        let case = &self.counterpart(case, to)?;
+        let width = self.sum_width(to)?;
+        let payload: Vec<String> = payload
+            .split(", ")
+            .filter(|part| !part.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let mut parts = Vec::with_capacity(width);
+        let zero = |parts: &mut Vec<String>, ops: &mut Vec<String>| {
+            let name = format!("%pad{id}_{}", parts.len());
+            ops.push(format!("    {name} = arith.constant 0 : i64"));
+            parts.push(name);
+        };
+        match self.sum_form(to) {
+            SumForm::Tagged => {
+                let name = format!("%tag{id}");
+                ops.push(format!(
+                    "    {name} = arith.constant {} : i64",
+                    self.tag_in(to, case)?
+                ));
+                parts.push(name);
+                parts.extend(payload);
             }
-            _ => self.field_width(field),
+            SumForm::Niche {
+                carrier,
+                register,
+                others,
+                ..
+            } => {
+                if *case == carrier {
+                    parts.extend(payload);
+                } else {
+                    let (_, value) = others.iter().find(|(other, _)| other == case)?;
+                    let name = format!("%niche{id}");
+                    ops.push(format!("    {name} = arith.constant {value} : i64"));
+                    let mut payload = payload.into_iter();
+                    for k in 0..width {
+                        if k == register {
+                            parts.push(name.clone());
+                        } else if let Some(part) = payload.next() {
+                            parts.push(part);
+                        } else {
+                            zero(&mut parts, ops);
+                        }
+                    }
+                    if payload.next().is_some() {
+                        return None;
+                    }
+                }
+            }
         }
+        while parts.len() < width {
+            zero(&mut parts, ops);
+        }
+        (parts.len() == width).then(|| parts.join(", "))
     }
 
-    /// The registers the fields of member `schema`, made with `arguments`, take together.
-    fn payload_width_of(&self, schema: u32, arguments: &[SourceType]) -> Option<usize> {
-        let aggregate = self.file.aggregates.get(schema as usize)?;
-        if aggregate.parameters.is_empty() || aggregate.kind != AggregateKind::Record {
-            return self.payload_width(schema);
-        }
-        if arguments.len() != aggregate.parameters.len() {
-            return None;
-        }
-        let mut total = 0;
-        for field in &aggregate.fields {
-            total += self.member_field_width(field, arguments)?;
-        }
-        Some(total)
+    /// `value`, a `from`, as a `to`, member by member: which member it is, then that member
+    /// built in `to`'s form. A member `to` does not hold cannot be there.
+    fn reencode(
+        &self,
+        value: &str,
+        from: &SourceType,
+        to: &SourceType,
+        id: usize,
+        ops: &mut Vec<String>,
+    ) -> Option<String> {
+        self.reencode_into(
+            value,
+            from,
+            self,
+            to,
+            |case| self.counterpart(case, to),
+            id,
+            ops,
+        )
     }
 
-    /// The registers the fields of member `schema` take together.
-    fn payload_width(&self, schema: u32) -> Option<usize> {
-        let aggregate = self.file.aggregates.get(schema as usize)?;
-        // A domain member of a sum is its number: one register.
-        if aggregate.kind == AggregateKind::Domain && aggregate.parameters.is_empty() {
-            return aggregate
-                .fields
-                .first()
-                .and_then(|field| self.field_width(field))
-                .filter(|width| *width == 1);
+    /// [`Self::reencode`] into a `to` of `there`, another module's view: `target` is the member of
+    /// `to` that a member of `from` is, if `to` holds it.
+    #[allow(clippy::too_many_arguments)]
+    fn reencode_into(
+        &self,
+        value: &str,
+        from: &SourceType,
+        there: &Context<'_>,
+        to: &SourceType,
+        target: impl Fn(&SourceType) -> Option<SourceType>,
+        id: usize,
+        ops: &mut Vec<String>,
+    ) -> Option<String> {
+        let cases = self.sum_cases(from)?;
+        let mut chosen: Option<String> = None;
+        for (k, case) in cases.iter().enumerate().rev() {
+            let Some(member) = target(case) else {
+                continue;
+            };
+            let payload = self.payload_of(from, value, case)?;
+            let encoded = there.encode_member(&payload, &member, to, id * 64 + k, ops)?;
+            chosen = Some(match chosen {
+                None => encoded,
+                Some(rest) => {
+                    let test = self.member_test(from, value, case, &format!("re{id}_{k}"), ops)?;
+                    self.select_registers(&format!("re{id}_{k}s"), &test, &encoded, &rest, ops)?
+                }
+            });
         }
-        if aggregate.kind != AggregateKind::Record || !aggregate.parameters.is_empty() {
-            return None;
-        }
-        let mut total = 0;
-        for field in &aggregate.fields {
-            total += self.field_width(field)?;
-        }
-        Some(total)
+        chosen
     }
 
     /// [`Self::coerce`] for an argument of `callee`. A parameter of another module's function is
@@ -2514,14 +2480,24 @@ impl Context<'_> {
         if self.schema_of(expected).is_some() || !matches!(expected, SourceType::Sum { .. }) {
             return self.coerce(value, given, expected, id, ops);
         }
-        // A sum going where the foreign sum is expected is already in its shape (a member is not).
+        let there = self.dependency_context(dependency)?;
         if matches!(given, SourceType::Sum { .. }) {
-            return Some(value.to_owned());
+            if self.same_form_there(callee, given, expected)? {
+                return Some(value.to_owned());
+            }
+            let targets = there.sum_cases(expected)?;
+            let target = |case: &SourceType| {
+                let tag = self.case_identity(case)?;
+                targets
+                    .iter()
+                    .find(|member| there.case_identity(member) == Some(tag))
+                    .copied()
+            };
+            return self.reencode_into(value, given, &there, expected, target, id, ops);
         }
-        let module = self.dependencies.get(dependency as usize)?;
         let local = self.schema_of(given)?;
         let member_name = &self.file.aggregates.get(local as usize)?.name;
-        let foreign = module.checked();
+        let foreign = there.file;
         let member = foreign
             .aggregates
             .iter()
@@ -2530,15 +2506,6 @@ impl Context<'_> {
             matches!(instance.head, CheckedSourceInstanceHead::Nominal { schema } if schema == member)
                 && instance.arguments.is_empty()
         })?;
-        let there = Context {
-            module: module.name(),
-            file: foreign,
-            dependencies: &[],
-            externals: self.externals,
-            texts: std::cell::RefCell::new(Vec::new()),
-            world: false,
-            slots: std::cell::RefCell::new(Vec::new()),
-        };
         there.coerce(
             value,
             &SourceType::Aggregate { id: from as u32 },
@@ -2578,35 +2545,13 @@ impl Context<'_> {
         if !holds {
             return None;
         }
-        let width = self.sum_width(to)?;
-        let mut parts = Vec::with_capacity(width);
-        if self.nullary(member) {
-            // Already only its tag.
-            parts.push(value.to_owned());
-        } else {
-            let name = format!("%tag{id}");
-            ops.push(format!(
-                "    {name} = arith.constant {} : i64",
-                self.case_tag(from)?
-            ));
-            parts.push(name);
-            parts.extend(
-                value
-                    .split(", ")
-                    .filter(|part| !part.is_empty())
-                    .map(str::to_owned),
-            );
-        }
-        while parts.len() < width {
-            let name = format!("%pad{id}_{}", parts.len());
-            ops.push(format!("    {name} = arith.constant 0 : i64"));
-            parts.push(name);
-        }
-        (parts.len() == width).then(|| parts.join(", "))
+        // A member with nothing in it is held as its tag alone, which `to` may not use.
+        let payload = if self.nullary(member) { "" } else { value };
+        self.encode_member(payload, from, to, id, ops)
     }
 
-    /// `value`, a `from` union, as a `to` union holding all its cases. Tags mean the same in
-    /// every union and payloads start after the tag in both, so the registers are kept and
+    /// `value`, a `from` union, as a `to` union holding all its cases. When every member has
+    /// the same tag in both and payloads start after the tag in both, the registers are kept and
     /// zeros pad them to the wider union's width.
     fn widen_sum(
         &self,
@@ -2616,6 +2561,14 @@ impl Context<'_> {
         id: usize,
         ops: &mut Vec<String>,
     ) -> Option<String> {
+        // A tag is a member's place in its own union, and a niche is the union's own: unless
+        // both are tagged alike, the value is rebuilt member by member.
+        if self.sum_form(from) != SumForm::Tagged
+            || self.sum_form(to) != SumForm::Tagged
+            || !self.same_tags(from, to)?
+        {
+            return self.reencode(value, from, to, id, ops);
+        }
         let narrow = &self.sum_cases(from)?;
         let wide = &self.sum_cases(to)?;
         let number = |schema: Option<u32>| {
@@ -2704,19 +2657,7 @@ impl Context<'_> {
         if self.member_field_width(field, &arguments)? != 1 || is_wide(&held) {
             return None;
         }
-        let width = self.sum_width(to)?;
-        let tag = format!("%tag{id}");
-        ops.push(format!(
-            "    {tag} = arith.constant {} : i64",
-            self.case_tag(&number_case)?
-        ));
-        let mut parts = vec![tag, value.to_owned()];
-        while parts.len() < width {
-            let name = format!("%pad{id}_{}", parts.len());
-            ops.push(format!("    {name} = arith.constant 0 : i64"));
-            parts.push(name);
-        }
-        Some(parts.join(", "))
+        self.encode_member(value, &number_case, to, id, ops)
     }
 
     /// `then_value` or `else_value` by `condition`, register by register.
@@ -2751,25 +2692,6 @@ impl Context<'_> {
         Some(names.join(", "))
     }
 
-    /// Where field `index` of a record of numbers sits in its registers: (first, count).
-    fn field_slot(&self, ty: &SourceType, index: usize) -> Option<(usize, usize)> {
-        self.register_width(ty)?;
-        let SourceType::Aggregate { id } = ty else {
-            return None;
-        };
-        let CheckedSourceInstanceHead::Nominal { schema } =
-            self.file.instances.get(*id as usize)?.head
-        else {
-            return None;
-        };
-        let fields = &self.file.aggregates.get(schema as usize)?.fields;
-        let mut offset = 0;
-        for field in fields.get(..index)? {
-            offset += self.field_width(field)?;
-        }
-        Some((offset, self.field_width(fields.get(index)?)?))
-    }
-
     /// The registers a call gives back for the places it was lent `mut`.
     fn mutated_width(&self, callee: CheckedSourceCallee) -> Option<usize> {
         let target = self.callee(callee)?.1;
@@ -2780,197 +2702,82 @@ impl Context<'_> {
         self.callee_parameter_width(callee, chosen.into_iter())
     }
 
-    /// The registers of parameter types of `callee`, read in the arena they are written in: a
-    /// function of another module speaks of that module's instances.
-    fn callee_parameter_width(
-        &self,
-        callee: CheckedSourceCallee,
-        types: impl Iterator<Item = SourceType>,
-    ) -> Option<usize> {
-        match callee {
-            CheckedSourceCallee::Dependency { dependency, .. } if self.module_world_differs() => {
-                let module = self.dependencies.get(dependency as usize)?;
-                let context = Context {
-                    module: module.name(),
-                    file: module.checked(),
-                    dependencies: &[],
-                    externals: &BTreeSet::new(),
-                    texts: std::cell::RefCell::new(Vec::new()),
-                    world: false,
-                    slots: std::cell::RefCell::new(Vec::new()),
-                };
-                types
-                    .map(|ty| context.register_width(&ty))
-                    .sum::<Option<usize>>()
-            }
-            _ => types
-                .map(|ty| self.register_width(&ty))
-                .sum::<Option<usize>>(),
-        }
-    }
-
-    /// Whether this context lowers a module's own file (a function of a dependency is then
-    /// written in the dependency's arena), as opposed to a world file where all instances unify.
-    fn module_world_differs(&self) -> bool {
-        !self.world
-    }
-
-    fn machine_type(&self, ty: &SourceType) -> Option<&'static str> {
-        integer_type(ty)
-            .or_else(|| self.domain_of(ty).map(|_| "i64"))
-            .or_else(|| self.tagged(ty).then_some("i64"))
-            // A raw address is one register.
-            .or_else(|| matches!(ty, SourceType::Pointer { .. }).then_some("i64"))
-    }
-
-    /// A record with no fields and no parameters: nothing to carry but its identity.
-    fn nullary(&self, schema: u32) -> bool {
-        self.file
-            .aggregates
-            .get(schema as usize)
-            .is_some_and(|aggregate| {
-                // A case of a generic union with no payload ranges over the union's parameters
-                // but still holds nothing: its tag alone.
-                aggregate.kind == AggregateKind::Record
-                    && aggregate.fields.is_empty()
-                    && (aggregate.parameters.is_empty() || aggregate.name.contains('.'))
-                    && aggregate.variants.is_empty()
-            })
-    }
-
-    /// The schema of an instance, when it is a nominal one.
-    fn schema_of(&self, ty: &SourceType) -> Option<u32> {
-        let (SourceType::Aggregate { id } | SourceType::Sum { id }) = ty else {
+    /// A copy of the definition of `declaration`, a function of another module, for LLVM to
+    /// inline, when [`Facts::copyable`], and the functions of that module the copy calls, which
+    /// are copyable too. Its linkage is `available_externally`, so the copy is never emitted
+    /// itself, and a call LLVM keeps still goes to the module that defines it.
+    fn inline_copy(&self, declaration: &Declaration) -> Option<(String, Vec<Declaration>)> {
+        if declaration.external {
             return None;
-        };
-        let CheckedSourceInstanceHead::Nominal { schema } =
-            self.file.instances.get(*id as usize)?.head
-        else {
+        }
+        let (dependency, function) =
+            self.dependencies
+                .iter()
+                .enumerate()
+                .find_map(|(dependency, module)| {
+                    let function = module.checked().functions.iter().position(|function| {
+                        qualified(module.name(), &function.name) == declaration.symbol
+                    })?;
+                    Some((dependency as u32, function))
+                })?;
+        if !self.copyable(dependency, function) {
             return None;
+        }
+        let module = self.dependencies.get(dependency as usize)?;
+        // Every function the copy calls is defined in its module, not in this one.
+        let defined_there: BTreeSet<usize> = (0..module.checked().functions.len()).collect();
+        let there = Context {
+            module: module.name(),
+            facts: self.dependency(dependency)?,
+            externals: &defined_there,
+            texts: std::cell::RefCell::new(Vec::new()),
+            slots: std::cell::RefCell::new(Vec::new()),
         };
-        Some(schema)
+        let signature = there.file.functions.get(function)?;
+        let body = there.file.bodies.get(function)?.as_ref()?;
+        let mut needed = Vec::new();
+        let text = there.lower_function(signature, body, &mut needed).ok()?;
+        if !there.texts.borrow().is_empty() {
+            return None;
+        }
+        let (header, rest) = text.split_once(" attributes {")?;
+        Some((
+            format!(
+                "{header} attributes {{llvm.linkage = #llvm.linkage<available_externally>, {rest}"
+            ),
+            needed,
+        ))
     }
 
-    /// Whether a value of `ty` is only a tag: a record with nothing in it, or a union of
-    /// them whose tags all differ.
-    fn tagged(&self, ty: &SourceType) -> bool {
-        let Some(schema) = self.schema_of(ty) else {
-            return false;
-        };
-        match ty {
-            SourceType::Aggregate { .. } => self.nullary(schema),
-            SourceType::Sum { .. } => {
-                let Some(variants) = self.sum_cases(ty) else {
-                    return false;
-                };
-                let mut tags = Vec::new();
-                for variant in &variants {
-                    let Some(member) = self.schema_of(variant) else {
-                        return false;
-                    };
-                    let Some(tag) = self
-                        .nullary(member)
-                        .then(|| self.case_tag(variant))
-                        .flatten()
-                    else {
-                        return false;
-                    };
-                    if tags.contains(&tag) {
-                        return false;
-                    }
-                    tags.push(tag);
-                }
-                !tags.is_empty()
-            }
-            _ => false,
-        }
-    }
-
-    /// The runtime value of the case `case` (a type): a 64-bit hash of its own name and, for
-    /// one instance of a generic type, its arguments spelled out (`Maybe(Point).None` is not
-    /// `Maybe(Maybe(Point)).None`), so it means the same in every module and wherever a union
-    /// expects it. Two cases of one union that hash alike make the union unlowerable, never
-    /// ambiguous. A case with an integer discriminant (`Success = 0`) is that integer instead:
-    /// the layout is guaranteed. Monomorphisation fixes an instance's discriminant this way.
-    fn case_tag(&self, case: &SourceType) -> Option<i64> {
-        let schema = self.schema_of(case)?;
-        let aggregate = self.file.aggregates.get(schema as usize)?;
-        if let Some(typecheck::Discriminant::Integer(value)) = &aggregate.discriminant {
-            return value.to_i64();
-        }
-        // A number case is one shape in every union, so it is one tag in every union.
-        if aggregate.name.ends_with(".#number") {
-            return Some(mono::tag_hash("#number"));
-        }
-        let arguments = match case {
-            SourceType::Aggregate { id } => &self.file.instances.get(*id as usize)?.arguments,
-            _ => return Some(mono::tag_hash(&aggregate.name)),
-        };
-        let mut spelled = aggregate.name.clone();
-        if !arguments.is_empty() {
-            let mut parts = Vec::with_capacity(arguments.len());
-            for argument in arguments {
-                parts.push(self.spell(argument)?);
-            }
-            spelled.push_str(&format!("({})", parts.join(", ")));
-        }
-        Some(mono::tag_hash(&spelled))
-    }
-
-    /// A concrete type spelled as [`mono::spell`] spells it.
-    fn spell(&self, ty: &SourceType) -> Option<String> {
-        let id = match ty {
-            SourceType::Unit => return Some("()".to_owned()),
-            SourceType::Integer { lower, upper } => return Some(format!("{lower} to {upper}")),
-            SourceType::Aggregate { id }
-            | SourceType::Sum { id }
-            | SourceType::Array { id }
-            | SourceType::Sequence { id }
-            | SourceType::Pointer { id } => *id,
-            _ => return None,
-        };
-        let instance = self.file.instances.get(id as usize)?;
-        let mut parts = Vec::with_capacity(instance.arguments.len());
-        for argument in &instance.arguments {
-            parts.push(self.spell(argument)?);
-        }
-        Some(match instance.head {
-            CheckedSourceInstanceHead::Nominal { schema } => {
-                let name = &self.file.aggregates.get(schema as usize)?.name;
-                if parts.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{name}({})", parts.join(", "))
-                }
-            }
-            CheckedSourceInstanceHead::Array { extent } => {
-                format!("[{}; {extent}]", parts.first()?)
-            }
-            CheckedSourceInstanceHead::Slice => format!("[{}]", parts.first()?),
-            CheckedSourceInstanceHead::Sequence => format!("({})", parts.join(", ")),
-            CheckedSourceInstanceHead::Pointer => format!("*{}", parts.first()?),
-            CheckedSourceInstanceHead::Sized => return None,
+    /// The module `dependency` of this one, lowered as its own file.
+    fn dependency_context(&self, dependency: u32) -> Option<Context<'_>> {
+        let module = self.dependencies.get(dependency as usize)?;
+        Some(Context {
+            module: module.name(),
+            facts: self.dependency(dependency)?,
+            externals: self.externals,
+            texts: std::cell::RefCell::new(Vec::new()),
+            slots: std::cell::RefCell::new(Vec::new()),
         })
     }
 
-    /// Whether any node in `range` runs an instruction, directly or through a call that does.
-    fn range_effectful(&self, body: &CheckedSourceBody, range: std::ops::Range<usize>) -> bool {
-        range
-            .into_iter()
-            .any(|id| self.guarded(&body.expressions[id].kind))
-    }
-
-    /// Whether running this node where its operands are not the ones it was checked for could be
-    /// wrong: an instruction, a call that may reach one or divide, a division, a wide shift.
-    fn guarded(&self, kind: &CheckedSourceBodyKind) -> bool {
-        match kind {
-            CheckedSourceBodyKind::Instruction { .. }
-            | CheckedSourceBodyKind::Load { .. }
-            | CheckedSourceBodyKind::Store { .. } => true,
-            CheckedSourceBodyKind::Call { callee, .. } => self.callee_has_effects(*callee),
-            CheckedSourceBodyKind::Binary { operator, .. } => !operator.speculation_safe(),
-            _ => false,
-        }
+    /// The attributes a function of another module named `@"module.name"` is declared with.
+    fn imported_attributes(&self, target: &str) -> String {
+        let found =
+            self.dependencies
+                .iter()
+                .enumerate()
+                .find_map(|(dependency, module)| {
+                    let function =
+                        module.checked().functions.iter().position(|function| {
+                            qualified(module.name(), &function.name) == target
+                        })?;
+                    Some(CheckedSourceCallee::Dependency {
+                        dependency: dependency as u32,
+                        function: function as u32,
+                    })
+                });
+        function_attributes(found.map_or(Purity::NONE, |callee| self.purity(callee)))
     }
 
     /// `%c{id}` chooses between two arms, each lowered inside its own branch of an `scf.if`
@@ -2999,8 +2806,15 @@ impl Context<'_> {
             return Some(None);
         }
         // Each branch yields the registers of the result: an arm of another member is padded to
-        // the result's shape inside its own branch.
-        let types = vec!["i64"; width].join(", ");
+        // the result's shape inside its own branch. A number one of whose arms needs 128 bits is
+        // held in 128 in both.
+        let wide = is_wide(result_ty);
+        let width = if wide { 1 } else { width };
+        let types = if wide {
+            "i128".to_owned()
+        } else {
+            vec!["i64"; width].join(", ")
+        };
         let results = if width > 1 {
             format!("%s{id}:{width}")
         } else {
@@ -3013,13 +2827,12 @@ impl Context<'_> {
         ] {
             self.lower_range(body, range, level, nesting, values, ops, declarations)?;
             let given = values.get(value as usize)?.clone()?;
-            let given = self.coerce(
-                &given,
-                &body.expressions[value as usize].ty,
-                result_ty,
-                id * 64 + 2 + branch,
-                ops,
-            )?;
+            let given_ty = &body.expressions[value as usize].ty;
+            let given = if wide {
+                widened(&given, given_ty, id * 4 + 2 + branch, ops)
+            } else {
+                self.coerce(&given, given_ty, result_ty, id * 64 + 2 + branch, ops)?
+            };
             ops.push(format!("      scf.yield {given} : {types}"));
             if !last {
                 ops.push("    } else {".to_string());
@@ -3034,174 +2847,6 @@ impl Context<'_> {
         } else {
             format!("%s{id}")
         }))
-    }
-
-    /// Whether evaluating the arms reaches an unsafe operation not already evaluated before
-    /// the condition or subject. Reusing its value does not repeat its effects.
-    fn reaches_effect(
-        &self,
-        body: &CheckedSourceBody,
-        roots: impl IntoIterator<Item = u32>,
-        available_through: u32,
-    ) -> bool {
-        let mut pending: Vec<u32> = roots.into_iter().collect();
-        let mut seen = vec![false; body.expressions.len()];
-        while let Some(id) = pending.pop() {
-            if id <= available_through {
-                continue;
-            }
-            let Some(expr) = body.expressions.get(id as usize) else {
-                continue;
-            };
-            if std::mem::replace(&mut seen[id as usize], true) {
-                continue;
-            }
-            match &expr.kind {
-                CheckedSourceBodyKind::Layout { .. } | CheckedSourceBodyKind::TextBytes { .. } => {}
-                CheckedSourceBodyKind::SubArray { base, start } => pending.extend([*base, *start]),
-                CheckedSourceBodyKind::RepeatArray { element, .. } => pending.push(*element),
-                CheckedSourceBodyKind::Instruction { .. }
-                | CheckedSourceBodyKind::Load { .. }
-                | CheckedSourceBodyKind::Store { .. } => return true,
-                CheckedSourceBodyKind::Call {
-                    callee, arguments, ..
-                } => {
-                    if self.callee_has_effects(*callee) {
-                        return true;
-                    }
-                    pending.extend(arguments);
-                }
-                CheckedSourceBodyKind::Return { value } => pending.push(*value),
-                CheckedSourceBodyKind::Binary {
-                    operator,
-                    left,
-                    right,
-                } => {
-                    // A division by a number that is at least 1 cannot trap (not zero, not -1),
-                    // a shift by an amount in 0..=63 cannot be undefined: either may be speculated.
-                    let divisor = match body.expressions[*right as usize].ty {
-                        SourceType::Integer { lower, upper } => (lower.to_i128(), upper.to_i128()),
-                        _ => (None, None),
-                    };
-                    let harmless = match operator {
-                        CheckedArithmetic::Divide | CheckedArithmetic::Remainder => {
-                            divisor.0.is_some_and(|lower| lower >= 1)
-                        }
-                        CheckedArithmetic::ShiftLeft | CheckedArithmetic::ShiftRight => {
-                            divisor.0.is_some_and(|lower| lower >= 0)
-                                && divisor.1.is_some_and(|upper| upper <= 63)
-                        }
-                        _ => operator.speculation_safe(),
-                    };
-                    if !harmless {
-                        return true;
-                    }
-                    pending.extend([*left, *right])
-                }
-                CheckedSourceBodyKind::Wrap { operand } => pending.push(*operand),
-                CheckedSourceBodyKind::Construct { fields, .. } => pending.extend(fields),
-                CheckedSourceBodyKind::Field { record, .. } => pending.push(*record),
-                CheckedSourceBodyKind::Bundle { parts } => pending.extend(parts),
-                CheckedSourceBodyKind::Undefined => {}
-                CheckedSourceBodyKind::Part { bundle, .. } => pending.push(*bundle),
-                CheckedSourceBodyKind::VariantField { subject, .. } => pending.push(*subject),
-                CheckedSourceBodyKind::Match { subject, arms, .. } => {
-                    pending.push(*subject);
-                    pending.extend(arms.iter().map(|arm| arm.body));
-                }
-                CheckedSourceBodyKind::Select {
-                    left,
-                    right,
-                    then_branch,
-                    else_branch,
-                    ..
-                } => pending.extend([*left, *right, *then_branch, *else_branch]),
-                CheckedSourceBodyKind::Block { statements, result } => {
-                    pending.extend(statements);
-                    pending.push(*result);
-                }
-                CheckedSourceBodyKind::Widen { operand } => pending.push(*operand),
-                CheckedSourceBodyKind::CallOut { call, .. } => pending.push(*call),
-                CheckedSourceBodyKind::LoopResult { looped, .. } => pending.push(*looped),
-                // A loop runs its whole body, which is every node up to it.
-                CheckedSourceBodyKind::Loop {
-                    start,
-                    end,
-                    body_start,
-                    carried,
-                    ..
-                } => {
-                    pending.extend([*start, *end]);
-                    pending.extend(carried.iter().flat_map(|carry| [carry.initial, carry.next]));
-                    pending.extend(*body_start..id);
-                }
-                CheckedSourceBodyKind::While {
-                    left,
-                    right,
-                    body_start,
-                    carried,
-                    ..
-                } => {
-                    pending.extend([*left, *right]);
-                    pending.extend(carried.iter().flat_map(|carry| [carry.initial, carry.next]));
-                    pending.extend(*body_start..id);
-                }
-                CheckedSourceBodyKind::BoundCall { .. } => return true,
-                CheckedSourceBodyKind::LoopCounter
-                | CheckedSourceBodyKind::LoopCarried
-                | CheckedSourceBodyKind::Parameter { .. }
-                | CheckedSourceBodyKind::Integer(_)
-                | CheckedSourceBodyKind::Text(_)
-                | CheckedSourceBodyKind::Hole
-                | CheckedSourceBodyKind::Unit => {}
-            }
-        }
-        false
-    }
-
-    /// Whether a function's recorded body reaches an instruction. A function with no
-    /// recorded body is assumed to, since nothing says otherwise.
-    fn callee_has_effects(&self, callee: CheckedSourceCallee) -> bool {
-        let bodies = match callee {
-            CheckedSourceCallee::Local { function } => self.file.bodies.get(function as usize),
-            CheckedSourceCallee::Dependency {
-                dependency,
-                function,
-            } => self
-                .dependencies
-                .get(dependency as usize)
-                .and_then(|module| module.checked().bodies.get(function as usize)),
-        };
-        bodies
-            .and_then(Option::as_ref)
-            .is_none_or(|body| body.effects || self.body_speculation_unsafe(body, 0))
-    }
-
-    /// Whether running `body` on operands it was not checked for could be undefined: it divides,
-    /// takes a remainder or shifts, or calls something that does.
-    fn body_speculation_unsafe(&self, body: &CheckedSourceBody, depth: usize) -> bool {
-        body.expressions.iter().any(|expr| match &expr.kind {
-            CheckedSourceBodyKind::Binary { operator, .. } => !operator.speculation_safe(),
-            CheckedSourceBodyKind::Call { callee, .. } => {
-                let found = match callee {
-                    CheckedSourceCallee::Local { function } => {
-                        self.file.bodies.get(*function as usize)
-                    }
-                    CheckedSourceCallee::Dependency {
-                        dependency,
-                        function,
-                    } => self
-                        .dependencies
-                        .get(*dependency as usize)
-                        .and_then(|module| module.checked().bodies.get(*function as usize)),
-                };
-                depth >= 8
-                    || found
-                        .and_then(Option::as_ref)
-                        .is_none_or(|inner| self.body_speculation_unsafe(inner, depth + 1))
-            }
-            _ => false,
-        })
     }
 
     /// The C `main` the linker needs: call the entry and return its exit status.
@@ -3290,8 +2935,8 @@ fn declare(declaration: &Declaration) -> String {
         count => format!(" -> ({})", vec!["i64"; count].join(", ")),
     };
     format!(
-        "  func.func private {}({types}){result}\n",
-        declaration.symbol
+        "  func.func private {}({types}){result} attributes {{{}}}\n",
+        declaration.symbol, declaration.attributes
     )
 }
 
@@ -3443,15 +3088,6 @@ fn comparison_predicate(
     }
 }
 
-fn fits_u64(ty: &SourceType) -> bool {
-    let SourceType::Integer { lower, upper } = ty else {
-        return false;
-    };
-    [lower, upper]
-        .into_iter()
-        .all(|bound| bound.to_u64().is_some())
-}
-
 /// `%c{id}`: the comparison of two nodes, in 128 bits when either is wider than a register.
 fn compare_nodes(
     comparison: typecheck::InfixOperator,
@@ -3497,13 +3133,70 @@ fn compare_nodes(
         return Some(());
     }
     let predicate = predicate?;
+    let probability = holding_probability(body, comparison, (left, right));
+    let name = match probability {
+        Some(_) => format!("%c{id}r"),
+        None => format!("%c{id}"),
+    };
     ops.push(format!(
-        "    %c{id} = arith.cmpi {predicate}, {left_value}, {right_value} : i64"
+        "    {name} = arith.cmpi {predicate}, {left_value}, {right_value} : i64"
     ));
+    if let Some(probability) = probability {
+        ops.push(format!("    %c{id}t = arith.constant true"));
+        ops.push(format!(
+            "    %c{id} = \"llvm.intr.expect.with.probability\"({name}, %c{id}t) <{{prob = {probability:.6} : f64}}> : (i1, i1) -> i1"
+        ));
+    }
     Some(())
 }
 
-/// Copy `bytes` bytes from the address in `source` to the address in `target` (both `i64`).
+/// The operation of `operator` when its low 128 bits depend only on its operands' low 128 bits.
+fn modular_operation(operator: CheckedArithmetic) -> Option<&'static str> {
+    match operator {
+        CheckedArithmetic::Add => Some("arith.addi"),
+        CheckedArithmetic::Subtract => Some("arith.subi"),
+        CheckedArithmetic::Multiply => Some("arith.muli"),
+        CheckedArithmetic::BitAnd => Some("arith.andi"),
+        CheckedArithmetic::BitOr => Some("arith.ori"),
+        CheckedArithmetic::BitXor => Some("arith.xori"),
+        CheckedArithmetic::ShiftLeft => Some("arith.shli"),
+        _ => None,
+    }
+}
+
+/// One `i128` from its two registers, low bits first.
+fn join_wide(parts: &[String; 2], id: impl std::fmt::Display, ops: &mut Vec<String>) -> String {
+    let name = format!("%jw{id}");
+    ops.push(format!(
+        "    {name}_l = arith.extui {} : i64 to i128",
+        parts[0]
+    ));
+    ops.push(format!(
+        "    {name}_h = arith.extui {} : i64 to i128",
+        parts[1]
+    ));
+    ops.push(format!("    {name}_k = arith.constant 64 : i128"));
+    ops.push(format!(
+        "    {name}_s = arith.shli {name}_h, {name}_k : i128"
+    ));
+    ops.push(format!("    {name} = arith.ori {name}_l, {name}_s : i128"));
+    name
+}
+
+/// The two registers of an `i128`, low bits first, joined as a record's are.
+fn split_wide(value: &str, id: impl std::fmt::Display, ops: &mut Vec<String>) -> String {
+    let name = format!("%sw{id}");
+    ops.push(format!("    {name}_l = arith.trunci {value} : i128 to i64"));
+    ops.push(format!("    {name}_k = arith.constant 64 : i128"));
+    ops.push(format!(
+        "    {name}_s = arith.shrui {value}, {name}_k : i128"
+    ));
+    ops.push(format!(
+        "    {name}_h = arith.trunci {name}_s : i128 to i64"
+    ));
+    format!("{name}_l, {name}_h")
+}
+
 /// Whether node `id` is inside the body of a loop of `body`.
 fn inside_loop(body: &CheckedSourceBody, id: usize) -> bool {
     body.expressions
@@ -3518,6 +3211,7 @@ fn inside_loop(body: &CheckedSourceBody, id: usize) -> bool {
         })
 }
 
+/// Copy `bytes` bytes from the address in `source` to the address in `target` (both `i64`).
 fn copy_bytes(name: &str, source: &str, target: &str, bytes: u64, ops: &mut Vec<String>) {
     ops.push(format!(
         "    %cps{name} = llvm.inttoptr {source} : i64 to !llvm.ptr"
@@ -3531,14 +3225,14 @@ fn copy_bytes(name: &str, source: &str, target: &str, bytes: u64, ops: &mut Vec<
     ops.push(format!("    \"llvm.intr.memcpy\"(%cpt{name}, %cps{name}, %cpn{name}) <{{isVolatile = false}}> : (!llvm.ptr, !llvm.ptr, i64) -> ()"));
 }
 
-/// A shift by 64 or more bits is undefined in the machine: the amount must be provably below
-/// the register width, not only below what the checker allows.
-fn shift_below_register(amount: &SourceType) -> Option<bool> {
+/// A shift by the register's width or more is undefined in the machine: the amount must be
+/// provably below `bits`, not only below what the checker allows.
+fn shift_below(amount: &SourceType, bits: i128) -> Option<bool> {
     let SourceType::Integer { lower, upper } = *amount else {
         return None;
     };
     let (lower, upper) = (lower.to_i128()?, upper.to_i128()?);
-    Some(lower >= 0 && upper <= 63)
+    Some(lower >= 0 && upper < bits)
 }
 
 fn integer_contains(ty: &SourceType, value: i64) -> bool {
@@ -3563,33 +3257,12 @@ fn remainder_divisor(value: &str, id: usize, ops: &mut Vec<String>) -> String {
     divisor
 }
 
-/// A number that fits 128 bits (and may be wider than a register): signed, or non-negative
-/// and unsigned (the product of two `U64`s). 128-bit addition, subtraction and multiplication
-/// are exact modulo 2^128, so either reading of the bits is right for a result of its type.
-fn fits_wide(ty: &SourceType) -> bool {
-    let SourceType::Integer { lower, upper } = ty else {
-        return false;
-    };
-    let signed = [lower, upper]
-        .into_iter()
-        .all(|bound| bound.to_i128().is_some());
-    signed
-        || [lower, upper]
-            .into_iter()
-            .all(|bound| bound.to_u128().is_some())
-}
-
 fn non_negative(ty: &SourceType) -> bool {
     matches!(ty, SourceType::Integer { lower, .. } if lower.to_i128().is_some_and(|lower| lower >= 0))
 }
 
 fn fits_i128(ty: &SourceType) -> bool {
     matches!(ty, SourceType::Integer { lower, upper } if lower.to_i128().is_some() && upper.to_i128().is_some())
-}
-
-/// Whether a number of this type is held in 128 bits: it fits no register, signed or unsigned.
-fn is_wide(ty: &SourceType) -> bool {
-    fits_wide(ty) && !fits_i64(ty) && !fits_u64(ty)
 }
 
 /// `value` as a 128-bit number: itself when its type is wider than a register, else extended
@@ -3608,20 +3281,6 @@ fn widened(value: &str, ty: &SourceType, id: usize, ops: &mut Vec<String>) -> St
     name
 }
 
-fn fits_i64(ty: &SourceType) -> bool {
-    let SourceType::Integer { lower, upper } = ty else {
-        return false;
-    };
-    [lower, upper]
-        .into_iter()
-        .all(|bound| bound.to_i64().is_some())
-}
-
-/// A signed or unsigned 64-bit domain: one register, with no check needed to read it.
-fn fits_register(ty: &SourceType) -> bool {
-    fits_i64(ty) || fits_u64(ty)
-}
-
 /// The register holding `value`: unsigned values above `i64::MAX` keep their bit pattern.
 fn register_bits(value: i128) -> Option<i64> {
     i64::try_from(value)
@@ -3631,10 +3290,6 @@ fn register_bits(value: i128) -> Option<i64> {
 
 fn register_struct(count: usize) -> String {
     format!("!llvm.struct<({})>", vec!["i64"; count].join(", "))
-}
-
-fn integer_type(ty: &SourceType) -> Option<&'static str> {
-    fits_register(ty).then_some("i64")
 }
 
 fn verify_mlir(text: &str) -> Result<(), LowerNextError> {
@@ -3657,198 +3312,4 @@ fn verify_mlir(text: &str) -> Result<(), LowerNextError> {
         ));
     }
     Ok(())
-}
-
-// -----------------------------------------------------------------------------------------
-// Layout as lowering sees it, for tools that describe a program (`ginterpreter`). These
-// are views of the lowering's own functions, not a second derivation: what is reported here is
-// what `--emit-new` emits.
-
-/// How many numbers a value travels as, and why not when it does not.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RegisterLayout {
-    /// The most numbers a value may travel as.
-    pub limit: usize,
-    /// How many numbers a value of this type travels as (`None`: it has no register form).
-    pub width: Option<usize>,
-    /// The `#register` names of a record's fields in order, when every field names one.
-    pub registers: Option<Vec<String>>,
-    /// For a sum: the tag, the payloads and the padding.
-    pub sum: Option<SumLayout>,
-    /// Why there is no `width`.
-    pub reason: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SumLayout {
-    /// The numbers every member travels as: the tag, then the widest payload.
-    pub total: Option<usize>,
-    pub widest_payload: Option<usize>,
-    pub members: Vec<MemberLayout>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MemberLayout {
-    pub name: String,
-    /// The 64-bit tag a member is, derived from its name.
-    pub tag: i64,
-    /// The numbers its fields take; shorter members are padded to the widest.
-    pub payload_width: Option<usize>,
-}
-
-/// The register layout of parameter `index` of the function `function` of `module`, as the
-/// lowering sees it: through monomorphization, so a generic type applied to arguments has the
-/// concrete layout it would be emitted with. `None` when there is no such parameter.
-pub fn parameter_layout(
-    module: &CheckedSourceModule,
-    function: &str,
-    index: usize,
-) -> Option<RegisterLayout> {
-    let program = mono::Program::new([module]);
-    let world = mono::World::build(&program, module, MonoLimits::default()).ok()?;
-    let at = world
-        .file
-        .functions
-        .iter()
-        .position(|f| f.name == function)?;
-    let ty = *world.file.functions[at].parameters.get(index)?;
-    let context = Context {
-        module: module.name(),
-        file: &world.file,
-        dependencies: &[],
-        externals: &world.external,
-        texts: std::cell::RefCell::new(Vec::new()),
-        world: true,
-        slots: std::cell::RefCell::new(Vec::new()),
-    };
-    let width = context.register_width(&ty);
-    let registers = context
-        .record_registers(&ty)
-        .map(|names| names.into_iter().map(str::to_owned).collect());
-    let sum = match ty {
-        SourceType::Sum { .. } => context.schema_of(&ty).and_then(|schema| {
-            let _ = schema;
-            let members: Vec<MemberLayout> = context
-                .sum_cases(&ty)?
-                .iter()
-                .filter_map(|variant| {
-                    let member = context.schema_of(variant)?;
-                    Some(MemberLayout {
-                        name: context.file.aggregates[member as usize].name.clone(),
-                        tag: context.case_tag(variant)?,
-                        payload_width: context
-                            .member_arguments(&ty, member)
-                            .and_then(|arguments| context.payload_width_of(member, &arguments)),
-                    })
-                })
-                .collect();
-            let widest = members
-                .iter()
-                .map(|m| m.payload_width)
-                .collect::<Option<Vec<_>>>()
-                .and_then(|w| w.into_iter().max());
-            Some(SumLayout {
-                total: width,
-                widest_payload: widest,
-                members,
-            })
-        }),
-        _ => None,
-    };
-    let reason = width.is_none().then(|| match world.flat_width(ty) {
-        Some(need) if need > REGISTER_LIMIT => {
-            format!("it needs {need} registers and only {REGISTER_LIMIT} are passed")
-        }
-        _ => "it has no register form".to_owned(),
-    });
-    Some(RegisterLayout {
-        limit: REGISTER_LIMIT,
-        width,
-        registers,
-        sum,
-        reason,
-    })
-}
-
-/// One instance of a generic function that the module's code requests.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InstanceLayout {
-    pub name: String,
-    pub requested_by: String,
-    pub parameters: Vec<(String, Option<usize>)>,
-    pub result: (String, Option<usize>),
-}
-
-fn spell(file: &CheckedSourceFile, ty: SourceType) -> String {
-    match ty {
-        SourceType::Unit => "()".to_owned(),
-        SourceType::Text => "text".to_owned(),
-        SourceType::Integer { lower, upper } => format!("{lower} to {upper}"),
-        SourceType::Generic { index } => format!("type parameter {index}"),
-        SourceType::Aggregate { id }
-        | SourceType::Sum { id }
-        | SourceType::Array { id }
-        | SourceType::Sequence { id }
-        | SourceType::Pointer { id } => {
-            let Some(instance) = file.instances.get(id as usize) else {
-                return "?".to_owned();
-            };
-            let args: Vec<String> = instance.arguments.iter().map(|t| spell(file, *t)).collect();
-            match instance.head {
-                CheckedSourceInstanceHead::Nominal { schema } => {
-                    let name = file
-                        .aggregates
-                        .get(schema as usize)
-                        .map_or("?", |a| a.name.as_str());
-                    if args.is_empty() {
-                        name.to_owned()
-                    } else {
-                        format!("{name}({})", args.join(", "))
-                    }
-                }
-                CheckedSourceInstanceHead::Array { extent } => {
-                    format!("[{}; {extent}]", args.join(", "))
-                }
-                CheckedSourceInstanceHead::Sequence => format!("seq({})", args.join(", ")),
-                CheckedSourceInstanceHead::Pointer => format!("ptr({})", args.join(", ")),
-                _ => "array".to_owned(),
-            }
-        }
-    }
-}
-
-/// The instances of generic functions that `modules` (the root last) request, with the register
-/// width of each parameter and result, as monomorphization (`mono.rs`) decides them.
-pub fn instance_layouts(modules: &[&CheckedSourceModule]) -> Result<Vec<InstanceLayout>, String> {
-    let Some(root) = modules.last().copied() else {
-        return Ok(Vec::new());
-    };
-    if !mono::needs_world(root) {
-        return Ok(Vec::new());
-    }
-    let program = mono::Program::new(modules.iter().copied());
-    let world =
-        mono::World::build(&program, root, MonoLimits::default()).map_err(|e| e.to_string())?;
-    let context = Context {
-        module: root.name(),
-        file: &world.file,
-        dependencies: &[],
-        externals: &world.external,
-        texts: std::cell::RefCell::new(Vec::new()),
-        world: true,
-        slots: std::cell::RefCell::new(Vec::new()),
-    };
-    Ok((0..world.file.functions.len())
-        .filter(|index| world.is_instance(*index))
-        .map(|index| {
-            let function = world.function(index);
-            let part = |ty: SourceType| (spell(&world.file, ty), context.register_width(&ty));
-            InstanceLayout {
-                name: function.name.trim_start_matches(mono::ABSOLUTE).to_owned(),
-                requested_by: world.chain(index),
-                parameters: function.parameters.iter().map(|t| part(*t)).collect(),
-                result: part(function.result),
-            }
-        })
-        .collect())
 }

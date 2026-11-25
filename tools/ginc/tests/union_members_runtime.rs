@@ -656,3 +656,121 @@ run(n in 0 to 9) in 0 to 99:
         _ => n,
     });
 }
+
+#[test]
+fn a_member_beside_the_niche_keeps_its_data() {
+    let source = "\
+#unrestricted
+Amount is in 0 to 40
+
+#unrestricted
+Shape is .Single(value Amount) or .Pair(first Amount, second Amount)
+
+make(n in 0 to 9) Shape: when n < 4 then .Single(value: n + 30) else .Pair(first: n, second: n + 1)
+
+run(n in 0 to 9) in 0 to 99:
+    when make(n) is
+        .Single(value) then value + 50
+        .Pair(first, second) then first + second
+";
+    run_every_input(source, "run", |n| match n {
+        0..=3 => n + 80,
+        _ => 2 * n + 1,
+    });
+}
+
+#[test]
+fn several_members_beside_the_niche_keep_their_data() {
+    let source = "\
+#unrestricted
+Amount is in 0 to 40
+
+#unrestricted
+Mixed is .Pair(first Amount, second Amount) or .Single(value Amount) or .Empty
+
+make(n in 0 to 9) Mixed:
+    when n = 0 then return .Empty
+    when n < 4 then return .Single(value: n + 20)
+    .Pair(first: n, second: n + 1)
+
+run(n in 0 to 9) in 0 to 99:
+    when make(n) is
+        .Pair(first, second) then first + second
+        .Single(value) then value
+        .Empty then 99
+";
+    run_every_input(source, "run", |n| match n {
+        0 => 99,
+        1..=3 => n + 20,
+        _ => 2 * n + 1,
+    });
+}
+
+#[test]
+fn a_union_with_data_beside_its_niche_widens() {
+    let source = "\
+#unrestricted
+Amount is in 0 to 40
+
+#unrestricted
+Shape is .Single(value Amount) or .Pair(first Amount, second Amount)
+
+#unrestricted
+Drawn is Shape or .Blank
+
+make(n in 0 to 9) Shape: when n < 4 then .Single(value: n + 30) else .Pair(first: n, second: n + 1)
+
+draw(n in 0 to 9) Drawn: when n = 9 then .Blank else make(n)
+
+run(n in 0 to 9) in 0 to 99:
+    when draw(n) is
+        .Single(value) then value + 50
+        .Pair(first, second) then first + second
+        .Blank then 7
+";
+    run_every_input(source, "run", |n| match n {
+        0..=3 => n + 80,
+        9 => 7,
+        _ => 2 * n + 1,
+    });
+}
+
+/// `Small` leaves 251 to 255 above it and 0 to 4 below: seven members beside it take all five
+/// above, then 0 and 1, two runs of values to tell `Small` apart from.
+#[test]
+fn members_beside_a_niche_in_two_runs_of_values_are_told_apart() {
+    let source = "\
+#unrestricted
+Small is in 5 to 250
+
+#unrestricted
+Many is Small or .A or .B or .C or .D or .E or .F or .G
+
+make(n in 0 to 9) Many:
+    when n = 0 then return .A
+    when n = 1 then return .B
+    when n = 2 then return .C
+    when n = 3 then return .D
+    when n = 4 then return .E
+    when n = 5 then return .F
+    when n = 6 then return .G
+    n + 0
+
+run(n in 0 to 9) in 0 to 260:
+    when make(n) is
+        k in domain of Small then k + 10
+        .A then 1
+        .B then 2
+        .C then 3
+        .D then 4
+        .E then 5
+        .F then 6
+        .G then 7
+";
+    let text = mlir(source);
+    assert!(text.contains("arith.cmpi uge"), "{text}");
+    run_every_input(source, "run", |n| match n {
+        0..=6 => n + 1,
+        _ => n + 10,
+    });
+}

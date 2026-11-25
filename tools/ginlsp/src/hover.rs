@@ -360,6 +360,11 @@ pub fn hover(state: &HoverState, text: &str, index: &LineIndex, offset: usize) -
     {
         return Some(markup(body, index.range(text, start - 1, end)));
     }
+    if written == "when"
+        && let Some(body) = choice_markdown(state, start)
+    {
+        return Some(markup(body, range));
+    }
     if let Some(body) = local_binding(state, written, offset) {
         return Some(markup(body, range));
     }
@@ -472,6 +477,74 @@ fn named(state: &HoverState, text: &str, word: &str, offset: usize) -> Option<Ca
     card.container = Some(state.home(card.container.take()));
     card.docs = docs.or(card.docs.take());
     Some(card)
+}
+
+/// The checked name of the function or method whose declaration contains `offset`.
+fn enclosing_function(state: &HoverState, offset: usize) -> Option<&str> {
+    let inside = |start: usize, end: usize| start <= offset && offset <= end;
+    let functions = state
+        .decls
+        .iter()
+        .filter(|d| d.kind == "function" && inside(d.start, d.end))
+        .map(|d| (d.end - d.start, d.name.as_str()));
+    let methods = methods(state)
+        .map(|(_, m)| m)
+        .filter(|m| inside(m.start, m.end))
+        .map(|m| (m.end - m.start, m.name.as_str()));
+    functions
+        .chain(methods)
+        .min_by_key(|(size, _)| *size)
+        .map(|(_, name)| name)
+}
+
+/// The choice written at `start` (its `when`) as the compiler lowers it: a branch or a select,
+/// and how many of the values in range take its own arm.
+fn choice_markdown(state: &HoverState, start: usize) -> Option<String> {
+    let json = state.inspect_named(enclosing_function(state, start)?)?;
+    let choice = json["overloads"]
+        .as_array()?
+        .iter()
+        .flat_map(|o| o["body"]["choices"].as_array().into_iter().flatten())
+        .find(|c| c["span"]["byte_start"].as_u64() == Some(start as u64))?;
+    let mut lines = vec![match choice["branch"] == true {
+        true => "**branch**: each arm runs only when it is taken (LLVM may still choose between cheap arms without a jump).".to_owned(),
+        false => "**select**: both arms are computed and one is kept, with no jump.".to_owned(),
+    }];
+    if let Some(share) = choice["first_arm"].as_f64() {
+        lines.push(format!(
+            "Taken for {} of the values in range, each counted once; not how often it runs.",
+            percent(share)
+        ));
+    }
+    Some(lines.join("\n\n"))
+}
+
+fn percent(share: f64) -> String {
+    let percent = share * 100.0;
+    match (percent - percent.round()).abs() < 0.05 {
+        true => format!("{percent:.0}%"),
+        false => format!("{percent:.1}%"),
+    }
+}
+
+/// How many of the choices of `overloads` the compiler lowers to branches, and how many to selects.
+fn choice_note(overloads: &[&Json]) -> Option<String> {
+    let choices: Vec<&Json> = overloads
+        .iter()
+        .flat_map(|o| o["body"]["choices"].as_array().into_iter().flatten())
+        .collect();
+    let branches = choices.iter().filter(|c| c["branch"] == true).count();
+    let selects = choices.len() - branches;
+    let count =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let mut parts = Vec::new();
+    if branches > 0 {
+        parts.push(count(branches, "branch", "branches"));
+    }
+    if selects > 0 {
+        parts.push(count(selects, "select", "selects"));
+    }
+    (!parts.is_empty()).then(|| format!("{} as compiled", parts.join(", ")))
 }
 
 /// The type whose declaration (a `has` block's methods included) contains `offset`.
@@ -709,10 +782,17 @@ fn variant_card(state: &HoverState, union: &Union, variant: &Variant) -> Card {
             .flatten()
             .find(|m| m["name"] == qualified.as_str())
         {
-            card.notes.push(format!(
+            let mut note = format!(
                 "payload registers = {}, padding = {}, tag registers = {}",
                 member["payload_registers"], member["padding"], sum["tag_registers"]
-            ));
+            );
+            if let Some(value) = member["niche_value"].as_i64() {
+                note.push_str(&format!(
+                    ", niche = {value} in register {}",
+                    sum["niche_register"]
+                ));
+            }
+            card.notes.push(note);
         }
     }
     card
@@ -1143,6 +1223,7 @@ fn function_card(json: &Json) -> Card {
         (Some(home), Some(owner)) => Some(format!("{home}.{owner}")),
         (home, owner) => home.or(owner).map(str::to_owned),
     };
+    card.notes.extend(choice_note(&overloads));
     let value = &json["value"];
     if value["known"] == true {
         card.notes

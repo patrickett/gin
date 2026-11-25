@@ -245,6 +245,15 @@ impl InfixOperator {
 }
 
 /// One arm of a recorded `Match`: the member it takes and the node holding its result.
+/// Two arms of a choice converted to the type `ty` it gives, and what each was converted to.
+struct JoinedArms {
+    then: u32,
+    other: u32,
+    ty: SourceType,
+    then_to: Option<SourceType>,
+    other_to: Option<SourceType>,
+}
+
 /// Where the two arms of a `Select` begin in the arena: the nodes from `then_start` up to
 /// `else_start` compute the `then` arm and those from `else_start` up to the `Select` the `else`
 /// arm. A lowering that must not run an arm unless it is taken puts those nodes in a branch.
@@ -1283,6 +1292,8 @@ impl<'a> Checker<'a> {
                     };
                     return self.record_expr(branch, parameter_count, depth + 1, arena, scope);
                 }
+                // A membership is chosen on as one comparison, so each arm is a branch of its own.
+                let choice = self.single_comparison(&test, span, arena)?;
                 // An arm that changes a local of the enclosing body gives it beside its value: the
                 // arms are recorded once to learn which, then again ending in bundles.
                 let kept = scope.len();
@@ -1290,6 +1301,9 @@ impl<'a> Checker<'a> {
                 let saved = (self.conversions_recorded, self.recording_folds.len());
                 let mut changed: Vec<usize> = Vec::new();
                 let mut lead: Option<SourceType> = None;
+                // The type each arm is converted to and the type of the choice, once known: each
+                // arm is then converted inside its own run of nodes, which a branch can hold.
+                let mut joined: Option<(Option<SourceType>, Option<SourceType>, SourceType)> = None;
                 for pass in 0..2 {
                     // Each value is typed by what the test tells of the numbers it compares.
                     let then_start = arena.len() as u32;
@@ -1318,6 +1332,9 @@ impl<'a> Checker<'a> {
                         )?;
                         self.bundle_lead_as(then_branch, ty, arena)?;
                     }
+                    if let Some((Some(to), _, _)) = joined {
+                        then_branch = self.coerce(then_branch, to, span, arena)?;
+                    }
                     let else_start = arena.len() as u32;
                     let mut inside = scope.clone();
                     self.narrow_by_test(&leaf, &test, false, parameter_count, arena, &mut inside);
@@ -1345,6 +1362,9 @@ impl<'a> Checker<'a> {
                         )?;
                         self.bundle_lead_as(else_branch, ty, arena)?;
                     }
+                    if let Some((_, Some(to), _)) = joined {
+                        else_branch = self.coerce(else_branch, to, span, arena)?;
+                    }
                     if found != changed {
                         if pass == 1 {
                             return None;
@@ -1367,14 +1387,46 @@ impl<'a> Checker<'a> {
                         else_start,
                         exclusive: true,
                     };
-                    let chosen = self.select_node(
-                        &test,
-                        then_branch,
-                        else_branch,
-                        span,
-                        Some(region),
-                        arena,
-                    )?;
+                    let chosen = if let Some((_, _, ty)) = joined {
+                        self.build_select(
+                            &choice,
+                            then_branch,
+                            else_branch,
+                            ty,
+                            span,
+                            Some(region),
+                            arena,
+                        )?
+                    } else if lead.is_none() {
+                        let arms = self.join_arms(then_branch, else_branch, span, arena, true)?;
+                        // The `then` arm converted after the `else` arm is not its own run of
+                        // nodes: the arms are recorded again, each converting itself.
+                        if arms.then_to.is_some() && pass == 0 {
+                            joined = Some((arms.then_to, arms.other_to, arms.ty));
+                            arena.truncate(start);
+                            self.conversions_recorded = saved.0;
+                            self.recording_folds.truncate(saved.1);
+                            continue;
+                        }
+                        self.build_select(
+                            &choice,
+                            arms.then,
+                            arms.other,
+                            arms.ty,
+                            span,
+                            Some(region),
+                            arena,
+                        )?
+                    } else {
+                        self.select_node(
+                            &choice,
+                            then_branch,
+                            else_branch,
+                            span,
+                            Some(region),
+                            arena,
+                        )?
+                    };
                     if changed.is_empty() {
                         return Some(chosen);
                     }
@@ -2235,6 +2287,12 @@ impl<'a> Checker<'a> {
         }
         if mutated.is_empty()
             && let Some(value) = self.fold_call(function, &interface, &ids, arena)
+            && self.recordable_value(
+                &value,
+                interface.signature.result,
+                expression.span_id,
+                arena,
+            )
         {
             // Every input is known: the call is its value. The callee is remembered, since the
             // body no longer shows the dependency.
@@ -2514,6 +2572,21 @@ impl<'a> Checker<'a> {
 
     /// Nodes holding `value`, typed `ty`: an integer is an `Integer`, a record is a
     /// `Construct` of its fields.
+    /// Whether `value` has a recorded form: a pointer, say, has no constant one, so a call that
+    /// yields one stays a call.
+    fn recordable_value(
+        &self,
+        value: &eval::Evaluated,
+        ty: SourceType,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> bool {
+        let mark = arena.len();
+        let recordable = self.push_value(value, ty, span, arena).is_some();
+        arena.truncate(mark);
+        recordable
+    }
+
     fn push_value(
         &self,
         value: &eval::Evaluated,
@@ -3826,6 +3899,7 @@ impl<'a> Checker<'a> {
             return None;
         };
         let test = self.record_leaf(&leaf, parameter_count, depth, arena, scope)?;
+        let choice = self.single_comparison(&test, guard.condition.span_id, arena)?;
         let then_start = arena.len() as u32;
         let mut inside = scope.clone();
         self.narrow_by_test(&leaf, &test, true, parameter_count, arena, &mut inside);
@@ -3836,7 +3910,7 @@ impl<'a> Checker<'a> {
         let else_start = arena.len() as u32;
         Some((
             key,
-            test,
+            choice,
             value,
             SelectRegion {
                 then_start,
@@ -4640,8 +4714,32 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
         coerce: bool,
     ) -> Option<u32> {
+        let joined = self.join_arms(then, other, span, arena, coerce)?;
+        self.build_select(
+            test,
+            joined.then,
+            joined.other,
+            joined.ty,
+            span,
+            region,
+            arena,
+        )
+    }
+
+    /// The type a choice between `then` and `other` gives, and each arm converted to it: a number
+    /// beside a domain value as that domain's (when `coerce`), a number in a union that holds
+    /// numbers as its number case. A conversion is a node after both arms.
+    fn join_arms(
+        &mut self,
+        then: u32,
+        other: u32,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        coerce: bool,
+    ) -> Option<JoinedArms> {
         // A number beside a domain value is that domain's: the checker viewed it as such.
         let (mut then, mut other) = (then, other);
+        let (mut then_to, mut other_to) = (None, None);
         let (then_ty, other_ty) = (arena[then as usize].ty, arena[other as usize].ty);
         if coerce && then_ty != other_ty {
             if matches!(then_ty, SourceType::Aggregate { .. })
@@ -4649,11 +4747,13 @@ impl<'a> Checker<'a> {
                 && self.domain_bounds_of(then_ty).is_some()
             {
                 other = self.coerce(other, then_ty, span, arena)?;
+                other_to = Some(then_ty);
             } else if matches!(other_ty, SourceType::Aggregate { .. })
                 && matches!(then_ty, SourceType::Integer { .. })
                 && self.domain_bounds_of(other_ty).is_some()
             {
                 then = self.coerce(then, other_ty, span, arena)?;
+                then_to = Some(other_ty);
             }
         }
         let branches = || [then, other].into_iter();
@@ -4668,11 +4768,34 @@ impl<'a> Checker<'a> {
         if self.recorded_number_case(ty).is_some() {
             if self.is_range(arena[then as usize].ty) {
                 then = self.coerce(then, ty, span, arena)?;
+                then_to = Some(ty);
             }
             if self.is_range(arena[other as usize].ty) {
                 other = self.coerce(other, ty, span, arena)?;
+                other_to = Some(ty);
             }
         }
+        Some(JoinedArms {
+            then,
+            other,
+            ty,
+            then_to,
+            other_to,
+        })
+    }
+
+    /// The `Select` of `then` and `other`, arms already of type `ty`, on `test`.
+    #[allow(clippy::too_many_arguments)] // one choice, threaded explicitly
+    fn build_select(
+        &mut self,
+        test: &ExitTest,
+        then: u32,
+        other: u32,
+        ty: SourceType,
+        span: SpanId,
+        region: Option<SelectRegion>,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
         Some(match test {
             ExitTest::Compare {
                 relation,
@@ -5319,6 +5442,27 @@ impl<'a> Checker<'a> {
             right,
             upper: None,
         }])
+    }
+
+    /// `test` as one comparison: a membership (`x is in D`, two comparisons sharing their arms)
+    /// as whether a flag that is 1 inside the range is 1 (see `combine_tests`), so the arms of
+    /// the choice it makes belong to that one choice and each can be a branch of its own.
+    fn single_comparison(
+        &mut self,
+        test: &ExitTest,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<ExitTest> {
+        if !matches!(test, ExitTest::Compare { upper: Some(_), .. }) {
+            return Some(test.clone());
+        }
+        let mut tests = self.combine_tests(
+            vec![test.clone()],
+            super::guards::Connective::And,
+            span,
+            arena,
+        )?;
+        tests.pop()
     }
 
     /// Inside the arm a test guards, the number it compares is known to satisfy it: the name is
