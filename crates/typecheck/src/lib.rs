@@ -5,7 +5,10 @@
 mod model;
 pub mod run;
 pub mod source_check;
-pub use source_check::layout_queries::{arithmetic_type, integer_node, layout_in_file};
+pub use source_check::layout_queries::{
+    MemoryPlace, RecordMemoryLayout, arithmetic_type, integer_node, layout_in_file,
+    record_layout_in_file,
+};
 pub use source_check::regions;
 
 pub use interface_codec::{Expectation as ArtifactExpectation, ModuleId};

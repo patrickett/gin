@@ -1726,12 +1726,15 @@ impl ArtifactReader {
             sig: record(&artifact.signature.body, SIG, 9)?,
             inst: record(&artifact.instantiation.body, INST, 6)?,
         };
-        self.capsule(&artifact.header().module, &layers)
+        let target =
+            crate::Target::from_triple(&artifact.header().target).ok_or(shape("unknown target"))?;
+        self.capsule(&artifact.header().module, target.register_bits, &layers)
     }
 
     fn capsule(
         &mut self,
         id: &ModuleId,
+        register_bits: u32,
         layers: &Layers<'_>,
     ) -> Result<CheckedSourceModule, ArtifactError> {
         let mut build = Build {
@@ -2021,6 +2024,7 @@ impl ArtifactReader {
                 notes,
                 declines,
                 folds,
+                register_bits,
             },
             layouts: build.layouts,
             functions,

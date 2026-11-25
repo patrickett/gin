@@ -1530,6 +1530,7 @@ impl<'a> Checker<'a> {
                 notes: self.module.notes,
                 declines,
                 folds,
+                register_bits: self.target.register_bits,
             },
             layouts: self.module.layouts,
             accessors: self.accessors.clone(),

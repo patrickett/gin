@@ -1,6 +1,6 @@
 //! `#size(T)` and `#alignment(T)` are numbers known at check time: a domain takes the fewest whole
 //! machine bytes its range needs, a record places its fields in order on their alignments.
-use typecheck::{Limits, SourceCheckError, check_file};
+use typecheck::{Limits, SourceCheckError, check_file, layout_in_file};
 
 fn check(text: &str) -> Result<(), SourceCheckError> {
     let source = parser::parse_strict(text).expect("strict source syntax");
@@ -43,9 +43,10 @@ fn a_domain_is_aligned_to_its_size() {
 }
 
 #[test]
-fn a_record_places_its_fields_and_rounds_up() {
-    // Byte at 0, Wide at 8, Short at 16, rounded up to a multiple of 8.
-    check(&with("a() in 24 to 24: return #size(Mixed)")).unwrap();
+fn a_record_places_its_fields_largest_alignment_first_and_rounds_up() {
+    // Wide at 0, Short at 8, Byte at 10, rounded up to a multiple of 8; in declared order the
+    // byte first would pad 7 before Wide and take 24.
+    check(&with("a() in 16 to 16: return #size(Mixed)")).unwrap();
     check(&with("b() in 8 to 8: return #alignment(Mixed)")).unwrap();
 }
 
@@ -75,4 +76,39 @@ fn a_type_parameter_is_some_positive_number() {
         )),
         Err(SourceCheckError::Type)
     );
+}
+
+#[test]
+fn a_pointer_takes_a_register_of_the_target() {
+    let limits = Limits {
+        target: typecheck::Target {
+            triple: "test-32",
+            register_bits: 32,
+        },
+        ..Limits::default()
+    };
+    let source = parser::parse_strict(&with(
+        "s() in 4 to 4: #size(@Byte)\nprobe(p @Byte) @Byte: p",
+    ))
+    .expect("strict source syntax");
+    let file = check_file(&source, limits).unwrap();
+    let probe = file.functions.iter().find(|f| f.name == "probe").unwrap();
+    assert_eq!(layout_in_file(&file, probe.result), Some((4, 4)));
+}
+
+#[test]
+fn a_type_with_no_members_takes_no_bytes() {
+    let marker = "#unrestricted\nPlayer has ()\n#unrestricted\nOther has ()\n";
+    check(&format!(
+        "{marker}s() in 0 to 0: #size(Player)\na() in 1 to 1: #alignment(Player)\n"
+    ))
+    .unwrap();
+    check(&format!("{marker}make() Player: Player\n")).unwrap();
+    // A type of its own, unlike `Player is ()`, which names `()`.
+    assert_eq!(
+        check(&format!("{marker}swap(p Player) Other: p\n")),
+        Err(SourceCheckError::Type)
+    );
+    // It takes no room inside a record.
+    check(&with(&format!("{marker}#unrestricted\nTagged has\n    marker Player\n    value Byte\ns() in 1 to 1: #size(Tagged)"))).unwrap();
 }

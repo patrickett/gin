@@ -181,6 +181,9 @@ pub struct CheckedSourceFile {
     /// Calls the recorder replaced by their value (the compile-time evaluation rule), as
     /// (calling function, callee): the dependency a recorded body no longer shows.
     pub folds: Vec<(u32, CheckedSourceCallee)>,
+    /// The width of a register on the target the file was checked for, in bits: the size of a
+    /// pointer.
+    pub register_bits: u32,
 }
 
 /// Why the recorder declined a body: the first construct it could not place.

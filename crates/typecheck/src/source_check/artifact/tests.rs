@@ -46,7 +46,7 @@ fn identity(module: ModuleId, dependencies: &[ModuleId]) -> ArtifactIdentity {
     ArtifactIdentity {
         module,
         dependencies: dependencies.to_vec(),
-        target: "test-target".into(),
+        target: "aarch64-apple-darwin".into(),
         compiler: "ginc test".into(),
     }
 }

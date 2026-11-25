@@ -31,6 +31,18 @@ impl Target {
         register_bits: 64,
     };
 
+    /// The known target named `triple`.
+    pub fn from_triple(triple: &str) -> Option<Self> {
+        [
+            Self::AARCH64_DARWIN,
+            Self::X86_64_DARWIN,
+            Self::AARCH64_LINUX,
+            Self::X86_64_LINUX,
+        ]
+        .into_iter()
+        .find(|target| target.triple == triple)
+    }
+
     /// The machine this compiler is running on, which is what the new path builds for.
     pub const fn host() -> Self {
         if cfg!(all(target_arch = "aarch64", target_os = "macos")) {

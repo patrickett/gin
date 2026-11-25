@@ -19,7 +19,7 @@ fn identity() -> ArtifactIdentity {
             module: "base".into(),
         },
         dependencies: Vec::new(),
-        target: "test-target".into(),
+        target: "aarch64-apple-darwin".into(),
         compiler: "ginc test".into(),
     }
 }
