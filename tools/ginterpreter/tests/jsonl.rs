@@ -418,7 +418,7 @@ fn an_instruction_is_refused_by_name_only_when_reached() {
 
 #[test]
 fn a_body_the_recorder_declined_is_named() {
-    let source = "answer(n in 0 to 3) in 0 to 9:\n  i in 0 to 9: 0\n  while i < n and i < 2 do\n    i :: i + 1\n  return i\n";
+    let source = "answer(n in 0 to 3) in 0 to 9:\n  s in 0 to 9: n\n  for x in [1, 2] do\n    s :: x\n  return s\n";
     let reply = one(json!({"id":1,"op":"$eval","source":source,"call":"answer","args":[2]}));
     assert_eq!(reply["data"]["reason"]["kind"], "unrecorded_body");
     assert_eq!(reply["data"]["reason"]["function"], "answer");

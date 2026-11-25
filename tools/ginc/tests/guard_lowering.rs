@@ -207,6 +207,20 @@ count(n in 0 to 9) in 0 to 10:
     run_every_input_with(source, "count", &WHILE_PIPELINE, |n| n);
 }
 
+/// An `#unrestricted` domain in the condition is compared as the number it holds, on either side.
+#[test]
+fn a_while_loop_compares_a_domain_as_its_number() {
+    let small = "#unrestricted\nSmall is in 0 to 9\n\n";
+    let up = format!(
+        "{small}count(n Small) in 0 to 9:\n    i in 0 to 9: 0\n    while i < n do\n        i :: i + 1\n    i\n"
+    );
+    run_every_input_with(&up, "count", &WHILE_PIPELINE, |n| n);
+    let down = format!(
+        "{small}down(n Small) in 0 to 3:\n    v Small: n\n    while v > 3 do\n        v :: v - 1\n    v\n"
+    );
+    run_every_input_with(&down, "down", &WHILE_PIPELINE, |n| n.min(3));
+}
+
 /// Two locals carried, with a conditional inside the body.
 #[test]
 fn a_while_loop_may_carry_several_locals_and_join_inside() {
@@ -563,5 +577,25 @@ pick(n in 0 to 9) in 0 to 9:
 ";
     run_every_input_with(source, "pick", &WHILE_PIPELINE, |n| {
         if (3..=6).contains(&n) { n } else { 0 }
+    });
+}
+
+/// A loop goes on while every test of an `and` holds, or while one of an `or` does; each pass
+/// tests them again.
+#[test]
+fn a_while_loop_tests_a_chain_of_conditions() {
+    let both = "find(n in 0 to 9) in 0 to 9:\n    i in 0 to 9: 0\n    while i < n and i * i < 20 do\n        i :: i + 1\n    i\n";
+    run_every_input_with(both, "find", &WHILE_PIPELINE, |n| {
+        let mut i = 0;
+        while i < n && i * i < 20 {
+            i += 1;
+        }
+        i
+    });
+    let either = "climb(n in 0 to 9) in 0 to 9:\n    i in 0 to 9: 0\n    while i < 2 or i < n do\n        i :: i + 1\n    i\n";
+    run_every_input_with(either, "climb", &WHILE_PIPELINE, |n| n.max(2));
+    let within = "settle(n in 0 to 9) in 0 to 9:\n    v in 0 to 9: n\n    while v is in 3 to 6 do\n        v :: v - 1\n    v\n";
+    run_every_input_with(within, "settle", &WHILE_PIPELINE, |n| {
+        if (3..=6).contains(&n) { 2 } else { n }
     });
 }

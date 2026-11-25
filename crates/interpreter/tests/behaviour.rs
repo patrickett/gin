@@ -84,8 +84,8 @@ fn an_infinite_loop_runs_out_of_fuel_instead_of_hanging() {
 
 #[test]
 fn a_function_the_recorder_declined_has_no_body_and_is_not_run() {
-    // A loop whose condition joins two comparisons is not recorded yet.
-    let source = "answer(n in 0 to 3) in 0 to 9:\n  i in 0 to 9: 0\n  while i < n and i < 2 do\n    i :: i + 1\n  return i\n";
+    // A loop over the elements of an array is not recorded yet.
+    let source = "answer(n in 0 to 3) in 0 to 9:\n  s in 0 to 9: n\n  for x in [1, 2] do\n    s :: x\n  return s\n";
     assert!(
         matches!(call(source, "answer", &[int(2)]), Err(Error::NoBody(name)) if name == "answer")
     );

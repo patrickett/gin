@@ -4203,8 +4203,9 @@ impl<'a> Checker<'a> {
                     )?;
                     if let Some(annotation) = &local.annotation {
                         if is_integer_range(annotation) {
-                            // The checker proved the value fits; a plain integer needs no
-                            // conversion, and a domain value cannot be read as one here.
+                            // The checker proved the value fits; an `#unrestricted` domain is
+                            // read as its number, which the checker counts as no conversion.
+                            node = self.read_number(node, value.expression.span_id, arena)?;
                             if !matches!(arena[node as usize].ty, SourceType::Integer { .. }) {
                                 return None;
                             }
@@ -6619,16 +6620,6 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
     ) -> Option<u32> {
-        let (_, leaves) = super::guards::conditions(condition)?;
-        let [leaf] = leaves[..] else {
-            return None;
-        };
-        // A loop that goes on while a number is in a domain is not recorded.
-        let super::guards::Side::Expr(right) = leaf.right else {
-            return None;
-        };
-        let left = leaf.left;
-        let (comparison, negated) = Self::infix_of(leaf.relation);
         // A body that can `return` carries two more values: whether it has, and what it
         // returned. They start as "not yet" and the result's lowest value.
         let exits = Self::body_returns(body);
@@ -6651,8 +6642,14 @@ impl<'a> Checker<'a> {
 
         // A condition that is false for the values the loop is entered with never runs it.
         let entry = arena.len();
-        let first_left = self.record_expr(left, parameter_count, depth + 1, arena, scope)?;
-        let first_right = self.record_expr(right, parameter_count, depth + 1, arena, scope)?;
+        let (comparison, negated, first_left, first_right) = self.record_loop_test(
+            condition,
+            expression.span_id,
+            parameter_count,
+            depth,
+            arena,
+            scope,
+        )?;
         let never = match (
             known_integer(arena, first_left),
             known_integer(arena, first_right),
@@ -6706,13 +6703,14 @@ impl<'a> Checker<'a> {
                 next: placeholder,
             });
         }
-        let left = self.record_expr(left, parameter_count, depth + 1, arena, scope)?;
-        let right = self.record_expr(right, parameter_count, depth + 1, arena, scope)?;
-        if !matches!(arena[left as usize].ty, SourceType::Integer { .. })
-            || !matches!(arena[right as usize].ty, SourceType::Integer { .. })
-        {
-            return None;
-        }
+        let (_, _, left, right) = self.record_loop_test(
+            condition,
+            expression.span_id,
+            parameter_count,
+            depth,
+            arena,
+            scope,
+        )?;
         let split = arena.len();
         // The rest of a pass after a `return` is the other arm of its guard (`record_loop_exit`),
         // so a body that returns may run effects: they run only on a pass that did not return.
@@ -6784,6 +6782,38 @@ impl<'a> Checker<'a> {
             );
         }
         Some(looped)
+    }
+
+    /// A loop's condition as the one comparison a `While` holds: a single comparison of two
+    /// numbers as written, or a chain of tests (`and`, `or`, `is in`) as a count of the tests
+    /// that hold compared with how many must (see `combine_tests`).
+    fn record_loop_test(
+        &mut self,
+        condition: &'a Expression,
+        span: SpanId,
+        parameter_count: usize,
+        depth: usize,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &mut Scope<'a>,
+    ) -> Option<(InfixOperator, bool, u32, u32)> {
+        let (connective, leaves) = super::guards::conditions(condition)?;
+        let mut tests = Vec::new();
+        for leaf in &leaves {
+            tests.push(self.record_leaf(leaf, parameter_count, depth, arena, scope)?);
+        }
+        let [
+            ExitTest::Compare {
+                relation,
+                left,
+                right,
+                upper: None,
+            },
+        ] = self.combine_tests(tests, connective, span, arena)?[..]
+        else {
+            return None;
+        };
+        let (comparison, negated) = Self::infix_of(relation);
+        Some((comparison, negated, left, right))
     }
 
     /// A pass of a `for` loop. One that can `return` runs only while `%done` is 0: `scf.for`

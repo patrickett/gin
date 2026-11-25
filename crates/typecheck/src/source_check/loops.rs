@@ -215,6 +215,7 @@ impl<'a> Checker<'a> {
                 if connective == guards::Connective::And {
                     for leaf in &leaves {
                         let left = this.evaluate(leaf.left, None)?;
+                        let left = this.condition_number(left)?;
                         this.scalar(left)?;
                         let left = this.ensure_identity(left)?;
                         let right = this.evaluate_operand(leaf.right, leaf.relation)?;
@@ -231,6 +232,7 @@ impl<'a> Checker<'a> {
         let mut tests = Vec::with_capacity(leaves.len());
         for leaf in &leaves {
             let left = self.evaluate(leaf.left, None)?;
+            let left = self.condition_number(left)?;
             self.scalar(left)?;
             let left = self.ensure_identity(left)?;
             let right = self.evaluate_operand(leaf.right, leaf.relation)?;

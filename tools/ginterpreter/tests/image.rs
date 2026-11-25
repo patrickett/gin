@@ -246,7 +246,7 @@ fn a_function_has_a_signature_claims_a_body_and_its_instances() {
 
 #[test]
 fn a_function_without_a_recorded_body_says_why() {
-    let source = "answer(n in 0 to 3) in 0 to 9:\n  i in 0 to 9: 0\n  while i < n and i < 2 do\n    i :: i + 1\n  return i\n";
+    let source = "answer(n in 0 to 3) in 0 to 9:\n  s in 0 to 9: n\n  for x in [1, 2] do\n    s :: x\n  return s\n";
     let r = session(&[declare(source), inspect("answer")]);
     let body = &r[1]["data"]["overloads"][0]["body"];
     assert_eq!(body["recorded"], false);
@@ -274,7 +274,7 @@ fn division_is_recorded_so_it_is_no_longer_a_declined_operator() {
 
 #[test]
 fn a_declined_statement_is_named_with_its_place() {
-    let source = "answer(n in 0 to 3) in 0 to 9:\n  i in 0 to 9: 0\n  while i < n and i < 2 do\n    i :: i + 1\n  return i\n";
+    let source = "answer(n in 0 to 3) in 0 to 9:\n  s in 0 to 9: n\n  for x in [1, 2] do\n    s :: x\n  return s\n";
     let r = session(&[declare(source), inspect("answer")]);
     let reason = &r[1]["data"]["overloads"][0]["body"]["reason"];
     assert_eq!(reason["kind"], "unrecorded_body");
