@@ -244,7 +244,9 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // 4530 -> 4555, 2026-11-21: a kept instance of a generic union keeps its own cases too,
         // made if no body built them (`Slot(Small)` named only in a signature), so another module
         // can read its form (`modules.rs`, `compact_instances`).
-        ("schemas", parse(SCHEMAS), &[][..], (4555, 16)),
+        // 4555 -> 4575, 2026-11-22: a module keeps the instances only its own bodies name, after its
+        // interface's, so a body-only domain lowers; importers still see only the interface.
+        ("schemas", parse(SCHEMAS), &[][..], (4575, 16)),
         // 2262 -> 2313: an importer copies the library's accessors (G4) and reads a plain
         // accessor of an imported type as its field.
         // 2313 -> 2264, 2026-11-04: the imported library has two fewer schemas (see "schemas").
@@ -253,7 +255,9 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // 2242 -> 2260, 2026-11-11: interning (see "schemas"); this small client pays nearly as
         // much to intern its names as its few lookups save.
         // 2314 -> 2315, 2026-11-21: the library's generic union keeps its own cases (see "schemas").
-        ("client", parse(CLIENT), &[&library][..], (2315, 7)),
+        // 2315 -> 2327, 2026-11-22: the client keeps the instances its own bodies name (the
+        // library's bodies still cost it nothing; see `source_modules.rs`).
+        ("client", parse(CLIENT), &[&library][..], (2327, 7)),
     ] {
         let work = minimum(&source, dependencies, false, None);
         let flow = minimum(&source, dependencies, true, None);

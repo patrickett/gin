@@ -113,18 +113,20 @@ fn shared_work_and_flow_boundaries_are_characterized_before_state_moves() {
     // a value meeting a union asks for its number case, and a `when` notes the
     // local it reads (`sums.rs`). Before that, work moved when names are interned once per check (`symbols.rs`): each file's spellings are charged once, and a declaration is found through a symbol index instead of string comparisons.
     // 2026-11-15: worlds 6707 -> 6729, imports 2433 -> 2435: a union may hold two instances of one case (`Maybe(Maybe(Point))`), so `when` arms and tests name a case by its instance (`sums.rs`, `body.rs`).
+    // 2026-11-22: scalars 937 -> 955, worlds 6750 -> 6772, integers 2268 -> 2280, imports 2435 -> 2460:
+    // a module keeps the instances only its own bodies name.
     let dependency = dependency();
     let cases = [
-        ("scalars", SCALARS, &[][..], (937, 3)),
+        ("scalars", SCALARS, &[][..], (955, 3)),
         // 7218 -> 7219: every type name looked up first asks the (empty) alias list.
         // 7247 -> 6703 (flow 138 -> 135), 2026-11-04: `Slot` declares its own variants, so the
         // fixture no longer declares the records `Empty` and `Full`.
         // 2026-11-21: worlds 6729 -> 6750: a kept instance of a generic union keeps its own
         // cases too (`modules.rs`, `compact_instances`).
-        ("worlds", WORLDS, &[][..], (6750, 135)),
+        ("worlds", WORLDS, &[][..], (6772, 135)),
         // 2226 -> 2227: a constant stored by a transition is given an identity (one charge).
-        ("integers", INTEGERS, &[][..], (2268, 12)),
-        ("imports", CLIENT, &[&dependency][..], (2435, 19)),
+        ("integers", INTEGERS, &[][..], (2280, 12)),
+        ("imports", CLIENT, &[&dependency][..], (2460, 19)),
     ];
     for (name, text, dependencies, expected) in cases {
         let work = minimum(text, dependencies, false);

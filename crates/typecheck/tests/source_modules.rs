@@ -418,7 +418,7 @@ identity(value in 0 to 16) in 0 to 16:\n";
 "
     );
     let long = accepts("demo.identity", &implementation, &[]);
-    assert_eq!(short.checked().instances, long.checked().instances);
+    assert_eq!(short.interface_instances(), long.interface_instances());
     let source = parser::parse_strict(
         "use demo.identity identity\n\
 forward(value in 0 to 16) in 0 to 16 and = value: return identity(value)\n",

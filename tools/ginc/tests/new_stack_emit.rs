@@ -164,7 +164,7 @@ fn record_receivers_fail_closed_until_records_lower() {
 #[test]
 fn unrecorded_bodies_fail_closed_without_a_legacy_fallback() {
     let (_directory, path) = fixture(
-        "#unrestricted\nP has x in 0 to 9\nanswer(n in 0 to 3) in 0 to 9:\n  q: P(x: 1)\n  for i in 0 to n do\n    q.x :: 2\n  return q.x\n",
+        "answer(n in 0 to 9) in 0 to 100000000000000000000000000000000000000000: n << 130\n",
     );
     let output = command(&path).output().unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -276,8 +276,7 @@ fn a_two_module_package_emits_one_mlir_module_per_gin_module() {
 fn a_package_with_an_unlowerable_body_fails_closed() {
     let directory = package(&[(
         "main.gin",
-        "#unrestricted\nP has x in 0 to 9\n\
-         bound(n in 0 to 3) in 0 to 9:\n  q: P(x: 1)\n  for i in 0 to n do\n    q.x :: 2\n  return q.x\n",
+        "bound(n in 0 to 9) in 0 to 100000000000000000000000000000000000000000: n << 130\n",
     )]);
     let output = command(directory.path()).output().unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");

@@ -2005,6 +2005,7 @@ impl ArtifactReader {
             .collect();
         Ok(CheckedSourceModule {
             name: id.module.clone(),
+            interface_instances: build.instances.len(),
             checked: CheckedSourceFile {
                 entry,
                 functions: functions

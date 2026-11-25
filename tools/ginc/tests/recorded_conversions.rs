@@ -113,6 +113,30 @@ fn a_binding_in_the_domain_of_a_type_lowers_and_runs() {
     assert_eq!(run(&DOMAIN_OF.replace("widen(90)", "widen(1)")), Some(5));
 }
 
+/// A record named only inside a body, changed in a loop.
+const BODY_ONLY_RECORD: &str = "#unrestricted
+Tally has
+    count in 0 to 9
+
+counted(n in 0 to 3) in 0 to 9:
+    tally: Tally(count: 1)
+    for i in 0 to n do
+        tally.count :: tally.count + 1
+    tally.count
+
+#entry
+main in 0 to 9:
+    return counted(N)
+";
+
+#[test]
+fn a_record_named_only_in_a_body_lowers_and_runs() {
+    for n in 0..=3 {
+        let source = BODY_ONLY_RECORD.replace("counted(N)", &format!("counted({n})"));
+        assert_eq!(run(&source), Some(n + 2), "counted({n})");
+    }
+}
+
 const CHANGED_ARMS: &str = "#unrestricted
 Counter has
     count in 0 to 100
