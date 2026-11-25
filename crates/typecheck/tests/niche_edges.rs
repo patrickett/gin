@@ -1,5 +1,5 @@
 //! The edges of the niche rule: which value each other member takes, what a nested union can
-//! still use, and signed ranges.
+//! still use, signed ranges, and pointers.
 use i256::I256;
 use typecheck::{
     CheckedSourceFile, Limits, SourceCheckError, SourceType, SumEncoding, SumMemoryLayout,
@@ -91,4 +91,75 @@ fn a_signed_range_fills_above_first_then_below() {
     assert_eq!(niche_values("SignedTopOrX"), [I256::from(-128)]);
     // Room above: `.X` is 101.
     assert_eq!(niche_values("SignedOrX"), [I256::from(101)]);
+}
+
+#[test]
+fn a_pointer_is_never_null_so_missing_is_null() {
+    // A pointer holds an address of at least its pointee's alignment: `.Missing` takes 0.
+    for ty in ["MaybeByte", "MaybePlayer"] {
+        size_is(ty, 8);
+        assert_eq!(niche_values(ty), [I256::from(0)], "{ty}");
+    }
+    size_is("Slot(@Byte)", 8);
+}
+
+#[test]
+fn a_pointer_spares_every_address_below_its_alignment() {
+    // `@Wide` is 8-aligned: the eight values 0 to 7 are never an address.
+    size_is("EightMore", 8);
+    assert_eq!(
+        niche_values("EightMore"),
+        (0..8).map(I256::from).collect::<Vec<_>>()
+    );
+    size_is("NineMore", 16);
+}
+
+#[test]
+fn a_union_over_a_pointer_to_a_type_parameter_has_a_size_once_made() {
+    // Inside the generic function the pointee's alignment is not known yet.
+    assert_eq!(
+        file("width(e element) in 1 to 64: #size(Slot(@element))").err(),
+        Some(SourceCheckError::Unsupported)
+    );
+    file("made() in 8 to 8: #size(Slot(@Byte))").unwrap();
+}
+
+#[test]
+fn a_number_becomes_a_pointer_only_where_it_is_an_address() {
+    let cast = |parameter: &str, pointee: &str| {
+        file(&format!(
+            "to_pointer(n {parameter}) @{pointee}: #unchecked(n as @{pointee})"
+        ))
+        .map(|_| ())
+    };
+    assert_eq!(cast("in 0 to 100", "Byte"), Err(SourceCheckError::Type));
+    cast("in 1 to 100", "Byte").unwrap();
+    // `@Wide` is 8-aligned: 1 to 7 are not addresses of it either.
+    assert_eq!(cast("in 1 to 100", "Wide"), Err(SourceCheckError::Type));
+    cast("in 8 to 100", "Wide").unwrap();
+    // A guard shows it.
+    file("to_pointer(n in 0 to 100) @Byte:\n    when n is in 1 to 100 then return #unchecked(n as @Byte)\n    return #unchecked(1 as @Byte)").unwrap();
+    // A type parameter's alignment is not known where the cast is checked.
+    assert_eq!(
+        file("to_pointer(item element, n in 8 to 100) @element: #unchecked(n as @element)")
+            .map(|_| ()),
+        Err(SourceCheckError::Unsupported)
+    );
+}
+
+#[test]
+fn a_generic_union_made_with_arguments_has_a_layout_in_the_file() {
+    // `Slot(@Byte)` lists `Slot`'s members written with `element`; a file whose code makes
+    // them with `@Byte` holds those, and lays them out.
+    let file = file(
+        "make(n in 0 to 9) Slot(@Byte):\n    when n is in 1 to 9 then return .Full(#unchecked(n as @Byte))\n    .Vacant",
+    )
+    .unwrap();
+    let make = file.functions.iter().find(|f| f.name == "make").unwrap();
+    let made = sum_layout_in_file(&file, make.result).expect("a layout");
+    assert_eq!(made.size, 8);
+    let values: Vec<I256> = (0..made.members.len())
+        .filter_map(|member| made.niche_value(member))
+        .collect();
+    assert_eq!(values, [I256::from(0)]);
 }

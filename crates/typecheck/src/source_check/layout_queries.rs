@@ -2,7 +2,8 @@
 //! sits on, known at check time like `#target.register_bits`.
 //!
 //! A domain takes the fewest whole machine bytes (1, 2, 4, 8, 16, 32) its range needs, signed
-//! when it reaches below zero; a pointer takes a register; a record
+//! when it reaches below zero; a pointer takes a register, and holds an address of at least its
+//! pointee's alignment, so 0 (`NULL`) and the values below the alignment are never one; a record
 //! places its fields largest alignment first (declared order among equals), each on its own
 //! alignment, and rounds up to the largest. For a type parameter nothing is known yet: the query
 //! is some positive number, and a bound that must hold for every type has to hold for all of
@@ -16,7 +17,8 @@
 //! 2. A sum of one member is that member.
 //! 3. A number inside one member whose range leaves whole-byte values unused (a niche) holds
 //!    the others as those values, when it spares one for each: first the values above its
-//!    range, upward, then the values from the lowest its bytes hold, upward. Their data sits wholly before or after that number. Used only when it takes fewer bytes than a tag; on a tie, the tag, which
+//!    range, upward, then the values from the lowest its bytes hold, upward, so a pointer's
+//!    other member is 0, C's `NULL`. Their data sits wholly before or after that number. Used only when it takes fewer bytes than a tag; on a tie, the tag, which
 //!    reads faster. A sum inside a member offers the values its own tag or niche leaves unused.
 //! 4. Otherwise a tag numbering the members in order, in the fewest whole bytes, comes first,
 //!    and each member follows it on its own alignment; the sum rounds up to the largest.
@@ -143,6 +145,11 @@ impl<'a> Checker<'a> {
                 }
                 Ok(Some(Shape::Record(shapes)))
             }
+            SourceType::Pointer { id } => {
+                let pointee = self.module.instances[id as usize].arguments[0];
+                let floor = self.pointer_floor(pointee)?;
+                Ok(floor.map(|floor| pointer_shape(floor, self.target.register_bits)))
+            }
             SourceType::Sum { .. } => Ok(self
                 .sum_members_of(ty)?
                 .map(|members| union_shape(&members))),
@@ -153,6 +160,19 @@ impl<'a> Checker<'a> {
                 })
             })),
         }
+    }
+
+    /// The lowest address a pointer to `pointee` may hold: its alignment, so the values below
+    /// it (0, `NULL`, among them) are never an address; 1 when the pointee has no layout yet.
+    /// `None` for a type parameter, whose alignment is not known until the type is made.
+    pub(super) fn pointer_floor(&mut self, pointee: SourceType) -> Result<Option<I256>> {
+        if matches!(pointee, SourceType::Generic { .. }) {
+            return Ok(None);
+        }
+        Ok(Some(
+            self.layout_of(pointee)?
+                .map_or(I256::ONE, |(_, alignment)| alignment.max(I256::ONE)),
+        ))
     }
 
     /// The integer value a member stands for, if it has one: one written (`.Fine = 0`), or the
@@ -408,6 +428,14 @@ fn shape_in_file(file: &CheckedSourceFile, ty: SourceType, depth: usize) -> Opti
                 shapes.push(shape_in_file(file, field(declared.ty)?, depth + 1)?);
             }
             Some(Shape::Record(shapes))
+        }
+        SourceType::Pointer { id } => {
+            let pointee = *file.instances.get(id as usize)?.arguments.first()?;
+            if matches!(pointee, SourceType::Generic { .. }) {
+                return None;
+            }
+            let floor = layout_in_file(file, pointee).map_or(1, |(_, alignment)| alignment.max(1));
+            Some(pointer_shape(I256::from(floor), file.register_bits))
         }
         SourceType::Sum { .. } => Some(union_shape(&file_sum_placed(file, ty, depth + 1)?)),
         _ => {
@@ -697,6 +725,12 @@ impl NicheField {
             ..self
         }
     }
+}
+
+/// A pointer is a number from `floor` to the largest address a register of `register_bits`
+/// holds.
+fn pointer_shape(floor: I256, register_bits: u32) -> Shape {
+    Shape::number(floor, (I256::ONE << register_bits) - I256::ONE)
 }
 
 /// A sum seen from a type around it: its bytes, and the values of its tag or niche that no
