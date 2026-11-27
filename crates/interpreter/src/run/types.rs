@@ -1,6 +1,6 @@
 //! Types as run time sees them: concrete, and independent of any module's instance arena.
 
-use crate::SourceType;
+use typecheck::SourceType;
 
 /// A concrete type argument used when running an instantiated generic function.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -3,7 +3,6 @@
 //! [`check_file`] checks a source file; [`check_module`] checks a module with dependencies.
 
 mod model;
-pub mod run;
 pub mod source_check;
 pub use source_check::layout_queries::{
     MemoryPlace, RecordMemoryLayout, SumEncoding, SumMemoryLayout, ValueRun, arithmetic_type,

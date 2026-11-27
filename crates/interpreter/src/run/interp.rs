@@ -17,12 +17,11 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::{
+use i256::I256;
+use typecheck::{
     CheckedSourceBody, CheckedSourceBodyKind as Kind, CheckedSourceCallee, CheckedSourceFunction,
     CheckedSourceInstanceHead, CheckedSourceModule, SourceType, apply, wrap_into,
 };
-use i256::I256;
-use num_traits::ConstOne;
 
 use super::{Error, RtType, Tag, Value};
 
@@ -206,8 +205,8 @@ impl<'p> Interpreter<'p> {
         }
         let body = frame.body;
         let module = frame.module;
-        // The same regions the lowering branches on: one definition (`crate::regions`).
-        let nesting = crate::regions::nesting(body, &|kind| self.effectful(module, kind));
+        // The same regions the lowering branches on: one definition (`typecheck::regions`).
+        let nesting = typecheck::regions::nesting(body, &|kind| self.effectful(module, kind));
         frame.nesting = Some(nesting);
         self.run_effects(frame, 0..body.expressions.len(), 0)
     }
@@ -264,7 +263,7 @@ impl<'p> Interpreter<'p> {
         body: &CheckedSourceBody,
         id: usize,
     ) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
-        crate::regions::lazy_arms(body, id, &|kind| self.effectful(module, kind))
+        typecheck::regions::lazy_arms(body, id, &|kind| self.effectful(module, kind))
     }
 
     fn finish(&mut self, frame: &mut Frame<'p>) -> Result<Outcome, Error> {
@@ -501,7 +500,7 @@ impl<'p> Interpreter<'p> {
             } => {
                 let left = self.integer(frame, *left)?;
                 let right = self.integer(frame, *right)?;
-                let holds = crate::compare(*comparison, left, right).ok_or_else(|| {
+                let holds = typecheck::compare(*comparison, left, right).ok_or_else(|| {
                     Self::inconsistent(frame, id, "a selection by a non-comparison")
                 })?;
                 if let (Some(nesting), Some(_), Some((taken, other))) = (
@@ -660,7 +659,7 @@ impl<'p> Interpreter<'p> {
                     }
                     let left = self.integer(frame, *left)?;
                     let right = self.integer(frame, *right)?;
-                    let holds = crate::compare(*comparison, left, right).ok_or_else(|| {
+                    let holds = typecheck::compare(*comparison, left, right).ok_or_else(|| {
                         Self::inconsistent(frame, id, "a while over a non-comparison")
                     })?;
                     let mut go = holds != *negated;
@@ -734,7 +733,7 @@ impl<'p> Interpreter<'p> {
         Ok(value)
     }
 
-    fn match_region(body: &CheckedSourceBody, id: u32) -> Option<crate::MatchRegion> {
+    fn match_region(body: &CheckedSourceBody, id: u32) -> Option<typecheck::MatchRegion> {
         match &body.expressions[id as usize].kind {
             Kind::Match { region, .. } => *region,
             _ => None,
@@ -896,9 +895,8 @@ impl<'p> Interpreter<'p> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CheckedSourceBodyExpr, Limits as CheckLimits, check_module};
     use ast::SpanId;
-    use num_traits::ConstZero;
+    use typecheck::{CheckedSourceBodyExpr, Limits as CheckLimits, check_module};
 
     /// The one thing the interpreter re-checks: a node whose value leaves the domain the
     /// checker recorded for it. The checker never produces such a body, so this one is forged.
