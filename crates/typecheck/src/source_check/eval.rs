@@ -226,7 +226,8 @@ fn run_body(
         values: vec![None; body.expressions.len()],
         finals: vec![None; body.expressions.len()],
         outs: vec![None; body.expressions.len()],
-        nesting: nesting(body),
+        // Every node of a choice is computed, so only loop bodies nest.
+        nesting: super::regions::nesting_by(body, &|_| None),
     };
     for id in 0..body.expressions.len() {
         if run.nesting[id] == 0 {
@@ -239,21 +240,6 @@ fn run_body(
         .map(|node| run.values.get(*node as usize).cloned().flatten())
         .collect();
     Some((returned(body, &run.values), outputs))
-}
-
-/// How many loop bodies each node is inside.
-fn nesting(body: &CheckedSourceBody) -> Vec<u32> {
-    let mut nesting = vec![0; body.expressions.len()];
-    for (id, expression) in body.expressions.iter().enumerate() {
-        if let CheckedSourceBodyKind::Loop { body_start, .. }
-        | CheckedSourceBodyKind::While { body_start, .. } = &expression.kind
-        {
-            for depth in nesting.iter_mut().take(id).skip(*body_start as usize) {
-                *depth += 1;
-            }
-        }
-    }
-    nesting
 }
 
 /// One evaluation of a body: the value of every node so far, and what each loop left.
