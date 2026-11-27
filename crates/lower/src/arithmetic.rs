@@ -5,12 +5,32 @@ use super::*;
 impl Context<'_> {
     /// The low 128 bits of node `node`, read by the wrap `reader`: a value already made, or an
     /// addition, subtraction, multiplication, bit operation or left shift of such, made here.
+    /// A node the operand reaches more than once (a value bound once and read twice) is made
+    /// once: `made` holds the name each node of this wrap was given.
     pub(crate) fn modular(
         &self,
         body: &CheckedSourceBody,
         node: u32,
         reader: usize,
         values: &[Option<String>],
+        made: &mut std::collections::HashMap<u32, String>,
+        ops: &mut Vec<String>,
+    ) -> Option<String> {
+        if let Some(name) = made.get(&node) {
+            return Some(name.clone());
+        }
+        let name = self.modular_once(body, node, reader, values, made, ops)?;
+        made.insert(node, name.clone());
+        Some(name)
+    }
+
+    fn modular_once(
+        &self,
+        body: &CheckedSourceBody,
+        node: u32,
+        reader: usize,
+        values: &[Option<String>],
+        made: &mut std::collections::HashMap<u32, String>,
         ops: &mut Vec<String>,
     ) -> Option<String> {
         let expr = body.expressions.get(node as usize)?;
@@ -44,8 +64,8 @@ impl Context<'_> {
         {
             return None;
         }
-        let left = self.modular(body, left, reader, values, ops)?;
-        let right = self.modular(body, right, reader, values, ops)?;
+        let left = self.modular(body, left, reader, values, made, ops)?;
+        let right = self.modular(body, right, reader, values, made, ops)?;
         let name = format!("%m{node}_{reader}");
         ops.push(format!("    {name} = {operation} {left}, {right} : i128"));
         Some(name)

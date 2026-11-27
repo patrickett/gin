@@ -594,7 +594,14 @@ impl Context<'_> {
                     let operand_ty = &body.expressions[*operand as usize].ty;
                     // A range of 2^128 numbers keeps exactly the low 128 bits.
                     if upper.checked_sub(lower).and_then(|span| span.to_u128()) == Some(u128::MAX) {
-                        values[id] = Some(self.modular(body, *operand, id, values, ops)?);
+                        values[id] = Some(self.modular(
+                            body,
+                            *operand,
+                            id,
+                            values,
+                            &mut Default::default(),
+                            ops,
+                        )?);
                         continue;
                     }
                     if values.get(*operand as usize)?.is_none() {
@@ -603,7 +610,8 @@ impl Context<'_> {
                         if bounds != narrow && bounds != (0, i128::from(u64::MAX)) {
                             return None;
                         }
-                        let x = self.modular(body, *operand, id, values, ops)?;
+                        let x =
+                            self.modular(body, *operand, id, values, &mut Default::default(), ops)?;
                         let name = format!("%cut{id}");
                         ops.push(format!("    {name} = arith.trunci {x} : i128 to i64"));
                         values[id] = Some(name);

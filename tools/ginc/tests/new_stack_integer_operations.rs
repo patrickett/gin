@@ -474,3 +474,26 @@ chosen(n in 0 to 9) in 0 to 255:
     run_every_input(source, "picked", expected);
     run_every_input(source, "chosen", expected);
 }
+
+/// A value bound once and read twice inside a wrapping operand is computed once: reading it
+/// twice must not define its 128-bit form twice.
+#[test]
+fn a_wrap_reads_a_bound_value_twice() {
+    let source = "\
+#unrestricted
+#wrap
+Word is in 0 to 18446744073709551615
+
+twice(n in 0 to 9) in 0 to 255:
+    x in 0 to 18446744073709551615: 18446744073709551615 - n
+    t: x * x * x
+    v Word: t + t
+    low in domain of Word: v
+    low & 255
+";
+    run_every_input(source, "twice", |n| {
+        let x = u64::MAX - n as u64;
+        let t = x.wrapping_mul(x).wrapping_mul(x);
+        (t.wrapping_add(t) & 255) as i64
+    });
+}
