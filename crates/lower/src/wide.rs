@@ -74,6 +74,21 @@ impl Context<'_> {
     }
 }
 
+/// `then_value` when `condition` holds, else `else_value`: both one `i128`. Named `%{id}`.
+pub(crate) fn select_wide(
+    id: &str,
+    condition: &str,
+    then_value: &str,
+    else_value: &str,
+    ops: &mut Vec<String>,
+) -> String {
+    let name = format!("%{id}");
+    ops.push(format!(
+        "    {name} = arith.select {condition}, {then_value}, {else_value} : i128"
+    ));
+    name
+}
+
 /// One `i128` from its two registers, low bits first.
 pub(crate) fn join_wide(
     parts: &[String; 2],

@@ -427,3 +427,50 @@ quotient(n in 0 to 9) in 0 to 255:
         ((a * a / (n as u128 + 1)) >> 120) as i64
     });
 }
+
+/// A choice between two values of a domain over more than 64 bits yields the one `i128` each
+/// value is held in, whether it is written `when … then … else` or `when … is`.
+#[test]
+fn a_choice_between_128_bit_domain_values_yields_one_value() {
+    let source = "\
+#unrestricted
+Big is in 0 to 1267650600228229401496703205376
+
+#unrestricted
+Small is in 0 to 9
+
+#unrestricted
+Slot is .Vacant or .Full(Small)
+
+pick(n in 0 to 9, a Big, b Big) Big: when n > 4 then a else b
+
+slot(n in 0 to 9) Slot: when n > 4 then .Full(n) else .Vacant
+
+matched(s Slot, a Big, b Big) Big: when s is
+    .Vacant then b
+    .Full(k) then a
+
+high(c Big) in 0 to 255:
+    m in domain of Big: c
+    m >> 93
+
+picked(n in 0 to 9) in 0 to 255:
+    a Big: 1267650600228229401496703205376 - n
+    b Big: n
+    high(pick(n, a, b))
+
+chosen(n in 0 to 9) in 0 to 255:
+    a Big: 1267650600228229401496703205376 - n
+    b Big: n
+    high(matched(slot(n), a, b))
+";
+    let expected = |n: i64| {
+        if n > 4 {
+            (((1u128 << 100) - n as u128) >> 93) as i64
+        } else {
+            0
+        }
+    };
+    run_every_input(source, "picked", expected);
+    run_every_input(source, "chosen", expected);
+}

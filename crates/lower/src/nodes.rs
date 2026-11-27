@@ -649,7 +649,7 @@ impl Context<'_> {
                             || self.range_effectful(body, region.then_start as usize..id))
                     {
                         let (taken, other) = arms?;
-                        let width = if is_wide(&expr.ty) {
+                        let width = if self.wide_number(&expr.ty) {
                             1
                         } else {
                             self.register_width(&expr.ty)?
@@ -699,25 +699,27 @@ impl Context<'_> {
                                 ops,
                             )?;
                             compare_nodes(*comparison, (*left, *right), body, values, id, ops)?;
-                            if is_wide(&expr.ty) {
+                            if self.wide_number(&expr.ty) {
                                 // A choice of numbers one of which needs 128 bits: all are held in 128.
-                                let then_value = widened(
+                                let then_value = self.as_wide(
                                     &then_value,
                                     &body.expressions[*then_branch as usize].ty,
-                                    id * 4,
+                                    &format!("s{id}_0"),
                                     ops,
                                 );
-                                let else_value = widened(
+                                let else_value = self.as_wide(
                                     &else_value,
                                     &body.expressions[*else_branch as usize].ty,
-                                    id * 4 + 1,
+                                    &format!("s{id}_1"),
                                     ops,
                                 );
-                                let name = format!("%s{id}");
-                                ops.push(format!(
-                                "    {name} = arith.select %c{id}, {then_value}, {else_value} : i128"
-                            ));
-                                Some(name)
+                                Some(select_wide(
+                                    &format!("s{id}"),
+                                    &format!("%c{id}"),
+                                    &then_value,
+                                    &else_value,
+                                    ops,
+                                ))
                             } else {
                                 self.select_registers(
                                     &format!("s{id}"),
@@ -795,11 +797,21 @@ impl Context<'_> {
                             }
                             let subject = values.get(*subject as usize)?.clone()?;
                             let (last, rest) = arms.split_last()?;
+                            // A 128-bit result is one `i128` in every arm.
+                            let wide = self.wide_number(&expr.ty);
                             let arm_value = |arm: &typecheck::CheckedSourceMatchArm,
                                              ops: &mut Vec<String>,
                                              k: usize| {
                                 let value = values.get(arm.body as usize)?.clone()?;
                                 let ty = &body.expressions[arm.body as usize].ty;
+                                if wide {
+                                    return Some(self.as_wide(
+                                        &value,
+                                        ty,
+                                        &format!("m{id}_{k}"),
+                                        ops,
+                                    ));
+                                }
                                 self.coerce(&value, ty, &expr.ty, id * 64 + k, ops)
                             };
                             let mut chosen = arm_value(last, ops, rest.len())?;
@@ -812,13 +824,12 @@ impl Context<'_> {
                                     &format!("m{id}_{index}c"),
                                     ops,
                                 )?;
-                                chosen = self.select_registers(
-                                    &format!("m{id}_{index}s"),
-                                    &test,
-                                    &body_value,
-                                    &chosen,
-                                    ops,
-                                )?;
+                                let name = format!("m{id}_{index}s");
+                                chosen = if wide {
+                                    select_wide(&name, &test, &body_value, &chosen, ops)
+                                } else {
+                                    self.select_registers(&name, &test, &body_value, &chosen, ops)?
+                                };
                             }
                             Some(chosen)
                         }
@@ -1061,7 +1072,7 @@ impl Context<'_> {
         // Each branch yields the registers of the result: an arm of another member is padded to
         // the result's shape inside its own branch. A number one of whose arms needs 128 bits is
         // held in 128 in both.
-        let wide = is_wide(result_ty);
+        let wide = self.wide_number(result_ty);
         let width = if wide { 1 } else { width };
         let types = if wide {
             "i128".to_owned()
@@ -1082,7 +1093,7 @@ impl Context<'_> {
             let given = values.get(value as usize)?.clone()?;
             let given_ty = &body.expressions[value as usize].ty;
             let given = if wide {
-                widened(&given, given_ty, id * 4 + 2 + branch, ops)
+                self.as_wide(&given, given_ty, &format!("b{id}_{branch}"), ops)
             } else {
                 self.coerce(&given, given_ty, result_ty, id * 64 + 2 + branch, ops)?
             };
