@@ -3342,7 +3342,7 @@ impl<'a> Checker<'a> {
             && matches!(&base.value, Expr::Query { .. })
             && name.value == "triple"
         {
-            let triple = self.target.triple.to_owned();
+            let triple = self.target.to_string();
             let mut taken = None;
             for (position, arm) in arms.iter().enumerate() {
                 let matches = match &arm.pattern.value {

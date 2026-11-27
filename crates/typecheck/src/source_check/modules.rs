@@ -178,7 +178,7 @@ fn check_files(
     }
     let (extended, trait_work, imported) = imported_traits::extend(files, dependencies)?;
     let all: &[SourceFile] = extended.as_deref().unwrap_or(files);
-    let mut checker = Checker::new_module(all, limits);
+    let mut checker = Checker::new_module(all, limits.clone());
     checker.charge(trait_work)?;
     checker.intern_files()?;
     checker.module_names(name, dependencies)?;
@@ -1452,6 +1452,7 @@ impl<'a> Checker<'a> {
         count: usize,
         dependencies: &[&CheckedSourceModule],
     ) -> Result<CheckedSourceModule> {
+        let register_bits = self.register_bits()?;
         let interface_instances = self.compact_instances()?;
         self.charge(
             self.module.layouts.len()
@@ -1539,7 +1540,7 @@ impl<'a> Checker<'a> {
                 notes: self.module.notes,
                 declines,
                 folds,
-                register_bits: self.target.register_bits,
+                register_bits,
             },
             layouts: self.module.layouts,
             accessors: self.accessors.clone(),

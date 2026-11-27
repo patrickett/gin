@@ -15,6 +15,7 @@ i256 = { workspace = true }
 num-traits = { workspace = true }
 internment = "0.8"
 thiserror = { workspace = true }
+target-lexicon = { workspace = true }
 
 [dev-dependencies]
 criterion = { workspace = true }

@@ -1,4 +1,3 @@
-mod compile_target;
 mod config;
 mod handle;
 mod manifest;
@@ -10,10 +9,10 @@ mod resolve;
 mod sandbox;
 mod snapshot;
 mod storage;
+mod target;
 mod version;
 mod workspace;
 
-pub use compile_target::{CompileTarget, TargetError, TargetTriple};
 pub use config::{Dependency, DependencyKind, FlaskConfig};
 pub use handle::{ConfigError, FlaskConfigHandle, FlaskConfigReadGuard};
 pub use manifest::{MANIFEST_NAME, ManifestError};
@@ -27,5 +26,5 @@ pub use snapshot::{
     MetadataError, SignedSnapshot, Snapshot, SnapshotSignature, TrustRoot, VerifiedSnapshot,
 };
 pub use storage::GinHome;
-pub use target_lexicon::Architecture;
+pub use target::{TargetError, parse_target};
 pub use version::{VersionBump, VersionError};

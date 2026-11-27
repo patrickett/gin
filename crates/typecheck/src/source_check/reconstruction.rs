@@ -109,7 +109,7 @@ impl<'a> Checker<'a> {
                     let detail = "the alignment of a type parameter is not known here, so no number can be shown to be an address of it".to_owned();
                     return Err(self.explain(SourceCheckError::Unsupported, detail));
                 };
-                let bits = self.target.register_bits.min(250);
+                let bits = self.register_bits()?.min(250);
                 let addresses = SourceType::Integer {
                     lower: floor,
                     upper: (I256::ONE << I256::from(bits)) - I256::ONE,
@@ -135,7 +135,7 @@ impl<'a> Checker<'a> {
         }
         // An address cast to a number: some number a register holds.
         if matches!(target, SourceType::Integer { .. }) || self.is_open_domain(target) {
-            let bits = self.target.register_bits.min(250);
+            let bits = self.register_bits()?.min(250);
             let top = (I256::ONE << I256::from(bits)) - I256::ONE;
             let (lower, upper) = match self.domain_bounds_of(target) {
                 Some((lower, upper)) => (lower, upper),

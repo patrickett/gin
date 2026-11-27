@@ -604,7 +604,7 @@ struct Checker<'a> {
     /// target that is not compile-time text. Recording otherwise just declines.
     recording_failure: Option<SourceCheckError>,
     /// What `#target` reports.
-    target: crate::Target,
+    target: target_lexicon::Triple,
     remaining: u32,
     flow_remaining: u32,
     /// The culprit of the most recent explained error, kept with the error it describes.
@@ -737,7 +737,7 @@ impl<'a> Checker<'a> {
             recorded_folds: Vec::new(),
             recording_folds: Vec::new(),
             query_values: Vec::new(),
-            target: limits.target,
+            target: limits.target.clone(),
             remaining: limits.work_max,
             flow_remaining: limits.flow_work_max,
             parameters_max: limits.parameters_max,
@@ -775,6 +775,11 @@ impl<'a> Checker<'a> {
             self.child(alternative.span_id, alternative.value.annotation.span_id)?;
         }
         Ok(())
+    }
+
+    /// The width of a register on the target being checked, in bits.
+    fn register_bits(&self) -> Result<u32> {
+        crate::register_bits(&self.target).ok_or(SourceCheckError::Unsupported)
     }
 
     fn charge(&mut self, amount: usize) -> Result<()> {

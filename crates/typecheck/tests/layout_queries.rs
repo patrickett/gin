@@ -230,10 +230,7 @@ fn a_niche_no_smaller_than_a_tag_gives_way_to_the_tag() {
 #[test]
 fn a_pointer_takes_a_register_of_the_target() {
     let limits = Limits {
-        target: typecheck::Target {
-            triple: "test-32",
-            register_bits: 32,
-        },
+        target: "i686-unknown-linux-gnu".parse().unwrap(),
         ..Limits::default()
     };
     let source = parser::parse_strict(&with(

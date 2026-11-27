@@ -10,13 +10,12 @@ use crate::build_output::CompilationTimings;
 use crate::compile::{CompileEmitStage, CompileFailure};
 
 /// What a native build is told beyond the package.
-#[derive(Clone, Copy)]
-pub(crate) struct BuildOptions<'a> {
+pub(crate) struct BuildOptions {
     pub profile: Profile,
     /// No MLIR optimization and `-O0`, whatever the profile.
     pub fast_llvm: bool,
     /// A foreign target triple; the host is the object compiler's and linker's default.
-    pub target: Option<&'a str>,
+    pub target: Option<String>,
 }
 
 /// The MLIR text of every module, `(module name, text)` in checking order. The root module is
@@ -61,7 +60,7 @@ pub(crate) fn lower_capsules(
 /// Compile each module's text to an object file at the path `path_of(index, module name)`.
 fn compile_objects(
     texts: &[(String, String)],
-    options: BuildOptions<'_>,
+    options: &BuildOptions,
     timings: &mut CompilationTimings,
     mut path_of: impl FnMut(usize, &str) -> PathBuf,
 ) -> Result<Vec<PathBuf>, CompileFailure> {
@@ -82,7 +81,7 @@ fn compile_objects(
         &modules,
         options.profile,
         options.fast_llvm,
-        options.target,
+        options.target.as_deref(),
     );
     timings.record("object", start.elapsed());
     if !emitted {
@@ -98,7 +97,7 @@ fn compile_objects(
 pub(crate) fn build_executable(
     checked: CheckedPackage,
     output: &Path,
-    options: BuildOptions<'_>,
+    options: &BuildOptions,
     timings: &mut CompilationTimings,
 ) -> Result<(), CompileFailure> {
     if checked.entry().is_none() {
@@ -115,7 +114,7 @@ pub(crate) fn build_executable(
     drop(texts);
     let paths: Vec<&Path> = objects.iter().map(|object| object.as_path()).collect();
     let (linked, diagnostics) = timings.run("link", || {
-        NativeCompiler::link_executables(&paths, output, options.target)
+        NativeCompiler::link_executables(&paths, output, options.target.as_deref())
     });
     match linked {
         true => Ok(()),
@@ -130,7 +129,7 @@ pub(crate) fn build_executable(
 pub(crate) fn build_objects(
     checked: CheckedPackage,
     directory: &Path,
-    options: BuildOptions<'_>,
+    options: &BuildOptions,
     timings: &mut CompilationTimings,
 ) -> Result<(), CompileFailure> {
     let texts = timings.run("lower", || lower_package(&checked))?;

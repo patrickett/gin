@@ -1189,13 +1189,13 @@ impl<'a> Checker<'a> {
                     "register_bits" => Some(push_integer(
                         arena,
                         span,
-                        I256::from(self.target.register_bits),
+                        I256::from(crate::register_bits(&self.target)?),
                     )),
                     "triple" => Some(push(
                         arena,
                         span,
                         SourceType::Text,
-                        CheckedSourceBodyKind::Text(self.target.triple.to_owned()),
+                        CheckedSourceBodyKind::Text(self.target.to_string()),
                     )),
                     _ => None,
                 }
@@ -1450,12 +1450,12 @@ impl<'a> Checker<'a> {
                         arena,
                         span,
                         SourceType::Text,
-                        CheckedSourceBodyKind::Text(self.target.triple.to_owned()),
+                        CheckedSourceBodyKind::Text(self.target.to_string()),
                     )),
                     "register_bits" => Some(push_integer(
                         arena,
                         span,
-                        I256::from(self.target.register_bits),
+                        I256::from(crate::register_bits(&self.target)?),
                     )),
                     _ => None,
                 }

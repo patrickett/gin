@@ -4,12 +4,12 @@
 //! The compiler reports only primitive facts (`#target`, the declared ranges of types). A
 //! library derives the rest, so each is written once in the language and not once more in the
 //! compiler.
-use typecheck::{CheckedSourceBodyKind, CheckedSourceModule, Limits, Target, check_module};
+use typecheck::{CheckedSourceBodyKind, CheckedSourceModule, Limits, check_module};
 
 fn check(text: &str) -> CheckedSourceModule {
     let source = parser::parse_strict(text).expect("valid syntax");
     let limits = Limits {
-        target: Target::AARCH64_DARWIN,
+        target: "aarch64-apple-darwin".parse().unwrap(),
         ..Limits::default()
     };
     check_module("case.derived", &source, &[], limits).expect("checks")
@@ -64,10 +64,7 @@ fn the_width_of_an_index_follows_the_target() {
     let narrow = LIBRARY.to_owned();
     let source = parser::parse_strict(&narrow).expect("valid syntax");
     let limits = Limits {
-        target: Target {
-            triple: "i686-unknown-linux-gnu",
-            register_bits: 32,
-        },
+        target: "i686-unknown-linux-gnu".parse().unwrap(),
         ..Limits::default()
     };
     let module = check_module("case.narrow", &source, &[], limits).expect("checks");

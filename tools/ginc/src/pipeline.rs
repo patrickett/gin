@@ -19,31 +19,33 @@ fn failure_text(error: &CompileFailure) -> String {
     }
 }
 
-/// The targets `#target` can answer for. The first is not special: the default is the host.
-const SUPPORTED_TARGETS: [typecheck::Target; 4] = [
-    typecheck::Target::AARCH64_DARWIN,
-    typecheck::Target::X86_64_DARWIN,
-    typecheck::Target::AARCH64_LINUX,
-    typecheck::Target::X86_64_LINUX,
-];
+/// A target ginc builds for: one of [`typecheck::SUPPORTED_TARGETS`].
+fn parse_target(triple: &str) -> Result<typecheck::Triple, String> {
+    flask::parse_target(triple)
+        .ok()
+        .filter(typecheck::supported)
+        .ok_or_else(|| refused("unknown target", triple))
+}
 
-fn parse_target(triple: &str) -> Result<typecheck::Target, String> {
-    SUPPORTED_TARGETS
-        .into_iter()
-        .find(|target| target.triple == triple)
-        .ok_or_else(|| {
-            let supported: Vec<_> = SUPPORTED_TARGETS.iter().map(|t| t.triple).collect();
-            format!(
-                "unknown target `{triple}`; supported targets: {}",
-                supported.join(", ")
-            )
-        })
+/// The machine this runs on as the default target, held to the same list as `--target`.
+fn host_target(host: typecheck::Triple) -> Result<typecheck::Triple, String> {
+    if typecheck::supported(&host) {
+        return Ok(host);
+    }
+    Err(refused("unsupported host", &host.to_string()))
+}
+
+fn refused(what: &str, triple: &str) -> String {
+    format!(
+        "{what} `{triple}`; supported targets: {}",
+        typecheck::SUPPORTED_TARGETS.join(", ")
+    )
 }
 
 /// What `#target` answers: `--target`, else the package's `mod.flask` `target:` when it names a
 /// machine (`library` or no key means the host), else the host.
 #[cfg(test)]
-pub(crate) fn resolve_target(args: &Args) -> Result<typecheck::Target, String> {
+pub(crate) fn resolve_target(args: &Args) -> Result<typecheck::Triple, String> {
     resolve_target_in(args, args.input.is_dir().then_some(args.input.as_path()))
 }
 
@@ -51,7 +53,7 @@ pub(crate) fn resolve_target(args: &Args) -> Result<typecheck::Target, String> {
 fn resolve_target_in(
     args: &Args,
     root: Option<&std::path::Path>,
-) -> Result<typecheck::Target, String> {
+) -> Result<typecheck::Triple, String> {
     if let Some(triple) = &args.target {
         return parse_target(triple);
     }
@@ -63,7 +65,7 @@ fn resolve_target_in(
     {
         return parse_target(triple);
     }
-    Ok(typecheck::Target::host())
+    host_target(typecheck::Triple::host())
 }
 
 /// What an input names: a package (and the module of it that is the root of this run), or a
@@ -290,10 +292,10 @@ fn default_output(
 fn build_options(
     args: &Args,
     root: &std::path::Path,
-) -> Result<crate::build_new::BuildOptions<'static>, CompileFailure> {
+) -> Result<crate::build_new::BuildOptions, CompileFailure> {
     let target = resolve_target_in(args, Some(root)).map_err(CompileFailure::InvalidOptions)?;
     // Only a foreign target is named to the object compiler and the linker; the host is their default.
-    let foreign = (target != typecheck::Target::host()).then_some(target.triple);
+    let foreign = (target != typecheck::Triple::host()).then(|| target.to_string());
     Ok(crate::build_new::BuildOptions {
         profile: args.profile,
         fast_llvm: args.fast_llvm || crate::compile::GinCompiler::fast_llvm_enabled(),
@@ -318,7 +320,7 @@ fn build_executable(
         }
     };
     let options = build_options(args, root)?;
-    crate::build_new::build_executable(checked, &output, options, timings)?;
+    crate::build_new::build_executable(checked, &output, &options, timings)?;
     Ok(output)
 }
 
@@ -337,7 +339,7 @@ fn build_objects(
         }
     };
     let options = build_options(args, root)?;
-    crate::build_new::build_objects(checked, &directory, options, timings)?;
+    crate::build_new::build_objects(checked, &directory, &options, timings)?;
     Ok(directory)
 }
 
@@ -701,6 +703,27 @@ mod tests {
     use crate::compile::GinCompiler;
     use crate::reporting::MessageFormat;
 
+    /// With no `--target` and no manifest target the host is the target, and it is held to the
+    /// same list `--target` is: an unsupported host is refused, not built for.
+    #[test]
+    fn the_host_is_the_default_target_only_when_ginc_builds_for_it() {
+        let host = |triple: &str| host_target(triple.parse().unwrap());
+        assert_eq!(
+            host("aarch64-apple-darwin").unwrap().to_string(),
+            "aarch64-apple-darwin"
+        );
+        for unsupported in ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-musl"] {
+            let refused = host(unsupported).unwrap_err();
+            assert!(refused.contains(unsupported), "{refused}");
+            assert_eq!(
+                refused,
+                parse_target(unsupported)
+                    .unwrap_err()
+                    .replace("unknown target", "unsupported host")
+            );
+        }
+    }
+
     fn args(input: std::path::PathBuf) -> Args {
         Args {
             input,
@@ -840,7 +863,7 @@ mod tests {
         };
         assert!(validate_options(&known, Emit::Check).is_ok());
         assert_eq!(
-            resolve_target(&known).unwrap().triple,
+            resolve_target(&known).unwrap().to_string(),
             "x86_64-unknown-linux-gnu"
         );
         for bad in ["library", "invalid-target"] {

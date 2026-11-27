@@ -40,7 +40,7 @@ impl Session {
         };
         let body = json!({
             "revision": self.revision,
-            "target": {"triple": target.triple, "register_bits": target.register_bits},
+            "target": {"triple": target.to_string(), "register_bits": typecheck::register_bits(&target)},
             "declarations": self.decls.iter().map(|(key, text)| json!({"key": key, "text": text})).collect::<Vec<_>>(),
             "definitions": image.defs.iter().enumerate().map(|(i, d)| json!({"key": d.key, "closure": hex(image.closure[i])})).collect::<Vec<_>>(),
             "cache": cache,
@@ -135,8 +135,8 @@ impl Session {
         let image = Image::build(&checked);
         let mut notices = Vec::new();
         let target = typecheck::Limits::default().target;
-        let same_target = body["target"]["triple"] == target.triple
-            && body["target"]["register_bits"] == target.register_bits;
+        let same_target = body["target"]["triple"] == target.to_string()
+            && body["target"]["register_bits"] == json!(typecheck::register_bits(&target));
         if !same_target {
             notices.push(notice(
                 "snapshot_target_changed",

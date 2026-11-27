@@ -1726,9 +1726,16 @@ impl ArtifactReader {
             sig: record(&artifact.signature.body, SIG, 9)?,
             inst: record(&artifact.instantiation.body, INST, 6)?,
         };
-        let target =
-            crate::Target::from_triple(&artifact.header().target).ok_or(shape("unknown target"))?;
-        self.capsule(&artifact.header().module, target.register_bits, &layers)
+        let register_bits = artifact
+            .header()
+            .target
+            .parse::<target_lexicon::Triple>()
+            .ok()
+            .filter(crate::supported)
+            .as_ref()
+            .and_then(crate::register_bits)
+            .ok_or(shape("unknown target"))?;
+        self.capsule(&artifact.header().module, register_bits, &layers)
     }
 
     fn capsule(

@@ -225,7 +225,7 @@ fn budgets_and_non_source_module_failures_are_unlocated() {
             ..crate::Limits::default()
         },
     ] {
-        let failure = check_file_diagnostic(&source, limits).unwrap_err();
+        let failure = check_file_diagnostic(&source, limits.clone()).unwrap_err();
         assert_eq!(failure, SourceCheckError::Budget.into());
         assert_eq!(check_file(&source, limits), Err(failure.error));
     }

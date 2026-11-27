@@ -46,7 +46,7 @@ impl<'a> Checker<'a> {
                 Ok(Some((bytes, bytes)))
             }
             SourceType::Pointer { .. } => {
-                let bytes = I256::from(self.target.register_bits / 8);
+                let bytes = I256::from(self.register_bits()? / 8);
                 Ok(Some((bytes, bytes)))
             }
             SourceType::Aggregate { id } => {
@@ -148,7 +148,8 @@ impl<'a> Checker<'a> {
             SourceType::Pointer { id } => {
                 let pointee = self.module.instances[id as usize].arguments[0];
                 let floor = self.pointer_floor(pointee)?;
-                Ok(floor.map(|floor| pointer_shape(floor, self.target.register_bits)))
+                let bits = self.register_bits()?;
+                Ok(floor.map(|floor| pointer_shape(floor, bits)))
             }
             SourceType::Sum { .. } => Ok(self
                 .sum_members_of(ty)?

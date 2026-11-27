@@ -61,7 +61,7 @@ fn check_query(ctx: &Ctx<'_>, extra: &str) -> Result<CheckedSourceModule, String
         scope.module,
         &parsed,
         scope.dependencies,
-        scope.limits,
+        scope.limits.clone(),
     )
     .map_err(|failure| {
         let source: std::sync::Arc<str> = std::sync::Arc::from(host.as_str());
@@ -552,7 +552,7 @@ pub fn image_json(
         "definitions": image.json(Some(kept)),
         "counts": by_kind,
         "folded": {"constants": constants, "aliases": aliases,
-            "target": {"triple": target.triple, "register_bits": target.register_bits,
+            "target": {"triple": target.to_string(), "register_bits": typecheck::register_bits(&target),
                 "note": "the `#target` facts the checker folds into bodies; definitions that mention `#target` are marked"}},
         "instances": instances,
         "dependency_note": "`uses` via `checker` or `folded` are exact; via `text` is over-approximate and only appears for a function whose body the recorder declined, and for types and constants",

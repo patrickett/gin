@@ -12,7 +12,7 @@ pub use source_check::layout_queries::{
 pub use source_check::regions;
 
 pub use interface_codec::{Expectation as ArtifactExpectation, ModuleId};
-pub use model::{Limits, Target};
+pub use model::{Limits, SUPPORTED_TARGETS, register_bits, supported};
 pub use source_check::{
     AggregateKind, ArtifactError, ArtifactIdentity, ArtifactReader, BodyDecline, BodyResolver,
     BorrowKind, Borrowing, Capability, CheckedArithmetic, CheckedSourceAggregate,
@@ -27,3 +27,4 @@ pub use source_check::{
     compare, dump_artifact, evaluate_body, evaluate_value, evaluate_value_with, exact_binary,
     interval, wrap_into, write_artifact,
 };
+pub use target_lexicon::Triple;
