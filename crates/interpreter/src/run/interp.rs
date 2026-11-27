@@ -256,7 +256,7 @@ impl<'p> Interpreter<'p> {
     }
 
     /// The two arms of a choice that must not both run, as node ranges, when an arm reaches an
-    /// instruction and its nodes belong to it alone (the rule `lower_next` lowers by).
+    /// instruction and its nodes belong to it alone (the rule `lower` lowers by).
     fn lazy_arms(
         &self,
         module: usize,

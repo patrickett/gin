@@ -10,6 +10,7 @@ default-members = [
     "crates/diagnostic",
     "crates/typecheck",
     "crates/analysis",
+    "crates/lower",
     "crates/interface-codec",
     "crates/backend",
     "editors/tree-sitter-gin",
@@ -38,6 +39,7 @@ members = [
     "tools/ginterpreter",
     "crates/typecheck",
     "crates/analysis",
+    "crates/lower",
     "crates/interface",
     "crates/interface-codec",
 ]
@@ -62,6 +64,7 @@ lsp-types = "0.94.1"
 flask = { path = "crates/flask" }
 ginc = { path = "tools/ginc" }
 analysis = { path = "crates/analysis" }
+lower = { path = "crates/lower" }
 ast = { path = "crates/ast" }
 lexer = { path = "crates/lexer" }
 parser = { path = "crates/parser" }

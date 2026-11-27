@@ -41,9 +41,9 @@ pub(crate) fn lower_capsules(
     let mut texts = Vec::with_capacity(capsules.len());
     for (index, module) in capsules.iter().enumerate() {
         let lowered = if root == Some(index) {
-            crate::lower_next::lower_program(&program, module)
+            lower::lower_program(&program, module)
         } else {
-            crate::lower_next::lower_library(&program, module, &mut skipped)
+            lower::lower_library(&program, module, &mut skipped)
         };
         let text = lowered.map_err(|error| CompileFailure::Lowering(error.to_string()))?;
         texts.push((module.name().to_owned(), text));

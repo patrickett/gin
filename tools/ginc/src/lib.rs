@@ -7,7 +7,6 @@ pub use flaw::{enclosing_span, fact_claim, failure_diagnostic, failure_message, 
 pub use pipeline::{failure_details, note_code};
 pub mod cli;
 pub mod compile;
-mod lower_next;
 pub mod reporting;
 
 #[cfg(test)]

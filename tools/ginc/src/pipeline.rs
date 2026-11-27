@@ -191,7 +191,7 @@ fn run_file(
     if mode != Emit::Mlir {
         return CompileResult::Success { output: None };
     }
-    let lowered = timings.run("lower", || crate::lower_next::lower_file(&checked));
+    let lowered = timings.run("lower", || lower::lower_file(&checked));
     match lowered {
         Ok(text) => write_mlir(args, &[(String::new(), text)]),
         Err(error) => CompileResult::Failed(CompileFailure::Lowering(error.to_string())),
