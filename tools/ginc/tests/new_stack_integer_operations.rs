@@ -410,3 +410,20 @@ m(n in 0 to 9) in 0 to 1:
 ";
     run_every_input(source, "m", |n| i64::from(n == 0));
 }
+
+/// The product of two `U64`s reaches past `i128::MAX`, so dividing it must divide unsigned: a
+/// signed division reads a product above 2^127 as negative.
+#[test]
+fn a_product_of_unsigned_words_divides_unsigned_in_128_bits() {
+    let source = "\
+quotient(n in 0 to 9) in 0 to 255:
+    a in 0 to 18446744073709551615: 18446744073709551615 - n
+    c in 1 to 10: n + 1
+    q: (a * a) / c
+    q >> 120
+";
+    run_every_input(source, "quotient", |n| {
+        let a = u128::from(u64::MAX - n as u64);
+        ((a * a / (n as u128 + 1)) >> 120) as i64
+    });
+}

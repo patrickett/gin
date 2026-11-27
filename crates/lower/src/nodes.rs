@@ -156,7 +156,17 @@ impl Context<'_> {
                             CheckedArithmetic::Add => "arith.addi",
                             CheckedArithmetic::Subtract => "arith.subi",
                             CheckedArithmetic::Multiply => "arith.muli",
-                            CheckedArithmetic::Divide => "arith.divsi",
+                            // A number past `i128::MAX` (the product of two `U64`s) is held as
+                            // its unsigned bits, which a signed division reads as negative.
+                            CheckedArithmetic::Divide => {
+                                if operands.iter().all(|ty| fits_i128(ty)) {
+                                    "arith.divsi"
+                                } else if operands.iter().all(|ty| non_negative(ty)) {
+                                    "arith.divui"
+                                } else {
+                                    return None;
+                                }
+                            }
                             CheckedArithmetic::BitAnd => "arith.andi",
                             CheckedArithmetic::BitOr => "arith.ori",
                             CheckedArithmetic::BitXor => "arith.xori",
