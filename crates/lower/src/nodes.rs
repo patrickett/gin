@@ -340,6 +340,11 @@ impl Context<'_> {
                         position += width_of(parameter)?;
                     }
                     let parameter = *target.mutated.get(*index as usize)?;
+                    // A place lent `mut` comes back in the callee module's form of its sum.
+                    let lent = target.parameters.get(parameter as usize)?;
+                    if !self.same_form_there(*callee, &expr.ty, lent)? {
+                        return None;
+                    }
                     let width = width_of(parameter)?;
                     let count = returned + self.mutated_width(*callee)?;
                     Some(if count == 1 {

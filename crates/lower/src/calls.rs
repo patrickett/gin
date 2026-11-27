@@ -97,8 +97,12 @@ impl Context<'_> {
     }
 
     /// [`Self::coerce`] for an argument of `callee`. A parameter of another module's function is
-    /// typed in that module's instance table, not this file's: a member going where an imported
-    /// sum is expected is placed by that module's view of the sum, found through the member's name.
+    /// typed in that module's instance table, not this file's, so its type is read only through
+    /// that module's facts: an id of that table names some other type in this one. (The importer
+    /// interns each dependency's instances in `use` order, so the first dependency's ids often
+    /// match this table's by accident and every later one's are offset.) A sum going there is
+    /// passed as it is when both modules give it the same registers and re-encoded otherwise; a
+    /// member is placed by that module's view of the sum, found through the member's name.
     pub(crate) fn coerce_argument(
         &self,
         callee: CheckedSourceCallee,
@@ -111,10 +115,17 @@ impl Context<'_> {
         let CheckedSourceCallee::Dependency { dependency, .. } = callee else {
             return self.coerce(value, given, expected, id, ops);
         };
-        if self.schema_of(expected).is_some() || !matches!(expected, SourceType::Sum { .. }) {
+        if !self.module_world_differs() {
             return self.coerce(value, given, expected, id, ops);
         }
+        if !matches!(expected, SourceType::Sum { .. }) {
+            // Anything but a sum is passed in its registers as it is.
+            return Some(value.to_owned());
+        }
         let there = self.dependency_context(dependency)?;
+        if matches!(given, SourceType::Integer { .. }) {
+            return there.into_number_case(value, given, expected, id, ops);
+        }
         if matches!(given, SourceType::Sum { .. }) {
             if self.same_form_there(callee, given, expected)? {
                 return Some(value.to_owned());
