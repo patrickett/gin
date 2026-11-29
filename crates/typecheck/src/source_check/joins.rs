@@ -71,8 +71,7 @@ impl<'a> Checker<'a> {
             self.condition_syntax(&when.condition)?;
             self.charge(3)?;
             pending.push(EvalTask::Join(when, span, expected, true));
-            pending.push(leaf.right.task());
-            pending.push(EvalTask::Expression(leaf.left, None, false));
+            leaf.operands(pending);
             return Ok(());
         }
         let right = self.pop_operand(relation, values)?;
@@ -165,6 +164,7 @@ impl<'a> Checker<'a> {
                 && a.slots == b.slots
                 && a.materialized == b.materialized
                 && a.drained == b.drained
+                && a.stored == b.stored
                 && a.children.len() == b.children.len();
             if !same {
                 return Err(SourceCheckError::Unsupported);

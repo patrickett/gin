@@ -5,8 +5,8 @@
 //! only a capability that may be dropped allows that, as for a field). The array must be held
 //! exclusively: a `:` local, a `mut` parameter, or a handle made with `mut`. The value is viewed
 //! as the element type. Which element was written is not tracked, so what was known of the
-//! array's elements is forgotten. Raw memory behind a pointer is not this: it stays the
-//! library's indexed-memory trait and its instructions.
+//! array's elements is forgotten. A linear element of memory viewed from an address is written
+//! only in a function marked `#unchecked`, which takes the slot to be empty.
 use super::*;
 
 /// The local an indexed place starts at, and the fields between it and the first index.
@@ -47,6 +47,20 @@ impl<'a> Checker<'a> {
                 .is_some_and(|owner| self.proof.owners[owner].passing == calls::Passing::Mut);
         if !exclusive {
             return Err(SourceCheckError::Immutable);
+        }
+        // A linear value written into memory viewed from an address: the slot is taken to be
+        // empty, so the write ends nothing. Nothing here can prove that.
+        if let Some(element) = self.raw_linear_element(&assign.place)? {
+            self.raw_slot(&assign.place)?;
+            self.require_acceptance(assign.place.span_id, "moving a linear value into memory")?;
+            let value = self.evaluate(&assign.value, Some(element))?;
+            let value = self.view_as(value, element)?;
+            // The value is handed to the memory, as an argument is handed to an instruction.
+            if let Some(owner) = value.owner {
+                self.proof.owners[owner].drained = true;
+            }
+            self.release(value)?;
+            return self.record_write(root, fields);
         }
         // A known index into a named array is one of its exact slots.
         if matches!(select.base.value, Expr::Name(_)) {

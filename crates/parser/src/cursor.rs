@@ -75,6 +75,9 @@ pub(crate) struct Cursor<'source, 'cancel> {
     pub expression_layout_end: Option<usize>,
     /// The first operand of the next expression: a leading `is` test the caller already read.
     pub(crate) expression_seed: Option<crate::expr::Value>,
+    /// Whether the annotation being read is a field's or a parameter's, where `where` begins
+    /// its claims. On a result, `where` begins the function's contract instead.
+    pub(crate) claim_where: bool,
     pub spans: SpanTable,
     pub comments: Vec<Spanned<CommentKind>>,
     pub diagnostics: Vec<Diagnostic>,
@@ -121,6 +124,7 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
             position: 0,
             expression_layout_end: None,
             expression_seed: None,
+            claim_where: false,
             spans,
             comments: Vec::new(),
             diagnostics: Vec::new(),

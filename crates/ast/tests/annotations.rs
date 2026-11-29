@@ -5,7 +5,7 @@ fn at<T>(spans: &mut SpanTable, value: T, range: std::ops::Range<usize>) -> Span
 }
 
 fn refinement(spans: &mut SpanTable, start: usize) -> Spanned<Refinement> {
-    let and_keyword = spans.insert_range(start..start + 3);
+    let joiner = spans.insert_range(start..start + 3);
     let right = at(spans, Expr::Missing, start + 5..start + 5);
     let operator = at(spans, BinaryOperator::Less, start + 4..start + 5);
     let predicate = at(
@@ -13,14 +13,7 @@ fn refinement(spans: &mut SpanTable, start: usize) -> Spanned<Refinement> {
         RefinementPredicate::ImplicitComparison { operator, right },
         start + 4..start + 5,
     );
-    at(
-        spans,
-        Refinement {
-            and_keyword,
-            predicate,
-        },
-        start..start + 5,
-    )
+    at(spans, Refinement { joiner, predicate }, start..start + 5)
 }
 
 fn shape(spans: &mut SpanTable, kind: u8) -> (String, Spanned<Annotation>) {

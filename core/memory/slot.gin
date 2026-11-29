@@ -1,0 +1,33 @@
+use Address, Pointer
+
+--- Room for one `element` at an address, with nothing in it.
+Empty(element) has
+    #private
+    address Pointer(element) where address + #size(element) <= Address.max
+
+--- An `element` stored at an address.
+Full(element) has
+    #private
+    address Pointer(element) where address + #size(element) <= Address.max
+
+--- What `take` gives back: the value that was stored, and the room it left.
+Taken(element) has
+    value element
+    slot  Empty(element)
+
+--- Stores `value` in the room.
+#unchecked
+fill(element Type, slot Empty(element), value element) Full(element):
+    Empty(address) := slot
+    base: address
+    region: base as mut [element; 1]
+    region.[0] :: value
+    Full(address: address)
+
+--- Takes the stored value out, leaving the room empty.
+#unchecked
+take(element Type, slot Full(element)) Taken(element):
+    Full(address) := slot
+    base: address
+    region: base as mut [element; 1]
+    Taken(value: deref region.[0], slot: Empty(address: address))

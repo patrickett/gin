@@ -58,11 +58,6 @@ fn the_number_is_exact() {
 }
 
 #[test]
-fn a_pointer_is_a_register() {
-    check(&with("a() in 8 to 8: return #size(@Byte)")).unwrap();
-}
-
-#[test]
 fn a_type_parameter_is_some_positive_number() {
     check(&with(
         "Cell(element) has\n    value element\n\n    width() in 1 to 4611686018427387904: return #size(element)\n",

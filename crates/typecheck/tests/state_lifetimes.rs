@@ -158,7 +158,7 @@ fn repeated_checks_publish_identical_inspection_data() {
 #[test]
 fn earlier_function_facts_do_not_prove_a_later_functions_contract() {
     let text = "\
-first(left in 0 to 16, right in 0 to 16 and >= left) in 0 to 16 and >= left:
+first(left in 0 to 16, right in 0 to 16 where >= left) in 0 to 16 and >= left:
     return right
 second(left in 0 to 16, right in 0 to 16) in 0 to 16 and >= left:
     return right

@@ -596,7 +596,7 @@ fn a_record_up_to_sixteen_registers_travels_in_them_and_one_over_goes_by_address
     let text = emitted(&wide_record(17));
     assert!(
         text.contains("%arg0: i64, %sret0: i64")
-            && text.contains("llvm.intr.memcpy")
+            && text.contains("llvm.intr.memmove")
             && !text.contains("%arg0_16"),
         "{text}"
     );
@@ -637,24 +637,25 @@ fn a_mut_call_into_another_module_declares_the_extra_result() {
 }
 
 #[test]
-fn a_load_and_a_store_lower_to_typed_llvm_memory_operations() {
-    let source = "#unrestricted\nByte is in 0 to 255\n\n#load\nload(element Type, pointer ref @element, index in 0 to 15) element\n\n#store\nstore(element Type, pointer ref @element, index in 0 to 15, value element) ()\n\nswap(pointer ref @Byte, from in 0 to 15, into in 0 to 15):\n    value: load(Byte, pointer, from)\n    store(Byte, pointer, into, value)\n    return\n";
+fn a_read_and_a_write_through_an_address_lower_to_typed_llvm_memory_operations() {
+    let source = "#unrestricted\nByte is in 0 to 255\n\n#unrestricted\nAddress is in 0 to 18446744073709551615\n\n#unchecked\nswap(address Address, from in 0 to 15, into in 0 to 15):\n    region: address as mut [Byte; 16]\n    value: deref region.[from]\n    region.[into] :: value\n    return\n";
     let (_directory, path) = fixture(source);
     let output = command(&path).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     // A byte is eight bits in memory, widened to the register on a read and narrowed on a write.
     for expected in [
-        "llvm.getelementptr",
+        "func.func @swap(%arg0: i64, %arg1: i64, %arg2: i64)",
+        "llvm.inttoptr %arg0 : i64 to !llvm.ptr",
         "-> !llvm.ptr, i8",
-        "llvm.load %addr2 : !llvm.ptr -> i8",
+        "!llvm.ptr -> i8",
         "arith.extui",
         "arith.trunci",
-        "llvm.store %narrow5, %addr5 : i8, !llvm.ptr",
+        " : i8, !llvm.ptr",
     ] {
         assert!(stdout.contains(expected), "{expected}\n{stdout}");
     }
-    // A function that only checks (no `#load`) emits nothing of the kind.
+    // A function that touches no memory emits nothing of the kind.
     let (_directory, path) = fixture("answer() in 0 to 5: return 3\n");
     let stdout = String::from_utf8(command(&path).output().unwrap().stdout).unwrap();
     assert!(!stdout.contains("llvm.load") && !stdout.contains("llvm.store"));
@@ -797,16 +798,16 @@ Byte is in 0 to 255
 Bytes has
     len in 0 to 1000
     data ref [Byte; len]
-    at(self ref, index in 0 to 1000 and index < self.len) Byte:
+    at(self ref, index in 0 to 1000 where index < self.len) Byte:
         return deref self.data.[index]
-    peek(self ref, index in 0 to 1000 and index < self.len) ref Byte:
+    peek(self ref, index in 0 to 1000 where index < self.len) ref Byte:
         return ref self.data.[index]
 ";
 
 #[test]
 fn an_element_of_a_borrowed_array_lowers_to_a_typed_load() {
     let mlir = emitted(&format!(
-        "{VIEW}first(b ref Bytes and b.len > 0) Byte: return b.at(0)\n"
+        "{VIEW}first(b ref Bytes where b.len > 0) Byte: return b.at(0)\n"
     ));
     assert!(
         mlir.contains("(%arg0_0: i64, %arg0_1: i64, %arg1: i64)"),
@@ -816,14 +817,14 @@ fn an_element_of_a_borrowed_array_lowers_to_a_typed_load() {
     assert!(mlir.contains("llvm.load %addr"), "{mlir}");
     assert!(mlir.contains("!llvm.ptr -> i8"), "{mlir}");
     let peeked = emitted(&format!(
-        "{VIEW}first(b ref Bytes and b.len > 0) ref Byte: return b.peek(0)\n"
+        "{VIEW}first(b ref Bytes where b.len > 0) ref Byte: return b.peek(0)\n"
     ));
     assert!(peeked.contains("llvm.load"), "{peeked}");
 }
 
 #[test]
 fn an_unproved_index_never_reaches_lowering() {
-    let source = VIEW.replace(" and index < self.len", "");
+    let source = VIEW.replace(" where index < self.len", "");
     let (_directory, path) = fixture(&source);
     let output = command(&path).output().unwrap();
     assert!(!output.status.success(), "{output:?}");
@@ -835,17 +836,17 @@ fn an_unproved_index_never_reaches_lowering() {
 
 #[test]
 fn an_element_write_lowers_to_a_typed_store_and_a_mut_borrow_of_one_is_refused_by_name() {
-    let writer = "#unrestricted\nByte is in 0 to 255\nBytes has\n    len in 0 to 1000\n    data mut [Byte; len]\n    put(self mut, index in 0 to 1000 and index < self.len, value Byte):\n        self.data.[index] :: value\n        return\n";
+    let writer = "#unrestricted\nByte is in 0 to 255\nBytes has\n    len in 0 to 1000\n    data mut [Byte; len]\n    put(self mut, index in 0 to 1000 where index < self.len, value Byte):\n        self.data.[index] :: value\n        return\n";
     let mlir = emitted(writer);
     assert!(mlir.contains("llvm.store %narrow"), "{mlir}");
     assert!(mlir.contains("-> (i64, i64)"), "{mlir}");
     // Negative control: no bound, no store.
-    let unbounded = writer.replace(" and index < self.len", "");
+    let unbounded = writer.replace(" where index < self.len", "");
     let (_directory, path) = fixture(&unbounded);
     let output = command(&path).output().unwrap();
     assert!(!output.status.success(), "{output:?}");
     // A `mut` borrow of an element would hand out an address: refused, naming the construct.
-    let borrow = "#unrestricted\nByte is in 0 to 255\nBytes has\n    len in 0 to 1000\n    data mut [Byte; len]\n    slot(self mut, index in 0 to 1000 and index < self.len) mut Byte:\n        return mut self.data.[index]\n";
+    let borrow = "#unrestricted\nByte is in 0 to 255\nBytes has\n    len in 0 to 1000\n    data mut [Byte; len]\n    slot(self mut, index in 0 to 1000 where index < self.len) mut Byte:\n        return mut self.data.[index]\n";
     let (_directory, path) = fixture(borrow);
     let output = command(&path).output().unwrap();
     let text = format!(
@@ -905,7 +906,7 @@ fn a_for_loop_carries_a_record_and_its_invariant_gives_the_total_effect() {
     assert!(!command(&path).output().unwrap().status.success());
 }
 
-const SLOTTED_ARRAY: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    as_num(self) in 0 to 255: self\nBag has\n    storage [Byte; 8]\n\n    new() Self: return Self(storage: [0 as Byte; 8])\n\n    get(self ref, index in 0 to 7) Byte: return self.storage.[index]\n\n    put(self mut, index in 0 to 7, value Byte):\n        self.storage.[index] :: value\n        return\n\n    release(self):\n        Bag(storage) := self\n        for item in storage do\n            ()\n        return\n\n#entry\nstart() in 0 to 255:\n    b: Bag.new\n    b.put(3, 42 as Byte)\n    v: b.get(3)\n    b.release\n    return v.as_num\n";
+const SLOTTED_ARRAY: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    as_num(self) in 0 to 255: self\nBag has\n    storage [Byte; 8]\n\n    new() Self: return Self(storage: [0 as Byte; 8])\n\n    get(self ref, index in 0 to 7) Byte: return self.storage.[index]\n\n    put(self mut, index in 0 to 7, value Byte):\n        self.storage.[index] :: value\n        return\n\n    release(self):\n        Bag(storage) := self\n        return\n\n#entry\nstart() in 0 to 255:\n    b: Bag.new\n    b.put(3, 42 as Byte)\n    v: b.get(3)\n    b.release\n    return v.as_num\n";
 
 const SLOTTED_RECORD: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    as_num(self) in 0 to 255: self\n#unrestricted\nWide has\n    a0 in 0 to 1000\n    a1 in 0 to 1000\n    a2 in 0 to 1000\n    a3 in 0 to 1000\n    a4 in 0 to 1000\n    a5 in 0 to 1000\n    a6 in 0 to 1000\n    a7 in 0 to 1000\n    a8 in 0 to 1000\n    a9 in 0 to 1000\n    a10 in 0 to 1000\n    a11 in 0 to 1000\n    a12 in 0 to 1000\n    a13 in 0 to 1000\n    a14 in 0 to 1000\n    a15 in 0 to 1000\n    a16 in 0 to 1000\n    a17 in 0 to 1000\n    a18 in 0 to 1000\n    a19 in 0 to 1000\n\nmake(x in 0 to 100) Wide: return Wide(a0: x + 0, a1: x + 1, a2: x + 2, a3: x + 3, a4: x + 4, a5: x + 5, a6: x + 6, a7: x + 7, a8: x + 8, a9: x + 9, a10: x + 10, a11: x + 11, a12: x + 12, a13: x + 13, a14: x + 14, a15: x + 15, a16: x + 16, a17: x + 17, a18: x + 18, a19: x + 19)\n\ntotal(w ref Wide) in 0 to 2000: return w.a0 + w.a19\n\nbump(w mut Wide):\n    w.a5 :: 7\n    return\n\n#entry\nmain in 0 to 255:\n    w: make(3)\n    bump(w)\n    return (total(w) + w.a5 + w.a6) % 256\n";
 
@@ -983,12 +984,11 @@ fn a_record_wider_than_the_registers_round_trips_through_a_slot() {
     assert_eq!(run_status(small), Some(9));
 }
 
-const SLOT_OWNER: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    as_num(self) in 0 to 255: self\nBag has\n    storage [Byte; 8]\n\n    new() Self: return Self(storage: [0 as Byte; 8])\n\n    get(self ref, index in 0 to 7) Byte: return self.storage.[index]\n\n    put(self mut, index in 0 to 7, value Byte):\n        self.storage.[index] :: value\n        return\n\n    view(self ref) ref [Byte; 8]: return ref self.storage\n\n    address(self mut) @Byte: return #unchecked(self.storage as @Byte)\n\n    release(self):\n        Bag(storage) := self\n        for item in storage do\n            ()\n        return\n\n";
+const SLOT_OWNER: &str = "#unrestricted\nByte is in 0 to 255\n#unrestricted\nAddress is in 0 to 18446744073709551615\nByte has\n    as_num(self) in 0 to 255: self\nBag has\n    storage [Byte; 8]\n\n    new() Self: return Self(storage: [0 as Byte; 8])\n\n    get(self ref, index in 0 to 7) Byte: return self.storage.[index]\n\n    put(self mut, index in 0 to 7, value Byte):\n        self.storage.[index] :: value\n        return\n\n    view(self ref) ref [Byte; 8]: return ref self.storage\n\n    release(self):\n        Bag(storage) := self\n        return\n\n";
 
 /// The address of a slotted value is a loan on its owner: a view of the owned array cannot outlive
 /// it (used after the owner ends, or returned out of the function that owns it), and the owner
-/// cannot be moved while the view is held. (A raw pointer from `#unchecked(.. as @Byte)` is the
-/// library's trust, by design: no loan.)
+/// cannot be moved while the view is held.
 #[test]
 fn a_view_of_a_slotted_array_cannot_outlive_or_move_its_owner() {
     let cases = [
@@ -1005,7 +1005,7 @@ fn a_view_of_a_slotted_array_cannot_outlive_or_move_its_owner() {
             "source-check-",
         ),
         (
-            "#entry\nmain in 0 to 255:\n    b: Bag.new\n    b.release\n    q: b.address\n    return 0\n",
+            "#entry\nmain in 0 to 255:\n    b: Bag.new\n    b.release\n    q: b.get(0)\n    return 0\n",
             "use-after-move",
         ),
     ];

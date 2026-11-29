@@ -49,7 +49,7 @@ Private fields with an allocator module grant
 
 View(x) has
     #private(alloc)
-    address ref @x
+    address ref Pointer(x)
 
 ---
 
@@ -69,7 +69,8 @@ View(x) has
         (tag
           (reference_type
             (tag
-              (pointer_type
+              (type_application
+                (type_identifier)
                 (type_variable)))))))))
 
 ==================

@@ -4563,53 +4563,6 @@
     }
   },
   {
-    "type": "pointer_type",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": false,
-      "required": true,
-      "types": [
-        {
-          "type": "in_range_type",
-          "named": true
-        },
-        {
-          "type": "integer_domain_type",
-          "named": true
-        },
-        {
-          "type": "proof_result_type",
-          "named": true
-        },
-        {
-          "type": "proposition_type",
-          "named": true
-        },
-        {
-          "type": "sequence_type",
-          "named": true
-        },
-        {
-          "type": "tag",
-          "named": true
-        },
-        {
-          "type": "type_union",
-          "named": true
-        },
-        {
-          "type": "type_variable",
-          "named": true
-        },
-        {
-          "type": "unit_type",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
     "type": "predicate",
     "named": true,
     "fields": {},
@@ -6353,10 +6306,6 @@
       "required": true,
       "types": [
         {
-          "type": "pointer_type",
-          "named": true
-        },
-        {
           "type": "qualified_tag",
           "named": true
         },
@@ -6609,10 +6558,6 @@
           },
           {
             "type": "-",
-            "named": false
-          },
-          {
-            "type": "@",
             "named": false
           },
           {
@@ -8215,10 +8160,6 @@
   },
   {
     "type": "?",
-    "named": false
-  },
-  {
-    "type": "@",
     "named": false
   },
   {

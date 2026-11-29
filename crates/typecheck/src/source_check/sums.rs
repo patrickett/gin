@@ -66,7 +66,6 @@ impl<'a> Checker<'a> {
             | CheckedSourceInstanceHead::Slice
             | CheckedSourceInstanceHead::Sized => SourceType::Array { id },
             CheckedSourceInstanceHead::Sequence => SourceType::Sequence { id },
-            CheckedSourceInstanceHead::Pointer => SourceType::Pointer { id },
         }
     }
 
@@ -2008,6 +2007,8 @@ impl<'a> Checker<'a> {
     ) -> Result<calls::Function> {
         let outer = std::mem::take(&mut self.inferred_results);
         let previous = self.inferred_override.take();
+        let reached = std::mem::take(&mut self.reached);
+        let unreached = std::mem::take(&mut self.unreached);
         let mut checked = self.function_worlds_once(binding, parameters_max);
         if checked.is_ok() {
             checked = match self.joined_inferred_result(binding) {
@@ -2021,6 +2022,9 @@ impl<'a> Checker<'a> {
         }
         self.inferred_results = outer;
         self.inferred_override = previous;
+        self.report_unreached();
+        self.reached = reached;
+        self.unreached = unreached;
         checked
     }
 
@@ -2282,15 +2286,27 @@ impl<'a> Checker<'a> {
         }
         value = self.scalar_facts(value)?;
         value = self.convert_domain(value, expected)?;
+        value = self.view_of_length(value, expected)?;
         if let Err(error) = self.compatible(expected, value.ty) {
             if error != SourceCheckError::Type {
                 return Err(error);
             }
-            let detail = format!(
-                "{} is expected here, but this is {}",
-                self.type_phrase(expected),
-                self.value_phrase(value)
-            );
+            let detail = match self.view_length(value)? {
+                Some((lower, upper)) if lower == upper => format!(
+                    "{} is expected here, but this is a view of {lower} elements",
+                    self.type_phrase(expected),
+                ),
+                Some((lower, upper)) => format!(
+                    "{} is expected here, but this is a view whose length is only known to be \
+                     in {lower} to {upper}",
+                    self.type_phrase(expected),
+                ),
+                None => format!(
+                    "{} is expected here, but this is {}",
+                    self.type_phrase(expected),
+                    self.value_phrase(value)
+                ),
+            };
             return Err(self.explain(error, detail));
         }
         if let SourceType::Integer { lower, upper } = expected {
@@ -2579,7 +2595,11 @@ impl<'a> Checker<'a> {
                 if name == "_" {
                     // A field that is dropped must be droppable: a linear value is never
                     // silently discarded.
-                    if self.holds_linear(child) {
+                    let owed = child.owner.is_some_and(|owner| {
+                        let owner = &self.proof.owners[owner];
+                        !owner.unrestricted && !owner.droppable
+                    });
+                    if owed {
                         return Err(SourceCheckError::Unconsumed);
                     }
                     continue;
@@ -3776,6 +3796,7 @@ impl<'a> Checker<'a> {
         use aggregates::EvalTask;
         match task {
             EvalTask::Expression(..) => unreachable!("expression handled by evaluator"),
+            EvalTask::Relate(always) => self.proof.relate_always = always,
             EvalTask::LoopNext(frame) => self.loop_next(frame, pending, values)?,
             EvalTask::LoopEnd(iteration) => self.loop_end(iteration, pending, values)?,
             EvalTask::Sequence(count, expected) => {

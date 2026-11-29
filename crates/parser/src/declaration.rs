@@ -152,7 +152,10 @@ impl Cursor<'_, '_> {
         if self.at_end_restriction() {
             return Err(self.error("end restricts an owner input or local, not a result"));
         }
-        let annotation = self.parse_optional_annotation(parameters.is_some())?;
+        let outer = std::mem::replace(&mut self.claim_where, !result_header);
+        let annotation = self.parse_optional_annotation(parameters.is_some());
+        self.claim_where = outer;
+        let annotation = annotation?;
         let extra_results = self.parse_extra_results(parameters.is_some())?;
         let contract = self.parse_contract(result_header)?;
         self.require_grouped_claims(contract.as_ref())?;
@@ -189,7 +192,6 @@ impl Cursor<'_, '_> {
                         | Token::Ref
                         | Token::Mut
                         | Token::Own
-                        | Token::At
                         | Token::BracketOpen
                 )
             )
@@ -311,7 +313,6 @@ impl Cursor<'_, '_> {
                         | Token::Ref
                         | Token::Mut
                         | Token::Own
-                        | Token::At
                 )
             )
         {
@@ -498,7 +499,10 @@ impl Cursor<'_, '_> {
             };
             let parameter_start = name.span_id;
             let convention = self.parse_optional_convention()?;
-            let annotation = self.parse_optional_annotation(false)?;
+            let outer = std::mem::replace(&mut self.claim_where, true);
+            let annotation = self.parse_optional_annotation(false);
+            self.claim_where = outer;
+            let annotation = annotation?;
             let default = if self.current() == Some(Token::Colon) {
                 if annotation.is_some() {
                     return Err(self.error("typed parameter defaults are not supported"));
@@ -618,7 +622,6 @@ impl Cursor<'_, '_> {
                     | Token::Ref
                     | Token::Mut
                     | Token::Own
-                    | Token::At
                     | Token::ParenOpen
                     | Token::BracketOpen
             )

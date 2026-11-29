@@ -2,7 +2,7 @@ use super::*;
 
 const PACKETS: &str = concat!(
     "Box(element) has\n    #private\n    value element\n    lower in 0 to 9\n",
-    "    upper in 0 to 9 and >= lower and <= 8\n",
+    "    upper in 0 to 9 where >= lower and <= 8\n",
     "Empty has\n",
     "Pair has left Box(Empty), right Box(Empty)\n",
     "Sum is Empty or Pair\n",
@@ -86,8 +86,8 @@ fn validation_stages_ordered_fields_privacy_and_constraints_without_installing()
 #[test]
 fn later_constraint_failure_leaves_even_completed_packets_uninstalled() {
     let source = parser::parse_strict(concat!(
-        "First has value in 0 to 9 and >= 1\n",
-        "Second has value in 0 to 9 and >= absent\n",
+        "First has value in 0 to 9 where >= 1\n",
+        "Second has value in 0 to 9 where >= absent\n",
     ))
     .unwrap();
     let mut checker = prepared(&source);
@@ -113,7 +113,7 @@ fn all_annotation_errors_precede_any_constraint_errors() {
             SourceCheckError::Duplicate,
         ),
     ] {
-        let text = format!("First has value in 0 to 9 and >= absent\n{later}");
+        let text = format!("First has value in 0 to 9 where >= absent\n{later}");
         let source = parser::parse_strict(&text).unwrap();
         let mut checker = prepared(&source);
         assert_eq!(
@@ -130,7 +130,7 @@ fn all_annotation_errors_precede_any_constraint_errors() {
 #[test]
 fn quota_exhaustion_in_repeated_field_validation_precedes_constraint_lookup() {
     let source =
-        parser::parse_strict("Record has\n    #private\n    value in 0 to 9 and >= absent\n")
+        parser::parse_strict("Record has\n    #private\n    value in 0 to 9 where >= absent\n")
             .unwrap();
     let mut measured = prepared(&source);
     let start = measured.remaining;

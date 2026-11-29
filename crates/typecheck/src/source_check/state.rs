@@ -47,8 +47,6 @@ pub(super) struct ModuleState<'a> {
     pub(super) imported_names: std::collections::HashMap<symbols::Sym, usize>,
     /// Functions marked `#instruction`, with their mnemonics.
     pub(super) instructions: Vec<(&'a Binding, String)>,
-    /// Functions marked `#load` or `#store`.
-    pub(super) memory: Vec<(&'a Binding, MemoryOp)>,
     /// Variants a union declared itself: (union schema, bare name, layout). Not in
     /// `type_names`: a variant is found through its union.
     pub(super) union_variants: Vec<(usize, &'a str, usize)>,
@@ -461,6 +459,7 @@ mod tests {
         checker.compile_layouts(schemas);
         let before_layout = (checker.remaining, checker.flow_remaining);
         checker.validate_layouts().unwrap();
+        checker.validate_layout_claims().unwrap();
         assert!(checker.proof.next_identity > 0);
         assert!(checker.proof.owners.is_empty());
         assert!(checker.proof.facts.is_empty());

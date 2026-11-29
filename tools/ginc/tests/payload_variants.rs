@@ -120,3 +120,46 @@ fn the_payload_the_member_holds_is_read() {
     assert_eq!(run(SAME_WIDTH), Some(170));
     assert_eq!(run(MIXED_WIDTH), Some(73));
 }
+
+const GENERIC_MAKER: &str = "#unrestricted
+Small has value in 0 to 9
+Maybe(x) is .Some(x) or .None
+
+wrap(x Type, value x) Maybe(x): Maybe.Some(value)
+
+#entry
+start() in 0 to 255:
+    when wrap(Small, Small(value: 3)) is
+        .Some(held) then held.value
+        .None then 0
+";
+
+#[test]
+fn a_generic_function_builds_a_variant_of_a_generic_union() {
+    assert_eq!(run(GENERIC_MAKER), Some(3));
+}
+
+// The sum can reach 2^64, one past the domain, until the field's claim proves it fits.
+const FULL_WIDTH_SUM: &str = "#unrestricted
+Wide is in 0 to 18446744073709551615
+limit := 18446744073709551615
+
+#unrestricted
+Span has
+    start Wide
+    length Wide where start + length <= limit
+
+shorten(span Span) Span:
+    when span.length >= 1 then Span(start: span.start + 1, length: span.length - 1) else span
+
+#entry
+start() in 0 to 255:
+    span: shorten(Span(start: 5, length: 7))
+    length: when span.length = 6 then 6 else 0
+    when span.start = 6 then length + 6 else 0
+";
+
+#[test]
+fn a_sum_proved_to_fit_an_unsigned_register_is_kept_in_one() {
+    assert_eq!(run(FULL_WIDTH_SUM), Some(12));
+}

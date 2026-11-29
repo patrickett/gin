@@ -217,7 +217,6 @@ impl<'a> Checker<'a> {
         let signature = CheckedSourceFunction {
             provided_by: None,
             instruction: self.instruction_of(binding),
-            memory: self.memory_of(binding),
             literals: self
                 .proof
                 .literals
@@ -245,34 +244,6 @@ impl<'a> Checker<'a> {
             type_bounds: self.checked_type_bounds(),
             result,
         };
-        if let Some(op) = signature.memory {
-            // `load(element Type, pointer @element, index N) element`; `store` adds the value
-            // and answers nothing. The pointer and the index are values, the element a type.
-            let shape = match (op, positions.as_slice()) {
-                (
-                    MemoryOp::Load,
-                    [
-                        Parameter::Type,
-                        Parameter::Value(SourceType::Pointer { .. }),
-                        Parameter::Value(_),
-                    ],
-                ) => true,
-                (
-                    MemoryOp::Store,
-                    [
-                        Parameter::Type,
-                        Parameter::Value(SourceType::Pointer { .. }),
-                        Parameter::Value(_),
-                        Parameter::Value(_),
-                    ],
-                ) => signature.result == SourceType::Unit,
-                _ => false,
-            };
-            if !shape {
-                let detail = "`#load` marks `name(element Type, pointer @element, index N) element` and `#store` marks `name(element Type, pointer @element, index N, value element)`".to_owned();
-                return Err(self.explain(SourceCheckError::InstructionTarget, detail));
-            }
-        }
         let summary = self
             .proof
             .summary
@@ -531,6 +502,19 @@ impl<'a> Checker<'a> {
                 let expected = self.substitute(*template, &types)?;
                 *value = self.view_as(*value, expected)?;
             }
+            // What is lent `mut` must be writable: a `ref` borrow written out as the argument
+            // is not.
+            for (value, passing) in actual.iter().zip(&passing) {
+                let shared = value
+                    .borrow
+                    .and_then(|handle| self.loan_of(handle))
+                    .is_some_and(|loan| !loan.exclusive);
+                if *passing == Passing::Mut && shared {
+                    let detail = "a `mut` parameter is given a `ref` borrow, which cannot be \
+                                  written through";
+                    return Err(self.explain(SourceCheckError::BorrowConflict, detail.to_owned()));
+                }
+            }
             self.constraints(&constraints, &mut actual, false)?;
             let known = self.known_bound(interface.bound_query, &types);
             let result = match known {
@@ -540,14 +524,6 @@ impl<'a> Checker<'a> {
             self.note_call(expression, &types, result);
             let value = match known {
                 Some(exact) => exact,
-                // A `#load` makes a value of its element type from memory. For a type parameter
-                // no summary can invent one, so it is made here, under the same authority check
-                // as rebuilding a value from its address (a private representation of another
-                // module may not be forged). What the caller passes is its own type parameter.
-                None if interface.signature.memory == Some(MemoryOp::Load) => {
-                    self.load_access(result)?;
-                    self.apply_outcomes(&interface.summaries, &actual, &types)?
-                }
                 None => self.apply_outcomes(&interface.summaries, &actual, &types)?,
             };
             // A member's transitions are worked out from the values before the call.
@@ -784,8 +760,7 @@ impl<'a> Checker<'a> {
             SourceType::Aggregate { id }
             | SourceType::Sum { id }
             | SourceType::Array { id }
-            | SourceType::Sequence { id }
-            | SourceType::Pointer { id } => id,
+            | SourceType::Sequence { id } => id,
             _ => unreachable!("scalar substitution returned above"),
         };
         self.charge(1)?;
@@ -816,8 +791,7 @@ impl<'a> Checker<'a> {
                 SourceType::Aggregate { id }
                 | SourceType::Sum { id }
                 | SourceType::Array { id }
-                | SourceType::Sequence { id }
-                | SourceType::Pointer { id } => {
+                | SourceType::Sequence { id } => {
                     let head = self.module.instances[id as usize].head;
                     let count = self.module.instances[id as usize].arguments.len();
                     self.charge(count + 1)?;
@@ -876,16 +850,13 @@ impl<'a> Checker<'a> {
     /// Calls by name are strong edges: the callee must be checked first. Method and operator
     /// uses depend on a receiver type unknown here, so they are weak: advisory ordering
     /// that never blocks, since a false cycle between providers must not deadlock.
-    fn function_edges(
+    pub(super) fn function_edges(
         &mut self,
         binding: &'a Binding,
         own: usize,
     ) -> Result<(Vec<usize>, Vec<usize>)> {
         // A trait's bodiless method calls nothing: it is only a signature.
-        if self.instruction_of(binding).is_some()
-            || self.memory_of(binding).is_some()
-            || binding.value.is_none()
-        {
+        if self.instruction_of(binding).is_some() || binding.value.is_none() {
             return Ok((Vec::new(), Vec::new()));
         }
         let body = binding
@@ -1277,7 +1248,11 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        for _ in 0..count {
+        // A function a record's claim names is checked already (`resolve_later_terms`).
+        let unchecked = (0..count)
+            .filter(|&index| self.module.functions[index].is_none())
+            .count();
+        for _ in 0..unchecked {
             let Some(index) = ready.pop_first().or_else(|| relaxed.first().copied()) else {
                 return Err(SourceCheckError::Unsupported.into());
             };
@@ -1305,7 +1280,7 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    fn check_body(
+    pub(super) fn check_body(
         &mut self,
         binding: &FunctionDeclaration<'a>,
         index: usize,

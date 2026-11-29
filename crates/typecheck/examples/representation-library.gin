@@ -1,14 +1,17 @@
-Marker has
+#unrestricted
+Address is in 0 to 18446744073709551615
 
 Region has
     #private
-    address @Marker
+    address Address
 
-make_region(address @Marker) Region:
+make_region(address Address) Region:
     return Region(address: address)
 
-reconstruct_region(address @Region) Region:
-    return #unchecked(address as Region)
+#unchecked
+reconstruct_region(address Address) Region:
+    region: address as mut [Region; 1]
+    return deref region.[0]
 
 Account has
     #private
@@ -17,11 +20,15 @@ Account has
 make_account(balance in 0 to 16) Account:
     return Account(balance: balance)
 
-reconstruct_account(address @Account) Account:
-    return #unchecked(address as Account)
+#unchecked
+reconstruct_account(address Address) Account:
+    region: address as mut [Account; 1]
+    return deref region.[0]
 
 Public has
-    address @Marker
+    stamp in 0 to 16
 
-reconstruct_public(address @Public) Public:
-    return #unchecked(address as Public)
+#unchecked
+reconstruct_public(address Address) Public:
+    region: address as mut [Public; 1]
+    return deref region.[0]

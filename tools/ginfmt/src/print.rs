@@ -127,7 +127,7 @@ fn as_written(kind: K) -> bool {
 
 fn is_prefix(tokens: &[Tok], index: usize) -> bool {
     match tokens[index].kind {
-        K::At | K::Pound => true,
+        K::Pound => true,
         K::Minus => index == 0 || !operand_end(tokens[index - 1].kind),
         _ => false,
     }

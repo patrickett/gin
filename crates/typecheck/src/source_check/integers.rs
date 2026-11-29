@@ -1,5 +1,4 @@
 //! Finite literal cases and identity-keyed, body-derived scalar guards.
-use num_traits::ConstOne;
 
 use super::*;
 

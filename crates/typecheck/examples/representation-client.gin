@@ -1,4 +1,4 @@
-use demo.representation Marker, Region, make_region, reconstruct_region
+use demo.representation Address, Region, make_region, reconstruct_region
 
 Outer has
     region Region
@@ -10,9 +10,9 @@ unwrap(outer Outer) Region:
     Outer(region) := outer
     return region
 
-roundtrip(address @Marker) Region:
+roundtrip(address Address) Region:
     region: make_region(address)
     return unwrap(wrap(region))
 
-through_defining_factory(address @Region) Region:
+through_defining_factory(address Address) Region:
     return reconstruct_region(address)

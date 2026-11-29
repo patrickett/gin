@@ -19,7 +19,7 @@ FailingAllocator has Allocator
     reserve(self mut, capacity Count(x)) AllocationResult(x):
         error AllocError: AllocError.OutOfMemory
         return error
-    reclaim(self mut, storage Allocation(x) and storage.initialized_count = 0):
+    reclaim(self mut, storage Allocation(x) where storage.initialized_count = 0):
         global: GlobalAllocator()
         global.reclaim(storage)
         global.release
@@ -42,10 +42,10 @@ failed_allocation Byte:
         BoxFailure(failure) then recover(failure)
 TrackingAllocator has Allocator
     inner GlobalAllocator
-    reclaimed @Byte
-    released @Byte
+    reclaimed Pointer(Byte)
+    released Pointer(Byte)
     reserve(self mut, capacity Count(x)) AllocationResult(x): return self.inner.reserve(capacity)
-    reclaim(self mut, storage Allocation(x) and storage.initialized_count = 0):
+    reclaim(self mut, storage Allocation(x) where storage.initialized_count = 0):
         self.inner.reclaim(storage)
         pointer: self.reclaimed
         pointer.[0]:: Byte.replace(pointer.[0], 1)
@@ -84,7 +84,7 @@ main:
     recovered is in Byte: failed_allocation
     reclaimed Byte: 0
     released Byte: 0
-    tracked: unwrap_tracked(Box.new(Resource, Resource(value: 37), TrackingAllocator(inner: GlobalAllocator(), reclaimed: @reclaimed, released: @released)))
+    tracked: unwrap_tracked(Box.new(Resource, Resource(value: 37), TrackingAllocator(inner: GlobalAllocator(), reclaimed: reclaimed, released: released)))
     tracked.release
     reclaimed_value is in Byte: reclaimed
     released_value is in Byte: released

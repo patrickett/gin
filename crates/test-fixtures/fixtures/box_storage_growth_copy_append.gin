@@ -28,7 +28,7 @@ empty_append Status:
         AllocFailure(failure) then
             failure.release
             return 2
-append_empty(empty own List(Byte) and empty.length = 0) Status:
+append_empty(empty own List(Byte) where empty.length = 0) Status:
     attempt: List.with_capacity(Byte, 1)
     destination: when attempt is
         List(value) then value
@@ -40,7 +40,7 @@ append_empty(empty own List(Byte) and empty.length = 0) Status:
     result.release
     destination.release
     return 0
-list_growth(values own List(Byte) and values.length = 0) Status:
+list_growth(values own List(Byte) where values.length = 0) Status:
     for index in 0 to 39
         when values.length >= max_count then
             values.release

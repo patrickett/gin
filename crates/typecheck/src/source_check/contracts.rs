@@ -77,6 +77,10 @@ pub(super) enum Term {
         alignment: bool,
         ty: SourceType,
     },
+    /// A function of a type named in a record's claim (`Address.max`), by its place in
+    /// `later_terms`. Records are validated before any function can be evaluated, so the number
+    /// is put in afterwards (`resolve_later_terms`); no body ever sees this.
+    Later(u32),
 }
 
 #[derive(Debug, Clone)]
@@ -167,9 +171,9 @@ impl<'a> Checker<'a> {
         self.charge(refinements.len())?;
         for refinement in refinements {
             self.child(parent, refinement.span_id)?;
-            self.child(refinement.span_id, refinement.and_keyword)?;
+            self.child(refinement.span_id, refinement.joiner)?;
             self.child(refinement.span_id, refinement.predicate.span_id)?;
-            self.token(refinement.and_keyword, "and")?;
+            self.token(refinement.joiner, self.claim_keyword(refinement.joiner))?;
             let right = match &refinement.predicate.value {
                 RefinementPredicate::ImplicitComparison { operator, right } => {
                     self.comparison(operator)?;
@@ -257,8 +261,30 @@ impl<'a> Checker<'a> {
                 };
                 return Ok(Term::Slot(slot));
             }
-            if let Expr::Member { base, name } = &expression.value {
+            // `Address.max`, `Address.max()`: not a path from a parameter, so a number a type's
+            // function gives.
+            // The root must name a type: a misspelt parameter stays an unknown name.
+            let foreign = |member: &Expression| {
+                matches!(&member.value, Expr::Member { base, .. }
+                    if matches!(&base.value, Expr::Name(root)
+                        if !names.iter().any(|other| *other == root)
+                            && self.named_type(root).is_some()))
+            };
+            let called = matches!(&expression.value, Expr::Call { callee, arguments }
+                if arguments.value.is_empty() && foreign(callee));
+            let member = foreign(expression);
+            if let Expr::Member { base, name } = &expression.value
+                && !member
+            {
                 return self.path_term(expression, base, name, names);
+            }
+            if called || member {
+                if self.claim_schema.is_some() {
+                    self.charge(1)?;
+                    self.later_terms.push(expression);
+                    return Ok(Term::Later(self.later_terms.len() as u32 - 1));
+                }
+                return Ok(Term::Constant(self.type_function_number(expression)?));
             }
             // The pure expression evaluator rejects calls. Only literal constants are
             // admitted here; names and their negation cannot become captured metadata.
@@ -284,6 +310,135 @@ impl<'a> Checker<'a> {
             }
             return Ok(Term::Constant(value.lower));
         }
+    }
+
+    /// The one number `Type.function` gives, as `Address.max` does.
+    fn type_function_number(&mut self, expression: &'a Expression) -> Result<I256> {
+        let value = self.evaluate(expression, None)?;
+        let value = self.open_number(value)?;
+        if value.lower != value.upper {
+            self.culprit = Some(expression.span_id);
+            let detail = "a claim compares with a number known when it is compiled, and this \
+                          function does not give one"
+                .to_owned();
+            return Err(self.explain(SourceCheckError::Unsupported, detail));
+        }
+        Ok(value.lower)
+    }
+
+    /// Put the numbers in for the functions of types that record claims name. The function is
+    /// checked first when it has not been, so that it can be called.
+    pub(super) fn resolve_later_terms(
+        &mut self,
+        bindings: &[diagnostics::FunctionDeclaration<'a>],
+        parameters_max: u32,
+    ) -> diagnostics::DiagnosticResult<()> {
+        if self.later_terms.is_empty() {
+            return Ok(());
+        }
+        let mut numbers = Vec::new();
+        for expression in self.later_terms.clone() {
+            let number = self
+                .later_number(expression, bindings, parameters_max)
+                .map_err(|error| self.failure(error, expression.span_id))?;
+            numbers.push(number);
+        }
+        fn put(term: &mut Term, numbers: &[I256]) {
+            match term {
+                Term::Later(index) => *term = Term::Constant(numbers[*index as usize]),
+                Term::Arithmetic(_, left, right) => {
+                    put(left, numbers);
+                    put(right, numbers);
+                }
+                _ => {}
+            }
+        }
+        let local = self.module.schemas.len();
+        for layout in &mut self.module.layouts[..local] {
+            for constraint in &mut layout.constraints {
+                put(&mut constraint.right, &numbers);
+                if let Some(term) = &mut constraint.left_term {
+                    put(term, &numbers);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn later_number(
+        &mut self,
+        expression: &'a Expression,
+        bindings: &[diagnostics::FunctionDeclaration<'a>],
+        parameters_max: u32,
+    ) -> Result<I256> {
+        let member = match &expression.value {
+            Expr::Call { callee, .. } => callee,
+            _ => expression,
+        };
+        let Expr::Member { base, name } = &member.value else {
+            return Err(SourceCheckError::Malformed);
+        };
+        let Expr::Name(owner) = &base.value else {
+            return Err(SourceCheckError::Malformed);
+        };
+        if let Some(function) = self.lookup_method(owner, &name.value)?
+            && function < bindings.len()
+            && self.module.functions[function].is_none()
+        {
+            // What the function calls by name is checked before it, callees first, as the
+            // body checking that comes later would order them.
+            for index in self.callees_first(bindings, function)? {
+                self.check_body(&bindings[index], index, parameters_max)
+                    .map_err(|failure| failure.error)?;
+            }
+        }
+        self.proof.begin_body();
+        let number = self.type_function_number(expression);
+        self.proof.finish_layout_validation();
+        self.replay.finish_layout_validation();
+        number
+    }
+
+    /// `function` and the unchecked functions it calls by name, each after those it calls. A
+    /// function met again while its own callees are still being gathered is a cycle, which only
+    /// the ordered body checking can take apart: it is refused here.
+    fn callees_first(
+        &mut self,
+        bindings: &[diagnostics::FunctionDeclaration<'a>],
+        function: usize,
+    ) -> Result<Vec<usize>> {
+        let mut order = Vec::new();
+        let mut open = Vec::new();
+        let mut stack = vec![(function, None::<Vec<usize>>)];
+        while let Some((index, callees)) = stack.pop() {
+            self.charge(1)?;
+            match callees {
+                None => {
+                    if order.contains(&index) || self.module.functions[index].is_some() {
+                        continue;
+                    }
+                    if open.contains(&index) {
+                        let detail = "a function a claim names calls itself, directly or \
+                                      through others, so its number cannot be worked out first"
+                            .to_owned();
+                        return Err(self.explain(SourceCheckError::Unsupported, detail));
+                    }
+                    open.push(index);
+                    let (strong, _) = self.function_edges(bindings[index].binding, index)?;
+                    stack.push((index, Some(Vec::new())));
+                    for callee in strong.into_iter().rev() {
+                        if callee < bindings.len() && callee != index {
+                            stack.push((callee, None));
+                        }
+                    }
+                }
+                Some(_) => {
+                    open.retain(|other| *other != index);
+                    order.push(index);
+                }
+            }
+        }
+        Ok(order)
     }
 
     pub(super) fn constraints(

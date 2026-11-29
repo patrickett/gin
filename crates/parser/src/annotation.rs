@@ -23,6 +23,7 @@ impl Cursor<'_, '_> {
                 let end = bound.span_id;
                 self.node(Annotation::Bound { has_keyword, bound }, has_keyword, end)
             }
+            Some(Token::Where) if self.claim_where => self.parse_baseless_refinement()?,
             Some(Token::And) => self.parse_baseless_refinement()?,
             Some(
                 Token::Id
@@ -31,7 +32,6 @@ impl Cursor<'_, '_> {
                 | Token::Ref
                 | Token::Mut
                 | Token::Own
-                | Token::At
                 | Token::Dot
                 | Token::ParenOpen
                 | Token::BracketOpen,
@@ -45,7 +45,7 @@ impl Cursor<'_, '_> {
     }
 
     fn parse_baseless_refinement(&mut self) -> ParseResult<Spanned<Annotation>> {
-        assert_eq!(self.current(), Some(Token::And));
+        assert!(matches!(self.current(), Some(Token::And | Token::Where)));
         let start = self.tokens[self.position].span_id;
         let refinements = self.parse_domain_refinements(&mut DomainContext::Header)?;
         let end = refinements.last().expect("written and clause").span_id;
@@ -75,7 +75,10 @@ impl Cursor<'_, '_> {
         }
         let mut context = DomainContext::Header;
         let predicate = self.parse_domain_predicate(&mut context)?;
-        let refinements = self.parse_domain_refinements(&mut context)?;
+        let outer = std::mem::replace(&mut self.claim_where, false);
+        let refinements = self.parse_domain_refinements(&mut context);
+        self.claim_where = outer;
+        let refinements = refinements?;
         let end = refinements
             .last()
             .map_or(predicate.span_id, |clause| clause.span_id);
@@ -102,7 +105,12 @@ impl Cursor<'_, '_> {
     fn parse_expression_annotation(&mut self) -> ParseResult<Spanned<Annotation>> {
         let base = self.parse_header_part(ExpressionEnd::HeaderBase)?;
         let start = base.span_id;
-        if self.current() != Some(Token::And) {
+        let claimed = match self.current() {
+            Some(Token::Where) => self.claim_where,
+            Some(Token::And) => true,
+            _ => false,
+        };
+        if !claimed {
             return Ok(Spanned::new(Annotation::Expression(base), start));
         }
         let refinements = self.parse_domain_refinements(&mut DomainContext::Header)?;

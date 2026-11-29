@@ -10,8 +10,3 @@ Bytes is [Byte; 4]
 --   ^ hover: Bytes is [Byte; 4]
 --   ^ hover-range: 4:1-4:6
 -- clean
-
-Ptr is @Byte
--- @1 hover: Ptr is ptr(Byte)
--- @1 hover: size unavailable
--- @1 hover-range: 14:1-14:4

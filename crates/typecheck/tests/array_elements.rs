@@ -20,7 +20,7 @@ fn window(method: &str) -> String {
 #[test]
 fn a_borrow_of_an_element_below_the_length_is_accepted() {
     let source = window(
-        "peek(self ref, index in 0 to 100 and index < self.len) ref element:\n        return ref self.data.[index]",
+        "peek(self ref, index in 0 to 100 where index < self.len) ref element:\n        return ref self.data.[index]",
     );
     assert!(check(&source).is_ok(), "{:?}", check(&source));
 }
@@ -32,24 +32,25 @@ fn an_index_not_below_the_length_is_unproved() {
     );
     assert_eq!(check(&source), Err(SourceCheckError::Unproved));
     let at_length = window(
-        "peek(self ref, index in 0 to 100 and index <= self.len) ref element:\n        return ref self.data.[index]",
+        "peek(self ref, index in 0 to 100 where index <= self.len) ref element:\n        return ref self.data.[index]",
     );
     assert_eq!(check(&at_length), Err(SourceCheckError::Unproved));
 }
 
 #[test]
 fn a_linear_element_is_not_moved_out_by_index() {
-    let moved = window("steal(self ref and self.len > 0) element:\n        return self.data.[0]");
+    let moved = window("steal(self ref where self.len > 0) element:\n        return self.data.[0]");
     assert_eq!(check(&moved), Err(SourceCheckError::MoveOutOfBorrow));
-    let copied =
-        window("copy_out(self ref and self.len > 0) element:\n        return deref self.data.[0]");
+    let copied = window(
+        "copy_out(self ref where self.len > 0) element:\n        return deref self.data.[0]",
+    );
     assert_eq!(check(&copied), Err(SourceCheckError::MoveOutOfBorrow));
 }
 
 #[test]
 fn a_write_through_a_ref_view_is_refused() {
     let source = window(
-        "poke(self ref and self.len > 0, value element):\n        self.data.[0] :: value\n        return",
+        "poke(self ref where self.len > 0, value element):\n        self.data.[0] :: value\n        return",
     );
     assert!(check(&source).is_err(), "{:?}", check(&source));
 }

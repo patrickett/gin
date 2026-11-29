@@ -327,8 +327,7 @@ impl<'a> Checker<'a> {
                 if !frame.operands {
                     frame.operands = true;
                     pending.push(EvalTask::Cond(Box::new(frame)));
-                    pending.push(leaf.right.task());
-                    pending.push(EvalTask::Expression(leaf.left, None, false));
+                    leaf.operands(pending);
                     return Ok(());
                 }
                 self.cond_relation(&frame, leaf, detached, values)?
@@ -410,6 +409,12 @@ impl<'a> Checker<'a> {
         }
         let selected = self.choose(sides.len())?;
         if sides[selected] {
+            if frame.terms.len() == 1
+                && let Site::Chain { expression, index } = &frame.site
+                && let Expr::Chain(chain) = &expression.value
+            {
+                self.reach(chain.arms[*index].value.value.span_id);
+            }
             self.assume_relation(relation, left, right)?;
         } else {
             self.assume_relation(relation.negate(), left, right)?;

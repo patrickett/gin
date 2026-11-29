@@ -150,7 +150,6 @@ impl<'src> Lexer<'src> {
             b'\\' => TokenKind::SlashOr,
             b'^' => TokenKind::Caret,
             b'|' => TokenKind::Pipe,
-            b'@' => TokenKind::At,
             b'#' => TokenKind::Pound,
             b'?' => TokenKind::Question,
             b';' => TokenKind::ColonSemi,

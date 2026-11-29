@@ -85,12 +85,13 @@ fn a_dropped_value_inside_a_loop_or_branch_is_reported_once() {
 }
 
 #[test]
-fn a_list_on_its_own_line_is_unconsumed() {
+fn a_list_on_its_own_line_is_an_unused_value() {
     assert_eq!(
-        check(&format!(
+        unused(&format!(
             "f(x {N}) {N}:\n    y: x\n    [1, 2]\n    return y\n"
-        )),
-        Err(SourceCheckError::Unconsumed)
+        ))
+        .unwrap(),
+        ["[1, 2]"]
     );
 }
 

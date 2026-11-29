@@ -84,7 +84,7 @@ Off is in 0 to cap
 
 #[test]
 fn a_claim_on_a_domain_parameter_bounds_the_number_it_holds() {
-    let advance = "Off has\n    advance(self Self and self < cap) Off:\n        return ((position in Self: self) + 1) as Self\n";
+    let advance = "Off has\n    advance(self Self where self < cap) Off:\n        return ((position in Self: self) + 1) as Self\n";
     check(&format!("{OFFSET}{advance}")).unwrap();
     // Without the claim the successor of the largest offset is out of range.
     assert_eq!(
@@ -95,7 +95,7 @@ fn a_claim_on_a_domain_parameter_bounds_the_number_it_holds() {
     );
     // A caller must show the claim ...
     check(&format!(
-        "{OFFSET}{advance}\nstep(at Off and at < cap) Off: return Off.advance(at)\n"
+        "{OFFSET}{advance}\nstep(at Off where at < cap) Off: return Off.advance(at)\n"
     ))
     .unwrap();
     assert_eq!(
@@ -131,10 +131,10 @@ fn a_where_claim_reads_a_field_of_the_named_result() {
 
 #[test]
 fn a_claim_may_be_about_a_field_of_a_parameter() {
-    let head = "cap := 1024\n#unrestricted\nOff is in 0 to cap\n\nOff has\n    advance(self Self and self < cap) Off:\n        return ((next in Self: self) + 1) as Self\n\nBuf has\n    length Off\n\n    release(self):\n        Buf(length) := self\n        return\n\n";
+    let head = "cap := 1024\n#unrestricted\nOff is in 0 to cap\n\nOff has\n    advance(self Self where self < cap) Off:\n        return ((next in Self: self) + 1) as Self\n\nBuf has\n    length Off\n\n    release(self):\n        Buf(length) := self\n        return\n\n";
     // The claim is assumed inside the method and shown at each call.
     check(&format!(
-        "{head}    grow(buffer mut Self and buffer.length < cap):\n        buffer.length :: Off.advance(buffer.length)\n        return\n"
+        "{head}    grow(buffer mut Self where buffer.length < cap):\n        buffer.length :: Off.advance(buffer.length)\n        return\n"
     ))
     .unwrap();
     assert_eq!(
@@ -143,9 +143,9 @@ fn a_claim_may_be_about_a_field_of_a_parameter() {
         )),
         Err(SourceCheckError::Unproved)
     );
-    let grow = "    grow(buffer mut Self and buffer.length < cap):\n        return\n\n";
+    let grow = "    grow(buffer mut Self where buffer.length < cap):\n        return\n\n";
     check(&format!(
-        "{head}{grow}caller(buffer mut Buf and buffer.length < cap):\n    Buf.grow(buffer)\n    return\n"
+        "{head}{grow}caller(buffer mut Buf where buffer.length < cap):\n    Buf.grow(buffer)\n    return\n"
     ))
     .unwrap();
     assert_eq!(

@@ -129,6 +129,29 @@ pub(super) struct Leaf<'a> {
     pub relation: Relation,
 }
 
+impl<'a> Leaf<'a> {
+    /// The tasks that evaluate the two operands, left first.
+    ///
+    /// A sum or a difference compared here is related to its operands, so that what the
+    /// comparison tells is a fact about them: after `when start + length <= top`, a claim
+    /// `start + length <= top` is proved.
+    pub(super) fn operands(self, pending: &mut Vec<EvalTask<'a>>) {
+        let sum = |expression: &Expression| {
+            matches!(&expression.value, Expr::Binary { operator, .. }
+                if matches!(operator.value, BinaryOperator::Add | BinaryOperator::Subtract))
+        };
+        let related = sum(self.left) || matches!(self.right, Side::Expr(right) if sum(right));
+        if related {
+            pending.push(EvalTask::Relate(false));
+        }
+        pending.push(self.right.task());
+        pending.push(EvalTask::Expression(self.left, None, false));
+        if related {
+            pending.push(EvalTask::Relate(true));
+        }
+    }
+}
+
 /// Where a guard has got to: which comparison, and whether its operands are evaluated.
 #[derive(Clone, Copy)]
 pub(super) struct GuardStage {
@@ -458,8 +481,7 @@ impl<'a> Checker<'a> {
                 visited: true,
             };
             pending.push(EvalTask::Guard(when, span, expected, base, visited));
-            pending.push(leaf.right.task());
-            pending.push(EvalTask::Expression(leaf.left, None, false));
+            leaf.operands(pending);
             return Ok(());
         }
         let relation = leaf.relation;

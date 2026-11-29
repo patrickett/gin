@@ -15,7 +15,6 @@ use super::body::{
     CheckedSourceLoopCarry, InfixOperator,
 };
 use i256::I256;
-use num_traits::{ConstOne, ConstZero};
 
 /// A value the evaluator can hold: an exact integer, or a record of values in schema
 /// field order. Records are what Gin machine models are made of, so they are evaluated

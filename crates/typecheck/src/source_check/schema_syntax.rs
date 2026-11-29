@@ -14,8 +14,7 @@ impl<'a> Checker<'a> {
                 let directive = matches!(
                     item.value,
                     Item::Entry
-                        | Item::Load
-                        | Item::Store
+                        | Item::Unchecked
                         | Item::Wrap
                         | Item::Unrestricted
                         | Item::Instruction { .. }
@@ -79,7 +78,9 @@ impl<'a> Checker<'a> {
                     close,
                     ..
                 } => (hash, keyword, close),
-                FieldAttribute::Infix { .. } | FieldAttribute::Inline { .. } => {
+                FieldAttribute::Infix { .. }
+                | FieldAttribute::Inline { .. }
+                | FieldAttribute::Unchecked { .. } => {
                     return Err(SourceCheckError::Unsupported);
                 }
             };

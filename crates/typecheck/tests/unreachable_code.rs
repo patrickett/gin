@@ -55,3 +55,16 @@ fn a_dead_branch_does_not_change_the_live_one() {
     let source = "f(x in 0 to 9) in 4 to 4:\n  return when x < 0 then 1 else 4\n";
     assert!(check(source).is_ok(), "{:?}", check(source));
 }
+
+#[test]
+fn a_branch_some_path_runs_is_not_reported_for_the_paths_that_skip_it() {
+    // After the first `when`, one path knows `kept` is 0 and the other knows it is 1: each
+    // rules out one branch of the second `when`, and together they run both.
+    let local = "f(x in 0 to 9) in 0 to 19:\n  kept: when x < 5 then 0 else 1\n  return when kept = 0 then 5 else 15\n";
+    assert_eq!(unreachable_notes(&check(local).unwrap()), 0);
+    let called = "pick(x in 0 to 9) in 0 to 1:\n  return when x < 5 then 0 else 1\nf(x in 0 to 9) in 0 to 19:\n  kept: pick(x)\n  return when kept = 0 then 5 else 15\n";
+    assert_eq!(unreachable_notes(&check(called).unwrap()), 0);
+    // A branch no path runs is still reported, once.
+    let dead = "f(x in 0 to 9) in 0 to 19:\n  kept: when x < 5 then 0 else 1\n  return when kept = 2 then 5 else 15\n";
+    assert_eq!(unreachable_notes(&check(dead).unwrap()), 1);
+}

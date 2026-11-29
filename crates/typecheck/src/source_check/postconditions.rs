@@ -687,6 +687,20 @@ impl<'a> Checker<'a> {
             }
             return Ok(());
         };
+        // A view made for the call (`mut table.[0; 4]`) is no place to store into: what it
+        // was made from was already forgotten when it was lent.
+        let mut kept = Vec::new();
+        for effect in effects {
+            let (Effect::Set(path, _) | Effect::Forgotten(path)) = effect;
+            let place = arguments
+                .get(path.parameter as usize)
+                .ok_or(SourceCheckError::Malformed)?
+                .0;
+            if self.is_place(place)? {
+                kept.push(effect.clone());
+            }
+        }
+        let effects = kept.as_slice();
         // Every value is worked out from the state before the call, then all are stored.
         let mut sets = Vec::new();
         for effect in effects {

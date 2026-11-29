@@ -138,6 +138,22 @@ middle(n in 0 to 9) in 0 to 9:
 }
 
 #[test]
+fn a_conditional_value_takes_an_and_or_an_or_condition() {
+    // The arm taken when an `and` holds knows both comparisons: `n - 3` is proved in range.
+    let both = "\
+middle(n in 0 to 9) in 0 to 9: when n > 2 and n < 6 then n - 3 else 9
+";
+    run_every_input(both, "middle", |n| if n > 2 && n < 6 { n - 3 } else { 9 });
+    // The arm taken when an `or` fails knows neither holds: `n - 2` is proved in range.
+    let either = "\
+edge(n in 0 to 9) in 0 to 5: when n < 2 or n > 7 then 0 else n - 2
+";
+    run_every_input(either, "edge", |n| {
+        if !(2..=7).contains(&n) { 0 } else { n - 2 }
+    });
+}
+
+#[test]
 fn a_chain_of_joined_assignments_runs_in_order() {
     let source = "\
 chain(n in 0 to 9) in 0 to 9:

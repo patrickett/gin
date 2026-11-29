@@ -30,7 +30,7 @@ pub struct Cell {
     pub text: String,
     /// Spaces before the cell; ignored for the first cell of a line.
     pub gap: usize,
-    /// A unary operator (`-`, `@`, `#`): never a place to break.
+    /// A unary operator (`-`, `#`): never a place to break.
     pub prefix: bool,
 }
 

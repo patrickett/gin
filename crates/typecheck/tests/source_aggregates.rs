@@ -336,14 +336,14 @@ permute(element Type, triple Triple(element)) Triple(element):
 #[test]
 fn contradictory_entry_relations_cannot_make_a_body_valid() {
     rejects(
-        "bad(lower in 0 to 16, upper in 0 to 16 and >= lower and < lower) in 0 to 16:
+        "bad(lower in 0 to 16, upper in 0 to 16 where >= lower and < lower) in 0 to 16:
     return upper
 ",
         "Type",
     );
     let consistent = WINDOW.replacen(
-        "upper in 0 to 16 and >= lower) Window(element):",
-        "upper in 0 to 16 and >= lower and <= lower) Window(element):",
+        "upper in 0 to 16 where >= lower) Window(element):",
+        "upper in 0 to 16 where >= lower and <= lower) Window(element):",
         1,
     );
     accepts(&consistent);
@@ -365,7 +365,7 @@ fn an_owned_generic_payload_is_not_a_numeric_witness() {
     rejects(
         "Bad(element) has
     payload element
-    upper in 0 to 16 and >= payload
+    upper in 0 to 16 where >= payload
 ",
         "Type",
     );

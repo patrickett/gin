@@ -33,10 +33,8 @@ pub enum SourceCheckCode {
     Immutable,
     OverwriteLinear,
     BorrowEscape,
-    /// An unchecked operation is not inside `#unchecked(...)`.
+    /// An unchecked operation is in a function that is not marked `#unchecked`.
     MissingAcceptance,
-    /// `#unchecked(...)` surrounds no operation that skips a proof.
-    UnneededAcceptance,
     /// A function's callee outcomes multiply past the cap on combinations.
     WorldLimit,
     /// An explicit `#todo` hole: accepted, and runs until it is reached.
@@ -96,7 +94,6 @@ impl Code for SourceCheckCode {
             Self::OverwriteLinear => "overwrite-linear",
             Self::BorrowEscape => "borrow-escape",
             Self::MissingAcceptance => "missing-acceptance",
-            Self::UnneededAcceptance => "unneeded-acceptance",
             Self::WorldLimit => "world-limit",
             Self::Hole => "hole",
             Self::UnusedValue => "unused-value",
@@ -137,7 +134,6 @@ impl SourceCheckCode {
             Self::OverwriteLinear,
             Self::BorrowEscape,
             Self::MissingAcceptance,
-            Self::UnneededAcceptance,
             Self::WorldLimit,
             Self::Hole,
             Self::UnusedValue,

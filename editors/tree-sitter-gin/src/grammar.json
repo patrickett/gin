@@ -1187,8 +1187,13 @@
             "type": "CHOICE",
             "members": [
               {
-                "type": "SYMBOL",
-                "name": "refinement"
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "claim"
+                },
+                "named": true,
+                "value": "refinement"
               },
               {
                 "type": "BLANK"
@@ -1766,10 +1771,6 @@
         },
         {
           "type": "SYMBOL",
-          "name": "pointer_type"
-        },
-        {
-          "type": "SYMBOL",
           "name": "type_identifier"
         },
         {
@@ -1983,23 +1984,6 @@
           {
             "type": "STRING",
             "value": ")"
-          }
-        ]
-      }
-    },
-    "pointer_type": {
-      "type": "PREC_RIGHT",
-      "value": 0,
-      "content": {
-        "type": "SEQ",
-        "members": [
-          {
-            "type": "STRING",
-            "value": "@"
-          },
-          {
-            "type": "SYMBOL",
-            "name": "_type_hint"
           }
         ]
       }
@@ -2582,6 +2566,36 @@
             "type": "STRING",
             "value": "and"
           },
+          {
+            "type": "SYMBOL",
+            "name": "_claims"
+          }
+        ]
+      }
+    },
+    "claim": {
+      "type": "PREC_RIGHT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "STRING",
+            "value": "where"
+          },
+          {
+            "type": "SYMBOL",
+            "name": "_claims"
+          }
+        ]
+      }
+    },
+    "_claims": {
+      "type": "PREC_RIGHT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
           {
             "type": "CHOICE",
             "members": [
@@ -3730,8 +3744,13 @@
               "type": "CHOICE",
               "members": [
                 {
-                  "type": "SYMBOL",
-                  "name": "refinement"
+                  "type": "ALIAS",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "claim"
+                  },
+                  "named": true,
+                  "value": "refinement"
                 },
                 {
                   "type": "BLANK"
@@ -6080,10 +6099,6 @@
                 "content": {
                   "type": "CHOICE",
                   "members": [
-                    {
-                      "type": "STRING",
-                      "value": "@"
-                    },
                     {
                       "type": "STRING",
                       "value": "*"

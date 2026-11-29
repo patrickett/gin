@@ -22,10 +22,10 @@ View(element) has
 
 GatherPlan has
     length Count
-    first Count and < length
-    second Count and < length
-    third Count and < length
-    fourth Count and < length
+    first Count where < length
+    second Count where < length
+    third Count where < length
+    fourth Count where < length
 
     release(self):
         return
@@ -48,7 +48,7 @@ prepare(length Count, first Count, second Count, third Count, fourth Count) Plan
         return Rejected
     return Ready(plan: GatherPlan(length: length, first: first, second: second, third: third, fourth: fourth))
 
-read_first(plan ref GatherPlan, view ref View(Byte) and view.length = plan.length) Byte: return view.storage.[plan.first]
-read_second(plan ref GatherPlan, view ref View(Byte) and view.length = plan.length) Byte: return view.storage.[plan.second]
-read_third(plan ref GatherPlan, view ref View(Byte) and view.length = plan.length) Byte: return view.storage.[plan.third]
-read_fourth(plan ref GatherPlan, view ref View(Byte) and view.length = plan.length) Byte: return view.storage.[plan.fourth]
+read_first(plan ref GatherPlan, view ref View(Byte) where view.length = plan.length) Byte: return view.storage.[plan.first]
+read_second(plan ref GatherPlan, view ref View(Byte) where view.length = plan.length) Byte: return view.storage.[plan.second]
+read_third(plan ref GatherPlan, view ref View(Byte) where view.length = plan.length) Byte: return view.storage.[plan.third]
+read_fourth(plan ref GatherPlan, view ref View(Byte) where view.length = plan.length) Byte: return view.storage.[plan.fourth]

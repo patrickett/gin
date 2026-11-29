@@ -27,8 +27,7 @@ impl<'a> Checker<'a> {
     /// A place can only be reassigned through a `mut` parameter or a `:` local, whatever
     /// the value it is given; this is the first thing to say about an assignment.
     pub(super) fn require_assignable(&mut self, place: &'a Expression) -> Result<()> {
-        // An element of an array or of memory behind a pointer is a place, but writing one
-        // needs the memory model (what a pointer is, and what aliases it), which is not built.
+        // An element of an array is written by `element_write`, not as a field of a local.
         if Self::place_is_indexed(place) {
             return Err(SourceCheckError::Unsupported);
         }
@@ -154,13 +153,15 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Immutable);
         }
         let current = self.proof.names[index].1;
-        if current.owner.is_some() && !current.available {
+        // A place whose value was moved out is empty: storing into it whole fills it again.
+        let emptied = current.owner.is_some() && !current.available;
+        if emptied && !path.is_empty() {
             return Err(SourceCheckError::UseAfterMove);
         }
         self.record_write(root, path.iter().map(|field| field.value.clone()).collect())?;
         let Some((last, parents)) = path.split_last() else {
             // The whole local is replaced.
-            if self.holds_linear(current) {
+            if !emptied && self.holds_linear(current) {
                 return Err(SourceCheckError::OverwriteLinear);
             }
             let mut stored = value;
@@ -168,6 +169,15 @@ impl<'a> Checker<'a> {
                 stored.integer_domain = current.integer_domain;
             }
             stored.available = true;
+            // A value put back into an exclusive borrow belongs to the lender again.
+            if let (Some(place), Some(filled)) = (current.owner, stored.owner)
+                && emptied
+                && self.proof.owners[place].passing == calls::Passing::Mut
+            {
+                self.proof.owners[filled].passing = calls::Passing::Mut;
+                self.proof.owners[filled].live = false;
+                self.proof.owners[filled].stored = true;
+            }
             self.proof.names[index].1 = stored;
             return Ok(());
         };
@@ -309,6 +319,11 @@ impl<'a> Checker<'a> {
                 if let Some(owner) = value.owner {
                     self.forget_contents(owner);
                 }
+            }
+            // An array the callee wrote: the same array, whose elements are no longer known.
+            SourceType::Array { .. } => {
+                let owner = value.owner.ok_or(SourceCheckError::Type)?;
+                self.forget_contents(owner);
             }
             _ => return Err(SourceCheckError::Unsupported),
         }

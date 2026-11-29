@@ -194,10 +194,11 @@ impl Expander<'_> {
 
     fn node(&mut self, node: &Node) -> Result<Node, ArtifactError> {
         Ok(match node {
-            Node::Record(
-                tag @ (TY_AGGREGATE | TY_SUM | TY_ARRAY | TY_SEQUENCE | TY_POINTER),
-                fields,
-            ) if fields.len() == 1 => Node::Record(*tag, vec![self.instance(&fields[0])?]),
+            Node::Record(tag @ (TY_AGGREGATE | TY_SUM | TY_ARRAY | TY_SEQUENCE), fields)
+                if fields.len() == 1 =>
+            {
+                Node::Record(*tag, vec![self.instance(&fields[0])?])
+            }
             Node::Record(OUTPUT, fields) if fields.len() == 11 => {
                 let mut out: Vec<Node> = fields
                     .iter()
@@ -548,8 +549,8 @@ fn bounds(verdict: &mut Verdict, old: &Node, new: &Node) {
 
 fn function(verdict: &mut Verdict, old: &[Node], new: &[Node]) {
     let (Ok(s), Ok(t)) = (
-        record(&old[1], SIGNATURE, 12),
-        record(&new[1], SIGNATURE, 12),
+        record(&old[1], SIGNATURE, 11),
+        record(&new[1], SIGNATURE, 11),
     ) else {
         verdict.say(Compatibility::Unknown, "malformed signature");
         return;
@@ -559,20 +560,19 @@ fn function(verdict: &mut Verdict, old: &[Node], new: &[Node]) {
             verdict.say(Compatibility::Breaking, what.to_owned());
         }
     };
-    breaking(verdict, 0, "memory operation changed");
-    breaking(verdict, 1, "trait provision changed");
-    breaking(verdict, 2, "instruction changed");
-    breaking(verdict, 3, "literal parameters changed");
-    breaking(verdict, 4, "operator changed");
-    breaking(verdict, 7, "parameters changed");
-    breaking(verdict, 8, "`mut` parameters changed");
-    breaking(verdict, 11, "result type changed");
-    if s[9] != t[9] {
+    breaking(verdict, 0, "trait provision changed");
+    breaking(verdict, 1, "instruction changed");
+    breaking(verdict, 2, "literal parameters changed");
+    breaking(verdict, 3, "operator changed");
+    breaking(verdict, 6, "parameters changed");
+    breaking(verdict, 7, "`mut` parameters changed");
+    breaking(verdict, 10, "result type changed");
+    if s[8] != t[8] {
         verdict.say(Compatibility::Breaking, "generic parameters changed");
     } else {
-        bounds(verdict, &s[10], &t[10]);
+        bounds(verdict, &s[9], &t[9]);
     }
-    if old[2] != new[2] && s[7] == t[7] {
+    if old[2] != new[2] && s[6] == t[6] {
         verdict.say(Compatibility::Breaking, "parameters changed");
     }
     if old[3] != new[3] {

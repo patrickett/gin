@@ -9,10 +9,10 @@ use ast::{
 const SOURCE: &str = concat!(
     "--- hé 🦀\nState(element) has\n",
     "    capacity Count(element)\n",
-    "    initialized Count(element) and <= capacity\n",
-    "    inspect(self ref and self.initialized < self.capacity) Count(element):\n",
+    "    initialized Count(element) where <= capacity\n",
+    "    inspect(self ref where self.initialized < self.capacity) Count(element):\n",
     "        return self.initialized\n",
-    "probe(r mut Region(Item) and r.initialized < r.capacity) Int and >= 0: return 0\n",
+    "probe(r mut Region(Item) where r.initialized < r.capacity) Int and >= 0: return 0\n",
 );
 
 fn member(expression: &Expression, base_name: &str, member_name: &str) {
@@ -72,7 +72,7 @@ fn parameter_and_result_conditions_are_consumable_without_reparsing_text() {
     };
     assert_eq!(argument.value, Expr::Name("Item".into()));
     assert_eq!(refinements.len(), 1);
-    keyword(&file, refinements[0].value.and_keyword, "and");
+    keyword(&file, refinements[0].value.joiner, "where");
     explicit_comparison(&refinements[0].value.predicate.value, "r");
     let Annotation::Refined {
         base: Some(base),
@@ -134,10 +134,7 @@ fn field_and_receiver_subject_forms_remain_distinct() {
         panic!("bare-and receiver has no fabricated type");
     };
     explicit_comparison(&refinements[0].value.predicate.value, "self");
-    let offset = file
-        .span_table
-        .get(refinements[0].value.and_keyword)
-        .start();
+    let offset = file.span_table.get(refinements[0].value.joiner).start();
     let hit = file.node_at_offset(offset).unwrap();
     let owners: Vec<_> = hit.declarations.iter().map(|owner| owner.name).collect();
     assert_eq!(owners, ["State", "inspect"]);

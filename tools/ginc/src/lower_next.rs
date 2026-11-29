@@ -499,6 +499,38 @@ impl Context<'_> {
                         ),
                     }
                 }
+                CheckedSourceBodyKind::Load { pointer, index }
+                    if self.memory_element(&expr.ty).is_none() =>
+                {
+                    let (size, fields) = self.memory_record(&expr.ty)?;
+                    let base = self.record_address(
+                        id,
+                        values.get(*pointer as usize)?.as_ref()?,
+                        values.get(*index as usize)?.as_ref()?,
+                        size,
+                        ops,
+                    );
+                    let mut names = Vec::with_capacity(fields.len());
+                    for (k, (offset, bits, signed)) in fields.into_iter().enumerate() {
+                        let address = self.field_address(id, k, &base, offset, ops);
+                        let name = format!("%load{id}_{k}");
+                        if bits == 64 {
+                            ops.push(format!(
+                                "    {name} = llvm.load {address} : !llvm.ptr -> i64"
+                            ));
+                        } else {
+                            ops.push(format!(
+                                "    %raw{id}_{k} = llvm.load {address} : !llvm.ptr -> i{bits}"
+                            ));
+                            let extend = if signed { "arith.extsi" } else { "arith.extui" };
+                            ops.push(format!(
+                                "    {name} = {extend} %raw{id}_{k} : i{bits} to i64"
+                            ));
+                        }
+                        names.push(name);
+                    }
+                    (!names.is_empty()).then(|| names.join(", "))
+                }
                 CheckedSourceBodyKind::Load { pointer, index } => {
                     let (bits, signed) = self.memory_element(&expr.ty)?;
                     let address = self.memory_address(
@@ -521,6 +553,49 @@ impl Context<'_> {
                         ops.push(format!("    {name} = {extend} %raw{id} : i{bits} to i64"));
                     }
                     Some(name)
+                }
+                CheckedSourceBodyKind::Store {
+                    pointer,
+                    index,
+                    value,
+                } if self
+                    .memory_element(&body.expressions[*value as usize].ty)
+                    .is_none() =>
+                {
+                    let element = &body.expressions[*value as usize].ty;
+                    let (size, fields) = self.memory_record(element)?;
+                    let base = self.record_address(
+                        id,
+                        values.get(*pointer as usize)?.as_ref()?,
+                        values.get(*index as usize)?.as_ref()?,
+                        size,
+                        ops,
+                    );
+                    let stored = match values.get(*value as usize)? {
+                        Some(stored) => stored.split(", ").map(str::to_owned).collect(),
+                        None => Vec::new(),
+                    };
+                    if stored.len() != fields.len() {
+                        return None;
+                    }
+                    for (k, ((offset, bits, _), stored)) in
+                        fields.into_iter().zip(stored).enumerate()
+                    {
+                        let address = self.field_address(id, k, &base, offset, ops);
+                        if bits == 64 {
+                            ops.push(format!(
+                                "    llvm.store {stored}, {address} : i64, !llvm.ptr"
+                            ));
+                        } else {
+                            ops.push(format!(
+                                "    %narrow{id}_{k} = arith.trunci {stored} : i64 to i{bits}"
+                            ));
+                            ops.push(format!(
+                                "    llvm.store %narrow{id}_{k}, {address} : i{bits}, !llvm.ptr"
+                            ));
+                        }
+                    }
+                    None
                 }
                 CheckedSourceBodyKind::Store {
                     pointer,
@@ -976,8 +1051,11 @@ impl Context<'_> {
                     let x = values.get(*operand as usize)?.clone()?;
                     let bounds = (lower.to_i128()?, upper.to_i128()?);
                     if is_wide(operand_ty) {
-                        // Reducing a 128-bit number into the signed 64-bit range is cutting it.
-                        if bounds != (i128::from(i64::MIN), i128::from(i64::MAX)) {
+                        // Reducing a 128-bit number into a whole 64-bit range, signed or
+                        // unsigned, is cutting it: both keep the low 64 bits.
+                        if bounds != (i128::from(i64::MIN), i128::from(i64::MAX))
+                            && bounds != (0, i128::from(u64::MAX))
+                        {
                             return None;
                         }
                         let name = format!("%cut{id}");
@@ -1793,7 +1871,6 @@ impl Context<'_> {
     fn memory_element(&self, ty: &SourceType) -> Option<(u32, bool)> {
         let range = match ty {
             SourceType::Integer { lower, upper } => Some((*lower, *upper)),
-            SourceType::Pointer { .. } => return Some((64, false)),
             _ => {
                 let schema = self.domain_of(ty)?;
                 match self.file.aggregates.get(schema)?.fields.first()?.ty {
@@ -1822,6 +1899,88 @@ impl Context<'_> {
             .into_iter()
             .find(|bits| fits(*bits))
             .map(|bits| (bits, signed))
+    }
+
+    /// A record held in memory: its size in bytes, and the byte offset, width in bits and sign
+    /// of each number in it, laid out as `#size` and `#alignment` say. The numbers of a record
+    /// it holds follow in place, in field order, as they do in its registers.
+    fn memory_record(&self, ty: &SourceType) -> Option<(u64, Vec<(u64, u32, bool)>)> {
+        let (size, _) = typecheck::layout_in_file(self.file, *ty)?;
+        let mut fields = Vec::new();
+        self.memory_fields(ty, 0, &mut fields)?;
+        Some((size, fields))
+    }
+
+    fn memory_fields(
+        &self,
+        ty: &SourceType,
+        base: u64,
+        fields: &mut Vec<(u64, u32, bool)>,
+    ) -> Option<()> {
+        let SourceType::Aggregate { id } = ty else {
+            return None;
+        };
+        let CheckedSourceInstanceHead::Nominal { schema } =
+            self.file.instances.get(*id as usize)?.head
+        else {
+            return None;
+        };
+        let aggregate = self.file.aggregates.get(schema as usize)?;
+        if aggregate.kind != AggregateKind::Record {
+            return None;
+        }
+        let mut offset = base;
+        for field in &aggregate.fields {
+            let (bytes, alignment) = typecheck::layout_in_file(self.file, field.ty)?;
+            offset = offset.next_multiple_of(alignment);
+            match self.memory_element(&field.ty) {
+                Some((bits, signed)) if bytes * 8 == u64::from(bits) => {
+                    fields.push((offset, bits, signed));
+                }
+                Some(_) => return None,
+                None => self.memory_fields(&field.ty, offset, fields)?,
+            }
+            offset += bytes;
+        }
+        Some(())
+    }
+
+    /// The address of record `index` of `pointer`, where each record takes `size` bytes.
+    fn record_address(
+        &self,
+        id: usize,
+        pointer: &str,
+        index: &str,
+        size: u64,
+        ops: &mut Vec<String>,
+    ) -> String {
+        ops.push(format!(
+            "    %base{id} = llvm.inttoptr {pointer} : i64 to !llvm.ptr"
+        ));
+        ops.push(format!("    %size{id} = arith.constant {size} : i64"));
+        ops.push(format!("    %at{id} = arith.muli {index}, %size{id} : i64"));
+        ops.push(format!(
+            "    %addr{id} = llvm.getelementptr %base{id}[%at{id}] : (!llvm.ptr, i64) -> !llvm.ptr, i8"
+        ));
+        format!("%addr{id}")
+    }
+
+    /// The address of the field `offset` bytes into the record at `base`.
+    fn field_address(
+        &self,
+        id: usize,
+        field: usize,
+        base: &str,
+        offset: u64,
+        ops: &mut Vec<String>,
+    ) -> String {
+        ops.push(format!(
+            "    %off{id}_{field} = arith.constant {offset} : i64"
+        ));
+        ops.push(format!(
+            "    %addr{id}_{field} = llvm.getelementptr {base}[%off{id}_{field}] : (!llvm.ptr, i64) -> !llvm.ptr, i8"
+        ));
+        format!("%addr{id}_{field}")
     }
 
     /// The address of element `index` of `pointer`, an `i64` register holding an address.
@@ -1982,7 +2141,8 @@ impl Context<'_> {
         let fields = aggregate.fields.iter();
         fields
             .map(|field| {
-                self.machine_type(&field.ty)?;
+                // A number, or a borrowed array, which is its address.
+                (self.field_width(field)? == 1).then_some(())?;
                 field.register.as_deref()
             })
             .collect()
@@ -2819,8 +2979,6 @@ impl Context<'_> {
         integer_type(ty)
             .or_else(|| self.domain_of(ty).map(|_| "i64"))
             .or_else(|| self.tagged(ty).then_some("i64"))
-            // A raw address is one register.
-            .or_else(|| matches!(ty, SourceType::Pointer { .. }).then_some("i64"))
     }
 
     /// A record with no fields and no parameters: nothing to carry but its identity.
@@ -2925,8 +3083,7 @@ impl Context<'_> {
             SourceType::Aggregate { id }
             | SourceType::Sum { id }
             | SourceType::Array { id }
-            | SourceType::Sequence { id }
-            | SourceType::Pointer { id } => *id,
+            | SourceType::Sequence { id } => *id,
             _ => return None,
         };
         let instance = self.file.instances.get(id as usize)?;
@@ -2948,7 +3105,6 @@ impl Context<'_> {
             }
             CheckedSourceInstanceHead::Slice => format!("[{}]", parts.first()?),
             CheckedSourceInstanceHead::Sequence => format!("({})", parts.join(", ")),
-            CheckedSourceInstanceHead::Pointer => format!("*{}", parts.first()?),
             CheckedSourceInstanceHead::Sized => return None,
         })
     }
@@ -3528,7 +3684,7 @@ fn copy_bytes(name: &str, source: &str, target: &str, bytes: u64, ops: &mut Vec<
     ops.push(format!(
         "    %cpn{name} = llvm.mlir.constant({bytes} : i64) : i64"
     ));
-    ops.push(format!("    \"llvm.intr.memcpy\"(%cpt{name}, %cps{name}, %cpn{name}) <{{isVolatile = false}}> : (!llvm.ptr, !llvm.ptr, i64) -> ()"));
+    ops.push(format!("    \"llvm.intr.memmove\"(%cpt{name}, %cps{name}, %cpn{name}) <{{isVolatile = false}}> : (!llvm.ptr, !llvm.ptr, i64) -> ()"));
 }
 
 /// A shift by 64 or more bits is undefined in the machine: the amount must be provably below
@@ -3788,8 +3944,7 @@ fn spell(file: &CheckedSourceFile, ty: SourceType) -> String {
         SourceType::Aggregate { id }
         | SourceType::Sum { id }
         | SourceType::Array { id }
-        | SourceType::Sequence { id }
-        | SourceType::Pointer { id } => {
+        | SourceType::Sequence { id } => {
             let Some(instance) = file.instances.get(id as usize) else {
                 return "?".to_owned();
             };
@@ -3810,7 +3965,6 @@ fn spell(file: &CheckedSourceFile, ty: SourceType) -> String {
                     format!("[{}; {extent}]", args.join(", "))
                 }
                 CheckedSourceInstanceHead::Sequence => format!("seq({})", args.join(", ")),
-                CheckedSourceInstanceHead::Pointer => format!("ptr({})", args.join(", ")),
                 _ => "array".to_owned(),
             }
         }

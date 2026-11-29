@@ -182,3 +182,17 @@ fn dangling_attribute_commas_are_rejected() {
         assert!(parser::parse_strict(source).is_err(), "{source:?}");
     }
 }
+
+#[test]
+fn an_unchecked_method_marker_is_its_own_keyword() {
+    let source = "Thing has\n    #unchecked\n    poke(self ref) Int: return 1\n    #inline\n    peek(self ref) Int: return 1\n";
+    let file = parser::parse_strict(source).unwrap();
+    let at = |word: &str| {
+        file.node_at_offset(source.find(word).unwrap() + 1)
+            .unwrap()
+            .node
+            .kind
+    };
+    assert!(matches!(at("unchecked"), SyntaxNodeKind::UncheckedKeyword));
+    assert!(matches!(at("inline"), SyntaxNodeKind::InlineKeyword));
+}

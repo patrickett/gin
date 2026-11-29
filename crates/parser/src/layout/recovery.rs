@@ -103,10 +103,9 @@ impl<'tokens> RecoveryIndex<'tokens> {
     fn has_header_modifier(&self, index: usize, source: &str, spans: &SpanTable) -> bool {
         self.tokens[index].value == Token::Id
             && self.tokens.get(index + 1).is_some_and(|token| {
-                matches!(
-                    token.value,
-                    Token::Own | Token::Ref | Token::Mut | Token::At
-                ) || (token.value == Token::Id && spans.get(token.span_id).extract(source) == "end")
+                matches!(token.value, Token::Own | Token::Ref | Token::Mut)
+                    || (token.value == Token::Id
+                        && spans.get(token.span_id).extract(source) == "end")
             })
     }
 
@@ -180,7 +179,6 @@ impl<'tokens> RecoveryIndex<'tokens> {
                         | Token::Own
                         | Token::Ref
                         | Token::Mut
-                        | Token::At
                         | Token::ParenOpen
                         | Token::BracketOpen
                 )

@@ -138,7 +138,7 @@ fn malformed_manual_nodes_fail_without_panics() {
 #[test]
 fn exposes_verified_domains() {
     let source =
-        parser::parse_strict("f(value in 0 to 16 and >= 8) in 8 to 16: return value\n").unwrap();
+        parser::parse_strict("f(value in 0 to 16 where >= 8) in 8 to 16: return value\n").unwrap();
     let checked = check_file(&source, Limits::default()).unwrap();
     let domain = SourceType::Integer {
         lower: 8.into(),

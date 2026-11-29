@@ -123,7 +123,7 @@ fn calls_transfer_inputs_and_returned_children_without_duplication_or_drop() {
     let library = library();
     for text in [
         "use demo.window Window, make_window, take_window
-bad(item Type, value item, lo in 0 to 16, hi in 0 to 16 and >= lo) item:
+bad(item Type, value item, lo in 0 to 16, hi in 0 to 16 where >= lo) item:
     first: make_window(item, value, lo, hi)
     second: make_window(item, value, lo, hi)
     return take_window(item, second)
@@ -217,7 +217,7 @@ fn a_signature_or_an_invalid_owned_body_cannot_publish_an_interface() {
 fn client_names_do_not_capture_library_nominal_types_or_metatype_roles() {
     let library = library();
     let spoof = "use demo.window make_window
-Window(item) has payload item, lower in 0 to 16, upper in 0 to 16 and >= lower
+Window(item) has payload item, lower in 0 to 16, upper in 0 to 16 where >= lower
 spoof(item Type, value item) Window(item): return make_window(item, value, 0, 0)
 ";
     rejects("app.client", spoof, &[&library], "Type");
@@ -456,7 +456,7 @@ consume(marker Marker, value in 0 to 0) in 0 to 0:
         "bad(marker Marker) out in 0 to 0 where out = consume(marker, 0):
     return 0
 ",
-        "bad(value in 0 to 0 and >= consume(Marker(), 0)) in 0 to 0: return value\n",
+        "bad(value in 0 to 0 where >= consume(Marker(), 0)) in 0 to 0: return value\n",
         "bad(value in 0 to 0) in 0 to 0 and >= consume(Marker(), 0): return value\n",
         "bad(value in 0 to 0) out in 0 to 0 where out = consume(Marker(), 0): return value\n",
     ] {

@@ -201,8 +201,6 @@ struct Frame {
     layout_end: bool,
     /// A group or call opened within a written cast target.
     type_prefixes: bool,
-    /// A group opened within an argument; type/value roles are resolved later.
-    pointer_arguments: bool,
     /// `(name in Domain: <here>)`: the binding written before the value of a group.
     bind: Option<Box<BindHead>>,
 }
@@ -226,7 +224,6 @@ impl Frame {
             arguments_depth: 0,
             layout_end: false,
             type_prefixes: false,
-            pointer_arguments: false,
             bind: None,
         }
     }
@@ -253,10 +250,6 @@ impl Frame {
                 .operators
                 .last()
                 .is_some_and(|operator| matches!(operator.value, ReductionOperator::Cast))
-    }
-
-    fn allows_pointer_arguments(&self) -> bool {
-        self.pointer_arguments || matches!(self.kind, FrameKind::Call { .. })
     }
 
     fn expression_started(&self) -> bool {
@@ -641,20 +634,11 @@ impl Cursor<'_, '_> {
         {
             return self.parse_unary_prefix(frame);
         }
-        if self.current() == Some(Token::At) && frame.allows_pointer_arguments() {
+        if type_prefixes && matches!(self.current(), Some(Token::Ref | Token::Mut | Token::Own)) {
             return self.parse_type_prefix(frame);
         }
-        if type_prefixes
-            && matches!(
-                self.current(),
-                Some(Token::Ref | Token::Mut | Token::Own | Token::At)
-            )
-        {
-            return self.parse_type_prefix(frame);
-        }
-        // In a value position `ref place` and `mut place` create a borrow of the place, and
-        // `@place` a raw pointer to it.
-        if borrows && matches!(self.current(), Some(Token::Ref | Token::Mut | Token::At)) {
+        // In a value position `ref place` and `mut place` create a borrow of the place.
+        if borrows && matches!(self.current(), Some(Token::Ref | Token::Mut)) {
             return self.parse_type_prefix(frame);
         }
         let value = self.parse_atom()?;
@@ -808,7 +792,6 @@ impl Cursor<'_, '_> {
         let open = self.advance()?.span_id;
         let parent = frames.last_mut().expect("root frame remains");
         let type_prefixes = parent.allows_type_prefixes();
-        let pointer_arguments = parent.allows_pointer_arguments();
         let kind = if parent.needs_operand() {
             FrameKind::Group(open)
         } else {
@@ -822,10 +805,13 @@ impl Cursor<'_, '_> {
             && self.peek(1) == Some(Token::In);
         let mut frame = Frame::new(kind);
         frame.type_prefixes = type_prefixes;
-        frame.pointer_arguments = pointer_arguments;
         if binds {
             let name = self.parse_name()?;
-            let Some(annotation) = self.parse_optional_annotation(false)? else {
+            // A binding inside an expression is no field or parameter, wherever it is written.
+            let outer = std::mem::replace(&mut self.claim_where, false);
+            let annotation = self.parse_optional_annotation(false);
+            self.claim_where = outer;
+            let Some(annotation) = annotation? else {
                 return Err(self.error("expected a domain after `in`"));
             };
             if self.current() != Some(Token::Colon) {
@@ -961,14 +947,9 @@ impl Cursor<'_, '_> {
             && matches!(&frame.kind, FrameKind::Call { .. })
             && matches!(self.current(), Some(Token::Id))
             && match self.peek(1) {
-                Some(
-                    Token::Tag
-                    | Token::Ref
-                    | Token::Mut
-                    | Token::Own
-                    | Token::At
-                    | Token::BracketOpen,
-                ) => true,
+                Some(Token::Tag | Token::Ref | Token::Mut | Token::Own | Token::BracketOpen) => {
+                    true
+                }
                 Some(Token::Id | Token::In) => in_type,
                 _ => false,
             }

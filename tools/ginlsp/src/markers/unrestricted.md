@@ -2,8 +2,11 @@ Lets values of a type be copied and dropped freely, like plain numbers.
 
 Without it a type is *linear*: every value must be consumed exactly once. It cannot be copied
 and cannot be silently discarded, so the checker can prove that whatever a value owns is
-released. Integers and text are always unrestricted; pointers, arrays and generic values are
+released. Integers and text are always unrestricted; arrays and generic values are
 always linear.
+
+An array whose elements are unrestricted has nothing to end, so it may go out of scope
+unused. It is still moved and never copied: a copy of an array is written out.
 
 With `#unrestricted`, a value can be used any number of times, or not at all, and `[value; n]`
 may repeat it. A domain's number becomes open, so any code can compute with it (`b + 1`), and

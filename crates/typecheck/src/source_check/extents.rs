@@ -120,6 +120,50 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The bounds of the length of `value` when it is a view: an array whose length belongs to
+    /// the value and not to its type.
+    pub(super) fn view_length(&mut self, value: Value) -> Result<Option<(I256, I256)>> {
+        let SourceType::Array { id } = value.ty else {
+            return Ok(None);
+        };
+        if self.module.instances[id as usize].head != CheckedSourceInstanceHead::Slice {
+            return Ok(None);
+        }
+        let Some(identity) = value
+            .owner
+            .and_then(|owner| self.proof.owners[owner].extent)
+        else {
+            return Ok(None);
+        };
+        self.scalar_bounds(identity).map(Some)
+    }
+
+    /// A view going where `[element; n]` is expected is one when its length is proved to be `n`.
+    pub(super) fn view_of_length(
+        &mut self,
+        mut value: Value,
+        expected: SourceType,
+    ) -> Result<Value> {
+        let (SourceType::Array { id: wanted }, SourceType::Array { id: held }) =
+            (expected, value.ty)
+        else {
+            return Ok(value);
+        };
+        let wanted = &self.module.instances[wanted as usize];
+        let held = &self.module.instances[held as usize];
+        let CheckedSourceInstanceHead::Array { extent } = wanted.head else {
+            return Ok(value);
+        };
+        if held.head != CheckedSourceInstanceHead::Slice || held.arguments != wanted.arguments {
+            return Ok(value);
+        }
+        let extent = I256::from(extent);
+        if self.view_length(value)? == Some((extent, extent)) {
+            value.ty = expected;
+        }
+        Ok(value)
+    }
+
     pub(super) fn extent_of(&mut self, value: Value) -> Result<Extent> {
         self.charge(1)?;
         let SourceType::Array { id } = value.ty else {
@@ -347,8 +391,8 @@ impl<'a> Checker<'a> {
     /// * the address is read from a place (a field of the receiver, a local), and the array
     ///   borrows that place's root: while it lives nothing can use the root in a conflicting way;
     /// * `mut` needs a place that may be lent `mut`, so a `ref` view is never turned into one;
-    /// * the source is a pointer or an unrestricted domain over a number (an origin), never a
-    ///   plain number or a linear domain;
+    /// * the source is an unrestricted domain over a number (an origin), never a plain number
+    ///   or a linear domain;
     /// * `n` is a number in scope; the array's extent is that number.
     ///
     /// `None` leaves any other cast to the ordinary rules.
@@ -394,7 +438,6 @@ impl<'a> Checker<'a> {
         }
         let source = self.project_place(value)?;
         let origin = match source.ty {
-            SourceType::Pointer { .. } => true,
             ty if self.is_open_domain(ty) => {
                 self.capability_of(ty) == Capability::Unrestricted
                     && self.domain_bounds_of(ty).is_some_and(|(lower, upper)| {
@@ -404,7 +447,9 @@ impl<'a> Checker<'a> {
             _ => false,
         };
         if !origin {
-            let detail = "only an address (a pointer or an unrestricted origin domain) can be viewed as an array".to_owned();
+            let detail =
+                "only an address (an unrestricted domain over a number) can be viewed as an array"
+                    .to_owned();
             return Err(self.explain(SourceCheckError::Type, detail));
         }
         let element = self.cast_target(&array.elements[0])?;
@@ -431,12 +476,51 @@ impl<'a> Checker<'a> {
         } else {
             calls::Passing::Ref
         };
+        let memory = self.view_memory(source, count, element)?;
+        self.views_apart(handle, exclusive, memory)?;
+        let loan = &mut self.proof.owners[handle.owner].lent[handle.index as usize];
+        loan.raw = true;
+        loan.memory = memory;
         view.borrow = Some(handle);
         Ok(Some(view))
     }
 }
 
 impl<'a> Checker<'a> {
+    /// The address a view of `count` elements at `address` starts at, and the address just past
+    /// its end. `None` when the size of an element is not defined or the end is out of range.
+    fn view_memory(
+        &mut self,
+        address: Value,
+        count: Value,
+        element: SourceType,
+    ) -> Result<Option<(Value, Value)>> {
+        let size = match element {
+            SourceType::Generic { .. } => self.layout_query(element, false)?,
+            _ => match self.layout_of(element)? {
+                Some((size, _)) => Value::integer(size, size),
+                None => return Ok(None),
+            },
+        };
+        let start = self.domain_number(address)?;
+        let start = self.ensure_identity(start)?;
+        let related = self.proof.relate_always;
+        self.proof.relate_always = true;
+        // One byte each: the count is the bytes, the very number the caller's facts speak of.
+        let bytes = if size.lower == I256::ONE && size.upper == I256::ONE {
+            Ok(count)
+        } else {
+            self.arithmetic(CheckedArithmetic::Multiply, count, size)
+        };
+        let end = bytes.and_then(|bytes| self.arithmetic(CheckedArithmetic::Add, start, bytes));
+        self.proof.relate_always = related;
+        match end {
+            Ok(end) => Ok(Some((start, self.ensure_identity(end)?))),
+            Err(SourceCheckError::Budget) => Err(SourceCheckError::Budget),
+            Err(_) => Ok(None),
+        }
+    }
+
     /// A text literal where a read-only view of bytes is wanted: `len` and `data ref [Byte; len]`,
     /// the shape of `SliceView(Byte)`. The literal is the one array whose address and exact length
     /// the compiler knows, so no acceptance is needed: the view's length is the literal's byte

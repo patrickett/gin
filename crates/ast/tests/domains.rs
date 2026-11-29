@@ -127,11 +127,11 @@ fn refined_file() -> SourceFile {
         source,
         "< limit",
     );
-    let and_keyword = located(&mut spans, (), source, "and").span_id;
+    let joiner = located(&mut spans, (), source, "and").span_id;
     let first = located(
         &mut spans,
         Refinement {
-            and_keyword,
+            joiner,
             predicate: implicit,
         },
         source,
@@ -173,13 +173,10 @@ fn explicit_refinement(spans: &mut SpanTable, source: &str) -> Spanned<Refinemen
         "self > floor",
     );
     let second_start = source.rfind("and").unwrap();
-    let and_keyword = spans.insert_range(second_start..second_start + 3);
+    let joiner = spans.insert_range(second_start..second_start + 3);
     located(
         spans,
-        Refinement {
-            and_keyword,
-            predicate,
-        },
+        Refinement { joiner, predicate },
         source,
         "and self > floor",
     )

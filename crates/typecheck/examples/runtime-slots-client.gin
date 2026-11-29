@@ -1,5 +1,4 @@
-use example.slots TakeResult, Slot
-use example.slots take_slot, fill_slot, pack_slot, unpack_slot
+use example.slots Slot, TakeResult, fill_slot, pack_slot, take_slot, unpack_slot
 
 roundtrip(element Type, slot Slot(element)) Slot(element):
     holder: pack_slot(element, slot)

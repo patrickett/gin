@@ -122,7 +122,7 @@ fn a_linear_value_cannot_be_overwritten() {
 const BOUNDS: &str = "\
 Bounds has
   lower in 0 to 16
-  upper in 0 to 16 and >= lower
+  upper in 0 to 16 where >= lower
 ";
 
 #[test]

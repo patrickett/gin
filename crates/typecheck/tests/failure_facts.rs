@@ -1,7 +1,6 @@
 //! A failure names the exact expression being checked and the facts proved in scope; a hole
 //! names the facts that hold where it stands (the guards taken to reach it included).
 use i256::I256;
-use num_traits::ConstZero;
 use typecheck::{
     Limits, SourceCheckError, SourceCheckFailure, SourceCheckNoteKind, SourceFact,
     check_module_diagnostic,

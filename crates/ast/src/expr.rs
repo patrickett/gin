@@ -34,8 +34,7 @@ pub enum Expr {
         right: Box<Expression>,
     },
     /// `#name`, a compile-time query: `#size(x)` is a call of it and `#target.triple` a member
-    /// of it. Which queries exist is the checker's to say, including `#unchecked(value)`, the
-    /// writer's acceptance that the operation `value` performs stops being proved.
+    /// of it. Which queries exist is the checker's to say.
     Query {
         hash: SpanId,
         name: Name,

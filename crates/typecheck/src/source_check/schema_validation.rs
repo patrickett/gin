@@ -279,7 +279,9 @@ impl<'a> Checker<'a> {
                     self.token(hash, "#")?;
                     self.keyword(keyword, "register")?;
                 }
-                FieldAttribute::Infix { .. } | FieldAttribute::Inline { .. } => {
+                FieldAttribute::Infix { .. }
+                | FieldAttribute::Inline { .. }
+                | FieldAttribute::Unchecked { .. } => {
                     return Err(SourceCheckError::Unsupported);
                 }
             }
@@ -335,14 +337,5 @@ impl<'a> Checker<'a> {
             .iter()
             .find(|(marked, _)| std::ptr::eq(*marked, binding));
         marked.map(|(_, text)| text.clone())
-    }
-
-    /// The memory operation `#load` or `#store` defines `binding` as, when it does.
-    pub(super) fn memory_of(&self, binding: &'a Binding) -> Option<MemoryOp> {
-        self.module
-            .memory
-            .iter()
-            .find(|(marked, _)| std::ptr::eq(*marked, binding))
-            .map(|(_, op)| *op)
     }
 }

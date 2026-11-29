@@ -20,10 +20,10 @@ fn layouts_are_acyclic_even_when_unused_or_generic() {
 #[test]
 fn lazy_layouts_still_validate_unused_immediate_scalar_contracts() {
     for text in [
-        "Bad(element) has payload element, upper in 0 to 16 and >= payload\n",
-        "Bad has lower in 8 to 10, upper in 0 to 3 and >= lower\n",
+        "Bad(element) has payload element, upper in 0 to 16 where >= payload\n",
+        "Bad has lower in 8 to 10, upper in 0 to 3 where >= lower\n",
         concat!(
-            "Bad(element) has payload element, upper in 0 to 16 and >= payload\n",
+            "Bad(element) has payload element, upper in 0 to 16 where >= payload\n",
             "Outer(element) has nested Bad(element)\n",
         ),
     ] {
@@ -82,16 +82,18 @@ fn moved_aliases_and_discarded_values_remain_accounted() {
 fn entry_relations_use_identity_transitivity_and_consistency() {
     assert!(
         run(concat!(
-            "f(a in 0 to 16, b in 0 to 16 and >= a, c in 0 to 16 and >= b)",
+            "f(a in 0 to 16, b in 0 to 16 where >= a, c in 0 to 16 where >= b)",
             " in 0 to 16 and >= a:\n  return c\n"
         ))
         .is_ok()
     );
     assert_eq!(
-        run("f(a in 0 to 16, b in 0 to 16 and >= a, c in 0 to 16 and >= b and < a): return\n"),
+        run("f(a in 0 to 16, b in 0 to 16 where >= a, c in 0 to 16 where >= b and < a): return\n"),
         Err(SourceCheckError::Type)
     );
-    assert!(run("f(a in 0 to 16, b in 0 to 16 and >= a) in 0 to 16 and <= b: return a\n").is_ok());
+    assert!(
+        run("f(a in 0 to 16, b in 0 to 16 where >= a) in 0 to 16 and <= b: return a\n").is_ok()
+    );
 }
 
 #[test]

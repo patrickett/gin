@@ -133,15 +133,19 @@ fn opaque_forwarding_preserves_fresh_empty_and_unmaterialized_records() {
         "Empty has\n",
         "Pair has left Empty, right Empty\n",
         "make() Pair: return Pair(left: Empty(), right: Empty())\n",
-        "lazy(address @Pair) Pair: return #unchecked(address as Pair)\n",
+        "#unrestricted\nAddress is in 0 to 18446744073709551615\n",
+        "#unchecked\n",
+        "lazy(address Address) Pair:\n",
+        "    region: address as mut [Pair; 1]\n",
+        "    return deref region.[0]\n",
         "identity(element Type, value element) element: return value\n",
     ))
     .unwrap();
     let library = check_module("library", &source, &[], crate::Limits::default()).unwrap();
     let source = parser::parse_strict(concat!(
-        "use library Pair, make, lazy, identity\n",
+        "use library Pair, Address, make, lazy, identity\n",
         "made() Pair: return identity(Pair, make())\n",
-        "rebuilt(address @Pair) Pair: return identity(Pair, lazy(address))\n",
+        "rebuilt(address Address) Pair: return identity(Pair, lazy(address))\n",
     ))
     .unwrap();
     let client = check_module("client", &source, &[&library], crate::Limits::default()).unwrap();

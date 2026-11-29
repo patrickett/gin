@@ -2,11 +2,10 @@
 //! sits on, known at check time like `#target.register_bits`.
 //!
 //! A domain takes the fewest whole machine bytes (1, 2, 4, 8, 16, 32) its range needs, signed
-//! when it reaches below zero; a pointer takes a register; a record places its fields in order,
+//! when it reaches below zero; a record places its fields in order,
 //! each on its own alignment, and rounds up to the largest. For a type parameter nothing is
 //! known yet: the query is some positive number, and a bound that must hold for every type has
 //! to hold for all of them. Sums and arrays are not defined here yet.
-use num_traits::ConstOne;
 
 use super::range_bounds::bytes_for;
 use super::*;
@@ -23,10 +22,6 @@ impl<'a> Checker<'a> {
             SourceType::Unit => Ok(Some((I256::ZERO, I256::ONE))),
             SourceType::Integer { lower, upper } => {
                 let bytes = I256::from(bytes_for(lower, upper));
-                Ok(Some((bytes, bytes)))
-            }
-            SourceType::Pointer { .. } => {
-                let bytes = I256::from(self.target.register_bits / 8);
                 Ok(Some((bytes, bytes)))
             }
             SourceType::Aggregate { id } => {
@@ -102,8 +97,8 @@ impl<'a> Checker<'a> {
 }
 
 /// `(size, alignment)` in bytes of a type of an instantiated file, by the same rule as
-/// `layout_of`: a domain takes the fewest whole bytes its range needs, a pointer a register
-/// (8), a record its fields in order each on its alignment. `None` where the checker defines
+/// `layout_of`: a domain takes the fewest whole bytes its range needs, a record its fields in
+/// order each on its alignment. `None` where the checker defines
 /// no layout (sums, arrays).
 pub fn layout_in_file(file: &CheckedSourceFile, ty: SourceType) -> Option<(u64, u64)> {
     match ty {
@@ -112,7 +107,6 @@ pub fn layout_in_file(file: &CheckedSourceFile, ty: SourceType) -> Option<(u64, 
             let bytes = u64::from(bytes_for(lower, upper));
             Some((bytes, bytes))
         }
-        SourceType::Pointer { .. } => Some((8, 8)),
         SourceType::Aggregate { id } => {
             let CheckedSourceInstanceHead::Nominal { schema } =
                 file.instances.get(id as usize)?.head

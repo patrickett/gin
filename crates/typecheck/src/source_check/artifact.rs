@@ -94,7 +94,6 @@ const HEAD_ARRAY: u64 = 41;
 const HEAD_SLICE: u64 = 42;
 const HEAD_SIZED: u64 = 43;
 const HEAD_SEQUENCE: u64 = 44;
-const HEAD_POINTER: u64 = 45;
 // Types.
 const TY_UNIT: u64 = 50;
 const TY_TEXT: u64 = 51;
@@ -104,7 +103,6 @@ const TY_AGGREGATE: u64 = 54;
 const TY_SUM: u64 = 55;
 const TY_ARRAY: u64 = 56;
 const TY_SEQUENCE: u64 = 57;
-const TY_POINTER: u64 = 58;
 // Claim terms.
 const TERM_SLOT: u64 = 60;
 const TERM_CONSTANT: u64 = 61;
@@ -216,7 +214,6 @@ pub fn artifact_tag_name(tag: u64) -> Option<&'static str> {
         HEAD_SLICE => "slice",
         HEAD_SIZED => "sized",
         HEAD_SEQUENCE => "sequence",
-        HEAD_POINTER => "pointer",
         TY_UNIT => "unit",
         TY_TEXT => "text",
         TY_INTEGER => "integer",
@@ -225,7 +222,6 @@ pub fn artifact_tag_name(tag: u64) -> Option<&'static str> {
         TY_SUM => "sum",
         TY_ARRAY => "array-type",
         TY_SEQUENCE => "sequence-type",
-        TY_POINTER => "pointer-type",
         TERM_SLOT => "slot",
         TERM_CONSTANT => "constant-term",
         TERM_NUMBER => "number",
@@ -336,7 +332,6 @@ stable_enum!(enc_infix, dec_infix, InfixOperator {
     InfixOperator::GreaterOrEqual = 10, InfixOperator::BitAnd = 11, InfixOperator::BitOr = 12,
     InfixOperator::BitXor = 13, InfixOperator::ShiftLeft = 14, InfixOperator::ShiftRight = 15,
 });
-stable_enum!(enc_memory, dec_memory, MemoryOp { MemoryOp::Load = 1, MemoryOp::Store = 2 });
 stable_enum!(enc_capability, dec_capability, Capability { Capability::Linear = 1, Capability::Unrestricted = 2 });
 stable_enum!(enc_kind, dec_kind, AggregateKind { AggregateKind::Record = 1, AggregateKind::Sum = 2, AggregateKind::Domain = 3 });
 stable_enum!(enc_borrowing, dec_borrowing, Borrowing {
@@ -345,6 +340,7 @@ stable_enum!(enc_borrowing, dec_borrowing, Borrowing {
 stable_enum!(enc_borrow, dec_borrow, BorrowKind { BorrowKind::Shared = 1, BorrowKind::Exclusive = 2 });
 stable_enum!(enc_disposition, dec_disposition, Disposition {
     Disposition::Scalar = 1, Disposition::Returned = 2, Disposition::Unpacked = 3, Disposition::Ended = 4,
+    Disposition::Stored = 5,
 });
 stable_enum!(enc_passing, dec_passing, Passing { Passing::Owner = 1, Passing::End = 2, Passing::Ref = 3, Passing::Mut = 4 });
 stable_enum!(enc_decline, dec_decline, DeclineKind {
@@ -523,7 +519,6 @@ impl<'m> Table<'m> {
             CheckedSourceInstanceHead::Slice => Node::record(HEAD_SLICE, Vec::new()),
             CheckedSourceInstanceHead::Sized => Node::record(HEAD_SIZED, Vec::new()),
             CheckedSourceInstanceHead::Sequence => Node::record(HEAD_SEQUENCE, Vec::new()),
-            CheckedSourceInstanceHead::Pointer => Node::record(HEAD_POINTER, Vec::new()),
         };
         let number = self.instances.len() as u64;
         self.instances
@@ -546,7 +541,6 @@ impl<'m> Table<'m> {
             SourceType::Sum { id } => Node::record(TY_SUM, vec![self.instance(id)]),
             SourceType::Array { id } => Node::record(TY_ARRAY, vec![self.instance(id)]),
             SourceType::Sequence { id } => Node::record(TY_SEQUENCE, vec![self.instance(id)]),
-            SourceType::Pointer { id } => Node::record(TY_POINTER, vec![self.instance(id)]),
         }
     }
 
@@ -577,6 +571,7 @@ impl<'m> Table<'m> {
             Term::Layout { alignment, ty } => {
                 Node::record(TERM_LAYOUT, vec![Node::Bool(*alignment), self.ty(*ty)])
             }
+            Term::Later(_) => unreachable!("replaced by its number before any body is checked"),
         }
     }
 
@@ -842,7 +837,6 @@ impl<'m> Table<'m> {
         let signature = Node::record(
             SIGNATURE,
             vec![
-                Node::option(s.memory, enc_memory),
                 Node::option(s.provided_by.as_deref(), Node::text),
                 Node::option(s.instruction.as_deref(), Node::text),
                 texts(&s.literals),
@@ -2083,9 +2077,6 @@ impl Build<'_> {
                 Node::Record(HEAD_SEQUENCE, head) if head.is_empty() => {
                     CheckedSourceInstanceHead::Sequence
                 }
-                Node::Record(HEAD_POINTER, head) if head.is_empty() => {
-                    CheckedSourceInstanceHead::Pointer
-                }
                 _ => return Err(shape("type head")),
             };
             // An argument names only entries before this one, so the table has no cycle.
@@ -2140,7 +2131,6 @@ impl Build<'_> {
                 | CheckedSourceInstanceHead::Slice
                 | CheckedSourceInstanceHead::Sized => kind == TY_ARRAY,
                 CheckedSourceInstanceHead::Sequence => kind == TY_SEQUENCE,
-                CheckedSourceInstanceHead::Pointer => kind == TY_POINTER,
             };
             if fits {
                 Ok(id)
@@ -2168,9 +2158,6 @@ impl Build<'_> {
             TY_ARRAY => SourceType::Array { id: id(TY_ARRAY)? },
             TY_SEQUENCE => SourceType::Sequence {
                 id: id(TY_SEQUENCE)?,
-            },
-            TY_POINTER => SourceType::Pointer {
-                id: id(TY_POINTER)?,
             },
             _ => return Err(shape("type")),
         })
@@ -2400,21 +2387,20 @@ impl Build<'_> {
 
     fn function(&self, node: &Node, which: Which) -> Result<(String, Function), ArtifactError> {
         let fields = record(node, FUNCTION, 14)?;
-        let s = record(&fields[1], SIGNATURE, 12)?;
+        let s = record(&fields[1], SIGNATURE, 11)?;
         let signature = CheckedSourceFunction {
-            memory: optional(&s[0], dec_memory)?,
-            provided_by: optional(&s[1], string)?,
-            instruction: optional(&s[2], string)?,
-            literals: each(&s[3], string)?,
-            infix: optional(&s[4], dec_infix)?,
-            private: boolean(&s[5])?,
-            name: string(&s[6])?,
+            provided_by: optional(&s[0], string)?,
+            instruction: optional(&s[1], string)?,
+            literals: each(&s[2], string)?,
+            infix: optional(&s[3], dec_infix)?,
+            private: boolean(&s[4])?,
+            name: string(&s[5])?,
             span: SpanId::INVALID,
-            parameters: each(&s[7], |ty| self.ty(ty, which))?,
-            mutated: each(&s[8], small)?,
-            type_parameters: each(&s[9], string)?,
-            type_bounds: each(&s[10], |bound| optional(bound, string))?,
-            result: self.ty(&s[11], which)?,
+            parameters: each(&s[6], |ty| self.ty(ty, which))?,
+            mutated: each(&s[7], small)?,
+            type_parameters: each(&s[8], string)?,
+            type_bounds: each(&s[9], |bound| optional(bound, string))?,
+            result: self.ty(&s[10], which)?,
         };
         let parameters = each(&fields[2], |node| match node {
             Node::Record(PARAMETER_TYPE, parts) if parts.is_empty() => Ok(Parameter::Type),

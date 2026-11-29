@@ -226,7 +226,7 @@ fn a_sum_member_is_written_by_its_member_name() {
     });
 }
 
-const MEMORY: &str = "#unrestricted\nByte is in 0 to 255\n\n#load\nload(element Type, pointer ref @element, index in 0 to 15) element\n\n#store\nstore(element Type, pointer ref @element, index in 0 to 15, value element) ()\n\n";
+const MEMORY: &str = "#unrestricted\nByte is in 0 to 255\n\n#unrestricted\nAddress is in 0 to 18446744073709551615\n\n";
 
 #[test]
 fn raw_memory_is_refused_by_name_until_memory_is_byte_addressed() {
@@ -235,7 +235,9 @@ fn raw_memory_is_refused_by_name_until_memory_is_byte_addressed() {
         "{MEMORY}peek(address in 0 to 4095, n in 0 to 9) in 0 to 9:\n    return when n < 5 then 1 else 2\n"
     );
     assert_eq!(call(&source, "peek", &[int(8), int(3)]), Ok(int(1)));
-    let source = format!("{MEMORY}poke(pointer ref @Byte) Byte: return load(Byte, pointer, 0)\n");
+    let source = format!(
+        "{MEMORY}#unchecked\npoke(address Address) Byte:\n    region: address as ref [Byte; 1]\n    return deref region.[0]\n"
+    );
     match call(&source, "poke", &[int(0)]) {
         Err(Error::Unsupported { what, .. }) => assert!(what.contains("raw memory"), "{what}"),
         other => panic!("{other:?}"),

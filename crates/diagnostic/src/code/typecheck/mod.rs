@@ -1,8 +1,6 @@
 use crate::code::traits::CodeDisplay;
 use crate::code::{Code, Prefix};
 
-mod address;
-pub use address::AddressCode;
 mod array;
 pub use array::ArrayCode;
 mod binding;
@@ -53,7 +51,6 @@ pub use union::UnionCode;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 #[error("{}", CodeDisplay(self))]
 pub enum TypeCode {
-    Address(#[from] AddressCode),
     Array(#[from] ArrayCode),
     Binding(#[from] BindingCode),
     Call(#[from] CallCode),
@@ -83,7 +80,6 @@ pub enum TypeCode {
 impl Prefix for TypeCode {
     fn prefix(&self) -> &'static str {
         match self {
-            Self::Address(code) => code.prefix(),
             Self::Array(code) => code.prefix(),
             Self::Binding(code) => code.prefix(),
             Self::Call(code) => code.prefix(),
@@ -115,7 +111,6 @@ impl Prefix for TypeCode {
 impl Code for TypeCode {
     fn name(&self) -> &'static str {
         match self {
-            Self::Address(code) => code.name(),
             Self::Array(code) => code.name(),
             Self::Binding(code) => code.name(),
             Self::Call(code) => code.name(),
@@ -151,9 +146,8 @@ impl TypeCode {
     }
 
     pub fn all() -> impl Iterator<Item = Self> {
-        AddressCode::all()
-            .map(Self::Address)
-            .chain(ArrayCode::all().map(Self::Array))
+        ArrayCode::all()
+            .map(Self::Array)
             .chain(BindingCode::all().map(Self::Binding))
             .chain(CallCode::all().map(Self::Call))
             .chain(DomainCode::all().map(Self::Domain))

@@ -16,13 +16,11 @@ pub enum TypePrefixKind {
     /// Strict `end` is non-transferable and is not a mechanical replacement.
     /// This lossless AST variant does not itself restrict source roles or implement ownership.
     Own,
-    /// The experimental raw pointer type spelling `@T`, not a value operation.
-    Pointer,
 }
 
 /// A written type prefix, without inferred groups, authority, or initialization facts.
 ///
-/// Recovery may retain a group even on `own` or `@`; diagnostics belong to the parser.
+/// Recovery may retain a group even on `own`; diagnostics belong to the parser.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrefixedType {
     pub keyword: Spanned<TypePrefixKind>,

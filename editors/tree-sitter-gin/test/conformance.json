@@ -264,7 +264,7 @@
   },
   {
     "name": "field and parameter refinements",
-    "source": "Storage(x) has\n    capacity Count(x) and capacity * #size(x) <= max_count\n    initialized Count(x) and <= capacity\n    initialize(self mut and self.initialized < self.capacity, index Count(x) and index = self.initialized, value own x): return thus self.initialized = index + 1\n",
+    "source": "Storage(x) has\n    capacity Count(x) where capacity * #size(x) <= max_count\n    initialized Count(x) where <= capacity\n    initialize(self mut where self.initialized < self.capacity, index Count(x) where index = self.initialized, value own x): return thus self.initialized = index + 1\n",
     "valid": true
   },
   {

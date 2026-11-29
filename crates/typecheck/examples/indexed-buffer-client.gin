@@ -1,4 +1,4 @@
-use example.buffers empty_buffer, insert_at, take_at, close_buffer
+use example.buffers close_buffer, empty_buffer, insert_at, take_at
 
 roundtrip(element Type, value element) element:
     buffer: empty_buffer(element)

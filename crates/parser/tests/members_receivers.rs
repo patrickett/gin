@@ -155,13 +155,18 @@ fn fields_receivers_and_method_returns_reuse_all_four_annotation_forms() {
         ("in 0 to max and < max", "domain"),
         ("is >= 0 and < max", "predicate"),
     ] {
-        let field_annotation = match expected {
-            "expression" | "refined" => format!("own {annotation}"),
+        // A field or a parameter begins its claim with `where`; a result keeps `and`.
+        let claimed = match expected {
+            "refined" | "domain" => annotation.replacen(" and ", " where ", 1),
             _ => annotation.to_owned(),
+        };
+        let field_annotation = match expected {
+            "expression" | "refined" => format!("own {claimed}"),
+            _ => claimed.clone(),
         };
         let source = format!(
             "Thing has\n    field {field_annotation}\n    \
-             method(self mut {annotation}) {annotation}: return self\n"
+             method(self mut {claimed}) {annotation}: return self\n"
         );
         let file = parser::parse_strict(&source).expect(&source);
         let declarations = members(&file, 0);
@@ -171,7 +176,7 @@ fn fields_receivers_and_method_returns_reuse_all_four_annotation_forms() {
                 declarations[0].annotation.as_ref().unwrap(),
                 field_annotation.as_str(),
             ),
-            (receiver.annotation.as_ref().unwrap(), annotation),
+            (receiver.annotation.as_ref().unwrap(), claimed.as_str()),
             (declarations[1].annotation.as_ref().unwrap(), annotation),
         ] {
             assert_eq!(annotation_form(&written.value), expected);
@@ -332,8 +337,8 @@ fn unannotated_defaults_keep_their_written_convention() {
 fn bare_and_constraints_preserve_absent_bases_without_fabricating_self_or_is() {
     let source = concat!(
         "Thing has\n",
-        "    value and > 0\n",
-        "    method(self mut and self.count > 0, x ref and > 0) and > 0: return x\n",
+        "    value where > 0\n",
+        "    method(self mut where self.count > 0, x ref where > 0) and > 0: return x\n",
     );
     let file = parser::parse_strict(source).unwrap();
     let declarations = members(&file, 0);
@@ -349,9 +354,10 @@ fn bare_and_constraints_preserve_absent_bases_without_fabricating_self_or_is() {
         };
         assert!(base.is_none());
         assert_eq!(refinements.len(), 1);
-        assert!(file_annotation_text(&file, annotation.span_id).starts_with("and "));
+        let written = file_annotation_text(&file, annotation.span_id);
+        assert!(written.starts_with("where ") || written.starts_with("and "));
     }
-    let source = "Thing has value own and > 0\n";
+    let source = "Thing has value own where > 0\n";
     let output = parser::parse(source).unwrap();
     assert!(output.has_errors());
     assert!(parser::parse_strict(source).is_err());
@@ -459,7 +465,7 @@ Thing has
     method(self ref):
         value := f(
     field own Box(Int)
-    next and > 0
+    next where > 0
 later := 2
 ";
     let output = parser::parse(source).unwrap();

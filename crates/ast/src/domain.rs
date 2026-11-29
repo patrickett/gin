@@ -22,7 +22,7 @@ pub enum DomainBase {
 /// One source-ordered `and` clause, retaining its written subject form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refinement {
-    pub and_keyword: SpanId,
+    pub joiner: SpanId,
     pub predicate: Spanned<RefinementPredicate>,
 }
 

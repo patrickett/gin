@@ -6,7 +6,6 @@
 //! not be defined is refused rather than guessed: a divisor that may be zero and a shift by a
 //! negative or by too many bits are `Unproved`, a result outside the checker's width `Overflow`.
 //! The guards that make them defined are the program's (`when rhs = 0 then return ...`).
-use num_traits::ConstOne;
 
 use super::*;
 

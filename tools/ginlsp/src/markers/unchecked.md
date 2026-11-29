@@ -1,0 +1,46 @@
+Marks a function whose body does something the checker cannot prove.
+
+Viewing an address as an array, and moving a linear value into or out of such a view, are
+accepted only in the body of a function marked `#unchecked`. The marker says that the author
+has checked what the compiler could not, for every input the function accepts. Callers need no
+marker: the function is called like any other.
+
+A function whose body is fully checked may be marked too, when what it returns is a promise the
+compiler cannot check: vouching that an address is memory the program owns, for example. Keep
+marked functions small, so that the unchecked code of a program is a short list to review.
+
+# What a view promises
+
+An address is a number: the compiler does not know what it names, or whether two addresses
+name the same bytes. The author of a view vouches for it, for as long as the view lives:
+
+- `address as ref [T; n]`: the `n` elements are memory the program owns, they hold values of
+  `T`, and nothing writes them.
+- `address as mut [T; n]`: the `n` elements are memory the program owns, and nothing else reads
+  or writes them.
+
+A view is used like any other borrow once made, so code that receives one relies on these
+promises without seeing where it came from.
+
+Part of the promise is checked. While one view is held, another may be made only when the
+two are proved apart: one ends at or before the address the other starts at. Two `ref` views
+may overlap. The proof is the ordinary one for numbers, so a claim such as
+`where low + 4 <= high`, or an address worked out as `low + count`, is enough.
+
+What stays the author's word is where the address came from: that the memory is the
+program's, and that no view of it is held somewhere the function cannot see.
+
+# Examples
+
+```gin
+#unrestricted
+Address is in 0 to 18446744073709551615
+
+#unrestricted
+Byte is in 0 to 255
+
+#unchecked
+first(address Address) Byte:
+    region: address as ref [Byte; 1]
+    deref region.[0]
+```

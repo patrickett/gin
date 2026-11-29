@@ -1,0 +1,88 @@
+use Address, Empty, Pointer
+
+--- `length` bytes at `address` that the program owns, that nothing else uses and that hold
+--- no value.
+Region has
+    #private
+    address Address
+    #private
+    length Address where address + length <= Address.max
+
+--- Vouches that `length` bytes at `address` are memory the program owns, that nothing else
+--- uses and that hold no value.
+---
+--- This is the one promise the compiler cannot check: any function may call it with any
+--- numbers. Call it once for each block the operating system hands over, and nowhere else.
+---
+--- The caller proves the region ends inside the address space:
+--- `when address + length <= Address.max then region(address, length)`.
+#unchecked
+region(
+    address Address
+    length Address where address + length <= Address.max
+) Region: Region(address: address, length: length)
+
+--- Room for one `element` cut from the front of a region, and the bytes after it.
+Room(element) has
+    slot Empty(element)
+    rest Region
+
+--- What `carve` gives back: the room, or the whole region when it is too short or its
+--- address is not a multiple of the element's alignment.
+Carved(element) is .Cut(Room(element)) or .Whole(Region)
+
+--- Cuts room for one `element` from the front of the region.
+---
+--- Marked because the slots it makes are trusted not to overlap: the compiler proves the
+--- arithmetic stays in range, not that it is the right arithmetic.
+#unchecked
+carve(element Type, region Region) Carved(element):
+    Region(address, length) := region
+    size: #size(element)
+    when length >= size and address % #alignment(element) = 0
+        then Carved.Cut(Room(
+            slot: Empty(address: address as Pointer(element))
+            rest: Region(address: address + size, length: length - size)
+        ))
+        else Carved.Whole(Region(address: address, length: length))
+
+--- Gives the room back as a region of the element's size.
+---
+--- Marked because the region it makes is trusted to be exactly the slot's room.
+#unchecked
+release(element Type, slot Empty(element)) Region:
+    Empty(address) := slot
+    Region(address: address as Address, length: #size(element))
+
+--- Two regions that `join` could not make one: they are not next to each other.
+Apart has
+    first  Region
+    second Region
+
+--- What `join` gives back.
+Joined is .One(Region) or .Two(Apart)
+
+--- Where a region was, as plain numbers.
+#unrestricted
+Span has
+    address Address
+    length  Address where address + length <= Address.max
+
+--- Gives the region up, for handing its memory back to whoever it came from.
+dissolve(region Region) Span:
+    Region(address, length) := region
+    Span(address: address, length: length)
+
+--- Makes one region of two when the second begins where the first ends.
+---
+--- Marked because the region it makes is trusted to cover exactly the two it was given.
+#unchecked
+join(first Region, second Region) Joined:
+    a: dissolve(first)
+    b: dissolve(second)
+    when a.address + a.length = b.address
+        then Joined.One(Region(address: a.address, length: a.length + b.length))
+        else Joined.Two(Apart(
+            first: Region(address: a.address, length: a.length)
+            second: Region(address: b.address, length: b.length)
+        ))

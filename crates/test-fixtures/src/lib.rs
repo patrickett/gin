@@ -123,7 +123,3 @@ impl Drop for TempPackage {
         let _ = fs::remove_dir_all(&self.root);
     }
 }
-
-pub fn with_runtime(source: &str) -> String {
-    format!("{source}\n{}", semantic_fixtures::RUNTIME)
-}

@@ -5,7 +5,7 @@ use core.io.platform as platform
 use core.alloc.system BytePointer, MemorySize, SystemResult
 Check is Matched or Mismatched
 read_record(record mut [Byte; 12]) Check:
-    base: (@record) as BytePointer
+    base: record as BytePointer
     address is in MemorySize: base as MemorySize
     offset is in MemorySize: 0
     while offset < 12 do
@@ -35,7 +35,7 @@ main:
         AllocFailure(failure) then
             failure.release
             return 3
-validate_records(bytes own List(Byte) and bytes.capacity >= 8):
+validate_records(bytes own List(Byte) where bytes.capacity >= 8):
     record [Byte; 12]: [0; 12]
     for case_index in 0 to {last}
         when read_record(record) is Mismatched then

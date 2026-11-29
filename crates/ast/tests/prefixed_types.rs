@@ -323,13 +323,11 @@ fn missing_targets_and_own_groups_are_retained_without_invented_syntax() {
         TypePrefixKind::Own,
         TypePrefixKind::Ref,
         TypePrefixKind::Mut,
-        TypePrefixKind::Pointer,
     ] {
         let text = match kind {
             TypePrefixKind::Own => "own{g}",
             TypePrefixKind::Ref => "ref{g}",
             TypePrefixKind::Mut => "mut{g}",
-            TypePrefixKind::Pointer => "@{g}",
         };
         let mut spans = SpanTable::new();
         let target = at(&mut spans, Expr::Missing, text.len()..text.len());

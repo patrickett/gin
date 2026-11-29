@@ -117,7 +117,7 @@ fn incomplete_and_rejected_members_preserve_the_type_and_following_declarations(
     let source = "\
 Thing has
     first Int
-    @bad
+    *bad
     second Int
     read(self) Int:
         value := receiver.
@@ -224,7 +224,7 @@ last := 2
 
 #[test]
 fn has_keyword_and_rejected_member_have_syntax_views() {
-    let source = "Thing has\n    @bad\n";
+    let source = "Thing has\n    *bad\n";
     let output = parser::parse(source).unwrap();
     let keyword = output
         .file
@@ -233,7 +233,7 @@ fn has_keyword_and_rejected_member_have_syntax_views() {
     assert!(matches!(keyword.node.kind, SyntaxNodeKind::TypeBody(_)));
     let error = output
         .file
-        .node_at_offset(source.find("@bad").unwrap())
+        .node_at_offset(source.find("*bad").unwrap())
         .unwrap();
     assert!(matches!(
         error.node.kind,

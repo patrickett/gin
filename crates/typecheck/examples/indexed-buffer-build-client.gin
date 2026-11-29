@@ -1,5 +1,5 @@
 use example.build BuildResult, FinishResult, build, finish
-use example.lifecycle Token, Ended
+use example.lifecycle Ended, Token
 
 failed(first in 1 to 16, second in 1 to 16) FinishResult:
     .Failed(partial, proposal) := build(Token(number: first), Token(number: second), 0)

@@ -57,8 +57,7 @@ impl SourceFile {
                 | Item::Expression(_)
                 | Item::Private
                 | Item::Entry
-                | Item::Load
-                | Item::Store
+                | Item::Unchecked
                 | Item::Wrap
                 | Item::Unrestricted
                 | Item::Instruction { .. }

@@ -20,7 +20,7 @@ fn a_number_not_shown_to_be_a_multiple_is_refused() {
     for body in [
         "bad() Page: return 100 as Page\n",
         "bad(n in 0 to top) Page: return n as Page\n",
-        "bad(n in 0 to top and n % 2048 = 0) Page: return n as Page\n",
+        "bad(n in 0 to top where n % 2048 = 0) Page: return n as Page\n",
     ] {
         assert_eq!(
             check(&format!("{PAGE}{body}")),
@@ -33,12 +33,12 @@ fn a_number_not_shown_to_be_a_multiple_is_refused() {
 #[test]
 fn a_parameter_that_claims_the_multiple_proves_it() {
     check(&format!(
-        "{PAGE}ok(n in 0 to top and n % 4096 = 0) Page: return n as Page\n"
+        "{PAGE}ok(n in 0 to top where n % 4096 = 0) Page: return n as Page\n"
     ))
     .unwrap();
     // A multiple of a multiple is a multiple.
     check(&format!(
-        "{PAGE}ok(n in 0 to top and n % 8192 = 0) Page: return n as Page\n"
+        "{PAGE}ok(n in 0 to top where n % 8192 = 0) Page: return n as Page\n"
     ))
     .unwrap();
 }

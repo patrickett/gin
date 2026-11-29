@@ -16,29 +16,22 @@ const BASE: &str = "#unrestricted\nByte is in 0 to 255\n#unrestricted\nWord is i
 #[test]
 fn an_alias_is_the_type_it_names() {
     let text = format!(
-        "{BASE}BytePointer is @Byte\nid(p BytePointer) @Byte: return p\nback(p @Byte) BytePointer: return p\n"
+        "{BASE}Bytes is [Byte; 4]\nid(p Bytes) [Byte; 4]: return p\nback(p [Byte; 4]) Bytes: return p\n"
     );
     check("a", &text, &[]).unwrap();
 }
 
 #[test]
 fn an_alias_is_exported_and_imported() {
-    let library = check("lib.types", &format!("{BASE}BytePointer is @Byte\n"), &[]).unwrap();
+    let library = check("lib.types", &format!("{BASE}Bytes is [Byte; 4]\n"), &[]).unwrap();
     check(
         "app",
-        "use lib.types BytePointer, Byte\nid(p BytePointer) @Byte: return p\n",
+        "use lib.types Bytes, Byte\nid(p Bytes) [Byte; 4]: return p\n",
         &[&library],
     )
     .unwrap();
     // The alias is its own name only where it is imported.
-    assert!(
-        check(
-            "app",
-            "id(p BytePointer) BytePointer: return p\n",
-            &[&library]
-        )
-        .is_err()
-    );
+    assert!(check("app", "id(p Bytes) Bytes: return p\n", &[&library]).is_err());
 }
 
 #[test]
@@ -51,7 +44,7 @@ fn an_alias_of_a_generic_type_names_one_instance() {
 
 #[test]
 fn a_cycle_of_aliases_is_refused() {
-    let text = format!("{BASE}A is @B\nB is @A\n");
+    let text = format!("{BASE}A is [B; 1]\nB is [A; 1]\n");
     assert!(check("a", &text, &[]).is_err());
 }
 
@@ -75,20 +68,4 @@ fn domains_of_different_tags_are_different_types() {
         .err(),
         Some(SourceCheckError::Type)
     );
-}
-
-#[test]
-fn a_number_and_an_address_convert_to_each_other() {
-    let text = format!(
-        "{BASE}#unrestricted\nSize is in 0 to 18446744073709551615\n\nto_address(n Size) @Byte: return #unchecked(n as @Byte)\nto_number(p @Byte) Size: return #unchecked(p as Size)\nfrom_plain(n in 0 to 100) @Byte: return #unchecked(n as @Byte)\n"
-    );
-    check("a", &text, &[]).unwrap();
-}
-
-#[test]
-fn a_linear_domain_cannot_be_cast_to_an_address() {
-    let text = format!(
-        "{BASE}Hidden is in 0 to 100\nHidden has\n    release(self): return\n\nto_address(n Hidden) @Byte: return #unchecked(n as @Byte)\n"
-    );
-    assert!(check("a", &text, &[]).is_err());
 }

@@ -23,6 +23,8 @@ pub(super) struct Inputs {
     values: Vec<Value>,
     pub nodes: Vec<Input>,
     roots: Vec<usize>,
+    /// Parallel to `roots`: the parameter was declared `ref` or `mut`.
+    lent: Vec<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,8 +41,8 @@ pub(super) struct Output {
     pub structural: Option<SourceType>,
     /// Coverage view survives calls independently of narrowed actual bounds.
     pub integer_domain: Option<(I256, I256)>,
-    /// A fresh value of a type parameter that only the machine can make (a `#instruction` or
-    /// `#load` result), passed on through whoever returns it.
+    /// A fresh value of a type parameter that only the machine can make (a `#instruction`
+    /// result, or a value read out of memory), passed on through whoever returns it.
     pub produced: bool,
 }
 
@@ -70,6 +72,8 @@ pub(super) enum Disposition {
     Returned,
     Unpacked,
     Ended,
+    /// The body put the value into a place it was lent exclusively, whose holder keeps it.
+    Stored,
 }
 
 impl Summary {
