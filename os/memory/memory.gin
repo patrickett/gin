@@ -1,0 +1,49 @@
+use core.memory Address, Region, dissolve, region
+use os.arm64 CallerSaved, One, Word, branch_link
+
+--- The right to give back the `length` bytes at `address` that `reserve` took from the
+--- operating system.
+Lease has
+    #private
+    address Address
+    #private
+    length Address where address + length <= Address.max
+
+--- What `reserve` gives: the memory, and the lease that gives it back.
+Reserved has
+    lease  Lease
+    memory Region
+
+--- Takes `bytes` bytes from the operating system. The region is empty when it has none to give.
+#unchecked
+reserve(bytes Address) Reserved:
+    after := branch_link('malloc', One, CallerSaved, One(value: bytes as Word))
+    address: after.result as Address
+    when address > 0 and address + bytes <= Address.max
+        then Reserved(
+            lease: Lease(address: address, length: bytes)
+            memory: region(address, bytes)
+        )
+        else Reserved(lease: Lease(address: 0, length: 0), memory: region(0, 0))
+
+--- What `give_back` answers: the memory went back, or it was not the lease's and both are kept.
+Returned is .Done or .Kept(Reserved)
+
+--- Gives the memory back to the operating system when it is exactly what the lease was for.
+#unchecked
+give_back(lease Lease, memory Region) Returned:
+    Lease(address, length) := lease
+    span: dissolve(memory)
+    when span.address = address and span.length = length then
+        after := branch_link('free', One, CallerSaved, One(value: address as Word))
+        return Returned.Done
+    Returned.Kept(Reserved(
+        lease: Lease(address: address, length: length)
+        memory: region(span.address, span.length)
+    ))
+
+--- Gives up the right to give the memory back: the operating system keeps it reserved until the
+--- program ends.
+leak(lease Lease):
+    Lease(address, length) := lease
+    return

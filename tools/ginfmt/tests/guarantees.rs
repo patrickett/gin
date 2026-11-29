@@ -140,7 +140,8 @@ fn a_control_a_printer_that_grows_its_output_is_not_idempotent() {
 #[test]
 fn b_formatted_source_has_the_same_ast_ignoring_spans_and_trivia() {
     for input in corpus() {
-        check_semantics(&input.text, &fmt(&input.text))
+        let ordered = ginfmt::with_ordered_imports(&input.text).unwrap();
+        check_semantics(&ordered, &fmt(&input.text))
             .unwrap_or_else(|e| panic!("{}: {e}", input.name));
     }
 }

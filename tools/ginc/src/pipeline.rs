@@ -674,11 +674,7 @@ pub fn failure_details(error: SourceCheckError) -> (SourceCheckCode, &'static st
         ),
         SourceCheckError::MissingAcceptance => (
             SourceCheckCode::MissingAcceptance,
-            "this operation stops being checked; accept that by writing the operation inside `#unchecked(...)`",
-        ),
-        SourceCheckError::UnneededAcceptance => (
-            SourceCheckCode::UnneededAcceptance,
-            "`#unchecked(...)` surrounds no operation that skips a proof; remove it",
+            "this operation stops being checked; do it in a function marked `#unchecked`",
         ),
         SourceCheckError::WorldLimit => (
             SourceCheckCode::WorldLimit,
@@ -936,7 +932,6 @@ mod tests {
             SourceCheckError::OverwriteLinear,
             SourceCheckError::BorrowEscape,
             SourceCheckError::MissingAcceptance,
-            SourceCheckError::UnneededAcceptance,
             SourceCheckError::WorldLimit,
         ];
         let mut codes: std::collections::HashSet<_> = errors

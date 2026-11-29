@@ -43,7 +43,19 @@ pub fn token_stream(source: &str) -> Vec<String> {
 /// The AST with each span replaced by the tokens it covers: equal for two sources exactly when
 /// they parse to the same tree over the same spelling, wherever it sits and however it is spaced.
 pub fn fingerprint(source: &str, file: &SourceFile) -> String {
-    let debug = format!("{:?}", file.items);
+    fingerprint_of(source, file, format!("{:?}", file.items))
+}
+
+pub(crate) fn fingerprint_besides_imports(source: &str, file: &SourceFile) -> String {
+    let items: Vec<_> = file
+        .items
+        .iter()
+        .filter(|item| !matches!(item.value, ast::Item::Import(_)))
+        .collect();
+    fingerprint_of(source, file, format!("{items:?}"))
+}
+
+fn fingerprint_of(source: &str, file: &SourceFile, debug: String) -> String {
     let mut out = String::with_capacity(debug.len());
     let mut rest = debug.as_str();
     while let Some(at) = rest.find("SpanId(") {

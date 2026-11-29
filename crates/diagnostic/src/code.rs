@@ -26,8 +26,8 @@ mod source_check;
 pub use source_check::SourceCheckCode;
 mod typecheck;
 pub use typecheck::{
-    AddressCode, ArrayCode, BindingCode, CallCode, DomainCode, EmissionCode, GenericCode,
-    IntegerCode, IntrinsicCode, MemberCode, OperatorCode, OwnershipCode, PatternCode, ProofCode,
+    ArrayCode, BindingCode, CallCode, DomainCode, EmissionCode, GenericCode, IntegerCode,
+    IntrinsicCode, MemberCode, OperatorCode, OwnershipCode, PatternCode, ProofCode,
     PropositionCode, ReferenceCode, ResultCode, SequenceCode, SymbolCode, TargetGroupCode,
     TerminalCode, TextCode, TraitCode, TypeCode, UnionCode,
 };

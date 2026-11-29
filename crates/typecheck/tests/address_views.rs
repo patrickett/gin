@@ -1,7 +1,8 @@
-//! `#unchecked(address as ref [item; n])`: the one trusted step from an origin to an array.
+//! `address as ref [item; n]` in a function marked `#unchecked`: the one trusted step from an
+//! origin to an array.
 //! The view borrows the place the address is read from, so nothing that changes or ends that place
 //! can run while the view lives.
-use typecheck::{CheckedSourceFile, Limits, SourceCheckError, check_file};
+use typecheck::{CheckedSourceFile, Limits, SourceCheckError, check_file, check_module_files};
 
 fn check(text: &str) -> Result<CheckedSourceFile, SourceCheckError> {
     let file = parser::parse_strict(text).expect("strict fixture");
@@ -16,27 +17,27 @@ Address is in 0 to 18446744073709551615
 Win has
     len in 0 to 100
     data ref [Byte; len]
-    at(self ref, index in 0 to 100 and index < self.len) Byte:
+    at(self ref, index in 0 to 100 where index < self.len) Byte:
         return deref self.data.[index]
 WinMut has
     len in 0 to 100
     data mut [Byte; len]
-    put(self mut, index in 0 to 100 and index < self.len, value Byte):
+    put(self mut, index in 0 to 100 where index < self.len, value Byte):
         self.data.[index] :: value
         return
 ";
 
 fn holder(methods: &str) -> String {
     format!(
-        "{PRELUDE}Holder has\n    #private\n    base Address\n    #private\n    count in 0 to 100\n    length(self ref) in 0 to 100: return self.count\n    grow(self mut and self.count < 100) where self.count :: self.count + 1:\n        self.count :: self.count + 1\n        return\n    end(self):\n        Holder(base, count) := self\n        return\n{methods}"
+        "{PRELUDE}Holder has\n    #private\n    base Address\n    #private\n    count in 0 to 100\n    length(self ref) in 0 to 100: return self.count\n    grow(self mut where self.count < 100) where self.count :: self.count + 1:\n        self.count :: self.count + 1\n        return\n    end(self):\n        Holder(base, count) := self\n        return\n{methods}"
     )
 }
 
-const PEEK: &str = "    peek(self ref) data Win where data.len = self.length:\n        region: #unchecked(self.base as ref [Byte; self.count])\n        return Win(len: self.count, data: region)\n    poke(self mut) data WinMut where data.len = self.length:\n        region: #unchecked(self.base as mut [Byte; self.count])\n        return WinMut(len: self.count, data: region)\n";
+const PEEK: &str = "    #unchecked\n    peek(self ref) data Win where data.len = self.length:\n        region: self.base as ref [Byte; self.count]\n        return Win(len: self.count, data: region)\n    #unchecked\n    poke(self mut) data WinMut where data.len = self.length:\n        region: self.base as mut [Byte; self.count]\n        return WinMut(len: self.count, data: region)\n";
 
 fn client(body: &str) -> String {
     format!(
-        "{}use_it(h mut Holder and h.length > 0):\n{body}",
+        "{}use_it(h mut Holder where h.length > 0):\n{body}",
         holder(PEEK)
     )
 }
@@ -49,17 +50,7 @@ fn a_view_of_an_origin_is_accepted_and_indexed_with_the_ordinary_bound() {
 
 #[test]
 fn the_cast_needs_its_marker() {
-    let unmarked = holder(
-        &PEEK
-            .replace(
-                "#unchecked(self.base as ref [Byte; self.count])",
-                "self.base as ref [Byte; self.count]",
-            )
-            .replace(
-                "#unchecked(self.base as mut [Byte; self.count])",
-                "self.base as mut [Byte; self.count]",
-            ),
-    );
+    let unmarked = holder(&PEEK.replace("    #unchecked\n", ""));
     assert_eq!(check(&unmarked), Err(SourceCheckError::MissingAcceptance));
 }
 
@@ -86,7 +77,7 @@ fn the_view_cannot_outlive_a_change_to_its_owner() {
     assert_eq!(check(&grown), Err(SourceCheckError::BorrowConflict));
     // Control: with the view finished (in a callee) before the change, it is fine.
     let after = format!(
-        "{}first(h ref Holder and h.length > 0):\n    v: h.peek\n    b: v.at(0)\n    return\nuse_it(h mut Holder and h.length > 0 and h.length < 100):\n    first(h)\n    h.grow\n    return\n",
+        "{}first(h ref Holder where h.length > 0):\n    v: h.peek\n    b: v.at(0)\n    return\nuse_it(h mut Holder where h.length > 0 and h.length < 100):\n    first(h)\n    h.grow\n    return\n",
         holder(PEEK)
     );
     assert!(check(&after).is_ok(), "{:?}", check(&after));
@@ -101,7 +92,7 @@ fn a_mut_view_cannot_start_while_a_view_lives() {
 #[test]
 fn the_owner_cannot_end_while_a_view_lives() {
     let ended = format!(
-        "{}use_it(h Holder and h.length > 0):\n    v: h.peek\n    h.end\n    b: v.at(0)\n    return\n",
+        "{}use_it(h Holder where h.length > 0):\n    v: h.peek\n    h.end\n    b: v.at(0)\n    return\n",
         holder(PEEK)
     );
     assert!(check(&ended).is_err(), "{:?}", check(&ended));
@@ -110,10 +101,134 @@ fn the_owner_cannot_end_while_a_view_lives() {
 #[test]
 fn a_write_through_a_ref_view_is_refused_and_through_a_mut_view_is_not() {
     let through_ref = format!(
-        "{}use_it(h mut Holder and h.length > 0):\n    v: h.peek\n    v.data.[0] :: 1\n    return\n",
+        "{}use_it(h mut Holder where h.length > 0):\n    v: h.peek\n    v.data.[0] :: 1\n    return\n",
         holder(PEEK)
     );
     assert!(check(&through_ref).is_err(), "{:?}", check(&through_ref));
     let started = client("    w: h.poke\n    return\n");
     assert!(check(&started).is_ok(), "{:?}", check(&started));
+}
+
+const CELLS: &str = "\
+#unrestricted
+Cell is in 0 to 9
+#unrestricted
+Address is in 0 to 18446744073709551615
+";
+
+fn views(header: &str, body: &str) -> Result<CheckedSourceFile, SourceCheckError> {
+    check(&format!("{CELLS}#unchecked\n{header}:\n{body}    return\n"))
+}
+
+#[test]
+fn two_views_of_one_address_are_held_together_only_when_both_read() {
+    let one = "both(address Address)";
+    for (first, second) in [("mut", "mut"), ("mut", "ref"), ("ref", "mut")] {
+        let body = format!(
+            "    first: address as {first} [Cell; 1]\n    second: address as {second} [Cell; 1]\n"
+        );
+        assert_eq!(
+            views(one, &body).err(),
+            Some(SourceCheckError::BorrowConflict),
+            "{body}"
+        );
+    }
+    let shared = "    first: address as ref [Cell; 1]\n    second: address as ref [Cell; 1]\n";
+    assert!(views(one, shared).is_ok(), "{:?}", views(one, shared));
+}
+
+#[test]
+fn two_views_are_held_together_when_they_are_proved_apart() {
+    let body = "    first: low as mut [Cell; 4]\n    second: high as mut [Cell; 4]\n";
+    let unknown = views("both(low Address, high Address)", body);
+    assert_eq!(unknown.err(), Some(SourceCheckError::BorrowConflict));
+    for claim in ["low + 4 <= high", "high + 4 <= low"] {
+        let header = format!("both(low Address, high Address where {claim})");
+        assert!(views(&header, body).is_ok(), "{claim}");
+    }
+    // One element short of apart.
+    let header = "both(low Address, high Address where low + 3 <= high)";
+    assert_eq!(
+        views(header, body).err(),
+        Some(SourceCheckError::BorrowConflict)
+    );
+}
+
+#[test]
+fn a_when_test_proves_two_views_apart_for_the_code_it_guards() {
+    let guarded = |test: &str| {
+        format!(
+            "{CELLS}#unchecked\nboth(low Address, high Address) in 0 to 1:\n    when {test} then\n        first: low as mut [Cell; 4]\n        second: high as mut [Cell; 4]\n        first.[0] :: 1\n        second.[0] :: 2\n        return 1\n    0\n"
+        )
+    };
+    for test in ["low + 4 <= high", "high + 4 <= low"] {
+        assert!(check(&guarded(test)).is_ok(), "{test}");
+    }
+    assert_eq!(
+        check(&guarded("low + 3 <= high")).err(),
+        Some(SourceCheckError::BorrowConflict)
+    );
+    // The test proves nothing for the code after it.
+    let after = format!(
+        "{CELLS}#unchecked\nboth(low Address, high Address) in 0 to 1:\n    when low + 4 <= high then return 1\n    first: low as mut [Cell; 4]\n    second: high as mut [Cell; 4]\n    0\n"
+    );
+    assert_eq!(check(&after).err(), Some(SourceCheckError::BorrowConflict));
+}
+
+#[test]
+fn an_address_worked_out_from_another_is_proved_apart_through_the_arithmetic() {
+    let header = "both(low Address where low <= 1000, count in 0 to 100)";
+    let after = "    high Address: low + count\n    first: low as mut [Cell; count]\n    second: high as mut [Cell; 4]\n";
+    assert!(views(header, after).is_ok(), "{:?}", views(header, after));
+    let inside = after.replace("[Cell; count]", "[Cell; count + 1]");
+    assert_eq!(
+        views(header, &inside).err(),
+        Some(SourceCheckError::BorrowConflict)
+    );
+    // Elements wider than a byte: the view is as long as the count times the element's size.
+    let wide = "#unrestricted\nPair is in 0 to 65535\n";
+    let scaled = "    high Address: low + count * 2\n    first: low as mut [Pair; count]\n    second: high as mut [Pair; 4]\n    return\n";
+    let source = format!("{CELLS}{wide}#unchecked\n{header}:\n{scaled}");
+    assert!(check(&source).is_ok(), "{:?}", check(&source));
+    let short = source.replace("count * 2", "count");
+    assert_eq!(check(&short).err(), Some(SourceCheckError::BorrowConflict));
+}
+
+#[test]
+fn one_slot_of_a_view_is_read_more_than_once_and_what_was_written_is_not_assumed() {
+    let twice = format!(
+        "{CELLS}#unchecked\ntwice(address Address) in 0 to 1:\n    view: address as mut [Cell; 1]\n    before: deref view.[0]\n    after: deref view.[0]\n    when before = after then 1 else 0\n"
+    );
+    assert!(check(&twice).is_ok(), "{:?}", check(&twice));
+    let assumed = format!(
+        "{CELLS}#unchecked\nassumed(address Address) Cell and = 1:\n    view: address as mut [Cell; 1]\n    view.[0] :: 1\n    deref view.[0]\n"
+    );
+    assert_eq!(check(&assumed), Err(SourceCheckError::Unproved));
+}
+
+#[test]
+fn an_unchecked_marker_with_no_function_after_it_in_its_file_is_refused() {
+    let files = |texts: &[&str]| {
+        let files: Vec<_> = texts
+            .iter()
+            .enumerate()
+            .map(|(index, text)| parser::parse_strict_file(text, index as u32).unwrap())
+            .collect();
+        check_module_files("app", &files, &[], Limits::default()).map(|_| ())
+    };
+    let poke = |marker: &str| {
+        format!(
+            "{CELLS}{marker}poke(address Address):\n    view: address as mut [Cell; 1]\n    view.[0] :: 1\n    return\n"
+        )
+    };
+    // The marker ending the first file does not mark the second file's function.
+    assert_eq!(
+        files(&["five() in 0 to 9: 5\n#unchecked\n", &poke("")]),
+        Err(SourceCheckError::Malformed)
+    );
+    assert_eq!(
+        files(&["five() in 0 to 9: 5\n#unchecked\n"]),
+        Err(SourceCheckError::Malformed)
+    );
+    assert!(files(&["five() in 0 to 9: 5\n", &poke("#unchecked\n")]).is_ok());
 }

@@ -188,7 +188,7 @@ fn receiver_bare_and_keeps_no_nominal_base_or_is_keyword() {
         21..26,
     );
     let refinement = Refinement {
-        and_keyword: spans.insert_range(17..20),
+        joiner: spans.insert_range(17..20),
         predicate,
     };
     let refinement = at(&mut spans, refinement, 17..26);

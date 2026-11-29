@@ -17,7 +17,6 @@ pub enum RtType {
         element: Box<RtType>,
     },
     Sequence(Vec<RtType>),
-    Pointer(Box<RtType>),
 }
 
 impl RtType {
@@ -31,7 +30,6 @@ impl RtType {
             Self::Nominal { name, args, .. } => format!("{name}({})", all(args)),
             Self::Array { extent, element } => format!("[{}; {extent}]", element.spell()),
             Self::Sequence(elements) => format!("seq({})", all(elements)),
-            Self::Pointer(element) => format!("ptr({})", element.spell()),
         }
     }
 }

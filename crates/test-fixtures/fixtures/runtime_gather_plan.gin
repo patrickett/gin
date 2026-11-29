@@ -22,7 +22,7 @@ MutView(element, capacity BigInt) has
     release(self): return
 ValidatedIndex has
     extent Count
-    position Count and < extent
+    position Count where < extent
     release(self): return
 RawIndex has
     extent Count
@@ -50,9 +50,9 @@ read_witness(index ref RawIndex, values ref View(Byte, 65535)) Byte:
     view.release
     return value
 
-proven_at(index ref ValidatedIndex, view ref View(Byte, 65535) and view.length = index.extent) Byte: return view.storage.[index.position]
+proven_at(index ref ValidatedIndex, view ref View(Byte, 65535) where view.length = index.extent) Byte: return view.storage.[index.position]
 checked_at(view ref View(Byte, 65535), index Count) Byte: return view.storage.[index]
-prepare_indices(source ref View(Count, 10000), target mut MutView(ValidatedIndex, 10000) and target.length = source.length, extent Count) Byte:
+prepare_indices(source ref View(Count, 10000), target mut MutView(ValidatedIndex, 10000) where target.length = source.length, extent Count) Byte:
     when source.length.as_num = 0 then
         return 1
     for cursor in 0 to source.length.as_num - 1

@@ -15,6 +15,8 @@ pub enum Item {
     /// The written `#entry` line. It marks the binding that follows; that pairing is
     /// checked later, so the marker carries no target of its own.
     Entry,
+    /// `#unchecked` before a function: its body may do what the checker cannot prove.
+    Unchecked,
     /// The written `#wrap` line. It marks the named integer domain declaration that
     /// follows: arithmetic whose destination is that domain is reduced into it. Like
     /// `#entry`, the pairing is checked later, so the marker carries no target.
@@ -28,12 +30,6 @@ pub enum Item {
     Instruction {
         text: SpanId,
     },
-    /// The written `#load` line. It marks the body-less function that follows as a typed read
-    /// of memory: `load(element Type, pointer @element, index N) element`.
-    Load,
-    /// The written `#store` line, marking `store(element Type, pointer @element, index N,
-    /// value element)` as a typed write of memory.
-    Store,
     /// Rejected or unsupported source retained by its span, with parser diagnostics.
     Error,
 }
@@ -107,6 +103,8 @@ pub enum FieldAttribute {
     /// `#inline` on a method: a hint that its body may be placed at its calls. The compiler
     /// is free to ignore it; it never changes what a program means.
     Inline { hash: SpanId, keyword: SpanId },
+    /// `#unchecked` on a method: its body may do what the checker cannot prove.
+    Unchecked { hash: SpanId, keyword: SpanId },
     /// `#register('x0')` on a field: the machine register this field occupies at an
     /// instruction boundary. Which names exist is the target's, not the compiler's.
     Register {

@@ -1,6 +1,6 @@
 //! `Name is <type expression>`: a transparent alias.
 //!
-//! `BytePointer is @Byte` makes the name another way to write the type; nothing new is
+//! `Bytes is [Byte; 4]` makes the name another way to write the type; nothing new is
 //! declared, so values, casts and methods are those of the aliased type. An alias is exported
 //! and imported like a type: the capsule carries the type it stands for.
 use super::*;
@@ -15,7 +15,7 @@ pub(super) struct Alias<'a> {
 }
 
 impl<'a> Checker<'a> {
-    /// Whether `declaration` names a type rather than listing the members of a union: a pointer,
+    /// Whether `declaration` names a type rather than listing the members of a union: an
     /// array or sequence type, or the application of a declared generic type
     /// (`ByteCount is Count(Byte)`), which a union's lone payload variant is not.
     pub(super) fn is_alias(&self, declaration: &TypeDeclaration) -> bool {

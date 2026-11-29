@@ -31,7 +31,7 @@ fn text(file: &SourceFile, span: SpanId) -> &str {
 #[test]
 fn existing_preconditions_and_header_claims_remain_separate() {
     let source = concat!(
-        "identity(value Int and value >= 0) Int where value >= 0: return value\n",
+        "identity(value Int where value >= 0) Int where value >= 0: return value\n",
         "plain: return\n",
     );
     let file = parser::parse_strict(source).unwrap();

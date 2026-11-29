@@ -39,13 +39,13 @@ fn constant_and_function_names_conflict_in_both_orders() {
 fn distinct_alias_imports_conflict_in_both_orders() {
     let left = check(
         "left",
-        &["#unrestricted\nByte is in 0 to 15\nPointer is @Byte\n"],
+        &["#unrestricted\nByte is in 0 to 15\nPointer is [Byte; 2]\n"],
         &[],
     )
     .unwrap();
     let right = check(
         "right",
-        &["#unrestricted\nByte is in 0 to 255\nPointer is @Byte\n"],
+        &["#unrestricted\nByte is in 0 to 255\nPointer is [Byte; 2]\n"],
         &[],
     )
     .unwrap();
@@ -64,7 +64,7 @@ fn distinct_alias_imports_conflict_in_both_orders() {
 fn repeated_imports_of_constants_and_aliases_are_idempotent() {
     let library = check(
         "lib",
-        &["answer := 5\n#unrestricted\nByte is in 0 to 9\nPointer is @Byte\n"],
+        &["answer := 5\n#unrestricted\nByte is in 0 to 9\nPointer is [Byte; 2]\n"],
         &[],
     )
     .unwrap();

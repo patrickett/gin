@@ -13,20 +13,20 @@ const BUF: &str = "\
 Buf has
     n in 0 to 100
     len(self ref) in 0 to 100: return self.n
-    add(self mut and self.n < 100) where self.n :: self.n + 1:
+    add(self mut where self.n < 100) where self.n :: self.n + 1:
         self.n :: self.n + 1
         return
 ";
 
 fn with_while(head: &str) -> String {
     format!(
-        "{BUF}fill(b mut Buf and b.len = 0, k in 0 to 40) where b.len :: k:\n    i in 0 to 50: 0\n    while i < k{head} do\n        b.add\n        i :: i + 1\n    return\n"
+        "{BUF}fill(b mut Buf where b.len = 0, k in 0 to 40) where b.len :: k:\n    i in 0 to 50: 0\n    while i < k{head} do\n        b.add\n        i :: i + 1\n    return\n"
     )
 }
 
 fn with_for(head: &str) -> String {
     format!(
-        "{BUF}fill(b mut Buf and b.len = 0, k in 1 to 50) where b.len :: k:\n    for i in 0 to k - 1{head} do\n        b.add\n    return\n"
+        "{BUF}fill(b mut Buf where b.len = 0, k in 1 to 50) where b.len :: k:\n    for i in 0 to k - 1{head} do\n        b.add\n    return\n"
     )
 }
 
@@ -101,12 +101,12 @@ fn a_record_changed_by_a_bare_method_call_is_forgotten_at_the_loop_head() {
     // `b.add` written without parentheses lends `b` `mut`: what the entry claim said of `b.len`
     // is not true of later passes, so reading it as 0 inside the loop is refused.
     let source = format!(
-        "{BUF}fill(b mut Buf and b.len = 0, k in 0 to 40):\n    i in 0 to 50: 0\n    while i < 3 do\n        z in 0 to 0: b.len\n        b.add\n        i :: i + 1\n    return\n"
+        "{BUF}fill(b mut Buf where b.len = 0, k in 0 to 40):\n    i in 0 to 50: 0\n    while i < 3 do\n        z in 0 to 0: b.len\n        b.add\n        i :: i + 1\n    return\n"
     );
     assert_eq!(check(&source), Err(SourceCheckError::Type));
     // Control: before the loop the claim holds.
     let before = format!(
-        "{BUF}fill(b mut Buf and b.len = 0, k in 0 to 40):\n    z in 0 to 0: b.len\n    return\n"
+        "{BUF}fill(b mut Buf where b.len = 0, k in 0 to 40):\n    z in 0 to 0: b.len\n    return\n"
     );
     assert!(check(&before).is_ok(), "{:?}", check(&before));
 }
@@ -115,7 +115,7 @@ fn a_record_changed_by_a_bare_method_call_is_forgotten_at_the_loop_head() {
 fn an_invariant_that_allows_overshoot_does_not_prove_the_exact_total() {
     // Two pushes per pass: `b.len = i` holds, but the loop can end one past `k`.
     let source = format!(
-        "{BUF}fill(b mut Buf and b.len = 0, k in 0 to 40) where b.len :: k:\n    i in 0 to 50: 0\n    while i < k where b.len = i do\n        b.add\n        b.add\n        i :: i + 2\n    return\n"
+        "{BUF}fill(b mut Buf where b.len = 0, k in 0 to 40) where b.len :: k:\n    i in 0 to 50: 0\n    while i < k where b.len = i do\n        b.add\n        b.add\n        i :: i + 2\n    return\n"
     );
     assert_eq!(check(&source), Err(SourceCheckError::Unproved));
 }

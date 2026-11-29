@@ -668,15 +668,14 @@ fn written_type(source: &Written<'_>, name: &str) -> Option<String> {
 
 /// What each `#marker` means, written like a Rust doc comment: one Markdown file per marker,
 /// whose examples `tests/marker_docs.rs` checks.
-pub const MARKERS: [(&str, &str); 10] = [
+pub const MARKERS: [(&str, &str); 9] = [
     ("entry", include_str!("markers/entry.md")),
     ("infix", include_str!("markers/infix.md")),
     ("inline", include_str!("markers/inline.md")),
     ("instruction", include_str!("markers/instruction.md")),
-    ("load", include_str!("markers/load.md")),
     ("private", include_str!("markers/private.md")),
     ("register", include_str!("markers/register.md")),
-    ("store", include_str!("markers/store.md")),
+    ("unchecked", include_str!("markers/unchecked.md")),
     ("unrestricted", include_str!("markers/unrestricted.md")),
     ("wrap", include_str!("markers/wrap.md")),
 ];

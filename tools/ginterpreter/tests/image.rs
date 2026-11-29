@@ -184,7 +184,7 @@ fn domains_report_bounds_wrapping_and_claims() {
 #[test]
 fn constants_aliases_and_unknown_names() {
     let r = session(&[
-        declare("bits := 4\n#unrestricted\nByte is in 0 to 255\nBytePointer is @Byte\n"),
+        declare("bits := 4\n#unrestricted\nByte is in 0 to 255\nBytePointer is [Byte; 4]\n"),
         inspect("bits"),
         inspect("BytePointer"),
         inspect("nothing"),
@@ -193,14 +193,14 @@ fn constants_aliases_and_unknown_names() {
     assert_eq!(r[1]["data"]["value"]["value"], "4");
     assert_eq!(r[1]["data"]["folded"], true);
     assert_eq!(r[2]["data"]["kind"], "alias");
-    assert_eq!(r[2]["data"]["target"], "ptr(Byte)");
+    assert_eq!(r[2]["data"]["target"], "[Byte; 4]");
     assert_eq!(r[3]["data"]["found"], false);
     assert_eq!(r[3]["data"]["reason"]["kind"], "unknown_name");
 }
 
 #[test]
 fn a_field_the_layout_queries_do_not_name_is_a_typed_reason() {
-    let source = "#unrestricted\nByte is in 0 to 255\nCell has\n    p @Byte\n    n in 0 to 9\n";
+    let source = "#unrestricted\nByte is in 0 to 255\nCell has\n    p [Byte; 4]\n    n in 0 to 9\n";
     let r = session(&[declare(source), inspect("Cell")]);
     let d = &r[1]["data"];
     assert_eq!(d["found"], true, "{d}");

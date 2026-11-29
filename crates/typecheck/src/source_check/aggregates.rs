@@ -27,8 +27,6 @@ struct Markers {
     unrestricted: Option<SpanId>,
     /// The string of an `#instruction` line awaiting its function.
     instruction: Option<SpanId>,
-    /// A `#load` or `#store` line awaiting its function.
-    memory: Option<(SpanId, MemoryOp)>,
 }
 
 #[derive(Clone)]
@@ -49,11 +47,14 @@ pub(super) struct Owner {
     pub(super) materialized: bool,
     /// Arrays have no independent ending authority until every owned slot moved.
     pub(super) drained: bool,
+    /// Put into a place someone else holds exclusively, which now owes its ending.
+    pub(super) stored: bool,
     /// Loans taken on this owner by handles (`loans.rs`). Cloned with the owner, so branch
     /// and loop snapshots carry them.
     pub(super) lent: Vec<loans::Loan>,
-    /// A borrowing record that owns nothing: it carries no obligation and may be dropped.
-    pub(super) view: bool,
+    /// A value with nothing to end, which may be dropped but is still moved and not copied: a
+    /// borrowing record that owns nothing, or an array of elements that are free to drop.
+    pub(super) droppable: bool,
     /// For an array of run-time length: the identity of the number it is as long as.
     pub(super) extent: Option<u32>,
     /// The claims of the variants a call's result may be (`where` after each written variant), with
@@ -123,6 +124,8 @@ pub(super) enum EvalTask<'a> {
     /// A `return` inside a loop body has computed its value: the path ends here.
     Returned,
     Unit,
+    /// Whether the sums evaluated next are related to their operands (see `Leaf::operands`).
+    Relate(bool),
     /// Arm `index` of a condition chain, with the earlier conditions assumed false.
     Chain(&'a Expression, usize, Option<SourceType>),
     /// A compound condition, a term at a time.
@@ -143,9 +146,6 @@ impl<'a> Checker<'a> {
             if let Some(marker) = pending.instruction {
                 return Err(self.failure(SourceCheckError::InstructionTarget, marker));
             }
-            if let Some((marker, _)) = pending.memory {
-                return Err(self.failure(SourceCheckError::InstructionTarget, marker));
-            }
             if let Some(marker) = pending.wrap {
                 return Err(self.failure(SourceCheckError::WrapTarget, marker));
             }
@@ -163,27 +163,6 @@ impl<'a> Checker<'a> {
         item: &'a Spanned<Item>,
         pending: &mut Markers,
     ) -> Result<bool> {
-        if let Item::Load | Item::Store = item.value {
-            let op = if item.value == Item::Load {
-                MemoryOp::Load
-            } else {
-                MemoryOp::Store
-            };
-            if pending.instruction.is_some() || pending.memory.replace((item.span_id, op)).is_some()
-            {
-                return Err(SourceCheckError::Duplicate);
-            }
-            return Ok(true);
-        }
-        if let Some((_, op)) = pending.memory.take() {
-            return match &item.value {
-                Item::Binding(binding) if binding.value.is_none() => {
-                    self.module.memory.push((binding, op));
-                    Ok(true)
-                }
-                _ => Err(SourceCheckError::InstructionTarget),
-            };
-        }
         if let Item::Instruction { text } = item.value {
             if pending.instruction.replace(text).is_some() {
                 return Err(SourceCheckError::Duplicate);
@@ -426,7 +405,12 @@ impl<'a> Checker<'a> {
         }
         self.check_cycles(&edges)?;
         self.validate_sums()
-            .map_err(|error| self.failure(error, SpanId::INVALID))?;
+            .map_err(|error| self.failure(error, SpanId::INVALID))
+    }
+
+    /// Each record's own claims can hold together: a declaration no value could meet is refused
+    /// even when no body builds one.
+    pub(super) fn validate_layout_claims(&mut self) -> diagnostics::DiagnosticResult<()> {
         for schema in 0..self.module.schemas.len() {
             self.validate_schema_layout(schema)
                 .map_err(|error| self.failure(error, self.module.schemas[schema].body.span_id))?;
@@ -491,6 +475,10 @@ impl<'a> Checker<'a> {
                     self.module.instances[id as usize].head
                 {
                     output.push(schema as usize);
+                    let layout = &self.module.layouts[schema as usize];
+                    if layout.schema.kind == AggregateKind::Domain {
+                        continue;
+                    }
                 }
                 pending.extend_from_slice(&self.module.instances[id as usize].arguments);
             }
@@ -877,17 +865,6 @@ impl<'a> Checker<'a> {
                     self.charge(1)?;
                     tasks.push((child, false, depth + 1));
                 }
-                Expr::PrefixedType(prefix) if prefix.keyword.value == TypePrefixKind::Pointer => {
-                    self.pointer_syntax(expression, prefix)?;
-                    if visited {
-                        let pointee = values.pop().ok_or(SourceCheckError::Malformed)?;
-                        values.push(self.pointer_type(pointee)?);
-                    } else {
-                        self.charge(2)?;
-                        tasks.push((expression, true, depth));
-                        tasks.push((&prefix.target, false, depth + 1));
-                    }
-                }
                 Expr::Sequence(sequence) => {
                     self.sequence_syntax(expression, sequence)?;
                     let count = sequence.elements.len();
@@ -1091,9 +1068,7 @@ impl<'a> Checker<'a> {
             CheckedSourceInstanceHead::Nominal { schema } => {
                 self.module.layouts[schema as usize].schema.parameters.len()
             }
-            CheckedSourceInstanceHead::Array { .. }
-            | CheckedSourceInstanceHead::Slice
-            | CheckedSourceInstanceHead::Pointer => 1,
+            CheckedSourceInstanceHead::Array { .. } | CheckedSourceInstanceHead::Slice => 1,
             CheckedSourceInstanceHead::Sized => 2,
             CheckedSourceInstanceHead::Sequence => {
                 if arguments.is_empty() {
@@ -1111,18 +1086,45 @@ impl<'a> Checker<'a> {
             return Ok(applied);
         }
         // An `#unrestricted` generic type may hold only unrestricted things, so a linear
-        // type cannot be passed to it. An argument still generic here is checked when the
+        // type cannot be passed where a field holds it. A parameter no field mentions only
+        // names what the value is about (`Pointer(element)` holds an address, not an element),
+        // so anything may be passed there. An argument still generic here is checked when the
         // enclosing signature is instantiated with concrete types.
-        // A case with no payload holds nothing, whatever it is applied to.
-        if let CheckedSourceInstanceHead::Nominal { schema } = head
+        let linear = arguments.iter().any(|argument| {
+            !matches!(argument, SourceType::Generic { .. })
+                && self.capability_of(*argument) != Capability::Unrestricted
+        });
+        let mut held = Vec::new();
+        if linear
+            && let CheckedSourceInstanceHead::Nominal { schema } = head
             && self.module.layouts[schema as usize].schema.capability == Capability::Unrestricted
-            && !(self.module.layouts[schema as usize]
+        {
+            let mut pending: Vec<SourceType> = self.module.layouts[schema as usize]
                 .schema
                 .fields
-                .is_empty()
-                && self.is_declared_variant(schema as usize))
-            && let Some(offender) = arguments.iter().find(|argument| {
-                !matches!(argument, SourceType::Generic { .. })
+                .iter()
+                .map(|field| field.ty)
+                .collect();
+            while let Some(ty) = pending.pop() {
+                self.charge(1)?;
+                match ty {
+                    SourceType::Generic { index } => held.push(index),
+                    SourceType::Aggregate { id }
+                    | SourceType::Sum { id }
+                    | SourceType::Array { id }
+                    | SourceType::Sequence { id } => match self.module.instances.get(id as usize) {
+                        Some(instance) => pending.extend_from_slice(&instance.arguments),
+                        // A field not laid out yet: take every parameter to be held.
+                        None => held.extend(0..arguments.len() as u32),
+                    },
+                    SourceType::Integer { .. } | SourceType::Unit | SourceType::Text => {}
+                }
+            }
+        }
+        if let CheckedSourceInstanceHead::Nominal { schema } = head
+            && let Some((_, offender)) = arguments.iter().enumerate().find(|(index, argument)| {
+                held.contains(&(*index as u32))
+                    && !matches!(argument, SourceType::Generic { .. })
                     && self.capability_of(**argument) != Capability::Unrestricted
             })
         {
@@ -1257,7 +1259,7 @@ impl<'a> Checker<'a> {
             self.charge_flow()?;
             let owner = self.proof.owners.len();
             let unrestricted = self.capability_of(ty) == Capability::Unrestricted;
-            let view = self.is_view(ty);
+            let droppable = self.is_view(ty) || self.is_plain_array(ty);
             self.proof.owners.push(Owner {
                 live: false,
                 unrestricted,
@@ -1268,8 +1270,9 @@ impl<'a> Checker<'a> {
                 active: None,
                 materialized: false,
                 drained: false,
+                stored: false,
                 lent: Vec::new(),
-                view,
+                droppable,
                 extent: None,
                 claims: Vec::new(),
             });
@@ -1379,7 +1382,7 @@ impl<'a> Checker<'a> {
     /// Start an ownership obligation; unrestricted owners never have one.
     pub(super) fn obligate(&mut self, owner: usize) {
         let owner = &mut self.proof.owners[owner];
-        owner.live = !owner.unrestricted && !owner.passing.borrows() && !owner.view;
+        owner.live = !owner.unrestricted && !owner.passing.borrows() && !owner.droppable;
     }
 
     /// A short name for `ty` in a message: the nominal type's name, else its general kind.
@@ -1397,7 +1400,6 @@ impl<'a> Checker<'a> {
             SourceType::Generic { .. } => "a generic type".to_owned(),
             SourceType::Array { .. } => "an array".to_owned(),
             SourceType::Sequence { .. } => "a sequence".to_owned(),
-            SourceType::Pointer { .. } => "a pointer".to_owned(),
         }
     }
 
@@ -1457,12 +1459,11 @@ impl<'a> Checker<'a> {
                 .get(id as usize)
                 .and_then(|instance| self.module.layouts.get(instance.schema()))
                 .map_or(Capability::Linear, |layout| layout.schema.capability),
-            // A pointer is a capability to storage, never a plain number; arrays,
-            // sequences and generic values would need conditional rules not defined yet.
-            SourceType::Pointer { .. }
-            | SourceType::Generic { .. }
-            | SourceType::Array { .. }
-            | SourceType::Sequence { .. } => Capability::Linear,
+            // Arrays, sequences and generic values would need conditional rules not defined
+            // yet.
+            SourceType::Generic { .. } | SourceType::Array { .. } | SourceType::Sequence { .. } => {
+                Capability::Linear
+            }
         }
     }
 
@@ -1663,8 +1664,7 @@ impl<'a> Checker<'a> {
             self.condition_syntax(&case.condition)?;
             self.charge(3)?;
             pending.push(EvalTask::Expression(expression, expected, true));
-            pending.push(leaf.right.task());
-            pending.push(EvalTask::Expression(leaf.left, None, false));
+            leaf.operands(pending);
             return Ok(());
         }
         let right = self.pop_operand(relation, values)?;
@@ -1703,9 +1703,11 @@ impl<'a> Checker<'a> {
         }
         let selected = self.choose(branches.len())?;
         if branches[selected] {
+            self.reach(case.then_branch.span_id);
             self.assume_relation(relation, left, right)?;
             pending.push(EvalTask::Expression(&case.then_branch, expected, false));
         } else {
+            self.reach(case.else_branch.span_id);
             self.assume_relation(relation.negate(), left, right)?;
             pending.push(EvalTask::Expression(&case.else_branch, expected, false));
         }
@@ -1804,26 +1806,10 @@ impl<'a> Checker<'a> {
                 // A compile-time query (`#size(x)`, `#target.triple`) is not defined yet: what
                 // they would answer depends on layouts and a target the checker is not given.
                 Expr::Query { .. } => return Err(SourceCheckError::Unsupported),
-                // `#unchecked(value)`: the operation `value` performs is accepted unchecked. The
-                // directive must have been used by it, or it accepts nothing.
                 Expr::Call { .. } if is_unchecked(expression) => {
-                    if visited {
-                        let value =
-                            unchecked_operand(expression).ok_or(SourceCheckError::Malformed)?;
-                        let used = self.release_acceptance(value.span_id)?;
-                        if !used {
-                            let detail =
-                                "`#unchecked(...)` wraps an operation that is checked; remove it"
-                                    .to_owned();
-                            return Err(self.explain(SourceCheckError::UnneededAcceptance, detail));
-                        }
-                    } else {
-                        let value = self.unchecked_syntax(expression)?;
-                        self.acceptances.push((value.span_id, false));
-                        self.charge(2)?;
-                        pending.push(EvalTask::Expression(expression, expected, true));
-                        pending.push(EvalTask::Expression(value, expected, false));
-                    }
+                    self.culprit = Some(expression.span_id);
+                    let detail = "`#unchecked` marks a function, not an expression: write `#unchecked` on the line before the function that does this".to_owned();
+                    return Err(self.explain(SourceCheckError::Type, detail));
                 }
                 Expr::Call { callee, arguments } if matches!(&callee.value, Expr::Query { name, .. } if matches!(name.value.as_str(), "size" | "alignment")) =>
                 {
@@ -1856,13 +1842,9 @@ impl<'a> Checker<'a> {
                     if visited {
                         let value = values.pop().ok_or(SourceCheckError::Malformed)?;
                         let target = self.cast_target(target)?;
-                        values.push(self.reconstruct(expression.span_id, value, target)?);
+                        values.push(self.reconstruct(value, target)?);
                     } else if let Some(view) = self.view_cast(expression, value, target)? {
                         values.push(view);
-                    } else if let Some(address) =
-                        self.address_cast(expression.span_id, value, target)?
-                    {
-                        values.push(address);
                     } else {
                         self.charge(2)?;
                         pending.push(EvalTask::Expression(expression, expected, true));
@@ -2154,6 +2136,11 @@ impl<'a> Checker<'a> {
                     if visited {
                         let borrowed = values.pop().ok_or(SourceCheckError::Malformed)?;
                         values.push(self.copy_out(borrowed)?);
+                    } else if let Some(element) = self.raw_linear_element(operand)? {
+                        self.keyword(operator.span_id, "deref")?;
+                        self.child(expression.span_id, operator.span_id)?;
+                        self.child(expression.span_id, operand.span_id)?;
+                        values.push(self.take_out(expression.span_id, operand, element)?);
                     } else if self.proof.in_copy && self.is_place(operand)? {
                         // In a type's own `copy` the receiver is read in place, not moved.
                         self.keyword(operator.span_id, "deref")?;
@@ -2186,14 +2173,6 @@ impl<'a> Checker<'a> {
                     self.child(expression.span_id, prefixed.target.span_id)?;
                     self.charge(2)?;
                     values.push(self.borrow_handle(&prefixed.target, exclusive)?);
-                }
-                // `@place`: the unchecked address of a place.
-                Expr::PrefixedType(prefixed)
-                    if prefixed.keyword.value == TypePrefixKind::Pointer
-                        && prefixed.group.is_none() =>
-                {
-                    self.pointer_syntax(expression, prefixed)?;
-                    values.push(self.address_expression(expression.span_id, &prefixed.target)?);
                 }
                 _ => values.push(self.expression(expression)?),
             }
@@ -2850,8 +2829,7 @@ impl<'a> Checker<'a> {
                 SourceType::Aggregate { id }
                 | SourceType::Sum { id }
                 | SourceType::Array { id }
-                | SourceType::Sequence { id }
-                | SourceType::Pointer { id } => {
+                | SourceType::Sequence { id } => {
                     self.charge(self.module.instances[id as usize].arguments.len())?;
                     pending.extend_from_slice(&self.module.instances[id as usize].arguments);
                 }
@@ -2910,8 +2888,7 @@ impl<'a> Checker<'a> {
                 (SourceType::Aggregate { id: left }, SourceType::Aggregate { id: right })
                 | (SourceType::Sum { id: left }, SourceType::Sum { id: right })
                 | (SourceType::Array { id: left }, SourceType::Array { id: right })
-                | (SourceType::Sequence { id: left }, SourceType::Sequence { id: right })
-                | (SourceType::Pointer { id: left }, SourceType::Pointer { id: right }) => {
+                | (SourceType::Sequence { id: left }, SourceType::Sequence { id: right }) => {
                     let left = left as usize;
                     let right = right as usize;
                     if self.module.instances[left].head != self.module.instances[right].head {

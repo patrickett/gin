@@ -33,7 +33,7 @@ fn parenthesized_values_types_and_both_projections_preserve_payload_identity() {
         .replace("return left_number", "return right_number");
     check("app.other", &client, &[&library]).unwrap();
     let bare = CLIENT
-        .replace("from_values, swap,", "from_values, swap_bare,")
+        .replace("pack, swap,", "pack, swap_bare,")
         .replace("swap(Scalar,", "swap_bare(Scalar,");
     check("app.bare", &bare, &[&library]).unwrap();
 }

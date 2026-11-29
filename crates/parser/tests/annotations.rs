@@ -98,7 +98,7 @@ fn four_forms_retain_written_source_without_resolution_or_synthetic_subjects() {
 #[test]
 fn parameter_return_and_local_roles_stop_at_their_own_delimiters() {
     let source = concat!(
-        "f(x in Byte, y Count and < max) in Count:\n",
+        "f(x in Byte, y Count where < max) in Count:\n",
         "    local is >= 0 and < max: x\n",
         "    return local\n",
         "defaults(x: 1, y Int): return y\n",
@@ -119,7 +119,7 @@ fn parameter_return_and_local_roles_stop_at_their_own_delimiters() {
             &file,
             parameters[1].value.annotation.as_ref().unwrap().span_id
         ),
-        "Count and < max"
+        "Count where < max"
     );
     assert_eq!(
         text(&file, function.annotation.as_ref().unwrap().span_id),
@@ -158,7 +158,7 @@ fn generic_and_nonreceiver_method_parameters_use_parameter_annotations() {
     let source = concat!(
         "Generic(element in Type, size in 0 to max) is Ready\n",
         "Thing has\n",
-        "    method(self, value Int and > 0) Int: return value\n",
+        "    method(self, value Int where > 0) Int: return value\n",
     );
     let file = parser::parse_strict(source).unwrap();
     let Item::Type(generic) = &file.items[0].value else {
@@ -193,7 +193,7 @@ fn generic_and_nonreceiver_method_parameters_use_parameter_annotations() {
 
 #[test]
 fn query_keywords_keep_exact_spelling_annotation_ancestors_and_owner() {
-    let source = "--- hé 🦀\nf(x in 0 to max and < max) is >= 0 and < max: return x\n";
+    let source = "--- hé 🦀\nf(x in 0 to max where < max) is >= 0 and < max: return x\n";
     let file = parser::parse_strict(source).unwrap();
     for (offset, _) in source.match_indices("is ") {
         let hit = file.node_at_offset(offset).unwrap();
@@ -230,7 +230,7 @@ fn missing_operands_with_real_closing_parentheses_preserve_later_declarations() 
     for header in [
         "f(x in): return x",
         "f(x in 0 to): return x",
-        "f(x Int and <): return x",
+        "f(x Int where <): return x",
         "f(x is >=): return x",
         "f(x is >= 0 and): return x",
     ] {
@@ -328,7 +328,7 @@ fn unsupported_header_shapes_do_not_swallow_later_items() {
 #[test]
 fn newlines_separate_parameters_but_nested_expression_groups_can_span_lines() {
     let source = concat!(
-        "f(x in Byte\n    y Count and < max) Int: return x\n",
+        "f(x in Byte\n    y Count where < max) Int: return x\n",
         "value Int and (value >\n    0): 1\n",
     );
     let file = parser::parse_strict(source).unwrap();
@@ -387,7 +387,7 @@ fn root_disjunctions_cannot_be_silently_folded_into_a_header_component() {
     for header in [
         "value is self < max or flag: 1",
         "value in Byte or Other: 1",
-        "f(x Int and x > 0 or flag): return x",
+        "f(x Int where x > 0 or flag): return x",
     ] {
         let source = format!("{header}\nlater := 2\n");
         let output = parser::parse(&source).unwrap();
@@ -478,8 +478,8 @@ fn eof_annotation_scans_remain_cancellable_after_lexing_and_layout() {
 #[test]
 fn many_parameter_refinements_remain_flat_and_source_ordered() {
     let source = format!(
-        "f(value Int{}): return value\n",
-        " and < limit".repeat(2_000)
+        "f(value Int where < limit{}): return value\n",
+        " and < limit".repeat(1_999)
     );
     let file = parser::parse_strict(&source).unwrap();
     let parameter = &binding(&file, 0).parameters.as_ref().unwrap().value[0];

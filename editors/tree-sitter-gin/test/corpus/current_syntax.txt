@@ -3,9 +3,9 @@ field and parameter refinements
 ==================
 
 Storage(x) has
-    capacity Count(x) and capacity * #size(x) <= max_count
-    initialized Count(x) and <= capacity
-    initialize(self mut and self.initialized < self.capacity, index Count(x) and index = self.initialized, value own x): return thus self.initialized = index + 1
+    capacity Count(x) where capacity * #size(x) <= max_count
+    initialized Count(x) where <= capacity
+    initialize(self mut where self.initialized < self.capacity, index Count(x) where index = self.initialized, value own x): return thus self.initialized = index + 1
 
 ---
 
@@ -561,3 +561,13 @@ else 7
       (when_else_arm
         (literal
           (number))))))
+
+==================
+a field claim does not begin with and
+:error
+==================
+
+Storage has
+    capacity Count and capacity <= 9
+
+---

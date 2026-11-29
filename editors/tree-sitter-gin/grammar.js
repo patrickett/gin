@@ -213,7 +213,7 @@ module.exports = grammar({
           field("name", $.identifier),
           optional(field("modifier", "own")),
           field("type", $._type_hint),
-          optional($.refinement),
+          optional(alias($.claim, $.refinement)),
           optional($.field_default),
         ),
       ),
@@ -280,7 +280,6 @@ module.exports = grammar({
         $.type_application,
         $.qualified_tag,
         $.reference_type,
-        $.pointer_type,
         $.type_identifier,
         $.self_type,
       ),
@@ -295,8 +294,6 @@ module.exports = grammar({
           ")",
         ),
       ),
-
-    pointer_type: ($) => prec.right(seq("@", $._type_hint)),
 
     qualified_tag: ($) =>
       prec.left(seq($.type_identifier, repeat1(seq(".", $.type_identifier)))),
@@ -367,7 +364,9 @@ module.exports = grammar({
 
     proposition_type: ($) => seq("is", choice($.proof_proposition, $.predicate)),
 
-    refinement: ($) => prec.right(seq("and", choice($.proof_proposition, $.predicate),
+    refinement: ($) => prec.right(seq("and", $._claims)),
+    claim: ($) => prec.right(seq("where", $._claims)),
+    _claims: ($) => prec.right(seq(choice($.proof_proposition, $.predicate),
       repeat(seq("and", choice($.proof_proposition, $.predicate))))),
 
     predicate: ($) => choice(
@@ -447,7 +446,7 @@ module.exports = grammar({
               seq(":", field("default", $._expression)),
             ),
           ),
-          optional($.refinement),
+          optional(alias($.claim, $.refinement)),
         ),
         field("type", choice($.proposition_type, $.integer_domain_type, $.tag, $.sequence_type)),
       ),
@@ -681,7 +680,7 @@ module.exports = grammar({
     unary_expression: ($) => choice(
       prec.right(6, seq(field("operator", "-"), field("operand", $._expression))),
       prec.right(0, seq(
-        field("operator", choice("@", "*", "ref", "mut", "deref")),
+        field("operator", choice("*", "ref", "mut", "deref")),
         field("operand", $._expression),
       )),
     ),

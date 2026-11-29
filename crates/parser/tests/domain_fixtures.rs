@@ -137,10 +137,7 @@ fn original_mapped_address_retains_written_alignment_predicate() {
     let domain = check_range(&file, "0", "18446744073709551615");
     assert_eq!(domain.refinements.len(), 1);
     let clause = &domain.refinements[0].value;
-    assert_eq!(
-        file.span_table.get(clause.and_keyword).extract(source),
-        "and"
-    );
+    assert_eq!(file.span_table.get(clause.joiner).extract(source), "and");
     let RefinementPredicate::Expression(expression) = &clause.predicate.value else {
         panic!("explicit self predicate");
     };

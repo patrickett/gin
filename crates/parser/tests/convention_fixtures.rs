@@ -80,7 +80,7 @@ fn source_ownership_markers_and_initialization_metadata_remain_separate() {
                 "Allocation(x) has\n",
                 "    address own x\n",
                 "    capacity Count(x)\n",
-                "    initialized Count(x) and <= capacity: {}\n",
+                "    initialized Count(x) where <= capacity: {}\n",
             ),
             count
         );
@@ -250,8 +250,8 @@ fn exact_current_receiver_constraint_header_has_no_synthetic_base() {
     let line = original_line(
         CURRENT,
         concat!(
-            "    initialize(self mut and self.initialized < self.capacity, ",
-            "index Count(x) and index = self.initialized, value own x): ",
+            "    initialize(self mut where self.initialized < self.capacity, ",
+            "index Count(x) where index = self.initialized, value own x): ",
             "return thus self.initialized = index + 1",
         ),
     );

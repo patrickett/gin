@@ -3,7 +3,7 @@ Bracket indexing and array type annotations
 ==================
 first: [1, 2].[0]
 read(values [Byte; count], index): return values.[index]
-write(pointer @Byte, value Byte):
+write(pointer Pointer(Byte), value Byte):
     pointer.[0]:: value
     self.pointer.[1] +: value
     return
@@ -42,7 +42,8 @@ write(pointer @Byte, value Byte):
       (parameter
         (identifier)
         (tag
-          (pointer_type
+          (type_application
+            (type_identifier)
             (tag
               (type_identifier)))))
       (parameter

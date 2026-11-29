@@ -1,5 +1,5 @@
 use core.slice Byte
-BytePointer is @Byte
+BytePointer is Pointer(Byte)
 BytePointer has
     release(self):
         return

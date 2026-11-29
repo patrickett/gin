@@ -78,11 +78,8 @@ impl<'a> Checker<'a> {
 
     fn schema_refinements_syntax(&mut self, refinements: &'a [Spanned<Refinement>]) -> Result<()> {
         for clause in refinements {
-            self.keyword(clause.and_keyword, "and")?;
-            self.syntax_parts(
-                clause.span_id,
-                &[clause.and_keyword, clause.predicate.span_id],
-            )?;
+            self.keyword(clause.joiner, self.claim_keyword(clause.joiner))?;
+            self.syntax_parts(clause.span_id, &[clause.joiner, clause.predicate.span_id])?;
             match &clause.predicate.value {
                 RefinementPredicate::Expression(expression) => {
                     self.syntax_parts(clause.predicate.span_id, &[expression.span_id])?;
@@ -121,11 +118,6 @@ impl<'a> Checker<'a> {
                     self.group_syntax(expression, child)?;
                     self.charge(1)?;
                     pending.push(child);
-                }
-                Expr::PrefixedType(prefix) if prefix.keyword.value == TypePrefixKind::Pointer => {
-                    self.pointer_syntax(expression, prefix)?;
-                    self.charge(1)?;
-                    pending.push(&prefix.target);
                 }
                 // `data ref T` / `data mut T`: a field that borrows. Where one may appear is
                 // decided when the field's type is resolved, not by its spelling.

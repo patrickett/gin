@@ -114,6 +114,21 @@ impl<'a> Checker<'a> {
     /// Whether values of `ty` are views: a record that borrows (itself, or through a field that
     /// is a view) and whose other fields are all unrestricted, so it owns nothing that must be
     /// ended.
+    /// An array of a fixed length whose elements are free to drop: nothing in it needs ending.
+    pub(super) fn is_plain_array(&self, ty: SourceType) -> bool {
+        let SourceType::Array { id } = ty else {
+            return false;
+        };
+        let Some(instance) = self.module.instances.get(id as usize) else {
+            return false;
+        };
+        matches!(instance.head, CheckedSourceInstanceHead::Array { .. })
+            && instance
+                .arguments
+                .first()
+                .is_some_and(|element| self.capability_of(*element) == Capability::Unrestricted)
+    }
+
     pub(super) fn is_view(&self, ty: SourceType) -> bool {
         self.view_within(ty, 8) == Some(true)
     }

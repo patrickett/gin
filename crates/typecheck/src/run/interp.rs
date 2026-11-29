@@ -22,7 +22,6 @@ use crate::{
     CheckedSourceInstanceHead, CheckedSourceModule, SourceType, apply, wrap_into,
 };
 use i256::I256;
-use num_traits::ConstOne;
 
 use super::{Error, RtType, Tag, Value};
 
@@ -708,7 +707,7 @@ impl<'p> Interpreter<'p> {
             Kind::Load { .. } | Kind::Store { .. } => {
                 // Memory is not byte-addressed here yet: refuse rather than invent a model.
                 return Err(Error::Unsupported {
-                    what: "raw memory (`#load`/`#store`) before byte-addressed memory exists",
+                    what: "raw memory before byte-addressed memory exists",
                     function: frame.function.name.clone(),
                 });
             }
@@ -859,8 +858,7 @@ impl<'p> Interpreter<'p> {
             SourceType::Aggregate { id }
             | SourceType::Sum { id }
             | SourceType::Array { id }
-            | SourceType::Sequence { id }
-            | SourceType::Pointer { id } => id,
+            | SourceType::Sequence { id } => id,
         };
         let frame = &self.modules[module];
         let file = frame.checked();
@@ -886,9 +884,6 @@ impl<'p> Interpreter<'p> {
                 element: Box::new(args.remove(0)),
             },
             CheckedSourceInstanceHead::Sequence => RtType::Sequence(args),
-            CheckedSourceInstanceHead::Pointer if args.len() == 1 => {
-                RtType::Pointer(Box::new(args.remove(0)))
-            }
             _ => return Err(unsupported("a type with no run-time form")),
         })
     }
@@ -899,7 +894,6 @@ mod tests {
     use super::*;
     use crate::{CheckedSourceBodyExpr, Limits as CheckLimits, check_module};
     use ast::SpanId;
-    use num_traits::ConstZero;
 
     /// The one thing the interpreter re-checks: a node whose value leaves the domain the
     /// checker recorded for it. The checker never produces such a body, so this one is forged.

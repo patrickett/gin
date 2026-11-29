@@ -116,8 +116,8 @@ take(element Type, value element) Result(element):
 fn shorthand_preserves_field_refinement_obligations() {
     let source = "Bounds has
     lower in 0 to 16
-    upper in 0 to 16 and >= lower
-make(lower in 0 to 16, upper in 0 to 16 and >= lower) Bounds:
+    upper in 0 to 16 where >= lower
+make(lower in 0 to 16, upper in 0 to 16 where >= lower) Bounds:
     return Bounds(upper, lower)
 ";
     check(source).unwrap();

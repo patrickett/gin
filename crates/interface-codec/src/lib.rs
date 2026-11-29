@@ -29,7 +29,7 @@ use std::fmt::Write as _;
 /// The first bytes of every artifact. Distinct from the old `GINIFACE`.
 pub const MAGIC: &[u8; 6] = b"GINART";
 /// The format version. A reader refuses any other.
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 /// The deepest nesting a decoder follows.
 pub const DEPTH_MAX: u32 = 128;
 /// The largest artifact a decoder reads.

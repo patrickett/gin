@@ -2,9 +2,10 @@
 //!
 //! Only `lexer`, `parser` and `ast` are used. A file is formatted only
 //! when it parses without flaws, and the result is checked before it is returned: it must
-//! parse, to the same tree and the same spelling, keep every comment where it was among the
+//! parse, to the same tree and the same spelling (imports apart, which are put in order), keep every comment where it was among the
 //! code, and format to itself.
 
+mod imports;
 pub(crate) mod print;
 mod scan;
 mod wrap;
@@ -68,8 +69,8 @@ fn parse(source: &str) -> Result<ast::SourceFile, FormatError> {
 
 /// Print without verifying. Exposed for tests of the guarantees.
 pub fn print_unverified(source: &str, options: Options) -> Result<String, FormatError> {
-    let file = parse(source)?;
-    Ok(print::print(source, &file, options))
+    let (source, file) = ordered(source)?;
+    Ok(print::print(&source, &file, options))
 }
 
 pub fn format(source: &str) -> Result<String, FormatError> {
@@ -97,8 +98,36 @@ pub fn format_detailed(source: &str, options: Options) -> Result<(String, bool),
     }
 }
 
+/// The source with its imports in order, parsed. The one change made to the tree: the same
+/// names must be imported from the same places, and nothing else may differ.
+fn ordered(source: &str) -> Result<(String, ast::SourceFile), FormatError> {
+    let file = parse(source)?;
+    let sorted = imports::sort(source, &file);
+    if sorted == source {
+        return Ok((sorted, file));
+    }
+    let unverified = |why: &str| FormatError::Unverified(why.to_owned());
+    let after = verify::parse_clean(&sorted)
+        .map_err(|why| FormatError::Unverified(format!("ordered imports do not parse: {why}")))?;
+    if imports::imported(source, &file) != imports::imported(&sorted, &after) {
+        return Err(unverified("ordering the imports changed what is imported"));
+    }
+    if verify::fingerprint_besides_imports(source, &file)
+        != verify::fingerprint_besides_imports(&sorted, &after)
+    {
+        return Err(unverified("ordering the imports changed other code"));
+    }
+    Ok((sorted, after))
+}
+
+/// `source` with its imports in the order `format` gives them, for comparing with its output.
+pub fn with_ordered_imports(source: &str) -> Result<String, FormatError> {
+    ordered(source).map(|(text, _)| text)
+}
+
 fn verified(source: &str, options: Options) -> Result<String, FormatError> {
-    let first = parse(source)?;
+    let (source, first) = ordered(source)?;
+    let source = source.as_str();
     let output = print::print(source, &first, options);
     if output == source {
         return Ok(output);

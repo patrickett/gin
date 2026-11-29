@@ -84,7 +84,6 @@ impl Cursor<'_, '_> {
             Some(Token::Ref) => TypePrefixKind::Ref,
             Some(Token::Mut) => TypePrefixKind::Mut,
             Some(Token::Own) => TypePrefixKind::Own,
-            Some(Token::At) => TypePrefixKind::Pointer,
             _ => unreachable!("type prefix dispatch"),
         };
         let depth = u16::try_from(frame.prefixes.len()).expect("bounded prefix depth") + 2;
@@ -92,9 +91,6 @@ impl Cursor<'_, '_> {
         let keyword = Spanned::new(kind, self.advance()?.span_id);
         if kind == TypePrefixKind::Own && self.current() == Some(Token::CurlyOpen) {
             self.report("group paths attach to ref or mut, not own")?;
-        }
-        if kind == TypePrefixKind::Pointer && self.current() == Some(Token::CurlyOpen) {
-            self.report("group paths attach to ref or mut, not @")?;
         }
         let group = self.parse_optional_group()?;
         frame.prefixes.push(Prefix::Type { keyword, group });

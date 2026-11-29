@@ -19,7 +19,7 @@ Off is in 0 to cap
 #[test]
 fn an_open_domain_takes_part_in_arithmetic() {
     check(&format!(
-        "{OFF}next(a Off and a < cap) Off: return (a + 1) as Off\n"
+        "{OFF}next(a Off where a < cap) Off: return (a + 1) as Off\n"
     ))
     .unwrap();
     // The cast is still proved: without the claim the sum can leave the range.
@@ -28,7 +28,7 @@ fn an_open_domain_takes_part_in_arithmetic() {
         Err(SourceCheckError::Unproved)
     );
     check(&format!(
-        "{OFF}twice(a Off and a <= 512) Off: return (a * 2) as Off\n"
+        "{OFF}twice(a Off where a <= 512) Off: return (a * 2) as Off\n"
     ))
     .unwrap();
 }
@@ -36,7 +36,7 @@ fn an_open_domain_takes_part_in_arithmetic() {
 #[test]
 fn an_open_domain_is_read_as_a_number_anywhere() {
     check(&format!(
-        "{OFF}read(a Off and a < 10) in 0 to 9:\n    n in Off: a\n    return n\n"
+        "{OFF}read(a Off where a < 10) in 0 to 9:\n    n in Off: a\n    return n\n"
     ))
     .unwrap();
 }
@@ -65,24 +65,24 @@ fn a_where_clause_reads_a_domain_field_as_its_number() {
     );
     let body = "        buffer.length :: buffer.length + 1\n        return\n";
     check(&format!(
-        "{record}    grow(buffer mut Self and buffer.length < cap) where buffer.length :: buffer.length + 1:\n{body}"
+        "{record}    grow(buffer mut Self where buffer.length < cap) where buffer.length :: buffer.length + 1:\n{body}"
     ))
     .unwrap();
     // The clause says one more; the body adds two.
     assert_eq!(
         check(&format!(
-            "{record}    grow(buffer mut Self and buffer.length < cap) where buffer.length :: buffer.length + 1:\n        buffer.length :: buffer.length + 2\n        return\n"
+            "{record}    grow(buffer mut Self where buffer.length < cap) where buffer.length :: buffer.length + 1:\n        buffer.length :: buffer.length + 2\n        return\n"
         )),
         Err(SourceCheckError::Unproved)
     );
     // A caller sees the effect: two calls make two more, and need room for both.
     check(&format!(
-        "{record}    grow(buffer mut Self and buffer.length < cap) where buffer.length :: buffer.length + 1:\n{body}\n    twice(buffer mut Self and buffer.length <= cap - 2) where buffer.length :: buffer.length + 2:\n        Buf.grow(buffer)\n        Buf.grow(buffer)\n        return\n"
+        "{record}    grow(buffer mut Self where buffer.length < cap) where buffer.length :: buffer.length + 1:\n{body}\n    twice(buffer mut Self where buffer.length <= cap - 2) where buffer.length :: buffer.length + 2:\n        Buf.grow(buffer)\n        Buf.grow(buffer)\n        return\n"
     ))
     .unwrap();
     assert_eq!(
         check(&format!(
-            "{record}    grow(buffer mut Self and buffer.length < cap) where buffer.length :: buffer.length + 1:\n{body}\n    twice(buffer mut Self and buffer.length <= cap - 1):\n        Buf.grow(buffer)\n        Buf.grow(buffer)\n        return\n"
+            "{record}    grow(buffer mut Self where buffer.length < cap) where buffer.length :: buffer.length + 1:\n{body}\n    twice(buffer mut Self where buffer.length <= cap - 1):\n        Buf.grow(buffer)\n        Buf.grow(buffer)\n        return\n"
         )),
         Err(SourceCheckError::Unproved)
     );
@@ -90,9 +90,9 @@ fn a_where_clause_reads_a_domain_field_as_its_number() {
 
 #[test]
 fn a_claim_may_combine_literals_and_constants() {
-    check("cap := 1024\nf(n in 0 to 2000 and n <= cap - 4) in 0 to 1020: return n\n").unwrap();
+    check("cap := 1024\nf(n in 0 to 2000 where n <= cap - 4) in 0 to 1020: return n\n").unwrap();
     assert_eq!(
-        check("cap := 1024\nf(n in 0 to 2000 and n <= cap - 4) in 0 to 1019: return n\n"),
+        check("cap := 1024\nf(n in 0 to 2000 where n <= cap - 4) in 0 to 1019: return n\n"),
         Err(SourceCheckError::Type)
     );
 }
@@ -171,7 +171,7 @@ fn a_linear_element_is_not_dropped_by_a_write() {
 #[test]
 fn a_write_through_a_mut_view_of_a_field_leaves_other_fields_alone() {
     let record = format!(
-        "{BYTES}#unrestricted\nOff is in 0 to 1024\n\nBuf has\n    bytes [Byte; 8]\n    length Off\n\n    release(self):\n        Buf(bytes, length) := self\n        for item in bytes do\n            ()\n        return\n\n"
+        "{BYTES}#unrestricted\nOff is in 0 to 1024\n\nBuf has\n    bytes [Byte; 8]\n    length Off\n\n    release(self):\n        Buf(bytes, length) := self\n        return\n\n"
     );
     check(&format!(
         "{record}    put(buffer mut Self, value Byte):\n        storage: mut buffer.bytes\n        storage.[3] :: value\n        buffer.length :: 5\n        return\n"

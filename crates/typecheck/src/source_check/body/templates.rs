@@ -90,8 +90,7 @@ impl<'a> Checker<'a> {
             SourceType::Aggregate { id }
             | SourceType::Sum { id }
             | SourceType::Array { id }
-            | SourceType::Sequence { id }
-            | SourceType::Pointer { id } => id,
+            | SourceType::Sequence { id } => id,
             _ => return Some(root),
         };
         let instance = self.module.instances.get(id as usize)?;

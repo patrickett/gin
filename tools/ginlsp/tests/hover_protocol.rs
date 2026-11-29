@@ -364,7 +364,7 @@ fn imported_hover_and_local_values_follow_unsaved_dependency_edits() {
 #[test]
 fn sibling_and_dependency_constants_and_aliases_hover_without_leaking_names() {
     let main_text = "use answer\nuse app.util Pointer, Byte\npick(p Pointer) Pointer: p\nvalue() in 0 to 9: answer\n";
-    let util_text = "#unrestricted\nByte is in 0 to 9\nPointer is @Byte\nsecret := 8\n";
+    let util_text = "#unrestricted\nByte is in 0 to 9\nPointer is [Byte; 2]\nsecret := 8\n";
     let dir = package(&[
         ("main.gin", main_text),
         ("answer.gin", "answer := 5\n"),

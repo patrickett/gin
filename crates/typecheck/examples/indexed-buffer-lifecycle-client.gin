@@ -1,5 +1,5 @@
 use example.buffers empty_buffer, insert_at
-use example.lifecycle Token, Ended, drain
+use example.lifecycle Ended, Token, drain
 
 empty Ended:
     return drain(empty_buffer(Token))

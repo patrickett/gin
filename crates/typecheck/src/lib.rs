@@ -17,7 +17,7 @@ pub use source_check::{
     CheckedSourceField, CheckedSourceFile, CheckedSourceFunction, CheckedSourceInstance,
     CheckedSourceInstanceHead, CheckedSourceLoopCarry, CheckedSourceMatchArm, CheckedSourceModule,
     Classification, Compatibility, DeclineKind, Discriminant, DomainClaim, Evaluated, Exact,
-    FOLD_DEPTH, InfixOperator, ItemChange, MatchRegion, MemoryOp, SelectRegion, SourceCheckError,
+    FOLD_DEPTH, InfixOperator, ItemChange, MatchRegion, SelectRegion, SourceCheckError,
     SourceCheckFailure, SourceCheckNote, SourceCheckNoteKind, SourceFact, SourceType, apply,
     artifact_tag_name, check_file, check_file_diagnostic, check_module, check_module_diagnostic,
     check_module_files, check_module_files_diagnostic, classify_artifacts, classify_targets,

@@ -44,6 +44,7 @@ impl<'a> Checker<'a> {
                 self.relate_arithmetic(*operator, left, right, result)?
             }
             Term::Layout { alignment, ty } => self.layout_query(*ty, *alignment)?,
+            Term::Later(_) => return Err(SourceCheckError::Malformed),
         })
     }
 

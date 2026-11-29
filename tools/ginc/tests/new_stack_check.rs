@@ -426,9 +426,11 @@ fn unreachable_code_is_a_located_warning_that_does_not_fail_the_check() {
 }
 
 #[test]
-fn an_unchecked_cast_is_located_at_the_operation_and_accepted_by_the_marker() {
-    let prelude = "#unrestricted\nByte is in 0 to 255\n#unrestricted\nAddress is in 0 to 65535\n";
-    let missing = format!("{prelude}raw(address Address) @Byte: return address as @Byte\n");
+fn an_unchecked_cast_is_located_at_the_operation_and_accepted_in_a_marked_function() {
+    let prelude = "#unrestricted\nByte is in 0 to 255\n#unrestricted\nAddress is in 0 to 18446744073709551615\n";
+    let missing = format!(
+        "{prelude}first(address Address) Byte:\n    region: address as ref [Byte; 1]\n    return deref region.[0]\n"
+    );
     let (_directory, path) = fixture(&missing);
     let output = command(&path).output().unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -436,25 +438,18 @@ fn an_unchecked_cast_is_located_at_the_operation_and_accepted_by_the_marker() {
     let failure = diagnostic(&reported, "source-check-missing-acceptance");
     let start = usize::try_from(failure["range"]["byte_start"].as_u64().unwrap()).unwrap();
     let end = usize::try_from(failure["range"]["byte_end"].as_u64().unwrap()).unwrap();
-    assert_eq!(&missing[start..end], "address as @Byte");
+    assert_eq!(&missing[start..end], "address as ref [Byte; 1]");
     assert!(
-        failure["message"].as_str().unwrap().contains("#unchecked("),
+        failure["message"].as_str().unwrap().contains("#unchecked"),
         "{failure}"
     );
 
-    let accepted =
-        format!("{prelude}raw(address Address) @Byte: return #unchecked(address as @Byte)\n");
+    let accepted = format!(
+        "{prelude}#unchecked\nfirst(address Address) Byte:\n    region: address as ref [Byte; 1]\n    return deref region.[0]\n"
+    );
     let (_directory, path) = fixture(&accepted);
     let output = command(&path).output().unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-
-    // A marker on a checked cast is its own error.
-    let stale =
-        format!("{prelude}narrow(address in 0 to 100) Byte: return #unchecked(address as Byte)\n");
-    let (_directory, path) = fixture(&stale);
-    let output = command(&path).output().unwrap();
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    diagnostic(&messages(&output), "source-check-unneeded-acceptance");
 }
 
 #[test]

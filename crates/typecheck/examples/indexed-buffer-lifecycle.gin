@@ -1,6 +1,5 @@
 -- Concrete payload ending, not a generic destructor or raw-memory release.
-use example.buffers Buffer
-use example.buffers take_at, close_buffer
+use example.buffers Buffer, close_buffer, take_at
 
 Token has number in 1 to 16
 Ended has zero in 0 to 16, one in 0 to 16

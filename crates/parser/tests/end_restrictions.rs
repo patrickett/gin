@@ -89,7 +89,7 @@ fn explicit_results_and_fields_fail_at_end_and_recover() {
         "Thing has make() result end Transaction",
         "Thing has field end Transaction",
         "Thing has field end",
-        "Thing has address end @Item",
+        "Thing has address end Pointer(Item)",
     ] {
         let source = format!("{header}\nlater := 2\n");
         let output = parser::parse(&source).unwrap();

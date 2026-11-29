@@ -46,18 +46,18 @@ Buffer has
         return
     storage InstructionBytes(Byte, 16)
     length Offset
-    append(buffer mut Self and buffer.length < 16, value Byte):
+    append(buffer mut Self where buffer.length < 16, value Byte):
         position is in Offset: buffer.length
         storage: mut buffer.storage
         storage.[position]:: replace_byte(storage.[position], value)
         buffer.length:: next_offset(buffer.length)
         return thus buffer.length = position + 1
-    patch(buffer mut Self, position Offset and position < buffer.length, value Byte):
+    patch(buffer mut Self, position Offset where position < buffer.length, value Byte):
         storage: mut buffer.storage
         storage.[position]:: replace_byte(storage.[position], value)
         return
 replace_byte(old Byte, next Byte) Byte: return next
-next_offset(old Offset and old < 16) Offset:
+next_offset(old Offset where old < 16) Offset:
     return ((value is in Offset: old) + 1) as Offset
 assemble Buffer:
     buffer: Buffer(storage: [0 as Byte; 16], length: 0)

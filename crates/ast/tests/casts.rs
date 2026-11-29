@@ -2,18 +2,18 @@ use ast::*;
 
 fn file(missing: bool) -> SourceFile {
     let text = if missing {
-        "'hé' as @"
+        "'hé' as ref"
     } else {
-        "'hé' as @Outer"
+        "'hé' as ref Outer"
     };
     let mut spans = SpanTable::new();
     let value = Spanned::with_range(&mut spans, Expr::Literal(LiteralKind::String), 0..5);
     let as_keyword = spans.insert_range(6..8);
-    let keyword = Spanned::with_range(&mut spans, TypePrefixKind::Pointer, 9..10);
+    let keyword = Spanned::with_range(&mut spans, TypePrefixKind::Ref, 9..12);
     let target = if missing {
-        Spanned::with_range(&mut spans, Expr::Missing, 10..10)
+        Spanned::with_range(&mut spans, Expr::Missing, 12..12)
     } else {
-        Spanned::with_range(&mut spans, Expr::Name("Outer".into()), 10..15)
+        Spanned::with_range(&mut spans, Expr::Name("Outer".into()), 13..18)
     };
     let target = Spanned::with_range(
         &mut spans,
@@ -44,7 +44,7 @@ fn file(missing: bool) -> SourceFile {
 }
 
 #[test]
-fn casts_query_exact_keyword_pointer_and_operand_spans_without_semantics() {
+fn casts_query_exact_keyword_prefix_and_operand_spans_without_semantics() {
     let file = file(false);
     let hit = file.node_at_offset(6).unwrap();
     assert!(matches!(hit.node.kind, SyntaxNodeKind::AsKeyword));
@@ -57,9 +57,9 @@ fn casts_query_exact_keyword_pointer_and_operand_spans_without_semantics() {
         SyntaxNodeKind::Expression(borrowed) if std::ptr::eq(borrowed, expression))));
     let hit = file.node_at_offset(9).unwrap();
     assert!(matches!(hit.node.kind,
-        SyntaxNodeKind::TypePrefixKeyword(keyword) if keyword.value == TypePrefixKind::Pointer));
-    assert_eq!(hit.node.span.extract(&file.text), "@");
-    let hit = file.node_at_offset(10).unwrap();
+        SyntaxNodeKind::TypePrefixKeyword(keyword) if keyword.value == TypePrefixKind::Ref));
+    assert_eq!(hit.node.span.extract(&file.text), "ref");
+    let hit = file.node_at_offset(13).unwrap();
     assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("Outer")));
     assert!(hit.declarations.is_empty());
     assert_eq!(file.declaration_outline().count(), 0);
@@ -67,12 +67,12 @@ fn casts_query_exact_keyword_pointer_and_operand_spans_without_semantics() {
 }
 
 #[test]
-fn missing_pointer_cast_target_wins_at_eof() {
+fn missing_prefixed_cast_target_wins_at_eof() {
     let file = file(true);
     let hit = file.node_at_offset(file.text.len()).unwrap();
     assert!(matches!(hit.node.kind,
         SyntaxNodeKind::Expression(expression) if expression.value == Expr::Missing));
-    assert_eq!(hit.node.span.to_range(), 10..10);
+    assert_eq!(hit.node.span.to_range(), 12..12);
     assert!(hit.ancestors.iter().any(|node| matches!(node.kind,
         SyntaxNodeKind::Expression(expression) if matches!(expression.value, Expr::Cast { .. }))));
 }

@@ -1,0 +1,56 @@
+#unrestricted
+Byte is in 0 to 255
+
+Window has
+    len in 0 to 16
+    data mut [Byte; len]
+    put(self mut, index in 0 to 16 where index < self.len, value Byte):
+        self.data.[index] :: value
+
+Crate has
+    cells [Byte; 16]
+    end(self):
+        Crate(_) := self
+        return
+
+fill(target mut [Byte; 16], value Byte):
+    for i in 0 to 15 do
+        target.[i] :: value
+
+spread(target mut [Byte; 16], source ref [Byte; 16]):
+    for i in 0 to 15 do
+        target.[i] :: deref source.[0]
+
+front(table mut [Byte; 16]):
+    window: Window(len: 4, data: mut table.[0; 4])
+    window.put(1, 5)
+
+onward(target mut [Byte; 16], value Byte):
+    fill(target, value)
+    target.[0] :: 9
+
+same(seen Byte, wanted Byte) in 0 to 1: when seen = wanted then 1 else 0
+
+held(crate mut Crate) in 0 to 2:
+    fill(crate.cells, 6)
+    same(deref crate.cells.[15], 6) + same(deref crate.cells.[0], 6)
+
+#entry
+start() in 0 to 255:
+    table: [0 as Byte; 16]
+    other: [0 as Byte; 16]
+    fill(table, 3)
+    spread(other, table)
+    table.[2] :: 4
+    front(table)
+    a: same(deref other.[9], 3)
+    b: same(deref table.[2], 4)
+    c: same(deref table.[1], 5)
+    d: same(deref table.[1], 5)
+    onward(other, 8)
+    e: same(deref other.[0], 9)
+    f: same(deref other.[15], 8)
+    crate: Crate(cells: [0 as Byte; 16])
+    g: held(crate)
+    crate.end
+    a + b + c + d + e + f + g

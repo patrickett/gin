@@ -1,4 +1,4 @@
-use example.buffers reserve, transfer, release
+use example.buffers release, reserve, transfer
 
 exercise(bytes in 1 to 64):
     buffer: reserve(bytes)

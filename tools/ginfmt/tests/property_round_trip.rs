@@ -28,7 +28,8 @@ fn check_parser_total(source: &str) {
     if let Ok(formatted) = ginfmt::format(source) {
         let parsed = parser::parse(&formatted).expect("formatted arbitrary input reparses");
         assert!(!parsed.has_errors());
-        ginfmt::verify::check_semantics(source, &formatted).unwrap();
+        let ordered = ginfmt::with_ordered_imports(source).unwrap();
+        ginfmt::verify::check_semantics(&ordered, &formatted).unwrap();
         ginfmt::verify::check_comments(source, &formatted).unwrap();
         assert_eq!(ginfmt::format(&formatted).unwrap(), formatted);
     }
@@ -36,7 +37,8 @@ fn check_parser_total(source: &str) {
 
 fn check_formattable(source: &str) {
     let formatted = ginfmt::format(source).expect("valid generated source formats");
-    ginfmt::verify::check_semantics(source, &formatted).unwrap();
+    let ordered = ginfmt::with_ordered_imports(source).unwrap();
+    ginfmt::verify::check_semantics(&ordered, &formatted).unwrap();
     ginfmt::verify::check_comments(source, &formatted).unwrap();
     let parsed = parser::parse(&formatted).expect("formatted output parses without budget failure");
     assert!(

@@ -313,9 +313,9 @@ fn many_refinement_clauses_remain_a_flat_source_ordered_list() {
 fn only_function_results_take_alternatives() {
     for source in [
         "value Int and value > 0: 1",
-        "f(value Int and value > 0): return value",
-        "T(value Int and value > 0) is Ready",
-        "Thing has value Int and value > 0",
+        "f(value Int where value > 0): return value",
+        "T(value Int where value > 0) is Ready",
+        "Thing has value Int where value > 0",
     ] {
         assert!(parser::parse_strict(source).is_ok(), "{source}");
     }

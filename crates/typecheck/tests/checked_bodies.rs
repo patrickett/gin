@@ -1,6 +1,5 @@
 //! Executable-body recording through the public source interface.
 use i256::I256;
-use num_traits::ConstZero;
 use typecheck::{CheckedSourceBodyKind, Limits, SourceType, check_file};
 
 fn check(text: &str) -> typecheck::CheckedSourceFile {

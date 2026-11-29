@@ -47,12 +47,12 @@ const COUNTER: &str =
 fn a_receiver_may_carry_claims() {
     let release = "    release(self):\n        Buf(length) := self\n        return\n\n";
     check(&format!(
-        "{COUNTER}{release}    grow(self mut and self.length < cap) where self.length :: self.length + 1:\n        self.length :: self.length + 1\n        return\n"
+        "{COUNTER}{release}    grow(self mut where self.length < cap) where self.length :: self.length + 1:\n        self.length :: self.length + 1\n        return\n"
     ))
     .unwrap();
     // The claim is shown at the call.
     check(&format!(
-        "{COUNTER}{release}    grow(self mut and self.length < cap) where self.length :: self.length + 1:\n        self.length :: self.length + 1\n        return\n\nstep(b mut Buf and b.length < cap):\n    b.grow\n    return\n"
+        "{COUNTER}{release}    grow(self mut where self.length < cap) where self.length :: self.length + 1:\n        self.length :: self.length + 1\n        return\n\nstep(b mut Buf where b.length < cap):\n    b.grow\n    return\n"
     ))
     .unwrap();
 }
@@ -67,7 +67,7 @@ fn a_generic_types_function_may_write_its_own_type_parameters() {
 
 #[test]
 fn a_field_may_carry_claims_on_its_siblings() {
-    check("#unrestricted\nN is in 0 to 100\n\nPair has\n    cap N\n    used N and <= cap\n\n    release(self):\n        Pair(cap, used) := self\n        return\n").unwrap();
+    check("#unrestricted\nN is in 0 to 100\n\nPair has\n    cap N\n    used N where <= cap\n\n    release(self):\n        Pair(cap, used) := self\n        return\n").unwrap();
 }
 
 fn files(texts: &[&str]) -> Vec<SourceFile> {

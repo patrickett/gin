@@ -1,7 +1,6 @@
 //! Direct, fail-closed source checker. No legacy AST or declaration interpretation is used.
 use ast::*;
 use i256::I256;
-use num_traits::{ConstOne, ConstZero};
 use std::rc::Rc;
 
 mod aggregates;
@@ -61,7 +60,7 @@ mod trait_results;
 mod variant_conditionals;
 mod visibility;
 
-use raw_pointers::{is_unchecked, unchecked_operand};
+use raw_pointers::is_unchecked;
 use state::{ModuleState, ProofState, ReplayState};
 
 pub use artifact::{
@@ -133,11 +132,9 @@ pub enum SourceCheckError {
     /// A borrow outlives its source: a view of a local is returned, or stored in a place that
     /// outlives it.
     BorrowEscape,
-    /// An unchecked operation (a number cast to a pointer, a pointer cast to a number or
-    /// another pointer, `place as @T`, `@place`) is not inside `#unchecked(...)`.
+    /// An unchecked operation (viewing an address as an array, moving a linear value in or out
+    /// of such a view) is in a function that is not marked `#unchecked`.
     MissingAcceptance,
-    /// `#unchecked(...)` surrounds no operation that skips a proof, so accepts nothing.
-    UnneededAcceptance,
     /// A function's callee outcomes multiply past `sums::WORLDS_MAX` combinations.
     WorldLimit,
 }
@@ -340,22 +337,10 @@ pub enum CheckedSourceInstanceHead {
     /// `Array { extent }`; see `numbers.rs`.
     Sized,
     Sequence,
-    Pointer,
-}
-
-/// What a `#load` or `#store` function is: a typed read or write of memory at a pointer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MemoryOp {
-    /// `load(element Type, pointer @element, index N) element`.
-    Load,
-    /// `store(element Type, pointer @element, index N, value element)`.
-    Store,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedSourceFunction {
-    /// `#load` or `#store`: this function has no body and is that memory operation.
-    pub memory: Option<MemoryOp>,
     /// The trait this method came from, when a provided trait added it to its type rather than
     /// the type writing it.
     pub provided_by: Option<String>,
@@ -471,13 +456,9 @@ pub enum SourceType {
     Sequence {
         id: u32,
     },
-    /// Non-owning typed address. The single arena argument is not a layout child.
-    Pointer {
-        id: u32,
-    },
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct Value {
     lower: I256,
     upper: I256,
@@ -573,6 +554,10 @@ struct Checker<'a> {
     conversion_events: Vec<(Option<SpanId>, u32)>,
     /// The conversions the current world has made at each site so far.
     world_sites: Vec<(Option<SpanId>, u32)>,
+    /// Code some world of the function being checked ran, and code a world found it could not
+    /// run: only what no world ran is reported as never running.
+    reached: Vec<SpanId>,
+    unreached: Vec<(SpanId, String)>,
     unmatched_recording: Option<(CheckedSourceBody, u32)>,
     /// The result type of the function being recorded, which types its returned values.
     recording_result: Option<SourceType>,
@@ -630,9 +615,12 @@ struct Checker<'a> {
     /// Compile-time queries (`#size(T)`, `#alignment(T)`) the checker
     /// settled to one number, by the expression's span, for the recorder to emit as constants.
     query_values: Vec<(SpanId, I256)>,
-    /// `#unchecked(...)` markers in scope: the span of the operand of each, and whether
-    /// an unchecked operation used it.
-    acceptances: Vec<(SpanId, bool)>,
+    /// The `#unchecked` marker of the function being checked: the span of its name, and
+    /// whether an unchecked operation used it.
+    unchecked: bool,
+    /// The free functions written after `#unchecked`.
+    unchecked_functions: Vec<&'a Binding>,
+    unchecked_pending: Option<SpanId>,
     /// Inline nullary accessors a claim may name: (type, method, the field it returns).
     accessors: Vec<(String, String, String)>,
     /// The fields of the type whose claims are being compiled, and its schema index.
@@ -640,6 +628,8 @@ struct Checker<'a> {
     /// Accessors of this module's types that are exactly `return self.field`.
     plain_accessors: Vec<(String, String)>,
     claim_schema: Option<usize>,
+    /// The functions of types that record claims name (`Address.max`), by `Term::Later`.
+    later_terms: Vec<&'a Expression>,
     parameters_max: u32,
     definitions_max: u32,
     module: ModuleState<'a>,
@@ -707,6 +697,8 @@ impl<'a> Checker<'a> {
             conversions_all_worlds: 0,
             conversion_events: Vec::new(),
             world_sites: Vec::new(),
+            reached: Vec::new(),
+            unreached: Vec::new(),
             unmatched_recording: None,
             recording_result: None,
             recording_effects: false,
@@ -726,11 +718,14 @@ impl<'a> Checker<'a> {
             world_count: 0,
             world_advanced: usize::MAX,
             culprit: None,
-            acceptances: Vec::new(),
+            unchecked: false,
+            unchecked_functions: Vec::new(),
+            unchecked_pending: None,
             accessors: Vec::new(),
             claim_fields: Vec::new(),
             plain_accessors: Vec::new(),
             claim_schema: None,
+            later_terms: Vec::new(),
             recording_decline: None,
             recording_at: None,
             recorded_decline: None,
@@ -883,6 +878,17 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// The word before a claim on a field or parameter: `where`, or `and`.
+    fn claim_keyword(&self, id: SpanId) -> &'static str {
+        let range = self.range_of(id);
+        let begins_where = self
+            .files
+            .get(range.file as usize)
+            .and_then(|file| file.text.get(range.start..range.end))
+            == Some("where");
+        if begins_where { "where" } else { "and" }
+    }
+
     fn keyword(&mut self, id: SpanId, expected: &str) -> Result<()> {
         self.token(id, expected)?;
         let range = self.range_of(id);
@@ -939,6 +945,7 @@ impl<'a> Checker<'a> {
                         attribute.value,
                         FieldAttribute::Infix { .. }
                             | FieldAttribute::Inline { .. }
+                            | FieldAttribute::Unchecked { .. }
                             | FieldAttribute::Private { .. }
                     )
                 }));
@@ -951,7 +958,29 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// A function's body is where unchecked operations are accepted, and only when the
+    /// function is marked `#unchecked`.
     fn function(
+        &mut self,
+        binding: &'a Binding,
+        parameters_max: u32,
+    ) -> Result<(Vec<SourceType>, SourceType)> {
+        let unchecked = self
+            .unchecked_functions
+            .iter()
+            .any(|other| std::ptr::eq(*other, binding))
+            || binding
+                .attributes
+                .iter()
+                .any(|attribute| matches!(attribute.value, FieldAttribute::Unchecked { .. }));
+        // The acceptance lasts for this body only, and not for whatever is checked after it.
+        let outer = std::mem::replace(&mut self.unchecked, unchecked);
+        let checked = self.function_body(binding, parameters_max);
+        self.unchecked = outer;
+        checked
+    }
+
+    fn function_body(
         &mut self,
         binding: &'a Binding,
         parameters_max: u32,
@@ -1022,12 +1051,6 @@ impl<'a> Checker<'a> {
             result = Some(joined);
         }
         let infer = self.proof.infer_result && result.is_none();
-        if self.memory_of(binding).is_some() {
-            return self.instruction_interface(
-                checked_parameters,
-                Some(result.unwrap_or(SourceType::Unit)),
-            );
-        }
         if let Some(text) = self.instruction_of(binding) {
             // The text and the parameters must name the same symbols: none dropped, none
             // invented.
@@ -1093,6 +1116,23 @@ impl<'a> Checker<'a> {
             self.release(receiver)?;
         }
         self.charge(self.proof.owners.len())?;
+        let emptied = self
+            .proof
+            .parameter_roles
+            .iter()
+            .zip(&self.proof.parameter_passing)
+            .filter(|(role, _)| matches!(role, calls::Parameter::Value(_)))
+            .zip(&self.proof.names)
+            .find(|((_, passing), (_, value))| {
+                **passing == calls::Passing::Mut && value.owner.is_some() && !value.available
+            })
+            .map(|(_, (name, _))| *name);
+        if let Some(name) = emptied {
+            let detail = format!(
+                "`{name}` was moved out of and is still empty here: put a value back with `{name} :: ...` before leaving"
+            );
+            return Err(self.explain(SourceCheckError::MoveOutOfBorrow, detail));
+        }
         if self.proof.owners.iter().any(|owner| owner.live) {
             return Err(SourceCheckError::Unconsumed);
         }
@@ -1176,8 +1216,15 @@ impl<'a> Checker<'a> {
             (Some(expected), Some(actual)) => {
                 self.compatible(expected, actual.ty)?;
                 // A result the trait supplied has no written annotation to refine.
+                // A claim may name the result (`r in 0 to 9 and r >= x`): it is in scope there.
                 if let Some(annotation) = binding.annotation.as_ref() {
-                    self.refinements(annotation, actual)?;
+                    let names = self.proof.names.len();
+                    if let Some(name) = &binding.result_binder {
+                        self.proof.names.push((name.value.as_str(), actual));
+                    }
+                    let proved = self.refinements(annotation, actual);
+                    self.proof.names.truncate(names);
+                    proved?;
                 }
             }
             (None, None) => {}
@@ -1621,15 +1668,21 @@ impl<'a> Checker<'a> {
     }
 
     fn refinements(&mut self, annotation: &'a Spanned<Annotation>, value: Value) -> Result<()> {
-        let Annotation::Domain { domain, .. } = &annotation.value else {
-            return Ok(());
+        // `in 0 to 9 and < 5` and `Length and < 5` are claimed the same way.
+        let (parent, refinements) = match &annotation.value {
+            Annotation::Domain { domain, .. } => (domain.span_id, &domain.refinements),
+            Annotation::Refined {
+                base: Some(_),
+                refinements,
+            } => (annotation.span_id, refinements),
+            _ => return Ok(()),
         };
-        self.charge(domain.refinements.len())?;
-        for refinement in &domain.refinements {
-            self.child(domain.span_id, refinement.span_id)?;
-            self.child(refinement.span_id, refinement.and_keyword)?;
+        self.charge(refinements.len())?;
+        for refinement in refinements {
+            self.child(parent, refinement.span_id)?;
+            self.child(refinement.span_id, refinement.joiner)?;
             self.child(refinement.span_id, refinement.predicate.span_id)?;
-            self.token(refinement.and_keyword, "and")?;
+            self.token(refinement.joiner, self.claim_keyword(refinement.joiner))?;
             self.span(refinement.predicate.span_id)?;
             match &refinement.predicate.value {
                 RefinementPredicate::ImplicitComparison { operator, right } => {
@@ -1846,7 +1899,10 @@ impl<'a> Checker<'a> {
             }
             // A borrow may be read only by copying: moving, ending or returning it is the
             // owner's right, never the borrower's.
-            if self.proof.owners[owner].passing.borrows() && !self.proof.owners[owner].unrestricted
+            // An exclusive borrow may be emptied for a moment: the value is moved out here and
+            // the place is owed a new one before the function leaves or uses it again.
+            if self.proof.owners[owner].passing == calls::Passing::Ref
+                && !self.proof.owners[owner].unrestricted
             {
                 return Err(SourceCheckError::MoveOutOfBorrow);
             }
@@ -1857,6 +1913,19 @@ impl<'a> Checker<'a> {
                 }
                 self.proof.names[index].1.available = false;
                 self.proof.owners[owner].live = false;
+                // What leaves an exclusive borrow is owned by whoever took it: the borrowed
+                // place keeps its own record, empty, and the value gets a fresh obligation.
+                if self.proof.owners[owner].passing == calls::Passing::Mut {
+                    let taken = self.clone_owner(owner)?;
+                    self.proof.owners[taken].passing = calls::Passing::Owner;
+                    if matches!(value.ty, SourceType::Generic { .. }) {
+                        self.proof.owners[taken].drained = true;
+                    }
+                    return self.scalar_facts(Value {
+                        owner: Some(taken),
+                        ..value
+                    });
+                }
             }
         }
         self.scalar_facts(value)

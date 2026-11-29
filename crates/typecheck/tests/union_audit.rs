@@ -374,7 +374,7 @@ fn variant_claims_name_the_reason_they_fail() {
     );
 }
 
-const COUNTER: &str = "#unrestricted\nCounter has\n    n in 0 to 100\n\nbump(c mut Counter and c.n < 100) .Grown where (c.n :: c.n + 1) or .Kept where (c.n :: c.n):\n    when c.n < 50 then\n        c.n :: c.n + 1\n        return .Grown\n    return .Kept\n";
+const COUNTER: &str = "#unrestricted\nCounter has\n    n in 0 to 100\n\nbump(c mut Counter where c.n < 100) .Grown where (c.n :: c.n + 1) or .Kept where (c.n :: c.n):\n    when c.n < 50 then\n        c.n :: c.n + 1\n        return .Grown\n    return .Kept\n";
 
 #[test]
 fn a_transition_claim_is_integer_places_only_and_a_lie_is_unproved() {

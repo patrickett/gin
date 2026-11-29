@@ -40,6 +40,12 @@ pub(super) struct Loan {
     /// Loans that stay borrowed exactly while this one is: a result that borrows from several
     /// arguments holds one handle and ties the others to it.
     pub(super) tied: Vec<LoanRef>,
+    /// The loan of memory viewed from an address: what the memory holds is the word of
+    /// whoever made the view.
+    pub(super) raw: bool,
+    /// For such a view, the address it starts at and the address just past its end, when both
+    /// could be worked out.
+    pub(super) memory: Option<(Value, Value)>,
 }
 
 /// Whether two field paths below one local name overlapping places.
@@ -122,6 +128,59 @@ impl<'a> Checker<'a> {
         Ok(false)
     }
 
+    /// A view of memory from `start` up to `end` is being made. Every other view made from an
+    /// address that is still held must be proved to lie wholly before or after it, unless both
+    /// only read. `memory` is `None` when the ends of the new view could not be worked out.
+    /// Whether `left operator right` is proved. Only running out of budget is an error: any
+    /// other failure is a claim not shown, and leaves nothing behind for the message.
+    fn proved(&mut self, operator: BinaryOperator, left: Value, right: Value) -> Result<bool> {
+        let culprit = self.culprit;
+        match self.compare(operator, left, right) {
+            Ok(()) => Ok(true),
+            Err(SourceCheckError::Budget) => Err(SourceCheckError::Budget),
+            Err(_) => {
+                self.culprit = culprit;
+                Ok(false)
+            }
+        }
+    }
+
+    pub(super) fn views_apart(
+        &mut self,
+        made: LoanRef,
+        exclusive: bool,
+        memory: Option<(Value, Value)>,
+    ) -> Result<()> {
+        for owner in 0..self.proof.owners.len() {
+            for index in 0..self.proof.owners[owner].lent.len() {
+                self.charge(1)?;
+                let target = LoanRef {
+                    owner,
+                    index: index as u32,
+                };
+                let other = self.proof.owners[owner].lent[index].clone();
+                if target == made || !other.raw || !(exclusive || other.exclusive) {
+                    continue;
+                }
+                if !self.loan_is_live(target)? {
+                    continue;
+                }
+                let apart = match (memory, other.memory) {
+                    (Some((start, end)), Some((other_start, other_end))) => {
+                        self.proved(BinaryOperator::LessOrEqual, end, other_start)?
+                            || self.proved(BinaryOperator::LessOrEqual, other_end, start)?
+                    }
+                    _ => false,
+                };
+                if !apart {
+                    let detail = "cannot prove this view and another view that is still held are apart: one must end at or before the address the other starts at, unless both are `ref`".to_owned();
+                    return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The live loans on `owner` that overlap the place at `path` below it.
     fn held_at(&mut self, owner: usize, path: &[String]) -> Result<Held> {
         let count = self.proof.owners[owner].lent.len();
@@ -132,7 +191,9 @@ impl<'a> Checker<'a> {
                 index: index as u32,
             };
             let loan = self.proof.owners[owner].lent[index].clone();
-            if !overlaps(&loan.path, path) {
+            // A view made from an address holds nothing: the address is a number, still read
+            // and viewed again while the view lives.
+            if loan.raw || !overlaps(&loan.path, path) {
                 continue;
             }
             let slot = if loan.exclusive {
@@ -382,6 +443,8 @@ impl<'a> Checker<'a> {
             source: name.to_owned(),
             path: sums::place_fields(expression),
             tied: Vec::new(),
+            raw: false,
+            memory: None,
         });
         Ok(Value {
             borrow: Some(LoanRef {

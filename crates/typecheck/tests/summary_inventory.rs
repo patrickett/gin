@@ -59,36 +59,29 @@ forward(element Type, flag in 0 to 1, packet Packet(element)) Packet(element):
     )
 ";
 
-const SPARSE: &str = "\
-Marker has
-Peek has values [@Marker; 65536], selected @Marker
-peek(values [@Marker; 65536]) Peek:
-    selected: values.[12345]
-    return Peek(values: values, selected: selected)
-";
-
-const SPARSE_CLIENT: &str = "\
-use inventory.sparse Marker, Peek, peek
-forward(input [@Marker; 65536]) Peek:
-    Peek(values, selected) := peek(input)
-    return Peek(values: values, selected: selected)
-";
-
 const FRESH: &str = "\
 Marker has
 Choice is .Empty or .Full(Marker)
 Fresh has choice Choice
 Number has value in 0 to 16
-load(pointer @Fresh) Fresh: return #unchecked(pointer as Fresh)
-read(pointer @Number) Number: return #unchecked(pointer as Number)
+#unrestricted
+Address is in 0 to 18446744073709551615
+#unchecked
+load(address Address) Fresh:
+    region: address as mut [Fresh; 1]
+    return deref region.[0]
+#unchecked
+read(address Address) Number:
+    region: address as mut [Number; 1]
+    return deref region.[0]
 finish(value Marker):
     Marker := value
     return
 ";
 
 const FRESH_CLIENT: &str = "\
-use inventory.fresh Fresh, load, finish
-drain(pointer @Fresh):
+use inventory.fresh Fresh, Address, load, finish
+drain(pointer Address):
     Fresh(choice) := load(pointer)
     when choice is
         .Empty then ()
@@ -175,19 +168,6 @@ fn jointly_aliased_guards_keep_forwarded_sum_children_opaque() {
 }
 
 #[test]
-fn sparse_input_subtrees_and_scalar_children_survive_source_free_calls() {
-    let library = accepts("inventory.sparse", SPARSE, &[]);
-    accepts("case.client", SPARSE_CLIENT, &[&library]);
-    let duplicate = "\
-use inventory.sparse Marker, Peek, peek
-bad(input [@Marker; 65536]) ([@Marker; 65536], [@Marker; 65536]):
-    Peek(values, selected) := peek(input)
-    return values, values
-";
-    rejects(duplicate, &library, SourceCheckError::UseAfterMove);
-}
-
-#[test]
 fn fresh_outputs_keep_unmaterialized_record_and_sum_layouts() {
     let library = accepts("inventory.fresh", FRESH, &[]);
     accepts("case.client", FRESH_CLIENT, &[&library]);
@@ -202,8 +182,8 @@ fn fresh_outputs_keep_unmaterialized_record_and_sum_layouts() {
 fn fresh_scalar_outputs_do_not_acquire_unrelated_input_facts() {
     let library = accepts("inventory.fresh", FRESH, &[]);
     let valid = "\
-use inventory.fresh Number, read
-observe(pointer @Number, other in 0 to 16) in 0 to 16:
+use inventory.fresh Number, Address, read
+observe(pointer Address, other in 0 to 16) in 0 to 16:
     Number(value) := read(pointer)
     return value
 ";
@@ -273,7 +253,6 @@ fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
     // coverage 2144 -> 2164: a union may hold two instances of one case (`Maybe(Maybe(Point))`), so `when` arms and tests name a case by its instance (`sums.rs`, `body.rs`).
     let library = accepts("inventory.library", LIBRARY, &[]);
     let guards = accepts("inventory.guards", GUARDS, &[&library]);
-    let sparse = accepts("inventory.sparse", SPARSE, &[]);
     let fresh = accepts("inventory.fresh", FRESH, &[]);
     let coverage = accepts("inventory.coverage", COVERAGE, &[]);
     for (name, text, dependency, expected_cost) in [
@@ -282,9 +261,10 @@ fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
         ("origins", ORIGIN_CLIENT, &library, (4138, 30)),
         // re-pinned 2026-11-04 ((7755, 58) -> (7765, 58)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         ("guards", GUARD_CLIENT, &guards, (7188, 58)),
-        ("sparse", SPARSE_CLIENT, &sparse, (1687, 14)),
         // re-pinned 2026-11-04 ((2667, 27) -> (2408, 27)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
-        ("fresh", FRESH_CLIENT, &fresh, (2458, 27)),
+        // re-pinned 2026-11-21 ((2458, 27) -> (2585, 35)): the fixture reads its values out of an
+        // address view (`address as ref [T; 1]`), the only way to reach memory from a number.
+        ("fresh", FRESH_CLIENT, &fresh, (2585, 35)),
         // re-pinned 2026-11-04 ((2686, 26) -> (2198, 23)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         ("coverage", COVERAGE_CLIENT, &coverage, (2164, 23)),
     ] {

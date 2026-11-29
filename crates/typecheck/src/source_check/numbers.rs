@@ -585,10 +585,10 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Unsupported);
         };
         self.token(base.span_id, root)?;
-        let slot = names
-            .iter()
-            .position(|other| *other == root)
-            .ok_or(SourceCheckError::UnknownName)?;
+        let Some(slot) = names.iter().position(|other| *other == root) else {
+            self.culprit = Some(base.span_id);
+            return Err(SourceCheckError::UnknownName);
+        };
         // The parameters being declared are the first `names.len()` of `proof.names`.
         let known = self
             .proof

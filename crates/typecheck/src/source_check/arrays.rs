@@ -288,11 +288,22 @@ impl<'a> Checker<'a> {
         if index.lower != index.upper || !matches!(select.base.value, Expr::Name(_)) {
             return self.dynamic_select(select, index);
         }
-        self.position_select(&select.base, index.lower)
+        let value = self.array_local(&select.base)?;
+        // A view has no slots of its own to keep: each read is a copy of what is there.
+        if let SourceType::Array { id } = value.ty
+            && self.module.instances[id as usize].head == CheckedSourceInstanceHead::Slice
+        {
+            return self.dynamic_select(select, index);
+        }
+        self.position_of(value, index.lower)
     }
 
     pub(super) fn position_select(&mut self, base: &'a Expression, index: I256) -> Result<Value> {
         let value = self.array_local(base)?;
+        self.position_of(value, index)
+    }
+
+    fn position_of(&mut self, value: Value, index: I256) -> Result<Value> {
         let extent = self.position_count(value.ty)?;
         if index < I256::ZERO || index >= I256::from(extent) {
             return Err(SourceCheckError::Type);
@@ -305,7 +316,11 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::UseAfterMove);
         }
         let child = self.array_child(value, slot)?;
-        if child.owner.is_some() {
+        // Reading a slot moves out what is there, unless that is a value free to copy.
+        if child
+            .owner
+            .is_some_and(|held| !self.proof.owners[held].unrestricted)
+        {
             self.charge_flow()?;
             self.proof.owners[owner]
                 .moved
@@ -351,7 +366,7 @@ impl<'a> Checker<'a> {
         ) {
             let owner = value.owner.ok_or(SourceCheckError::Type)?;
             self.charge(1)?;
-            if !self.proof.owners[owner].moved.is_empty() || self.proof.owners[owner].drained {
+            if !self.proof.owners[owner].moved.is_empty() {
                 return Err(SourceCheckError::UseAfterMove);
             }
         }
@@ -416,7 +431,10 @@ mod tests {
             "  rest: values\n",
             "  return -again\n",
         );
-        assert_eq!(check(text).unwrap_err(), SourceCheckError::Unconsumed);
+        // An array of numbers goes out of scope unended, but is moved and never copied.
+        assert!(check(text).is_ok());
+        let twice = text.replace("  rest: values\n", "  rest: values\n  more: values\n");
+        assert_eq!(check(&twice).unwrap_err(), SourceCheckError::UseAfterMove);
         let source = parser::parse_strict("values: [1, 2]\n").unwrap();
         let Item::Binding(binding) = &source.items[0].value else {
             unreachable!()
@@ -434,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn zero_and_scalar_arrays_are_not_implicit_end_operations() {
+    fn only_an_array_of_elements_free_to_drop_goes_unended() {
         assert!(check("f(element Type) [element; 0]: return []\n").is_ok());
         assert!(
             check("f(element Type, values [element; 0]) [element; 0]: return values\n").is_ok()
@@ -443,10 +461,7 @@ mod tests {
             check("f(element Type, values [element; 0]): return\n").unwrap_err(),
             SourceCheckError::Unconsumed
         );
-        assert_eq!(
-            check("f():\n  values: [1]\n  x: values.[0]\n  return\n").unwrap_err(),
-            SourceCheckError::Unconsumed
-        );
+        assert!(check("f():\n  values: [1]\n  x: values.[0]\n  return\n").is_ok());
     }
 
     #[test]

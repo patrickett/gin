@@ -201,6 +201,8 @@ fn check_files(
     checker.resolve_variant_payloads()?;
     checker.validate_unrestricted()?;
     checker.validate_layouts()?;
+    checker.resolve_later_terms(&bindings, limits.parameters_max)?;
+    checker.validate_layout_claims()?;
     checker.resolve_aliases()?;
     let graph = checker.call_graph(&bindings)?;
     checker.check_bodies(&bindings, &graph, limits.parameters_max)?;
@@ -362,11 +364,13 @@ impl<'a> Checker<'a> {
         let files = self.files;
         for file in files {
             let mut pending = None;
+            self.unchecked_pending = None;
             for item in &file.items {
                 self.function_declaration(item, &mut bindings, &mut pending)
                     .map_err(|error| self.failure(error, item.span_id))?;
             }
-            if let Some(marker) = pending {
+            // A marker marks a function of its own file: one with nothing after it is refused.
+            if let Some(marker) = pending.or(self.unchecked_pending.take()) {
                 return Err(self.failure(SourceCheckError::Malformed, marker));
             }
         }
@@ -411,6 +415,14 @@ impl<'a> Checker<'a> {
                     self.child(attribute.span_id, keyword)?;
                     self.token(hash, "#")?;
                     self.token(keyword, "inline")?;
+                    continue;
+                }
+                if let FieldAttribute::Unchecked { hash, keyword } = attribute.value {
+                    self.child(parent, attribute.span_id)?;
+                    self.child(attribute.span_id, hash)?;
+                    self.child(attribute.span_id, keyword)?;
+                    self.token(hash, "#")?;
+                    self.token(keyword, "unchecked")?;
                     continue;
                 }
                 return Err(SourceCheckError::Unsupported);
@@ -557,6 +569,7 @@ impl<'a> Checker<'a> {
                     return Err(SourceCheckError::Duplicate);
                 }
             }
+            Item::Unchecked => {}
             Item::Binding(_) if pending.take().is_some() => {
                 if self.module.entry.replace(bindings.len() - 1).is_some() {
                     return Err(SourceCheckError::Duplicate);
@@ -597,9 +610,35 @@ impl<'a> Checker<'a> {
         pending: &mut Option<SpanId>,
     ) -> Result<()> {
         match &item.value {
+            Item::Unchecked => {
+                self.token(item.span_id, "#unchecked")?;
+                if self.unchecked_pending.replace(item.span_id).is_some() {
+                    return Err(SourceCheckError::Duplicate);
+                }
+            }
+            Item::Binding(binding) => {
+                if self.unchecked_pending.take().is_some() {
+                    if binding.parameters.is_none() {
+                        self.culprit = Some(binding.name.span_id);
+                        let detail = format!(
+                            "`#unchecked` marks a function, and `{}` is not one",
+                            binding.name.value
+                        );
+                        return Err(self.explain(SourceCheckError::Malformed, detail));
+                    }
+                    self.unchecked_functions.push(binding);
+                }
+            }
+            Item::Entry => {}
+            _ if self.unchecked_pending.is_some() => {
+                let detail = "`#unchecked` marks the function written directly after it".to_owned();
+                return Err(self.explain(SourceCheckError::Malformed, detail));
+            }
+            _ => {}
+        }
+        match &item.value {
             Item::Entry
-            | Item::Load
-            | Item::Store
+            | Item::Unchecked
             | Item::Wrap
             | Item::Unrestricted
             | Item::Instruction { .. }
@@ -1250,8 +1289,7 @@ impl<'a> Checker<'a> {
                 head @ (CheckedSourceInstanceHead::Array { .. }
                 | CheckedSourceInstanceHead::Slice
                 | CheckedSourceInstanceHead::Sized
-                | CheckedSourceInstanceHead::Sequence
-                | CheckedSourceInstanceHead::Pointer) => head,
+                | CheckedSourceInstanceHead::Sequence) => head,
             };
             types.push(self.intern_instance(head, arguments)?);
         }
@@ -1562,8 +1600,7 @@ impl<'a> Checker<'a> {
             let (SourceType::Aggregate { id }
             | SourceType::Sum { id }
             | SourceType::Array { id }
-            | SourceType::Sequence { id }
-            | SourceType::Pointer { id }) = ty
+            | SourceType::Sequence { id }) = ty
             else {
                 continue;
             };
@@ -1720,8 +1757,7 @@ fn remap_type(ty: SourceType, instances: &[SourceType]) -> SourceType {
         SourceType::Aggregate { id }
         | SourceType::Sum { id }
         | SourceType::Array { id }
-        | SourceType::Sequence { id }
-        | SourceType::Pointer { id } => instances[id as usize],
+        | SourceType::Sequence { id } => instances[id as usize],
         _ => ty,
     }
 }

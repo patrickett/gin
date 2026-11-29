@@ -94,9 +94,9 @@ fn actual_echo_and_window_fixtures_have_semantic_context() {
 #[test]
 fn schema_context_is_the_failing_body_not_an_earlier_valid_field_or_schema() {
     for bad in [
-        "Bad has value in 0 to 9 and >= absent\n",
+        "Bad has value in 0 to 9 where >= absent\n",
         "Bad has value Unknown\n",
-        "Bad has lower in 8 to 10, upper in 0 to 3 and >= lower\n",
+        "Bad has lower in 8 to 10, upper in 0 to 3 where >= lower\n",
     ] {
         for text in [
             format!("Good has value in 0 to 9\n{bad}"),
@@ -122,7 +122,7 @@ fn schema_context_is_the_failing_body_not_an_earlier_valid_field_or_schema() {
 #[test]
 fn annotation_phase_precedes_constraint_phase_in_diagnostic_mode_too() {
     let (source, failure) = check(concat!(
-        "First has value in 0 to 9 and >= absent\n",
+        "First has value in 0 to 9 where >= absent\n",
         "Second has value Unknown\n",
     ));
     assert_eq!(failure.error, SourceCheckError::Unsupported);

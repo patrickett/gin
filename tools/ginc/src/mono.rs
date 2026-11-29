@@ -120,7 +120,6 @@ pub enum MonoType {
     /// `[element; len]` whose length is a sibling field: the address of the first element.
     Slice(Box<MonoType>),
     Sequence(Vec<MonoType>),
-    Pointer(Box<MonoType>),
 }
 
 impl MonoType {
@@ -128,9 +127,7 @@ impl MonoType {
         1 + match self {
             Self::Nominal { args, .. } => args.iter().map(Self::depth).max().unwrap_or(0),
             Self::Sequence(elements) => elements.iter().map(Self::depth).max().unwrap_or(0),
-            Self::Array { element, .. } | Self::Slice(element) | Self::Pointer(element) => {
-                element.depth()
-            }
+            Self::Array { element, .. } | Self::Slice(element) => element.depth(),
             Self::Unit | Self::Integer(_) => 0,
         }
     }
@@ -139,9 +136,7 @@ impl MonoType {
         1 + match self {
             Self::Nominal { args, .. } => args.iter().map(Self::nodes).sum(),
             Self::Sequence(elements) => elements.iter().map(Self::nodes).sum(),
-            Self::Array { element, .. } | Self::Slice(element) | Self::Pointer(element) => {
-                element.nodes()
-            }
+            Self::Array { element, .. } | Self::Slice(element) => element.nodes(),
             Self::Unit | Self::Integer(_) => 0,
         }
     }
@@ -158,7 +153,6 @@ impl MonoType {
             Self::Array { extent, element } => format!("[{extent}]{}", element.spell()),
             Self::Slice(element) => format!("[..]{}", element.spell()),
             Self::Sequence(elements) => format!("seq({})", spell_all(elements)),
-            Self::Pointer(element) => format!("ptr({})", element.spell()),
         }
     }
 }
@@ -398,8 +392,7 @@ impl<'a> World<'a> {
             SourceType::Aggregate { id }
             | SourceType::Sum { id }
             | SourceType::Array { id }
-            | SourceType::Sequence { id }
-            | SourceType::Pointer { id } => id,
+            | SourceType::Sequence { id } => id,
         };
         let file = frame.checked();
         let instance = file
@@ -427,9 +420,6 @@ impl<'a> World<'a> {
                 MonoType::Slice(Box::new(args.remove(0)))
             }
             CheckedSourceInstanceHead::Sequence => MonoType::Sequence(args),
-            CheckedSourceInstanceHead::Pointer if args.len() == 1 => {
-                MonoType::Pointer(Box::new(args.remove(0)))
-            }
             _ => return Err(unsupported("a type with no machine form")),
         })
     }
@@ -528,9 +518,6 @@ impl<'a> World<'a> {
                 let elements: Vec<&MonoType> = elements.iter().collect();
                 self.structural(CheckedSourceInstanceHead::Sequence, &elements, chain)?
             }
-            MonoType::Pointer(element) => {
-                self.structural(CheckedSourceInstanceHead::Pointer, &[element], chain)?
-            }
         };
         self.types.insert(mono.clone(), ty);
         Ok(ty)
@@ -552,7 +539,6 @@ impl<'a> World<'a> {
             .push(CheckedSourceInstance { head, arguments });
         Ok(match head {
             CheckedSourceInstanceHead::Sequence => SourceType::Sequence { id },
-            CheckedSourceInstanceHead::Pointer => SourceType::Pointer { id },
             _ => SourceType::Array { id },
         })
     }
@@ -1149,7 +1135,6 @@ pub fn spell(mono: &MonoType) -> String {
         MonoType::Array { extent, element } => format!("[{}; {extent}]", spell(element)),
         MonoType::Slice(element) => format!("[{}]", spell(element)),
         MonoType::Sequence(elements) => format!("({})", list(elements)),
-        MonoType::Pointer(element) => format!("*{}", spell(element)),
     }
 }
 

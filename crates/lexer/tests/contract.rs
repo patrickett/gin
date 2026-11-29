@@ -129,7 +129,6 @@ fn all_operators_and_longest_matches() {
         ("{", CurlyOpen),
         ("}", CurlyClose),
         (",", Comma),
-        ("@", At),
         ("#", Pound),
         ("?", Question),
         ("\"", FormatStringDelim),

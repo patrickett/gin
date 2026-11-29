@@ -35,7 +35,7 @@ View(element) has
   len Length
   data ref [element; len]
 
-  borrow(self ref, index Length and index < self.len) ref element:
+  borrow(self ref, index Length where index < self.len) ref element:
     return ref self.data.[index]
 ";
 

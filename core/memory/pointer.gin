@@ -1,0 +1,10 @@
+use core.ops Bounded
+
+--- A number wide enough to name every byte the target can reach.
+#unrestricted
+Address is in 0 to 18446744073709551615
+Address has Bounded
+
+--- The address of values of `element`.
+#unrestricted
+Pointer(element) is in 0 to 18446744073709551615

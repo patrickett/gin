@@ -147,7 +147,7 @@ fn a_constant_is_usable_in_a_claim() {
 limit := 1 << 5
 #unrestricted
 Wide is in 0 to 1000
-clamp(n in 0 to 1000 and <= limit) in 0 to 32: n
+clamp(n in 0 to 1000 where <= limit) in 0 to 32: n
 ";
     compile(source).expect("checks");
     let wrong = source.replace("in 0 to 32", "in 0 to 31");

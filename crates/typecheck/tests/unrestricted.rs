@@ -122,6 +122,26 @@ fn an_unrestricted_generic_accepts_unrestricted_arguments() {
 }
 
 #[test]
+fn a_parameter_no_field_holds_takes_a_linear_type() {
+    for generic in [
+        "#unrestricted\nPointer(element) is in 0 to 18446744073709551615\n",
+        "#unrestricted\nPointer(element) has number in 0 to 9\n",
+    ] {
+        let source = format!("{generic}{RES}same(p Pointer(Res)) Pointer(Res): return p\n");
+        assert!(check(&source).is_ok(), "{generic}: {:?}", check(&source));
+    }
+}
+
+#[test]
+fn a_record_names_itself_through_a_parameter_no_field_holds() {
+    let pointer = "#unrestricted\nPointer(element) is in 0 to 18446744073709551615\n";
+    let node = "Node has\n    value in 0 to 9\n    next Pointer(Node)\n";
+    assert!(check(&format!("{pointer}{node}")).is_ok());
+    let held = "Box(element) has item element\nNode has\n    value in 0 to 9\n    next Box(Node)\n";
+    assert_eq!(check(held), Err(SourceCheckError::Type));
+}
+
+#[test]
 fn a_linear_type_cannot_be_passed_to_an_unrestricted_generic() {
     for tail in [
         "use_it(b Box(Res)): return\n",

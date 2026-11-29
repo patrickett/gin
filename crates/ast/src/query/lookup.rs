@@ -220,6 +220,10 @@ impl<'syntax> Lookup<'syntax> {
                     self.add(index, Kind::AttributeHash, *hash);
                     self.add(index, Kind::InlineKeyword, *keyword);
                 }
+                crate::FieldAttribute::Unchecked { hash, keyword } => {
+                    self.add(index, Kind::AttributeHash, *hash);
+                    self.add(index, Kind::UncheckedKeyword, *keyword);
+                }
                 crate::FieldAttribute::Register { hash, .. } => {
                     self.add(index, Kind::AttributeHash, *hash);
                 }
@@ -444,6 +448,7 @@ impl<'syntax> Lookup<'syntax> {
             | Kind::PrivateKeyword
             | Kind::InfixKeyword
             | Kind::InlineKeyword
+            | Kind::UncheckedKeyword
             | Kind::InfixOperator
             | Kind::ResultBinder(_)
             | Kind::OrKeyword
@@ -487,8 +492,7 @@ impl<'syntax> Lookup<'syntax> {
             Item::Expression(expression) => self.expression(index, expression),
             Item::Private
             | Item::Entry
-            | Item::Load
-            | Item::Store
+            | Item::Unchecked
             | Item::Wrap
             | Item::Unrestricted
             | Item::Instruction { .. }

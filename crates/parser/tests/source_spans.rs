@@ -16,13 +16,13 @@ enum Work<'a> {
 }
 
 #[test]
-fn casts_and_pointer_types_preserve_utf8_edit_prefixes_and_queries() {
+fn casts_and_library_pointer_types_preserve_utf8_edit_prefixes_and_queries() {
     let source = concat!(
-        "--- hé 🦀\nPointer is @Outer\n",
-        "Box has address @Outer\n",
-        "cast(address @Outer) result Outer: return address as Outer\n",
-        "value: (read() as @Box(Outer).Member, 'hé🦀' as Text)\n",
-        "generic: Box(value: identity((@Outer), address))\n",
+        "--- hé 🦀\nHandle is Pointer(Outer)\n",
+        "Box has address Pointer(Outer)\n",
+        "cast(address Pointer(Outer)) result Outer: return address as Outer\n",
+        "value: (read() as ref Box(Outer).Member, 'hé🦀' as Text)\n",
+        "generic: Box(value: identity((Outer), address))\n",
         "later: 2\n",
     );
     check_file(&parser::parse_strict(source).unwrap());
@@ -426,7 +426,7 @@ fn domain_spans_survive_valid_recovered_and_every_utf8_edit_prefix() {
 fn annotation_edit_prefixes_preserve_spans_order_and_query_containment() {
     for source in [
         "--- hé 🦀\nvalue in 0 to max and < max: 1\nlater := 2\n",
-        "--- hé 🦀\nf(x is >= 0 and < max, y Int and y > 0) in Count: return x\n",
+        "--- hé 🦀\nf(x is >= 0 and < max, y Int where y > 0) in Count: return x\n",
         "Generic(element in Type, size in 0 to max) is Ready\n",
         "main:\n    local Int and (local > 0): 1\n    return local\n",
         "Thing has\n    method(self, value in Byte) Int: return value\n",
@@ -469,14 +469,14 @@ fn convention_and_member_edit_prefixes_preserve_order_and_utf8_containment() {
         concat!(
             "--- hé 🦀\nThing(element own Type) has\n",
             "    field own Box(Int)\n",
-            "    read(self ref in Byte, value mut Int and > 0) is >= 0:\n",
+            "    read(self ref in Byte, value mut Int where > 0) is >= 0:\n",
             "        local(x own): return x\n",
             "        return local(value)\nnext := 2\n",
         ),
         "Thing has field own in 0 to max and < max, read(self mut is >= 0) in Byte\n",
         "Thing has field own\nnext := 2\n",
-        "Thing has value and > 0, method(self mut and self.count > 0) and > 0\n",
-        "Thing has value own and > 0\nnext := 2\n",
+        "Thing has value where > 0, method(self mut where self.count > 0) and > 0\n",
+        "Thing has value own where > 0\nnext := 2\n",
         "Thing has method(self ref mut Byte): return self\nnext := 2\n",
     ] {
         let output = parser::parse(source).unwrap();
@@ -794,9 +794,10 @@ fn check_file(file: &SourceFile) {
             Item::Import(import) => check_import(file, item.span_id, import),
             Item::Type(declaration) => work.push(Work::Type(item.span_id, declaration)),
             Item::Entry => assert_eq!(check_span(file, item.span_id).extract(source), "#entry"),
+            Item::Unchecked => {
+                assert_eq!(check_span(file, item.span_id).extract(source), "#unchecked")
+            }
             Item::Wrap => assert_eq!(check_span(file, item.span_id).extract(source), "#wrap"),
-            Item::Load => assert_eq!(check_span(file, item.span_id).extract(source), "#load"),
-            Item::Store => assert_eq!(check_span(file, item.span_id).extract(source), "#store"),
             Item::Instruction { text } => {
                 contained(file, item.span_id, *text);
             }
@@ -1019,7 +1020,8 @@ fn check_binding<'a>(
                     contained(file, attribute.span_id, part);
                 }
             }
-            ast::FieldAttribute::Inline { hash, keyword } => {
+            ast::FieldAttribute::Inline { hash, keyword }
+            | ast::FieldAttribute::Unchecked { hash, keyword } => {
                 contained(file, attribute.span_id, hash);
                 contained(file, attribute.span_id, keyword);
             }
@@ -1199,8 +1201,10 @@ fn check_refinements<'a>(
     for refinement in refinements {
         contained(file, parent, refinement.span_id);
         let clause = &refinement.value;
-        check_keyword(file, refinement.span_id, clause.and_keyword, "and");
-        ordered_ids(file, &[clause.and_keyword, clause.predicate.span_id]);
+        contained(file, refinement.span_id, clause.joiner);
+        let spelling = check_span(file, clause.joiner).extract(&file.text);
+        assert!(spelling == "and" || spelling == "where", "{spelling:?}");
+        ordered_ids(file, &[clause.joiner, clause.predicate.span_id]);
         work.push(Work::Predicate(refinement.span_id, &clause.predicate));
     }
 }
@@ -1729,7 +1733,6 @@ fn check_type_prefix<'a>(
         TypePrefixKind::Ref => "ref",
         TypePrefixKind::Mut => "mut",
         TypePrefixKind::Own => "own",
-        TypePrefixKind::Pointer => "@",
     };
     check_keyword(file, span, prefix.keyword.span_id, spelling);
     let mut siblings = vec![prefix.keyword.span_id];

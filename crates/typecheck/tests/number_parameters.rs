@@ -19,7 +19,7 @@ Buf(element, capacity Length) has
     len in 0 to 1000
 
     room(self ref) Length: return capacity
-    fits(self ref, n in 0 to 1000 and n <= capacity) Length: return n
+    fits(self ref, n in 0 to 1000 where n <= capacity) Length: return n
 
 ";
 
@@ -125,7 +125,7 @@ View(element, capacity Length) has
 fn an_array_of_capacity_elements_bounds_a_slice_of_it() {
     // `len <= capacity` is what lets `storage.[0; len]` be proved inside the array.
     check(&format!(
-        "{VIEW}    new(storage ref [element; capacity], len in 0 to 1000 and len <= capacity) Self:\n        region: ref storage.[0; len]\n        return Self(len: len, storage: region)\n"
+        "{VIEW}    new(storage ref [element; capacity], len in 0 to 1000 where len <= capacity) Self:\n        region: ref storage.[0; len]\n        return Self(len: len, storage: region)\n"
     ))
     .unwrap();
 }
@@ -141,7 +141,7 @@ fn without_the_claim_the_slice_is_not_proved() {
     // A claim that is too weak does not prove it either.
     assert_eq!(
         check(&format!(
-            "{VIEW}    new(storage ref [element; capacity], len in 0 to 1000 and len <= 1000) Self:\n        region: ref storage.[0; len]\n        return Self(len: len, storage: region)\n"
+            "{VIEW}    new(storage ref [element; capacity], len in 0 to 1000 where len <= 1000) Self:\n        region: ref storage.[0; len]\n        return Self(len: len, storage: region)\n"
         )),
         Err(SourceCheckError::Unproved)
     );
@@ -159,7 +159,7 @@ const WINDOW: &str = "\
 Win has
     len in 0 to 9
 
-    at(self ref, n in 0 to 9 and n < self.len) in 0 to 8: return n
+    at(self ref, n in 0 to 9 where n < self.len) in 0 to 8: return n
 
 ";
 
@@ -199,7 +199,7 @@ View(element, capacity Length) has
     len Length
     storage ref [element; len]
 
-    new(storage ref [element; capacity], len Length and len <= capacity) Self:
+    new(storage ref [element; capacity], len Length where len <= capacity) Self:
         region: ref storage.[0; len]
         return Self(len: len, storage: region)
 
@@ -209,7 +209,7 @@ View(element, capacity Length) has
     check(source).unwrap();
     // The claim is still what proves the slice.
     assert_eq!(
-        check(&source.replace(" and len <= capacity", "")),
+        check(&source.replace(" where len <= capacity", "")),
         Err(SourceCheckError::Unproved)
     );
 }
@@ -224,7 +224,7 @@ View(element, capacity Length) has
     len in 0 to 1000
     storage ref [element; len]
 
-    new(storage ref [element; capacity], len in 0 to 1000 and len <= capacity) Self:
+    new(storage ref [element; capacity], len in 0 to 1000 where len <= capacity) Self:
         region: ref storage.[0; len]
         return Self(len: len, storage: region)
 
@@ -235,7 +235,7 @@ fn a_callers_abstract_number_proves_the_callees_claim() {
     // The caller claims `n <= capacity`, which is the callee's `len <= capacity` for its own
     // `capacity`.
     check(&format!(
-        "{FORWARD}    again(self ref, storage ref [element; capacity], n in 0 to 1000 and n <= capacity) Self:\n        return View.new(storage, n)\n"
+        "{FORWARD}    again(self ref, storage ref [element; capacity], n in 0 to 1000 where n <= capacity) Self:\n        return View.new(storage, n)\n"
     ))
     .unwrap();
     // Without it the claim is not proved.
@@ -248,7 +248,7 @@ fn a_callers_abstract_number_proves_the_callees_claim() {
     // A claim about some other bound is no help.
     assert_eq!(
         check(&format!(
-            "{FORWARD}    again(self ref, storage ref [element; capacity], n in 0 to 1000 and n <= 1000) Self:\n        return View.new(storage, n)\n"
+            "{FORWARD}    again(self ref, storage ref [element; capacity], n in 0 to 1000 where n <= 1000) Self:\n        return View.new(storage, n)\n"
         )),
         Err(SourceCheckError::Unproved)
     );

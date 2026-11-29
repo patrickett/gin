@@ -159,8 +159,7 @@ pub fn declarations(file: &SourceFile) -> Vec<Decl> {
         match &item.value {
             Item::Private
             | Item::Entry
-            | Item::Load
-            | Item::Store
+            | Item::Unchecked
             | Item::Wrap
             | Item::Unrestricted
             | Item::Instruction { .. } => {

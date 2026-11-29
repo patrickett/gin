@@ -1,7 +1,7 @@
 -- The gate can fail only after the first insertion has succeeded.
 -- Failure returns the partial owner AND the still-uninserted proposal.
 use example.buffers Buffer, empty_buffer, insert_at
-use example.lifecycle Token, Ended, end_token, drain
+use example.lifecycle Ended, Token, drain, end_token
 
 BuildResult is .Built(buffer Buffer(Token)) or .Failed(buffer Buffer(Token), proposal Token)
 

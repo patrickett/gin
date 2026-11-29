@@ -18,11 +18,10 @@ fn cast(expression: &Expression) -> (&Expression, &Expression) {
 }
 
 #[test]
-fn pointer_annotations_and_raw_casts_are_source_syntax_not_authority() {
+fn library_pointer_annotations_and_raw_casts_are_source_syntax_not_authority() {
     let source = concat!(
-        "convert(address @Outer) result Outer: return address as Outer\n",
-        "Pointer is @@Outer\n",
-        "Holder has field @Outer, method() @Outer\n",
+        "convert(address Pointer(Outer)) result Outer: return address as Outer\n",
+        "Holder has field Pointer(Outer), method() Pointer(Outer)\n",
         "ordinary: Outer(region: region)\n",
     );
     let file = parser::parse_strict(source).unwrap();
@@ -34,27 +33,37 @@ fn pointer_annotations_and_raw_casts_are_source_syntax_not_authority() {
     let Annotation::Expression(expression) = &parameter.annotation.as_ref().unwrap().value else {
         panic!("pointer annotation");
     };
-    let Expr::PrefixedType(pointer) = &expression.value else {
-        panic!("pointer prefix");
+    let Expr::Call { callee, arguments } = &expression.value else {
+        panic!("call-shaped type");
     };
-    assert_eq!(pointer.keyword.value, TypePrefixKind::Pointer);
-    assert!(pointer.group.is_none());
-    assert_eq!(pointer.target.value, Expr::Name("Outer".into()));
+    assert_eq!(callee.value, Expr::Name("Pointer".into()));
+    assert_eq!(arguments.value.len(), 1);
     assert_eq!(binding.result_binder.as_ref().unwrap().value, "result");
     let keyword = source.find("as Outer").unwrap();
     let hit = file.node_at_offset(keyword).unwrap();
     assert!(matches!(hit.node.kind, SyntaxNodeKind::AsKeyword));
     assert_eq!(hit.node.span.extract(source), "as");
     assert_eq!(hit.declarations[0].name, "convert");
-    let hit = file.node_at_offset(source.find('@').unwrap()).unwrap();
-    assert!(matches!(hit.node.kind,
-        SyntaxNodeKind::TypePrefixKeyword(prefix) if prefix.value == TypePrefixKind::Pointer));
-    assert_eq!(hit.node.span.extract(source), "@");
+}
+
+#[test]
+fn the_at_sign_is_a_parse_error_in_type_and_value_positions() {
+    for source in [
+        "convert(address @Outer) Outer: address\n",
+        "Holder has field @Outer\n",
+        "Pointer is @Outer\n",
+        "value: address as @Outer\n",
+        "value: @count\n",
+        "value: #unchecked(@count)\n",
+        "value: identity(@Public, address)\n",
+    ] {
+        assert!(parser::parse_strict(source).is_err(), "{source}");
+    }
 }
 
 #[test]
 fn casts_bind_above_binary_operators_and_chain_left_to_right() {
-    let file = parser::parse_strict("value: a + f(x).field as @Outer * b\n").unwrap();
+    let file = parser::parse_strict("value: a + f(x).field as ref Outer * b\n").unwrap();
     let Expr::Binary {
         operator, right, ..
     } = &value(&file).value
@@ -68,11 +77,11 @@ fn casts_bind_above_binary_operators_and_chain_left_to_right() {
     assert_eq!(operator.value, BinaryOperator::Multiply);
     let (operand, target) = cast(left);
     assert!(matches!(operand.value, Expr::Member { .. }));
-    let Expr::PrefixedType(pointer) = &target.value else {
-        panic!("pointer target");
+    let Expr::PrefixedType(borrow) = &target.value else {
+        panic!("borrow target");
     };
-    assert_eq!(pointer.keyword.value, TypePrefixKind::Pointer);
-    assert_eq!(pointer.target.value, Expr::Name("Outer".into()));
+    assert_eq!(borrow.keyword.value, TypePrefixKind::Ref);
+    assert_eq!(borrow.target.value, Expr::Name("Outer".into()));
     let file = parser::parse_strict("value: a as First as Second\n").unwrap();
     let (operand, target) = cast(value(&file));
     assert_eq!(target.value, Expr::Name("Second".into()));
@@ -81,13 +90,13 @@ fn casts_bind_above_binary_operators_and_chain_left_to_right() {
 
 #[test]
 fn target_calls_groups_and_prefixes_keep_written_structure() {
-    let file = parser::parse_strict("value: a as @Box(ref Item).Member\n").unwrap();
+    let file = parser::parse_strict("value: a as ref Box(ref Item).Member\n").unwrap();
     let (_, target) = cast(value(&file));
-    let Expr::PrefixedType(pointer) = &target.value else {
-        panic!("pointer");
+    let Expr::PrefixedType(borrow) = &target.value else {
+        panic!("borrow");
     };
-    assert!(matches!(pointer.target.value, Expr::Member { .. }));
-    let file = parser::parse_strict("value: a as (@Outer)\n").unwrap();
+    assert!(matches!(borrow.target.value, Expr::Member { .. }));
+    let file = parser::parse_strict("value: a as (ref Outer)\n").unwrap();
     assert!(matches!(cast(value(&file)).1.value, Expr::Group(_)));
     let file = parser::parse_strict("value: (a as Outer)(x).field\n").unwrap();
     let Expr::Member { base, .. } = &value(&file).value else {
@@ -105,35 +114,12 @@ fn target_calls_groups_and_prefixes_keep_written_structure() {
 }
 
 #[test]
-fn pointer_type_arguments_do_not_require_the_parser_to_resolve_argument_roles() {
-    for source in [
-        "value: identity(@Public, address)\n",
-        "value: Box(value: identity(@Region, address))\n",
-        "value: identity((@Public), address)\n",
-        "value: identity(@@Public, address)\n",
-    ] {
-        let file = parser::parse_strict(source).unwrap();
-        let hit = file.node_at_offset(source.find('@').unwrap()).unwrap();
-        assert!(matches!(hit.node.kind,
-            SyntaxNodeKind::TypePrefixKeyword(prefix)
-                if prefix.value == TypePrefixKind::Pointer));
-        assert_eq!(hit.node.span.extract(source), "@");
-        assert!(
-            hit.ancestors
-                .iter()
-                .any(|node| matches!(node.kind, SyntaxNodeKind::Argument(_)))
-        );
-        assert_eq!(hit.declarations[0].name, "value");
-    }
-}
-
-#[test]
-fn pointer_syntax_does_not_enable_other_value_operations_or_leak_type_context() {
+fn cast_syntax_does_not_enable_other_value_operations_or_leak_type_context() {
     for source in [
         "value: new Outer",
         "value: unsafe address",
         "T is @Outer to limit",
-        "value: a as @{arena} Outer",
+        "value: a as own{arena} Outer",
     ] {
         let source = format!("{source}\nlater: 2\n");
         let output = parser::parse(&source).unwrap();
@@ -151,13 +137,12 @@ fn pointer_syntax_does_not_enable_other_value_operations_or_leak_type_context() 
 }
 
 #[test]
-fn missing_cast_and_pointer_targets_retain_missing_nodes_and_later_declarations() {
+fn missing_cast_targets_retain_missing_nodes_and_later_declarations() {
     for source in [
         "value: address as",
-        "value: address as @",
+        "value: address as ref",
         "value: f(address as, next)",
         "value: (address as)",
-        "Pointer is @",
     ] {
         let source = format!("{source}\nlater: 2\n");
         let output = parser::parse(&source).unwrap();
@@ -184,8 +169,8 @@ fn missing_cast_and_pointer_targets_retain_missing_nodes_and_later_declarations(
 }
 
 #[test]
-fn unfinished_calls_do_not_swallow_pointer_annotated_declarations() {
-    let source = "Holder has\n    broken: f(\n    field @Outer\n)\n    next Int\nlater: 2\n";
+fn unfinished_calls_do_not_swallow_borrow_annotated_declarations() {
+    let source = "Holder has\n    broken: f(\n    field ref Outer\n)\n    next Int\nlater: 2\n";
     let output = parser::parse(source).unwrap();
     assert!(output.has_errors());
     let hit = output
@@ -198,7 +183,7 @@ fn unfinished_calls_do_not_swallow_pointer_annotated_declarations() {
 }
 
 #[test]
-fn malformed_cast_and_pointer_combinations_make_bounded_progress() {
+fn malformed_cast_and_prefix_combinations_make_bounded_progress() {
     let pieces = ["as", "@", "Outer", "value", "(", ")", ",", ".", "+", "ref"];
     for first in pieces {
         for second in pieces {
@@ -226,10 +211,10 @@ fn malformed_cast_and_pointer_combinations_make_bounded_progress() {
 }
 
 #[test]
-fn casts_and_pointer_prefixes_obey_depth_and_diagnostic_budgets() {
+fn casts_and_prefixes_obey_depth_and_diagnostic_budgets() {
     for (source, limits, expected) in [
         (
-            "Pointer is @@Outer",
+            "value: a as ref ref Outer",
             ParseLimits {
                 expression_depth_max: 2,
                 ..Default::default()
@@ -245,7 +230,7 @@ fn casts_and_pointer_prefixes_obey_depth_and_diagnostic_budgets() {
             ParseLimit::ExpressionDepth,
         ),
         (
-            "value: a as @{group}",
+            "value: a as own{group}",
             ParseLimits {
                 diagnostics_max: 1,
                 ..Default::default()
@@ -273,7 +258,7 @@ fn casts_and_pointer_prefixes_obey_depth_and_diagnostic_budgets() {
 fn cast_target_parsing_checks_cancellation() {
     use std::cell::Cell;
 
-    let source = format!("value: a{}\n", " as @Outer".repeat(100));
+    let source = format!("value: a{}\n", " as ref Outer".repeat(100));
     let count = Cell::new(0usize);
     let baseline = || {
         count.set(count.get() + 1);
@@ -309,7 +294,7 @@ fn cast_target_parsing_checks_cancellation() {
 }
 
 /// `#unchecked(x)` is an ordinary query call: the callee is `Query("unchecked")` and `x` the one
-/// positional argument. Whether it is a valid marker is the checker's to say.
+/// positional argument. The checker refuses it: the marker goes on a function.
 fn unchecked(expression: &Expression) -> &Expression {
     let Expr::Call { callee, arguments } = &expression.value else {
         panic!("call: {expression:?}");
@@ -326,35 +311,30 @@ fn unchecked(expression: &Expression) -> &Expression {
 }
 
 #[test]
-fn unchecked_marks_the_whole_cast_or_address_inside_it() {
-    let file = parser::parse_strict("raw: #unchecked(address as @Byte)\n").unwrap();
+fn unchecked_written_as_a_call_parses_as_a_query_call() {
+    let file = parser::parse_strict("raw: #unchecked(address as Byte)\n").unwrap();
     cast(unchecked(value(&file)));
     let hit = file
         .node_at_offset(file.text.find("unchecked").unwrap())
         .unwrap();
     assert_eq!(hit.node.span.extract(&file.text), "unchecked");
 
-    // An address, and a marker inside a call argument, each stay with their own operation.
-    let file = parser::parse_strict("p: #unchecked(@count)\n").unwrap();
-    assert!(matches!(
-        &unchecked(value(&file)).value,
-        Expr::PrefixedType(_)
-    ));
-    let file = parser::parse_strict("p: f(#unchecked(a as @Byte), b)\n").unwrap();
+    // A marker inside a call argument stays with its own operation.
+    let file = parser::parse_strict("p: f(#unchecked(a as Byte), b)\n").unwrap();
     let Expr::Call { arguments, .. } = &value(&file).value else {
         panic!("call");
     };
     assert_eq!(arguments.value.len(), 2);
 
     // A binary operator before it keeps the marker on the right operand only.
-    let file = parser::parse_strict("p: a + #unchecked(b as @Byte)\n").unwrap();
+    let file = parser::parse_strict("p: a + #unchecked(b as Byte)\n").unwrap();
     let Expr::Binary { right, .. } = &value(&file).value else {
         panic!("binary: {:?}", value(&file));
     };
     cast(unchecked(right));
 
     // A marker may follow a cast or sit inside a larger expression.
-    let file = parser::parse_strict("p: #unchecked(a) as @Byte\n").unwrap();
+    let file = parser::parse_strict("p: #unchecked(a) as Byte\n").unwrap();
     let (marked, _) = cast(value(&file));
     unchecked(marked);
 }
@@ -362,8 +342,7 @@ fn unchecked_marks_the_whole_cast_or_address_inside_it() {
 #[test]
 fn the_postfix_marker_is_a_parse_error_everywhere() {
     for source in [
-        "p: address as @Byte #allow_unchecked\n",
-        "p: @count #allow_unchecked\n",
+        "p: address as Byte #allow_unchecked\n",
         "p: a #unchecked\n",
         "p: a #other\n",
         "p: f(a #allow_unchecked, b)\n",
@@ -400,7 +379,7 @@ fn unchecked_alone_or_with_other_argument_shapes_still_parses_as_a_call_for_the_
 
 #[test]
 fn a_marker_inside_a_marker_parses_as_nested_calls() {
-    let file = parser::parse_strict("p: #unchecked(#unchecked(a as @Byte))\n").unwrap();
+    let file = parser::parse_strict("p: #unchecked(#unchecked(a as Byte))\n").unwrap();
     let inner = unchecked(value(&file));
     cast(unchecked(inner));
 }

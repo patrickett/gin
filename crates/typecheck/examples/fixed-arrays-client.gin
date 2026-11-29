@@ -1,4 +1,4 @@
-use library.arrays Pair, from_values, swap, take_both, pack, unpack
+use library.arrays Pair, from_values, pack, swap, take_both, unpack
 
 Scalar has number in 0 to 16
 

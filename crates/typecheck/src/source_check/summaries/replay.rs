@@ -48,6 +48,12 @@ impl<'s> InputBindings<'s> {
                 checker.proof.owners[owner].drained = true;
                 checker.proof.owners[owner].live = false;
             }
+            if summary.dispositions[index] == Disposition::Stored
+                && let Some(owner) = value.owner
+            {
+                checker.proof.owners[owner].stored = true;
+                checker.proof.owners[owner].live = false;
+            }
             if summary.dispositions[index] == Disposition::Unpacked {
                 if matches!(
                     value.ty,
@@ -235,8 +241,8 @@ impl<'s> OutputAttachment<'s> {
                 inputs.original(input)?
             } else {
                 let ty = checker.substitute(output.ty, types)?;
-                // Nothing invents a value of an unknown type, except a `#load`, which reads it
-                // from memory an `#unchecked(...)` cast vouched for (see `load_access`).
+                // Nothing invents a value of an unknown type, except a read out of memory that
+                // an `#unchecked(...)` vouched for.
                 if matches!(ty, SourceType::Generic { .. }) && !output.produced {
                     return Err(SourceCheckError::Type);
                 }

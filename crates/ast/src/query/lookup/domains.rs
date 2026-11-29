@@ -47,7 +47,7 @@ impl<'syntax> Lookup<'syntax> {
         self.add(
             index,
             Kind::DomainKeyword(DomainKeyword::And),
-            refinement.and_keyword,
+            refinement.joiner,
         );
         self.add(
             index,

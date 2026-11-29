@@ -38,7 +38,7 @@ kinds! {
     In => "in", Is => "is", Of => "of", Not => "not", Or => "or",
     SelfTag => "Self",
     ;
-    Ampersand, ArrowLeft, At, BracketClose, BracketOpen, Caret, Colon,
+    Ampersand, ArrowLeft, BracketClose, BracketOpen, Caret, Colon,
     ColonColon, ColonEq, ColonSemi, Comma, Comment, CurlyClose, CurlyOpen,
     Dedent, DocComment, ModuleDocComment, Dot, Eq, EqEq, Float,
     FormatStringDelim, Greater, GreaterEq, Id, Indent, Infer, Int, Less,

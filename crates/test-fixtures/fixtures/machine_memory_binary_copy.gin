@@ -17,26 +17,26 @@ Status has
     finish(self):
         return
 
-reserve(length Word) @Byte: return runtime_allocate(length as RuntimeWord) as @Byte
+reserve(length Word) Pointer(Byte): return runtime_allocate(length as RuntimeWord) as Pointer(Byte)
 
-release(pointer @Byte, length Word) Status: return runtime_deallocate(
+release(pointer Pointer(Byte), length Word) Status: return runtime_deallocate(
     pointer as RuntimePointer
     length as RuntimeWord
 ) as Status
 
-write(pointer @Byte, length Word) Status: return runtime_write(
+write(pointer Pointer(Byte), length Word) Status: return runtime_write(
     1
     pointer as RuntimePointer
     length as RuntimeWord
 ) as Status
 
-copy_pointer(pointer ref @Byte) @Byte: return deref pointer
+copy_pointer(pointer ref Pointer(Byte)) Pointer(Byte): return deref pointer
 
 replace_byte(previous Byte, next Byte) Byte: return next
 
 copy(
-    destination mut @Byte
-    input ref @Byte
+    destination mut Pointer(Byte)
+    input ref Pointer(Byte)
     length is in 0 to 18446744073709551615
 ):
     when length is 0 then

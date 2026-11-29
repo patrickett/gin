@@ -9,7 +9,6 @@
 //! Inside a generic body `r` is not known, so each end is some value of `r` (it is in the
 //! range). A function whose whole body takes one end of a range parameter is marked, so a call
 //! that knows the range (`Range(domain of Byte).max()`) answers with the exact number.
-use num_traits::ConstOne;
 
 use super::*;
 

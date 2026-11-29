@@ -10,12 +10,12 @@ Bounds has
     #private
     lower in 0 to 16
     -- Constraints resolve sibling names, groups, and signed constants.
-    upper in 0 to 16 and >= (lower) and >= (-1)
+    upper in 0 to 16 where >= (lower) and >= (-1)
 Container(element) has
     metadata Bounds
-    pair (Box(element), @Marker)
+    pair (Box(element), [Marker; 1])
     slots [Slot(element); 2]
-make(lower in 0 to 16, upper in 0 to 16 and >= lower) Bounds:
+make(lower in 0 to 16, upper in 0 to 16 where >= lower) Bounds:
     return Bounds(lower: lower, upper: upper)
 read_upper(bounds Bounds) in 0 to 16:
     Bounds(lower, upper) := bounds
@@ -24,11 +24,11 @@ read_upper(bounds Bounds) in 0 to 16:
 
 const CLIENT: &str = "\
 use case.schema Bounds, make, read_upper
-observe(lower in 0 to 16, upper in 0 to 16 and >= lower) in 0 to 16 and = upper:
+observe(lower in 0 to 16, upper in 0 to 16 where >= lower) in 0 to 16 and = upper:
     return read_upper(make(lower, upper))
 ";
 
-const BAD_CONSTRAINT: &str = "Early has value in 0 to 16 and >= missing\n";
+const BAD_CONSTRAINT: &str = "Early has value in 0 to 16 where >= missing\n";
 
 fn run(
     source: &SourceFile,
@@ -103,7 +103,7 @@ fn malformed_later_field_syntax_precedes_earlier_constraint_resolution() {
 fn layout_consistency_and_cycles_remain_after_constraint_compilation() {
     for declaration in [
         "Recursive has next Recursive\n",
-        "Bad(element) has payload element, upper in 0 to 16 and >= payload\n",
+        "Bad(element) has payload element, upper in 0 to 16 where >= payload\n",
     ] {
         rejects(&parse(declaration), SourceCheckError::Type);
         let source = parse(&format!("{declaration}{BAD_CONSTRAINT}"));
@@ -241,7 +241,10 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // argument (`Maybe(U8).None` is not `Maybe(U16).None`).
         // 4883 -> 4494, 2026-11-11: names are interned once per check (`symbols.rs`): each file's spellings are charged once, and a declaration is found through a symbol index instead of string comparisons.
         // 4528 -> 4530, 2026-11-15: a union may hold two instances of one case (`Maybe(Maybe(Point))`), so `when` arms and tests name a case by its instance (`sums.rs`, `body.rs`).
-        ("schemas", parse(SCHEMAS), &[][..], (4530, 16)),
+        // 4530 -> 4618, 2026-11-21: the fixture's marker field is an array, `[Marker; 1]`.
+        // 4618 -> 4628, 2026-11-22: a field's or parameter's claim begins with `where`, two
+        // bytes longer than `and`.
+        ("schemas", parse(SCHEMAS), &[][..], (4628, 16)),
         // 2262 -> 2313: an importer copies the library's accessors (G4) and reads a plain
         // accessor of an imported type as its field.
         // 2313 -> 2264, 2026-11-04: the imported library has two fewer schemas (see "schemas").
@@ -249,7 +252,8 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // 2260 -> 2284, 2026-11-11: payload-free cases of generic unions per argument (see "schemas").
         // 2242 -> 2260, 2026-11-11: interning (see "schemas"); this small client pays nearly as
         // much to intern its names as its few lookups save.
-        ("client", parse(CLIENT), &[&library][..], (2314, 7)),
+        // 2314 -> 2320, 2026-11-21: the imported library's `[Marker; 1]` field (see "schemas").
+        ("client", parse(CLIENT), &[&library][..], (2324, 7)),
     ] {
         let work = minimum(&source, dependencies, false, None);
         let flow = minimum(&source, dependencies, true, None);
@@ -273,19 +277,19 @@ fn schema_error_budget_thresholds_are_frozen() {
             "constraint",
             BAD_CONSTRAINT.to_owned(),
             SourceCheckError::UnknownName,
-            368,
+            374,
         ),
         (
             "type_before_constraint",
             format!("{BAD_CONSTRAINT}Box(element) has value element\nLate has value Box()\n"),
             SourceCheckError::Type,
-            531,
+            533,
         ),
         (
             "duplicate_before_constraint",
             format!("{BAD_CONSTRAINT}Late has value in 0 to 16, value in 0 to 16\n"),
             SourceCheckError::Duplicate,
-            433,
+            435,
         ),
     ] {
         let source = parse(&text);

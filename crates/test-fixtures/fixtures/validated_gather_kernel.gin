@@ -13,7 +13,7 @@ RawPlan has
     release(self):
         return
 
-sum_prepared(plan ref GatherPlan, view ref View(Byte) and view.length = plan.length) Score:
+sum_prepared(plan ref GatherPlan, view ref View(Byte) where view.length = plan.length) Score:
     first is in Score: read_first(plan, view) as Score
     second is in Score: read_second(plan, view) as Score
     third is in Score: read_third(plan, view) as Score

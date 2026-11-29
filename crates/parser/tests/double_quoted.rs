@@ -106,8 +106,8 @@ fn ref_and_mut_create_borrows_in_value_positions() {
     ] {
         first_value(source);
     }
-    let cast = first_value("pointer: mut reserve_bytes(1) as @Byte\n");
-    // The borrow binds tighter than the cast: `(mut reserve_bytes(1)) as @Byte`.
+    let cast = first_value("pointer: mut reserve_bytes(1) as Byte\n");
+    // The borrow binds tighter than the cast: `(mut reserve_bytes(1)) as Byte`.
     let Expr::Cast { value, .. } = &cast.value else {
         panic!("cast: {cast:?}")
     };

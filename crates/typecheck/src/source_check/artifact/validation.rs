@@ -29,9 +29,7 @@ pub(super) fn instances(
             CheckedSourceInstanceHead::Nominal { schema } => {
                 layouts[schema as usize].schema.parameters.len()
             }
-            CheckedSourceInstanceHead::Array { .. }
-            | CheckedSourceInstanceHead::Slice
-            | CheckedSourceInstanceHead::Pointer => 1,
+            CheckedSourceInstanceHead::Array { .. } | CheckedSourceInstanceHead::Slice => 1,
             CheckedSourceInstanceHead::Sized => 2,
             CheckedSourceInstanceHead::Sequence => continue,
         };

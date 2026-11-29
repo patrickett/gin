@@ -10,11 +10,30 @@ impl Inputs {
             .iter()
             .map(|(_, value)| *value)
             .collect();
-        let roots = (0..values.len()).collect();
+        let roots: Vec<usize> = (0..values.len()).collect();
+        let declared: Vec<_> = checker
+            .proof
+            .parameter_roles
+            .iter()
+            .zip(&checker.proof.parameter_passing)
+            .filter(|(role, _)| matches!(role, calls::Parameter::Value(_)))
+            .map(|(_, passing)| passing.borrows())
+            .collect();
+        let lent = roots
+            .iter()
+            .map(|root| {
+                declared.get(*root).copied().unwrap_or_else(|| {
+                    values[*root]
+                        .owner
+                        .is_some_and(|owner| checker.proof.owners[owner].passing.borrows())
+                })
+            })
+            .collect();
         let mut inputs = Self {
             values,
             nodes: Vec::new(),
             roots,
+            lent,
         };
         while inputs.nodes.len() < inputs.values.len() {
             checker.charge(1)?;
@@ -27,6 +46,7 @@ impl Inputs {
             // it holds, so its structure is not part of what a caller must match.
             if let Some(owner) = value.owner
                 && !checker.proof.owners[owner].passing.borrows()
+                && !inputs.lent(index)
             {
                 let count = checker.proof.owners[owner].children.len();
                 checker.charge(count * 2 + checker.proof.owners[owner].slots.len())?;
@@ -52,6 +72,10 @@ impl Inputs {
         }
         assert_eq!(inputs.nodes.len(), inputs.values.len());
         Ok(inputs)
+    }
+
+    fn lent(&self, index: usize) -> bool {
+        self.lent.get(index).copied().unwrap_or(false)
     }
 
     /// Aliases always use the first captured identity, never an anonymous value.
@@ -102,15 +126,7 @@ impl Inputs {
                 input_ranges.push((root, low.max(lower), high.min(upper)));
             }
         }
-        let borrowed = self
-            .roots
-            .iter()
-            .map(|root| {
-                self.values[*root]
-                    .owner
-                    .is_some_and(|owner| checker.proof.owners[owner].passing.borrows())
-            })
-            .collect();
+        let borrowed = self.lent.clone();
         Ok(Summary {
             inputs: self.nodes.clone(),
             roots: self.roots.clone(),
@@ -143,15 +159,17 @@ impl Inputs {
         let mut dispositions = Vec::new();
         for (index, input) in self.nodes.iter().enumerate() {
             let disposition = match input.ty {
-                SourceType::Integer { .. }
-                | SourceType::Unit
-                | SourceType::Text
-                | SourceType::Pointer { .. } => Disposition::Scalar,
+                SourceType::Integer { .. } | SourceType::Unit | SourceType::Text => {
+                    Disposition::Scalar
+                }
                 // Unrestricted values carry no obligation, so nothing needs to consume them,
-                // and a view owns nothing it holds.
-                SourceType::Aggregate { .. } | SourceType::Sum { .. }
+                // a view owns nothing it holds, and an array of such elements has nothing to end.
+                SourceType::Aggregate { .. }
+                | SourceType::Sum { .. }
+                | SourceType::Array { .. }
                     if self.values[index].owner.is_some_and(|owner| {
-                        checker.proof.owners[owner].unrestricted || checker.proof.owners[owner].view
+                        checker.proof.owners[owner].unrestricted
+                            || checker.proof.owners[owner].droppable
                     }) =>
                 {
                     Disposition::Scalar
@@ -166,6 +184,13 @@ impl Inputs {
                         && !returned[index] =>
                 {
                     Disposition::Scalar
+                }
+                _ if self.lent(index) => Disposition::Scalar,
+                _ if self.values[index]
+                    .owner
+                    .is_some_and(|owner| checker.proof.owners[owner].stored) =>
+                {
+                    Disposition::Stored
                 }
                 // A borrow is never consumed or returned: the owner keeps it untouched.
                 _ if self.values[index]

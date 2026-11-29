@@ -3,7 +3,6 @@
 use super::*;
 use aggregates::EvalTask;
 use contracts::Constraint;
-use num_traits::ConstOne;
 
 /// A finite-range loop whose bounds are being evaluated.
 pub(super) struct RangeFrame<'a> {
@@ -489,6 +488,7 @@ impl<'a> Checker<'a> {
                 },
             );
         }
+        self.reach(frame.body.span_id);
         // With both bounds known the count is known: run the passes one after another, so
         // everything the body establishes carries from one pass to the next exactly.
         let limit = if frame.branches {
@@ -795,7 +795,6 @@ impl<'a> Checker<'a> {
         let checked = self.conversions_checked;
         let events = self.conversion_events.len();
         let sites = self.world_sites.clone();
-        let accepting = self.acceptances.len();
         // A `return` it runs ends no real path (a trial pass of a loop body that can return).
         let returned = (
             self.proof.returned,
@@ -819,7 +818,6 @@ impl<'a> Checker<'a> {
         self.conversions_checked = checked;
         self.conversion_events.truncate(events);
         self.world_sites = sites;
-        self.acceptances.truncate(accepting);
         (self.proof.returned, self.proof.returned_value) = (returned.0, returned.1);
         self.proof.result_sources.truncate(returned.2);
         match result {
@@ -837,14 +835,29 @@ impl<'a> Checker<'a> {
             | Ok(_) => {}
             Err(error) => return Err(error),
         }
-        if let Some(detail) = detail {
-            self.note(
-                SourceCheckNoteKind::UnreachableCode,
-                context,
-                detail.to_owned(),
-            );
+        if let Some(detail) = detail
+            && !self.unreached.iter().any(|(known, _)| *known == context)
+        {
+            self.unreached.push((context, detail.to_owned()));
         }
         Ok(())
+    }
+
+    /// The code at `context` runs in the world being checked.
+    pub(super) fn reach(&mut self, context: SpanId) {
+        if !self.reached.contains(&context) {
+            self.reached.push(context);
+        }
+    }
+
+    /// Report the code no world of the function ran.
+    pub(super) fn report_unreached(&mut self) {
+        let reached = std::mem::take(&mut self.reached);
+        for (context, detail) in std::mem::take(&mut self.unreached) {
+            if !reached.contains(&context) {
+                self.note(SourceCheckNoteKind::UnreachableCode, context, detail);
+            }
+        }
     }
 
     /// Forget what a loop body could have changed: every number that can be reassigned, and
@@ -987,12 +1000,6 @@ impl<'a> Checker<'a> {
             Expr::Group(child)
             | Expr::Unary { operand: child, .. }
             | Expr::Cast { value: child, .. } => {
-                self.charge(1)?;
-                pending.push(child);
-            }
-            // `#unchecked(x)` is `x` to a loop: the directive is not a call that could change a
-            // place, so its operand is scanned like a group's.
-            Expr::Call { .. } if let Some(child) = unchecked_operand(expression) => {
                 self.charge(1)?;
                 pending.push(child);
             }

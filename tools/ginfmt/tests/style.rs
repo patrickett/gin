@@ -42,7 +42,10 @@ fn spacing_inside_a_line_is_normalised() {
         "x:   -1\ny: a - -1\nz: a-b\n",
         "x: -1\ny: a - -1\nz: a - b\n",
     );
-    becomes("x: #size( a )\ny: @ Byte\n", "x: #size(a)\ny: @Byte\n");
+    becomes(
+        "x: #size( a )\ny: ref  count\n",
+        "x: #size(a)\ny: ref count\n",
+    );
 }
 
 #[test]
@@ -91,8 +94,8 @@ fn strings_are_never_touched() {
 #[test]
 fn field_types_align_within_a_run_of_adjacent_fields() {
     becomes(
-        "Reader has\n    data @Byte\n    position SignedBigInt\n\n    available SignedBigInt\n    n Int\n",
-        "Reader has\n    data     @Byte\n    position SignedBigInt\n\n    available SignedBigInt\n    n         Int\n",
+        "Reader has\n    data Bytes\n    position SignedBigInt\n\n    available SignedBigInt\n    n Int\n",
+        "Reader has\n    data     Bytes\n    position SignedBigInt\n\n    available SignedBigInt\n    n         Int\n",
     );
     // A comment, blank line or attribute ends the run.
     same("Box has\n    #private\n    allocator alloc\n    #private\n    storage Vector(element)\n");
@@ -102,7 +105,7 @@ fn field_types_align_within_a_run_of_adjacent_fields() {
 
 #[test]
 fn field_alignment_can_be_off() {
-    let source = "Reader has\n    data @Byte\n    position SignedBigInt\n";
+    let source = "Reader has\n    data Bytes\n    position SignedBigInt\n";
     assert_eq!(
         format_with(
             source,
@@ -435,4 +438,26 @@ fn dotted_discriminants_line_up_as_bare_ones_do() {
         "ExitCode is .Success   = 0\n         or .FirstFlaw = 1\n         or .SecFlaw   = 2\n",
         "ExitCode is .Success = 0\n    or .FirstFlaw    = 1\n    or .SecFlaw      = 2\n",
     );
+}
+
+#[test]
+fn imports_are_ordered_and_adjacent_ones_of_a_module_become_one() {
+    becomes(
+        "use core.ops Bounded\nuse core.memory Pointer, Address\nuse core.memory Empty\n",
+        "use core.memory Address, Empty, Pointer\nuse core.ops Bounded\n",
+    );
+    becomes(
+        "use Pointer\nuse Empty, Address\n",
+        "use Address, Empty, Pointer\n",
+    );
+    becomes("use a Y as Z, X\n", "use a X, Y as Z\n");
+    becomes(
+        "use './b.gin' as b\nuse './a.gin' as a\n",
+        "use './a.gin' as a\nuse './b.gin' as b\n",
+    );
+    // A blank line or a comment ends a group; a line with a comment stays where it is.
+    same("use b X\n\nuse a X\n");
+    same("use a Y\n\nuse a X\n");
+    same("use b X\n-- why\nuse a X\n");
+    same("use b X -- why\nuse a X\n");
 }

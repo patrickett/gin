@@ -14,7 +14,7 @@ Cell has
     used in 0 to 100
     used_count(self ref) in 0 to 100: return self.used
     shifted(self ref) in 0 to 100: return 1
-    bump(self mut and self.used_count < 50) where self.used_count :: 1:
+    bump(self mut where self.used_count < 50) where self.used_count :: 1:
         self.used :: 1
         return
     wrong(self mut) where self.used_count :: 1:
@@ -30,22 +30,22 @@ fn with(tail: &str) -> String {
 
 #[test]
 fn an_accessor_in_a_field_claim_unfolds_to_the_private_field() {
-    check(&with("Holder has\n    cell Cell and cell.used_count = 1\nmake() Holder: return Holder(cell: Cell(used: 1))")).unwrap();
+    check(&with("Holder has\n    cell Cell where cell.used_count = 1\nmake() Holder: return Holder(cell: Cell(used: 1))")).unwrap();
 }
 
 #[test]
 fn a_field_claim_through_an_accessor_is_enforced_at_construction() {
     let bad = with(
-        "Holder has\n    cell Cell and cell.used_count = 1\nmake() Holder: return Holder(cell: Cell(used: 2))",
+        "Holder has\n    cell Cell where cell.used_count = 1\nmake() Holder: return Holder(cell: Cell(used: 2))",
     );
     assert_eq!(check(&bad).map(|_| ()), Err(SourceCheckError::Unproved));
 }
 
 #[test]
 fn an_accessor_in_a_parameter_claim_is_proved_at_the_call() {
-    let ok = with("need(c Cell and c.used_count = 3): return\nmain(): need(Cell(used: 3))");
+    let ok = with("need(c Cell where c.used_count = 3): return\nmain(): need(Cell(used: 3))");
     check(&ok).unwrap();
-    let bad = with("need(c Cell and c.used_count = 3): return\nmain(): need(Cell(used: 4))");
+    let bad = with("need(c Cell where c.used_count = 3): return\nmain(): need(Cell(used: 4))");
     assert_eq!(check(&bad).map(|_| ()), Err(SourceCheckError::Unproved));
 }
 
@@ -61,13 +61,13 @@ fn an_accessor_unfolds_in_a_where_transition() {
 
 #[test]
 fn a_method_that_is_not_an_accessor_is_still_unsupported() {
-    let text = with("Holder has\n    cell Cell and cell.shifted = 1");
+    let text = with("Holder has\n    cell Cell where cell.shifted = 1");
     assert_eq!(check(&text).map(|_| ()), Err(SourceCheckError::Unsupported));
 }
 
 #[test]
 fn a_private_field_is_not_readable_in_a_claim_of_another_type() {
-    let text = with("Holder has\n    cell Cell and cell.used = 1");
+    let text = with("Holder has\n    cell Cell where cell.used = 1");
     assert_eq!(check(&text).map(|_| ()), Err(SourceCheckError::Privacy));
 }
 
@@ -129,7 +129,7 @@ Cell has
     #[test]
     fn an_accessor_is_exported_with_its_type() {
         let library = module("lib.cell", LIBRARY, &[]).unwrap();
-        let app = "use lib.cell Cell\nHolder has\n    cell Cell and cell.used_count = 1\nneed(c Cell and c.used_count = 3): return\nmain(): return\n";
+        let app = "use lib.cell Cell\nHolder has\n    cell Cell where cell.used_count = 1\nneed(c Cell where c.used_count = 3): return\nmain(): return\n";
         assert!(module("app", app, &[&library]).is_ok());
     }
 
@@ -137,13 +137,13 @@ Cell has
     fn across_modules_a_private_field_a_non_accessor_and_a_wrong_value_are_refused() {
         let library = module("lib.cell", LIBRARY, &[]).unwrap();
         let private =
-            "use lib.cell Cell\nHolder has\n    cell Cell and cell.used = 1\nmain(): return\n";
+            "use lib.cell Cell\nHolder has\n    cell Cell where cell.used = 1\nmain(): return\n";
         assert_eq!(
             module("app", private, &[&library]).map(|_| ()),
             Err(SourceCheckError::Privacy)
         );
         let method =
-            "use lib.cell Cell\nHolder has\n    cell Cell and cell.shifted = 1\nmain(): return\n";
+            "use lib.cell Cell\nHolder has\n    cell Cell where cell.shifted = 1\nmain(): return\n";
         assert_eq!(
             module("app", method, &[&library]).map(|_| ()),
             Err(SourceCheckError::Unsupported)
@@ -175,11 +175,13 @@ Outer has
 
     #[test]
     fn an_accessor_may_read_through_a_field_and_another_accessor() {
-        let ok =
-            format!("{NESTED}need(o Outer and o.length = 0): return\nmain(): need(Outer.make())\n");
+        let ok = format!(
+            "{NESTED}need(o Outer where o.length = 0): return\nmain(): need(Outer.make())\n"
+        );
         assert_eq!(check(&ok), Ok(()));
-        let wrong =
-            format!("{NESTED}need(o Outer and o.length = 1): return\nmain(): need(Outer.make())\n");
+        let wrong = format!(
+            "{NESTED}need(o Outer where o.length = 1): return\nmain(): need(Outer.make())\n"
+        );
         assert_eq!(check(&wrong), Err(SourceCheckError::Unproved));
     }
 

@@ -105,8 +105,7 @@ MulExpr               = PrefixExpr { (Token::Star | Token::Slash | Token::Percen
 PrefixExpr            = Token::Minus PrefixExpr | ControlExpr | AtomExpr ;
 AtomExpr              = (PathExpr | TagExprAtom | CaseExprAtom | Literal | ListExpr | TupleExpr | GroupExpr | RecordExpr | FormatStringExpr | PrefixAtom) ;
 
-PrefixAtom            = Token::At PrefixExpr
-                      | Token::Pound
+PrefixAtom            = Token::Pound
                       | Token::Star PrefixExpr
                       | Token::Ref PrefixExpr
                       | Token::Mut PrefixExpr
@@ -182,7 +181,6 @@ ConditionAtom         = Token::Not ConditionAtom
                       | Expression Token::Is Pattern ;
 
 TypeExpr              = Token::In TypeRange
-                      | Token::At TypeExpr
                       | TypeRef
                       | Token::ParenOpen Token::ParenClose
                       | TypeName [ TypeApply ] ;
@@ -194,8 +192,7 @@ TypeRange             = (Token::Int | Token::Float | Token::Tag | Token::SelfTag
 TypeApply             = Token::ParenOpen [ TypeApplyArg { ItemSep TypeApplyArg } ] Token::ParenClose ;
 TypeApplyArg          = TypeExpr | Expression ;
 TypeName              = Token::Tag | Token::SelfTag | Token::Id ;
-TypeReference         = Token::At TypeReference
-                      | Token::ParenOpen Token::ParenClose
+TypeReference         = Token::ParenOpen Token::ParenClose
                       | (Token::Id | Token::Tag) [ TypeApply ] ;
 Predicate             = (Token::Id | Token::Tag | Token::Int | Token::Float | Token::String | TypeExpr)
                         { Token::And (Token::Id | Token::Tag | Token::Int | Token::Float | Token::String | TypeExpr) } ;

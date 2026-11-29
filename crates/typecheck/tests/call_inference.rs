@@ -31,7 +31,7 @@ View(element, capacity Length) has
     len Length
     storage ref [element; len]
 
-    new(storage ref [element; capacity], len Length and len <= capacity) Self:
+    new(storage ref [element; capacity], len Length where len <= capacity) Self:
         region: ref storage.[0; len]
         return Self(len: len, storage: region)
 

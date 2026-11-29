@@ -390,7 +390,7 @@ fn public_changes_change_the_signature_hash() {
         // A claim.
         (
             "double(d Digit) in 0 to 18: return d + d",
-            "double(d Digit and < 5) in 0 to 18: return d + d",
+            "double(d Digit where < 5) in 0 to 18: return d + d",
         ),
     ];
     for (from, to) in changes {

@@ -299,7 +299,7 @@ impl Cursor<'_, '_> {
         Ok(())
     }
 
-    /// The top-level directives the language defines are `#entry`, `#wrap`, and
+    /// The top-level directives the language defines are `#entry`, `#unchecked`, `#wrap`, and
     /// `#unrestricted`; any other
     /// written `#name` is an unknown compiler query rather than retained metadata.
     fn parse_directive(&mut self) -> ParseResult<Spanned<Item>> {
@@ -313,9 +313,8 @@ impl Cursor<'_, '_> {
         }
         let item = match self.peek_spelling(0) {
             Some("entry") => Item::Entry,
+            Some("unchecked") => Item::Unchecked,
             Some("wrap") => Item::Wrap,
-            Some("load") => Item::Load,
-            Some("store") => Item::Store,
             Some("unrestricted") => Item::Unrestricted,
             _ => {
                 let name = self.peek_spelling(0).unwrap_or_default();
@@ -398,6 +397,13 @@ impl Cursor<'_, '_> {
             } else if self.peek_spelling(0) == Some("inline") {
                 let keyword = self.advance()?.span_id;
                 attributes.push(self.node(FieldAttribute::Inline { hash, keyword }, hash, keyword));
+            } else if self.peek_spelling(0) == Some("unchecked") {
+                let keyword = self.advance()?.span_id;
+                attributes.push(self.node(
+                    FieldAttribute::Unchecked { hash, keyword },
+                    hash,
+                    keyword,
+                ));
             } else if self.peek_spelling(0) == Some("register") {
                 let [keyword, open, name, close] =
                     self.parse_directive_text("#register('name')")?;
@@ -414,7 +420,7 @@ impl Cursor<'_, '_> {
                 ));
             } else {
                 return Err(self.error(
-                    "only #private, #inline, #register('name') and #infix('operator') attributes are supported",
+                    "only #private, #inline, #unchecked, #register('name') and #infix('operator') attributes are supported",
                 ));
             }
             // A comma separates attributes like a newline: `#private, #private`.

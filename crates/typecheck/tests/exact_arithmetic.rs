@@ -3,7 +3,6 @@
 //! them, so these tests pin that the two cannot drift and what each operator means.
 use ast::BinaryOperator as B;
 use i256::I256;
-use num_traits::ConstOne;
 use typecheck::{
     CheckedArithmetic, Exact, Limits, SourceCheckError, apply, check_module, exact_binary,
 };

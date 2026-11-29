@@ -20,4 +20,4 @@ View(element) has
     release(self):
         return
 
-at(view ref View(Byte), index Count and < view.length) Byte: return view.storage.[index]
+at(view ref View(Byte), index Count where < view.length) Byte: return view.storage.[index]

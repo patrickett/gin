@@ -109,10 +109,7 @@ impl Cursor<'_, '_> {
         assert!(start <= self.position);
         for token in &self.tokens[start..self.position] {
             self.options.checkpoint(self.spans.get(token.span_id))?;
-            if matches!(
-                token.value,
-                Token::Ref | Token::Mut | Token::Own | Token::At
-            ) {
+            if matches!(token.value, Token::Ref | Token::Mut | Token::Own) {
                 return Err(ParseError::Syntax(
                     Diagnostic::new(
                         SyntaxCode::UnexpectedToken,
@@ -175,22 +172,36 @@ impl Cursor<'_, '_> {
         &mut self,
         context: &mut DomainContext<'_>,
     ) -> ParseResult<Vec<Spanned<Refinement>>> {
+        // Only the first claim of this annotation is bound by `where`: what its predicates
+        // hold is parsed as written anywhere else.
+        let first_where = std::mem::replace(&mut self.claim_where, false);
+        let refinements = self.parse_domain_claims(context, first_where);
+        self.claim_where = first_where;
+        refinements
+    }
+
+    fn parse_domain_claims(
+        &mut self,
+        context: &mut DomainContext<'_>,
+        first_where: bool,
+    ) -> ParseResult<Vec<Spanned<Refinement>>> {
         let mut refinements = Vec::new();
         for _ in self.position..self.tokens.len() {
-            if !context.at_token(self, Token::And)? {
+            let begins =
+                refinements.is_empty() && first_where && matches!(context, DomainContext::Header);
+            if begins && self.current() == Some(Token::And) {
+                return Err(
+                    self.error("a claim on a field or a parameter begins with `where`, not `and`")
+                );
+            }
+            let joiner = if begins { Token::Where } else { Token::And };
+            if !context.at_token(self, joiner)? {
                 break;
             }
-            let and_keyword = self.advance()?.span_id;
+            let joiner = self.advance()?.span_id;
             let predicate = self.parse_domain_predicate(context)?;
             let end = predicate.span_id;
-            refinements.push(self.node(
-                Refinement {
-                    and_keyword,
-                    predicate,
-                },
-                and_keyword,
-                end,
-            ));
+            refinements.push(self.node(Refinement { joiner, predicate }, joiner, end));
         }
         Ok(refinements)
     }

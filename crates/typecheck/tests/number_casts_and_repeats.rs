@@ -39,7 +39,7 @@ fn bad(tail: &str, error: SourceCheckError) {
 #[test]
 fn a_number_is_cast_to_a_domain_that_holds_it() {
     ok("f() Byte: return 200 as Byte\n");
-    ok("f(w Wide and w < 256) Byte: return w as Byte\n");
+    ok("f(w Wide where w < 256) Byte: return w as Byte\n");
     ok("f(b Byte) Wide: return b as Wide\n");
 }
 

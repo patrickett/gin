@@ -15,7 +15,7 @@ fn binding(file: &SourceFile, index: usize) -> &Binding {
 #[test]
 fn named_header_guarantee_is_a_where_claim_and_return_carries_none() {
     let source = concat!(
-        "make(value Int and value >= 0) result Int where result >= value:\n",
+        "make(value Int where value >= 0) result Int where result >= value:\n",
         "    return value\n",
     );
     let file = parser::parse_strict(source).unwrap();
@@ -229,12 +229,40 @@ fn missing_header_claims_and_method_separators_preserve_their_owners() {
 fn logical_or_requires_grouping_and_outcome_rows_are_not_flattened() {
     let source = "f(x Int) result Int where (result = x or result > x) and x >= 0: return x\n";
     assert!(parser::parse_strict(source).is_ok());
+    // On a field or a parameter `where` begins its claim.
+    for claimed in [
+        "Thing has field Int where field >= 0\n",
+        "f(x Int where x >= 0) Int: return x\n",
+    ] {
+        assert!(parser::parse_strict(claimed).is_ok(), "{claimed}");
+    }
+    for refused in [
+        "Thing has field Int and field >= 0\n",
+        "Thing has field and >= 0\n",
+        "f(x Int and x >= 0) Int: return x\n",
+        "f(x in 0 to 9 and x >= 1) Int: return x\n",
+    ] {
+        let errors = parser::parse_strict(refused).unwrap_err();
+        assert!(
+            errors[0].message.contains("begins with `where`"),
+            "{refused}: {errors:?}"
+        );
+    }
+    // After `is`, and after the first claim, `and` joins the next one.
+    for joined in [
+        "f(x is >= 0 and < 9) Int: return x\n",
+        "f(x Int where x >= 0 and x < 9) Int: return x\n",
+        // A binding inside an expression is no parameter: its claim begins with `and`.
+        "f(x in 0 to 9 where x > (n in 0 to 9 and n > 0: n)) Int: return x\n",
+        "f(x Array(Int, (n in 0 to 9 and n > 0: n))) Int: return 1\n",
+    ] {
+        assert!(parser::parse_strict(joined).is_ok(), "{joined}");
+    }
     for header in [
         "f(x Int) result Int where result = x or Error",
         "f(x Int) True where x > 0 or False where x <= 0",
         "f(x Int) first Int, second Int",
         "f(x Int) result Int where not result < x",
-        "Thing has field Int where field >= 0",
     ] {
         let source = format!("{header}\nlater := 2\n");
         let output = parser::parse(&source).unwrap();
