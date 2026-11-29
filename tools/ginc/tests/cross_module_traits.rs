@@ -38,8 +38,8 @@ fn two_packages(library: &str, app: &str) -> tempfile::TempDir {
 const LIBRARY: &str = "Numeric has
     #infix('+')
     add(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
+        a in domain of Self: self
+        b in domain of Self: rhs
         return a + b
 ";
 

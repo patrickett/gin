@@ -388,7 +388,7 @@ forward(value in 0 to 16) in 0 to 16 and = value: return identity(value)
             work_max,
             ..Limits::default()
         };
-        let first = check_module("app.client", &source, &[&short], limits);
+        let first = check_module("app.client", &source, &[&short], limits.clone());
         let second = check_module("app.client", &source, &[&long], limits);
         match (first, second) {
             (Ok(_), Ok(_)) => {
@@ -418,7 +418,7 @@ identity(value in 0 to 16) in 0 to 16:\n";
 "
     );
     let long = accepts("demo.identity", &implementation, &[]);
-    assert_eq!(short.checked().instances, long.checked().instances);
+    assert_eq!(short.interface_instances(), long.interface_instances());
     let source = parser::parse_strict(
         "use demo.identity identity\n\
 forward(value in 0 to 16) in 0 to 16 and = value: return identity(value)\n",
@@ -430,7 +430,7 @@ forward(value in 0 to 16) in 0 to 16 and = value: return identity(value)\n",
             work_max,
             ..Limits::default()
         };
-        let short_result = check_module("app.client", &source, &[&short], limits);
+        let short_result = check_module("app.client", &source, &[&short], limits.clone());
         let long_result = check_module("app.client", &source, &[&long], limits);
         match (short_result, long_result) {
             (Ok(_), Ok(_)) => observed_success = true,

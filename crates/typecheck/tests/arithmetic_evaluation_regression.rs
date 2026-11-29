@@ -8,10 +8,10 @@ const SOURCE: &str = "\
 Add has
     #infix('+')
     add(self, rhs Self) Self or .Overflow:
-        a in Self: self
-        b in Self: rhs
+        a in domain of Self: self
+        b in domain of Self: rhs
         sum: a + b
-        when sum is in Self
+        when sum is in domain of Self
             then sum as Self
             else .Overflow
 
@@ -19,9 +19,9 @@ Add has
 WideUnsigned is in 0 to 18446744073709551615
 WideUnsigned has Add
 
-wide_unsigned(a WideUnsigned, b WideUnsigned, expected in WideUnsigned) in 0 to 2:
+wide_unsigned(a WideUnsigned, b WideUnsigned, expected in domain of WideUnsigned) in 0 to 2:
     when a + b is
-        n in WideUnsigned then when n = expected then 0 else 2
+        n in domain of WideUnsigned then when n = expected then 0 else 2
         .Overflow then 1
 ";
 

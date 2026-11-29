@@ -1,0 +1,17 @@
+[package]
+name = "lower"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Lowers the checker's recorded bodies to MLIR text"
+
+[lints]
+workspace = true
+
+[dependencies]
+analysis = { workspace = true }
+backend = { workspace = true }
+melior = "0.27"
+num-traits = { workspace = true }
+thiserror = { workspace = true }
+typecheck = { path = "../typecheck" }

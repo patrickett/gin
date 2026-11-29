@@ -436,3 +436,8 @@ fn dotted_discriminants_line_up_as_bare_ones_do() {
         "ExitCode is .Success = 0\n    or .FirstFlaw    = 1\n    or .SecFlaw      = 2\n",
     );
 }
+
+#[test]
+fn an_empty_member_list_is_written_as_unit() {
+    becomes("Player   has  (  )\n", "Player has ()\n");
+}

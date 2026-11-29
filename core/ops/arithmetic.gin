@@ -5,10 +5,10 @@ ArithmeticFailure is .Overflow or .DivideByZero
 Add has
     #infix('+'), #inline
     add(self, rhs Self) Self or ArithmeticFailure.Overflow:
-        a in Self: self
-        b in Self: rhs
+        a in domain of Self: self
+        b in domain of Self: rhs
         sum: a + b
-        when sum is in Self
+        when sum is in domain of Self
             then sum as Self
             else ArithmeticFailure.Overflow
 
@@ -16,10 +16,10 @@ Add has
 Sub has
     #infix('-'), #inline
     subtract(self, rhs Self) Self or ArithmeticFailure.Overflow:
-        a in Self: self
-        b in Self: rhs
+        a in domain of Self: self
+        b in domain of Self: rhs
         difference: a - b
-        when difference is in Self
+        when difference is in domain of Self
             then difference as Self
             else ArithmeticFailure.Overflow
 
@@ -27,10 +27,10 @@ Sub has
 Mul has
     #infix('*'), #inline
     multiply(self, rhs Self) Self or ArithmeticFailure.Overflow:
-        a in Self: self
-        b in Self: rhs
+        a in domain of Self: self
+        b in domain of Self: rhs
         product: a * b
-        when product is in Self
+        when product is in domain of Self
             then product as Self
             else ArithmeticFailure.Overflow
 
@@ -38,16 +38,16 @@ Mul has
 Div has
     #infix('/'), #inline
     divide(self, rhs Self) Self or ArithmeticFailure:
-        a in Self: self
-        b in Self: rhs
+        a in domain of Self: self
+        b in domain of Self: rhs
         when b < 0 then
             quotient: a / b
-            return when quotient is in Self
+            return when quotient is in domain of Self
                 then quotient as Self
                 else ArithmeticFailure.Overflow
         when b = 0 then return ArithmeticFailure.DivideByZero
         quotient: a / b
-        when quotient is in Self
+        when quotient is in domain of Self
             then quotient as Self
             else ArithmeticFailure.Overflow
 
@@ -55,16 +55,16 @@ Div has
 Rem has
     #infix('%'), #inline
     remainder(self, rhs Self) Self or ArithmeticFailure:
-        a in Self: self
-        b in Self: rhs
+        a in domain of Self: self
+        b in domain of Self: rhs
         when b < 0 then
             remainder: a % b
-            return when remainder is in Self
+            return when remainder is in domain of Self
                 then remainder as Self
                 else ArithmeticFailure.Overflow
         when b = 0 then return ArithmeticFailure.DivideByZero
         remainder: a % b
-        when remainder is in Self
+        when remainder is in domain of Self
             then remainder as Self
             else ArithmeticFailure.Overflow
 

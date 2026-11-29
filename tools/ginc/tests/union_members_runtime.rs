@@ -104,14 +104,14 @@ unsigned(n in 0 to 9) in 0 to 99:
     a Small: n
     b Small: 1
     when a + b is
-        k in Small then k
+        k in domain of Small then k
         .Overflow then 99
 
 signed(n in 0 to 9) in -9 to 99:
     a Signed: 0 - n
     b Signed: -1
     when a + b is
-        k in Signed then 0 - k
+        k in domain of Signed then 0 - k
         .Overflow then 99
 ",
         include_str!("../../../core/ops/arithmetic.gin")
@@ -134,7 +134,7 @@ run(n in 0 to 9) in 0 to 99:
     a Signed: -5
     b Signed: n - 5
     when a {operator} b is
-        k in Signed then k + 5
+        k in domain of Signed then k + 5
         .Overflow then 98
 {}",
             include_str!("../../../core/ops/arithmetic.gin"),
@@ -182,7 +182,7 @@ divide(n in 0 to 9) in 0 to 99:
     a Signed: -9223372036854775808
     b Signed: n - 1
     when a / b is
-        k in Signed then when k = -9223372036854775808 then 42 else 0
+        k in domain of Signed then when k = -9223372036854775808 then 42 else 0
         .Overflow then 98
         .DivideByZero then 99
 
@@ -190,7 +190,7 @@ multiply(n in 0 to 9) in 0 to 99:
     a Unsigned: 18446744073709551615
     b Unsigned: n
     when a * b is
-        k in Unsigned then when k = 18446744073709551615 then 42 else 0
+        k in domain of Unsigned then when k = 18446744073709551615 then 42 else 0
         .Overflow then 98
 ",
         include_str!("../../../core/ops/arithmetic.gin")
@@ -337,7 +337,7 @@ Small is in 0 to 9
 
 Small has Grow
     grow(self):
-        n in Self: self
+        n in domain of Self: self
         when n = 9 then .Failed(.Overflow) else .Value((n + 1) as Self)
 
 run(n in 0 to 9) in 0 to 9:
@@ -427,9 +427,9 @@ Word is in 0 to 18446744073709551615
 Next is Word or .Overflow
 
 next(w Word) Next:
-    a in Word: w
+    a in domain of Word: w
     sum: a + 1
-    when sum is in Word then sum as Word else .Overflow
+    when sum is in domain of Word then sum as Word else .Overflow
 
 run(n in 0 to 9) in 0 to 99:
     big in 0 to 18446744073709551615: 18446744073709551615 - n
@@ -613,9 +613,9 @@ Checked(x) is x or Failure
 Small is in 0 to 9
 
 grow(n Small) Checked(Small):
-    a in Small: n
+    a in domain of Small: n
     sum: a + 1
-    when sum is in Small then sum else .Overflow
+    when sum is in domain of Small then sum else .Overflow
 
 run(n in 0 to 9) in 0 to 99:
     s Small: n
@@ -654,5 +654,123 @@ run(n in 0 to 9) in 0 to 99:
         9 => 99,
         0 | 8 => 98,
         _ => n,
+    });
+}
+
+#[test]
+fn a_member_beside_the_niche_keeps_its_data() {
+    let source = "\
+#unrestricted
+Amount is in 0 to 40
+
+#unrestricted
+Shape is .Single(value Amount) or .Pair(first Amount, second Amount)
+
+make(n in 0 to 9) Shape: when n < 4 then .Single(value: n + 30) else .Pair(first: n, second: n + 1)
+
+run(n in 0 to 9) in 0 to 99:
+    when make(n) is
+        .Single(value) then value + 50
+        .Pair(first, second) then first + second
+";
+    run_every_input(source, "run", |n| match n {
+        0..=3 => n + 80,
+        _ => 2 * n + 1,
+    });
+}
+
+#[test]
+fn several_members_beside_the_niche_keep_their_data() {
+    let source = "\
+#unrestricted
+Amount is in 0 to 40
+
+#unrestricted
+Mixed is .Pair(first Amount, second Amount) or .Single(value Amount) or .Empty
+
+make(n in 0 to 9) Mixed:
+    when n = 0 then return .Empty
+    when n < 4 then return .Single(value: n + 20)
+    .Pair(first: n, second: n + 1)
+
+run(n in 0 to 9) in 0 to 99:
+    when make(n) is
+        .Pair(first, second) then first + second
+        .Single(value) then value
+        .Empty then 99
+";
+    run_every_input(source, "run", |n| match n {
+        0 => 99,
+        1..=3 => n + 20,
+        _ => 2 * n + 1,
+    });
+}
+
+#[test]
+fn a_union_with_data_beside_its_niche_widens() {
+    let source = "\
+#unrestricted
+Amount is in 0 to 40
+
+#unrestricted
+Shape is .Single(value Amount) or .Pair(first Amount, second Amount)
+
+#unrestricted
+Drawn is Shape or .Blank
+
+make(n in 0 to 9) Shape: when n < 4 then .Single(value: n + 30) else .Pair(first: n, second: n + 1)
+
+draw(n in 0 to 9) Drawn: when n = 9 then .Blank else make(n)
+
+run(n in 0 to 9) in 0 to 99:
+    when draw(n) is
+        .Single(value) then value + 50
+        .Pair(first, second) then first + second
+        .Blank then 7
+";
+    run_every_input(source, "run", |n| match n {
+        0..=3 => n + 80,
+        9 => 7,
+        _ => 2 * n + 1,
+    });
+}
+
+/// `Small` leaves 251 to 255 above it and 0 to 4 below: seven members beside it take all five
+/// above, then 0 and 1, two runs of values to tell `Small` apart from.
+#[test]
+fn members_beside_a_niche_in_two_runs_of_values_are_told_apart() {
+    let source = "\
+#unrestricted
+Small is in 5 to 250
+
+#unrestricted
+Many is Small or .A or .B or .C or .D or .E or .F or .G
+
+make(n in 0 to 9) Many:
+    when n = 0 then return .A
+    when n = 1 then return .B
+    when n = 2 then return .C
+    when n = 3 then return .D
+    when n = 4 then return .E
+    when n = 5 then return .F
+    when n = 6 then return .G
+    n + 0
+
+run(n in 0 to 9) in 0 to 260:
+    when make(n) is
+        k in domain of Small then k + 10
+        .A then 1
+        .B then 2
+        .C then 3
+        .D then 4
+        .E then 5
+        .F then 6
+        .G then 7
+";
+    let text = mlir(source);
+    assert!(text.contains("arith.cmpi uge"), "{text}");
+    run_every_input(source, "run", |n| match n {
+        0..=6 => n + 1,
+        _ => n + 10,
     });
 }

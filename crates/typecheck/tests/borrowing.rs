@@ -250,8 +250,8 @@ Money has
   to_int(self ref) in 0 to 9: self
   #infix('+')
   add(self ref, rhs ref Self) in 0 to 18:
-    a in Self: self
-    b in Self: rhs
+    a in domain of Self: self
+    b in domain of Self: rhs
     return a + b
 ";
 

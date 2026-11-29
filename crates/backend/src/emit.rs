@@ -1,6 +1,14 @@
 use diagnostic::Diagnostic;
 use diagnostic::code::CodegenCode;
-use melior::{Context, dialect::DialectRegistry, ir::Module, pass, utility};
+use melior::{
+    Context,
+    dialect::DialectRegistry,
+    ir::{
+        Module,
+        operation::{OperationLike, OperationMutLike, WalkOrder, WalkResult},
+    },
+    pass, utility,
+};
 use std::cell::OnceCell;
 use std::path::Path;
 use std::process::Command;
@@ -94,6 +102,26 @@ impl Default for NativeCompiler {
             mlir_translate: OnceCell::new(),
         }
     }
+}
+
+/// The purity attributes (`nounwind`, `memory(none)`, `willreturn`) ride on each `func.func` as
+/// `llvm.passthrough`, the only way to hand LLVM a function attribute MLIR has no field for.
+/// They let LLVM drop, hoist and merge calls and inline across modules. MLIR 22 keeps the
+/// attribute's `llvm.` prefix when it converts the function to an `llvm.func`, which reads only
+/// `passthrough`, so without this rename LLVM never sees them. It renames the attribute on the
+/// functions themselves: the printed module holds other text too, such as a literal's bytes.
+fn rename_passthrough(module: &mut Module) {
+    module
+        .as_operation_mut()
+        .walk_mut(WalkOrder::PreOrder, |mut operation| {
+            if operation.name().as_string_ref().as_str() == Ok("llvm.func")
+                && let Ok(attribute) = operation.attribute("llvm.passthrough")
+            {
+                operation.set_attribute("passthrough", attribute);
+                let _ = operation.remove_attribute("llvm.passthrough");
+            }
+            WalkResult::Advance
+        });
 }
 
 impl NativeCompiler {
@@ -231,6 +259,7 @@ impl NativeCompiler {
         timings.lowering = start.elapsed();
 
         let start = std::time::Instant::now();
+        rename_passthrough(&mut fixed_module);
         let text = fixed_module.as_operation().to_string();
         timings.lowering += start.elapsed();
         drop(lowering_profile);
@@ -511,5 +540,36 @@ impl NativeCompiler {
         }
 
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_functions_purity_attributes_reach_llvm() {
+        let compiler = NativeCompiler::default();
+        let module = "module {
+  func.func @pure(%a: i64) -> i64 attributes {llvm.passthrough = [\"nounwind\", \"willreturn\"]} {
+    return %a : i64
+  }
+}";
+        let mut symptoms = Vec::new();
+        let lowered = compiler
+            .prepare_mlir_text(module, Profile::Debug, false, &mut symptoms)
+            .unwrap_or_else(|| panic!("{symptoms:?}"));
+        assert!(!lowered.contains("llvm.passthrough"), "{lowered}");
+        let ir = compiler
+            .mlir_to_llvm_ir(&lowered, None, &mut symptoms)
+            .unwrap_or_else(|| panic!("{symptoms:?}"));
+        let attributes = ir
+            .lines()
+            .find(|line| line.starts_with("attributes #"))
+            .unwrap_or_else(|| panic!("{ir}"));
+        assert!(
+            attributes.contains("nounwind") && attributes.contains("willreturn"),
+            "{ir}"
+        );
     }
 }

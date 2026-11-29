@@ -103,9 +103,41 @@ fn a_sum_with_payloads_is_its_tag_and_the_payload_registers() {
     );
 }
 
+/// `PairValue` uses every value of both its bytes, so no value is left to tell `Single` by: the
+/// sum is its tag and the widest payload.
+const DENSE_MIXED_WIDTH: &str = "#unrestricted
+SingleValue has value in 0 to 100
+#unrestricted
+PairValue has first in 0 to 255, second in 0 to 255
+#unrestricted
+Shape is .Single(SingleValue) or .Pair(PairValue)
+
+total(shape Shape) in 0 to 255:
+    return when shape is
+        .Single(held) then held.value
+        .Pair(held) then held.first
+
+make(n in 0 to 100) Shape:
+    return when n < 50 then Shape.Single(SingleValue(value: n)) else Shape.Pair(PairValue(first: n, second: 3))
+
+#entry
+start() in 0 to 255: return total(make(70))
+";
+
+#[test]
+fn a_narrower_member_travels_beside_the_niche_of_the_wider() {
+    let text = mlir(MIXED_WIDTH);
+    // `first` never holds 101 and up: `Single` is one of those there, its value in `second`'s.
+    assert!(
+        text.contains("@\"payloads.total\"(%arg0_0: i64, %arg0_1: i64) -> i64"),
+        "{text}"
+    );
+    assert!(text.contains("-> (i64, i64)"), "{text}");
+}
+
 #[test]
 fn members_of_different_width_pad_to_the_widest() {
-    let text = mlir(MIXED_WIDTH);
+    let text = mlir(DENSE_MIXED_WIDTH);
     assert!(
         text.contains("@\"payloads.total\"(%arg0_0: i64, %arg0_1: i64, %arg0_2: i64) -> i64"),
         "{text}"
@@ -119,4 +151,5 @@ fn members_of_different_width_pad_to_the_widest() {
 fn the_payload_the_member_holds_is_read() {
     assert_eq!(run(SAME_WIDTH), Some(170));
     assert_eq!(run(MIXED_WIDTH), Some(73));
+    assert_eq!(run(DENSE_MIXED_WIDTH), Some(70));
 }

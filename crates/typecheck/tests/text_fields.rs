@@ -1,5 +1,5 @@
 //! A record may hold compile-time `Text` (register names, banks): it is constructible and
-//! readable while compiling, and has no machine form (`lower_next.rs` skips functions of it).
+//! readable while compiling, and has no machine form (`lower` skips functions of it).
 use typecheck::{Limits, SourceCheckError, check_file};
 
 fn check(text: &str) -> Result<(), SourceCheckError> {

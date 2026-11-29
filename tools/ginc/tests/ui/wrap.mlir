@@ -1,9 +1,9 @@
 module {
-  func.func @Level.add(%arg0: i64, %arg1: i64) -> i64 {
+  func.func @Level.add(%arg0: i64, %arg1: i64) -> i64 attributes {llvm.passthrough = ["nounwind", ["memory", "0"], "willreturn"]} {
     %t4 = arith.addi %arg0, %arg1 : i64
     return %t4 : i64
   }
-  func.func @level() {
+  func.func @level() attributes {llvm.passthrough = ["nounwind", ["memory", "0"], "willreturn"]} {
     %const0 = arith.constant 7 : i64
     %const1 = arith.constant 5 : i64
     %call4 = func.call @Level.add(%const0, %const1) : (i64, i64) -> i64

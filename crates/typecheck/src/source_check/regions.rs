@@ -9,7 +9,8 @@ use std::ops::Range;
 use super::body::{CheckedSourceBody, CheckedSourceBodyKind};
 
 /// The two arms of a choice that must not both run, as node ranges, when an arm holds a guarded
-/// node and its nodes belong to it alone (an exclusive `Select` region, or a `Match` region).
+/// node and its nodes belong to it alone (an exclusive `Select` region, or a `Match` region):
+/// first the arm taken when the comparison holds (or the member is the arm's), then the other.
 pub fn lazy_arms(
     body: &CheckedSourceBody,
     id: usize,
@@ -23,11 +24,22 @@ pub fn lazy_arms(
     match &body.expressions[id].kind {
         CheckedSourceBodyKind::Select {
             region: Some(region),
+            then_branch,
+            else_branch,
             ..
-        } if region.exclusive && any_guarded(region.then_start as usize..id) => Some((
-            region.then_start as usize..region.else_start as usize,
-            region.else_start as usize..id,
-        )),
+        } if region.exclusive && any_guarded(region.then_start as usize..id) => {
+            let first = region.then_start as usize..region.else_start as usize;
+            let second = region.else_start as usize..id;
+            // A negated test (`not a = b ? x : y`) is recorded as `a = b ? y : x`: the arm taken
+            // when the comparison holds is then the second run of nodes.
+            let swapped = second.contains(&(*then_branch as usize))
+                || first.contains(&(*else_branch as usize));
+            Some(if swapped {
+                (second, first)
+            } else {
+                (first, second)
+            })
+        }
         CheckedSourceBodyKind::Match {
             region: Some(region),
             ..
@@ -45,6 +57,14 @@ pub fn nesting(
     body: &CheckedSourceBody,
     guarded: &dyn Fn(&CheckedSourceBodyKind) -> bool,
 ) -> Vec<u32> {
+    nesting_by(body, &|id| lazy_arms(body, id, guarded))
+}
+
+/// [`nesting`] with the arms of each choice given by `arms` (node id to its two arm ranges).
+pub fn nesting_by(
+    body: &CheckedSourceBody,
+    arms: &dyn Fn(usize) -> Option<(Range<usize>, Range<usize>)>,
+) -> Vec<u32> {
     let mut nesting = vec![0u32; body.expressions.len()];
     for (id, expr) in body.expressions.iter().enumerate() {
         if let CheckedSourceBodyKind::Loop { body_start, .. }
@@ -54,7 +74,7 @@ pub fn nesting(
                 *depth += 1;
             }
         }
-        if let Some((first, second)) = lazy_arms(body, id, guarded) {
+        if let Some((first, second)) = arms(id) {
             for inside in first.chain(second) {
                 nesting[inside] += 1;
             }

@@ -35,7 +35,7 @@ fn the_operators_that_were_declined_are_recorded_now() {
 
 #[test]
 fn a_declined_statement_is_located() {
-    let text = "answer(n in 0 to 3) in 0 to 9:\n  i in 0 to 9: 0\n  while i < n and i < 2 do\n    i :: i + 1\n  return i\n";
+    let text = "answer(n in 0 to 3) in 0 to 9:\n  s in 0 to 9: n\n  for x in [1, 2] do\n    s :: x\n  return s\n";
     let file = check(text);
     let d = decline(&file, "answer").expect("a decline");
     assert!(d.span.is_some(), "{d:?}");

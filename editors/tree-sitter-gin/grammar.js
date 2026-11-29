@@ -138,6 +138,7 @@ module.exports = grammar({
               "has",
               choice(
                 $.decl_member_list,
+                $.empty_member_list,
                 $._empty_has_end,
                 seq(
                   $.trait_composition,
@@ -149,6 +150,8 @@ module.exports = grammar({
           ),
         ),
       ),
+
+    empty_member_list: (_) => seq("(", ")"),
 
     declaration_parameters: ($) => seq(
       "(", optional(nlist($, choice($.range_parameter, alias($.identifier, $.type_variable), $.declaration_parameter))), ")",

@@ -363,3 +363,16 @@ f(a in 0 to 1, b in 0 to 1) in 0 to 0:
 ",
     );
 }
+
+/// An `#unrestricted` domain compares as the number it holds, on either side of the condition,
+/// as it does in a `when`.
+#[test]
+fn an_unrestricted_domain_compares_as_its_number_in_the_condition() {
+    let small = "#unrestricted\nSmall is in 0 to 9\n";
+    ok(&format!(
+        "{small}f(n Small) in 0 to 9:\n    i in 0 to 9: 0\n    while i < n do\n        i :: i + 1\n    i\n"
+    ));
+    ok(&format!(
+        "{small}f(n Small) in 0 to 0:\n    v Small: n\n    while v > 0 do\n        v :: v - 1\n    v\n"
+    ));
+}

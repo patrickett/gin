@@ -19,7 +19,7 @@ fn identity() -> ArtifactIdentity {
             module: "base".into(),
         },
         dependencies: Vec::new(),
-        target: "test-target".into(),
+        target: "aarch64-apple-darwin".into(),
         compiler: "ginc test".into(),
     }
 }
@@ -267,4 +267,25 @@ fn summary_sum_metadata_names_a_nominal_sum() {
         &artifact.instantiation.body,
     );
     assert!(matches!(read(&forged), Err(ArtifactError::Shape(_))));
+}
+
+/// An artifact carries the register width of its target, so one built for a target ginc does not
+/// build for is refused rather than read with a guessed width.
+#[test]
+fn an_artifact_for_an_unsupported_target_is_refused() {
+    let text = "double(x in 0 to 9) in 0 to 18: return x + x\n";
+    let mut foreign = identity();
+    foreign.target = "riscv64gc-unknown-linux-gnu".into();
+    let bytes = write_artifact(&module(text), &foreign).unwrap();
+    let refused = ArtifactReader::new().read(
+        &bytes,
+        &Expectation {
+            module: foreign.module,
+            compiler: foreign.compiler,
+            target: foreign.target,
+        },
+    );
+    assert!(matches!(refused, Err(ArtifactError::Shape(_))));
+    // Control: the same module for a supported target reads.
+    assert!(read(&write_artifact(&module(text), &identity()).unwrap()).is_ok());
 }
