@@ -227,7 +227,7 @@ fn a_budget_failure_is_located_where_the_budget_ran_out() {
             "ownership-flow",
         ),
     ] {
-        let failure = check_file_diagnostic(&source, limits).unwrap_err();
+        let failure = check_file_diagnostic(&source, limits.clone()).unwrap_err();
         assert_eq!(failure.error, SourceCheckError::Budget);
         assert_eq!(check_file(&source, limits), Err(failure.error));
         if let Some(detail) = &failure.detail {

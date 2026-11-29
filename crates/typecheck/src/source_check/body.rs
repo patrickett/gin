@@ -245,6 +245,15 @@ impl InfixOperator {
 }
 
 /// One arm of a recorded `Match`: the member it takes and the node holding its result.
+/// Two arms of a choice converted to the type `ty` it gives, and what each was converted to.
+struct JoinedArms {
+    then: u32,
+    other: u32,
+    ty: SourceType,
+    then_to: Option<SourceType>,
+    other_to: Option<SourceType>,
+}
+
 /// Where the two arms of a `Select` begin in the arena: the nodes from `then_start` up to
 /// `else_start` compute the `then` arm and those from `else_start` up to the `Select` the `else`
 /// arm. A lowering that must not run an arm unless it is taken puts those nodes in a branch.
@@ -1180,13 +1189,13 @@ impl<'a> Checker<'a> {
                     "register_bits" => Some(push_integer(
                         arena,
                         span,
-                        I256::from(self.target.register_bits),
+                        I256::from(crate::register_bits(&self.target)?),
                     )),
                     "triple" => Some(push(
                         arena,
                         span,
                         SourceType::Text,
-                        CheckedSourceBodyKind::Text(self.target.triple.to_owned()),
+                        CheckedSourceBodyKind::Text(self.target.to_string()),
                     )),
                     _ => None,
                 }
@@ -1255,6 +1264,8 @@ impl<'a> Checker<'a> {
                     };
                     return self.record_expr(branch, parameter_count, depth + 1, arena, scope);
                 }
+                // A membership is chosen on as one comparison, so each arm is a branch of its own.
+                let choice = self.single_comparison(&test, span, arena)?;
                 // An arm that changes a local of the enclosing body gives it beside its value: the
                 // arms are recorded once to learn which, then again ending in bundles.
                 let kept = scope.len();
@@ -1262,6 +1273,9 @@ impl<'a> Checker<'a> {
                 let saved = (self.conversions_recorded, self.recording_folds.len());
                 let mut changed: Vec<usize> = Vec::new();
                 let mut lead: Option<SourceType> = None;
+                // The type each arm is converted to and the type of the choice, once known: each
+                // arm is then converted inside its own run of nodes, which a branch can hold.
+                let mut joined: Option<(Option<SourceType>, Option<SourceType>, SourceType)> = None;
                 for pass in 0..2 {
                     // Each value is typed by what the test tells of the numbers it compares.
                     let then_start = arena.len() as u32;
@@ -1290,6 +1304,9 @@ impl<'a> Checker<'a> {
                         )?;
                         self.bundle_lead_as(then_branch, ty, arena)?;
                     }
+                    if let Some((Some(to), _, _)) = joined {
+                        then_branch = self.coerce(then_branch, to, span, arena)?;
+                    }
                     let else_start = arena.len() as u32;
                     let mut inside = scope.clone();
                     self.narrow_by_test(&leaf, &test, false, parameter_count, arena, &mut inside);
@@ -1317,6 +1334,9 @@ impl<'a> Checker<'a> {
                         )?;
                         self.bundle_lead_as(else_branch, ty, arena)?;
                     }
+                    if let Some((_, Some(to), _)) = joined {
+                        else_branch = self.coerce(else_branch, to, span, arena)?;
+                    }
                     if found != changed {
                         if pass == 1 {
                             return None;
@@ -1339,14 +1359,46 @@ impl<'a> Checker<'a> {
                         else_start,
                         exclusive: true,
                     };
-                    let chosen = self.select_node(
-                        &test,
-                        then_branch,
-                        else_branch,
-                        span,
-                        Some(region),
-                        arena,
-                    )?;
+                    let chosen = if let Some((_, _, ty)) = joined {
+                        self.build_select(
+                            &choice,
+                            then_branch,
+                            else_branch,
+                            ty,
+                            span,
+                            Some(region),
+                            arena,
+                        )?
+                    } else if lead.is_none() {
+                        let arms = self.join_arms(then_branch, else_branch, span, arena, true)?;
+                        // The `then` arm converted after the `else` arm is not its own run of
+                        // nodes: the arms are recorded again, each converting itself.
+                        if arms.then_to.is_some() && pass == 0 {
+                            joined = Some((arms.then_to, arms.other_to, arms.ty));
+                            arena.truncate(start);
+                            self.conversions_recorded = saved.0;
+                            self.recording_folds.truncate(saved.1);
+                            continue;
+                        }
+                        self.build_select(
+                            &choice,
+                            arms.then,
+                            arms.other,
+                            arms.ty,
+                            span,
+                            Some(region),
+                            arena,
+                        )?
+                    } else {
+                        self.select_node(
+                            &choice,
+                            then_branch,
+                            else_branch,
+                            span,
+                            Some(region),
+                            arena,
+                        )?
+                    };
                     if changed.is_empty() {
                         return Some(chosen);
                     }
@@ -1370,12 +1422,12 @@ impl<'a> Checker<'a> {
                         arena,
                         span,
                         SourceType::Text,
-                        CheckedSourceBodyKind::Text(self.target.triple.to_owned()),
+                        CheckedSourceBodyKind::Text(self.target.to_string()),
                     )),
                     "register_bits" => Some(push_integer(
                         arena,
                         span,
-                        I256::from(self.target.register_bits),
+                        I256::from(crate::register_bits(&self.target)?),
                     )),
                     _ => None,
                 }
@@ -1704,17 +1756,8 @@ impl<'a> Checker<'a> {
                 is_keyword: None,
                 domain,
             } if domain.refinements.is_empty() => match &domain.base.value {
-                DomainBase::Expression(expression) if matches!(&expression.value, Expr::Name(name) if name == "Self") =>
-                {
-                    let (lower, upper) = self.domain_bounds_of(self.proof.receiver?)?;
-                    Some(SourceType::Integer { lower, upper })
-                }
-                // `in SignedBigInt`: the number a domain holds, in the domain's range.
-                DomainBase::Expression(expression) => {
-                    let ty = self.resolve_type(expression, &self.generic_scope()).ok()?;
-                    let (lower, upper) = self.domain_bounds_of(ty)?;
-                    Some(SourceType::Integer { lower, upper })
-                }
+                // `in domain of SignedBigInt`: the number a domain holds, in the domain's range.
+                DomainBase::Expression(expression) => self.recorded_range(expression),
                 // Integer ranges stay unrecorded: only nominal locals are in this slice.
                 DomainBase::Range { .. } => None,
             },
@@ -2216,6 +2259,12 @@ impl<'a> Checker<'a> {
         }
         if mutated.is_empty()
             && let Some(value) = self.fold_call(function, &interface, &ids, arena)
+            && self.recordable_value(
+                &value,
+                interface.signature.result,
+                expression.span_id,
+                arena,
+            )
         {
             // Every input is known: the call is its value. The callee is remembered, since the
             // body no longer shows the dependency.
@@ -2495,6 +2544,21 @@ impl<'a> Checker<'a> {
 
     /// Nodes holding `value`, typed `ty`: an integer is an `Integer`, a record is a
     /// `Construct` of its fields.
+    /// Whether `value` has a recorded form: a pointer, say, has no constant one, so a call that
+    /// yields one stays a call.
+    fn recordable_value(
+        &self,
+        value: &eval::Evaluated,
+        ty: SourceType,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> bool {
+        let mark = arena.len();
+        let recordable = self.push_value(value, ty, span, arena).is_some();
+        arena.truncate(mark);
+        recordable
+    }
+
     fn push_value(
         &self,
         value: &eval::Evaluated,
@@ -3856,6 +3920,7 @@ impl<'a> Checker<'a> {
             return None;
         };
         let test = self.record_leaf(&leaf, parameter_count, depth, arena, scope)?;
+        let choice = self.single_comparison(&test, guard.condition.span_id, arena)?;
         let then_start = arena.len() as u32;
         let mut inside = scope.clone();
         self.narrow_by_test(&leaf, &test, true, parameter_count, arena, &mut inside);
@@ -3866,7 +3931,7 @@ impl<'a> Checker<'a> {
         let else_start = arena.len() as u32;
         Some((
             key,
-            test,
+            choice,
             value,
             SelectRegion {
                 then_start,
@@ -4260,8 +4325,9 @@ impl<'a> Checker<'a> {
                     )?;
                     if let Some(annotation) = &local.annotation {
                         if is_integer_range(annotation) {
-                            // The checker proved the value fits; a plain integer needs no
-                            // conversion, and a domain value cannot be read as one here.
+                            // The checker proved the value fits; an `#unrestricted` domain is
+                            // read as its number, which the checker counts as no conversion.
+                            node = self.read_number(node, value.expression.span_id, arena)?;
                             if !matches!(arena[node as usize].ty, SourceType::Integer { .. }) {
                                 return None;
                             }
@@ -4271,7 +4337,7 @@ impl<'a> Checker<'a> {
                             // conversion for that, so the recording counts none.
                             let is_self = matches!(&annotation.value, Annotation::Domain { domain, .. }
                                 if matches!(&domain.base.value, DomainBase::Expression(e)
-                                    if matches!(&e.value, Expr::Name(name) if name == "Self")));
+                                    if domain_of(e).is_some_and(|name| name == "Self")));
                             let reads_number = !is_self
                                 && matches!(declared, SourceType::Integer { .. })
                                 && matches!(arena[node as usize].ty, SourceType::Aggregate { .. });
@@ -4557,17 +4623,27 @@ impl<'a> Checker<'a> {
                 let end = self.record_expr(end, parameter_count, depth + 1, arena, scope)?;
                 Some((known_integer(arena, start)?, known_integer(arena, end)?))
             }
-            Expr::Name(name) => {
-                let schema = &self.module.layouts[self.recorded_record(name)?].schema;
-                let Some(SourceType::Integer { lower, upper }) =
-                    schema.fields.first().map(|field| field.ty)
-                else {
-                    return None;
-                };
-                (schema.kind == AggregateKind::Domain).then_some((lower, upper))
-            }
-            _ => None,
+            _ => match self.recorded_range(domain)? {
+                SourceType::Integer { lower, upper } => Some((lower, upper)),
+                _ => None,
+            },
         }
+    }
+
+    /// The range `domain of T` names, `T` a domain of this module or `Self`.
+    fn recorded_range(&mut self, expression: &'a Expression) -> Option<SourceType> {
+        let name = domain_of(expression)?;
+        let domain = if name == "Self" {
+            self.proof.receiver?
+        } else {
+            let schema = self.recorded_record(name)?;
+            if self.module.layouts[schema].schema.kind != AggregateKind::Domain {
+                return None;
+            }
+            self.recorded_instance(schema)?
+        };
+        let (lower, upper) = self.domain_bounds_of(domain)?;
+        Some(SourceType::Integer { lower, upper })
     }
 
     /// Both sides of a relation, recorded; both must be numbers.
@@ -4686,8 +4762,32 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
         coerce: bool,
     ) -> Option<u32> {
+        let joined = self.join_arms(then, other, span, arena, coerce)?;
+        self.build_select(
+            test,
+            joined.then,
+            joined.other,
+            joined.ty,
+            span,
+            region,
+            arena,
+        )
+    }
+
+    /// The type a choice between `then` and `other` gives, and each arm converted to it: a number
+    /// beside a domain value as that domain's (when `coerce`), a number in a union that holds
+    /// numbers as its number case. A conversion is a node after both arms.
+    fn join_arms(
+        &mut self,
+        then: u32,
+        other: u32,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        coerce: bool,
+    ) -> Option<JoinedArms> {
         // A number beside a domain value is that domain's: the checker viewed it as such.
         let (mut then, mut other) = (then, other);
+        let (mut then_to, mut other_to) = (None, None);
         let (then_ty, other_ty) = (arena[then as usize].ty, arena[other as usize].ty);
         if coerce && then_ty != other_ty {
             if matches!(then_ty, SourceType::Aggregate { .. })
@@ -4695,11 +4795,13 @@ impl<'a> Checker<'a> {
                 && self.domain_bounds_of(then_ty).is_some()
             {
                 other = self.coerce(other, then_ty, span, arena)?;
+                other_to = Some(then_ty);
             } else if matches!(other_ty, SourceType::Aggregate { .. })
                 && matches!(then_ty, SourceType::Integer { .. })
                 && self.domain_bounds_of(other_ty).is_some()
             {
                 then = self.coerce(then, other_ty, span, arena)?;
+                then_to = Some(other_ty);
             }
         }
         let branches = || [then, other].into_iter();
@@ -4714,11 +4816,34 @@ impl<'a> Checker<'a> {
         if self.recorded_number_case(ty).is_some() {
             if self.is_range(arena[then as usize].ty) {
                 then = self.coerce(then, ty, span, arena)?;
+                then_to = Some(ty);
             }
             if self.is_range(arena[other as usize].ty) {
                 other = self.coerce(other, ty, span, arena)?;
+                other_to = Some(ty);
             }
         }
+        Some(JoinedArms {
+            then,
+            other,
+            ty,
+            then_to,
+            other_to,
+        })
+    }
+
+    /// The `Select` of `then` and `other`, arms already of type `ty`, on `test`.
+    #[allow(clippy::too_many_arguments)] // one choice, threaded explicitly
+    fn build_select(
+        &mut self,
+        test: &ExitTest,
+        then: u32,
+        other: u32,
+        ty: SourceType,
+        span: SpanId,
+        region: Option<SelectRegion>,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
         Some(match test {
             ExitTest::Compare {
                 relation,
@@ -5365,6 +5490,27 @@ impl<'a> Checker<'a> {
             right,
             upper: None,
         }])
+    }
+
+    /// `test` as one comparison: a membership (`x is in D`, two comparisons sharing their arms)
+    /// as whether a flag that is 1 inside the range is 1 (see `combine_tests`), so the arms of
+    /// the choice it makes belong to that one choice and each can be a branch of its own.
+    fn single_comparison(
+        &mut self,
+        test: &ExitTest,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<ExitTest> {
+        if !matches!(test, ExitTest::Compare { upper: Some(_), .. }) {
+            return Some(test.clone());
+        }
+        let mut tests = self.combine_tests(
+            vec![test.clone()],
+            super::guards::Connective::And,
+            span,
+            arena,
+        )?;
+        tests.pop()
     }
 
     /// Inside the arm a test guards, the number it compares is known to satisfy it: the name is
@@ -6666,16 +6812,6 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
     ) -> Option<u32> {
-        let (_, leaves) = super::guards::conditions(condition)?;
-        let [leaf] = leaves[..] else {
-            return None;
-        };
-        // A loop that goes on while a number is in a domain is not recorded.
-        let super::guards::Side::Expr(right) = leaf.right else {
-            return None;
-        };
-        let left = leaf.left;
-        let (comparison, negated) = Self::infix_of(leaf.relation);
         // A body that can `return` carries two more values: whether it has, and what it
         // returned. They start as "not yet" and the result's lowest value.
         let exits = Self::body_returns(body);
@@ -6698,8 +6834,14 @@ impl<'a> Checker<'a> {
 
         // A condition that is false for the values the loop is entered with never runs it.
         let entry = arena.len();
-        let first_left = self.record_expr(left, parameter_count, depth + 1, arena, scope)?;
-        let first_right = self.record_expr(right, parameter_count, depth + 1, arena, scope)?;
+        let (comparison, negated, first_left, first_right) = self.record_loop_test(
+            condition,
+            expression.span_id,
+            parameter_count,
+            depth,
+            arena,
+            scope,
+        )?;
         let never = match (
             known_integer(arena, first_left),
             known_integer(arena, first_right),
@@ -6753,13 +6895,14 @@ impl<'a> Checker<'a> {
                 next: placeholder,
             });
         }
-        let left = self.record_expr(left, parameter_count, depth + 1, arena, scope)?;
-        let right = self.record_expr(right, parameter_count, depth + 1, arena, scope)?;
-        if !matches!(arena[left as usize].ty, SourceType::Integer { .. })
-            || !matches!(arena[right as usize].ty, SourceType::Integer { .. })
-        {
-            return None;
-        }
+        let (_, _, left, right) = self.record_loop_test(
+            condition,
+            expression.span_id,
+            parameter_count,
+            depth,
+            arena,
+            scope,
+        )?;
         let split = arena.len();
         // The rest of a pass after a `return` is the other arm of its guard (`record_loop_exit`),
         // so a body that returns may run effects: they run only on a pass that did not return.
@@ -6831,6 +6974,38 @@ impl<'a> Checker<'a> {
             );
         }
         Some(looped)
+    }
+
+    /// A loop's condition as the one comparison a `While` holds: a single comparison of two
+    /// numbers as written, or a chain of tests (`and`, `or`, `is in`) as a count of the tests
+    /// that hold compared with how many must (see `combine_tests`).
+    fn record_loop_test(
+        &mut self,
+        condition: &'a Expression,
+        span: SpanId,
+        parameter_count: usize,
+        depth: usize,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &mut Scope<'a>,
+    ) -> Option<(InfixOperator, bool, u32, u32)> {
+        let (connective, leaves) = super::guards::conditions(condition)?;
+        let mut tests = Vec::new();
+        for leaf in &leaves {
+            tests.push(self.record_leaf(leaf, parameter_count, depth, arena, scope)?);
+        }
+        let [
+            ExitTest::Compare {
+                relation,
+                left,
+                right,
+                upper: None,
+            },
+        ] = self.combine_tests(tests, connective, span, arena)?[..]
+        else {
+            return None;
+        };
+        let (comparison, negated) = Self::infix_of(relation);
+        Some((comparison, negated, left, right))
     }
 
     /// A pass of a `for` loop. One that can `return` runs only while `%done` is 0: `scf.for`
@@ -7092,5 +7267,16 @@ fn describe_construct(expression: &Expression) -> (DeclineKind, String) {
         Expr::Literal(_) => (Form, "a literal".to_owned()),
         Expr::Name(name) => (Form, format!("the name `{name}`")),
         _ => (Form, "an expression form".to_owned()),
+    }
+}
+
+/// The type name in `domain of Name`.
+fn domain_of(expression: &Expression) -> Option<&str> {
+    let Expr::Unary { operator, operand } = &expression.value else {
+        return None;
+    };
+    match &operand.value {
+        Expr::Name(name) if operator.value == UnaryOperator::DomainOf => Some(name),
+        _ => None,
     }
 }

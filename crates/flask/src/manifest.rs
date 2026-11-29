@@ -105,7 +105,7 @@ impl FlaskConfig {
             "target" => {
                 let target = manifest_string(value)?;
                 if target != "library" {
-                    crate::TargetTriple::parse(&target).map_err(|e| e.to_string())?;
+                    crate::parse_target(&target).map_err(|e| e.to_string())?;
                 }
                 self.target = Some(target);
             }

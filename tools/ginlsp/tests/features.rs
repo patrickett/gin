@@ -291,8 +291,8 @@ fn hover_on_a_type_shows_its_size_alignment_and_field_offsets() {
     assert!(text.contains("Point has"), "{text}");
     assert!(text.contains("size = 4, align = 2"), "{text}");
     assert!(
-        text.contains("x in 0 to 9    -- size = 1, align = 1, offset = 0")
-            && text.contains("y in 0 to 300  -- size = 2, align = 2, offset = 2"),
+        text.contains("x in 0 to 9    -- size = 1, align = 1, offset = 2")
+            && text.contains("y in 0 to 300  -- size = 2, align = 2, offset = 0"),
         "{text}"
     );
     // The range is exactly the word.

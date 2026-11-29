@@ -1,7 +1,7 @@
 //! A compile-time query whose arguments are known is recorded as the number (or text) it is, so
 //! every consumer of a body sees a constant; one that depends on a type parameter is not.
 use typecheck::{
-    CheckedSourceBodyKind as Kind, CheckedSourceFile, Limits, SourceCheckError, Target, check_file,
+    CheckedSourceBodyKind as Kind, CheckedSourceFile, Limits, SourceCheckError, check_file,
 };
 
 const POINT: &str = "#unrestricted\nPoint has\n    x in 0 to 9\n    y in 0 to 300\n\n#unrestricted\nSmall is in 3 to 200\n\n";
@@ -50,15 +50,12 @@ fn a_query_composes_with_arithmetic_and_folds() {
 #[test]
 fn the_target_facts_are_recorded() {
     let limits = Limits {
-        target: Target {
-            triple: "test-triple",
-            register_bits: 32,
-        },
+        target: "i686-unknown-linux-gnu".parse().unwrap(),
         ..Limits::default()
     };
     let file = check_file(
         &parser::parse_strict("bits() in 0 to 255: return #target.register_bits\n").unwrap(),
-        limits,
+        limits.clone(),
     )
     .unwrap();
     assert_eq!(root_integer(&file, "bits"), Some(32));
@@ -73,7 +70,7 @@ fn the_target_facts_are_recorded() {
     assert!(
         body.expressions
             .iter()
-            .any(|e| matches!(&e.kind, Kind::Text(t) if t == "test-triple"))
+            .any(|e| matches!(&e.kind, Kind::Text(t) if t == "i686-unknown-linux-gnu"))
     );
 }
 
@@ -100,8 +97,7 @@ fn a_query_that_depends_on_a_type_parameter_is_recorded_as_a_layout_node() {
 
 #[test]
 fn a_query_the_checker_does_not_define_is_still_refused() {
-    let text = format!(
-        "{POINT}Shape is Single or Pair\nSingle has value in 0 to 100\nPair has first in 0 to 100\nsize() in 0 to 255: return #size(Shape)\n"
-    );
-    assert!(check(&text).is_err());
+    // Arrays have no layout here yet (sums now do).
+    let text = format!("{POINT}size() in 0 to 255: return #size([Point; 2])\n");
+    assert_eq!(check(&text).err(), Some(SourceCheckError::Unsupported));
 }

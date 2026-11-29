@@ -103,7 +103,7 @@ fn an_unchecked_address_without_the_marker_is_missing_acceptance() {
         "  pointer(self ref) @element: return self.data as @element\n",
         "  pointer(self ref) @element: return (@self.data) as @element\n",
         "  address(self ref) @Self: return @self\n",
-        "  number(n in 0 to 100) @Length: return n as @Length\n",
+        "  number(n in 2 to 100) @Length: return n as @Length\n",
         "  number(p @Length) Length: return p as Length\n",
         "  retype(p @Length) @Self: return p as @Self\n",
     ] {
@@ -117,7 +117,7 @@ fn an_unchecked_address_without_the_marker_is_missing_acceptance() {
 
 #[test]
 fn the_marker_accepts_each_unchecked_operation() {
-    accepts("  number(n in 0 to 100) @Length: return #unchecked(n as @Length)\n");
+    accepts("  number(n in 2 to 100) @Length: return #unchecked(n as @Length)\n");
     accepts("  number(p @Length) Length: return #unchecked(p as Length)\n");
     accepts("  retype(p @Length) @Self: return #unchecked(p as @Self)\n");
     accepts("  a(self ref) @Self:\n    p: #unchecked(@self)\n    return p\n");

@@ -80,7 +80,7 @@ fn domains_of_different_tags_are_different_types() {
 #[test]
 fn a_number_and_an_address_convert_to_each_other() {
     let text = format!(
-        "{BASE}#unrestricted\nSize is in 0 to 18446744073709551615\n\nto_address(n Size) @Byte: return #unchecked(n as @Byte)\nto_number(p @Byte) Size: return #unchecked(p as Size)\nfrom_plain(n in 0 to 100) @Byte: return #unchecked(n as @Byte)\n"
+        "{BASE}#unrestricted\nSize is in 0 to 18446744073709551615\n\nto_address(n in 1 to 18446744073709551615) @Byte: return #unchecked(n as @Byte)\nto_number(p @Byte) Size: return #unchecked(p as Size)\nfrom_plain(n in 1 to 100) @Byte: return #unchecked(n as @Byte)\n"
     );
     check("a", &text, &[]).unwrap();
 }

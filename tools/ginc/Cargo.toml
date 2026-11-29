@@ -7,8 +7,9 @@ edition = "2024"
 workspace = true
 
 [dependencies]
+analysis = { workspace = true }
+lower = { workspace = true }
 compiler-profile = { workspace = true }
-num-traits = { workspace = true }
 diagnostic = { workspace = true }
 backend = { workspace = true }
 parser = { workspace = true }
@@ -22,13 +23,17 @@ thiserror = { workspace = true }
 sha2 = { workspace = true }
 tempfile = "3"
 serde_json = { workspace = true }
-melior = "0.27"
 
 [target.'cfg(target_arch = "aarch64")'.dependencies]
 sha2 = { workspace = true, features = ["asm"] }
 
 [dev-dependencies]
 test-fixtures = { workspace = true }
+criterion = { workspace = true }
+
+[[bench]]
+name = "union_registers"
+harness = false
 
 # [[bench]]
 # name = "lexer_bench"

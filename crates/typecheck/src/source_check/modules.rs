@@ -9,6 +9,9 @@ use diagnostics::{DiagnosticResult, FunctionDeclaration};
 pub struct CheckedSourceModule {
     pub(super) name: String,
     pub(super) checked: CheckedSourceFile,
+    /// How many of `checked.instances` an importer sees; the rest are named only by this
+    /// module's bodies, for lowering them.
+    pub(super) interface_instances: usize,
     pub(super) layouts: Vec<contracts::Layout>,
     pub(super) functions: Vec<calls::Function>,
     pub(super) function_origins: Vec<contracts::Origin>,
@@ -34,6 +37,11 @@ impl CheckedSourceModule {
 
     pub fn checked(&self) -> &CheckedSourceFile {
         &self.checked
+    }
+
+    /// The type instances an importer sees: those its signatures and declarations name.
+    pub fn interface_instances(&self) -> &[CheckedSourceInstance] {
+        &self.checked.instances[..self.interface_instances]
     }
 
     /// The module's constants as the numbers they evaluated to (folded at check time).
@@ -170,7 +178,7 @@ fn check_files(
     }
     let (extended, trait_work, imported) = imported_traits::extend(files, dependencies)?;
     let all: &[SourceFile] = extended.as_deref().unwrap_or(files);
-    let mut checker = Checker::new_module(all, limits);
+    let mut checker = Checker::new_module(all, limits.clone());
     checker.charge(trait_work)?;
     checker.intern_files()?;
     checker.module_names(name, dependencies)?;
@@ -1234,7 +1242,7 @@ impl<'a> Checker<'a> {
         schemas: &[usize],
     ) -> Result<Vec<SourceType>> {
         let mut types = Vec::new();
-        for instance in &dependency.checked.instances {
+        for instance in dependency.interface_instances() {
             self.charge(instance.arguments.len() + 1)?;
             let arguments = instance
                 .arguments
@@ -1262,7 +1270,7 @@ impl<'a> Checker<'a> {
         self.charge(
             dependency.layouts.len()
                 + dependency.functions.len()
-                + dependency.checked.instances.len()
+                + dependency.interface_instances
                 + dependency.exports.len(),
         )?;
         for layout in &dependency.layouts {
@@ -1444,7 +1452,8 @@ impl<'a> Checker<'a> {
         count: usize,
         dependencies: &[&CheckedSourceModule],
     ) -> Result<CheckedSourceModule> {
-        self.compact_instances()?;
+        let register_bits = self.register_bits()?;
+        let interface_instances = self.compact_instances()?;
         self.charge(
             self.module.layouts.len()
                 + self.module.instances.len()
@@ -1521,6 +1530,7 @@ impl<'a> Checker<'a> {
             .collect();
         Ok(CheckedSourceModule {
             name: name.to_owned(),
+            interface_instances,
             checked: CheckedSourceFile {
                 entry: self.module.entry.map(|entry| entry as u32),
                 functions: checked_functions,
@@ -1530,6 +1540,7 @@ impl<'a> Checker<'a> {
                 notes: self.module.notes,
                 declines,
                 folds,
+                register_bits,
             },
             layouts: self.module.layouts,
             accessors: self.accessors.clone(),
@@ -1552,47 +1563,41 @@ impl<'a> Checker<'a> {
         self.module.layouts[index].prepay(&mut self.remaining)
     }
 
-    fn compact_instances(&mut self) -> Result<()> {
+    /// Keep the instances this module's interface names, then after them those only its bodies
+    /// name; returns how many the interface has. Every other instance is dropped.
+    fn compact_instances(&mut self) -> Result<usize> {
         let mut pending = self.interface_types()?;
         pending.extend(self.module.aliases.iter().filter_map(|alias| alias.ty));
         self.charge_product(self.module.instances.len(), 3)?;
-        let mut used = vec![false; self.module.instances.len()];
-        while let Some(ty) = pending.pop() {
-            self.charge(1)?;
-            let (SourceType::Aggregate { id }
-            | SourceType::Sum { id }
-            | SourceType::Array { id }
-            | SourceType::Sequence { id }
-            | SourceType::Pointer { id }) = ty
-            else {
-                continue;
-            };
-            if used[id as usize] {
-                continue;
-            }
-            used[id as usize] = true;
-            let instance = &self.module.instances[id as usize];
-            let count = instance.arguments.len();
-            self.charge(count)?;
-            pending.extend_from_slice(&self.module.instances[id as usize].arguments);
-        }
+        let mut interface = vec![false; self.module.instances.len()];
+        self.mark_instances(pending, &mut interface)?;
+        let mut used = interface.clone();
+        let pending = self.body_types()?;
+        self.mark_instances(pending, &mut used)?;
+        interface.resize(used.len(), false);
         // Instances are interned after their argument instances. This is an
         // iterative topological remap, not a recursive clone of a type tree.
         let mut types = vec![SourceType::Unit; self.module.instances.len()];
         self.module.instance_index.clear();
         self.module.substitutions.clear();
-        for (index, mut instance) in std::mem::take(&mut self.module.instances)
-            .into_iter()
-            .enumerate()
-        {
-            if !used[index] {
-                continue;
+        let instances = std::mem::take(&mut self.module.instances);
+        let mut interface_count = 0;
+        for in_interface in [true, false] {
+            for (index, instance) in instances.iter().enumerate() {
+                if !used[index] || interface[index] != in_interface {
+                    continue;
+                }
+                self.charge(instance.arguments.len() + 1)?;
+                let arguments = instance
+                    .arguments
+                    .iter()
+                    .map(|argument| remap_type(*argument, &types))
+                    .collect();
+                types[index] = self.intern_instance(instance.head, arguments)?;
             }
-            self.charge(instance.arguments.len() + 1)?;
-            for argument in &mut instance.arguments {
-                *argument = remap_type(*argument, &types);
+            if in_interface {
+                interface_count = self.module.instances.len();
             }
-            types[index] = self.intern_instance(instance.head, instance.arguments)?;
         }
         for alias in &mut self.module.aliases {
             alias.ty = alias.ty.map(|ty| remap_type(ty, &types));
@@ -1612,7 +1617,59 @@ impl<'a> Checker<'a> {
             let function = Rc::get_mut(function).ok_or(SourceCheckError::Malformed)?;
             remap_function(function, &types, None);
         }
+        Ok(interface_count)
+    }
+
+    /// Mark in `used` every instance `pending` reaches through arguments and own cases.
+    fn mark_instances(&mut self, mut pending: Vec<SourceType>, used: &mut Vec<bool>) -> Result<()> {
+        while let Some(ty) = pending.pop() {
+            self.charge(1)?;
+            let (SourceType::Aggregate { id }
+            | SourceType::Sum { id }
+            | SourceType::Array { id }
+            | SourceType::Sequence { id }
+            | SourceType::Pointer { id }) = ty
+            else {
+                continue;
+            };
+            if used[id as usize] {
+                continue;
+            }
+            used[id as usize] = true;
+            let count = self.module.instances[id as usize].arguments.len();
+            self.charge(count)?;
+            pending.extend_from_slice(&self.module.instances[id as usize].arguments);
+            // A union instance's own cases are part of it, though no argument names them; a
+            // union made with no arguments has its cases as declared types already.
+            if let SourceType::Sum { .. } = ty
+                && count > 0
+            {
+                pending.extend(self.instance_own_cases(ty)?);
+                used.resize(self.module.instances.len(), false);
+            }
+        }
         Ok(())
+    }
+
+    /// The types this module's own bodies give their nodes and arms. An imported body is
+    /// lowered against its own module's instances, so its types are not counted here.
+    fn body_types(&mut self) -> Result<Vec<SourceType>> {
+        let own = self.module.functions.len() - self.module.imported.len();
+        let mut types = Vec::new();
+        for function in self.module.functions[..own].iter().flatten() {
+            let Some(body) = &function.body else {
+                continue;
+            };
+            prepay(&mut self.remaining, body.expressions.len())?;
+            types.extend(generic_arguments(body));
+            for expr in body.expressions.iter() {
+                types.push(expr.ty);
+                if let CheckedSourceBodyKind::Match { arms, .. } = &expr.kind {
+                    types.extend(arms.iter().map(|arm| arm.case));
+                }
+            }
+        }
+        Ok(types)
     }
 
     fn interface_types(&mut self) -> Result<Vec<SourceType>> {
@@ -1721,7 +1778,11 @@ fn remap_type(ty: SourceType, instances: &[SourceType]) -> SourceType {
         | SourceType::Sum { id }
         | SourceType::Array { id }
         | SourceType::Sequence { id }
-        | SourceType::Pointer { id } => instances[id as usize],
+        // An instance only the exporter's bodies name is no type the importer knows.
+        | SourceType::Pointer { id } => instances
+            .get(id as usize)
+            .copied()
+            .unwrap_or(SourceType::Unit),
         _ => ty,
     }
 }

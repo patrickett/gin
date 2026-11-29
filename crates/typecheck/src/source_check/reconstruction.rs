@@ -99,9 +99,30 @@ impl<'a> Checker<'a> {
         let SourceType::Pointer { id } = value.ty else {
             // A number (or an open domain over one) cast to a pointer is that address: the
             // trust boundary of raw pointers, unchecked from here on.
-            if matches!(target, SourceType::Pointer { .. }) {
+            if let SourceType::Pointer { id } = target {
                 let number = self.open_number(value)?;
                 self.scalar(number)?;
+                // A pointer is never below its pointee's alignment, `NULL` included: the number
+                // must be shown to be an address before it becomes one.
+                let pointee = self.module.instances[id as usize].arguments[0];
+                let Some(floor) = self.pointer_floor(pointee)? else {
+                    let detail = "the alignment of a type parameter is not known here, so no number can be shown to be an address of it".to_owned();
+                    return Err(self.explain(SourceCheckError::Unsupported, detail));
+                };
+                let bits = self.register_bits()?.min(250);
+                let addresses = SourceType::Integer {
+                    lower: floor,
+                    upper: (I256::ONE << I256::from(bits)) - I256::ONE,
+                };
+                self.view_as(number, addresses).map_err(|error| {
+                    let detail = format!(
+                        "a pointer is never below its pointee's alignment ({floor}), so `NULL` is never one: show the number is at least {floor}, with a guard such as `when address is in {floor} to ...`"
+                    );
+                    match error {
+                        SourceCheckError::Type => self.explain(SourceCheckError::Type, detail),
+                        other => other,
+                    }
+                })?;
                 return self.fresh_value(target);
             }
             // Anything else is a number (or a domain over one) viewed as another domain: the
@@ -114,7 +135,7 @@ impl<'a> Checker<'a> {
         }
         // An address cast to a number: some number a register holds.
         if matches!(target, SourceType::Integer { .. }) || self.is_open_domain(target) {
-            let bits = self.target.register_bits.min(250);
+            let bits = self.register_bits()?.min(250);
             let top = (I256::ONE << I256::from(bits)) - I256::ONE;
             let (lower, upper) = match self.domain_bounds_of(target) {
                 Some((lower, upper)) => (lower, upper),

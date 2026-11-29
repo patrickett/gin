@@ -1,4 +1,4 @@
-//! `x is in T`: a condition that is true when `x` lies in the declared range of `T`, and that
+//! `x is in domain of T`: a condition that is true when `x` lies in the declared range of `T`, and that
 //! narrows: inside the branch the range is known, so a conversion to `T` is safe.
 use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_module};
 
@@ -22,7 +22,7 @@ const BYTE: &str = "#unrestricted\nByte is in 0 to 255\n";
 #[test]
 fn a_member_converts_to_its_domain() {
     ok(&format!(
-        "{BYTE}\nfit(n in 0 to 1000) in 0 to 255:\n    when n is in Byte then\n        b Byte: n\n        return 0\n    return 1\n"
+        "{BYTE}\nfit(n in 0 to 1000) in 0 to 255:\n    when n is in domain of Byte then\n        b Byte: n\n        return 0\n    return 1\n"
     ));
 }
 
@@ -67,7 +67,7 @@ fn not_swaps_the_branches() {
     );
 }
 
-/// As a value conditional, the draft's `result is in SignedBigInt then result as Self else ...`.
+/// As a value conditional, the draft's `result is in domain of SignedBigInt then result as Self else ...`.
 #[test]
 fn a_value_conditional_on_membership() {
     ok(&format!(
@@ -97,6 +97,6 @@ fn a_membership_joins_other_conditions() {
 #[test]
 fn the_domain_must_declare_a_range() {
     refused(
-        "Pair has\n    a in 0 to 9\n\nf(n in 0 to 9) in 0 to 1:\n    when n is in Pair then return 1\n    return 0\n",
+        "Pair has\n    a in 0 to 9\n\nf(n in 0 to 9) in 0 to 1:\n    when n is in domain of Pair then return 1\n    return 0\n",
     );
 }

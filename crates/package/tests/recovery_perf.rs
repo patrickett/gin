@@ -25,10 +25,10 @@ fn successful_recovery_checks_reuse_the_loaded_ast() {
             ..Limits::default()
         };
         let direct = || {
-            black_box(check_module_files_diagnostic("app", &files, &[], limits).unwrap());
+            black_box(check_module_files_diagnostic("app", &files, &[], limits.clone()).unwrap());
         };
         let recovering = || {
-            let result = check_recovering("app", &files, &[], limits, 0, &[]);
+            let result = check_recovering("app", &files, &[], limits.clone(), 0, &[]);
             assert!(result.failures.is_empty());
             assert!(result.checked.is_some());
             black_box(result);

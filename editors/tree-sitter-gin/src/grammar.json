@@ -419,6 +419,10 @@
                       },
                       {
                         "type": "SYMBOL",
+                        "name": "empty_member_list"
+                      },
+                      {
+                        "type": "SYMBOL",
                         "name": "_empty_has_end"
                       },
                       {
@@ -468,6 +472,19 @@
           }
         ]
       }
+    },
+    "empty_member_list": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "("
+        },
+        {
+          "type": "STRING",
+          "value": ")"
+        }
+      ]
     },
     "declaration_parameters": {
       "type": "SEQ",

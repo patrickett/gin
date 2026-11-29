@@ -427,7 +427,7 @@ fn unreachable_code_is_a_located_warning_that_does_not_fail_the_check() {
 
 #[test]
 fn an_unchecked_cast_is_located_at_the_operation_and_accepted_by_the_marker() {
-    let prelude = "#unrestricted\nByte is in 0 to 255\n#unrestricted\nAddress is in 0 to 65535\n";
+    let prelude = "#unrestricted\nByte is in 0 to 255\n#unrestricted\nAddress is in 1 to 65535\n";
     let missing = format!("{prelude}raw(address Address) @Byte: return address as @Byte\n");
     let (_directory, path) = fixture(&missing);
     let output = command(&path).output().unwrap();

@@ -61,8 +61,8 @@ fn a_nominal_place_uses_its_infix_method() {
 Numeric has
   #infix('+')
   add(self, rhs Self):
-    a in Self: self
-    b in Self: rhs
+    a in domain of Self: self
+    b in domain of Self: rhs
     return a + b
 #unrestricted, #wrap
 Level is in 0 to 9

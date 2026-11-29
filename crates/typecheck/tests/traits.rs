@@ -13,13 +13,13 @@ const NUMERIC: &str = "\
 Numeric has
     #infix('+')
     add(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
+        a in domain of Self: self
+        b in domain of Self: rhs
         return a + b
     #infix('*')
     multiply(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
+        a in domain of Self: self
+        b in domain of Self: rhs
         return a * b
 ";
 
@@ -96,7 +96,7 @@ fn operators_use_the_provided_methods() {
 #[test]
 fn a_type_may_write_a_method_instead_of_taking_the_default() {
     let source = format!(
-        "{NUMERIC}Count is in 0 to 9\nCount has Numeric\n    close(self): return\n    add(self, rhs Self) in 0 to 18:\n        a in Self: self\n        b in Self: rhs\n        return a + b\ntotal(a Count, b Count) in 0 to 18: return a + b\n"
+        "{NUMERIC}Count is in 0 to 9\nCount has Numeric\n    close(self): return\n    add(self, rhs Self) in 0 to 18:\n        a in domain of Self: self\n        b in domain of Self: rhs\n        return a + b\ntotal(a Count, b Count) in 0 to 18: return a + b\n"
     );
     let checked = check(&source).unwrap();
     let adds = checked

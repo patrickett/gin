@@ -82,3 +82,12 @@ fn a_size_that_depends_on_a_type_parameter_lowers_per_instance() {
     let same = source.replace("width(Pair)", "width(Word)");
     assert_eq!(run(&same), Some(1));
 }
+
+#[test]
+fn a_sum_size_per_instance_matches_the_checker() {
+    // Instantiation lays out `Slot(...)` by the checker's rule: `Small` spares values, so
+    // `.Vacant` is one of them (1 byte); `Byte` spares none, so a tag comes first (2 bytes);
+    // `Wide` is 8-aligned, so the tag is padded to 8 (16 bytes).
+    let source = "#unrestricted\nSmall is in 0 to 200\n#unrestricted\nByte is in 0 to 255\n#unrestricted\nWide is in 0 to 18446744073709551615\n#unrestricted\nSlot(element) is .Vacant or .Full(element)\n\nwidth(element) in 0 to 4611686018427387904: return #size(element)\n\n#entry\nstart() in 0 to 255:\n    when width(Slot(Small)) = 1 then\n        when width(Slot(Byte)) = 2 then\n            when width(Slot(Wide)) = 16 then\n                return 42\n            return 3\n        return 2\n    return 1\n";
+    assert_eq!(run(source), Some(42));
+}

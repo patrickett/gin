@@ -1,13 +1,13 @@
 //! `#target` is a record of the machine's primitive facts, known while compiling: `triple` as
 //! text and `register_bits` as a number. Everything else is meant to be derived in Gin.
 use typecheck::{
-    CheckedSourceBodyKind, CheckedSourceModule, Limits, SourceCheckError, Target, check_module,
+    CheckedSourceBodyKind, CheckedSourceModule, Limits, SourceCheckError, Triple, check_module,
 };
 
-fn check_for(text: &str, target: Target) -> Result<CheckedSourceModule, SourceCheckError> {
+fn check_for(text: &str, triple: &str) -> Result<CheckedSourceModule, SourceCheckError> {
     let source = parser::parse_strict(text).expect("valid syntax");
     let limits = Limits {
-        target,
+        target: triple.parse().unwrap(),
         ..Limits::default()
     };
     check_module("case.target", &source, &[], limits)
@@ -34,16 +34,15 @@ fn number(module: &CheckedSourceModule, function: &str) -> Option<i32> {
 #[test]
 fn a_case_over_the_triple_picks_the_code_for_the_target() {
     for (target, expected) in [
-        (Target::AARCH64_DARWIN, 4),
-        (Target::X86_64_LINUX, 1),
-        (Target::AARCH64_LINUX, 0),
+        ("aarch64-apple-darwin", 4),
+        ("x86_64-unknown-linux-gnu", 1),
+        ("aarch64-unknown-linux-gnu", 0),
     ] {
         let module = check_for(PICK, target).expect("checks");
         assert_eq!(
             number(&module, "syscall_number"),
             Some(expected),
-            "{}",
-            target.triple
+            "{target}"
         );
     }
 }
@@ -51,7 +50,7 @@ fn a_case_over_the_triple_picks_the_code_for_the_target() {
 #[test]
 fn register_bits_is_a_number() {
     let source = "bits() in 0 to 128: return #target.register_bits\n";
-    for target in [Target::AARCH64_DARWIN, Target::X86_64_LINUX] {
+    for target in ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] {
         let module = check_for(source, target).expect("checks");
         assert_eq!(number(&module, "bits"), Some(64));
     }
@@ -61,21 +60,21 @@ fn register_bits_is_a_number() {
 #[test]
 fn register_bits_can_be_computed_with() {
     let source = "bytes() in 8 to 8: return #target.register_bits / 8\n".replace("/ 8", "- 56");
-    let module = check_for(&source, Target::AARCH64_DARWIN);
+    let module = check_for(&source, "aarch64-apple-darwin");
     assert!(module.is_ok(), "{:?}", module.err());
 }
 
 #[test]
 fn only_triple_and_register_bits_exist() {
     let source = "f() in 0 to 9: return #target.nonsense\n";
-    assert!(check_for(source, Target::AARCH64_DARWIN).is_err());
+    assert!(check_for(source, "aarch64-apple-darwin").is_err());
 }
 
 #[test]
 fn another_query_is_still_not_defined() {
     let source = "f() in 0 to 9: return #machine.triple\n";
     assert_eq!(
-        check_for(source, Target::AARCH64_DARWIN).unwrap_err(),
+        check_for(source, "aarch64-apple-darwin").unwrap_err(),
         SourceCheckError::Unsupported
     );
 }
@@ -83,5 +82,5 @@ fn another_query_is_still_not_defined() {
 /// The default target is the machine running the compiler.
 #[test]
 fn the_default_target_is_the_host() {
-    assert_eq!(Limits::default().target, Target::host());
+    assert_eq!(Limits::default().target, Triple::host());
 }

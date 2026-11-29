@@ -127,7 +127,7 @@ mod recording_casts {
         checked.bodies[index].is_some()
     }
 
-    const BASE: &str = "#unrestricted\nAddress is in 0 to 18446744073709551615\n#unrestricted\nByte is in 0 to 255\n";
+    const BASE: &str = "#unrestricted\nAddress is in 1 to 18446744073709551615\n#unrestricted\nByte is in 0 to 255\n";
 
     #[test]
     fn an_address_cast_keeps_its_register_and_is_recorded() {
