@@ -19,8 +19,8 @@ Closes has
 Numeric has
     #infix('+')
     add(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
+        a in domain of Self: self
+        b in domain of Self: rhs
         return a + b
 
 Add(result) has
@@ -123,7 +123,7 @@ Signed has Add
     );
 
     let unchecked = include_str!("../../../core/ops/arithmetic.gin").replace(
-        "when sum is in Self\n            then sum as Self\n            else ArithmeticFailure.Overflow",
+        "when sum is in domain of Self\n            then sum as Self\n            else ArithmeticFailure.Overflow",
         "sum as Self",
     );
     let ops = check("core.ops", &unchecked, &[]).unwrap();
@@ -136,7 +136,7 @@ Signed has Add
 #[test]
 fn a_parameterized_imported_trait_takes_its_arguments() {
     // The result of `add` is the trait's argument, `Wide`: left off, it is supplied.
-    let client = "use lib.ops Add\nCount is in 0 to 9\n#unrestricted\nWide is in 0 to 18\nCount has Add(Wide)\n    add(self, rhs Self):\n        a in Self: self\n        b in Self: rhs\n        return (a + b) as Wide\n";
+    let client = "use lib.ops Add\nCount is in 0 to 9\n#unrestricted\nWide is in 0 to 18\nCount has Add(Wide)\n    add(self, rhs Self):\n        a in domain of Self: self\n        b in domain of Self: rhs\n        return (a + b) as Wide\n";
     let checked = check("app", client, &[&ops()]).unwrap();
     assert_eq!(
         function(&checked, "Count.add").infix,

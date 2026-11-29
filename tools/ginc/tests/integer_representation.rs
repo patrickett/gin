@@ -106,11 +106,28 @@ compare(a in -1 to 0, b in 0 to 18446744073709551615) in 0 to 1:
     run_comparisons(source, &[(-1, u64::MAX, false), (0, 0, true)]);
 }
 
+/// A number that needs 128 bits is passed in two registers, the low bits first.
 #[test]
-fn an_integer_signature_that_needs_more_than_one_register_is_refused() {
+fn an_integer_signature_that_needs_128_bits_takes_two_registers() {
     for bounds in [
         "0 to 1208925819614629174706176",
         "-1 to 18446744073709551615",
+    ] {
+        let source = format!("identity(x in {bounds}) in {bounds}: x\n");
+        let output = emit(&source);
+        assert!(output.status.success(), "{source}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout)
+                .contains("func.func @identity(%arg0_0: i64, %arg0_1: i64) -> (i64, i64)"),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn an_integer_signature_that_needs_more_than_128_bits_is_refused() {
+    for bounds in [
+        "-1 to 340282366920938463463374607431768211455",
         // Truncating this upper bound to i128 would turn it into zero.
         "0 to 340282366920938463463374607431768211456",
     ] {

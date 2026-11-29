@@ -384,7 +384,15 @@ fn json_diagnostics_and_mlir_never_share_stdout() {
 
 #[test]
 fn no_debug_line_is_left_in_the_lowering() {
-    assert!(!include_str!("../src/lower_next.rs").contains("DBGLOWER"));
+    let lowering = std::fs::read_dir(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../crates/lower/src"
+    ))
+    .unwrap()
+    .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap());
+    for text in lowering {
+        assert!(!text.contains("DBGLOWER"));
+    }
     let (_directory, path) = file(VALID);
     let output = ginc()
         .args(["--emit", "mlir"])

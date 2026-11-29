@@ -564,17 +564,20 @@ Coord has (x Int, y Int)
 --------------------------------------------------------------------------------
 
 (source_file
-  (type_identifier)
+  (declare_statement
+    name: (type_identifier)
+    (ERROR)
+    (decl_member_list
+      (record_field
+        name: (identifier)
+        type: (tag
+          (type_identifier)))))
+  (unassigned_binding
+    name: (identifier)
+    type: (tag
+      (type_identifier)))
   (ERROR
-    (declaration_parameters
-      (declaration_parameter
-        (identifier)
-        (tag
-          (type_identifier)))
-      (declaration_parameter
-        (identifier)
-        (tag
-          (type_identifier))))))
+    (UNEXPECTED '\n')))
 
 ================================================================================
 grouped attributes are rejected
@@ -1021,3 +1024,16 @@ Word has
                   (domain_expression
                     (self_type))))
               (identifier))))))))
+
+================================================================================
+empty has member list
+================================================================================
+
+Player has ()
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (declare_statement
+    name: (type_identifier)
+    (empty_member_list)))

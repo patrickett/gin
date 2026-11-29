@@ -1,6 +1,6 @@
 Pick is .A
 -- @1 hover: Pick is .A
--- @1 hover: size unavailable
+-- @1 hover: size = 1, align = 1
 -- @1 hover: or .B
 -- @1 hover: or .C
 -- @1 hover-range: 1:1-1:5

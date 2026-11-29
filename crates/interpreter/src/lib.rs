@@ -5,10 +5,10 @@
 //! falls back to native compilation.
 
 mod program;
+mod run;
 
-// The evaluator itself is shared with `typecheck`.
 pub use program::{LoadError, Program};
-pub use typecheck::run::{Error, Interpreter, Limits, Outcome, RtType, Tag, Value};
+pub use run::{Error, Interpreter, Limits, Outcome, RtType, Tag, Value};
 
 /// Run `work` on a thread with a stack deep enough for the interpreter's recursion (one Rust
 /// frame per body node on the longest dependency chain). Test and tool code should wrap whole

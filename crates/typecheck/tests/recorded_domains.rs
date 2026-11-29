@@ -14,8 +14,8 @@ const NUMERIC: &str = "\
 Numeric has
     #infix('+')
     add(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
+        a in domain of Self: self
+        b in domain of Self: rhs
         return a + b
 ";
 
@@ -94,17 +94,17 @@ Wide has Add
 
 small(a Small, b Small) in -1 to 9:
     when a + b is
-        n in Small then n
+        n in domain of Small then n
         .Overflow then -1
 
 signed(a Signed, b Signed) in -11 to 10:
     when a + b is
-        n in Signed then n
+        n in domain of Signed then n
         .Overflow then -11
 
 wide(a Wide, b Wide) in -1 to 18446744073709551615:
     when a + b is
-        n in Wide then n
+        n in domain of Wide then n
         .Overflow then -1
 ",
         include_str!("../../../core/ops/arithmetic.gin")

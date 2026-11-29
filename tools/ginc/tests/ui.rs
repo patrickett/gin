@@ -598,14 +598,9 @@ fn revision_gate(line: &str) -> Option<&str> {
 }
 
 fn supported_target(target: &str) -> bool {
-    [
-        typecheck::Target::AARCH64_DARWIN,
-        typecheck::Target::X86_64_DARWIN,
-        typecheck::Target::AARCH64_LINUX,
-        typecheck::Target::X86_64_LINUX,
-    ]
-    .iter()
-    .any(|known| known.triple == target)
+    target
+        .parse::<typecheck::Triple>()
+        .is_ok_and(|triple| typecheck::supported(&triple))
 }
 
 fn parse_directives(source: &str) -> Result<Directives, String> {

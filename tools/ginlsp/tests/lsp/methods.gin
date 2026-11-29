@@ -11,9 +11,9 @@ Small has
 --        ^ hover-not: inferred
 --                  ^ hover: Small is in 0 to 9
 --                  ^ hover-range: 6:21-6:25
-        a in Self: self
---           ^ hover: Small is in 0 to 9
---                 ^ hover: self Small
+        a in domain of Self: self
+--                     ^ hover: Small is in 0 to 9
+--                           ^ hover: self Small
         a
 
 use_it(s Small) in 0 to 9: s.twice(s)

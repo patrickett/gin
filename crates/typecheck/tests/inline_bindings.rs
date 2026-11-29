@@ -1,4 +1,4 @@
-//! `(name in Domain: value)` is the value, checked in the domain; the name is not kept.
+//! `(name in domain of Domain: value)` is the value, checked in the domain; the name is not kept.
 use typecheck::{Limits, SourceCheckError, check_file};
 
 fn check(text: &str) -> Result<(), SourceCheckError> {

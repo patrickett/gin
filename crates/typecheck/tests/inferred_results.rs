@@ -14,8 +14,8 @@ fn default_body(returned: &str) -> String {
         "Pick has
     #infix('+')
     add(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
+        a in domain of Self: self
+        b in domain of Self: rhs
         return {returned}
 
 #unrestricted
@@ -56,7 +56,7 @@ fn a_default_body_whose_paths_return_different_numbers_returns_their_hull() {
 
 #[test]
 fn the_hull_spans_the_gap_between_the_paths() {
-    let body = default_body("when a + b is in Self then 9 else 5");
+    let body = default_body("when a + b is in domain of Self then 9 else 5");
     let checked = check(&body).unwrap();
     assert_eq!(result_of(&checked, "U8.add"), interval(5, 9));
     check(&format!("{body}t(a U8, b U8) in 5 to 9: return a + b\n")).unwrap();
@@ -80,8 +80,8 @@ Tag is .Yes or .No
 
 Pick has
     pick(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
+        a in domain of Self: self
+        b in domain of Self: rhs
         return when a > b then Tag.Yes else Tag.No
 
 #unrestricted

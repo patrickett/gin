@@ -191,7 +191,7 @@ fn a_generic_that_calls_another_with_a_different_instantiation() {
 /// 8-register instance nor an 18-register one (nine fields twice) is refused. The test now holds
 /// the wide instance to its run: it is lowered through memory (an `llvm.alloca`, no 18-register
 /// signature) and the program exits with the field it read. The refusal that remains for
-/// non-instance signatures is in `lower_next.rs` (`passes a value of N registers`).
+/// non-instance signatures is in `crates/lower` (`passes a value of N registers`).
 #[test]
 fn an_instance_wider_than_the_registers_is_passed_by_address() {
     let source = "#unrestricted\nWide has\n    a in 0 to 9\n    b in 0 to 9\n    c in 0 to 9\n    d in 0 to 9\n    e in 0 to 9\n    f in 0 to 9\n    g in 0 to 9\n    h in 0 to 9\n    i in 0 to 9\n\nPair(element) has\n    left element\n    right element\n\nid(element, x element) element: return x\n\nmake() in 0 to 9:\n    p := id(Pair(Wide), Pair(left: Wide(a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9), right: Wide(a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9)))\n    Pair(l, r) := p\n    return l.a\n\n#entry\nstart() in 0 to 255: return make()\n";

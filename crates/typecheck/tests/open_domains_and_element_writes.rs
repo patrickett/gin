@@ -1,5 +1,5 @@
 //! An `#unrestricted` number-like domain is a plain number with a name: its number is readable
-//! everywhere (arithmetic, `x in Off: field`, array indexes, `where` clause values), while a
+//! everywhere (arithmetic, `x in domain of Off: field`, array indexes, `where` clause values), while a
 //! linear domain keeps its number to its own methods. And `array.[i] :: value` is a checked
 //! place write: index proved in bounds, the array held exclusively, the old element droppable.
 use typecheck::{Limits, SourceCheckError, check_file};
@@ -36,7 +36,7 @@ fn an_open_domain_takes_part_in_arithmetic() {
 #[test]
 fn an_open_domain_is_read_as_a_number_anywhere() {
     check(&format!(
-        "{OFF}read(a Off where a < 10) in 0 to 9:\n    n in Off: a\n    return n\n"
+        "{OFF}read(a Off where a < 10) in 0 to 9:\n    n in domain of Off: a\n    return n\n"
     ))
     .unwrap();
 }
@@ -46,7 +46,7 @@ fn a_linear_domain_keeps_its_number_private() {
     let linear = "Token is in 0 to 9\nToken has\n    release(self): return\n\n";
     assert!(
         check(&format!(
-            "{linear}read(a Token) in 0 to 9:\n    n in Token: a\n    return n\n"
+            "{linear}read(a Token) in 0 to 9:\n    n in domain of Token: a\n    return n\n"
         ))
         .is_err()
     );

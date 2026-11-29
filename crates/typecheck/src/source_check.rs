@@ -178,6 +178,9 @@ pub struct CheckedSourceFile {
     /// Calls the recorder replaced by their value (the compile-time evaluation rule), as
     /// (calling function, callee): the dependency a recorded body no longer shows.
     pub folds: Vec<(u32, CheckedSourceCallee)>,
+    /// The width of a register on the target the file was checked for, in bits: the size of a
+    /// pointer.
+    pub register_bits: u32,
 }
 
 /// Why the recorder declined a body: the first construct it could not place.
@@ -344,6 +347,8 @@ pub struct CheckedSourceFunction {
     /// The trait this method came from, when a provided trait added it to its type rather than
     /// the type writing it.
     pub provided_by: Option<String>,
+    // TODO(instruction-body): decide whether an `#instruction` may have a Gin body as well, used
+    // where the instruction is unavailable or for the checker to verify; today a body is refused.
     /// `#instruction('bl $target')`: this function has no body and is that machine
     /// instruction. `$name` places the compile-time text a call gives for `name`.
     pub instruction: Option<String>,
@@ -586,7 +591,7 @@ struct Checker<'a> {
     /// target that is not compile-time text. Recording otherwise just declines.
     recording_failure: Option<SourceCheckError>,
     /// What `#target` reports.
-    target: crate::Target,
+    target: target_lexicon::Triple,
     remaining: u32,
     flow_remaining: u32,
     /// The budget that ran out was the ownership-flow one, not the work one.
@@ -732,7 +737,7 @@ impl<'a> Checker<'a> {
             recorded_folds: Vec::new(),
             recording_folds: Vec::new(),
             query_values: Vec::new(),
-            target: limits.target,
+            target: limits.target.clone(),
             remaining: limits.work_max,
             flow_remaining: limits.flow_work_max,
             flow_exhausted: false,
@@ -771,6 +776,11 @@ impl<'a> Checker<'a> {
             self.child(alternative.span_id, alternative.value.annotation.span_id)?;
         }
         Ok(())
+    }
+
+    /// The width of a register on the target being checked, in bits.
+    fn register_bits(&self) -> Result<u32> {
+        crate::register_bits(&self.target).ok_or(SourceCheckError::Unsupported)
     }
 
     fn charge(&mut self, amount: usize) -> Result<()> {
@@ -1620,22 +1630,17 @@ impl<'a> Checker<'a> {
             self.token(keyword, "in")?;
         }
         self.child(domain.span_id, domain.base.span_id)?;
-        // `in Self`: inside a domain's methods, the integer range the domain holds.
-        if let DomainBase::Expression(expression) = &domain.base.value
-            && matches!(&expression.value, Expr::Name(name) if name == "Self")
-            && let Some(bounds) = self.proof.receiver.and_then(|r| self.domain_bounds_of(r))
-        {
-            self.token(expression.span_id, "Self")?;
-            self.child(domain.base.span_id, expression.span_id)?;
-            return Ok(bounds);
-        }
-        // `in Byte`, `in domain of Byte`: the range a declared domain holds.
+        // `in domain of Byte`: the range a declared domain holds. A bare `in Byte` is refused: a
+        // domain is a value its range constrains, not a range.
         if let DomainBase::Expression(expression) = &domain.base.value {
             self.child(domain.base.span_id, expression.span_id)?;
             let scope = self.generic_scope();
-            let ty = self.resolve_type(expression, &scope)?;
-            return match self.domain_type(ty)? {
+            return match self.resolve_type(expression, &scope)? {
                 SourceType::Integer { lower, upper } => Ok((lower, upper)),
+                other if self.domain_bounds_of(other).is_some() => {
+                    let detail = "a domain is a value its range constrains, not a range: write `in domain of` it for the range it holds".to_owned();
+                    Err(self.explain(SourceCheckError::Type, detail))
+                }
                 _ => Err(SourceCheckError::Type),
             };
         }

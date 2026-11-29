@@ -192,7 +192,7 @@ fn check_modules(graph: PackageGraph, limits: Limits, policy: Policy) -> Package
         if policy.stop_at_first && !progress.flaws.is_empty() {
             break;
         }
-        check_module(&graph, index, &mut progress, limits, policy);
+        check_module(&graph, index, &mut progress, limits.clone(), policy);
     }
     progress.capsules.resize_with(graph.modules.len(), || None);
     assert_eq!(progress.capsules.len(), graph.modules.len());

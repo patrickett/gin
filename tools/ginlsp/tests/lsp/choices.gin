@@ -1,0 +1,24 @@
+rare(n in 0 to 99) in 0 to 100:
+-- @1 hover: 1 branch as compiled
+    when n < 3 then return 0
+--  ^ hover: **branch**: each arm runs only when it is taken
+--  ^ hover: Taken for 3% of the values in range
+--  ^ hover-range: 3:5-3:9
+    n + 1
+
+pick(n in 0 to 9) in 0 to 9:
+    when not n is 3 then return 1
+--  ^ hover: Taken for 90% of the values in range
+    0
+
+wide(n in 0 to 1000000) in 0 to 1000001:
+    when n < 3 then return 0
+--  ^ hover-not: Taken for
+    n + 1
+
+both(n in 0 to 9, m in 0 to 4) in 0 to 9:
+-- @1 hover: 2 branches as compiled
+    when n < 5 then return n
+    when m is 2 then 1 else 2
+--  ^ hover: Taken for 20% of the values in range
+-- clean

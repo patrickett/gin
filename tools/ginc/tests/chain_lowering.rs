@@ -1,8 +1,7 @@
 //! A condition chain lowers to MLIR and the lowered function computes what the source says.
 //!
-//! `return when` with ordered arms is a nest of selects with the first arm outermost, or of
-//! `scf.if` regions when an arm runs an instruction, so that an arm runs only when it is the
-//! first whose condition holds.
+//! `return when` with ordered arms is a nest of `scf.if` regions with the first arm outermost,
+//! so that an arm, and every later condition, runs only when the conditions before it failed.
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -39,7 +38,9 @@ fn run_every_input(source: &str, function: &str, expected: impl Fn(i32) -> i32) 
         source,
         function,
         &[
+            "--convert-scf-to-cf",
             "--convert-arith-to-llvm",
+            "--convert-cf-to-llvm",
             "--convert-func-to-llvm",
             "--reconcile-unrealized-casts",
         ],
@@ -113,14 +114,17 @@ grade(n in 0 to 9) in 0 to 3:
 ";
 
 #[test]
-fn a_chain_is_nested_selects_with_the_first_arm_outermost() {
+fn a_chain_is_nested_branches_with_the_first_arm_outermost() {
     let (_directory, path) = fixture(GRADE);
     let text = emit(&path);
-    assert_eq!(text.matches("arith.select").count(), 3, "{text}");
-    assert!(!text.contains("scf.if"), "{text}");
-    // The last select is the first arm: it chooses between 0 and the later arms' result.
-    let last = text.rfind("arith.select").unwrap();
-    assert!(text[last..].contains("%const1"), "{text}");
+    assert_eq!(text.matches("scf.if").count(), 3, "{text}");
+    assert!(!text.contains("arith.select"), "{text}");
+    // The first test is `n < 3`, and the test of `n < 6` is inside its `else`.
+    let first = text.find("arith.cmpi").unwrap();
+    let outer = text.find("scf.if").unwrap();
+    let second = text[outer..].find("arith.cmpi").unwrap() + outer;
+    assert!(text[first..outer].contains("slt"), "{text}");
+    assert!(text[outer..second].contains("} else {"), "{text}");
 }
 
 #[test]

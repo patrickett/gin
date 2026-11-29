@@ -3,13 +3,15 @@
 //! [`check_file`] checks a source file; [`check_module`] checks a module with dependencies.
 
 mod model;
-pub mod run;
 pub mod source_check;
-pub use source_check::layout_queries::{arithmetic_type, integer_node, layout_in_file};
+pub use source_check::layout_queries::{
+    MemoryPlace, RecordMemoryLayout, SumEncoding, SumMemoryLayout, ValueRun, arithmetic_type,
+    integer_node, layout_in_file, record_layout_in_file, sum_layout_in_file, sum_members_in_file,
+};
 pub use source_check::regions;
 
 pub use interface_codec::{Expectation as ArtifactExpectation, ModuleId};
-pub use model::{Limits, Target};
+pub use model::{Limits, SUPPORTED_TARGETS, register_bits, supported};
 pub use source_check::{
     AggregateKind, ArtifactError, ArtifactIdentity, ArtifactReader, BodyDecline, BodyResolver,
     BorrowKind, Borrowing, Capability, CheckedArithmetic, CheckedSourceAggregate,
@@ -24,3 +26,4 @@ pub use source_check::{
     compare, dump_artifact, evaluate_body, evaluate_value, evaluate_value_with, exact_binary,
     interval, wrap_into, write_artifact,
 };
+pub use target_lexicon::Triple;

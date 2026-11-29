@@ -71,7 +71,7 @@ fn an_assignment_to_a_nominal_local_converts_like_a_binding() {
 Level is in 0 to 9
 Level has
   get(self) in 0 to 9:
-    a in Self: self
+    a in domain of Self: self
     return a
 f(a in 0 to 9) in 0 to 9:
   l Level: 1
@@ -207,10 +207,10 @@ fn what_the_recorder_cannot_follow_stays_unrecorded() {
     // A `mut` record is not handed back by register yet.
     let borrowed = "#unrestricted\nP has x in 0 to 9\nf(p mut P):\n  p.x :: 3\n  return\n";
     assert_eq!(run(borrowed, "f", &[int(1)]), None);
-    // A loop whose condition joins two comparisons is not recorded. (A loop that changes a
-    // record is: it carries the record as its registers.)
-    let joined = "f(n in 0 to 3) in 0 to 9:\n  i in 0 to 9: 0\n  while i < n and i < 2 do\n    i :: i + 1\n  return i\n";
-    assert_eq!(run(joined, "f", &[int(1)]), None);
+    // A loop over the elements of an array is not recorded. (A loop that changes a record is:
+    // it carries the record as its registers.)
+    let elements = "f(n in 0 to 3) in 0 to 9:\n  s in 0 to 9: n\n  for x in [1, 2] do\n    s :: x\n  return s\n";
+    assert_eq!(run(elements, "f", &[int(1)]), None);
 }
 
 #[test]

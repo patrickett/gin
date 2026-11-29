@@ -72,6 +72,16 @@ impl Cursor<'_, '_> {
         if self.current() == Some(Token::Tag) {
             body.members = self.parse_provisions()?;
         }
+        // `Type has ()`: a type of its own with no members, which takes no bytes.
+        if self.current() == Some(Token::ParenOpen) && self.peek(1) == Some(Token::ParenClose) {
+            self.advance()?;
+            let close = self.advance()?.span_id;
+            self.require_line_end()?;
+            let mut declaration = body.declaration;
+            declaration.body = self.node(TypeBody::Has(Vec::new()), body.keyword, close);
+            let start = declaration.name.span_id;
+            return Ok(ParsedType::Complete(self.node(declaration, start, close)));
+        }
         if self.current() == Some(Token::Newline) {
             if self.open_type_body()? {
                 return Ok(ParsedType::Body(body));

@@ -33,7 +33,7 @@ fn with(tail: &str) -> String {
 #[test]
 fn an_omitted_result_is_the_traits() {
     check(&with(
-        "Number has Add(Sum)\n    add(self in Self, rhs in Self):\n        total: self + rhs\n        return when total is in Number then .Number(total as Self) else .Flaw(Failure.Overflow)\n",
+        "Number has Add(Sum)\n    add(self in domain of Self, rhs in domain of Self):\n        total: self + rhs\n        return when total is in domain of Number then .Number(total as Self) else .Flaw(Failure.Overflow)\n",
     ))
     .unwrap();
 }
@@ -41,7 +41,7 @@ fn an_omitted_result_is_the_traits() {
 #[test]
 fn a_result_the_trait_writes_outright_is_supplied_too() {
     check(&with(
-        "Number has Eq\n    equals(self in Self, rhs in Self): return when self = rhs then .True else .False\n",
+        "Number has Eq\n    equals(self in domain of Self, rhs in domain of Self): return when self = rhs then .True else .False\n",
     ))
     .unwrap();
 }
@@ -50,13 +50,13 @@ fn a_result_the_trait_writes_outright_is_supplied_too() {
 fn the_written_result_must_be_the_traits() {
     // Written exactly, it is accepted.
     check(&with(
-        "Number has Add(Sum)\n    add(self in Self, rhs in Self) Sum:\n        total: self + rhs\n        return when total is in Number then .Number(total as Self) else .Flaw(Failure.Overflow)\n",
+        "Number has Add(Sum)\n    add(self in domain of Self, rhs in domain of Self) Sum:\n        total: self + rhs\n        return when total is in domain of Number then .Number(total as Self) else .Flaw(Failure.Overflow)\n",
     ))
     .unwrap();
     // Written as something else, it is not what a caller of the trait sees.
     assert_eq!(
         check(&with(
-            "Number has Add(Sum)\n    add(self in Self, rhs in Self) Number:\n        return (self + rhs) as Self\n"
+            "Number has Add(Sum)\n    add(self in domain of Self, rhs in domain of Self) Number:\n        return (self + rhs) as Self\n"
         )),
         Err(SourceCheckError::Type)
     );
@@ -67,7 +67,7 @@ fn the_body_is_checked_against_the_supplied_result() {
     // `Bool` is the result, a number is not.
     assert_eq!(
         check(&with(
-            "Number has Eq\n    equals(self in Self, rhs in Self): return self\n"
+            "Number has Eq\n    equals(self in domain of Self, rhs in domain of Self): return self\n"
         )),
         Err(SourceCheckError::Type)
     );

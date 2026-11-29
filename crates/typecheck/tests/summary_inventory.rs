@@ -255,16 +255,21 @@ fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
     let guards = accepts("inventory.guards", GUARDS, &[&library]);
     let fresh = accepts("inventory.fresh", FRESH, &[]);
     let coverage = accepts("inventory.coverage", COVERAGE, &[]);
+    // 2026-11-22: sparse 1687 -> 1701, fresh 2458 -> 2480, guards 7189 -> 7223: a module keeps the
+    // instances only its own bodies name.
     for (name, text, dependency, expected_cost) in [
         // 4521 -> 4525: every type name looked up first asks the (empty) alias list.
         // re-pinned 2026-11-04 ((4539, 30) -> (4484, 30)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
-        ("origins", ORIGIN_CLIENT, &library, (4138, 30)),
+        // 2026-11-21: origins 4138 -> 4139: the library's generic union keeps its own cases.
+        ("origins", ORIGIN_CLIENT, &library, (4139, 30)),
         // re-pinned 2026-11-04 ((7755, 58) -> (7765, 58)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
-        ("guards", GUARD_CLIENT, &guards, (7188, 58)),
+        // 2026-11-21: guards 7188 -> 7189: the library's generic union keeps its own cases.
+        ("guards", GUARD_CLIENT, &guards, (7223, 58)),
         // re-pinned 2026-11-04 ((2667, 27) -> (2408, 27)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // re-pinned 2026-11-21 ((2458, 27) -> (2585, 35)): the fixture reads its values out of an
         // address view (`address as ref [T; 1]`), the only way to reach memory from a number.
-        ("fresh", FRESH_CLIENT, &fresh, (2585, 35)),
+        // 2026-11-28: fresh 2585 -> 2607: merged with the 2026-11-22 kept instances (+22).
+        ("fresh", FRESH_CLIENT, &fresh, (2607, 35)),
         // re-pinned 2026-11-04 ((2686, 26) -> (2198, 23)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         ("coverage", COVERAGE_CLIENT, &coverage, (2164, 23)),
     ] {

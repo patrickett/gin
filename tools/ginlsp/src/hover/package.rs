@@ -79,7 +79,7 @@ impl PackageHover {
             ..defaults
         };
         let report = package
-            .check_at_collecting(&segments, Default::default(), limits)
+            .check_at_collecting(&segments, Default::default(), limits.clone())
             .ok()?;
         let root_index = report.graph.root?;
         let module_name = report.graph.modules[root_index].name.clone();
@@ -151,7 +151,7 @@ impl PackageHover {
                 module: module.name(),
                 files: &files,
                 dependencies: &dependencies,
-                limits: self.limits,
+                limits: self.limits.clone(),
             };
             let mut json = inspect_module(module, &decls, &scope, name);
             if json["found"] == true {
