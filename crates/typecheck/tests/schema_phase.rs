@@ -241,10 +241,16 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // argument (`Maybe(U8).None` is not `Maybe(U16).None`).
         // 4883 -> 4494, 2026-11-11: names are interned once per check (`symbols.rs`): each file's spellings are charged once, and a declaration is found through a symbol index instead of string comparisons.
         // 4528 -> 4530, 2026-11-15: a union may hold two instances of one case (`Maybe(Maybe(Point))`), so `when` arms and tests name a case by its instance (`sums.rs`, `body.rs`).
+        // 4530 -> 4555, 2026-11-21: a kept instance of a generic union keeps its own cases too,
+        // made if no body built them (`Slot(Small)` named only in a signature), so another module
+        // can read its form (`modules.rs`, `compact_instances`).
+        // 4555 -> 4575, 2026-11-22: a module keeps the instances only its own bodies name, after its
+        // interface's, so a body-only domain lowers; importers still see only the interface.
         // 4530 -> 4618, 2026-11-21: the fixture's marker field is an array, `[Marker; 1]`.
         // 4618 -> 4628, 2026-11-22: a field's or parameter's claim begins with `where`, two
         // bytes longer than `and`.
-        ("schemas", parse(SCHEMAS), &[][..], (4628, 16)),
+        // 4628 + 45 -> 4673, 2026-11-28: the two lines above merged with the two before them.
+        ("schemas", parse(SCHEMAS), &[][..], (4673, 16)),
         // 2262 -> 2313: an importer copies the library's accessors (G4) and reads a plain
         // accessor of an imported type as its field.
         // 2313 -> 2264, 2026-11-04: the imported library has two fewer schemas (see "schemas").
@@ -252,8 +258,12 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // 2260 -> 2284, 2026-11-11: payload-free cases of generic unions per argument (see "schemas").
         // 2242 -> 2260, 2026-11-11: interning (see "schemas"); this small client pays nearly as
         // much to intern its names as its few lookups save.
+        // 2314 -> 2315, 2026-11-21: the library's generic union keeps its own cases (see "schemas").
+        // 2315 -> 2327, 2026-11-22: the client keeps the instances its own bodies name (the
+        // library's bodies still cost it nothing; see `source_modules.rs`).
         // 2314 -> 2320, 2026-11-21: the imported library's `[Marker; 1]` field (see "schemas").
-        ("client", parse(CLIENT), &[&library][..], (2324, 7)),
+        // 2327 + 10 -> 2337, 2026-11-28: the two lines above merged.
+        ("client", parse(CLIENT), &[&library][..], (2337, 7)),
     ] {
         let work = minimum(&source, dependencies, false, None);
         let flow = minimum(&source, dependencies, true, None);

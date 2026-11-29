@@ -1,6 +1,6 @@
 //! Zero-argument module constants (`name := expr`) are evaluated at check time and are
 //! usable in domain bounds, array lengths, number-parameter arguments and claims.
-use typecheck::{CheckedSourceModule, Limits, SourceCheckError, Target, check_module};
+use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_module};
 
 fn compile_with(
     name: &str,
@@ -9,11 +9,12 @@ fn compile_with(
     bits: u32,
 ) -> Result<CheckedSourceModule, SourceCheckError> {
     let source = parser::parse_strict(text).expect("valid syntax");
+    let triple = match bits {
+        32 => "i686-unknown-linux-gnu",
+        _ => "aarch64-apple-darwin",
+    };
     let limits = Limits {
-        target: Target {
-            triple: "test-triple",
-            register_bits: bits,
-        },
+        target: triple.parse().unwrap(),
         ..Limits::default()
     };
     check_module(name, &source, dependencies, limits)

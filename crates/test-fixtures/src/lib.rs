@@ -15,14 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 static FIXTURE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub fn host_target_triple() -> String {
-    flask::TargetTriple::host()
-        .expect("test host must have a supported target triple")
-        .raw
-}
-
-/// The host triple as a concrete compile target, for native codegen tests.
-pub fn host_compile_target() -> flask::CompileTarget {
-    flask::CompileTarget::Concrete(flask::TargetTriple::parse(&host_target_triple()).unwrap())
+    target_lexicon::Triple::host().to_string()
 }
 
 /// Unique directory under the system temp dir (parallel-safe).

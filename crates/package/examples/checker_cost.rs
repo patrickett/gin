@@ -24,7 +24,8 @@ fn main() {
             graph.imports[index].iter().map(|&d| &capsules[d]).collect();
         let ndeps_fns: usize = deps.iter().map(|d| d.checked().functions.len()).sum();
         let t = Instant::now();
-        let checked = check_module_files_diagnostic(&module.name, &module.files, &deps, full);
+        let checked =
+            check_module_files_diagnostic(&module.name, &module.files, &deps, full.clone());
         let secs = t.elapsed().as_secs_f64();
         let checked = match checked {
             Ok(c) => c,

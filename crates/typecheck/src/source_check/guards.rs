@@ -382,7 +382,11 @@ impl<'a> Checker<'a> {
             }
             _ => match self.resolve_type(domain, &[])? {
                 SourceType::Integer { lower, upper } => (lower, upper),
-                other => self.domain_bounds_of(other).ok_or(SourceCheckError::Type)?,
+                other if self.domain_bounds_of(other).is_some() => {
+                    let detail = "a domain is a value its range constrains, not a range: write `is in domain of` it to test against the range it holds".to_owned();
+                    return Err(self.explain(SourceCheckError::Type, detail));
+                }
+                _ => return Err(SourceCheckError::Type),
             },
         };
         Ok((lower, upper))

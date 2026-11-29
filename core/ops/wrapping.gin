@@ -1,0 +1,49 @@
+use ArithmeticFailure
+
+--- `a + b` on a `#wrap` provider: the congruent value inside its range.
+WrappingAdd has
+    #infix('+'), #inline
+    add(self, rhs Self) Self:
+        a in domain of Self: self
+        b in domain of Self: rhs
+        a + b
+
+--- `a - b` on a `#wrap` provider: the congruent value inside its range.
+WrappingSub has
+    #infix('-'), #inline
+    subtract(self, rhs Self) Self:
+        a in domain of Self: self
+        b in domain of Self: rhs
+        a - b
+
+--- `a * b` on a `#wrap` provider: the congruent value inside its range.
+WrappingMul has
+    #infix('*'), #inline
+    multiply(self, rhs Self) Self:
+        a in domain of Self: self
+        b in domain of Self: rhs
+        a * b
+
+--- `a / b` on a `#wrap` provider: the congruent value inside its range, which differs from the
+--- quotient only for the lowest value divided by -1. A zero divisor has no quotient.
+WrappingDiv has
+    #infix('/'), #inline
+    divide(self, rhs Self) Self or ArithmeticFailure.DivideByZero:
+        a in domain of Self: self
+        b in domain of Self: rhs
+        when b < 0 then return (a / b) as Self
+        when b = 0 then return ArithmeticFailure.DivideByZero
+        (a / b) as Self
+
+--- `a % b` on a `#wrap` provider. A zero divisor has no remainder.
+WrappingRem has
+    #infix('%'), #inline
+    remainder(self, rhs Self) Self or ArithmeticFailure.DivideByZero:
+        a in domain of Self: self
+        b in domain of Self: rhs
+        when b < 0 then return (a % b) as Self
+        when b = 0 then return ArithmeticFailure.DivideByZero
+        (a % b) as Self
+
+--- Arithmetic that wraps instead of overflowing; only a zero divisor fails.
+WrappingArithmetic has WrappingAdd and WrappingSub and WrappingMul and WrappingDiv and WrappingRem

@@ -70,17 +70,18 @@ pub fn check_recovering(
     let mut removed: Vec<Removal> = Vec::new();
     let mut failures: Vec<Recovered> = Vec::new();
     loop {
-        let failure = match check_module_files_diagnostic(name, &parsed, dependencies, limits) {
-            Ok(checked) => {
-                return ModuleRecovery {
-                    checked: Some(checked),
-                    failures,
-                    removed,
-                    stopped: None,
-                };
-            }
-            Err(failure) => failure,
-        };
+        let failure =
+            match check_module_files_diagnostic(name, &parsed, dependencies, limits.clone()) {
+                Ok(checked) => {
+                    return ModuleRecovery {
+                        checked: Some(checked),
+                        failures,
+                        removed,
+                        stopped: None,
+                    };
+                }
+                Err(failure) => failure,
+            };
         let culprit = culprit(&parsed, &failure);
         let knock_on_of = base.iter().chain(&removed).cloned().collect();
         let file = failure.file;

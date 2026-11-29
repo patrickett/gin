@@ -755,7 +755,7 @@ fn imported_integer_guards_retain_actual_parameter_identity() {
 fn indexed_buffer_default_budget() {
     let limits = crate::Limits::default();
     let slots = parser::parse_strict(include_str!("../../examples/runtime-slots.gin")).unwrap();
-    let slots = check_module("example.slots", &slots, &[], limits).unwrap();
+    let slots = check_module("example.slots", &slots, &[], limits.clone()).unwrap();
     let buffer = parser::parse_strict(include_str!("../../examples/indexed-buffer.gin")).unwrap();
     let buffer = check_module("example.buffers", &buffer, &[&slots], limits).unwrap();
     assert_eq!(buffer.checked().functions.len(), 9);
@@ -810,7 +810,7 @@ fn integer_world_guard_and_outcome_budgets_have_exact_fail_closed_boundaries() {
         } else {
             limits.work_max = low;
         }
-        assert!(check_file(&source, limits).is_ok());
+        assert!(check_file(&source, limits.clone()).is_ok());
         if flow {
             limits.flow_work_max -= 1;
         } else {

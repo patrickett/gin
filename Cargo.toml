@@ -5,11 +5,12 @@ default-members = [
     "crates/lexer",
     "crates/parser",
     "crates/package",
-    "crates/machine-model",
     "crates/interpreter",
     "crates/span",
     "crates/diagnostic",
     "crates/typecheck",
+    "crates/analysis",
+    "crates/lower",
     "crates/interface-codec",
     "crates/backend",
     "editors/tree-sitter-gin",
@@ -28,7 +29,6 @@ members = [
     "crates/lexer",
     "crates/parser",
     "crates/package",
-    "crates/machine-model",
     "crates/interpreter",
     "crates/span",
     "crates/diagnostic",
@@ -38,6 +38,8 @@ members = [
     "tools/ginlsp",
     "tools/ginterpreter",
     "crates/typecheck",
+    "crates/analysis",
+    "crates/lower",
     "crates/interface",
     "crates/interface-codec",
 ]
@@ -61,6 +63,8 @@ clap = { version = "4.5.2", features = ["derive"] }
 lsp-types = "0.94.1"
 flask = { path = "crates/flask" }
 ginc = { path = "tools/ginc" }
+analysis = { path = "crates/analysis" }
+lower = { path = "crates/lower" }
 ast = { path = "crates/ast" }
 lexer = { path = "crates/lexer" }
 parser = { path = "crates/parser" }

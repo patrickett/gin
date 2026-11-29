@@ -245,6 +245,16 @@ impl<'a> Checker<'a> {
             }
             fields.push(field);
         }
+        // `Type has ()`: the empty member list, written out.
+        let written_empty = |gap: &str| {
+            gap.trim()
+                .strip_prefix('(')
+                .and_then(|inner| inner.strip_suffix(')'))
+                .is_some_and(|inner| inner.trim().is_empty())
+        };
+        if members.is_empty() && written_empty(self.gap_text(body.file, cursor, body.end)?) {
+            return Ok(fields);
+        }
         self.syntax_trivia(body.file, cursor, body.end)?;
         Ok(fields)
     }

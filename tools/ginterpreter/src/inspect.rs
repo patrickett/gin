@@ -1,7 +1,6 @@
 //! `inspect`: the shape and size of things in the session image. Every number here comes from
-//! the checker (`#size`, `#alignment`, the checked aggregates and functions) or from the
-//! lowering (`ginc::register_layout`, `ginc::instance_layouts`); nothing is derived a second
-//! time. What is not computable yet is a typed "not available because" reason, as in `eval`.
+//! the checker (`#size`, `#alignment`, the checked aggregates and functions) or from what the
+//! compiler lowers by (`analysis::layouts`); nothing is derived a second time. What is not computable yet is a typed "not available because" reason, as in `eval`.
 
 use std::collections::BTreeMap;
 
@@ -62,7 +61,7 @@ fn check_query(ctx: &Ctx<'_>, extra: &str) -> Result<CheckedSourceModule, String
         scope.module,
         &parsed,
         scope.dependencies,
-        scope.limits,
+        scope.limits.clone(),
     )
     .map_err(|failure| {
         let source: std::sync::Arc<str> = std::sync::Arc::from(host.as_str());
@@ -297,18 +296,19 @@ fn registers_of(ctx: &Ctx<'_>, text: &str) -> Json {
         Ok(module) => module,
         Err(message) => return unavailable("no_register_form", message),
     };
-    match ginc::parameter_layout(&module, "__gin_probe", 0) {
+    match analysis::layouts::parameter_layout(&module, "__gin_probe", 0) {
         Some(layout) => registers_json(&layout),
         None => unavailable("no_register_form", "the type has no parameter form"),
     }
 }
 
-fn registers_json(layout: &ginc::RegisterLayout) -> Json {
+fn registers_json(layout: &analysis::layouts::RegisterLayout) -> Json {
     let sum = layout.sum.as_ref().map(|s| {
         json!({
-            "total_registers": s.total, "tag_registers": 1, "widest_payload": s.widest_payload,
+            "total_registers": s.total, "tag_registers": s.tag_registers, "niche_register": s.niche_register,
+            "widest_payload": s.widest_payload,
             "members": s.members.iter().map(|m| json!({"name": m.name, "tag": m.tag, "payload_registers": m.payload_width,
-                "padding": s.widest_payload.zip(m.payload_width).map(|(w, p)| w - p)})).collect::<Vec<_>>(),
+                "niche_value": m.niche_value, "padding": m.padding})).collect::<Vec<_>>(),
         })
     });
     json!({"available": layout.width.is_some(), "registers": layout.width, "limit": layout.limit,
@@ -354,54 +354,67 @@ fn layout_json(ctx: &Ctx<'_>, schema: usize, applied: Option<&str>) -> Json {
     json!({"size": size_json(size), "alignment": size_json(alignment), "field_offsets": offsets, "registers": registers})
 }
 
-/// Field offsets from the checker's own `#size`/`#alignment` of each field, placed in order as
-/// the checker places them; the total is checked against the checker's `#size` of the record.
+/// Field offsets as the checker places them; the total is checked against the checker's `#size`
+/// of the record.
 fn offsets_json(ctx: &Ctx<'_>, schema: usize, total: &Result<i128, String>) -> Json {
-    let file = ctx.module.checked();
-    let a = &file.aggregates[schema];
-    let mut declarations = String::new();
-    let mut texts = Vec::new();
-    for (i, f) in a.fields.iter().enumerate() {
-        texts.push(match f.ty {
-            SourceType::Integer { lower, upper } => {
-                declarations.push_str(&format!(
-                    "\n#unrestricted\nGinField{i} is in {lower} to {upper}\n"
-                ));
-                Some(format!("GinField{i}"))
-            }
-            SourceType::Aggregate { .. } => Some(show_type(file, f.ty, &[])),
-            _ => None,
-        });
-    }
-    let (mut offset, mut align) = (0i128, 1i128);
-    let mut out = Vec::new();
-    for (f, text) in a.fields.iter().zip(&texts) {
-        let Some(text) = text else {
-            return unavailable(
-                "not_defined_yet",
-                format!(
-                    "the field `{}` has a type the layout queries do not name yet",
-                    f.name
-                ),
-            );
-        };
-        let (Ok(size), Ok(alignment)) = (
-            query_int(ctx, &declarations, &format!("#size({text})")),
-            query_int(ctx, &declarations, &format!("#alignment({text})")),
-        ) else {
-            return unavailable(
-                "not_defined_yet",
-                format!("the checker defines no layout for the field `{}`", f.name),
-            );
-        };
-        offset = (offset + alignment - 1) / alignment * alignment;
-        out.push(json!({"name": f.name, "offset": offset, "size": size, "alignment": alignment}));
-        offset += size;
-        align = align.max(alignment);
-    }
-    let end = (offset + align - 1) / align * align;
-    let consistent = matches!(total, Ok(t) if *t == end);
+    let a = &ctx.module.checked().aggregates[schema];
+    // The session's own module records no instance of a type nothing uses yet; a probe does.
+    let module = match check_query(
+        ctx,
+        &format!("__gin_layout(v {name}) {name}: v", name = a.name),
+    ) {
+        Ok(module) => module,
+        Err(message) => return unavailable("not_defined_yet", message),
+    };
+    let file = module.checked();
+    let record = file
+        .functions
+        .iter()
+        .find(|f| f.name == "__gin_layout")
+        .and_then(|f| typecheck::record_layout_in_file(file, f.result));
+    let Some(record) = record else {
+        return unavailable(
+            "not_defined_yet",
+            "the checker defines no layout for a field of this record",
+        );
+    };
+    let out: Vec<Json> = a
+        .fields
+        .iter()
+        .zip(&record.fields)
+        .map(|(f, place)| json!({"name": f.name, "offset": place.offset, "size": place.size, "alignment": place.alignment}))
+        .collect();
+    let consistent = matches!(total, Ok(t) if *t == i128::from(record.size));
     json!({"available": true, "fields": out, "consistent_with_size": consistent})
+}
+
+/// The choices of `body` as the backend lowers them (`analysis::branches::choices`), each with
+/// the source it was written as.
+fn choices_json(ctx: &Ctx<'_>, body: &typecheck::CheckedSourceBody) -> Json {
+    let choices = analysis::branches::choices(body);
+    if choices.is_empty() {
+        return json!([]);
+    }
+    let tables: Vec<Option<ast::SpanTable>> = ctx
+        .scope
+        .files
+        .iter()
+        .map(|text| {
+            parser::parse_strict(text)
+                .ok()
+                .map(|parsed| parsed.span_table)
+        })
+        .collect();
+    let span_of = |node: usize| {
+        let id = body.expressions[node].span;
+        let span = tables.get(id.file() as usize)?.as_ref()?.get(id);
+        (!span.is_empty())
+            .then(|| json!({"file": id.file(), "byte_start": span.start(), "byte_end": span.end()}))
+    };
+    json!(choices
+        .iter()
+        .map(|choice| json!({"span": span_of(choice.node), "branch": choice.branch, "first_arm": choice.first_arm}))
+        .collect::<Vec<_>>())
 }
 
 fn function_json(ctx: &Ctx<'_>, name: &str, indexes: &[usize]) -> Json {
@@ -413,7 +426,7 @@ fn function_json(ctx: &Ctx<'_>, name: &str, indexes: &[usize]) -> Json {
         .iter()
         .flat_map(|d| d.members.iter())
         .find(|m| m.name == name);
-    let instances = ginc::instance_layouts(&[module]);
+    let instances = analysis::layouts::instance_layouts(&[module]);
     let overloads: Vec<Json> = indexes
         .iter()
         .map(|&i| {
@@ -432,7 +445,8 @@ fn function_json(ctx: &Ctx<'_>, name: &str, indexes: &[usize]) -> Json {
                 .collect();
             let body = match &file.bodies[i] {
                 Some(b) => json!({"recorded": true, "nodes": b.expressions.len(), "effects": b.effects,
-                    "holes": b.expressions.iter().filter(|e| matches!(e.kind, CheckedSourceBodyKind::Hole)).count()}),
+                    "holes": b.expressions.iter().filter(|e| matches!(e.kind, CheckedSourceBodyKind::Hole)).count(),
+                    "choices": choices_json(ctx, b)}),
                 None if f.instruction.is_some() => json!({"recorded": false, "reason": {"kind": "machine_instruction", "detail": "a `#instruction` function has no body; it is the instruction"}}),
                 None => match file.declines.iter().find(|(at, _)| *at as usize == i) {
                     Some((_, d)) => json!({"recorded": false, "reason": {
@@ -518,7 +532,7 @@ pub fn image_json(
                 .iter()
                 .map(|(n, t)| json!({"name": n, "target": show_type(m.checked(), *t, &[])}))
                 .collect::<Vec<_>>(),
-            ginc::instance_layouts(&[m])
+            analysis::layouts::instance_layouts(&[m])
                 .map(|l| {
                     l.into_iter()
                         .map(|i| json!({"name": i.name, "requested_by": i.requested_by}))
@@ -538,7 +552,7 @@ pub fn image_json(
         "definitions": image.json(Some(kept)),
         "counts": by_kind,
         "folded": {"constants": constants, "aliases": aliases,
-            "target": {"triple": target.triple, "register_bits": target.register_bits,
+            "target": {"triple": target.to_string(), "register_bits": typecheck::register_bits(&target),
                 "note": "the `#target` facts the checker folds into bodies; definitions that mention `#target` are marked"}},
         "instances": instances,
         "dependency_note": "`uses` via `checker` or `folded` are exact; via `text` is over-approximate and only appears for a function whose body the recorder declined, and for types and constants",

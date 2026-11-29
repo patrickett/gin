@@ -9,7 +9,7 @@ Event is .Up
 -- @1 hover-range: 5:1-5:6
     or .ByteKey(Byte)
 --      ^ hover: ByteKey(Byte)
---      ^ hover: payload registers = 1, padding = 1, tag registers = 1
+--      ^ hover: payload registers = 1, padding = 0, tag registers = 0, niche = 11 in register 0
 --      ^ hover-range: 10:9-10:16
     or .Rect(w in 0 to 9, h in 0 to 9)
 --      ^ hover: Rect(w in 0 to 9, h in 0 to 9)

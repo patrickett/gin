@@ -169,7 +169,7 @@ fn a_result_list_can_name_a_shared_case_without_the_rest_of_its_union() {
          \x20   when n = 9 then Failure.Overflow else (n + 1) as Small\n\
          run(n Small) in 0 to 99:\n\
          \x20   when grow(n) is\n\
-         \x20       k in Small then k\n\
+         \x20       k in domain of Small then k\n\
          \x20       .Overflow then 99\n"
     );
     let file = accepts(&source);
@@ -361,7 +361,7 @@ f(s Small) in 0 to 9:
 #[test]
 fn a_provider_that_writes_no_result_takes_its_traits_list() {
     let text = format!(
-        "{GROW}\nSmall has Grow\n    grow(self):\n        n in Self: self\n        when n = 9 then .Failed(.Overflow) else .Value((n + 1) as Self)\n\n{USE}"
+        "{GROW}\nSmall has Grow\n    grow(self):\n        n in domain of Self: self\n        when n = 9 then .Failed(.Overflow) else .Value((n + 1) as Self)\n\n{USE}"
     );
     accepts(&text);
 }
@@ -369,8 +369,8 @@ fn a_provider_that_writes_no_result_takes_its_traits_list() {
 #[test]
 fn each_provider_takes_the_list_over_its_own_type() {
     let text = format!(
-        "{GROW}\nSmall has Grow\n    grow(self):\n        n in Self: self\n        when n = 9 then .Failed(.Overflow) else .Value((n + 1) as Self)\n\n\
-         Big has Grow\n    grow(self):\n        n in Self: self\n        when n = 99 then .Failed(.Overflow) else .Value((n + 1) as Self)\n\n{USE}\
+        "{GROW}\nSmall has Grow\n    grow(self):\n        n in domain of Self: self\n        when n = 9 then .Failed(.Overflow) else .Value((n + 1) as Self)\n\n\
+         Big has Grow\n    grow(self):\n        n in domain of Self: self\n        when n = 99 then .Failed(.Overflow) else .Value((n + 1) as Self)\n\n{USE}\
          g(b Big) in 0 to 99:\n    when b.grow() is\n        .Value(v) then v\n        .Failed(_) then 0\n"
     );
     accepts(&text);
@@ -379,7 +379,7 @@ fn each_provider_takes_the_list_over_its_own_type() {
 #[test]
 fn a_provider_may_still_write_the_traits_list() {
     let text = format!(
-        "{GROW}\nSmall has Grow\n    grow(self) .Value(Self) or .Failed(Failure):\n        n in Self: self\n        when n = 9 then .Failed(.Overflow) else .Value((n + 1) as Self)\n\n{USE}"
+        "{GROW}\nSmall has Grow\n    grow(self) .Value(Self) or .Failed(Failure):\n        n in domain of Self: self\n        when n = 9 then .Failed(.Overflow) else .Value((n + 1) as Self)\n\n{USE}"
     );
     accepts(&text);
 }
@@ -387,7 +387,7 @@ fn a_provider_may_still_write_the_traits_list() {
 #[test]
 fn a_provider_returning_a_case_the_list_lacks_is_refused() {
     let text = format!(
-        "{GROW}\nSmall has Grow\n    grow(self):\n        n in Self: self\n        when n = 9 then .Missing else .Value((n + 1) as Self)\n"
+        "{GROW}\nSmall has Grow\n    grow(self):\n        n in domain of Self: self\n        when n = 9 then .Missing else .Value((n + 1) as Self)\n"
     );
     run(&text).expect_err(&text);
 }
@@ -406,7 +406,7 @@ Small is in 0 to 9
 
 Small has Grow
     grow(self):
-        n in Self: self
+        n in domain of Self: self
         when n = 9 then .Failed(.Overflow) else .Value((n + 1) as Self)
 ";
     let detail = refuses(text, SourceCheckError::Type);
@@ -641,7 +641,7 @@ fn combined_unions_keep_the_gap_between_their_numbers() {
 fn a_type_parameter_member_made_with_a_range_holds_its_numbers() {
     let text = format!(
         "{MAYBE}#unrestricted\nChecked(x) is x or Failure\n\
-         grow(n Small) Checked(Small):\n    a in Small: n\n    sum: a + 1\n    when sum is in Small then sum else .Overflow\n\
+         grow(n Small) Checked(Small):\n    a in domain of Small: n\n    sum: a + 1\n    when sum is in domain of Small then sum else .Overflow\n\
          run(n Small) in 0 to 99:\n    when grow(n) is\n        k in 0 to 9 then k\n        .Overflow then 98\n        .DivideByZero then 99\n"
     );
     accepts(&text);

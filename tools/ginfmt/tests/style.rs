@@ -461,3 +461,8 @@ fn imports_are_ordered_and_adjacent_ones_of_a_module_become_one() {
     same("use b X\n-- why\nuse a X\n");
     same("use b X -- why\nuse a X\n");
 }
+
+#[test]
+fn an_empty_member_list_is_written_as_unit() {
+    becomes("Player   has  (  )\n", "Player has ()\n");
+}

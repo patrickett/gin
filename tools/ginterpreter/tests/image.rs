@@ -44,7 +44,7 @@ const POINT: &str = "#unrestricted\nPoint has\n    x in 0 to 9\n    y in 0 to 30
 const SHAPES: &str = "#unrestricted\nAmount is in 0 to 100\n#unrestricted\nShape is .Single(value Amount) or .Pair(first Amount, second Amount)\n";
 
 #[test]
-fn a_record_has_fields_in_order_a_checker_size_and_offsets() {
+fn a_record_lists_fields_in_declared_order_with_the_checker_size_and_offsets() {
     let r = session(&[declare(POINT), inspect("Point")]);
     let d = &r[1]["data"];
     assert_eq!(d["kind"], "type");
@@ -52,15 +52,17 @@ fn a_record_has_fields_in_order_a_checker_size_and_offsets() {
     assert_eq!(d["linearity"], "unrestricted");
     assert_eq!(d["fields"][0]["name"], "x");
     assert_eq!(d["fields"][1]["type"], "0 to 300");
-    // The checker's own `#size` and `#alignment`: 1 byte, then 2 bytes aligned to 2.
+    // The checker's own `#size` and `#alignment`: the 2-byte `y` first, then the 1-byte `x`,
+    // rounded up to 2.
     assert_eq!(
         d["layout"]["size"],
         json!({"available":true,"value":4,"unit":"bytes"})
     );
     assert_eq!(d["layout"]["alignment"]["value"], 2);
     let offsets = &d["layout"]["field_offsets"];
-    assert_eq!(offsets["fields"][0]["offset"], 0);
-    assert_eq!(offsets["fields"][1]["offset"], 2);
+    assert_eq!(offsets["fields"][0]["name"], "x");
+    assert_eq!(offsets["fields"][0]["offset"], 2);
+    assert_eq!(offsets["fields"][1]["offset"], 0);
     assert_eq!(offsets["consistent_with_size"], true);
     // The lowering's view: two numbers in registers.
     assert_eq!(d["layout"]["registers"]["registers"], 2);
@@ -83,16 +85,22 @@ fn a_sum_lists_variants_with_payloads_and_its_register_shape() {
         json!({"name":"Single","qualified":"Shape.Single","payload":[{"name":"value","type":"Amount"}]})
     );
     assert_eq!(d["variants"][1]["payload"].as_array().unwrap().len(), 2);
+    // `Amount` never holds 101 to 255, so `.Pair`'s first amount tells the members apart:
+    // `.Single` is 101 in its register and its amount sits beside it, in registers as in bytes.
     let sum = &d["layout"]["registers"]["sum"];
-    assert_eq!(sum["tag_registers"], 1);
+    assert_eq!(sum["tag_registers"], 0);
+    assert_eq!(sum["niche_register"], 0);
     assert_eq!(sum["widest_payload"], 2);
-    assert_eq!(sum["total_registers"], 3);
-    assert_eq!(sum["members"][0]["padding"], 1);
+    assert_eq!(sum["total_registers"], 2);
+    assert_eq!(sum["members"][0]["niche_value"], 101);
+    assert_eq!(sum["members"][0]["padding"], 0);
+    assert_eq!(sum["members"][1]["niche_value"], json!(null));
     assert_eq!(sum["members"][1]["padding"], 0);
-    // Negative control: the checker defines no byte size for a sum, and says so rather than
-    // inventing one from the registers.
-    assert_eq!(d["layout"]["size"]["available"], false);
-    assert_eq!(d["layout"]["size"]["reason"]["kind"], "not_defined_yet");
+    assert_eq!(
+        d["layout"]["size"],
+        json!({"available":true,"value":2,"unit":"bytes"})
+    );
+    assert_eq!(d["layout"]["alignment"]["value"], 1);
 }
 
 fn ginc() -> Option<PathBuf> {
@@ -199,8 +207,8 @@ fn constants_aliases_and_unknown_names() {
 }
 
 #[test]
-fn a_field_the_layout_queries_do_not_name_is_a_typed_reason() {
-    let source = "#unrestricted\nByte is in 0 to 255\nCell has\n    p [Byte; 4]\n    n in 0 to 9\n";
+fn a_field_without_a_layout_is_a_typed_reason() {
+    let source = "#unrestricted\nByte is in 0 to 255\nCell has\n    p [Byte; 2]\n    n in 0 to 9\n";
     let r = session(&[declare(source), inspect("Cell")]);
     let d = &r[1]["data"];
     assert_eq!(d["found"], true, "{d}");
@@ -245,7 +253,7 @@ fn a_function_has_a_signature_claims_a_body_and_its_instances() {
 
 #[test]
 fn a_function_without_a_recorded_body_says_why() {
-    let source = "answer(n in 0 to 3) in 0 to 9:\n  i in 0 to 9: 0\n  while i < n and i < 2 do\n    i :: i + 1\n  return i\n";
+    let source = "answer(n in 0 to 3) in 0 to 9:\n  s in 0 to 9: n\n  for x in [1, 2] do\n    s :: x\n  return s\n";
     let r = session(&[declare(source), inspect("answer")]);
     let body = &r[1]["data"]["overloads"][0]["body"];
     assert_eq!(body["recorded"], false);
@@ -273,7 +281,7 @@ fn division_is_recorded_so_it_is_no_longer_a_declined_operator() {
 
 #[test]
 fn a_declined_statement_is_named_with_its_place() {
-    let source = "answer(n in 0 to 3) in 0 to 9:\n  i in 0 to 9: 0\n  while i < n and i < 2 do\n    i :: i + 1\n  return i\n";
+    let source = "answer(n in 0 to 3) in 0 to 9:\n  s in 0 to 9: n\n  for x in [1, 2] do\n    s :: x\n  return s\n";
     let r = session(&[declare(source), inspect("answer")]);
     let reason = &r[1]["data"]["overloads"][0]["body"]["reason"];
     assert_eq!(reason["kind"], "unrecorded_body");

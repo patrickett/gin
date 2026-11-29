@@ -1,7 +1,7 @@
 //! Four things the draft `core` package needed from the checker:
 //! * a loop that ends every element of an owned array (an array has no methods, so a library
 //!   record around one writes its own `release`);
-//! * `in Byte` and `in domain of Byte`: the range a declared domain holds, where a range goes;
+//! * `in domain of Byte`: the range a declared domain holds, where a range goes;
 //! * a claim on a domain-typed parameter (`previous Off and previous < cap`) is a fact about the
 //!   number it holds, and a `where` claim may read a field of the named result;
 //! * a bound on a type parameter is checked against a type of this module even when another
@@ -84,12 +84,12 @@ Off is in 0 to cap
 
 #[test]
 fn a_claim_on_a_domain_parameter_bounds_the_number_it_holds() {
-    let advance = "Off has\n    advance(self Self where self < cap) Off:\n        return ((position in Self: self) + 1) as Self\n";
+    let advance = "Off has\n    advance(self Self where self < cap) Off:\n        return ((position in domain of Self: self) + 1) as Self\n";
     check(&format!("{OFFSET}{advance}")).unwrap();
     // Without the claim the successor of the largest offset is out of range.
     assert_eq!(
         check(&format!(
-            "{OFFSET}Off has\n    advance(self) Off:\n        return ((position in Self: self) + 1) as Self\n"
+            "{OFFSET}Off has\n    advance(self) Off:\n        return ((position in domain of Self: self) + 1) as Self\n"
         )),
         Err(SourceCheckError::Unproved)
     );
@@ -107,11 +107,38 @@ fn a_claim_on_a_domain_parameter_bounds_the_number_it_holds() {
 }
 
 #[test]
-fn a_domain_name_is_the_range_it_holds_where_a_range_goes() {
-    check("#unrestricted\nByte is in 0 to 255\n\nf(n in 0 to 255) Byte:\n    m in Byte: n\n    return m as Byte\n").unwrap();
-    check("#unrestricted\nByte is in 0 to 255\n\nf(n in 0 to 255) Byte:\n    m in domain of Byte: n\n    return m as Byte\n").unwrap();
-    // The number must fit the range the name stands for.
-    assert!(check("#unrestricted\nByte is in 0 to 255\n\nf(n in 0 to 300) Byte:\n    m in Byte: n\n    return m as Byte\n").is_err());
+fn the_range_a_domain_holds_is_written_domain_of() {
+    let byte = "#unrestricted\nByte is in 0 to 255\n\n";
+    check(&format!(
+        "{byte}f(n in 0 to 255) Byte:\n    m in domain of Byte: n\n    return m as Byte\n"
+    ))
+    .unwrap();
+    check(&format!("{byte}f(n in domain of Byte) Byte: n as Byte\n")).unwrap();
+    check(&format!("{byte}Byte has\n    double(self) in 0 to 510:\n        m in domain of Self: self\n        m + m\n")).unwrap();
+    // The number must fit the range.
+    assert!(
+        check(&format!(
+            "{byte}f(n in 0 to 300) Byte:\n    m in domain of Byte: n\n    return m as Byte\n"
+        ))
+        .is_err()
+    );
+    // A domain is a value its range constrains, not a range: the bare name is refused.
+    assert_eq!(
+        check(&format!(
+            "{byte}f(n in 0 to 255) Byte:\n    m in Byte: n\n    return m as Byte\n"
+        )),
+        Err(SourceCheckError::Type)
+    );
+    assert_eq!(
+        check(&format!("{byte}f(n in Byte) Byte: n as Byte\n")),
+        Err(SourceCheckError::Type)
+    );
+    assert_eq!(
+        check(&format!(
+            "{byte}Byte has\n    double(self) in 0 to 510:\n        m in Self: self\n        m + m\n"
+        )),
+        Err(SourceCheckError::Type)
+    );
 }
 
 #[test]
@@ -131,7 +158,7 @@ fn a_where_claim_reads_a_field_of_the_named_result() {
 
 #[test]
 fn a_claim_may_be_about_a_field_of_a_parameter() {
-    let head = "cap := 1024\n#unrestricted\nOff is in 0 to cap\n\nOff has\n    advance(self Self where self < cap) Off:\n        return ((next in Self: self) + 1) as Self\n\nBuf has\n    length Off\n\n    release(self):\n        Buf(length) := self\n        return\n\n";
+    let head = "cap := 1024\n#unrestricted\nOff is in 0 to cap\n\nOff has\n    advance(self Self where self < cap) Off:\n        return ((next in domain of Self: self) + 1) as Self\n\nBuf has\n    length Off\n\n    release(self):\n        Buf(length) := self\n        return\n\n";
     // The claim is assumed inside the method and shown at each call.
     check(&format!(
         "{head}    grow(buffer mut Self where buffer.length < cap):\n        buffer.length :: Off.advance(buffer.length)\n        return\n"

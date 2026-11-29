@@ -8,8 +8,8 @@ const NUMERIC: &str = "\
 Numeric has
     #infix('+')
     add(self, rhs Self):
-        a in Self: self
-        b in Self: rhs
+        a in domain of Self: self
+        b in domain of Self: rhs
         return a + b
 ";
 

@@ -46,7 +46,7 @@ fn a_parameter_that_claims_the_multiple_proves_it() {
 #[test]
 fn a_value_of_the_domain_carries_its_refinement() {
     check(&format!(
-        "{PAGE}again(p Page) Page: return (n in Page: p) as Page\n"
+        "{PAGE}again(p Page) Page: return (n in domain of Page: p) as Page\n"
     ))
     .unwrap();
 }

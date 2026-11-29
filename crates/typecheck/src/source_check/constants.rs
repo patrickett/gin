@@ -307,7 +307,7 @@ impl<'a> Checker<'a> {
                     let written = self.span(text.span_id)?;
                     let wanted = quoted(written).ok_or(SourceCheckError::Malformed)?;
                     self.charge(wanted.len() + 1)?;
-                    let taken = wanted == self.target.triple;
+                    let taken = wanted == self.target.to_string();
                     self.charge(1)?;
                     tasks.push(if taken {
                         (&case.then_branch, false)

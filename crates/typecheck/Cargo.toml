@@ -14,3 +14,15 @@ parser = { workspace = true }
 i256 = { workspace = true }
 num-traits = { workspace = true }
 thiserror = { workspace = true }
+target-lexicon = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "union_layout"
+harness = false
+
+[[bench]]
+name = "record_layout"
+harness = false

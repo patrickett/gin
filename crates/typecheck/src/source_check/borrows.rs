@@ -150,7 +150,7 @@ impl<'a> Checker<'a> {
         match name.value.as_str() {
             "triple" => self.fresh_value(SourceType::Text),
             "register_bits" => {
-                let bits = I256::from(self.target.register_bits);
+                let bits = I256::from(self.register_bits()?);
                 Ok(Value::integer(bits, bits))
             }
             _ => Err(SourceCheckError::UnknownName),

@@ -29,20 +29,20 @@ divide_by_zero() ArithmeticFailure: ArithmeticFailure.DivideByZero
 
 quarter(a Quarter, b Quarter) in 0 to 99:
     when a + b is
-        n in Quarter then n
+        n in domain of Quarter then n
         .Overflow then 99
 
 temperature(a Temperature, b Temperature) in -5 to 99:
     when a + b is
-        n in Temperature then n
+        n in domain of Temperature then n
         .Overflow then 99
 
 positive(a Positive, b Positive) in 2 to 99:
     when a + b is
-        n in Positive then n
+        n in domain of Positive then n
         .Overflow then 99
 
 negative(a Negative, b Negative) in -5 to 99:
     when a + b is
-        n in Negative then n
+        n in domain of Negative then n
         .Overflow then 99

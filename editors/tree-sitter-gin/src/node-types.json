@@ -1805,6 +1805,10 @@
           "named": true
         },
         {
+          "type": "empty_member_list",
+          "named": true
+        },
+        {
           "type": "in_range_type",
           "named": true
         },
@@ -2062,6 +2066,11 @@
         ]
       }
     }
+  },
+  {
+    "type": "empty_member_list",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "field_default",
