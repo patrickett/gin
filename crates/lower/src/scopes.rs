@@ -6,6 +6,9 @@
 //! addresses are held together only when they are proved apart. So two parameters never name
 //! the same bytes where one of them is written.
 //!
+//! The checker hands over none of these proofs: the scopes follow from the borrow rules alone.
+//! A change to what `ref`, `mut` or a view of an address may alias must change this file too.
+//!
 //! The scopes are declared at the top of the function, so that when LLVM copies the function
 //! into a caller, each copy gets scopes of its own: two copies with their arguments swapped are
 //! not taken to be apart from each other.
