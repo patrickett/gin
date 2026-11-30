@@ -111,10 +111,12 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Whether values of `ty` are views: a record that borrows (itself, or through a field that
-    /// is a view) and whose other fields are all unrestricted, so it owns nothing that must be
-    /// ended.
     /// An array of a fixed length whose elements are free to drop: nothing in it needs ending.
+    ///
+    /// TODO: a record whose fields are all such arrays or unrestricted (`Bag has storage
+    /// [Byte; 4096]`) has nothing to end either, but still has to be taken apart by hand.
+    /// `#unrestricted` would make it copyable, which an array is not; dropping it needs a way to
+    /// say "droppable but moved", which Gin does not have.
     pub(super) fn is_plain_array(&self, ty: SourceType) -> bool {
         let SourceType::Array { id } = ty else {
             return false;
@@ -129,6 +131,9 @@ impl<'a> Checker<'a> {
                 .is_some_and(|element| self.capability_of(*element) == Capability::Unrestricted)
     }
 
+    /// Whether values of `ty` are views: a record that borrows (itself, or through a field that
+    /// is a view) and whose other fields are all unrestricted, so it owns nothing that must be
+    /// ended.
     pub(super) fn is_view(&self, ty: SourceType) -> bool {
         self.view_within(ty, 8) == Some(true)
     }

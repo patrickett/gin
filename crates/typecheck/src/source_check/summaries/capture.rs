@@ -106,8 +106,11 @@ impl Inputs {
                 self.origin(Some(*identity)).map(|input| (input, *number))
             })
             .collect();
+        // Every number read, a record argument's fields too (`region.address > 0`): an
+        // argument whose field cannot lie in the range this world knows cannot take it.
         let mut input_ranges = Vec::new();
-        for &root in &self.roots {
+        checker.charge(self.nodes.len())?;
+        for root in 0..self.nodes.len() {
             let value = self.values[root];
             let (Some(identity), SourceType::Integer { lower, upper }) =
                 (value.identity, self.nodes[root].ty)

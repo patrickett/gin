@@ -49,17 +49,18 @@ impl Context<'_> {
                         size,
                         ops,
                     );
+                    let tags = self.scopes.borrow().tags(*pointer);
                     let mut names = Vec::with_capacity(fields.len());
                     for (k, (offset, bits, signed)) in fields.into_iter().enumerate() {
                         let address = self.field_address(id, k, &base, offset, ops);
                         let name = format!("%load{id}_{k}");
                         if bits == 64 {
                             ops.push(format!(
-                                "    {name} = llvm.load {address} : !llvm.ptr -> i64"
+                                "    {name} = llvm.load {address}{tags} : !llvm.ptr -> i64"
                             ));
                         } else {
                             ops.push(format!(
-                                "    %raw{id}_{k} = llvm.load {address} : !llvm.ptr -> i{bits}"
+                                "    %raw{id}_{k} = llvm.load {address}{tags} : !llvm.ptr -> i{bits}"
                             ));
                             let extend = if signed { "arith.extsi" } else { "arith.extui" };
                             ops.push(format!(
@@ -79,14 +80,15 @@ impl Context<'_> {
                         bits,
                         ops,
                     );
+                    let tags = self.scopes.borrow().tags(*pointer);
                     let name = format!("%load{id}");
                     if bits == 64 {
                         ops.push(format!(
-                            "    {name} = llvm.load {address} : !llvm.ptr -> i64"
+                            "    {name} = llvm.load {address}{tags} : !llvm.ptr -> i64"
                         ));
                     } else {
                         ops.push(format!(
-                            "    %raw{id} = llvm.load {address} : !llvm.ptr -> i{bits}"
+                            "    %raw{id} = llvm.load {address}{tags} : !llvm.ptr -> i{bits}"
                         ));
                         let extend = if signed { "arith.extsi" } else { "arith.extui" };
                         ops.push(format!("    {name} = {extend} %raw{id} : i{bits} to i64"));
@@ -110,6 +112,7 @@ impl Context<'_> {
                         size,
                         ops,
                     );
+                    let tags = self.scopes.borrow().tags(*pointer);
                     let stored = match values.get(*value as usize)? {
                         Some(stored) => stored.split(", ").map(str::to_owned).collect(),
                         None => Vec::new(),
@@ -123,14 +126,14 @@ impl Context<'_> {
                         let address = self.field_address(id, k, &base, offset, ops);
                         if bits == 64 {
                             ops.push(format!(
-                                "    llvm.store {stored}, {address} : i64, !llvm.ptr"
+                                "    llvm.store {stored}, {address}{tags} : i64, !llvm.ptr"
                             ));
                         } else {
                             ops.push(format!(
                                 "    %narrow{id}_{k} = arith.trunci {stored} : i64 to i{bits}"
                             ));
                             ops.push(format!(
-                                "    llvm.store %narrow{id}_{k}, {address} : i{bits}, !llvm.ptr"
+                                "    llvm.store %narrow{id}_{k}, {address}{tags} : i{bits}, !llvm.ptr"
                             ));
                         }
                     }
@@ -151,16 +154,17 @@ impl Context<'_> {
                         ops,
                     );
                     let stored = values.get(*value as usize)?.as_ref()?.clone();
+                    let tags = self.scopes.borrow().tags(*pointer);
                     if bits == 64 {
                         ops.push(format!(
-                            "    llvm.store {stored}, {address} : i64, !llvm.ptr"
+                            "    llvm.store {stored}, {address}{tags} : i64, !llvm.ptr"
                         ));
                     } else {
                         ops.push(format!(
                             "    %narrow{id} = arith.trunci {stored} : i64 to i{bits}"
                         ));
                         ops.push(format!(
-                            "    llvm.store %narrow{id}, {address} : i{bits}, !llvm.ptr"
+                            "    llvm.store %narrow{id}, {address}{tags} : i{bits}, !llvm.ptr"
                         ));
                     }
                     None

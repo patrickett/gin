@@ -1,14 +1,14 @@
 -- ui: check-pass snapshot=mlir
 Numeric has
-  #infix('+')
-  add(self, rhs Self):
-    a in domain of Self: self
-    b in domain of Self: rhs
-    a + b
+    #infix('+')
+    add(self, rhs Self):
+        a in domain of Self: self
+        b in domain of Self: rhs
+        a + b
 #unrestricted, #wrap
 Level is in 0 to 9
 Level has Numeric
 level():
-  a Level: 7
-  a +: 5
-  return
+    a Level: 7
+    a +: 5
+    return

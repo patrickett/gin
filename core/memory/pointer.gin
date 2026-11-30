@@ -5,6 +5,10 @@ use core.ops Bounded
 Address is in 0 to 18446744073709551615
 Address has Bounded
 
---- The address of values of `element`.
+--- The address of values of `element`. It is never 0, so a union around one has 0 free: `NULL`.
+---
+--- TODO: it is never below its element's alignment either, which would leave every value below
+--- it free (0 to 7 for an 8-byte element). That needs `#alignment(element)` as the range's
+--- lower bound.
 #unrestricted
-Pointer(element) is in 0 to 18446744073709551615
+Pointer(element) is in 1 to 18446744073709551615

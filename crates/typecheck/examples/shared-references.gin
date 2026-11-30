@@ -7,7 +7,7 @@ inspect(value ref Small):
     return
 
 set_to_seven(value mut Small):
-    value:: 7
+    value :: 7
     return
 
 identity(value ref Small): value

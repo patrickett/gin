@@ -7,5 +7,5 @@ Window(element) has
     upper in 0 to 16 where >= lower
 
 make_window(element Type, payload element,
-            lower in 0 to 16, upper in 0 to 16 where >= lower) Window(element):
+    lower in 0 to 16, upper in 0 to 16 where >= lower) Window(element):
     return Window(payload: payload, lower: lower, upper: 0)

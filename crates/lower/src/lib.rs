@@ -19,6 +19,7 @@ mod function;
 mod loops;
 mod memory;
 mod nodes;
+mod scopes;
 mod unions;
 mod wide;
 
@@ -26,6 +27,7 @@ use arithmetic::*;
 use function::*;
 use memory::*;
 use nodes::*;
+use scopes::Scopes;
 use wide::*;
 
 use analysis::Facts;
@@ -127,6 +129,8 @@ struct Context<'a> {
     texts: std::cell::RefCell<Vec<Vec<u8>>>,
     /// Stack slots of the function being lowered: `llvm.alloca`s that go in its entry block.
     slots: std::cell::RefCell<Vec<String>>,
+    /// The alias scopes of the function being lowered: what LLVM is told about its arrays.
+    scopes: std::cell::RefCell<Scopes>,
 }
 
 impl<'a> std::ops::Deref for Context<'a> {
@@ -186,6 +190,7 @@ fn lower_checked_tolerating(
         externals,
         texts: std::cell::RefCell::new(Vec::new()),
         slots: std::cell::RefCell::new(Vec::new()),
+        scopes: std::cell::RefCell::new(Scopes::default()),
     };
     if let Some(entry) = file.entry
         && file

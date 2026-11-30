@@ -250,7 +250,8 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // 4618 -> 4628, 2026-11-22: a field's or parameter's claim begins with `where`, two
         // bytes longer than `and`.
         // 4628 + 45 -> 4673, 2026-11-28: the two lines above merged with the two before them.
-        ("schemas", parse(SCHEMAS), &[][..], (4673, 16)),
+        // (4673, 16) -> (4678, 16), 2026-11-28: a summary records the ranges of a record argument's numbers.
+        ("schemas", parse(SCHEMAS), &[][..], (4678, 16)),
         // 2262 -> 2313: an importer copies the library's accessors (G4) and reads a plain
         // accessor of an imported type as its field.
         // 2313 -> 2264, 2026-11-04: the imported library has two fewer schemas (see "schemas").
@@ -263,7 +264,8 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // library's bodies still cost it nothing; see `source_modules.rs`).
         // 2314 -> 2320, 2026-11-21: the imported library's `[Marker; 1]` field (see "schemas").
         // 2327 + 10 -> 2337, 2026-11-28: the two lines above merged.
-        ("client", parse(CLIENT), &[&library][..], (2337, 7)),
+        // (2337, 7) -> (2342, 7), 2026-11-28: a summary records the ranges of a record argument's numbers.
+        ("client", parse(CLIENT), &[&library][..], (2342, 7)),
     ] {
         let work = minimum(&source, dependencies, false, None);
         let flow = minimum(&source, dependencies, true, None);

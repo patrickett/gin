@@ -59,12 +59,28 @@ write_x86(input Type, output Type, inputs input) output
 
 receive(fd Result, pointer Address, size Size) Result:
     return when #target.triple is
-        'aarch64-apple-darwin' then read_darwin(DarwinIn, DarwinOut, DarwinIn(pointer: pointer, size: size, fd: fd)).value
-        'x86_64-unknown-linux-gnu' then read_x86(X86In, X86Out, X86In(pointer: pointer, size: size, fd: fd)).value
+        'aarch64-apple-darwin' then read_darwin(
+            DarwinIn
+            DarwinOut
+            DarwinIn(pointer: pointer, size: size, fd: fd)
+        ).value
+        'x86_64-unknown-linux-gnu' then read_x86(
+            X86In
+            X86Out
+            X86In(pointer: pointer, size: size, fd: fd)
+        ).value
         else 0
 
 send(fd Result, pointer Address, size Size) Result:
     return when #target.triple is
-        'aarch64-apple-darwin' then write_darwin(DarwinIn, DarwinOut, DarwinIn(pointer: pointer, size: size, fd: fd)).value
-        'x86_64-unknown-linux-gnu' then write_x86(X86In, X86Out, X86In(pointer: pointer, size: size, fd: fd)).value
+        'aarch64-apple-darwin' then write_darwin(
+            DarwinIn
+            DarwinOut
+            DarwinIn(pointer: pointer, size: size, fd: fd)
+        ).value
+        'x86_64-unknown-linux-gnu' then write_x86(
+            X86In
+            X86Out
+            X86In(pointer: pointer, size: size, fd: fd)
+        ).value
         else 0

@@ -73,6 +73,12 @@ impl<'s> InputBindings<'s> {
         for (input, number) in &summary.integer_guards {
             checker.guard_integer(bindings.original(*input)?, *number)?;
         }
+        // TODO: the ranges this world knows of its inputs (`input_ranges`) only decide whether
+        // it can be taken; the caller does not learn them. After `carve` gives `.Cut`, the
+        // caller still does not know the address was at least 1. Narrowing each input here
+        // makes facts that a `when … is` arm's claims can contradict, and a contradiction is
+        // reported as a type error instead of making that arm unreachable. Fix that first,
+        // then narrow here.
         Ok(bindings)
     }
 
@@ -91,17 +97,8 @@ impl<'s> InputBindings<'s> {
         if !bindings.known_guards(checker)? {
             return Ok(false);
         }
-        for (input, low, high) in &summary.input_ranges {
-            let Some(argument) = bindings.values[*input] else {
-                continue;
-            };
-            if !matches!(argument.ty, SourceType::Integer { .. }) {
-                continue;
-            }
-            let argument = checker.scalar_facts(argument)?;
-            if argument.upper < *low || argument.lower > *high {
-                return Ok(false);
-            }
+        if !bindings.within_ranges(checker)? {
+            return Ok(false);
         }
         let guard_paths = bindings.guard_paths(checker)?;
         for guarded in [true, false] {
@@ -113,7 +110,27 @@ impl<'s> InputBindings<'s> {
             }
         }
         assert!(bindings.values.iter().all(Option::is_some));
-        bindings.known_guards(checker)
+        // A field of a record argument is bound only once the record is unpacked: its range is
+        // checked again now that it is.
+        Ok(bindings.within_ranges(checker)? && bindings.known_guards(checker)?)
+    }
+
+    /// Whether every number bound so far can lie in the range this world knows of it.
+    fn within_ranges(&self, checker: &mut Checker<'_>) -> Result<bool> {
+        checker.charge(self.summary.input_ranges.len())?;
+        for (input, low, high) in &self.summary.input_ranges {
+            let Some(argument) = self.values[*input] else {
+                continue;
+            };
+            if !matches!(argument.ty, SourceType::Integer { .. }) {
+                continue;
+            }
+            let argument = checker.scalar_facts(argument)?;
+            if argument.upper < *low || argument.lower > *high {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Visit numeric guard ancestors before unrelated variant tests. Flat input
@@ -150,8 +167,23 @@ impl<'s> InputBindings<'s> {
             if matches!(ty, SourceType::Aggregate { .. }) {
                 value = checker.inspect_value(value)?;
             }
+            // A number of another range can still take this world where the two ranges meet:
+            // what the callee proved of its own input is no test of the caller's value.
+            let numbers = matches!(
+                (ty, value.ty),
+                (SourceType::Integer { .. }, SourceType::Integer { .. })
+            );
             match checker.compatible(ty, value.ty) {
                 Ok(()) => {}
+                Err(SourceCheckError::Type) if numbers => {
+                    let SourceType::Integer { lower, upper } = ty else {
+                        unreachable!("both are numbers");
+                    };
+                    let facts = checker.scalar_facts(value)?;
+                    if facts.upper < lower || facts.lower > upper {
+                        return Ok(false);
+                    }
+                }
                 Err(SourceCheckError::Type) => return Ok(false),
                 Err(error) => return Err(error),
             }
@@ -238,7 +270,16 @@ impl<'s> OutputAttachment<'s> {
         };
         for output in outputs.nodes {
             let value = if let Some(input) = output.input {
-                inputs.original(input)?
+                let mut value = inputs.original(input)?;
+                // A number the callee viewed as another range (`address as Pointer(element)`)
+                // is the same number, of the type the callee proved it has. What is known of
+                // it is left as it was: nothing more is assumed here.
+                if let (SourceType::Integer { .. }, ty @ SourceType::Integer { .. }) =
+                    (value.ty, checker.substitute(output.ty, types)?)
+                {
+                    value.ty = ty;
+                }
+                value
             } else {
                 let ty = checker.substitute(output.ty, types)?;
                 // Nothing invents a value of an unknown type, except a read out of memory that

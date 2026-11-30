@@ -1,0 +1,8 @@
+--- A value that may be missing. A `Maybe(Pointer(element))` takes the pointer's own bytes: a
+--- pointer is never 0, so `.None` is 0, C's `NULL`.
+---
+--- TODO: unrestricted, so it holds only unrestricted values: `Maybe(Region)` is refused. Gin has
+--- no way to say a union is unrestricted exactly when its element is; a value that must be
+--- ended needs a union of its own until it does.
+#unrestricted
+Maybe(element) is .Some(element) or .None

@@ -1,6 +1,6 @@
 #unrestricted
 Stack has
-    n in 0 to 100
+    n   in 0 to 100
     top in 0 to 9
     pop(self mut where self.n > 0) in 0 to 9 where self.n :: self.n - 1:
         self.n :: self.n - 1
