@@ -1161,17 +1161,6 @@ impl<'a> Checker<'a> {
         // A recorder that declined names its own construct; a count mismatch is only the
         // cause when a body was recorded.
         let declined = recorded.is_none();
-        if std::env::var_os("DBGCONV").is_some() {
-            eprintln!(
-                "DBGCONV {} recorded={} checked={} body={} decline={:?} at={:?}",
-                binding.name.value,
-                self.conversions_recorded,
-                self.conversions_checked,
-                recorded.is_some(),
-                self.recording_decline,
-                self.recording_at
-            );
-        }
         // A world explores one path: a conversion in a branch it does not take is not counted
         // there, though the recording holds every branch. A world whose count matches is the
         // recording; one that does not leaves what an earlier world recorded.

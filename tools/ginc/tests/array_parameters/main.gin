@@ -2,7 +2,7 @@
 Byte is in 0 to 255
 
 Window has
-    len in 0 to 16
+    len  in 0 to 16
     data mut [Byte; len]
     put(self mut, index in 0 to 16 where index < self.len, value Byte):
         self.data.[index] :: value
@@ -29,7 +29,9 @@ onward(target mut [Byte; 16], value Byte):
     fill(target, value)
     target.[0] :: 9
 
-same(seen Byte, wanted Byte) in 0 to 1: when seen = wanted then 1 else 0
+same(seen Byte, wanted Byte) in 0 to 1: when seen = wanted
+    then 1
+    else 0
 
 held(crate mut Crate) in 0 to 2:
     fill(crate.cells, 6)

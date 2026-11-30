@@ -238,6 +238,7 @@ impl Context<'_> {
             externals: &defined_there,
             texts: std::cell::RefCell::new(Vec::new()),
             slots: std::cell::RefCell::new(Vec::new()),
+            scopes: std::cell::RefCell::new(Scopes::default()),
         };
         let signature = there.file.functions.get(function)?;
         let body = there.file.bodies.get(function)?.as_ref()?;
@@ -264,6 +265,7 @@ impl Context<'_> {
             externals: self.externals,
             texts: std::cell::RefCell::new(Vec::new()),
             slots: std::cell::RefCell::new(Vec::new()),
+            scopes: std::cell::RefCell::new(Scopes::default()),
         })
     }
 

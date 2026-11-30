@@ -117,16 +117,20 @@ fn shared_work_and_flow_boundaries_are_characterized_before_state_moves() {
     // a module keeps the instances only its own bodies name.
     let dependency = dependency();
     let cases = [
-        ("scalars", SCALARS, &[][..], (955, 3)),
+        // (955, 3) -> (958, 3), 2026-11-28: a summary records the ranges of a record argument's numbers.
+        ("scalars", SCALARS, &[][..], (958, 3)),
         // 7218 -> 7219: every type name looked up first asks the (empty) alias list.
         // 7247 -> 6703 (flow 138 -> 135), 2026-11-04: `Slot` declares its own variants, so the
         // fixture no longer declares the records `Empty` and `Full`.
         // 2026-11-21: worlds 6729 -> 6750: a kept instance of a generic union keeps its own
         // cases too (`modules.rs`, `compact_instances`).
-        ("worlds", WORLDS, &[][..], (6772, 135)),
+        // (6772, 135) -> (6796, 135), 2026-11-28: a summary records the ranges of a record argument's numbers.
+        ("worlds", WORLDS, &[][..], (6796, 135)),
         // 2226 -> 2227: a constant stored by a transition is given an identity (one charge).
-        ("integers", INTEGERS, &[][..], (2280, 12)),
-        ("imports", CLIENT, &[&dependency][..], (2460, 19)),
+        // (2280, 12) -> (2294, 12), 2026-11-28: a summary records the ranges of a record argument's numbers.
+        ("integers", INTEGERS, &[][..], (2294, 12)),
+        // (2460, 19) -> (2466, 19), 2026-11-28: a summary records the ranges of a record argument's numbers.
+        ("imports", CLIENT, &[&dependency][..], (2466, 19)),
     ];
     for (name, text, dependencies, expected) in cases {
         let work = minimum(text, dependencies, false);

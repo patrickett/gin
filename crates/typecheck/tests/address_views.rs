@@ -232,3 +232,24 @@ fn an_unchecked_marker_with_no_function_after_it_in_its_file_is_refused() {
     );
     assert!(files(&["five() in 0 to 9: 5\n", &poke("#unchecked\n")]).is_ok());
 }
+
+#[test]
+fn running_out_of_budget_while_proving_two_views_apart_is_reported_as_the_budget() {
+    let source = format!(
+        "{CELLS}#unchecked\nboth(low Address, high Address where low + 4 <= high):\n    first: low as mut [Cell; 4]\n    second: high as mut [Cell; 4]\n    return\n"
+    );
+    let file = parser::parse_strict(&source).expect("strict fixture");
+    let mut work = 1;
+    loop {
+        let limits = Limits {
+            work_max: work,
+            ..Limits::default()
+        };
+        match check_file(&file, limits) {
+            Ok(_) => break,
+            Err(error) => assert_eq!(error, SourceCheckError::Budget, "at {work}"),
+        }
+        work += 1;
+        assert!(work < 100_000, "never accepted");
+    }
+}

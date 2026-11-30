@@ -1249,12 +1249,12 @@ impl<'a> Checker<'a> {
                 // An arm that changes a local of the enclosing body gives it beside its value: the
                 // arms are recorded once to learn which, then again ending in bundles.
                 let tests = self.combine_tests(narrowing.clone(), connective, span, arena)?;
-                // Tests made one comparison (a membership, a chain of plain comparisons) are one
-                // choice, so each arm is a branch of its own.
-                let choice = match tests.as_slice() {
-                    [one] => Some(one.clone()),
-                    _ => None,
+                // The tests are one comparison (a membership, a chain of plain comparisons
+                // counted), so each arm is a branch of its own.
+                let [choice] = tests.as_slice() else {
+                    return None;
                 };
+                let choice = choice.clone();
                 // A chain tells one side only: `a and b` holding tells both, failing tells neither.
                 let then_truth = connective == Connective::And || leaves.len() == 1;
                 let else_truth = connective == Connective::Or || leaves.len() == 1;
@@ -1366,77 +1366,51 @@ impl<'a> Checker<'a> {
                         changed = found;
                         continue;
                     }
-                    // A single comparison owns its arms; a chain shares them between its
-                    // selects, as a guard's does.
+                    // One comparison owns its arms.
                     let region = SelectRegion {
                         then_start,
                         else_start,
-                        exclusive: tests.len() == 1,
+                        exclusive: true,
                     };
-                    let chosen = match &choice {
-                        Some(choice) => {
-                            if let Some((_, _, ty)) = joined {
-                                self.build_select(
-                                    choice,
-                                    then_branch,
-                                    else_branch,
-                                    ty,
-                                    span,
-                                    Some(region),
-                                    arena,
-                                )?
-                            } else if lead.is_none() {
-                                let arms =
-                                    self.join_arms(then_branch, else_branch, span, arena, true)?;
-                                // The `then` arm converted after the `else` arm is not its own run of
-                                // nodes: the arms are recorded again, each converting itself.
-                                if arms.then_to.is_some() && pass == 0 {
-                                    joined = Some((arms.then_to, arms.other_to, arms.ty));
-                                    arena.truncate(start);
-                                    self.conversions_recorded = saved.0;
-                                    self.recording_folds.truncate(saved.1);
-                                    continue;
-                                }
-                                self.build_select(
-                                    choice,
-                                    arms.then,
-                                    arms.other,
-                                    arms.ty,
-                                    span,
-                                    Some(region),
-                                    arena,
-                                )?
-                            } else {
-                                self.select_node(
-                                    choice,
-                                    then_branch,
-                                    else_branch,
-                                    span,
-                                    Some(region),
-                                    arena,
-                                )?
-                            }
+                    let chosen = if let Some((_, _, ty)) = joined {
+                        self.build_select(
+                            &choice,
+                            then_branch,
+                            else_branch,
+                            ty,
+                            span,
+                            Some(region),
+                            arena,
+                        )?
+                    } else if lead.is_none() {
+                        let arms = self.join_arms(then_branch, else_branch, span, arena, true)?;
+                        // The `then` arm converted after the `else` arm is not its own run of
+                        // nodes: the arms are recorded again, each converting itself.
+                        if arms.then_to.is_some() && pass == 0 {
+                            joined = Some((arms.then_to, arms.other_to, arms.ty));
+                            arena.truncate(start);
+                            self.conversions_recorded = saved.0;
+                            self.recording_folds.truncate(saved.1);
+                            continue;
                         }
-                        // A chain that stays several tests shares its arms between its selects.
-                        None => {
-                            let mut chain = None;
-                            for test in tests.iter().rev() {
-                                let (on_hold, on_fail) = match (connective, chain) {
-                                    (_, None) => (then_branch, else_branch),
-                                    (Connective::And, Some(inner)) => (inner, else_branch),
-                                    (Connective::Or, Some(inner)) => (then_branch, inner),
-                                };
-                                chain = Some(self.select_node(
-                                    test,
-                                    on_hold,
-                                    on_fail,
-                                    span,
-                                    Some(region),
-                                    arena,
-                                )?);
-                            }
-                            chain?
-                        }
+                        self.build_select(
+                            &choice,
+                            arms.then,
+                            arms.other,
+                            arms.ty,
+                            span,
+                            Some(region),
+                            arena,
+                        )?
+                    } else {
+                        self.select_node(
+                            &choice,
+                            then_branch,
+                            else_branch,
+                            span,
+                            Some(region),
+                            arena,
+                        )?
                     };
                     if changed.is_empty() {
                         return Some(chosen);

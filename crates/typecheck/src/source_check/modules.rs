@@ -2134,3 +2134,50 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unchecked_function_does_not_leave_what_is_checked_after_it_unchecked() {
+        let files = [parser::parse_strict(concat!(
+            "#unrestricted\nCell is in 0 to 9\n",
+            "#unrestricted\nAddress is in 0 to 18446744073709551615\n",
+            "#unchecked\npoke(address Address):\n  view: address as mut [Cell; 1]\n  view.[0] :: 1\n  return\n",
+        ))
+        .unwrap()];
+        let limits = crate::Limits::default();
+        let mut checker = Checker::new_module(&files, limits.clone());
+        checker.intern_files().unwrap();
+        checker.module_names("app", &[]).unwrap();
+        checker.file_syntax().unwrap();
+        checker.file_visibility(1).unwrap();
+        checker.collect().unwrap();
+        checker.prepare_layouts().unwrap();
+        let bindings = checker.function_declarations().unwrap();
+        checker.import_names(&[], &[]).unwrap();
+        checker.import_trait_names(&[], &[]).unwrap();
+        checker.sort_symbols().unwrap();
+        checker.index_symbols().unwrap();
+        checker.evaluate_constants().unwrap();
+        checker.declare_union_variants().unwrap();
+        let schemas = checker.validate_source_schemas().unwrap();
+        checker.compile_layouts(schemas);
+        checker.resolve_number_cases().unwrap();
+        checker.resolve_variant_payloads().unwrap();
+        checker.validate_unrestricted().unwrap();
+        checker.validate_layouts().unwrap();
+        checker
+            .resolve_later_terms(&bindings, limits.parameters_max)
+            .unwrap();
+        checker.validate_layout_claims().unwrap();
+        checker.resolve_aliases().unwrap();
+        let graph = checker.call_graph(&bindings).unwrap();
+        checker
+            .check_bodies(&bindings, &graph, limits.parameters_max)
+            .unwrap();
+        // The marker accepted the view inside `poke`; nothing checked after it is accepted.
+        assert!(!checker.unchecked);
+    }
+}

@@ -1,14 +1,14 @@
+use app.arm64 CallerSaved, Nothing, One, Two, Word, branch_link, printf_two, sort_two, write_hello
 use app.modes Mode, callback
-use app.arm64 Word, CallerSaved, Nothing, One, Two, branch_link, write_hello, printf_two, sort_two
 
 -- The C functions this library reaches, and the Gin function C calls back, each named once.
 #unrestricted
 Symbol is .Write
-       or .Printf
-       or .Qsort
-       or .Putchar
-       or .Tick
-       or .Back
+    or .Printf
+    or .Qsort
+    or .Putchar
+    or .Tick
+    or .Back
 
 Symbol has
     to_string(self): when self is
@@ -28,7 +28,12 @@ hello() Word:
     return after.result
 
 numbers(first Word, second Word) Word:
-    after := printf_two(Symbol.Printf.to_string, Two, CallerSaved, Two(first: first, second: second))
+    after := printf_two(
+        Symbol.Printf.to_string
+        Two
+        CallerSaved
+        Two(first: first, second: second)
+    )
     return after.result
 
 -- C calls this with pointers to two elements; it only reports that it was called.

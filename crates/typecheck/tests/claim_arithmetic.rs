@@ -211,3 +211,31 @@ fn a_misspelt_parameter_in_a_record_claim_is_an_unknown_name() {
         Err(SourceCheckError::UnknownName)
     );
 }
+
+const NARROWED: &str = "\
+#unrestricted
+Wide is in 0 to 100
+#unrestricted
+Narrow(element) is in 1 to 100
+Holder has
+    n Wide
+Boxed(element) has
+    n Narrow(element)
+Picked(element) is .Got(Boxed(element)) or .Missed
+pick(element Type, h Holder) Picked(element):
+    Holder(n) := h
+    when n > 0 then Picked.Got(Boxed(n: n as Narrow(element))) else Picked.Missed
+unbox(element Type, b Boxed(element)) Wide:
+    Boxed(n) := b
+    n as Wide
+";
+
+#[test]
+fn a_number_a_callee_narrowed_is_of_its_narrower_type_for_the_next_call() {
+    // `pick` hands back its argument's number as a `Narrow(element)` in the world where it is
+    // above 0, and `unbox` takes it as one. A holder of 0 cannot reach that world at all.
+    let caller = "f(h Holder) Wide: when pick(Wide, h) is\n    .Got(b) then unbox(Wide, b)\n    .Missed then 0\n";
+    check(&format!("{NARROWED}{caller}")).unwrap();
+    let zero = "g() Wide: when pick(Wide, Holder(n: 0)) is\n    .Got(b) then unbox(Wide, b)\n    .Missed then 0\n";
+    check(&format!("{NARROWED}{zero}")).unwrap();
+}

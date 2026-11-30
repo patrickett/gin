@@ -7,9 +7,11 @@ Buffer(element) has
     #private
     one Slot(element)
 
-InsertResult(element) is .Inserted(buffer Buffer(element)) or .Occupied(buffer Buffer(element), value element)
+InsertResult(element) is .Inserted(buffer Buffer(element))
+    or .Occupied(buffer Buffer(element), value element)
 
-TakeResult(element) is .Removed(buffer Buffer(element), value element) or .Vacant(buffer Buffer(element))
+TakeResult(element) is .Removed(buffer Buffer(element), value element)
+    or .Vacant(buffer Buffer(element))
 
 CloseResult(element) is .Closed or .StillFull(buffer Buffer(element))
 
@@ -17,7 +19,7 @@ empty_buffer(element Type) Buffer(element):
     return Buffer(zero: .Empty, one: .Empty)
 
 insert_at(element Type, buffer Buffer(element),
-          index in 0 to 1, value element) InsertResult(element):
+    index in 0 to 1, value element) InsertResult(element):
     return when index is
         0 then insert_zero(element, buffer, value)
         1 then insert_one(element, buffer, value)

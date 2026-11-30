@@ -78,9 +78,11 @@ impl Context<'_> {
         };
         let returned = returned_value(body).ok_or_else(unsupported)?;
         let mut ops = Vec::new();
-        let values = self
-            .lower_nodes(body, &mut ops, declarations)
-            .ok_or_else(unsupported)?;
+        *self.scopes.borrow_mut() = Scopes::of(self, function, body);
+        ops.extend(self.scopes.borrow().declarations());
+        let values = self.lower_nodes(body, &mut ops, declarations);
+        *self.scopes.borrow_mut() = Scopes::default();
+        let values = values.ok_or_else(unsupported)?;
         let mut returning = Vec::new();
         if function.result != SourceType::Unit {
             let value = values[returned as usize].clone().ok_or_else(unsupported)?;

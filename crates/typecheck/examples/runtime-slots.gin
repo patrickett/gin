@@ -5,7 +5,7 @@ TakeResult(element) is .Empty or .Taken(element)
 
 Swapped(element) has
     previous Slot(element)
-    current element
+    current  element
 
 Holder(element) has
     #private

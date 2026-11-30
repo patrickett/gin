@@ -2150,15 +2150,6 @@ impl<'a> Checker<'a> {
         self.world_function = None;
         // A conversion in a branch a world does not take is counted by the world that does: the
         // recording holds every branch, so it matches the worlds together.
-        if std::env::var_os("DBGCONV").is_some() {
-            eprintln!(
-                "DBGWORLDS {} all={} events={:?} unmatched={:?}",
-                binding.name.value,
-                self.conversions_all_worlds,
-                self.conversion_events,
-                self.unmatched_recording.as_ref().map(|u| u.1)
-            );
-        }
         if self.body.is_none()
             && let Some((body, recorded)) = self.unmatched_recording.take()
             && recorded == self.conversions_all_worlds
@@ -4034,6 +4025,9 @@ impl<'a> Checker<'a> {
         use aggregates::EvalTask;
         self.charge(self.proof.names.len())?;
         // The claims of the variant this arm takes hold in it, and nowhere else.
+        // TODO: claims that contradict what is already known make this a type error. They mean
+        // the arm cannot be taken here, and should make it unreachable in this world instead.
+        // Until then a caller cannot learn an outcome's `input_ranges` (see `replay.rs`).
         self.apply_claims(subject)?;
         let saved = self.proof.names.clone();
         let mut hidden = Vec::new();

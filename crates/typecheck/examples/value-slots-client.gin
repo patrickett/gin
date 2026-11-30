@@ -1,8 +1,15 @@
-use example.slots EmptySlot, FullSlot, Extracted
-use example.slots empty_pair, put_left, put_right, take_left, take_right, finish_empty_pair
+use example.slots EmptySlot,
+    Extracted,
+    FullSlot,
+    empty_pair,
+    finish_empty_pair,
+    put_left,
+    put_right,
+    take_left,
+    take_right
 
 Values(element) has
-    first element
+    first  element
     second element
 
 cycle(element Type, first element, second element) Values(element):

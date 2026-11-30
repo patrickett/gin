@@ -30,6 +30,10 @@ may overlap. The proof is the ordinary one for numbers, so a claim such as
 What stays the author's word is where the address came from: that the memory is the
 program's, and that no view of it is held somewhere the function cannot see.
 
+The compiler relies on these promises when it optimizes: a function that takes two arrays
+assumes that a write through one is never read through the other. A broken promise is
+therefore not only a wrong value but a program whose behaviour the compiler does not define.
+
 # Examples
 
 ```gin

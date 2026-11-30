@@ -27,8 +27,8 @@ Room(element) has
     slot Empty(element)
     rest Region
 
---- What `carve` gives back: the room, or the whole region when it is too short or its
---- address is not a multiple of the element's alignment.
+--- What `carve` gives back: the room, or the whole region when it is too short, starts at 0,
+--- or its address is not a multiple of the element's alignment.
 Carved(element) is .Cut(Room(element)) or .Whole(Region)
 
 --- Cuts room for one `element` from the front of the region.
@@ -39,7 +39,7 @@ Carved(element) is .Cut(Room(element)) or .Whole(Region)
 carve(element Type, region Region) Carved(element):
     Region(address, length) := region
     size: #size(element)
-    when length >= size and address % #alignment(element) = 0
+    when address > 0 and length >= size and address % #alignment(element) = 0
         then Carved.Cut(Room(
             slot: Empty(address: address as Pointer(element))
             rest: Region(address: address + size, length: length - size)
