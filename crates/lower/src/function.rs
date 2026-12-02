@@ -47,7 +47,11 @@ impl Context<'_> {
         }
         // An owned array in the result is given back in a slot of the caller's, whose address
         // comes after the parameters: the function's own slot ends with it.
-        let result_slots = self.array_slots(&function.result).ok_or_else(unsupported)?;
+        let result_slots = if function.result_borrow.is_some() {
+            Vec::new()
+        } else {
+            self.array_slots(&function.result).ok_or_else(unsupported)?
+        };
         for k in 0..result_slots.len() {
             parameters.push(format!("%sret{k}: i64"));
         }
@@ -55,12 +59,14 @@ impl Context<'_> {
         // What a function gives back: its result, then the value each `mut` parameter holds
         // when it returns. Which class a value passes in is decided here, by its type alone,
         // so a caller and a callee always agree: numbers go by register.
-        let mut results: Vec<&str> = Vec::new();
-        results.extend(std::iter::repeat_n(
-            "i64",
+        let result_width = if function.result_borrow.is_some() {
+            1
+        } else {
             self.passing_width(&function.result)
-                .ok_or_else(unsupported)?,
-        ));
+                .ok_or_else(unsupported)?
+        };
+        let mut results: Vec<&str> = Vec::new();
+        results.extend(std::iter::repeat_n("i64", result_width));
         for &index in &function.mutated {
             let ty = function
                 .parameters
@@ -87,7 +93,9 @@ impl Context<'_> {
         if function.result != SourceType::Unit {
             let value = values[returned as usize].clone().ok_or_else(unsupported)?;
             let given = &body.expressions[returned as usize].ty;
-            let value = if self.wide_number(&function.result) {
+            let value = if function.result_borrow.is_some() {
+                value
+            } else if self.wide_number(&function.result) {
                 let value = self.as_wide(&value, given, "r", &mut ops);
                 split_wide(&value, body.expressions.len(), &mut ops)
             } else {
@@ -127,9 +135,7 @@ impl Context<'_> {
         }
         // A `mut` parameter hands back the array it was given, written in place: an array put in
         // its place by the body is copied into the given one (its own slot ends here).
-        let mut position = self
-            .passing_width(&function.result)
-            .ok_or_else(unsupported)?;
+        let mut position = result_width;
         for &index in &function.mutated {
             let ty = function
                 .parameters

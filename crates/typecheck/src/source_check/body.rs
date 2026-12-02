@@ -385,6 +385,9 @@ pub enum CheckedSourceBodyKind {
     },
     /// A read of memory: the element at `index` from the address `pointer`, typed as this node.
     Load { pointer: u32, index: u32 },
+    /// An explicit element borrow. Its value is read like a Load, but a local bound to it
+    /// retains the place for write-through and a borrowing exit returns the place's address.
+    ElementBorrow { pointer: u32, index: u32 },
     /// A write of memory: `value` as the element at `index` from the address `pointer`.
     Store {
         pointer: u32,
@@ -482,6 +485,22 @@ fn push(
 /// Names bound by locals and destructuring in the body being recorded, innermost last,
 /// each to the node holding its value.
 type Scope<'a> = Vec<(&'a str, u32)>;
+
+/// Scope entries holding an ElementBorrow denote its place. A use reads it anew; `deref`
+/// wraps the read in a value node so a copied-out local does not retain that place.
+fn reload_place(node: u32, span: SpanId, arena: &mut Vec<CheckedSourceBodyExpr>) -> u32 {
+    let expression = &arena[node as usize];
+    if let CheckedSourceBodyKind::ElementBorrow { pointer, index } = expression.kind {
+        push(
+            arena,
+            span,
+            expression.ty,
+            CheckedSourceBodyKind::ElementBorrow { pointer, index },
+        )
+    } else {
+        node
+    }
+}
 
 /// The value a node already holds at compile time: an integer, or a record of such.
 fn constant(arena: &[CheckedSourceBodyExpr], id: u32) -> Option<eval::Evaluated> {
@@ -823,7 +842,7 @@ impl<'a> Checker<'a> {
         let root = match (&body.expression.value, self.recording_result) {
             (Expr::Block(_), _) | (_, None) => root,
             (_, Some(result)) => {
-                self.coerce(root, result, body.expression.span_id, &mut expressions)?
+                self.record_result(root, result, body.expression.span_id, &mut expressions)?
             }
         };
         let outputs = match self.recording_outputs.take() {
@@ -964,9 +983,17 @@ impl<'a> Checker<'a> {
             // `deref x`: the value a borrow refers to, copied out. A borrowed parameter is passed
             // as the value itself (only `mut` is handed back), so the copy is a read of it. The
             // checker already refused what would move a linear value out of a borrow
-            // (`copy_out`), so what reaches here is a copy.
+            // (`copy_out`), so what reaches here is a copy. Keep a distinct node: a local
+            // bound to an ElementBorrow denotes a place, whereas a copied-out local owns its value.
             Expr::Unary { operator, operand } if operator.value == UnaryOperator::Deref => {
-                self.record_expr(operand, parameter_count, depth + 1, arena, scope)
+                let operand =
+                    self.record_expr(operand, parameter_count, depth + 1, arena, scope)?;
+                Some(push(
+                    arena,
+                    span,
+                    arena[operand as usize].ty,
+                    CheckedSourceBodyKind::Widen { operand },
+                ))
             }
             // `a.[i]` on a borrowed array (`data ref [element; len]`): the array is the address
             // of its first element, so the read is a typed load at `i`. The bound is the
@@ -1049,14 +1076,23 @@ impl<'a> Checker<'a> {
                     self.record_expr(&prefixed.target, parameter_count, depth + 1, arena, scope)?;
                 matches!(arena[place as usize].ty, SourceType::Array { .. }).then_some(place)
             }
-            // `ref a.[i]` of a scalar element is a read of it: only `mut` is handed back as an
-            // address, and that is not built.
+            // An explicit element borrow retains its place. Reads load it, assignments store
+            // through it, and a borrowing return hands back its address.
             Expr::PrefixedType(prefixed)
-                if prefixed.keyword.value == TypePrefixKind::Ref
-                    && prefixed.group.is_none()
+                if matches!(
+                    prefixed.keyword.value,
+                    TypePrefixKind::Ref | TypePrefixKind::Mut
+                ) && prefixed.group.is_none()
                     && matches!(prefixed.target.value, Expr::Select(_)) =>
             {
-                self.record_expr(&prefixed.target, parameter_count, depth + 1, arena, scope)
+                let node =
+                    self.record_expr(&prefixed.target, parameter_count, depth + 1, arena, scope)?;
+                let CheckedSourceBodyKind::Load { pointer, index } = arena[node as usize].kind
+                else {
+                    return None;
+                };
+                arena[node as usize].kind = CheckedSourceBodyKind::ElementBorrow { pointer, index };
+                Some(node)
             }
             Expr::Bind(binding) => {
                 let value = binding.value.as_ref()?;
@@ -1529,14 +1565,22 @@ impl<'a> Checker<'a> {
                 scope,
             ),
             // `[value; n]` with a known `n`: an owned array of copies of an unrestricted element.
-            Expr::Array(array) if array.elements.len() == 1 && array.length.is_some() => {
-                let length = array.length.as_ref()?;
+            Expr::Array(array) if array.elements.len() == 1 => {
                 let element =
                     self.record_expr(&array.elements[0], parameter_count, depth + 1, arena, scope)?;
-                let length =
-                    self.record_expr(&length.value, parameter_count, depth + 1, arena, scope)?;
-                let count = known_integer(arena, length)?;
-                let count = count.to_u32()?;
+                let count = match &array.length {
+                    Some(length) => {
+                        let length = self.record_expr(
+                            &length.value,
+                            parameter_count,
+                            depth + 1,
+                            arena,
+                            scope,
+                        )?;
+                        known_integer(arena, length)?.to_u32()?
+                    }
+                    None => 1,
+                };
                 let element_ty = arena[element as usize].ty;
                 let ty = self.array_type(element_ty, count).ok()?;
                 Some(push(
@@ -1574,6 +1618,41 @@ impl<'a> Checker<'a> {
             }
             _ => None,
         }
+    }
+
+    /// A borrowing exit gives back the place's address. Internally a slice of the result
+    /// type represents that address, reusing the same typed element arithmetic as array views.
+    fn record_result(
+        &mut self,
+        node: u32,
+        expected: SourceType,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        if self.proof.result_borrow.is_none() {
+            return self.coerce(node, expected, span, arena);
+        }
+        if matches!(expected, SourceType::Array { .. }) {
+            return Some(node);
+        }
+        // No conversion of a borrowed value may manufacture a temporary and lend it out.
+        if arena[node as usize].ty != expected {
+            return None;
+        }
+        let CheckedSourceBodyKind::ElementBorrow { pointer, index } = arena[node as usize].kind
+        else {
+            return None;
+        };
+        let ty = self.slice_type(expected).ok()?;
+        Some(push(
+            arena,
+            span,
+            ty,
+            CheckedSourceBodyKind::SubArray {
+                base: pointer,
+                start: index,
+            },
+        ))
     }
 
     /// Convert `node` to the type the context expects, as the checker did: a domain value
@@ -1801,7 +1880,7 @@ impl<'a> Checker<'a> {
         let ty = arena[left as usize].ty;
         let function = self.find_infix(ty, operator).ok()??;
         let interface = self.module.functions.get(function)?.clone()?;
-        if interface.passing.contains(&calls::Passing::Mut) {
+        if interface.passing.contains(&calls::Passing::Mut) || interface.result_borrow.is_some() {
             return None;
         }
         let callee = self.callee_ref(function)?;
@@ -2310,7 +2389,15 @@ impl<'a> Checker<'a> {
             arguments: ids,
             type_arguments: Vec::new(),
         };
-        let call = push(arena, expression.span_id, interface.signature.result, kind);
+        let result = interface.signature.result;
+        let borrowed =
+            interface.result_borrow.is_some() && !matches!(result, SourceType::Array { .. });
+        let call_type = if borrowed {
+            self.slice_type(result).ok()?
+        } else {
+            result
+        };
+        let call = push(arena, expression.span_id, call_type, kind);
         // Each lent local now names what the call handed back.
         let tys: Vec<SourceType> = mutated
             .iter()
@@ -2333,7 +2420,20 @@ impl<'a> Checker<'a> {
             arena,
             scope,
         )?;
-        Some(call)
+        if borrowed {
+            let index = push_integer(arena, expression.span_id, I256::ZERO);
+            Some(push(
+                arena,
+                expression.span_id,
+                result,
+                CheckedSourceBodyKind::ElementBorrow {
+                    pointer: call,
+                    index,
+                },
+            ))
+        } else {
+            Some(call)
+        }
     }
 
     /// After a call that lent places `mut`: each now names the value the call handed back
@@ -2375,7 +2475,8 @@ impl<'a> Checker<'a> {
                     index: u32::try_from(index).ok()?,
                 },
             );
-            if path.is_empty() {
+            let old = scope[position].1;
+            let new = if path.is_empty() {
                 if declared != ty {
                     out = push(
                         arena,
@@ -2384,11 +2485,12 @@ impl<'a> Checker<'a> {
                         CheckedSourceBodyKind::Widen { operand: out },
                     );
                 }
-                scope[position].1 = out;
+                out
             } else {
-                let record = scope[position].1;
-                scope[position].1 = self.replace_field(record, &path, out, span, arena)?;
-            }
+                let current = reload_place(old, span, arena);
+                self.replace_field(current, &path, out, span, arena)?
+            };
+            self.record_rebind(position, new, span, arena, scope);
         }
         Some(())
     }
@@ -2782,6 +2884,7 @@ impl<'a> Checker<'a> {
                 CheckedSourceBodyKind::Call { .. }
                     | CheckedSourceBodyKind::Instruction { .. }
                     | CheckedSourceBodyKind::Load { .. }
+                    | CheckedSourceBodyKind::ElementBorrow { .. }
                     | CheckedSourceBodyKind::Store { .. }
             )
         });
@@ -3762,6 +3865,7 @@ impl<'a> Checker<'a> {
                             CheckedSourceBodyKind::Call { .. }
                                 | CheckedSourceBodyKind::Instruction { .. }
                                 | CheckedSourceBodyKind::Load { .. }
+                                | CheckedSourceBodyKind::ElementBorrow { .. }
                                 | CheckedSourceBodyKind::Store { .. }
                         )
                     }) =>
@@ -4162,7 +4266,7 @@ impl<'a> Checker<'a> {
                 let node = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
                 match self.recording_result {
                     Some(result) => {
-                        let node = self.coerce(node, result, value.span_id, arena)?;
+                        let node = self.record_result(node, result, value.span_id, arena)?;
                         // A number the checker proved to fit the result, computed in a
                         // wider range (a chain whose arms reach past 64 bits): it takes
                         // the result's range, which lowering cuts back to a register.
@@ -6461,10 +6565,38 @@ impl<'a> Checker<'a> {
                 new
             }
         } else {
-            self.replace_field(old, &path, node, assign.value.span_id, arena)?
+            let current = reload_place(old, assign.place.span_id, arena);
+            self.replace_field(current, &path, node, assign.value.span_id, arena)?
         };
-        scope[position].1 = new;
+        self.record_rebind(position, new, assign.place.span_id, arena, scope);
         Some(())
+    }
+
+    /// Assigning to a borrowed local writes its source place; an owned local is SSA rebinding.
+    fn record_rebind(
+        &mut self,
+        position: usize,
+        new: u32,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &mut Scope<'a>,
+    ) {
+        let old = scope[position].1;
+        if let CheckedSourceBodyKind::ElementBorrow { pointer, index } = arena[old as usize].kind {
+            self.recording_effects = true;
+            push(
+                arena,
+                span,
+                SourceType::Unit,
+                CheckedSourceBodyKind::Store {
+                    pointer,
+                    index,
+                    value: new,
+                },
+            );
+        } else {
+            scope[position].1 = new;
+        }
     }
 
     /// The range an `in lower to upper` annotation declares, when both bounds are known.
@@ -7194,7 +7326,9 @@ impl<'a> Checker<'a> {
         scope: &Scope<'a>,
     ) -> Option<u32> {
         if let Some((_, node)) = scope.iter().rev().find(|(local, _)| *local == name) {
-            return Some(*node);
+            // A borrowed element local keeps its place, not a snapshot. Reload on every
+            // read, including after calls or writes through that borrow.
+            return Some(reload_place(*node, span, arena));
         }
         let Some(position) = self
             .proof
@@ -7259,18 +7393,23 @@ fn describe_construct(expression: &Expression) -> (DeclineKind, String) {
         Expr::Loop(_) => (Form, "a loop form".to_owned()),
         Expr::Array(_) | Expr::Repeat(_) => (Form, "an array".to_owned()),
         Expr::Sequence(_) => (Form, "a sequence".to_owned()),
-        Expr::Select(_) | Expr::NumericSelect(_) => (Form, "an index or position select".to_owned()),
+        Expr::Select(_) | Expr::NumericSelect(_) => {
+            (Form, "an index or position select".to_owned())
+        }
         Expr::Range { .. } => (Form, "a range".to_owned()),
         Expr::Cast { .. } => (Form, "a cast".to_owned()),
         Expr::Unary { .. } => (Form, "a unary operator".to_owned()),
         Expr::PrefixedType(prefixed)
-            if prefixed.keyword.value == TypePrefixKind::Mut && matches!(prefixed.target.value, Expr::Select(_)) =>
+            if prefixed.keyword.value == TypePrefixKind::Mut
+                && matches!(prefixed.target.value, Expr::Select(_)) =>
         {
-            (Form, "a `mut` borrow of an element (an element address handed out is not built; write with `a.[i] :: v`)".to_owned())
+            (Form, "a `mut` borrow of an element".to_owned())
         }
         Expr::Call { .. } => (Form, "a call".to_owned()),
         Expr::Member { .. } => (Form, "a member access".to_owned()),
-        Expr::Match(_) | Expr::Conditional(_) | Expr::Chain(_) | Expr::IsTest(_) => (Form, "a conditional form".to_owned()),
+        Expr::Match(_) | Expr::Conditional(_) | Expr::Chain(_) | Expr::IsTest(_) => {
+            (Form, "a conditional form".to_owned())
+        }
         Expr::Query { .. } => (Form, "a compile-time query".to_owned()),
         Expr::Hole => (Form, "a `#todo` hole outside the returned value".to_owned()),
         Expr::Literal(_) => (Form, "a literal".to_owned()),

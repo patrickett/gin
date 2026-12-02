@@ -1,0 +1,17 @@
+#unrestricted
+Cell has value in 0 to 255
+
+first(cells mut [Cell; 1]) mut Cell:
+    mut cells.[0]
+
+set_first(cells mut [Cell; 1]):
+    cell: first(cells)
+    cell.value :: 42
+    return
+
+#entry
+main() in 0 to 255:
+    cells: [Cell(value: 0)]
+    set_first(cells)
+    cell: deref cells.[0]
+    cell.value

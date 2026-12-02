@@ -135,6 +135,8 @@ impl<'a> Checker<'a> {
         let receiver_place = self.recording_receiver.take();
         let mutated = &interface.signature.mutated;
         if interface.signature.instruction.is_some()
+            // Generic borrowing calls do not yet record the address-valued result ABI.
+            || interface.result_borrow.is_some()
             || (!mutated.is_empty() && (receiver.is_some() && receiver_place.is_none()))
         {
             return None;

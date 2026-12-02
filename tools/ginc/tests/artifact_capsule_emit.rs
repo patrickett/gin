@@ -101,3 +101,34 @@ fn capsule_lowering_requires_a_root_inside_the_module_inventory() {
     let library = check("lib", LIB, &[]);
     assert!(ginc::lower_capsules(&[&library], 1).is_err());
 }
+
+#[test]
+fn element_borrows_and_their_result_abi_round_trip_through_artifacts() {
+    let (library, main) = include_str!("mutable_element_borrow/main.gin")
+        .split_once("set_first")
+        .unwrap();
+    let app_text = format!("use lib Cell, first\n\nset_first{main}");
+    let library = check("lib", library, &[]);
+    let app = check("app", &app_text, &[&library]);
+    let from_source = ginc::lower_capsules(&[&library, &app], 1).unwrap();
+
+    let read = read_back(&library);
+    assert_eq!(
+        read.checked().functions[0].result_borrow,
+        library.checked().functions[0].result_borrow,
+    );
+    assert!(
+        read.checked().bodies[0]
+            .as_ref()
+            .unwrap()
+            .expressions
+            .iter()
+            .any(|expression| matches!(
+                expression.kind,
+                typecheck::CheckedSourceBodyKind::ElementBorrow { .. }
+            ))
+    );
+    let app = check("app", &app_text, &[&read]);
+    let from_artifact = ginc::lower_capsules(&[&read, &app], 1).unwrap();
+    assert_eq!(from_source, from_artifact);
+}

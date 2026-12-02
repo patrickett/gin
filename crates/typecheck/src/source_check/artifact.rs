@@ -177,6 +177,7 @@ const FACT_KNOWN: u64 = 152;
 const FACT_MULTIPLE: u64 = 153;
 const FACT_OFFSET: u64 = 154;
 const FACT_RELATION: u64 = 155;
+const K_ELEMENT_BORROW: u64 = 156;
 
 /// The readable name of a record tag, for [`dump_artifact`].
 pub fn artifact_tag_name(tag: u64) -> Option<&'static str> {
@@ -259,6 +260,7 @@ pub fn artifact_tag_name(tag: u64) -> Option<&'static str> {
         K_SELECT => "select",
         K_INSTRUCTION => "instruction",
         K_LOAD => "load",
+        K_ELEMENT_BORROW => "element-borrow",
         K_STORE => "store",
         K_WIDEN => "widen",
         K_LOOP => "loop",
@@ -1119,6 +1121,9 @@ impl<'m> Table<'m> {
                     ],
                 ),
                 K::Load { pointer, index } => Node::record(K_LOAD, vec![n(*pointer), n(*index)]),
+                K::ElementBorrow { pointer, index } => {
+                    Node::record(K_ELEMENT_BORROW, vec![n(*pointer), n(*index)])
+                }
                 K::Store {
                     pointer,
                     index,
@@ -2413,6 +2418,7 @@ impl Build<'_> {
             type_parameters: each(&s[8], string)?,
             type_bounds: each(&s[9], |bound| optional(bound, string))?,
             result: self.ty(&s[10], which)?,
+            result_borrow: optional(&fields[11], dec_borrow)?,
         };
         let parameters = each(&fields[2], |node| match node {
             Node::Record(PARAMETER_TYPE, parts) if parts.is_empty() => Ok(Parameter::Type),
@@ -2735,6 +2741,13 @@ impl Build<'_> {
                 K_LOAD => {
                     arity(2)?;
                     K::Load {
+                        pointer: id(&f[0])?,
+                        index: id(&f[1])?,
+                    }
+                }
+                K_ELEMENT_BORROW => {
+                    arity(2)?;
+                    K::ElementBorrow {
                         pointer: id(&f[0])?,
                         index: id(&f[1])?,
                     }
