@@ -31,18 +31,16 @@ impl Context<'_> {
         if aggregate.kind != AggregateKind::Record {
             return None;
         }
-        let mut offset = base;
-        for field in &aggregate.fields {
-            let (bytes, alignment) = typecheck::layout_in_file(self.file, field.ty)?;
-            offset = offset.next_multiple_of(alignment);
+        let layout = typecheck::record_layout_in_file(self.file, *ty)?;
+        for (field, place) in aggregate.fields.iter().zip(&layout.fields) {
+            let offset = base.checked_add(place.offset)?;
             match self.memory_element(&field.ty) {
-                Some((bits, signed)) if bytes * 8 == u64::from(bits) => {
+                Some((bits, signed)) if place.size * 8 == u64::from(bits) => {
                     fields.push((offset, bits, signed));
                 }
                 Some(_) => return None,
                 None => self.memory_fields(&field.ty, offset, fields)?,
             }
-            offset += bytes;
         }
         Some(())
     }

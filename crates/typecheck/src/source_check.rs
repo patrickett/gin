@@ -372,6 +372,8 @@ pub struct CheckedSourceFunction {
     /// Beside each type parameter, the trait an argument must provide; empty when none has one.
     pub type_bounds: Vec<Option<String>>,
     pub result: SourceType,
+    /// A borrowing result travels as the address of its source place, not as a copied value.
+    pub result_borrow: Option<BorrowKind>,
 }
 
 /// The contents of a single-quoted literal as written. A quote or a backslash inside is not

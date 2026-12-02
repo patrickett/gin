@@ -839,7 +839,7 @@ fn an_unproved_index_never_reaches_lowering() {
 }
 
 #[test]
-fn an_element_write_lowers_to_a_typed_store_and_a_mut_borrow_of_one_is_refused_by_name() {
+fn element_writes_store_values_and_mutable_element_results_return_addresses() {
     let writer = "#unrestricted\nByte is in 0 to 255\nBytes has\n    len in 0 to 1000\n    data mut [Byte; len]\n    put(self mut, index in 0 to 1000 where index < self.len, value Byte):\n        self.data.[index] :: value\n        return\n";
     let mlir = emitted(writer);
     assert!(mlir.contains("llvm.store %narrow"), "{mlir}");
@@ -849,16 +849,12 @@ fn an_element_write_lowers_to_a_typed_store_and_a_mut_borrow_of_one_is_refused_b
     let (_directory, path) = fixture(&unbounded);
     let output = command(&path).output().unwrap();
     assert!(!output.status.success(), "{output:?}");
-    // A `mut` borrow of an element would hand out an address: refused, naming the construct.
+    // A `mut` borrow of an element hands out its address, followed by `self`'s registers.
     let borrow = "#unrestricted\nByte is in 0 to 255\nBytes has\n    len in 0 to 1000\n    data mut [Byte; len]\n    slot(self mut, index in 0 to 1000 where index < self.len) mut Byte:\n        return mut self.data.[index]\n";
-    let (_directory, path) = fixture(borrow);
-    let output = command(&path).output().unwrap();
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(!output.status.success(), "{text}");
+    let mlir = emitted(borrow);
+    assert!(mlir.contains("-> (i64, i64, i64)"), "{mlir}");
+    assert!(mlir.contains("llvm.ptrtoint"), "{mlir}");
+    assert!(mlir.contains("return %sint"), "{mlir}");
 }
 
 #[test]

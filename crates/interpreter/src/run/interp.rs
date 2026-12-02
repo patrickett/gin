@@ -240,6 +240,7 @@ impl<'p> Interpreter<'p> {
         match kind {
             Kind::Instruction { .. }
             | Kind::Load { .. }
+            | Kind::ElementBorrow { .. }
             | Kind::Store { .. }
             | Kind::BoundCall { .. } => true,
             Kind::Call { callee, .. } => {
@@ -703,7 +704,7 @@ impl<'p> Interpreter<'p> {
                     }
                 }
             }
-            Kind::Load { .. } | Kind::Store { .. } => {
+            Kind::Load { .. } | Kind::ElementBorrow { .. } | Kind::Store { .. } => {
                 // Memory is not byte-addressed here yet: refuse rather than invent a model.
                 return Err(Error::Unsupported {
                     what: "raw memory before byte-addressed memory exists",

@@ -101,6 +101,7 @@ impl Facts<'_> {
                 }
                 CheckedSourceBodyKind::Instruction { .. }
                 | CheckedSourceBodyKind::Load { .. }
+                | CheckedSourceBodyKind::ElementBorrow { .. }
                 | CheckedSourceBodyKind::Store { .. } => purity = Purity::NONE,
                 _ => {}
             }
@@ -122,6 +123,7 @@ impl Facts<'_> {
         match kind {
             CheckedSourceBodyKind::Instruction { .. }
             | CheckedSourceBodyKind::Load { .. }
+            | CheckedSourceBodyKind::ElementBorrow { .. }
             | CheckedSourceBodyKind::Store { .. } => true,
             CheckedSourceBodyKind::Call { callee, .. } => self.callee_has_effects(*callee),
             CheckedSourceBodyKind::Binary { operator, .. } => !operator.speculation_safe(),
@@ -155,6 +157,7 @@ impl Facts<'_> {
                 CheckedSourceBodyKind::RepeatArray { element, .. } => pending.push(*element),
                 CheckedSourceBodyKind::Instruction { .. }
                 | CheckedSourceBodyKind::Load { .. }
+                | CheckedSourceBodyKind::ElementBorrow { .. }
                 | CheckedSourceBodyKind::Store { .. } => return true,
                 CheckedSourceBodyKind::Call {
                     callee, arguments, ..

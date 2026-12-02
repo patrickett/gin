@@ -109,9 +109,8 @@ impl Facts<'_> {
             .collect()
     }
 
-    /// An owned array of a known length whose element is a number in memory: its element's width
-    /// in bits and its length.
-    pub fn owned_array(&self, ty: &SourceType) -> Option<(u32, u32)> {
+    /// An owned array of a known length: its element's size in bytes and its length.
+    pub fn owned_array(&self, ty: &SourceType) -> Option<(u64, u32)> {
         let SourceType::Array { id } = ty else {
             return None;
         };
@@ -119,8 +118,12 @@ impl Facts<'_> {
         let CheckedSourceInstanceHead::Array { extent } = instance.head else {
             return None;
         };
-        let (bits, _) = self.memory_element(instance.arguments.first()?)?;
-        Some((bits, extent))
+        let element = instance.arguments.first()?;
+        let bytes = match self.memory_element(element) {
+            Some((bits, _)) => u64::from(bits / 8),
+            None => typecheck::record_layout_in_file(self.file, *element)?.size,
+        };
+        Some((bytes, extent))
     }
 
     /// The owned arrays a value of `ty` holds, by the register that holds each one's address and
@@ -142,8 +145,8 @@ impl Facts<'_> {
         if depth > 8 {
             return None;
         }
-        if let Some((bits, extent)) = self.owned_array(ty) {
-            found.push((base, u64::from(bits / 8) * u64::from(extent)));
+        if let Some((bytes, extent)) = self.owned_array(ty) {
+            found.push((base, bytes.checked_mul(u64::from(extent))?));
             return Some(());
         }
         if let Some(width) = self.slotted_record(ty) {
@@ -361,6 +364,12 @@ impl Facts<'_> {
         }
         // An owned array of a known length is held in a stack slot and passed by its address.
         if self.owned_array(ty).is_some() {
+            return Some(1);
+        }
+        // An array view, including the address of one borrowed element.
+        if let SourceType::Array { id } = ty
+            && self.file.instances.get(*id as usize)?.head == CheckedSourceInstanceHead::Slice
+        {
             return Some(1);
         }
         if self.machine_type(ty).is_some() {

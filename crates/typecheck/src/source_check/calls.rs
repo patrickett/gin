@@ -243,6 +243,7 @@ impl<'a> Checker<'a> {
             type_parameters: self.checked_type_parameters()?,
             type_bounds: self.checked_type_bounds(),
             result,
+            result_borrow: self.proof.result_borrow,
         };
         let summary = self
             .proof

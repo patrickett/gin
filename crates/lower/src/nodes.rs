@@ -39,6 +39,7 @@ impl Context<'_> {
                     }
                 }
                 CheckedSourceBodyKind::Load { pointer, index }
+                | CheckedSourceBodyKind::ElementBorrow { pointer, index }
                     if self.memory_element(&expr.ty).is_none() =>
                 {
                     let (size, fields) = self.memory_record(&expr.ty)?;
@@ -71,7 +72,8 @@ impl Context<'_> {
                     }
                     (!names.is_empty()).then(|| names.join(", "))
                 }
-                CheckedSourceBodyKind::Load { pointer, index } => {
+                CheckedSourceBodyKind::Load { pointer, index }
+                | CheckedSourceBodyKind::ElementBorrow { pointer, index } => {
                     let (bits, signed) = self.memory_element(&expr.ty)?;
                     let address = self.memory_address(
                         id,
@@ -335,6 +337,13 @@ impl Context<'_> {
                     callee, arguments, ..
                 } => {
                     let target = self.callee(*callee)?.1;
+                    // Every borrowing call must explicitly carry an address in its IR type.
+                    // Refuse an alternate call recorder that still gives it the value's type.
+                    if target.result_borrow.is_some()
+                        && !matches!(expr.ty, SourceType::Array { .. })
+                    {
+                        return None;
+                    }
                     let mut operands = Vec::new();
                     for (position, argument) in arguments.iter().enumerate() {
                         let value = values.get(*argument as usize)?.as_ref()?;
@@ -365,7 +374,9 @@ impl Context<'_> {
                         return None;
                     }
                     // A result is in the callee module's form of its sum: refused if this one differs.
-                    if !self.same_form_there(*callee, &expr.ty, &target.result)? {
+                    if target.result_borrow.is_none()
+                        && !self.same_form_there(*callee, &expr.ty, &target.result)?
+                    {
                         return None;
                     }
                     let returned = self.passing_width(&expr.ty)?;
@@ -1042,8 +1053,12 @@ impl Context<'_> {
                     if inside_loop(body, id) {
                         return None;
                     }
-                    let (bits, _) = self.owned_array(&expr.ty)?;
-                    let bytes = u64::from(bits / 8) * u64::from(*count);
+                    let element_ty = body.expressions[*element as usize].ty;
+                    let (size, fields) = match self.memory_element(&element_ty) {
+                        Some((bits, signed)) => (u64::from(bits / 8), vec![(0, bits, signed)]),
+                        None => self.memory_record(&element_ty)?,
+                    };
+                    let bytes = size.checked_mul(u64::from(*count))?;
                     let mut slots = self.slots.borrow_mut();
                     slots.push(format!(
                         "    %slotn{id} = llvm.mlir.constant({bytes} : i64) : i64"
@@ -1053,14 +1068,10 @@ impl Context<'_> {
                     ));
                     drop(slots);
                     let value = values.get(*element as usize)?.clone()?;
-                    let stored = if bits == 64 {
-                        value
-                    } else {
-                        ops.push(format!(
-                            "    %fill{id} = arith.trunci {value} : i64 to i{bits}"
-                        ));
-                        format!("%fill{id}")
-                    };
+                    let stored: Vec<_> = value.split(", ").collect();
+                    if stored.len() != fields.len() {
+                        return None;
+                    }
                     ops.push(format!("    %flb{id} = arith.constant 0 : index"));
                     ops.push(format!("    %fub{id} = arith.constant {count} : index"));
                     ops.push(format!("    %fst{id} = arith.constant 1 : index"));
@@ -1070,10 +1081,25 @@ impl Context<'_> {
                     ops.push(format!(
                         "      %fix{id} = arith.index_cast %fi{id} : index to i64"
                     ));
-                    ops.push(format!("      %fat{id} = llvm.getelementptr %slot{id}[%fix{id}] : (!llvm.ptr, i64) -> !llvm.ptr, i{bits}"));
+                    ops.push(format!("      %fsz{id} = arith.constant {size} : i64"));
                     ops.push(format!(
-                        "      llvm.store {stored}, %fat{id} : i{bits}, !llvm.ptr"
+                        "      %foff{id} = arith.muli %fix{id}, %fsz{id} : i64"
                     ));
+                    ops.push(format!("      %fat{id} = llvm.getelementptr %slot{id}[%foff{id}] : (!llvm.ptr, i64) -> !llvm.ptr, i8"));
+                    for (k, ((offset, bits, _), stored)) in fields.iter().zip(stored).enumerate() {
+                        let address = self.field_address(id, k, &format!("%fat{id}"), *offset, ops);
+                        let value = if *bits == 64 {
+                            stored.to_owned()
+                        } else {
+                            ops.push(format!(
+                                "      %fill{id}_{k} = arith.trunci {stored} : i64 to i{bits}"
+                            ));
+                            format!("%fill{id}_{k}")
+                        };
+                        ops.push(format!(
+                            "      llvm.store {value}, {address} : i{bits}, !llvm.ptr"
+                        ));
+                    }
                     ops.push("    }".to_owned());
                     ops.push(format!(
                         "    %arr{id} = llvm.ptrtoint %slot{id} : !llvm.ptr to i64"
@@ -1085,17 +1111,12 @@ impl Context<'_> {
                         return None;
                     };
                     let element = *self.file.instances.get(array as usize)?.arguments.first()?;
-                    let (bits, _) = self.memory_element(&element)?;
                     let address = values.get(*base as usize)?.clone()?;
                     let start = values.get(*start as usize)?.clone()?;
+                    let (size, _) = typecheck::layout_in_file(self.file, element)?;
+                    let moved = self.record_address(id, &address, &start, size, ops);
                     ops.push(format!(
-                        "    %sbase{id} = llvm.inttoptr {address} : i64 to !llvm.ptr"
-                    ));
-                    ops.push(format!(
-                        "    %smoved{id} = llvm.getelementptr %sbase{id}[{start}] : (!llvm.ptr, i64) -> !llvm.ptr, i{bits}"
-                    ));
-                    ops.push(format!(
-                        "    %sint{id} = llvm.ptrtoint %smoved{id} : !llvm.ptr to i64"
+                        "    %sint{id} = llvm.ptrtoint {moved} : !llvm.ptr to i64"
                     ));
                     Some(format!("%sint{id}"))
                 }

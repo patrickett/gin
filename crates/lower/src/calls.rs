@@ -23,11 +23,17 @@ impl Context<'_> {
             return None;
         }
         // A result holding owned arrays is given back in slots of this function's.
-        let slots_wanted = match callee {
-            CheckedSourceCallee::Dependency { dependency, .. } if self.module_world_differs() => {
-                self.dependency(dependency)?.array_slots(&target.result)?
+        let slots_wanted = if target.result_borrow.is_some() {
+            Vec::new()
+        } else {
+            match callee {
+                CheckedSourceCallee::Dependency { dependency, .. }
+                    if self.module_world_differs() =>
+                {
+                    self.dependency(dependency)?.array_slots(&target.result)?
+                }
+                _ => self.array_slots(&target.result)?,
             }
-            _ => self.array_slots(&target.result)?,
         };
         for (_, bytes) in &slots_wanted {
             let mut slots = self.slots.borrow_mut();
