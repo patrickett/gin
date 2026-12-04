@@ -50,6 +50,8 @@ CallerSaved has
     x17 Word
     #register('lr')
     link Word
+    #register('nzcv')
+    flags Word
 
 #instruction('bl $target')
 branch_link(target, input Type, output Type, inputs input) output
@@ -133,16 +135,18 @@ fn ginc(root: &Path, emit: &[&str]) -> String {
 }
 
 #[test]
-fn a_call_is_one_inline_instruction_with_no_clobber_list_and_no_signature() {
+fn a_call_is_one_inline_instruction_with_no_register_clobbers_and_no_signature() {
     let (_, mlir) = run("#entry\nstart() in 0 to 255:\n    put(72)\n    return 0\n");
     assert!(mlir.contains("llvm.func @putchar()"), "{mlir}");
-    assert!(mlir.contains("\"bl ${19}\""), "{mlir}");
+    assert!(mlir.contains("\"bl ${20}\""), "{mlir}");
     assert!(mlir.contains("={lr}"), "{mlir}");
+    assert!(mlir.contains("={nzcv}"), "{mlir}");
     assert!(
         !mlir.contains("~{x"),
         "registers are outputs, not clobbers: {mlir}"
     );
     assert!(!mlir.contains("~{lr}"), "{mlir}");
+    assert!(!mlir.contains("~{cc}"), "the flags are a register: {mlir}");
 }
 
 #[test]

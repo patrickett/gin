@@ -43,6 +43,8 @@ CallerSaved has
     x17 Word
     #register('lr')
     link Word
+    #register('nzcv')
+    flags Word
 
 #unrestricted
 One has

@@ -10,8 +10,9 @@
 //! wrapping domain emits arithmetic. At a `#instruction` boundary a record of `#register`
 //! fields is the register list of one `llvm.inline_asm`. The compiler knows no register, ABI or
 //! instruction here: every name comes from Gin, and LLVM refuses an unknown register
-//! because each one is a constraint on an operand. There is never a clobber list, whose
-//! unknown names LLVM ignores silently; what an instruction destroys is an output.
+//! because each one is a constraint on an operand. No register is ever a clobber, whose
+//! unknown names LLVM ignores silently: what an instruction destroys, the flags included, is an
+//! output. Only memory is clobbered, by every instruction.
 
 mod arithmetic;
 mod calls;

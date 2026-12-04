@@ -136,7 +136,7 @@ impl Context<'_> {
             operands.push(values.get(*field as usize)?.clone()?);
             types.push("i64".to_owned());
         }
-        constraints.extend(["~{memory}".to_owned(), "~{cc}".to_owned()]);
+        constraints.push("~{memory}".to_owned());
         // `;` separates instructions in the text, and each goes on its own line: a newline is
         // what every assembler accepts, and some (Apple's) read `;` as a comment. The text
         // sits in an MLIR string, where a quote and a newline are written as their codes.
