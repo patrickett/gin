@@ -621,9 +621,9 @@ fn join(arena: &[CheckedSourceBodyExpr], nodes: impl Iterator<Item = u32>) -> Op
 /// Nodes a single fold may evaluate before the call is left as a call.
 const FOLD_FUEL: u64 = 10_000;
 
-struct TableBodies<'m> {
-    functions: &'m [Option<Rc<calls::Function>>],
-    remap: Option<&'m [usize]>,
+pub(super) struct TableBodies<'m> {
+    pub(super) functions: &'m [Option<Rc<calls::Function>>],
+    pub(super) remap: Option<&'m [usize]>,
 }
 
 impl eval::BodyResolver for TableBodies<'_> {
@@ -766,6 +766,11 @@ impl<'a> Checker<'a> {
         parameter_count: usize,
     ) -> Option<CheckedSourceBody> {
         let body = binding.value.as_ref()?;
+        // The code of machine code is its own body: the value, not the function type it is given.
+        let written = match diagnostics::code_binding(binding) {
+            Some((code, _, _)) if self.proof.code_part => code,
+            _ => &body.expression,
+        };
         let mut expressions = Vec::new();
         let mut scope = Vec::new();
         self.recording_effects = false;
@@ -833,18 +838,12 @@ impl<'a> Checker<'a> {
             self.recording_mutated.push(name);
             self.recording_output_types.push(ty);
         }
-        let root = self.record_expr(
-            &body.expression,
-            parameter_count,
-            0,
-            &mut expressions,
-            &mut scope,
-        )?;
+        let root = self.record_expr(written, parameter_count, 0, &mut expressions, &mut scope)?;
         // A value written straight as the body is returned, so it converts like a return.
-        let root = match (&body.expression.value, self.recording_result) {
+        let root = match (&written.value, self.recording_result) {
             (Expr::Block(_), _) | (_, None) => root,
             (_, Some(result)) => {
-                self.record_result(root, result, body.expression.span_id, &mut expressions)?
+                self.record_result(root, result, written.span_id, &mut expressions)?
             }
         };
         let outputs = match self.recording_outputs.take() {
@@ -2706,6 +2705,13 @@ impl<'a> Checker<'a> {
                 },
                 SourceType::Aggregate { .. } | SourceType::Sum { .. },
             ) => {
+                // A record of a known type is that type, whichever module's table evaluated it.
+                let schema = match ty {
+                    SourceType::Aggregate { id } => {
+                        &(self.module.instances.get(id as usize)?.schema() as u32)
+                    }
+                    _ => schema,
+                };
                 // A sum holds one of its members: the node is typed as that member.
                 let ty = self.recorded_instance(*schema as usize)?;
                 let fields = &self.module.layouts.get(*schema as usize)?.schema.fields;
@@ -2725,6 +2731,26 @@ impl<'a> Checker<'a> {
                         schema: *schema,
                         fields: ids,
                     },
+                ))
+            }
+            (eval::Evaluated::Array(values), SourceType::Array { id }) => {
+                let instance = self.module.instances.get(id as usize)?;
+                let CheckedSourceInstanceHead::Array { extent } = instance.head else {
+                    return None;
+                };
+                if extent as usize != values.len() {
+                    return None;
+                }
+                let element = *instance.arguments.first()?;
+                let elements = values
+                    .iter()
+                    .map(|value| self.push_value(value, element, span, arena))
+                    .collect::<Option<Vec<_>>>()?;
+                Some(push(
+                    arena,
+                    span,
+                    ty,
+                    CheckedSourceBodyKind::ArrayLiteral { elements },
                 ))
             }
             _ => None,

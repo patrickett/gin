@@ -655,6 +655,12 @@ impl<'syntax> Lookup<'syntax> {
             Expr::Query { name, .. } => self.name(index, name),
             Expr::Case { name, .. } => self.expression(index, name),
             Expr::Within { range, .. } => self.expression(index, range),
+            Expr::FunctionType { parameters, result } => {
+                self.add(index, Kind::ParameterList(parameters), parameters.span_id);
+                if let Some(result) = result {
+                    self.add(index, Kind::Annotation(result), result.span_id);
+                }
+            }
             Expr::Literal(_) | Expr::Hole | Expr::Missing => {}
         }
     }

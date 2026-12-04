@@ -119,6 +119,46 @@ pub(super) struct FunctionDeclaration<'a> {
     pub trait_result: Option<&'a Expression>,
     /// The trait whose bodiless method this is: the signature a call through a bound reads.
     pub abstract_trait: Option<&'a TypeDeclaration>,
+    /// This declares the code of a binding that is machine code, not the binding itself.
+    pub code_part: bool,
+}
+
+pub(super) use super::CODE_SUFFIX;
+
+/// What `write: code as (file Word) Word` writes: the code, then the parameters and result of
+/// the function type it is given.
+pub(super) type CodeBinding<'a> = (
+    &'a Expression,
+    &'a Spanned<Vec<Spanned<ast::Parameter>>>,
+    Option<&'a Spanned<Annotation>>,
+);
+
+/// A binding whose value is code given a function type: a function that is machine code.
+pub(super) fn code_binding(binding: &Binding) -> Option<CodeBinding<'_>> {
+    if binding.parameters.is_some() || binding.annotation.is_some() {
+        return None;
+    }
+    let value = binding.value.as_ref()?;
+    if value.operator.value != BindingOperator::Colon {
+        return None;
+    }
+    let Expr::Cast { value, target, .. } = &value.expression.value else {
+        return None;
+    };
+    let Expr::FunctionType { parameters, result } = &target.value else {
+        return None;
+    };
+    Some((value, parameters, result.as_deref()))
+}
+
+/// The parameters a function declares: in its header, or in the function type its code is given.
+pub(super) fn declared_parameters(
+    binding: &Binding,
+) -> Option<&Spanned<Vec<Spanned<ast::Parameter>>>> {
+    binding
+        .parameters
+        .as_ref()
+        .or_else(|| code_binding(binding).map(|(_, parameters, _)| parameters))
 }
 
 /// Every parameterised `has` member is a method of the type, whether or not it takes

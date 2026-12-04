@@ -549,8 +549,8 @@ fn bounds(verdict: &mut Verdict, old: &Node, new: &Node) {
 
 fn function(verdict: &mut Verdict, old: &[Node], new: &[Node]) {
     let (Ok(s), Ok(t)) = (
-        record(&old[1], SIGNATURE, 11),
-        record(&new[1], SIGNATURE, 11),
+        record(&old[1], SIGNATURE, 12),
+        record(&new[1], SIGNATURE, 12),
     ) else {
         verdict.say(Compatibility::Unknown, "malformed signature");
         return;
@@ -567,6 +567,7 @@ fn function(verdict: &mut Verdict, old: &[Node], new: &[Node]) {
     breaking(verdict, 6, "parameters changed");
     breaking(verdict, 7, "`mut` parameters changed");
     breaking(verdict, 10, "result type changed");
+    breaking(verdict, 11, "machine code changed");
     if s[8] != t[8] {
         verdict.say(Compatibility::Breaking, "generic parameters changed");
     } else {

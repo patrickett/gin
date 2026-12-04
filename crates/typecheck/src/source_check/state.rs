@@ -47,6 +47,8 @@ pub(super) struct ModuleState<'a> {
     pub(super) imported_names: std::collections::HashMap<symbols::Sym, usize>,
     /// Functions marked `#instruction`, with their mnemonics.
     pub(super) instructions: Vec<(&'a Binding, String)>,
+    /// The machine code each `write: code as ...` folds to: (the function, its code).
+    pub(super) codes: Vec<(usize, MachineCode)>,
     /// Variants a union declared itself: (union schema, bare name, layout). Not in
     /// `type_names`: a variant is found through its union.
     pub(super) union_variants: Vec<(usize, &'a str, usize)>,
@@ -147,6 +149,9 @@ pub(super) struct ProofState<'a> {
     /// The method being checked is a trait default, so its result type is inferred from
     /// the value it returns rather than written (the type is not known to the trait).
     pub(super) infer_result: bool,
+    /// The function being checked is the code of a function that is machine code
+    /// (`write: code as (...) ...`): its body is that code, a value worked out while compiling.
+    pub(super) code_part: bool,
     /// The result a provided trait gives this method: the argument written for the trait's
     /// result parameter (`Add(IntegerResult)`), against which the method's result is checked.
     pub(super) trait_result: Option<&'a Expression>,

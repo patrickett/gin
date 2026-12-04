@@ -1,4 +1,7 @@
-use crate::{Binding, BindingOperator, Name, PrefixedType, RefinementPredicate, SpanId, Spanned};
+use crate::{
+    Annotation, Binding, BindingOperator, Name, Parameter, PrefixedType, RefinementPredicate,
+    SpanId, Spanned,
+};
 
 /// An expression and the span of the complete source expression.
 pub type Expression = Spanned<Expr>;
@@ -63,6 +66,12 @@ pub enum Expr {
         value: Box<Expression>,
         as_keyword: SpanId,
         target: Box<Expression>,
+    },
+    /// `(file Word, length Word) Word`, written as the target of `as`: the type of a function
+    /// with these parameters and this result. No result is a function that returns nothing.
+    FunctionType {
+        parameters: Spanned<Vec<Spanned<Parameter>>>,
+        result: Option<Box<Spanned<Annotation>>>,
     },
     /// Parentheses remain present rather than being discarded during parsing.
     Group(Box<Expression>),

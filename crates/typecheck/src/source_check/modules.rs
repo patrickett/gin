@@ -2,7 +2,10 @@
 //! module's own functions are, as shared immutable data, so an importer can evaluate a call
 //! whose arguments are all known (the compile-time evaluation rule) instead of emitting it.
 use super::*;
-use diagnostics::{DiagnosticResult, FunctionDeclaration};
+use diagnostics::{CODE_SUFFIX, DiagnosticResult, FunctionDeclaration};
+
+/// How much evaluation the code of one machine-code function may take.
+const CODE_FUEL: u64 = 1 << 20;
 
 /// An immutable, body-verified dependency capsule. Raw checked-file data cannot create one.
 #[derive(Debug)]
@@ -215,6 +218,7 @@ fn check_files(
     let graph = checker.call_graph(&bindings)?;
     checker.check_bodies(&bindings, &graph, limits.parameters_max)?;
     checker.entry_contract(&bindings)?;
+    checker.fold_codes(&bindings)?;
     let traits = checker.exported_traits(files.len(), name)?;
     let mut module = checker.finish_module(name, bindings.len(), dependencies)?;
     module.traits = traits;
@@ -689,7 +693,26 @@ impl<'a> Checker<'a> {
                     provided: false,
                     trait_result: None,
                     abstract_trait: None,
+                    code_part: false,
                 });
+                // Its code is worked out like a constant: a function of nothing, never called.
+                if diagnostics::code_binding(binding).is_some() {
+                    self.module.function_names.push((
+                        format!("{}{CODE_SUFFIX}", binding.name.value),
+                        bindings.len(),
+                    ));
+                    self.module.functions.push(None);
+                    bindings.push(FunctionDeclaration {
+                        binding,
+                        span: item.span_id,
+                        receiver: None,
+                        infix: None,
+                        provided: false,
+                        trait_result: None,
+                        abstract_trait: None,
+                        code_part: true,
+                    });
+                }
             }
             _ => return Err(SourceCheckError::Unsupported),
         }
@@ -752,6 +775,7 @@ impl<'a> Checker<'a> {
                         provided: false,
                         trait_result: None,
                         abstract_trait: Some(declaration),
+                        code_part: false,
                     });
                 }
             }
@@ -1156,6 +1180,7 @@ impl<'a> Checker<'a> {
             provided,
             trait_result,
             abstract_trait: None,
+            code_part: false,
         });
         Ok(())
     }
@@ -1508,6 +1533,7 @@ impl<'a> Checker<'a> {
                 exports.push((name, Export::Type(index)));
             }
         }
+        let mut codes = std::mem::take(&mut self.module.codes);
         let mut functions = Vec::new();
         let mut checked_functions = Vec::new();
         let mut bodies = Vec::new();
@@ -1519,6 +1545,9 @@ impl<'a> Checker<'a> {
                 .take()
                 .ok_or(SourceCheckError::MissingBody)?;
             let mut function = Rc::try_unwrap(function).map_err(|_| SourceCheckError::Malformed)?;
+            if let Some(at) = codes.iter().position(|(target, _)| *target == index) {
+                function.signature.code = Some(codes.swap_remove(at).1);
+            }
             function.signature.provided_by = self
                 .module
                 .provided_from
@@ -1594,6 +1623,113 @@ impl<'a> Checker<'a> {
                 ..homes::Homes::default()
             },
             traits: Vec::new(),
+        })
+    }
+
+    /// The machine code of each `write: code as ...` of this module, worked out from the code's
+    /// recorded body and kept for the function that is that code.
+    pub(super) fn fold_codes(
+        &mut self,
+        bindings: &[FunctionDeclaration<'a>],
+    ) -> DiagnosticResult<()> {
+        for (index, declaration) in bindings.iter().enumerate() {
+            if !declaration.code_part {
+                continue;
+            }
+            let span = declaration.binding.name.span_id;
+            let name = declaration.binding.name.value.as_str();
+            let code = self
+                .fold_code(index, name)
+                .map_err(|error| self.failure(error, span))?;
+            self.module.codes.push((index - 1, code));
+        }
+        Ok(())
+    }
+
+    /// The code part at `index` evaluated and read as machine code.
+    fn fold_code(&mut self, index: usize, name: &str) -> Result<MachineCode> {
+        let unknown = |checker: &mut Self| {
+            let detail = format!("the code of `{name}` is not known while compiling");
+            checker.explain(SourceCheckError::Unsupported, detail)
+        };
+        let function = self.module.functions[index]
+            .clone()
+            .ok_or(SourceCheckError::Malformed)?;
+        let Some(body) = function.body.as_deref() else {
+            return Err(unknown(self));
+        };
+        let resolver = body::TableBodies {
+            functions: &self.module.functions,
+            remap: None,
+        };
+        let mut fuel = CODE_FUEL;
+        let value = eval::evaluate_value(body, &[], &resolver, &mut fuel);
+        self.charge((CODE_FUEL - fuel) as usize)?;
+        let Some(value) = value else {
+            return Err(unknown(self));
+        };
+        self.machine_code(&value).ok_or_else(|| {
+            let detail = format!(
+                "the code of `{name}` is not machine code: a record of its bytes and then of the registers that take its arguments, give its results and that it may change"
+            );
+            self.explain(SourceCheckError::Type, detail)
+        })
+    }
+
+    /// `Code(bytes: [...], calls: Convention(arguments: [...], results: [...], destroyed: [...]))`
+    /// read by position: each byte a number, each register a text case, which is its name.
+    fn machine_code(&self, value: &eval::Evaluated) -> Option<MachineCode> {
+        use eval::Evaluated;
+        let number = |value: &Evaluated| match value {
+            Evaluated::Integer(number) => Some(*number),
+            Evaluated::Record { fields, .. } => match fields.as_slice() {
+                [Evaluated::Integer(number)] => Some(*number),
+                _ => None,
+            },
+            _ => None,
+        };
+        let register = |value: &Evaluated| match value {
+            Evaluated::Record { schema, fields } if fields.is_empty() => {
+                match &self
+                    .module
+                    .layouts
+                    .get(*schema as usize)?
+                    .schema
+                    .discriminant
+                {
+                    Some(Discriminant::Text(name)) => Some(name.clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let array = |value: &'_ Evaluated| match value {
+            Evaluated::Array(elements) => Some(elements.clone()),
+            _ => None,
+        };
+        let Evaluated::Record { fields, .. } = value else {
+            return None;
+        };
+        let [bytes, calls] = fields.as_slice() else {
+            return None;
+        };
+        let Evaluated::Record { fields: calls, .. } = calls else {
+            return None;
+        };
+        let [arguments, results, destroyed] = calls.as_slice() else {
+            return None;
+        };
+        let registers = |value: &Evaluated| -> Option<Vec<String>> {
+            array(value)?.iter().map(register).collect()
+        };
+        Some(MachineCode {
+            bytes: array(bytes)?
+                .iter()
+                .map(|byte| num_traits::ToPrimitive::to_u8(&number(byte)?))
+                .collect::<Option<_>>()?,
+            arguments: registers(arguments)?,
+            results: registers(results)?,
+            destroyed: registers(destroyed)?,
         })
     }
 

@@ -2,7 +2,7 @@
 use super::*;
 use aggregates::EvalTask;
 use contracts::Constraint;
-use diagnostics::{DiagnosticResult, FunctionDeclaration};
+use diagnostics::{CODE_SUFFIX, DiagnosticResult, FunctionDeclaration};
 
 /// The names a place is reached by, root first: `a.b.c` is `[a, b, c]`.
 fn place_path(expression: &Expression) -> Option<Vec<&str>> {
@@ -137,8 +137,11 @@ impl<'a> Checker<'a> {
     ) -> Result<Function> {
         // A parameter that only adds a bound to the receiver's type parameter is no role.
         let added = std::mem::take(&mut self.proof.added_bounds);
-        let written: Vec<&Spanned<ast::Parameter>> = binding
-            .parameters
+        let declared = match self.proof.code_part {
+            true => None,
+            false => diagnostics::declared_parameters(binding),
+        };
+        let written: Vec<&Spanned<ast::Parameter>> = declared
             .iter()
             .flat_map(|p| &p.value)
             .filter(|p| {
@@ -212,11 +215,13 @@ impl<'a> Checker<'a> {
                     self.module.layouts[schema].schema.name, binding.name.value
                 )
             }
+            _ if self.proof.code_part => format!("{}{CODE_SUFFIX}", binding.name.value),
             _ => binding.name.value.clone(),
         };
         let signature = CheckedSourceFunction {
             provided_by: None,
             instruction: self.instruction_of(binding),
+            code: None,
             literals: self
                 .proof
                 .literals
@@ -1289,7 +1294,9 @@ impl<'a> Checker<'a> {
     ) -> DiagnosticResult<()> {
         self.proof.infix = binding.infix;
         // A constant that is not an integer is a function of nothing, its type inferred.
-        self.proof.infer_result = binding.provided || constants::is_constant(binding.binding);
+        self.proof.infer_result =
+            binding.provided || binding.code_part || constants::is_constant(binding.binding);
+        self.proof.code_part = binding.code_part;
         self.proof.trait_result = binding.trait_result;
         self.proof.abstract_trait = binding.abstract_trait;
         self.proof.receiver = match binding.receiver {
@@ -1318,6 +1325,9 @@ impl<'a> Checker<'a> {
                 "{}.{}",
                 self.module.schemas[schema].name.value, binding.binding.name.value
             ),
+            (None, None) if binding.code_part => {
+                format!("{}{CODE_SUFFIX}", binding.binding.name.value)
+            }
             (None, None) => binding.binding.name.value.clone(),
         };
         let function = self

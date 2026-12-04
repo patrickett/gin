@@ -342,6 +342,27 @@ pub enum CheckedSourceInstanceHead {
     Sequence,
 }
 
+/// The name the code of `write: code as ...` is checked under: no written name can reach it.
+pub const CODE_SUFFIX: &str = "#code";
+
+impl CheckedSourceFunction {
+    /// Whether this is only the code of a function that is machine code: worked out while
+    /// compiling, never run.
+    pub fn is_code_source(&self) -> bool {
+        self.name.ends_with(CODE_SUFFIX)
+    }
+}
+
+/// Machine code that a Gin value worked out while compiling: its bytes, and the registers a
+/// call puts its arguments in, takes its results from, and lets it change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MachineCode {
+    pub bytes: Vec<u8>,
+    pub arguments: Vec<String>,
+    pub results: Vec<String>,
+    pub destroyed: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedSourceFunction {
     /// The trait this method came from, when a provided trait added it to its type rather than
@@ -352,6 +373,9 @@ pub struct CheckedSourceFunction {
     /// `#instruction('bl $target')`: this function has no body and is that machine
     /// instruction. `$name` places the compile-time text a call gives for `name`.
     pub instruction: Option<String>,
+    /// `write: code as (file Word) Word`: this function has no body and is these bytes, run in
+    /// place at each call with the registers its code names.
+    pub code: Option<MachineCode>,
     /// The unannotated parameters of an instruction function, in order: each is a symbol
     /// supplied as compile-time text at every call.
     pub literals: Vec<String>,
@@ -1017,9 +1041,11 @@ impl<'a> Checker<'a> {
         let mut result = if let Some((sum, _)) = &own {
             Some(*sum)
         } else {
+            let code = diagnostics::code_binding(binding).filter(|_| !self.proof.code_part);
             binding
                 .annotation
                 .as_ref()
+                .or(code.and_then(|(_, _, result)| result))
                 .map(|a| self.result_annotation(a))
                 .transpose()?
         };
@@ -1075,6 +1101,15 @@ impl<'a> Checker<'a> {
             }
             return self.instruction_interface(checked_parameters, result);
         }
+        // Machine code: what its function type says is all a caller may rely on. The code itself
+        // is checked as a function of its own.
+        let code = diagnostics::code_binding(binding);
+        if !self.proof.code_part && code.is_some() {
+            return self.instruction_interface(
+                checked_parameters,
+                Some(result.unwrap_or(SourceType::Unit)),
+            );
+        }
         let parameter_count = self.proof.names.len();
         if self.proof.abstract_trait.is_some() && binding.value.is_none() {
             // Only the signature is known; a call consumes its owners and yields the result.
@@ -1098,7 +1133,11 @@ impl<'a> Checker<'a> {
         )?;
         self.contract_entry(binding, parameter_count)?;
         self.proof.result_expected = result;
-        let returned = self.body(&body.expression, result)?;
+        let expression = match code {
+            Some((code, _, _)) if self.proof.code_part => code,
+            _ => &body.expression,
+        };
+        let returned = self.body(expression, result)?;
         self.proof.returned = false;
         if let Some(value) = returned {
             self.return_guard(value)?;
@@ -1319,7 +1358,11 @@ impl<'a> Checker<'a> {
         binding: &'a Binding,
         parameters_max: u32,
     ) -> Result<Vec<SourceType>> {
-        let Some(parameters) = binding.parameters.as_ref() else {
+        let declared = match self.proof.code_part {
+            true => None,
+            false => diagnostics::declared_parameters(binding),
+        };
+        let Some(parameters) = declared else {
             return Ok(Vec::new());
         };
         self.span(parameters.span_id)?;

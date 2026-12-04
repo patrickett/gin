@@ -246,6 +246,7 @@ impl<'a> World<'a> {
             // Templates are lowered per instance; an instruction is applied where it is called.
             if !function.type_parameters.is_empty()
                 || function.instruction.is_some()
+                || function.is_code_source()
                 || function.result == SourceType::Text
                 || function.parameters.contains(&SourceType::Text)
             {

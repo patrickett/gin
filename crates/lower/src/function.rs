@@ -388,6 +388,9 @@ pub(crate) fn compile_time_only(
     file: &typecheck::CheckedSourceFile,
     function: &CheckedSourceFunction,
 ) -> bool {
+    if function.is_code_source() || function.code.is_some() {
+        return true;
+    }
     let holds_text = |ty: &SourceType| match ty {
         SourceType::Text => true,
         SourceType::Aggregate { id } => file

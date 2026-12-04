@@ -410,10 +410,14 @@ impl Run<'_> {
                     .map(|element| known(values, *element).cloned())
                     .collect::<Option<_>>()?,
             )),
+            CheckedSourceBodyKind::RepeatArray { element, count } => {
+                let element = known(values, *element)?;
+                Some(Evaluated::Array(vec![element.clone(); *count as usize]))
+            }
             // Bytes in memory are not a compile-time value.
-            CheckedSourceBodyKind::TextBytes { .. }
-            | CheckedSourceBodyKind::SubArray { .. }
-            | CheckedSourceBodyKind::RepeatArray { .. } => None,
+            CheckedSourceBodyKind::TextBytes { .. } | CheckedSourceBodyKind::SubArray { .. } => {
+                None
+            }
             CheckedSourceBodyKind::CallOut { call, index } => self
                 .outs
                 .get(*call as usize)?

@@ -1708,6 +1708,12 @@ fn check_expression<'a>(
                 work.push(Work::Statement(span, statement));
             }
         }
+        Expr::FunctionType { parameters, result } => {
+            check_parameters(file, span, parameters, work);
+            if let Some(result) = result {
+                work.push(Work::Annotation(span, result));
+            }
+        }
     }
 }
 

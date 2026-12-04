@@ -179,6 +179,7 @@ const FACT_OFFSET: u64 = 154;
 const FACT_RELATION: u64 = 155;
 const K_ELEMENT_BORROW: u64 = 156;
 const K_ARRAY_LITERAL: u64 = 157;
+const MACHINE_CODE: u64 = 158;
 
 /// The readable name of a record tag, for [`dump_artifact`].
 pub fn artifact_tag_name(tag: u64) -> Option<&'static str> {
@@ -263,6 +264,7 @@ pub fn artifact_tag_name(tag: u64) -> Option<&'static str> {
         K_LOAD => "load",
         K_ELEMENT_BORROW => "element-borrow",
         K_ARRAY_LITERAL => "array-literal",
+        MACHINE_CODE => "machine-code",
         K_STORE => "store",
         K_WIDEN => "widen",
         K_LOOP => "loop",
@@ -857,6 +859,22 @@ impl<'m> Table<'m> {
                         .collect(),
                 ),
                 self.ty(s.result),
+                Node::option(s.code.as_ref(), |code| {
+                    Node::record(
+                        MACHINE_CODE,
+                        vec![
+                            Node::List(
+                                code.bytes
+                                    .iter()
+                                    .map(|byte| Node::Int(I256::from(*byte)))
+                                    .collect(),
+                            ),
+                            texts(&code.arguments),
+                            texts(&code.results),
+                            texts(&code.destroyed),
+                        ],
+                    )
+                }),
             ],
         );
         let parameters = function
@@ -2407,10 +2425,21 @@ impl Build<'_> {
 
     fn function(&self, node: &Node, which: Which) -> Result<(String, Function), ArtifactError> {
         let fields = record(node, FUNCTION, 14)?;
-        let s = record(&fields[1], SIGNATURE, 11)?;
+        let s = record(&fields[1], SIGNATURE, 12)?;
         let signature = CheckedSourceFunction {
             provided_by: optional(&s[0], string)?,
             instruction: optional(&s[1], string)?,
+            code: optional(&s[11], |node| {
+                let parts = record(node, MACHINE_CODE, 4)?;
+                Ok(MachineCode {
+                    bytes: each(&parts[0], |byte| {
+                        u8::try_from(small(byte)?).map_err(|_| shape("machine code byte"))
+                    })?,
+                    arguments: each(&parts[1], string)?,
+                    results: each(&parts[2], string)?,
+                    destroyed: each(&parts[3], string)?,
+                })
+            })?,
             literals: each(&s[2], string)?,
             infix: optional(&s[3], dec_infix)?,
             private: boolean(&s[4])?,

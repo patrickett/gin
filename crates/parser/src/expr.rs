@@ -483,6 +483,11 @@ impl Cursor<'_, '_> {
             Some(Token::For | Token::While) if frame.needs_operand() => {
                 self.open_loop(frames, end)?;
             }
+            Some(Token::ParenOpen)
+                if frame.needs_operand() && self.function_type_follows(frame) =>
+            {
+                self.parse_function_type(frame)?;
+            }
             Some(Token::ParenOpen) => self.open_expression(frames)?,
             Some(Token::BracketOpen) if frame.needs_operand() => self.open_array(frames)?,
             Some(Token::ColonSemi)
@@ -785,6 +790,52 @@ impl Cursor<'_, '_> {
             span: self.current_span(),
         }
         .into())
+    }
+
+    /// Whether the `(` after `as` opens the parameters of a function type: `()` or a name and
+    /// then its type, never an expression in parentheses.
+    fn function_type_follows(&self, frame: &Frame) -> bool {
+        let after_cast = frame
+            .operators
+            .last()
+            .is_some_and(|operator| matches!(operator.value, ReductionOperator::Cast));
+        after_cast
+            && match self.peek(1) {
+                Some(Token::ParenClose) => true,
+                Some(Token::Id) => matches!(
+                    self.peek(2),
+                    Some(
+                        Token::Id
+                            | Token::Tag
+                            | Token::In
+                            | Token::Ref
+                            | Token::Mut
+                            | Token::BracketOpen
+                    )
+                ),
+                _ => false,
+            }
+    }
+
+    /// `(file Word, length Word) Word`: parameters as a function declares them, then its result.
+    fn parse_function_type(&mut self, frame: &mut Frame) -> ParseResult<()> {
+        let parameters = self.parse_parameters(false)?;
+        let start = parameters.span_id;
+        let result = self.parse_optional_annotation(false)?;
+        let end = result.as_ref().map_or(start, |result| result.span_id);
+        let expression = self.node(
+            Expr::FunctionType {
+                parameters,
+                result: result.map(Box::new),
+            },
+            start,
+            end,
+        );
+        frame.values.push(Value {
+            expression,
+            depth: 1,
+        });
+        Ok(())
     }
 
     fn open_expression(&mut self, frames: &mut Vec<Frame>) -> ParseResult<()> {
