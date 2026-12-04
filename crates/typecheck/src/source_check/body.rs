@@ -1590,6 +1590,23 @@ impl<'a> Checker<'a> {
                     CheckedSourceBodyKind::RepeatArray { element, count },
                 ))
             }
+            // A text where the checker found one of a union's text cases: that case.
+            Expr::Literal(LiteralKind::String)
+                if let Some(info) = self.info_of(span)
+                    && let SourceType::Aggregate { id } = info.result =>
+            {
+                let ty = info.result;
+                let schema = self.module.instances[id as usize].schema();
+                Some(push(
+                    arena,
+                    span,
+                    ty,
+                    CheckedSourceBodyKind::Construct {
+                        schema: schema as u32,
+                        fields: Vec::new(),
+                    },
+                ))
+            }
             Expr::Literal(LiteralKind::String) => {
                 let text = quoted(self.literal_text(span)?)?;
                 Some(push(
@@ -3589,6 +3606,44 @@ impl<'a> Checker<'a> {
                         body,
                     });
                 }
+                continue;
+            }
+            // `'active' then`: the text case of that text.
+            if let MatchPattern::Text(literal) = &arm.value.pattern.value {
+                if arm.value.guard.is_some() || !pending.is_empty() {
+                    return None;
+                }
+                let written = self.literal_text(literal.span_id)?;
+                let text = crate::Discriminant::Text(quoted(written)?.to_owned());
+                let suffix = format!(".{written}");
+                let cases = arm_cases
+                    .clone()
+                    .unwrap_or_else(|| self.recorded_variants(subject_ty));
+                let (schema, member_case) = cases.iter().find_map(|member| {
+                    let SourceType::Aggregate { id } = *member else {
+                        return None;
+                    };
+                    let layout = self.module.instances[id as usize].schema();
+                    let schema = &self.module.layouts[layout].schema;
+                    (schema.discriminant.as_ref() == Some(&text) && schema.name.ends_with(&suffix))
+                        .then_some((layout as u32, *member))
+                })?;
+                if known.is_some_and(|member| member != schema)
+                    || known_case.is_some_and(|known| known != member_case)
+                {
+                    continue;
+                }
+                let body =
+                    self.record_expr(&arm.value.body, parameter_count, depth + 1, arena, scope)?;
+                if *scope != outer {
+                    return None;
+                }
+                starts.push(arm_start);
+                arms.push(CheckedSourceMatchArm {
+                    schema,
+                    case: member_case,
+                    body,
+                });
                 continue;
             }
             let MatchPattern::Variant(pattern) = &arm.value.pattern.value else {

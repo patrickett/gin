@@ -322,6 +322,19 @@ impl<'a> Checker<'a> {
                     }
                     // `in 0 to 3`: a range, one of the union's numbers.
                     Expr::Within { .. } if listed => self.declare_number_case(schema),
+                    // `'active'`: a case that carries nothing, named and valued by its text.
+                    Expr::Literal(LiteralKind::String) => {
+                        let name = self.span(context).map_err(|e| self.failure(e, context))?;
+                        let value = self
+                            .discriminant_literal(expression)
+                            .map_err(|error| self.failure(error, context))?;
+                        self.declare_variant(schema, name, true)
+                            .map_err(|error| self.failure(error, context))?;
+                        let layout = self
+                            .own_variant(schema, name)
+                            .ok_or_else(|| self.failure(SourceCheckError::Malformed, context))?;
+                        encoded.push((layout, value, context));
+                    }
                     _ if listed => {
                         let error = self.wrap_advice(expression);
                         return Err(self.failure(error, context));
@@ -1528,7 +1541,8 @@ impl<'a> Checker<'a> {
                 .type_names
                 .binary_search_by(|(other, _)| other.as_str().cmp(name))
                 .is_ok();
-        if resolves || !name.starts_with(|first: char| first.is_ascii_uppercase()) {
+        if resolves || !name.starts_with(|first: char| first.is_ascii_uppercase() || first == '\'')
+        {
             return Ok(());
         }
         let owned = self.module.union_variants.len();
@@ -1827,6 +1841,14 @@ impl<'a> Checker<'a> {
                     self.child(expression.span_id, arguments.span_id)?;
                     let generic = scope.iter().map(|(_, ty)| *ty).collect::<Vec<_>>();
                     variants.push(self.instance(layout, generic)?);
+                }
+                // `'active'`: the case its text named when it was declared.
+                Expr::Literal(LiteralKind::String) => {
+                    let name = self.span(expression.span_id)?;
+                    let layout = self
+                        .own_variant(schema, name)
+                        .ok_or(SourceCheckError::Malformed)?;
+                    variants.push(self.instance(layout, Vec::new())?);
                 }
                 Expr::Within { in_keyword, range } if listed => {
                     self.child(expression.span_id, *in_keyword)?;
@@ -3060,6 +3082,32 @@ impl<'a> Checker<'a> {
                 }
                 continue;
             }
+            // `'active' then`: the text case of that text.
+            if let MatchPattern::Text(literal) = &arm.pattern.value {
+                if guarded {
+                    let detail = "a guard on a text arm is not supported yet".to_owned();
+                    return Err(self.explain(SourceCheckError::Unsupported, detail));
+                }
+                let expected = subject
+                    .sum
+                    .map(|id| SourceType::Sum { id })
+                    .or(Some(active));
+                let case = self
+                    .text_case(literal, expected)?
+                    .ok_or(SourceCheckError::Type)?;
+                self.charge(heads.len() + seen.len() + 1)?;
+                if !heads.contains(&case) || seen.contains(&case) {
+                    return Err(SourceCheckError::Duplicate);
+                }
+                if let Some((owed_schema, owed_path)) = owed.take() {
+                    separated.push((owed_schema, owed_path));
+                }
+                seen.push(case);
+                if case == active {
+                    selected.push(&arm.value);
+                }
+                continue;
+            }
             let MatchPattern::Variant(pattern) = &arm.pattern.value else {
                 return Err(SourceCheckError::Type);
             };
@@ -3327,6 +3375,22 @@ impl<'a> Checker<'a> {
                 ));
                 continue;
             }
+            if let MatchPattern::Text(literal) = &arm.pattern.value {
+                let expected_case = subject
+                    .sum
+                    .map(|id| SourceType::Sum { id })
+                    .or(Some(subject.ty));
+                let ty = self
+                    .text_case(literal, expected_case)?
+                    .ok_or(SourceCheckError::Type)?;
+                pending.push(EvalTask::ValidateArm(
+                    &arm.value,
+                    ty,
+                    expected,
+                    subject.owner,
+                ));
+                continue;
+            }
             let MatchPattern::Variant(pattern) = &arm.pattern.value else {
                 return Err(SourceCheckError::Type);
             };
@@ -3458,6 +3522,55 @@ impl<'a> Checker<'a> {
         let selected = self.choose(arms.len())?;
         pending.push(EvalTask::Expression(&arms[selected].body, expected, false));
         Ok(())
+    }
+
+    /// The case `expression`, a text literal, names among the cases of `expected`: the one
+    /// whose text it is. `None` when nothing expected has text cases; refused when none or
+    /// several of them are that text.
+    pub(super) fn text_case(
+        &mut self,
+        expression: &'a Expression,
+        expected: Option<SourceType>,
+    ) -> Result<Option<SourceType>> {
+        let variants = match expected {
+            Some(SourceType::Sum { id }) => self.sum_variants(id)?,
+            Some(ty @ SourceType::Aggregate { .. }) => vec![ty],
+            _ => return Ok(None),
+        };
+        let text_case = |checker: &Self, ty: &SourceType| match ty {
+            SourceType::Aggregate { id } => {
+                let layout =
+                    &checker.module.layouts[checker.module.instances[*id as usize].schema()];
+                layout.is_case && matches!(layout.schema.discriminant, Some(Discriminant::Text(_)))
+            }
+            _ => false,
+        };
+        if !variants.iter().any(|ty| text_case(self, ty)) {
+            return Ok(None);
+        }
+        let written = self.span(expression.span_id)?;
+        let contents = quoted(written).ok_or(SourceCheckError::Unsupported)?;
+        self.charge(variants.len())?;
+        let named: Vec<SourceType> = variants
+            .into_iter()
+            .filter(|ty| text_case(self, ty))
+            .filter(|ty| {
+                let SourceType::Aggregate { id } = ty else {
+                    return false;
+                };
+                let layout = &self.module.layouts[self.module.instances[*id as usize].schema()];
+                layout.schema.discriminant == Some(Discriminant::Text(contents.to_owned()))
+                    && layout.schema.name.ends_with(&format!(".{written}"))
+            })
+            .collect();
+        match named.as_slice() {
+            [ty] => Ok(Some(*ty)),
+            [] => {
+                let detail = format!("{written} is not one of the texts this type holds");
+                Err(self.explain(SourceCheckError::Type, detail))
+            }
+            _ => Err(SourceCheckError::Type),
+        }
     }
 
     pub(super) fn bare_value(
@@ -4100,9 +4213,10 @@ impl<'a> Checker<'a> {
                 self.materialize_children(subject)?;
                 self.release(subject)?;
             }
-            // A text arm belongs to a case over text, which does not come through here.
+            // A text case carries nothing, so its arm binds nothing and ends the value.
             MatchPattern::Text(_) => {
-                return Err(SourceCheckError::Type);
+                self.materialize_children(subject)?;
+                self.release(subject)?;
             }
         }
         pending.push(EvalTask::Scope(saved, hidden));

@@ -1977,6 +1977,13 @@ impl<'a> Checker<'a> {
                         });
                     }
                 }
+                // `'active'` where a union of text cases is expected: that case.
+                Expr::Literal(LiteralKind::String)
+                    if let Some(ty) = self.text_case(expression, expected)? =>
+                {
+                    self.note_construct(expression, ty);
+                    values.push(self.fresh_value(ty)?);
+                }
                 // `.Name`: a case of the expected type, never a name in scope.
                 Expr::Case { name, .. } => {
                     self.child(expression.span_id, name.span_id)?;
