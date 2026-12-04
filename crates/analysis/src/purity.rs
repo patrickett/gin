@@ -155,6 +155,7 @@ impl Facts<'_> {
                 CheckedSourceBodyKind::Layout { .. } | CheckedSourceBodyKind::TextBytes { .. } => {}
                 CheckedSourceBodyKind::SubArray { base, start } => pending.extend([*base, *start]),
                 CheckedSourceBodyKind::RepeatArray { element, .. } => pending.push(*element),
+                CheckedSourceBodyKind::ArrayLiteral { elements } => pending.extend(elements),
                 CheckedSourceBodyKind::Instruction { .. }
                 | CheckedSourceBodyKind::Load { .. }
                 | CheckedSourceBodyKind::ElementBorrow { .. }

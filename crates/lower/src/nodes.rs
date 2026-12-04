@@ -1106,6 +1106,64 @@ impl Context<'_> {
                     ));
                     Some(format!("%arr{id}"))
                 }
+                // A slot in the entry block, as for `RepeatArray`, each element stored in turn.
+                CheckedSourceBodyKind::ArrayLiteral { elements } => {
+                    if inside_loop(body, id) {
+                        return None;
+                    }
+                    let SourceType::Array { id: array } = expr.ty else {
+                        return None;
+                    };
+                    let element_ty = *self.file.instances.get(array as usize)?.arguments.first()?;
+                    let (size, fields) = match self.memory_element(&element_ty) {
+                        Some((bits, signed)) => (u64::from(bits / 8), vec![(0, bits, signed)]),
+                        None => self.memory_record(&element_ty)?,
+                    };
+                    let bytes = size.checked_mul(elements.len() as u64)?;
+                    let mut slots = self.slots.borrow_mut();
+                    slots.push(format!(
+                        "    %slotn{id} = llvm.mlir.constant({bytes} : i64) : i64"
+                    ));
+                    slots.push(format!(
+                        "    %slot{id} = llvm.alloca %slotn{id} x i8 : (i64) -> !llvm.ptr"
+                    ));
+                    drop(slots);
+                    for (index, element) in elements.iter().enumerate() {
+                        let value = values.get(*element as usize)?.clone()?;
+                        let stored: Vec<_> = value.split(", ").collect();
+                        if stored.len() != fields.len() {
+                            return None;
+                        }
+                        let base = size.checked_mul(index as u64)?;
+                        for (k, ((offset, bits, _), stored)) in
+                            fields.iter().zip(stored).enumerate()
+                        {
+                            let place = index * fields.len() + k;
+                            let address = self.field_address(
+                                id,
+                                place,
+                                &format!("%slot{id}"),
+                                base.checked_add(*offset)?,
+                                ops,
+                            );
+                            let value = if *bits == 64 {
+                                stored.to_owned()
+                            } else {
+                                ops.push(format!(
+                                    "    %fill{id}_{place} = arith.trunci {stored} : i64 to i{bits}"
+                                ));
+                                format!("%fill{id}_{place}")
+                            };
+                            ops.push(format!(
+                                "    llvm.store {value}, {address} : i{bits}, !llvm.ptr"
+                            ));
+                        }
+                    }
+                    ops.push(format!(
+                        "    %arr{id} = llvm.ptrtoint %slot{id} : !llvm.ptr to i64"
+                    ));
+                    Some(format!("%arr{id}"))
+                }
                 CheckedSourceBodyKind::SubArray { base, start } => {
                     let SourceType::Array { id: array } = expr.ty else {
                         return None;

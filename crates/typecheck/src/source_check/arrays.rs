@@ -182,7 +182,9 @@ impl<'a> Checker<'a> {
                 return Err(SourceCheckError::Malformed);
             }
             let children = values.split_off(values.len() - array.elements.len());
-            values.push(self.array_pack(children, element)?);
+            let packed = self.array_pack(children, element)?;
+            self.note_array(expression, packed.ty);
+            values.push(packed);
         } else {
             self.charge(array.elements.len() + 1)?;
             tasks.push(EvalTask::Expression(expression, expected, true));

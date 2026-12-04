@@ -56,6 +56,16 @@ impl<'a> Checker<'a> {
         self.proof.call_info.push((key, info));
     }
 
+    /// The checker built the array `ty` from the elements written at `expression`.
+    pub(in crate::source_check) fn note_array(&mut self, expression: &Expression, ty: SourceType) {
+        let info = CallInfo {
+            types: Vec::new(),
+            result: ty,
+        };
+        let key = (expression.span_id, self.proof.receiver_schema);
+        self.proof.call_info.push((key, info));
+    }
+
     pub(super) fn info_of(&self, span: SpanId) -> Option<&CallInfo> {
         let key = (span, self.proof.receiver_schema);
         self.proof

@@ -262,7 +262,8 @@ fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
         // re-pinned 2026-11-04 ((4539, 30) -> (4484, 30)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // 2026-11-21: origins 4138 -> 4139: the library's generic union keeps its own cases.
         // (4139, 30) -> (4146, 30), 2026-11-28: a summary records the ranges of a record argument's numbers.
-        ("origins", ORIGIN_CLIENT, &library, (4146, 30)),
+        // (4146, 30) -> (4267, 30), 2026-12-04: its `[Number(..), Number(..)]` is recorded.
+        ("origins", ORIGIN_CLIENT, &library, (4267, 30)),
         // re-pinned 2026-11-04 ((7755, 58) -> (7765, 58)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // 2026-11-21: guards 7188 -> 7189: the library's generic union keeps its own cases.
         // (7223, 58) -> (7327, 58), 2026-11-28: a summary records the ranges of a record argument's numbers.

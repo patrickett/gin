@@ -29,6 +29,8 @@ pub enum Evaluated {
         schema: u32,
         fields: Vec<Evaluated>,
     },
+    /// An array's elements, in order.
+    Array(Vec<Evaluated>),
 }
 
 /// Bodies the evaluator may enter when a body calls another function.
@@ -174,7 +176,7 @@ pub fn evaluate_body(
     let arguments: Vec<Evaluated> = arguments.iter().copied().map(Evaluated::Integer).collect();
     match evaluate_value(body, &arguments, resolver, fuel)? {
         Evaluated::Integer(value) => Some(value),
-        Evaluated::Record { .. } | Evaluated::Text(_) => None,
+        Evaluated::Record { .. } | Evaluated::Text(_) | Evaluated::Array(_) => None,
     }
 }
 
@@ -354,18 +356,18 @@ impl Run<'_> {
                 }),
             CheckedSourceBodyKind::Part { bundle, index } => match known(values, *bundle)? {
                 Evaluated::Record { fields, .. } => fields.get(*index as usize).cloned(),
-                Evaluated::Integer(_) | Evaluated::Text(_) => None,
+                Evaluated::Integer(_) | Evaluated::Text(_) | Evaluated::Array(_) => None,
             },
             CheckedSourceBodyKind::Field { record, index } => match known(values, *record)? {
                 Evaluated::Record { fields, .. } => fields.get(*index as usize).cloned(),
-                Evaluated::Integer(_) | Evaluated::Text(_) => None,
+                Evaluated::Integer(_) | Evaluated::Text(_) | Evaluated::Array(_) => None,
             },
             CheckedSourceBodyKind::VariantField { subject, index, .. } => {
                 match known(values, *subject)? {
                     // An arm the subject does not take reads whatever sits at that position; the
                     // value is meaningless and never selected, as for `Field`.
                     Evaluated::Record { fields, .. } => fields.get(*index as usize).cloned(),
-                    Evaluated::Integer(_) | Evaluated::Text(_) => None,
+                    Evaluated::Integer(_) | Evaluated::Text(_) | Evaluated::Array(_) => None,
                 }
             }
             // Every arm was evaluated above; the subject's member picks one. An arm the
@@ -380,7 +382,7 @@ impl Run<'_> {
                     [arm] => known(values, arm.body).cloned(),
                     _ => None,
                 },
-                Evaluated::Integer(_) | Evaluated::Text(_) => None,
+                Evaluated::Integer(_) | Evaluated::Text(_) | Evaluated::Array(_) => None,
             },
             CheckedSourceBodyKind::Select {
                 comparison,
@@ -402,6 +404,12 @@ impl Run<'_> {
             CheckedSourceBodyKind::BoundCall { .. } => None,
             // A size that depends on a type parameter is not known here.
             CheckedSourceBodyKind::Layout { .. } => None,
+            CheckedSourceBodyKind::ArrayLiteral { elements } => Some(Evaluated::Array(
+                elements
+                    .iter()
+                    .map(|element| known(values, *element).cloned())
+                    .collect::<Option<_>>()?,
+            )),
             // Bytes in memory are not a compile-time value.
             CheckedSourceBodyKind::TextBytes { .. }
             | CheckedSourceBodyKind::SubArray { .. }
@@ -519,6 +527,7 @@ fn within(ty: SourceType, value: &Evaluated) -> bool {
         }
         (SourceType::Aggregate { .. } | SourceType::Sum { .. }, Evaluated::Record { .. }) => true,
         (SourceType::Text, Evaluated::Text(_)) => true,
+        (SourceType::Array { .. }, Evaluated::Array(_)) => true,
         _ => false,
     }
 }

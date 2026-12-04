@@ -331,6 +331,12 @@ impl<'p> Interpreter<'p> {
                     function: frame.function.name.clone(),
                 });
             }
+            Kind::ArrayLiteral { .. } => {
+                return Err(Error::Unsupported {
+                    what: "an array of written elements",
+                    function: frame.function.name.clone(),
+                });
+            }
             Kind::Layout { .. } => {
                 return Err(Error::Unsupported {
                     what: "a size that depends on a type parameter",

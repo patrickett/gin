@@ -178,6 +178,7 @@ const FACT_MULTIPLE: u64 = 153;
 const FACT_OFFSET: u64 = 154;
 const FACT_RELATION: u64 = 155;
 const K_ELEMENT_BORROW: u64 = 156;
+const K_ARRAY_LITERAL: u64 = 157;
 
 /// The readable name of a record tag, for [`dump_artifact`].
 pub fn artifact_tag_name(tag: u64) -> Option<&'static str> {
@@ -261,6 +262,7 @@ pub fn artifact_tag_name(tag: u64) -> Option<&'static str> {
         K_INSTRUCTION => "instruction",
         K_LOAD => "load",
         K_ELEMENT_BORROW => "element-borrow",
+        K_ARRAY_LITERAL => "array-literal",
         K_STORE => "store",
         K_WIDEN => "widen",
         K_LOOP => "loop",
@@ -1186,6 +1188,7 @@ impl<'m> Table<'m> {
                     Node::record(K_BLOCK, vec![ns(statements), n(*result)])
                 }
                 K::Bundle { parts } => Node::record(K_BUNDLE, vec![ns(parts)]),
+                K::ArrayLiteral { elements } => Node::record(K_ARRAY_LITERAL, vec![ns(elements)]),
                 K::Part { bundle, index } => Node::record(K_PART, vec![n(*bundle), n(*index)]),
                 K::Undefined => Node::record(K_UNDEFINED, Vec::new()),
             };
@@ -2848,6 +2851,12 @@ impl Build<'_> {
                 K_BUNDLE => {
                     arity(1)?;
                     K::Bundle { parts: ids(&f[0])? }
+                }
+                K_ARRAY_LITERAL => {
+                    arity(1)?;
+                    K::ArrayLiteral {
+                        elements: ids(&f[0])?,
+                    }
                 }
                 K_PART => {
                     arity(2)?;

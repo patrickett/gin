@@ -441,6 +441,8 @@ pub enum CheckedSourceBodyKind {
     /// `[element; count]`: an owned array of `count` copies of `element`, held at an address (a
     /// slot of the function that makes it).
     RepeatArray { element: u32, count: u32 },
+    /// `[a, b, c]`: an owned array of these elements, in order, each of the element type.
+    ArrayLiteral { elements: Vec<u32> },
     /// A text literal used at run time as a read-only view of its bytes (`len`, `data`): its
     /// registers are the literal's UTF-8 byte length and the address of those bytes, which
     /// lowering places in a read-only global of the program.
@@ -1588,6 +1590,30 @@ impl<'a> Checker<'a> {
                     span,
                     ty,
                     CheckedSourceBodyKind::RepeatArray { element, count },
+                ))
+            }
+            // `[a, b, c]`: each element converted to the element type the checker settled.
+            Expr::Array(array)
+                if array.length.is_none()
+                    && array.elements.len() > 1
+                    && array.labels.iter().all(Option::is_none) =>
+            {
+                let ty = self.info_of(span)?.result;
+                let SourceType::Array { id } = ty else {
+                    return None;
+                };
+                let element_ty = *self.module.instances[id as usize].arguments.first()?;
+                let mut elements = Vec::with_capacity(array.elements.len());
+                for element in &array.elements {
+                    let node =
+                        self.record_expr(element, parameter_count, depth + 1, arena, scope)?;
+                    elements.push(self.coerce(node, element_ty, element.span_id, arena)?);
+                }
+                Some(push(
+                    arena,
+                    span,
+                    ty,
+                    CheckedSourceBodyKind::ArrayLiteral { elements },
                 ))
             }
             // A text where the checker found one of a union's text cases: that case.
