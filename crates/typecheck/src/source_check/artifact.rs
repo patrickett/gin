@@ -61,245 +61,149 @@ fn shape(what: &'static str) -> ArtifactError {
     ArtifactError::Shape(what)
 }
 
-// Stable record tags. Never reuse or renumber one; add new tags at the end.
-const SIG: u64 = 10;
-const INST: u64 = 11;
-const ITEM: u64 = 12;
-const LAYOUT: u64 = 13;
-const FIELD: u64 = 14;
-const PRIVATE_FIELDS: u64 = 15;
-const INSTANCE: u64 = 16;
-const FUNCTION: u64 = 17;
-const SIGNATURE: u64 = 18;
-const EXPORT: u64 = 19;
-const CONSTANT: u64 = 20;
-const ALIAS: u64 = 21;
-const TRAIT: u64 = 22;
-const TRAIT_NAME: u64 = 23;
-const ACCESSOR: u64 = 24;
-const PLAIN_ACCESSOR: u64 = 25;
-const CONSTRAINT: u64 = 26;
-const SUMMARY: u64 = 27;
-const INPUT: u64 = 28;
-const OUTPUT: u64 = 29;
-const PLACE: u64 = 30;
-const VARIANT_CLAIMS: u64 = 31;
-const VARIANT_EFFECTS: u64 = 32;
-const TRANSITION: u64 = 33;
-const PAIR: u64 = 34;
-const BOUND_QUERY: u64 = 35;
-// Type heads.
-const HEAD_NOMINAL: u64 = 40;
-const HEAD_ARRAY: u64 = 41;
-const HEAD_SLICE: u64 = 42;
-const HEAD_SIZED: u64 = 43;
-const HEAD_SEQUENCE: u64 = 44;
-// Types.
-const TY_UNIT: u64 = 50;
-const TY_TEXT: u64 = 51;
-const TY_INTEGER: u64 = 52;
-const TY_GENERIC: u64 = 53;
-const TY_AGGREGATE: u64 = 54;
-const TY_SUM: u64 = 55;
-const TY_ARRAY: u64 = 56;
-const TY_SEQUENCE: u64 = 57;
-// Claim terms.
-const TERM_SLOT: u64 = 60;
-const TERM_CONSTANT: u64 = 61;
-const TERM_NUMBER: u64 = 62;
-const TERM_IDENTITY: u64 = 63;
-const TERM_PATH: u64 = 64;
-const TERM_ARITHMETIC: u64 = 65;
-const TERM_LAYOUT: u64 = 66;
-// Transition expressions and effects.
-const CLAUSE_CONSTANT: u64 = 70;
-const CLAUSE_PLACE: u64 = 71;
-const CLAUSE_BINARY: u64 = 72;
-const CLAUSE_SELECT: u64 = 73;
-const EFFECT_SET: u64 = 74;
-const EFFECT_FORGOTTEN: u64 = 75;
-// Parameters, discriminants, domain claims.
-const PARAMETER_TYPE: u64 = 80;
-const PARAMETER_VALUE: u64 = 81;
-const PARAMETER_LITERAL: u64 = 82;
-const DISCRIMINANT_INTEGER: u64 = 83;
-const DISCRIMINANT_TEXT: u64 = 84;
-const DOMAIN_COMPARE: u64 = 85;
-const DOMAIN_MULTIPLE: u64 = 86;
-// Body expression kinds.
-const K_RETURN: u64 = 100;
-const K_PARAMETER: u64 = 101;
-const K_INTEGER: u64 = 102;
-const K_TEXT: u64 = 103;
-const K_UNIT: u64 = 104;
-const K_HOLE: u64 = 105;
-const K_BINARY: u64 = 106;
-const K_WRAP: u64 = 107;
-const K_CONSTRUCT: u64 = 108;
-const K_MATCH: u64 = 109;
-const K_FIELD: u64 = 110;
-const K_VARIANT_FIELD: u64 = 111;
-const K_CALL: u64 = 112;
-const K_BOUND_CALL: u64 = 113;
-const K_SELECT: u64 = 114;
-const K_INSTRUCTION: u64 = 115;
-const K_LOAD: u64 = 116;
-const K_STORE: u64 = 117;
-const K_WIDEN: u64 = 118;
-const K_LOOP: u64 = 119;
-const K_WHILE: u64 = 120;
-const K_CALL_OUT: u64 = 121;
-const K_SUB_ARRAY: u64 = 122;
-const K_REPEAT_ARRAY: u64 = 123;
-const K_TEXT_BYTES: u64 = 124;
-const K_LAYOUT: u64 = 125;
-const K_LOOP_COUNTER: u64 = 126;
-const K_LOOP_CARRIED: u64 = 127;
-const K_LOOP_RESULT: u64 = 128;
-const K_BLOCK: u64 = 129;
-const K_BUNDLE: u64 = 130;
-const K_PART: u64 = 131;
-const K_UNDEFINED: u64 = 132;
-// Bodies and the payload around them.
-const BODY: u64 = 140;
-const EXPR: u64 = 141;
-const ARM: u64 = 142;
-const MATCH_REGION: u64 = 143;
-const SELECT_REGION: u64 = 144;
-const CARRY: u64 = 145;
-const CALLEE_LOCAL: u64 = 146;
-const CALLEE_DEPENDENCY: u64 = 147;
-const PAYLOAD: u64 = 148;
-const DECLINE: u64 = 149;
-const NOTE: u64 = 150;
-const FACT_INTERVAL: u64 = 151;
-const FACT_KNOWN: u64 = 152;
-const FACT_MULTIPLE: u64 = 153;
-const FACT_OFFSET: u64 = 154;
-const FACT_RELATION: u64 = 155;
-const K_ELEMENT_BORROW: u64 = 156;
-const K_ARRAY_LITERAL: u64 = 157;
-const MACHINE_CODE: u64 = 158;
+// Stable record tags. Never reuse or renumber one; add new tags at the end. Each is a
+// discriminant of `Tag`, so two tags with one number do not compile.
+macro_rules! tags {
+    ($($tag:ident = $number:literal => $name:literal,)+) => {
+        #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+        #[repr(u64)]
+        enum Tag { $($tag = $number,)+ }
 
-/// The readable name of a record tag, for [`dump_artifact`].
-pub fn artifact_tag_name(tag: u64) -> Option<&'static str> {
-    Some(match tag {
-        1 => "header",
-        2 => "module",
-        SIG => "sig",
-        INST => "inst",
-        ITEM => "item",
-        LAYOUT => "layout",
-        FIELD => "field",
-        PRIVATE_FIELDS => "private-fields",
-        INSTANCE => "instance",
-        FUNCTION => "function",
-        SIGNATURE => "signature",
-        EXPORT => "export",
-        CONSTANT => "constant",
-        ALIAS => "alias",
-        TRAIT => "trait",
-        TRAIT_NAME => "trait-name",
-        ACCESSOR => "accessor",
-        PLAIN_ACCESSOR => "plain-accessor",
-        CONSTRAINT => "constraint",
-        SUMMARY => "summary",
-        INPUT => "input",
-        OUTPUT => "output",
-        PLACE => "place",
-        VARIANT_CLAIMS => "variant-claims",
-        VARIANT_EFFECTS => "variant-effects",
-        TRANSITION => "transition",
-        PAIR => "pair",
-        BOUND_QUERY => "bound-query",
-        HEAD_NOMINAL => "nominal",
-        HEAD_ARRAY => "array",
-        HEAD_SLICE => "slice",
-        HEAD_SIZED => "sized",
-        HEAD_SEQUENCE => "sequence",
-        TY_UNIT => "unit",
-        TY_TEXT => "text",
-        TY_INTEGER => "integer",
-        TY_GENERIC => "generic",
-        TY_AGGREGATE => "aggregate",
-        TY_SUM => "sum",
-        TY_ARRAY => "array-type",
-        TY_SEQUENCE => "sequence-type",
-        TERM_SLOT => "slot",
-        TERM_CONSTANT => "constant-term",
-        TERM_NUMBER => "number",
-        TERM_IDENTITY => "identity",
-        TERM_PATH => "path",
-        TERM_ARITHMETIC => "arithmetic",
-        TERM_LAYOUT => "layout-term",
-        CLAUSE_CONSTANT => "clause-constant",
-        CLAUSE_PLACE => "clause-place",
-        CLAUSE_BINARY => "clause-binary",
-        CLAUSE_SELECT => "clause-select",
-        EFFECT_SET => "set",
-        EFFECT_FORGOTTEN => "forgotten",
-        PARAMETER_TYPE => "type-parameter",
-        PARAMETER_VALUE => "value-parameter",
-        PARAMETER_LITERAL => "literal-parameter",
-        DISCRIMINANT_INTEGER => "discriminant-integer",
-        DISCRIMINANT_TEXT => "discriminant-text",
-        DOMAIN_COMPARE => "domain-compare",
-        DOMAIN_MULTIPLE => "domain-multiple",
-        K_RETURN => "return",
-        K_PARAMETER => "parameter",
-        K_INTEGER => "integer-node",
-        K_TEXT => "text-node",
-        K_UNIT => "unit-node",
-        K_HOLE => "hole",
-        K_BINARY => "binary",
-        K_WRAP => "wrap",
-        K_CONSTRUCT => "construct",
-        K_MATCH => "match",
-        K_FIELD => "field-node",
-        K_VARIANT_FIELD => "variant-field",
-        K_CALL => "call",
-        K_BOUND_CALL => "bound-call",
-        K_SELECT => "select",
-        K_INSTRUCTION => "instruction",
-        K_LOAD => "load",
-        K_ELEMENT_BORROW => "element-borrow",
-        K_ARRAY_LITERAL => "array-literal",
-        MACHINE_CODE => "machine-code",
-        K_STORE => "store",
-        K_WIDEN => "widen",
-        K_LOOP => "loop",
-        K_WHILE => "while",
-        K_CALL_OUT => "call-out",
-        K_SUB_ARRAY => "sub-array",
-        K_REPEAT_ARRAY => "repeat-array",
-        K_TEXT_BYTES => "text-bytes",
-        K_LAYOUT => "layout-node",
-        K_LOOP_COUNTER => "loop-counter",
-        K_LOOP_CARRIED => "loop-carried",
-        K_LOOP_RESULT => "loop-result",
-        K_BLOCK => "block",
-        K_BUNDLE => "bundle",
-        K_PART => "part",
-        K_UNDEFINED => "undefined",
-        BODY => "body",
-        EXPR => "expr",
-        ARM => "arm",
-        MATCH_REGION => "match-region",
-        SELECT_REGION => "select-region",
-        CARRY => "carry",
-        CALLEE_LOCAL => "local",
-        CALLEE_DEPENDENCY => "dependency",
-        PAYLOAD => "payload",
-        DECLINE => "decline",
-        NOTE => "note",
-        FACT_INTERVAL => "fact-interval",
-        FACT_KNOWN => "fact-known",
-        FACT_MULTIPLE => "fact-multiple",
-        FACT_OFFSET => "fact-offset",
-        FACT_RELATION => "fact-relation",
-        _ => return None,
-    })
+        $(const $tag: u64 = Tag::$tag as u64;)+
+
+        /// The readable name of a record tag, for [`dump_artifact`].
+        pub fn artifact_tag_name(tag: u64) -> Option<&'static str> {
+            match tag {
+                1 => Some("header"),
+                2 => Some("module"),
+                $($tag => Some($name),)+
+                _ => None,
+            }
+        }
+    };
 }
+
+tags! {
+    SIG = 10 => "sig",
+    INST = 11 => "inst",
+    ITEM = 12 => "item",
+    LAYOUT = 13 => "layout",
+    FIELD = 14 => "field",
+    PRIVATE_FIELDS = 15 => "private-fields",
+    INSTANCE = 16 => "instance",
+    FUNCTION = 17 => "function",
+    SIGNATURE = 18 => "signature",
+    EXPORT = 19 => "export",
+    CONSTANT = 20 => "constant",
+    ALIAS = 21 => "alias",
+    TRAIT = 22 => "trait",
+    TRAIT_NAME = 23 => "trait-name",
+    ACCESSOR = 24 => "accessor",
+    PLAIN_ACCESSOR = 25 => "plain-accessor",
+    CONSTRAINT = 26 => "constraint",
+    SUMMARY = 27 => "summary",
+    INPUT = 28 => "input",
+    OUTPUT = 29 => "output",
+    PLACE = 30 => "place",
+    VARIANT_CLAIMS = 31 => "variant-claims",
+    VARIANT_EFFECTS = 32 => "variant-effects",
+    TRANSITION = 33 => "transition",
+    PAIR = 34 => "pair",
+    BOUND_QUERY = 35 => "bound-query",
+    // Type heads.
+    HEAD_NOMINAL = 40 => "nominal",
+    HEAD_ARRAY = 41 => "array",
+    HEAD_SLICE = 42 => "slice",
+    HEAD_SIZED = 43 => "sized",
+    HEAD_SEQUENCE = 44 => "sequence",
+    // Types.
+    TY_UNIT = 50 => "unit",
+    TY_TEXT = 51 => "text",
+    TY_INTEGER = 52 => "integer",
+    TY_GENERIC = 53 => "generic",
+    TY_AGGREGATE = 54 => "aggregate",
+    TY_SUM = 55 => "sum",
+    TY_ARRAY = 56 => "array-type",
+    TY_SEQUENCE = 57 => "sequence-type",
+    // Claim terms.
+    TERM_SLOT = 60 => "slot",
+    TERM_CONSTANT = 61 => "constant-term",
+    TERM_NUMBER = 62 => "number",
+    TERM_IDENTITY = 63 => "identity",
+    TERM_PATH = 64 => "path",
+    TERM_ARITHMETIC = 65 => "arithmetic",
+    TERM_LAYOUT = 66 => "layout-term",
+    // Transition expressions and effects.
+    CLAUSE_CONSTANT = 70 => "clause-constant",
+    CLAUSE_PLACE = 71 => "clause-place",
+    CLAUSE_BINARY = 72 => "clause-binary",
+    CLAUSE_SELECT = 73 => "clause-select",
+    EFFECT_SET = 74 => "set",
+    EFFECT_FORGOTTEN = 75 => "forgotten",
+    // Parameters, discriminants, domain claims.
+    PARAMETER_TYPE = 80 => "type-parameter",
+    PARAMETER_VALUE = 81 => "value-parameter",
+    PARAMETER_LITERAL = 82 => "literal-parameter",
+    DISCRIMINANT_INTEGER = 83 => "discriminant-integer",
+    DISCRIMINANT_TEXT = 84 => "discriminant-text",
+    DOMAIN_COMPARE = 85 => "domain-compare",
+    DOMAIN_MULTIPLE = 86 => "domain-multiple",
+    // Body expression kinds.
+    K_RETURN = 100 => "return",
+    K_PARAMETER = 101 => "parameter",
+    K_INTEGER = 102 => "integer-node",
+    K_TEXT = 103 => "text-node",
+    K_UNIT = 104 => "unit-node",
+    K_HOLE = 105 => "hole",
+    K_BINARY = 106 => "binary",
+    K_WRAP = 107 => "wrap",
+    K_CONSTRUCT = 108 => "construct",
+    K_MATCH = 109 => "match",
+    K_FIELD = 110 => "field-node",
+    K_VARIANT_FIELD = 111 => "variant-field",
+    K_CALL = 112 => "call",
+    K_BOUND_CALL = 113 => "bound-call",
+    K_SELECT = 114 => "select",
+    K_INSTRUCTION = 115 => "instruction",
+    K_LOAD = 116 => "load",
+    K_STORE = 117 => "store",
+    K_WIDEN = 118 => "widen",
+    K_LOOP = 119 => "loop",
+    K_WHILE = 120 => "while",
+    K_CALL_OUT = 121 => "call-out",
+    K_SUB_ARRAY = 122 => "sub-array",
+    K_REPEAT_ARRAY = 123 => "repeat-array",
+    K_TEXT_BYTES = 124 => "text-bytes",
+    K_LAYOUT = 125 => "layout-node",
+    K_LOOP_COUNTER = 126 => "loop-counter",
+    K_LOOP_CARRIED = 127 => "loop-carried",
+    K_LOOP_RESULT = 128 => "loop-result",
+    K_BLOCK = 129 => "block",
+    K_BUNDLE = 130 => "bundle",
+    K_PART = 131 => "part",
+    K_UNDEFINED = 132 => "undefined",
+    // Bodies and the payload around them.
+    BODY = 140 => "body",
+    EXPR = 141 => "expr",
+    ARM = 142 => "arm",
+    MATCH_REGION = 143 => "match-region",
+    SELECT_REGION = 144 => "select-region",
+    CARRY = 145 => "carry",
+    CALLEE_LOCAL = 146 => "local",
+    CALLEE_DEPENDENCY = 147 => "dependency",
+    PAYLOAD = 148 => "payload",
+    DECLINE = 149 => "decline",
+    NOTE = 150 => "note",
+    FACT_INTERVAL = 151 => "fact-interval",
+    FACT_KNOWN = 152 => "fact-known",
+    FACT_MULTIPLE = 153 => "fact-multiple",
+    FACT_OFFSET = 154 => "fact-offset",
+    FACT_RELATION = 155 => "fact-relation",
+    K_ELEMENT_BORROW = 156 => "element-borrow",
+    K_ARRAY_LITERAL = 157 => "array-literal",
+    MACHINE_CODE = 158 => "machine-code",
+}
+
 
 /// Stable numbers of the small enums. Each pair of functions must stay inverse.
 macro_rules! stable_enum {
