@@ -22,7 +22,9 @@ impl Context<'_> {
         if expected != operands.len() {
             return None;
         }
-        if let Some(code) = &target.code {
+        if let Some(code) = &target.code
+            && !code.is_whole_function()
+        {
             return lower_code(code, &operands, results, ops);
         }
         // A result holding owned arrays is given back in slots of this function's.

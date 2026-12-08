@@ -363,6 +363,14 @@ pub struct MachineCode {
     pub destroyed: Vec<String>,
 }
 
+impl MachineCode {
+    /// Bytes with no registers named are a whole function: entered by a call in the platform's
+    /// convention and left by their own return, so where each value goes is the call's business.
+    pub fn is_whole_function(&self) -> bool {
+        self.arguments.is_empty() && self.results.is_empty() && self.destroyed.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedSourceFunction {
     /// The trait this method came from, when a provided trait added it to its type rather than

@@ -1707,6 +1707,20 @@ impl<'a> Checker<'a> {
             Evaluated::Array(elements) => Some(elements.clone()),
             _ => None,
         };
+        let bytes_of = |value: &Evaluated| -> Option<Vec<u8>> {
+            array(value)?
+                .iter()
+                .map(|byte| num_traits::ToPrimitive::to_u8(&number(byte)?))
+                .collect()
+        };
+        if let Evaluated::Array(_) = value {
+            return Some(MachineCode {
+                bytes: bytes_of(value)?,
+                arguments: Vec::new(),
+                results: Vec::new(),
+                destroyed: Vec::new(),
+            });
+        }
         let Evaluated::Record { fields, .. } = value else {
             return None;
         };
@@ -1723,10 +1737,7 @@ impl<'a> Checker<'a> {
             array(value)?.iter().map(register).collect()
         };
         Some(MachineCode {
-            bytes: array(bytes)?
-                .iter()
-                .map(|byte| num_traits::ToPrimitive::to_u8(&number(byte)?))
-                .collect::<Option<_>>()?,
+            bytes: bytes_of(bytes)?,
             arguments: registers(arguments)?,
             results: registers(results)?,
             destroyed: registers(destroyed)?,

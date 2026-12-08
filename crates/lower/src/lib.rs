@@ -216,6 +216,16 @@ fn lower_checked_tolerating(
         // An instruction is applied where it is called; there is nothing to define. A
         // function of text is only ever run by the compiler, so it has no machine form. A
         // template is lowered once per instance, and a stub is defined by its own module.
+        if let Some(code) = &function.code
+            && code.is_whole_function()
+            && !externals.contains(&index)
+        {
+            match context.lower_whole_code(function, code) {
+                Ok(lowered) => pieces.push((context.symbol(&function.name), lowered)),
+                Err(error) => return Err(error),
+            }
+            continue;
+        }
         if function.instruction.is_some()
             || compile_time_only(file, function)
             || !function.type_parameters.is_empty()
