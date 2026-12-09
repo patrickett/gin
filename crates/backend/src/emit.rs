@@ -10,12 +10,12 @@ use melior::{
     pass, utility,
 };
 use std::cell::OnceCell;
+use std::sync::OnceLock;
 use std::path::Path;
 use std::process::Command;
 use strum::Display;
 
 // AArch64 GlobalISel and its fallback disagree on stack slots for byte-array arguments.
-const LLVM_CODEGEN_ARGUMENTS: [&str; 2] = ["-mllvm", "-global-isel=false"];
 
 /// Build profile for optimization levels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Display)]
@@ -353,7 +353,8 @@ impl NativeCompiler {
         Self::link_executables(&[obj_path], output, target)
     }
 
-    /// Link several object files, one per source module, into an executable.
+    /// Link several object files, one per source module, into an executable with the system
+    /// linker: no C compiler and no C runtime, only libSystem, which every Darwin program loads.
     pub fn link_executables(
         objects: &[&Path],
         output: &Path,
@@ -361,21 +362,29 @@ impl NativeCompiler {
     ) -> (bool, Vec<Diagnostic>) {
         assert!(!objects.is_empty(), "linking needs at least one object");
         let mut symptoms = Vec::new();
-
-        let Some(cc) = Self::find_cc(&mut symptoms) else {
+        let triple = target.map_or_else(host_triple, str::to_owned);
+        let Some(platform) = darwin(&triple) else {
+            symptoms.push(codegen_internal(format!(
+                "linking for '{triple}' is not supported: only Darwin targets link today"
+            )));
             return (false, symptoms);
         };
-        // Runtime definitions must come from the supplied objects, not compiler helpers.
-        let mut cmd = Command::new(&cc);
-        cmd.arg("-o").arg(output).args(objects);
-        if let Some(triple) = target {
-            cmd.arg(format!("--target={triple}"));
-        }
-
+        let Some(sdk) = Self::darwin_sdk(&mut symptoms) else {
+            return (false, symptoms);
+        };
+        let mut command = Command::new("ld");
+        command
+            .args(["-arch", platform.arch])
+            .args(["-platform_version", "macos", &sdk.version, &sdk.version])
+            .arg("-syslibroot")
+            .arg(&sdk.path)
+            .args(["-e", "_main", "-lSystem", "-o"])
+            .arg(output)
+            .args(objects);
         let linked = run_tool(
-            &mut cmd,
+            &mut command,
             None,
-            &format!("Failed to run linker '{cc}'"),
+            "Failed to run linker 'ld'",
             |result| {
                 format!(
                     "Linking failed (exit {}):\n{}",
@@ -385,11 +394,30 @@ impl NativeCompiler {
             },
             &mut symptoms,
         );
-        if linked.is_none() {
-            return (false, symptoms);
-        }
+        (linked.is_some(), symptoms)
+    }
 
-        (true, symptoms)
+    /// Where the Darwin SDK is and which version it is, asked of `xcrun` once.
+    fn darwin_sdk(symptoms: &mut Vec<Diagnostic>) -> Option<&'static Sdk> {
+        static SDK: OnceLock<Option<Sdk>> = OnceLock::new();
+        let ask = |flag: &str| {
+            let output = Command::new("xcrun").arg(flag).output().ok()?;
+            output.status.success().then(|| {
+                String::from_utf8_lossy(&output.stdout).trim().to_owned()
+            })
+        };
+        let sdk = SDK.get_or_init(|| {
+            Some(Sdk {
+                path: ask("--show-sdk-path")?,
+                version: ask("--show-sdk-version")?,
+            })
+        });
+        if sdk.is_none() {
+            symptoms.push(codegen_internal(
+                "the Darwin SDK was not found: install the Xcode command line tools",
+            ));
+        }
+        sdk.as_ref()
     }
 
     /// Find an LLVM/MLIR tool on PATH or in common Homebrew locations.
@@ -411,36 +439,6 @@ impl NativeCompiler {
             "'{name}' not found. Install LLVM or add it to PATH."
         )));
         None
-    }
-
-    /// Find a C compiler: check `$CC`, then Homebrew LLVM clang, then fall back to `cc`.
-    pub(crate) fn find_cc(symptoms: &mut Vec<Diagnostic>) -> Option<String> {
-        if let Ok(cc) = std::env::var("CC")
-            && !cc.is_empty()
-        {
-            return Some(cc);
-        }
-
-        let brew_prefixes = ["/opt/homebrew/opt", "/usr/local/opt"];
-        let llvm_variants = ["llvm", "llvm@21", "llvm@20", "llvm@19", "llvm@18"];
-        for prefix in &brew_prefixes {
-            for variant in &llvm_variants {
-                let candidate = format!("{prefix}/{variant}/bin/clang");
-                if Path::new(&candidate).exists() {
-                    return Some(candidate);
-                }
-            }
-        }
-
-        match Command::new("cc").arg("--version").output() {
-            Ok(output) if output.status.success() => Some("cc".into()),
-            _ => {
-                symptoms.push(codegen_internal(
-                    "No C compiler found. Install LLVM or set $CC.",
-                ));
-                None
-            }
-        }
     }
 
     /// Translate LLVM-dialect MLIR text to LLVM IR using `mlir-translate`.
@@ -489,7 +487,8 @@ impl NativeCompiler {
         }
     }
 
-    /// Compile LLVM IR text to an object file using `cc -c`.
+    /// Compile LLVM IR text to an object file: `opt` optimizes it, unless optimizing is off, and
+    /// `llc` makes machine code of it.
     pub(crate) fn compile_llvm_ir_to_object(
         llvm_ir: &str,
         obj_path: &Path,
@@ -498,48 +497,98 @@ impl NativeCompiler {
         target: Option<&str>,
         symptoms: &mut Vec<Diagnostic>,
     ) -> bool {
-        let Some(cc) = Self::find_cc(symptoms) else {
+        static OPT: OnceLock<Option<String>> = OnceLock::new();
+        static LLC: OnceLock<Option<String>> = OnceLock::new();
+        let mut tool = |cell: &'static OnceLock<Option<String>>, name: &str| {
+            let found = cell.get_or_init(|| Self::find_tool(name, &mut Vec::new()));
+            if found.is_none() {
+                Self::find_tool(name, symptoms);
+            }
+            found.as_deref()
+        };
+        let optimize = !fast && profile == Profile::Release;
+        let (Some(opt), Some(llc)) = (tool(&OPT, "opt"), tool(&LLC, "llc")) else {
             return false;
         };
-
-        let opt_flag = if fast {
-            "-O0"
-        } else {
-            match profile {
-                Profile::Release => "-O2",
-                Profile::Debug => "-O0",
-            }
-        };
-
-        let mut command = Command::new(&cc);
-        command
-            .arg("-c")
-            .arg(opt_flag)
-            .args(LLVM_CODEGEN_ARGUMENTS)
-            .args(["-x", "ir", "-"])
-            .arg("-o")
-            .arg(obj_path);
-        if let Some(triple) = target {
-            command.arg(format!("--target={triple}"));
-        }
-        let result = run_tool(
-            &mut command,
-            Some(llvm_ir.as_bytes()),
-            &format!("Failed to compile LLVM IR with '{cc}'"),
-            |result| {
+        let failed = |stage: &'static str| {
+            move |result: &std::process::Output| {
                 format!(
-                    "Compiling LLVM IR failed (exit {}):\n{}",
+                    "{stage} for {} failed (exit {}):\n{}",
+                    obj_path.display(),
                     result.status.code().unwrap_or(-1),
                     String::from_utf8_lossy(&result.stderr)
                 )
-            },
-            symptoms,
-        );
-        if result.is_none() {
-            return false;
+            }
+        };
+        let optimized;
+        let input = if optimize {
+            let mut command = Command::new(opt);
+            command.args(["-passes=default<O2>", "-o", "-"]);
+            if let Some(triple) = target {
+                command.arg(format!("-mtriple={triple}"));
+            }
+            let Some(output) = run_tool(
+                &mut command,
+                Some(llvm_ir.as_bytes()),
+                "Failed to run 'opt'",
+                failed("Optimizing LLVM IR"),
+                symptoms,
+            ) else {
+                return false;
+            };
+            optimized = output.stdout;
+            optimized.as_slice()
+        } else {
+            llvm_ir.as_bytes()
+        };
+        let mut command = Command::new(llc);
+        command
+            .arg(if optimize { "-O2" } else { "-O0" })
+            .args(["--global-isel=false", "-filetype=obj", "-o"])
+            .arg(obj_path);
+        if let Some(triple) = target {
+            command.arg(format!("-mtriple={triple}"));
         }
+        run_tool(
+            &mut command,
+            Some(input),
+            "Failed to run 'llc'",
+            failed("Compiling LLVM IR"),
+            symptoms,
+        )
+        .is_some()
+    }
+}
 
-        true
+/// The Darwin SDK a program links against.
+struct Sdk {
+    path: String,
+    version: String,
+}
+
+/// What `ld` is told of a Darwin target.
+struct Darwin {
+    arch: &'static str,
+}
+
+fn darwin(triple: &str) -> Option<Darwin> {
+    let (arch, rest) = triple.split_once('-')?;
+    if !rest.contains("apple") {
+        return None;
+    }
+    let arch = match arch {
+        "aarch64" | "arm64" => "arm64",
+        "x86_64" => "x86_64",
+        _ => return None,
+    };
+    Some(Darwin { arch })
+}
+
+fn host_triple() -> String {
+    let arch = std::env::consts::ARCH;
+    match std::env::consts::OS {
+        "macos" => format!("{arch}-apple-darwin"),
+        os => format!("{arch}-unknown-{os}"),
     }
 }
 
