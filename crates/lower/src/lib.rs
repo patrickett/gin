@@ -217,7 +217,6 @@ fn lower_checked_tolerating(
         // function of text is only ever run by the compiler, so it has no machine form. A
         // template is lowered once per instance, and a stub is defined by its own module.
         if let Some(code) = &function.code
-            && code.is_whole_function()
             && !externals.contains(&index)
         {
             match context.lower_whole_code(function, code) {

@@ -22,11 +22,6 @@ impl Context<'_> {
         if expected != operands.len() {
             return None;
         }
-        if let Some(code) = &target.code
-            && !code.is_whole_function()
-        {
-            return lower_code(code, &operands, results, ops);
-        }
         // A result holding owned arrays is given back in slots of this function's.
         let slots_wanted = if target.result_borrow.is_some() {
             Vec::new()
@@ -298,65 +293,4 @@ impl Context<'_> {
                 });
         function_attributes(found.map_or(Purity::NONE, |callee| self.purity(callee)))
     }
-}
-
-/// A call of machine code: its bytes, run in place by one `llvm.inline_asm`. Each number of the
-/// arguments goes in the register its code names for it, the result comes from the first of its
-/// result registers, and every register it may change is an output, never a clobber.
-fn lower_code(
-    code: &typecheck::MachineCode,
-    operands: &[String],
-    results: Option<(&str, usize)>,
-    ops: &mut Vec<String>,
-) -> Option<()> {
-    let wanted = results.map_or(0, |(_, count)| count);
-    if operands.len() > code.arguments.len() || wanted > code.results.len().min(1) {
-        return None;
-    }
-    let mut outputs: Vec<&str> = code.results[..wanted].iter().map(String::as_str).collect();
-    for register in &code.destroyed {
-        if !outputs.contains(&register.as_str()) {
-            outputs.push(register);
-        }
-    }
-    let mut constraints: Vec<String> = outputs.iter().map(|name| format!("={{{name}}}")).collect();
-    constraints.extend(
-        code.arguments[..operands.len()]
-            .iter()
-            .map(|name| format!("{{{name}}}")),
-    );
-    constraints.push("~{memory}".to_owned());
-    let template = format!(
-        ".byte {}",
-        code.bytes
-            .iter()
-            .map(u8::to_string)
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-    let id = ops.len();
-    let result = match outputs.len() {
-        0 => "()".to_owned(),
-        1 => "i64".to_owned(),
-        count => register_struct(count),
-    };
-    let name = match (outputs.len(), results) {
-        (0, _) => String::new(),
-        (1, Some((name, _))) => format!("{name} = "),
-        _ => format!("%code{id} = "),
-    };
-    ops.push(format!(
-        "    {name}llvm.inline_asm has_side_effects \"{template}\", \"{}\" {} : ({}) -> {result}",
-        constraints.join(","),
-        operands.join(", "),
-        vec!["i64"; operands.len()].join(", "),
-    ));
-    if let Some((name, 1)) = results
-        && outputs.len() > 1
-    {
-        ops.push(format!(
-            "    {name} = llvm.extractvalue %code{id}[0] : {result}"
-        ));
-    }
-    Some(())
 }

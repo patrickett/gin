@@ -7,16 +7,20 @@ Answer has
     failed in 0 to 1
 
 --- Ends the program with `status`.
+#unchecked
 exit: three(move_wide(16, 1), supervisor_call(0x80), return_to_caller()) as (status Word)
 
 --- Writes `length` bytes from `address` to `file`: how many went.
+#unchecked
 write: four(move_wide(16, 4), supervisor_call(0x80), set_when_carry(1), return_to_caller())
     as (file Word, address Word, length Word) Answer
 
 --- Maps `length` bytes: the address they start at.
+#unchecked
 map: four(move_wide(16, 197), supervisor_call(0x80), set_when_carry(1), return_to_caller())
     as (address Word, length Word, protection Word, flags Word, file Word, offset Word) Answer
 
 --- Unmaps the `length` bytes at `address`.
+#unchecked
 unmap: four(move_wide(16, 73), supervisor_call(0x80), set_when_carry(1), return_to_caller())
     as (address Word, length Word) Answer

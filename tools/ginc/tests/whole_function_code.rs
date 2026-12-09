@@ -45,9 +45,11 @@ Written has
     failed in 0 to 1
 
 --- Ends the program with `status`.
+#unchecked
 exit: three(movz(16, 1), svc(0x80), ret()) as (status Word)
 
 --- Writes the first `length` bytes of `message` to `file`.
+#unchecked
 write: four(movz(16, 4), svc(0x80), cset_carry(1), ret())
     as (file Word, message ref [Byte; 3], length Word) Written
 ";

@@ -629,7 +629,17 @@ impl<'a> Checker<'a> {
                 }
             }
             Item::Binding(binding) => {
-                if self.unchecked_pending.take().is_some() {
+                let unchecked = self.unchecked_pending.take().is_some();
+                if diagnostics::code_binding(binding).is_some() {
+                    if !unchecked {
+                        self.culprit = Some(binding.name.span_id);
+                        let detail = format!(
+                            "the bytes of `{}` are run as they are, unproved: write `#unchecked` before it",
+                            binding.name.value
+                        );
+                        return Err(self.explain(SourceCheckError::Malformed, detail));
+                    }
+                } else if unchecked {
                     if binding.parameters.is_none() {
                         self.culprit = Some(binding.name.span_id);
                         let detail = format!(
@@ -1670,78 +1680,28 @@ impl<'a> Checker<'a> {
         };
         self.machine_code(&value).ok_or_else(|| {
             let detail = format!(
-                "the code of `{name}` is not machine code: a record of its bytes and then of the registers that take its arguments, give its results and that it may change"
+                "the code of `{name}` is not machine code: an array of numbers, each from 0 to 255"
             );
             self.explain(SourceCheckError::Type, detail)
         })
     }
 
-    /// `Code(bytes: [...], calls: Convention(arguments: [...], results: [...], destroyed: [...]))`
-    /// read by position: each byte a number, each register a text case, which is its name.
+    /// The bytes of a whole function: an array of numbers, each one byte.
     fn machine_code(&self, value: &eval::Evaluated) -> Option<MachineCode> {
         use eval::Evaluated;
-        let number = |value: &Evaluated| match value {
-            Evaluated::Integer(number) => Some(*number),
+        let Evaluated::Array(elements) = value else {
+            return None;
+        };
+        let byte = |value: &Evaluated| match value {
+            Evaluated::Integer(number) => num_traits::ToPrimitive::to_u8(number),
             Evaluated::Record { fields, .. } => match fields.as_slice() {
-                [Evaluated::Integer(number)] => Some(*number),
+                [Evaluated::Integer(number)] => num_traits::ToPrimitive::to_u8(number),
                 _ => None,
             },
             _ => None,
         };
-        let register = |value: &Evaluated| match value {
-            Evaluated::Record { schema, fields } if fields.is_empty() => {
-                match &self
-                    .module
-                    .layouts
-                    .get(*schema as usize)?
-                    .schema
-                    .discriminant
-                {
-                    Some(Discriminant::Text(name)) => Some(name.clone()),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        let array = |value: &'_ Evaluated| match value {
-            Evaluated::Array(elements) => Some(elements.clone()),
-            _ => None,
-        };
-        let bytes_of = |value: &Evaluated| -> Option<Vec<u8>> {
-            array(value)?
-                .iter()
-                .map(|byte| num_traits::ToPrimitive::to_u8(&number(byte)?))
-                .collect()
-        };
-        if let Evaluated::Array(_) = value {
-            return Some(MachineCode {
-                bytes: bytes_of(value)?,
-                arguments: Vec::new(),
-                results: Vec::new(),
-                destroyed: Vec::new(),
-            });
-        }
-        let Evaluated::Record { fields, .. } = value else {
-            return None;
-        };
-        let [bytes, calls] = fields.as_slice() else {
-            return None;
-        };
-        let Evaluated::Record { fields: calls, .. } = calls else {
-            return None;
-        };
-        let [arguments, results, destroyed] = calls.as_slice() else {
-            return None;
-        };
-        let registers = |value: &Evaluated| -> Option<Vec<String>> {
-            array(value)?.iter().map(register).collect()
-        };
-        Some(MachineCode {
-            bytes: bytes_of(bytes)?,
-            arguments: registers(arguments)?,
-            results: registers(results)?,
-            destroyed: registers(destroyed)?,
-        })
+        let bytes = elements.iter().map(byte).collect::<Option<_>>()?;
+        Some(MachineCode { bytes })
     }
 
     fn charge_layout_copy(&mut self, index: usize) -> Result<()> {

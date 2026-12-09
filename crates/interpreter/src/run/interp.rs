@@ -168,6 +168,12 @@ impl<'p> Interpreter<'p> {
                 function: function.name.clone(),
             });
         }
+        if function.code.is_some() {
+            return Err(Error::Unsupported {
+                what: "machine code",
+                function: function.name.clone(),
+            });
+        }
         let Some(body) = &checked.bodies[index] else {
             return Err(Error::NoBody(function.name.clone()));
         };

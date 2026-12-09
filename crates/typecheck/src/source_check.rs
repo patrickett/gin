@@ -353,22 +353,11 @@ impl CheckedSourceFunction {
     }
 }
 
-/// Machine code that a Gin value worked out while compiling: its bytes, and the registers a
-/// call puts its arguments in, takes its results from, and lets it change.
+/// Machine code that a Gin value worked out while compiling: the bytes of a whole function,
+/// entered by a call in the platform's convention and left by their own return.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MachineCode {
     pub bytes: Vec<u8>,
-    pub arguments: Vec<String>,
-    pub results: Vec<String>,
-    pub destroyed: Vec<String>,
-}
-
-impl MachineCode {
-    /// Bytes with no registers named are a whole function: entered by a call in the platform's
-    /// convention and left by their own return, so where each value goes is the call's business.
-    pub fn is_whole_function(&self) -> bool {
-        self.arguments.is_empty() && self.results.is_empty() && self.destroyed.is_empty()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -381,8 +370,7 @@ pub struct CheckedSourceFunction {
     /// `#instruction('bl $target')`: this function has no body and is that machine
     /// instruction. `$name` places the compile-time text a call gives for `name`.
     pub instruction: Option<String>,
-    /// `write: code as (file Word) Word`: this function has no body and is these bytes, run in
-    /// place at each call with the registers its code names.
+    /// `write: code as (file Word) Word`: this function has no body and is these bytes.
     pub code: Option<MachineCode>,
     /// The unannotated parameters of an instruction function, in order: each is a symbol
     /// supplied as compile-time text at every call.

@@ -773,9 +773,6 @@ impl<'m> Table<'m> {
                                     .map(|byte| Node::Int(I256::from(*byte)))
                                     .collect(),
                             ),
-                            texts(&code.arguments),
-                            texts(&code.results),
-                            texts(&code.destroyed),
                         ],
                     )
                 }),
@@ -2334,14 +2331,11 @@ impl Build<'_> {
             provided_by: optional(&s[0], string)?,
             instruction: optional(&s[1], string)?,
             code: optional(&s[11], |node| {
-                let parts = record(node, MACHINE_CODE, 4)?;
+                let parts = record(node, MACHINE_CODE, 1)?;
                 Ok(MachineCode {
                     bytes: each(&parts[0], |byte| {
                         u8::try_from(small(byte)?).map_err(|_| shape("machine code byte"))
                     })?,
-                    arguments: each(&parts[1], string)?,
-                    results: each(&parts[2], string)?,
-                    destroyed: each(&parts[3], string)?,
                 })
             })?,
             literals: each(&s[2], string)?,
