@@ -109,7 +109,6 @@ impl<'a> Checker<'a> {
                                 name,
                                 ty,
                                 private: false,
-                                register: None,
                                 borrow: None,
                                 length: None,
                             })

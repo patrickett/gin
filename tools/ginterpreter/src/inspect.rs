@@ -211,7 +211,7 @@ fn type_json(ctx: &Ctx<'_>, schema: usize, applied: Option<&str>) -> Json {
         .enumerate()
         .map(|(i, f)| {
             json!({"index": i, "name": f.name, "type": show_type(file, f.ty, params), "private": f.private,
-                   "register": f.register, "borrow": f.borrow.map(|b| format!("{b:?}").to_lowercase()), "length_field": f.length})
+                   "borrow": f.borrow.map(|b| format!("{b:?}").to_lowercase()), "length_field": f.length})
         })
         .collect();
     let member_of = |ty: &SourceType| -> Option<usize> {
@@ -312,7 +312,7 @@ fn registers_json(layout: &analysis::layouts::RegisterLayout) -> Json {
         })
     });
     json!({"available": layout.width.is_some(), "registers": layout.width, "limit": layout.limit,
-        "register_groups": layout.registers, "sum": sum,
+        "sum": sum,
         "reason": layout.reason.as_ref().map(|r| json!({"kind": "no_register_form", "detail": r}))})
 }
 
@@ -447,7 +447,7 @@ fn function_json(ctx: &Ctx<'_>, name: &str, indexes: &[usize]) -> Json {
                 Some(b) => json!({"recorded": true, "nodes": b.expressions.len(), "effects": b.effects,
                     "holes": b.expressions.iter().filter(|e| matches!(e.kind, CheckedSourceBodyKind::Hole)).count(),
                     "choices": choices_json(ctx, b)}),
-                None if f.instruction.is_some() => json!({"recorded": false, "reason": {"kind": "machine_instruction", "detail": "a `#instruction` function has no body; it is the instruction"}}),
+                None if f.code.is_some() => json!({"recorded": false, "reason": {"kind": "machine_code", "detail": "a function of machine code has no body; it is its bytes"}}),
                 None => match file.declines.iter().find(|(at, _)| *at as usize == i) {
                     Some((_, d)) => json!({"recorded": false, "reason": {
                         "kind": "unrecorded_body",
@@ -472,7 +472,7 @@ fn function_json(ctx: &Ctx<'_>, name: &str, indexes: &[usize]) -> Json {
                 "result_alternatives": written.map(|w| w.3.clone()).unwrap_or_default(),
                 "claims": written.and_then(|w| w.2.clone()),
                 "type_parameters": f.type_parameters.iter().enumerate().map(|(k, p)| json!({"name": p, "bound": f.type_bounds.get(k).cloned().flatten()})).collect::<Vec<_>>(),
-                "private": f.private, "infix": f.infix.map(|o| o.symbol()), "instruction": f.instruction,
+                "private": f.private, "infix": f.infix.map(|o| o.symbol()), "machine_code": f.code.as_ref().map(|code| &code.bytes),
                 "defined_in": module.function_home(i).map(|h| h.0), "provided_by": f.provided_by,
                 "body": body, "instances": mine,
             })

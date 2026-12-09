@@ -65,13 +65,13 @@ fn the_language_accepts_nothing_that_starts_with_a_dollar() {
 
 #[test]
 fn a_dollar_that_is_not_at_the_start_stays_whatever_the_language_says() {
-    // Controls: the two places the language does take a `$` (a comment and the text of an
-    // instruction), so the test above is about the start of a submission, not about `$` itself.
+    // Controls: the places the language does take a `$` (a comment and a string literal), so the
+    // test above is about the start of a submission, not about `$` itself.
     assert!(
         parser::parse_strict("-- $inspect is only a comment\nf() in 0 to 9: return 1\n").is_ok()
     );
     assert!(parser::parse_strict("f() in 0 to 9: return 1 -- $inspect\n").is_ok());
-    assert!(parser::parse_strict("#instruction('bl $target')\ntrap(a Type) a\n").is_ok());
+    assert!(parser::parse_strict("f(): '$target'\n").is_ok());
     // A `$` in code is the language's error, wherever it is.
     assert!(parser::parse_strict("x: 1 $ 2\n").is_err());
     // And never a command: only a `$` at the very start of a submission is read as one.

@@ -119,7 +119,6 @@ impl<'a> Checker<'a> {
                 name: "value".to_owned(),
                 ty: SourceType::Integer { lower, upper },
                 private: true,
-                register: None,
                 borrow: None,
                 length: None,
             });
@@ -137,14 +136,6 @@ impl<'a> Checker<'a> {
                 &siblings,
             )?;
             self.charge(field.name.value.len() + 1)?;
-            let register = self.field_register(field)?;
-            if let Some(register) = &register
-                && fields
-                    .iter()
-                    .any(|other| other.register.as_ref() == Some(register))
-            {
-                return Err(SourceCheckError::Duplicate);
-            }
             fields.push(CheckedSourceField {
                 name: field.name.value.clone(),
                 ty,
@@ -152,7 +143,6 @@ impl<'a> Checker<'a> {
                     .attributes
                     .iter()
                     .any(|attribute| matches!(attribute.value, FieldAttribute::Private { .. })),
-                register,
                 borrow,
                 length,
             });
@@ -272,7 +262,7 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Duplicate);
         }
         for attribute in &field.attributes {
-            // Fields take `#private` and `#register`; `#infix` marks methods.
+            // Fields take `#private`; `#infix` marks methods.
             match attribute.value {
                 FieldAttribute::Private {
                     hash,
@@ -283,12 +273,6 @@ impl<'a> Checker<'a> {
                     self.token(hash, "#")?;
                     self.keyword(private_keyword, "private")?;
                 }
-                FieldAttribute::Register { hash, keyword, .. } => {
-                    self.child(attribute.span_id, hash)?;
-                    self.child(attribute.span_id, keyword)?;
-                    self.token(hash, "#")?;
-                    self.keyword(keyword, "register")?;
-                }
                 FieldAttribute::Infix { .. }
                 | FieldAttribute::Inline { .. }
                 | FieldAttribute::Unchecked { .. } => {
@@ -297,55 +281,5 @@ impl<'a> Checker<'a> {
             }
         }
         Ok(())
-    }
-
-    fn field_register(&mut self, field: &'a Binding) -> Result<Option<String>> {
-        for attribute in &field.attributes {
-            if let FieldAttribute::Register { name, .. } = attribute.value {
-                return self.attribute_text(name).map(Some);
-            }
-        }
-        Ok(None)
-    }
-
-    /// The contents of a `'text'` attribute argument. These reach the machine verbatim, so
-    /// only a plain name is accepted: nothing can smuggle a constraint or a second operand.
-    pub(super) fn attribute_text(&mut self, literal: SpanId) -> Result<String> {
-        let written = self.span(literal)?;
-        let text = quoted(written)
-            .filter(|text| plain_name(text))
-            .ok_or(SourceCheckError::InstructionTarget)?;
-        Ok(text.to_owned())
-    }
-
-    /// The text of an `#instruction`: the target library's own assembly, so anything but a
-    /// quote or a backslash. `;` separates instructions, and `$name` places a symbol.
-    pub(super) fn instruction_text(&mut self, literal: SpanId) -> Result<String> {
-        let written = self.span(literal)?;
-        let text = quoted(written)
-            .filter(|text| !text.is_empty())
-            .ok_or(SourceCheckError::InstructionTarget)?;
-        self.charge(text.len())?;
-        placeholders(text).ok_or(SourceCheckError::InstructionTarget)?;
-        // `;` becomes a line break, so one inside quoted data would split it.
-        let mut inside = false;
-        for byte in text.bytes() {
-            match byte {
-                b'"' => inside = !inside,
-                b';' if inside => return Err(SourceCheckError::InstructionTarget),
-                _ => {}
-            }
-        }
-        Ok(text.to_owned())
-    }
-
-    /// The mnemonic `#instruction` defines `binding` as, when it does.
-    pub(super) fn instruction_of(&self, binding: &'a Binding) -> Option<String> {
-        let marked = self
-            .module
-            .instructions
-            .iter()
-            .find(|(marked, _)| std::ptr::eq(*marked, binding));
-        marked.map(|(_, text)| text.clone())
     }
 }

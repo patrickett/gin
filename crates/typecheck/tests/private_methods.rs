@@ -77,9 +77,3 @@ Numeric has
 ";
     assert!(parser::parse_strict(source).is_ok());
 }
-
-#[test]
-fn register_still_marks_a_field_only() {
-    let source = "One has\n    #register('x0')\n    pick(self): return self\n";
-    assert!(parser::parse_strict(source).is_err());
-}

@@ -20,14 +20,14 @@ fn call(source: &str, function: &str, arguments: &[Value]) -> Result<Value, Erro
     })
 }
 
-const TRAP: &str = "#unrestricted\nNothing has\n\n#instruction('brk #0')\ntrap(input Type, output Type, inputs input) output\n\nrisky() in 0 to 9:\n    trap(Nothing, Nothing, Nothing())\n    return 2\n\n";
+const TRAP: &str = "#unchecked\ntrap: [0, 0, 32, 212] as ()\n\nrisky() in 0 to 9:\n    trap()\n    return 2\n\n";
 
 #[test]
 fn an_arm_that_is_not_taken_is_never_run() {
     let source =
         format!("{TRAP}choose(n in 0 to 9) in 0 to 9: return when n < 5 then 1 else risky()\n");
     assert_eq!(call(&source, "choose", &[int(3)]), Ok(int(1)));
-    // Taken, the arm reaches a machine instruction, which this interpreter does not run.
+    // Taken, the arm reaches machine code, which this interpreter does not run.
     assert!(matches!(
         call(&source, "choose", &[int(7)]),
         Err(Error::Unsupported { .. })
@@ -37,7 +37,7 @@ fn an_arm_that_is_not_taken_is_never_run() {
 #[test]
 fn the_rest_after_a_returning_guard_is_not_run_when_the_guard_holds() {
     let source = format!(
-        "{TRAP}guard(n in 0 to 9) in 0 to 9:\n    when n < 5 then return 1\n    trap(Nothing, Nothing, Nothing())\n    return 2\n"
+        "{TRAP}guard(n in 0 to 9) in 0 to 9:\n    when n < 5 then return 1\n    trap()\n    return 2\n"
     );
     assert_eq!(call(&source, "guard", &[int(3)]), Ok(int(1)));
 }
@@ -56,11 +56,11 @@ fn a_chain_arm_runs_only_when_it_is_the_first_that_holds() {
 }
 
 #[test]
-fn an_instruction_function_is_unsupported_not_guessed() {
+fn machine_code_is_unsupported_not_guessed() {
     let source = format!("{TRAP}start() in 0 to 9: return risky()\n");
     let error = call(&source, "start", &[]).unwrap_err();
     assert!(
-        matches!(error, Error::Unsupported { what, .. } if what.contains("instruction")),
+        matches!(error, Error::Unsupported { what, .. } if what.contains("machine code")),
         "{error:?}"
     );
 }

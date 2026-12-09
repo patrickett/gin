@@ -63,7 +63,6 @@ impl Context<'_> {
                 attributes: function_attributes(self.purity(callee)),
                 parameters: operands.len(),
                 results: results.map_or(0, |(_, count)| count),
-                external: false,
             });
         }
         let types = vec!["i64"; operands.len()].join(", ");
@@ -219,9 +218,6 @@ impl Context<'_> {
         &self,
         declaration: &Declaration,
     ) -> Option<(String, Vec<Declaration>)> {
-        if declaration.external {
-            return None;
-        }
         let (dependency, function) =
             self.dependencies
                 .iter()
@@ -275,22 +271,5 @@ impl Context<'_> {
         })
     }
 
-    /// The attributes a function of another module named `@"module.name"` is declared with.
-    pub(crate) fn imported_attributes(&self, target: &str) -> String {
-        let found =
-            self.dependencies
-                .iter()
-                .enumerate()
-                .find_map(|(dependency, module)| {
-                    let function =
-                        module.checked().functions.iter().position(|function| {
-                            qualified(module.name(), &function.name) == target
-                        })?;
-                    Some(CheckedSourceCallee::Dependency {
-                        dependency: dependency as u32,
-                        function: function as u32,
-                    })
-                });
-        function_attributes(found.map_or(Purity::NONE, |callee| self.purity(callee)))
-    }
+
 }

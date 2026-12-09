@@ -13,8 +13,6 @@ pub struct RegisterLayout {
     pub limit: usize,
     /// How many numbers a value of this type travels as (`None`: it has no register form).
     pub width: Option<usize>,
-    /// The `#register` names of a record's fields in order, when every field names one.
-    pub registers: Option<Vec<String>>,
     /// For a sum: the tag or niche, the payloads and the padding.
     pub sum: Option<SumLayout>,
     /// Why there is no `width`.
@@ -69,9 +67,6 @@ pub fn parameter_layout(
         world: true,
     };
     let width = context.register_width(&ty);
-    let registers = context
-        .record_registers(&ty)
-        .map(|names| names.into_iter().map(str::to_owned).collect());
     let sum = match ty {
         SourceType::Sum { .. } => context.schema_of(&ty).and_then(|_| {
             let form = context.sum_form(&ty);
@@ -130,7 +125,6 @@ pub fn parameter_layout(
     Some(RegisterLayout {
         limit: REGISTER_LIMIT,
         width,
-        registers,
         sum,
         reason,
     })

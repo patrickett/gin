@@ -110,7 +110,7 @@ impl<'a> Checker<'a> {
             generic @ SourceType::Generic { .. } => {
                 let mut ends = [self.fresh_value(generic)?, self.fresh_value(generic)?];
                 for end in &mut ends {
-                    // The compiler makes it, as the machine makes an `#instruction` result, and
+                    // The compiler makes it, as the machine makes a bodiless function's result, and
                     // an end of a range is a number: free to copy and to leave unused.
                     if let Some(owner) = end.owner {
                         self.proof.owners[owner].drained = true;

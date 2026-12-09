@@ -25,8 +25,6 @@ impl Instance {
 struct Markers {
     wrap: Option<SpanId>,
     unrestricted: Option<SpanId>,
-    /// The string of an `#instruction` line awaiting its function.
-    instruction: Option<SpanId>,
 }
 
 #[derive(Clone)]
@@ -143,9 +141,6 @@ impl<'a> Checker<'a> {
                 self.collect_item(item, &mut pending)
                     .map_err(|error| self.failure(error, item.span_id))?;
             }
-            if let Some(marker) = pending.instruction {
-                return Err(self.failure(SourceCheckError::InstructionTarget, marker));
-            }
             if let Some(marker) = pending.wrap {
                 return Err(self.failure(SourceCheckError::WrapTarget, marker));
             }
@@ -156,41 +151,12 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// `#instruction` marks the body-less function that follows. Whether `item` was the
-    /// marker or the function it marks, whose collection is then finished here.
-    fn collect_instruction(
-        &mut self,
-        item: &'a Spanned<Item>,
-        pending: &mut Markers,
-    ) -> Result<bool> {
-        if let Item::Instruction { text } = item.value {
-            if pending.instruction.replace(text).is_some() {
-                return Err(SourceCheckError::Duplicate);
-            }
-            return Ok(true);
-        }
-        let Some(text) = pending.instruction.take() else {
-            return Ok(false);
-        };
-        let mnemonic = self.instruction_text(text)?;
-        match &item.value {
-            Item::Binding(binding) if binding.value.is_none() => {
-                self.module.instructions.push((binding, mnemonic));
-                Ok(true)
-            }
-            _ => Err(SourceCheckError::InstructionTarget),
-        }
-    }
-
     /// `#wrap` must be followed directly by the integer domain it marks; anything else it
     /// could mark (a record, a sum, a function, nothing) is a `WrapTarget` flaw.
     /// `#unrestricted` must likewise precede a non-generic domain or record, else it is an
     /// `UnrestrictedTarget` flaw. The two markers may appear in either order.
     fn collect_item(&mut self, item: &'a Spanned<Item>, pending: &mut Markers) -> Result<()> {
         self.span(item.span_id)?;
-        if self.collect_instruction(item, pending)? {
-            return Ok(());
-        }
         let marker = match item.value {
             Item::Wrap => Some((&mut pending.wrap, "#wrap")),
             Item::Unrestricted => Some((&mut pending.unrestricted, "#unrestricted")),

@@ -666,24 +666,22 @@ fn a_read_and_a_write_through_an_address_lower_to_typed_llvm_memory_operations()
 }
 
 /// The kernel-call pattern of `core.target.kernel` (a domain result chosen by the target, each arm
-/// a hand-assembled instruction), written out so it is a fixture and not the library.
+/// a call of machine code), written out so it is a fixture and not the library.
 const KERNEL_PATTERN: &str = include_str!("fixtures/kernel_pattern.gin");
 
 #[test]
-fn a_target_chosen_domain_result_lowers_to_the_instruction_of_its_target() {
+fn a_target_chosen_domain_result_calls_the_code_of_its_target() {
     let source = format!("{KERNEL_PATTERN}\n#entry\nmain:\n    got: send(1, 0, 0)\n    return\n");
     let directory = package(&[("main.gin", &source)]);
     let output = command(directory.path()).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
-    // The target's arm is the body: its inline assembly is there, the other targets' are not, and
-    // `else 0` (a conversion into the domain on a path that never runs) left no trace.
-    assert!(stdout.contains("llvm.inline_asm"), "{stdout}");
-    let asm = stdout.matches("llvm.inline_asm").count();
-    assert_eq!(
-        asm, 2,
-        "one arm per function (`receive` and `send`), the target's: {stdout}"
-    );
+    // The target's arm is the body: its code is called, the other targets' is not, and `else 0`
+    // (a conversion into the domain on a path that never runs) left no trace.
+    assert!(stdout.contains("call @\"app.write_darwin\""), "{stdout}");
+    assert!(stdout.contains("call @\"app.read_darwin\""), "{stdout}");
+    assert!(!stdout.contains("call @\"app.write_x86\""), "{stdout}");
+    assert!(!stdout.contains("call @\"app.read_x86\""), "{stdout}");
     assert!(stdout.contains("func.func @\"app.send\""), "{stdout}");
     assert!(stdout.contains("func.func @\"app.receive\""), "{stdout}");
 }
@@ -691,11 +689,11 @@ fn a_target_chosen_domain_result_lowers_to_the_instruction_of_its_target() {
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
 fn a_built_executable_reads_stdin_and_writes_it_back_through_the_wrappers() {
-    // Run: a page is mapped (the Darwin instruction of `core.alloc.system`'s pattern), four bytes
-    // are read into it and written back, through a file standing in for a pipe.
-    let reserve = "ReserveIn has\n    #register('x9')\n    size Size\n\n#unrestricted\nReserveOut has\n    #register('x0')\n    value Address\n    #register('x1')\n    c0 Result\n    #register('x2')\n    c1 Result\n    #register('x3')\n    c2 Result\n    #register('x4')\n    c3 Result\n    #register('x5')\n    c4 Result\n    #register('x16')\n    c5 Result\n    #register('nzcv')\n    c6 Result\n\n#instruction('.byte 0, 0, 128, 210, 225, 3, 9, 170, 98, 0, 128, 210, 67, 0, 130, 210, 4, 0, 128, 146, 5, 0, 128, 210, 176, 24, 128, 210, 1, 16, 0, 212, 67, 0, 0, 84, 0, 0, 128, 210')\nreserve_darwin(input Type, output Type, inputs input) output\n";
+    // Run: a page is mapped, four bytes are read into it and written back, through a file
+    // standing in for a pipe.
+    let reserve = "#unchecked\nreserve_darwin: [176, 24, 128, 210, 1, 16, 0, 212, 192, 3, 95, 214]\n    as (address Address, length Size, protection Size, flags Size, file Size, offset Size) Address\n";
     let source = format!(
-        "{KERNEL_PATTERN}\n{reserve}\n#entry\nmain:\n    address: reserve_darwin(ReserveIn, ReserveOut, ReserveIn(size: 64)).value\n    got: receive(0, address, 16)\n    echoed: send(1, address, 4)\n    return\n"
+        "{KERNEL_PATTERN}\n{reserve}\n#entry\nmain:\n    address: reserve_darwin(0, 64, 3, 4098, 18446744073709551615, 0)\n    got: receive(0, address, 16)\n    echoed: send(1, address, 4)\n    return\n"
     );
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(

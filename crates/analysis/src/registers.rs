@@ -231,31 +231,6 @@ impl Facts<'_> {
             .map(|bits| (bits, signed))
     }
 
-    /// The registers of a record's fields in order, when every field names one and fits it.
-    pub fn registers(&self, schema: u32) -> Option<Vec<&str>> {
-        let aggregate = self.file.aggregates.get(schema as usize)?;
-        let fields = aggregate.fields.iter();
-        fields
-            .map(|field| {
-                // A number, or a borrowed array, which is its address.
-                (self.field_width(field)? == 1).then_some(())?;
-                field.register.as_deref()
-            })
-            .collect()
-    }
-
-    pub fn record_registers(&self, ty: &SourceType) -> Option<Vec<&str>> {
-        let SourceType::Aggregate { id } = ty else {
-            return None;
-        };
-        let CheckedSourceInstanceHead::Nominal { schema } =
-            self.file.instances.get(*id as usize)?.head
-        else {
-            return None;
-        };
-        self.registers(schema)
-    }
-
     /// The schema of the linear or unrestricted domain `ty` names, when it is one.
     pub fn domain_of(&self, ty: &SourceType) -> Option<usize> {
         let SourceType::Aggregate { id } = ty else {

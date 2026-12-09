@@ -9,6 +9,9 @@ A function whose body is fully checked may be marked too, when what it returns i
 compiler cannot check: vouching that an address is memory the program owns, for example. Keep
 marked functions small, so that the unchecked code of a program is a short list to review.
 
+Machine code is marked the same way: bytes given a function type are run as they are, and the
+marker is the author's word that they do what the type says.
+
 # What a view promises
 
 An address is a number: the compiler does not know what it names, or whether two addresses
@@ -47,4 +50,15 @@ Byte is in 0 to 255
 first(address Address) Byte:
     region: address as ref [Byte; 1]
     deref region.[0]
+```
+
+```gin
+#unrestricted
+Byte is in 0 to 255
+
+#unrestricted
+Word is in 0 to 18446744073709551615
+
+#unchecked
+exit: [48, 0, 128, 210, 1, 16, 0, 212, 192, 3, 95, 214] as (status Word)
 ```

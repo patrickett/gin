@@ -7,12 +7,8 @@
 //!
 //! A named domain holds exactly one integer, so a domain value lowers to that integer:
 //! building one and reading its integer are both the identity, and only reducing into a
-//! wrapping domain emits arithmetic. At a `#instruction` boundary a record of `#register`
-//! fields is the register list of one `llvm.inline_asm`. The compiler knows no register, ABI or
-//! instruction here: every name comes from Gin, and LLVM refuses an unknown register
-//! because each one is a constraint on an operand. No register is ever a clobber, whose
-//! unknown names LLVM ignores silently: what an instruction destroys, the flags included, is an
-//! output. Only memory is clobbered, by every instruction.
+//! wrapping domain emits arithmetic. Machine code is a function whose body is its bytes, called
+//! like any other: the compiler knows no instruction or register.
 
 mod arithmetic;
 mod calls;
@@ -150,8 +146,6 @@ struct Declaration {
     parameters: usize,
     /// How many numbers it gives back.
     results: usize,
-    /// A link symbol named at a `#instruction` call: it has no signature, only an address.
-    external: bool,
 }
 
 fn lower_checked(
@@ -213,20 +207,17 @@ fn lower_checked_tolerating(
     let mut declarations = Vec::new();
     let mut pieces: Vec<(String, String)> = Vec::new();
     for (index, function) in file.functions.iter().enumerate() {
-        // An instruction is applied where it is called; there is nothing to define. A
-        // function of text is only ever run by the compiler, so it has no machine form. A
-        // template is lowered once per instance, and a stub is defined by its own module.
+        // Machine code is defined as its bytes. A function of text is only ever run by the
+        // compiler, so it has no machine form. A template is lowered once per instance, and a
+        // stub is defined by its own module.
         if let Some(code) = &function.code
             && !externals.contains(&index)
         {
-            match context.lower_whole_code(function, code) {
-                Ok(lowered) => pieces.push((context.symbol(&function.name), lowered)),
-                Err(error) => return Err(error),
-            }
+            let lowered = context.lower_whole_code(function, code)?;
+            pieces.push((context.symbol(&function.name), lowered));
             continue;
         }
-        if function.instruction.is_some()
-            || compile_time_only(file, function)
+        if compile_time_only(file, function)
             || !function.type_parameters.is_empty()
             || externals.contains(&index)
         {
@@ -318,23 +309,11 @@ fn lower_checked_tolerating(
     Ok(output)
 }
 
-/// The written form of one `#instruction` call. `id` names its SSA values.
-struct Instruction<'a> {
-    id: usize,
-    text: &'a str,
-    /// The compile-time text given for each `$name` of `text`, as (name, symbol).
-    symbols: &'a [(String, String)],
-}
-
 /// The register holding `value`: unsigned values above `i64::MAX` keep their bit pattern.
 fn register_bits(value: i128) -> Option<i64> {
     i64::try_from(value)
         .ok()
         .or_else(|| u64::try_from(value).ok().map(|bits| bits as i64))
-}
-
-fn register_struct(count: usize) -> String {
-    format!("!llvm.struct<({})>", vec!["i64"; count].join(", "))
 }
 
 fn verify_mlir(text: &str) -> Result<(), LowerError> {

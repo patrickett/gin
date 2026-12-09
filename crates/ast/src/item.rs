@@ -25,11 +25,6 @@ pub enum Item {
     /// follows as freely copyable and discardable. Like `#wrap`, the pairing and whether
     /// the type may be unrestricted are checked later, so the marker carries no target.
     Unrestricted,
-    /// The written `#instruction('bl')` line. It marks the body-less function that follows
-    /// as that machine instruction. `text` is the span of the string literal.
-    Instruction {
-        text: SpanId,
-    },
     /// Rejected or unsupported source retained by its span, with parser diagnostics.
     Error,
 }
@@ -105,15 +100,6 @@ pub enum FieldAttribute {
     Inline { hash: SpanId, keyword: SpanId },
     /// `#unchecked` on a method: its body may do what the checker cannot prove.
     Unchecked { hash: SpanId, keyword: SpanId },
-    /// `#register('x0')` on a field: the machine register this field occupies at an
-    /// instruction boundary. Which names exist is the target's, not the compiler's.
-    Register {
-        hash: SpanId,
-        keyword: SpanId,
-        open: SpanId,
-        name: SpanId,
-        close: SpanId,
-    },
 }
 
 /// A written header convention/restriction, not semantic permission or proof.

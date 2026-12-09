@@ -37,10 +37,6 @@ impl Passing {
 pub(super) enum Parameter {
     Type,
     Value(SourceType),
-    /// The unannotated parameter of a `#instruction` function: a string literal written
-    /// at each call, which becomes the instruction's operand. It is never a value, so
-    /// string literals have no type and exist nowhere else.
-    Literal,
 }
 
 #[derive(Debug, Clone)]
@@ -179,7 +175,7 @@ impl<'a> Checker<'a> {
             let claims = receiver && parameter.annotation.is_some();
             let annotation = if claims {
                 parameter.annotation.as_ref()
-            } else if receiver || bare_type || matches!(position, Parameter::Literal) {
+            } else if receiver || bare_type {
                 None
             } else {
                 Some(
@@ -218,16 +214,12 @@ impl<'a> Checker<'a> {
             _ if self.proof.code_part => format!("{}{CODE_SUFFIX}", binding.name.value),
             _ => binding.name.value.clone(),
         };
+        // Machine code is known as such to its callers from here; its bytes are folded later.
+        let code = (!self.proof.code_part && diagnostics::code_binding(binding).is_some())
+            .then(|| MachineCode { bytes: Vec::new() });
         let signature = CheckedSourceFunction {
             provided_by: None,
-            instruction: self.instruction_of(binding),
-            code: None,
-            literals: self
-                .proof
-                .literals
-                .iter()
-                .map(|name| (*name).to_owned())
-                .collect(),
+            code,
             infix: self.proof.infix,
             private: self.proof.receiver.is_some()
                 && binding
@@ -255,8 +247,10 @@ impl<'a> Checker<'a> {
             .summary
             .take()
             .ok_or(SourceCheckError::Malformed)?;
+        let bodiless = binding.value.is_none()
+            || (!self.proof.code_part && diagnostics::code_binding(binding).is_some());
         let result_sources = self.published_result_sources(
-            binding.value.is_none(),
+            bodiless,
             signature.result,
             &positions,
             &passing,
@@ -711,9 +705,6 @@ impl<'a> Checker<'a> {
             match parameter {
                 Parameter::Type => types.push(self.resolve_type(expression, &scope)?),
                 Parameter::Value(ty) => expressions.push((expression, *ty)),
-                // Compile-time text, decided where the call is recorded and its locals are
-                // in scope; the checker has nothing of it to run.
-                Parameter::Literal => {}
             }
         }
         Ok(Arguments { types, expressions })
@@ -862,7 +853,7 @@ impl<'a> Checker<'a> {
         own: usize,
     ) -> Result<(Vec<usize>, Vec<usize>)> {
         // A trait's bodiless method calls nothing: it is only a signature.
-        if self.instruction_of(binding).is_some() || binding.value.is_none() {
+        if binding.value.is_none() {
             return Ok((Vec::new(), Vec::new()));
         }
         let body = binding

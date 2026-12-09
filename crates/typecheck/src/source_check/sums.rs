@@ -907,7 +907,6 @@ impl<'a> Checker<'a> {
                         name: (*field).to_owned(),
                         ty,
                         private: false,
-                        register: None,
                         borrow: None,
                         length: None,
                     });
@@ -1626,7 +1625,6 @@ impl<'a> Checker<'a> {
                     name: (*field).to_owned(),
                     ty,
                     private: false,
-                    register: None,
                     borrow: None,
                     length: None,
                 });
@@ -4602,7 +4600,6 @@ fn number_schema(name: String, range: Option<SourceType>) -> CheckedSourceAggreg
                 name: String::new(),
                 ty,
                 private: false,
-                register: None,
                 borrow: None,
                 length: None,
             })

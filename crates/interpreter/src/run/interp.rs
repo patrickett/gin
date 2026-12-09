@@ -162,12 +162,6 @@ impl<'p> Interpreter<'p> {
                 given: arguments.len(),
             });
         }
-        if function.instruction.is_some() {
-            return Err(Error::Unsupported {
-                what: "a machine instruction",
-                function: function.name.clone(),
-            });
-        }
         if function.code.is_some() {
             return Err(Error::Unsupported {
                 what: "machine code",
@@ -244,15 +238,14 @@ impl<'p> Interpreter<'p> {
 
     fn effectful(&self, module: usize, kind: &Kind) -> bool {
         match kind {
-            Kind::Instruction { .. }
-            | Kind::Load { .. }
+            Kind::Load { .. }
             | Kind::ElementBorrow { .. }
             | Kind::Store { .. }
             | Kind::BoundCall { .. } => true,
             Kind::Call { callee, .. } => {
                 self.resolve(module, *callee).is_none_or(|(home, index)| {
                     let checked = self.modules[home].checked();
-                    checked.functions[index].instruction.is_some()
+                    checked.functions[index].code.is_some()
                         || checked.bodies[index]
                             .as_ref()
                             .is_none_or(|body| body.effects)
@@ -720,12 +713,6 @@ impl<'p> Interpreter<'p> {
                 // Memory is not byte-addressed here yet: refuse rather than invent a model.
                 return Err(Error::Unsupported {
                     what: "raw memory before byte-addressed memory exists",
-                    function: frame.function.name.clone(),
-                });
-            }
-            Kind::Instruction { .. } => {
-                return Err(Error::Unsupported {
-                    what: "a machine instruction",
                     function: frame.function.name.clone(),
                 });
             }

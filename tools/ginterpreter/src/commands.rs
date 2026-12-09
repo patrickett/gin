@@ -1,6 +1,6 @@
 //! The names of the session commands. Everything that talks to the session starts with `$`;
 //! `#` belongs to the language (`#size`, `#entry`, `#todo`, ...). The language has no use for a
-//! `$` outside a comment or a string literal (`#instruction('bl $target')`), so a submission or
+//! `$` outside a comment or a string literal, so a submission or
 //! an `op` that starts with `$` is never Gin, and a submission that starts with `#` is never a
 //! command. `tests/commands.rs` checks both against the real lexer and parser.
 

@@ -66,15 +66,6 @@ impl<'a> Checker<'a> {
         self.proof.parameter_passing.get(at).copied()
     }
 
-    fn all_values(&self) -> bool {
-        self.proof
-            .parameter_roles
-            .iter()
-            // Type parameters are inferred and take no argument, so value arguments keep their
-            // positions; only a compile-time literal has none to speak of.
-            .all(|role| !matches!(role, calls::Parameter::Literal))
-    }
-
     /// The `mut` parameter and fields a place expression names.
     pub(super) fn clause_place(
         &mut self,
@@ -255,9 +246,6 @@ impl<'a> Checker<'a> {
         }
         self.proof.variant_clauses.clear();
         if let Some(contract) = &binding.contract {
-            if !self.all_values() {
-                return Err(SourceCheckError::Unsupported);
-            }
             self.span(contract.span_id)?;
             self.keyword(contract.value.where_keyword, "where")?;
             self.child(contract.span_id, contract.value.where_keyword)?;
@@ -285,9 +273,6 @@ impl<'a> Checker<'a> {
             for contract in contracts {
                 let mut clauses = Vec::new();
                 if let Some(contract) = contract {
-                    if !self.all_values() && self.contract_has_transition(contract) {
-                        return Err(SourceCheckError::Unsupported);
-                    }
                     self.transition_clauses(contract, parameter_count, &mut clauses)?;
                 }
                 self.proof.variant_clauses.push(clauses);
@@ -516,14 +501,6 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    fn contract_has_transition(&self, contract: &Spanned<Contract>) -> bool {
-        contract
-            .value
-            .items
-            .iter()
-            .any(|item| matches!(item.value, ClauseItem::Transition(_)))
-    }
-
     /// A joiner between items is a `,`, or `and` inside parentheses.
     // TODO(header-layout): validate retained newline separators here when wrapped headers land;
     // arbitrary whitespace must not silently become a clause joiner.
@@ -626,9 +603,6 @@ impl<'a> Checker<'a> {
     /// What this body does to its `mut` parameters, for callers. `None` when it is not
     /// described, and callers forget everything they lent.
     pub(super) fn function_effects(&self) -> Option<Vec<Effect>> {
-        if !self.all_values() {
-            return None;
-        }
         let mut effects: Vec<Effect> = self
             .proof
             .clauses

@@ -99,9 +99,6 @@ pub enum SourceCheckError {
     Unconsumed,
     Privacy,
     /// `#wrap` marks something that is not a named integer domain.
-    /// `#instruction` or `#register` marks the wrong thing, or a text it uses is not a
-    /// plain name.
-    InstructionTarget,
     WrapTarget,
     /// `#unrestricted` marks something that is not a non-generic domain or record.
     UnrestrictedTarget,
@@ -307,8 +304,6 @@ pub struct CheckedSourceField {
     pub name: String,
     pub ty: SourceType,
     pub private: bool,
-    /// `#register('x0')`: the machine register this field occupies at an instruction.
-    pub register: Option<String>,
     /// `data ref T` / `data mut T`: the field holds a borrow of a `T` place, not a `T` value.
     /// `ty` stays `T`.
     pub borrow: Option<BorrowKind>,
@@ -365,16 +360,8 @@ pub struct CheckedSourceFunction {
     /// The trait this method came from, when a provided trait added it to its type rather than
     /// the type writing it.
     pub provided_by: Option<String>,
-    // TODO(instruction-body): decide whether an `#instruction` may have a Gin body as well, used
-    // where the instruction is unavailable or for the checker to verify; today a body is refused.
-    /// `#instruction('bl $target')`: this function has no body and is that machine
-    /// instruction. `$name` places the compile-time text a call gives for `name`.
-    pub instruction: Option<String>,
     /// `write: code as (file Word) Word`: this function has no body and is these bytes.
     pub code: Option<MachineCode>,
-    /// The unannotated parameters of an instruction function, in order: each is a symbol
-    /// supplied as compile-time text at every call.
-    pub literals: Vec<String>,
     /// The operator a `#infix` method implements; `a + b` dispatches here when the left
     /// operand has the type of the first parameter.
     pub infix: Option<InfixOperator>,
@@ -398,47 +385,6 @@ pub struct CheckedSourceFunction {
 
 /// The contents of a single-quoted literal as written. A quote or a backslash inside is not
 /// supported, so what is kept is exactly what is between the quotes.
-/// A name safe to hand to the machine as an operand: nothing in it can add a constraint, a
-/// second operand or a directive.
-pub(crate) fn plain_name(text: &str) -> bool {
-    !text.is_empty()
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-}
-
-/// A link symbol named by compile-time text: letters, digits, `_`, and `.` so that a Gin
-/// function's qualified name is one.
-pub(crate) fn symbol_name(text: &str) -> bool {
-    !text.is_empty()
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'.')
-}
-
-/// The names an `#instruction` text places with `$name`, in order of first use. `None` when a
-/// `$` is anything else: it is how the machine counts operands, so no other use is allowed.
-pub(crate) fn placeholders(text: &str) -> Option<Vec<&str>> {
-    let mut names: Vec<&str> = Vec::new();
-    let mut rest = text;
-    while let Some(at) = rest.find('$') {
-        rest = &rest[at + 1..];
-        let end = rest
-            .bytes()
-            .position(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_'))
-            .unwrap_or(rest.len());
-        let name = &rest[..end];
-        if name.is_empty() || name.as_bytes()[0].is_ascii_digit() {
-            return None;
-        }
-        if !names.contains(&name) {
-            names.push(name);
-        }
-        rest = &rest[end..];
-    }
-    Some(names)
-}
-
 pub(crate) fn quoted(written: &str) -> Option<&str> {
     // Single quotes, or double quotes (a format string with nothing to interpolate). Either
     // way the text holds no quote of its own kind and no escape.
@@ -609,9 +555,6 @@ struct Checker<'a> {
     recording_outputs_differ: bool,
     /// The declared type of each `mut` parameter, in `recording_mutated` order.
     recording_output_types: Vec<SourceType>,
-    /// A flaw found while recording that the checker could not see: an `#instruction`
-    /// target that is not compile-time text. Recording otherwise just declines.
-    recording_failure: Option<SourceCheckError>,
     /// What `#target` reports.
     target: target_lexicon::Triple,
     remaining: u32,
@@ -737,7 +680,6 @@ impl<'a> Checker<'a> {
             recording_tail_blocks: Vec::new(),
             recording_outputs_differ: false,
             recording_output_types: Vec::new(),
-            recording_failure: None,
             detail: None,
             world_function: None,
             inferred_results: Vec::new(),
@@ -1085,23 +1027,11 @@ impl<'a> Checker<'a> {
             result = Some(joined);
         }
         let infer = self.proof.infer_result && result.is_none();
-        if let Some(text) = self.instruction_of(binding) {
-            // The text and the parameters must name the same symbols: none dropped, none
-            // invented.
-            let placed = placeholders(&text).ok_or(SourceCheckError::InstructionTarget)?;
-            self.charge_product(placed.len(), self.proof.literals.len() + 1)?;
-            let agree = placed.iter().all(|name| self.proof.literals.contains(name))
-                && self.proof.literals.iter().all(|name| placed.contains(name));
-            if !agree {
-                return Err(SourceCheckError::InstructionTarget);
-            }
-            return self.instruction_interface(checked_parameters, result);
-        }
         // Machine code: what its function type says is all a caller may rely on. The code itself
         // is checked as a function of its own.
         let code = diagnostics::code_binding(binding);
         if !self.proof.code_part && code.is_some() {
-            return self.instruction_interface(
+            return self.declared_interface(
                 checked_parameters,
                 Some(result.unwrap_or(SourceType::Unit)),
             );
@@ -1111,7 +1041,7 @@ impl<'a> Checker<'a> {
             // Only the signature is known; a call consumes its owners and yields the result.
             // A trait's claims on its variants are what every implementation provides.
             self.compile_variant_claims(binding)?;
-            return self.instruction_interface(
+            return self.declared_interface(
                 checked_parameters,
                 Some(result.unwrap_or(SourceType::Unit)),
             );
@@ -1191,9 +1121,6 @@ impl<'a> Checker<'a> {
             result
         };
         let recorded = self.record_body(binding, parameter_count);
-        if let Some(error) = self.recording_failure.take() {
-            return Err(error);
-        }
         let converted = self.conversions_recorded == self.conversions_checked;
         // A recorder that declined names its own construct; a count mismatch is only the
         // cause when a body was recorded.
@@ -1280,14 +1207,14 @@ impl<'a> Checker<'a> {
         Ok((checked_parameters, result))
     }
 
-    /// A `#instruction` function has no body to verify: it consumes its inputs and yields
-    /// a fresh value of its declared result, which is everything a caller may rely on.
-    fn instruction_interface(
+    /// A function with no body to verify: it consumes its inputs and yields a fresh value of
+    /// its declared result, which is everything a caller may rely on.
+    fn declared_interface(
         &mut self,
         parameters: Vec<SourceType>,
         result: Option<SourceType>,
     ) -> Result<(Vec<SourceType>, SourceType)> {
-        let result = result.ok_or(SourceCheckError::InstructionTarget)?;
+        let result = result.ok_or(SourceCheckError::Malformed)?;
         let inputs: Vec<Value> = self.proof.names.iter().map(|(_, value)| *value).collect();
         self.charge(inputs.len())?;
         for value in inputs {
@@ -1401,22 +1328,6 @@ impl<'a> Checker<'a> {
                 self.proof
                     .parameter_roles
                     .push(calls::Parameter::Value(value.ty));
-                self.proof.parameter_passing.push(passing);
-                continue;
-            }
-            if parameter.annotation.is_none() && self.instruction_of(binding).is_some() {
-                self.charge_product(
-                    self.proof.literals.len() + self.proof.names.len(),
-                    name.len() + 1,
-                )?;
-                if self.proof.literals.contains(&name)
-                    || self.proof.generics.contains(&name)
-                    || self.proof.names.iter().any(|(other, _)| *other == name)
-                {
-                    return Err(SourceCheckError::Duplicate);
-                }
-                self.proof.literals.push(name);
-                self.proof.parameter_roles.push(calls::Parameter::Literal);
                 self.proof.parameter_passing.push(passing);
                 continue;
             }

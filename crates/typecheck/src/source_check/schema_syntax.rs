@@ -17,7 +17,6 @@ impl<'a> Checker<'a> {
                         | Item::Unchecked
                         | Item::Wrap
                         | Item::Unrestricted
-                        | Item::Instruction { .. }
                 );
                 // `#a, #b` on one line is the same two directives as on two lines.
                 let comma = previous_directive
@@ -66,18 +65,12 @@ impl<'a> Checker<'a> {
             self.child(parent, attribute.span_id)?;
             let part = self.range_of(attribute.span_id);
             self.syntax_trivia(part.file, cursor, part.start)?;
-            // Fields take `#private` and `#register`; `#infix` marks methods.
+            // Fields take `#private`; `#infix` marks methods.
             let (hash, keyword, end) = match attribute.value {
                 FieldAttribute::Private {
                     hash,
                     private_keyword,
                 } => (hash, private_keyword, private_keyword),
-                FieldAttribute::Register {
-                    hash,
-                    keyword,
-                    close,
-                    ..
-                } => (hash, keyword, close),
                 FieldAttribute::Infix { .. }
                 | FieldAttribute::Inline { .. }
                 | FieldAttribute::Unchecked { .. } => {

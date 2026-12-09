@@ -59,7 +59,7 @@ impl Facts<'_> {
         ) else {
             return Purity::NONE;
         };
-        if body.effects || signature.instruction.is_some() || !signature.mutated.is_empty() {
+        if body.effects || !signature.mutated.is_empty() {
             return Purity::NONE;
         }
         // A call back into a function being judged: memory is decided by the others, and a
@@ -99,8 +99,7 @@ impl Facts<'_> {
                     purity.memory_free &= called.memory_free;
                     purity.returns &= called.returns;
                 }
-                CheckedSourceBodyKind::Instruction { .. }
-                | CheckedSourceBodyKind::Load { .. }
+                CheckedSourceBodyKind::Load { .. }
                 | CheckedSourceBodyKind::ElementBorrow { .. }
                 | CheckedSourceBodyKind::Store { .. } => purity = Purity::NONE,
                 _ => {}
@@ -110,7 +109,7 @@ impl Facts<'_> {
         purity
     }
 
-    /// Whether any node in `range` runs an instruction, directly or through a call that does.
+    /// Whether any node in `range` has an effect, directly or through a call that does.
     pub fn range_effectful(&self, body: &CheckedSourceBody, range: std::ops::Range<usize>) -> bool {
         range
             .into_iter()
@@ -118,11 +117,10 @@ impl Facts<'_> {
     }
 
     /// Whether running this node where its operands are not the ones it was checked for could be
-    /// wrong: an instruction, a call that may reach one or divide, a division, a wide shift.
+    /// wrong: a memory access, a call that may reach one or divide, a division, a wide shift.
     pub fn guarded(&self, kind: &CheckedSourceBodyKind) -> bool {
         match kind {
-            CheckedSourceBodyKind::Instruction { .. }
-            | CheckedSourceBodyKind::Load { .. }
+            CheckedSourceBodyKind::Load { .. }
             | CheckedSourceBodyKind::ElementBorrow { .. }
             | CheckedSourceBodyKind::Store { .. } => true,
             CheckedSourceBodyKind::Call { callee, .. } => self.callee_has_effects(*callee),
@@ -156,8 +154,7 @@ impl Facts<'_> {
                 CheckedSourceBodyKind::SubArray { base, start } => pending.extend([*base, *start]),
                 CheckedSourceBodyKind::RepeatArray { element, .. } => pending.push(*element),
                 CheckedSourceBodyKind::ArrayLiteral { elements } => pending.extend(elements),
-                CheckedSourceBodyKind::Instruction { .. }
-                | CheckedSourceBodyKind::Load { .. }
+                CheckedSourceBodyKind::Load { .. }
                 | CheckedSourceBodyKind::ElementBorrow { .. }
                 | CheckedSourceBodyKind::Store { .. } => return true,
                 CheckedSourceBodyKind::Call {
@@ -331,7 +328,6 @@ impl Facts<'_> {
             return false;
         };
         signature.type_parameters.is_empty()
-            && signature.instruction.is_none()
             && !signature.name.starts_with(mono::ABSOLUTE)
             && body.expressions.len() <= INLINE_NODES_MAX
             && body.expressions.iter().all(|expr| match expr.kind {

@@ -284,13 +284,7 @@ impl Context<'_> {
         Ok(())
     }
 
-    /// The name a function of this module has at link level, without `@`.
-    pub(crate) fn defined_name(&self, name: &str) -> String {
-        match self.module.is_empty() {
-            true => name.to_owned(),
-            false => format!("{}.{name}", self.module),
-        }
-    }
+
 }
 
 /// The LLVM attributes of a function of `purity`. No Gin function unwinds.
@@ -312,7 +306,18 @@ impl Context<'_> {
                 width => parameters.extend((0..width).map(|k| format!("%arg{index}_{k}: i64"))),
             }
         }
-        let results = self.passing_width(&function.result).ok_or_else(unsupported)?;
+        let mut results = if function.result_borrow.is_some() {
+            1
+        } else {
+            self.passing_width(&function.result).ok_or_else(unsupported)?
+        };
+        for &index in &function.mutated {
+            let ty = function
+                .parameters
+                .get(index as usize)
+                .ok_or_else(unsupported)?;
+            results += self.register_width(ty).ok_or_else(unsupported)?;
+        }
         let result = match results {
             0 => String::new(),
             1 => " -> i64".to_owned(),
@@ -348,9 +353,6 @@ pub(crate) fn qualified(module: &str, name: &str) -> String {
 }
 
 pub(crate) fn declare(declaration: &Declaration) -> String {
-    if declaration.external {
-        return format!("  llvm.func {}()\n", declaration.symbol);
-    }
     let types = vec!["i64"; declaration.parameters].join(", ");
     let result = match declaration.results {
         0 => String::new(),
@@ -377,42 +379,6 @@ pub(crate) fn returned_value(body: &CheckedSourceBody) -> Option<u32> {
     match body.expressions.get(last as usize)?.kind {
         CheckedSourceBodyKind::Return { value } => Some(value),
         _ => None,
-    }
-}
-
-/// `text` with each `$name` replaced by the number of that name's operand, which follow the
-/// `outputs` results. A name that is not given a symbol makes it `None`.
-pub(crate) fn place_symbols(
-    text: &str,
-    outputs: usize,
-    symbols: &[(String, String)],
-) -> Option<String> {
-    let mut placed = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find('$') {
-        placed.push_str(&rest[..at]);
-        rest = &rest[at + 1..];
-        let end = rest
-            .bytes()
-            .position(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_'))
-            .unwrap_or(rest.len());
-        let index = symbols.iter().position(|(name, _)| name == &rest[..end])?;
-        placed.push_str(&format!("${{{}}}", outputs + index));
-        rest = &rest[end..];
-    }
-    placed.push_str(rest);
-    Some(placed)
-}
-
-/// `@name`, quoted when it holds more than letters, digits and `_`.
-pub(crate) fn mlir_symbol(name: &str) -> String {
-    let plain = !name.starts_with(|first: char| first.is_ascii_digit())
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
-    match plain {
-        true => format!("@{name}"),
-        false => format!("@\"{name}\""),
     }
 }
 

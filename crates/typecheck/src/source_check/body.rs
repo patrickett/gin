@@ -375,14 +375,6 @@ pub enum CheckedSourceBodyKind {
         /// Where the arms' nodes are, when the construct that recorded this knows.
         region: Option<SelectRegion>,
     },
-    /// The machine instruction a `#instruction` function is, applied to `input`, a record
-    /// whose fields carry `#register`. The node's type names the registers it yields.
-    Instruction {
-        text: String,
-        /// The compile-time text given for each `$name` of `text`, as (name, symbol).
-        symbols: Vec<(String, String)>,
-        input: u32,
-    },
     /// A read of memory: the element at `index` from the address `pointer`, typed as this node.
     Load { pointer: u32, index: u32 },
     /// An explicit element borrow. Its value is read like a Load, but a local bound to it
@@ -745,7 +737,7 @@ impl<'a> Checker<'a> {
         self.recording_outputs_differ = false;
         let conversions = self.conversions_recorded;
         let first = self.record_body_once(binding, parameter_count);
-        if first.is_some() || !self.recording_outputs_differ || self.recording_failure.is_some() {
+        if first.is_some() || !self.recording_outputs_differ {
             return first;
         }
         // Exits that hand back different `mut` values: each exit returns its own bundle.
@@ -777,7 +769,6 @@ impl<'a> Checker<'a> {
         self.recording_decline = None;
         self.recording_at = None;
         self.recording_folds.clear();
-        self.recording_failure = None;
         self.recording_mutated.clear();
         self.recording_output_types.clear();
         self.recording_outputs = None;
@@ -2344,12 +2335,7 @@ impl<'a> Checker<'a> {
             return Some(push_integer(arena, expression.span_id, known.lower));
         }
         let effects = interface.body.as_ref().is_some_and(|body| body.effects);
-        self.recording_effects |= effects || interface.signature.instruction.is_some();
-        if interface.signature.instruction.is_some() {
-            let span = expression.span_id;
-            let shape = (receiver, arguments, parameter_count, depth);
-            return self.record_instruction(span, &interface, shape, arena, scope);
-        }
+        self.recording_effects |= effects || interface.signature.code.is_some();
         let values_only = interface
             .parameters
             .iter()
@@ -2550,87 +2536,6 @@ impl<'a> Checker<'a> {
                 )
             )
         })
-    }
-
-    /// The text `expression` folds to. It is recorded in the body, where its locals are, and
-    /// then taken back out so that nothing of it remains: it is read at compile time and
-    /// never run.
-    fn constant_text(
-        &mut self,
-        expression: &'a Expression,
-        parameter_count: usize,
-        depth: usize,
-        arena: &mut Vec<CheckedSourceBodyExpr>,
-        scope: &mut Scope<'a>,
-    ) -> Option<String> {
-        let start = arena.len();
-        let node = self.record_expr(expression, parameter_count, depth + 1, arena, scope);
-        let text = match &arena[node? as usize].kind {
-            CheckedSourceBodyKind::Text(text) => Some(text.clone()),
-            _ => None,
-        };
-        arena.truncate(start);
-        text
-    }
-
-    /// A call of a `#instruction` function: a literal names the symbol, type arguments the
-    /// result, and the one value argument is the record of registers going in.
-    fn record_instruction(
-        &mut self,
-        span: SpanId,
-        interface: &calls::Function,
-        (receiver, arguments, parameter_count, depth): (
-            Option<u32>,
-            &'a [Spanned<Argument>],
-            usize,
-            usize,
-        ),
-        arena: &mut Vec<CheckedSourceBodyExpr>,
-        scope: &mut Scope<'a>,
-    ) -> Option<u32> {
-        if receiver.is_some() || arguments.len() != interface.parameters.len() {
-            return None;
-        }
-        let mut types = Vec::new();
-        let mut symbols: Vec<(String, String)> = Vec::new();
-        let mut input = None;
-        for (argument, parameter) in arguments.iter().zip(&interface.parameters) {
-            let Argument::Positional(value) = &argument.value else {
-                return None;
-            };
-            match parameter {
-                calls::Parameter::Type => {
-                    types.push(self.resolve_type(value, &self.generic_scope()).ok()?)
-                }
-                calls::Parameter::Value(_) if input.is_none() => {
-                    let node = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
-                    input = Some(node);
-                }
-                calls::Parameter::Value(_) => return None,
-                calls::Parameter::Literal => {
-                    // Compile-time text, whatever it was written as: a literal, or a method
-                    // such as `Symbol.Putchar.to_string` that folds to one.
-                    let text = self
-                        .constant_text(value, parameter_count, depth, arena, scope)
-                        .filter(|text| symbol_name(text));
-                    let name = interface.signature.literals.get(symbols.len());
-                    let (Some(text), Some(name)) = (text, name) else {
-                        self.recording_failure = Some(SourceCheckError::InstructionTarget);
-                        return None;
-                    };
-                    symbols.push((name.clone(), text));
-                }
-            }
-        }
-        let result = self.substitute(interface.signature.result, &types).ok()?;
-        let text = interface.signature.instruction.clone()?;
-        let input = input?;
-        let kind = CheckedSourceBodyKind::Instruction {
-            text,
-            symbols,
-            input,
-        };
-        Some(push(arena, span, result, kind))
     }
 
     /// The value of a call whose arguments are all constants and whose callee has a
@@ -2951,7 +2856,6 @@ impl<'a> Checker<'a> {
             matches!(
                 node.kind,
                 CheckedSourceBodyKind::Call { .. }
-                    | CheckedSourceBodyKind::Instruction { .. }
                     | CheckedSourceBodyKind::Load { .. }
                     | CheckedSourceBodyKind::ElementBorrow { .. }
                     | CheckedSourceBodyKind::Store { .. }
@@ -3970,8 +3874,7 @@ impl<'a> Checker<'a> {
                         matches!(
                             node.kind,
                             CheckedSourceBodyKind::Call { .. }
-                                | CheckedSourceBodyKind::Instruction { .. }
-                                | CheckedSourceBodyKind::Load { .. }
+                                            | CheckedSourceBodyKind::Load { .. }
                                 | CheckedSourceBodyKind::ElementBorrow { .. }
                                 | CheckedSourceBodyKind::Store { .. }
                         )
@@ -4264,8 +4167,7 @@ impl<'a> Checker<'a> {
                         matches!(
                             arena[at].kind,
                             CheckedSourceBodyKind::Call { .. }
-                                | CheckedSourceBodyKind::Instruction { .. }
-                                | CheckedSourceBodyKind::Store { .. }
+                                            | CheckedSourceBodyKind::Store { .. }
                         )
                     })
                     .map(|at| at as u32),

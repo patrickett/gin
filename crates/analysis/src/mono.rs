@@ -243,9 +243,8 @@ impl<'a> World<'a> {
         for index in 0..own {
             let function = &root.checked().functions[index];
             let chain = || format!("`{}`", function.name);
-            // Templates are lowered per instance; an instruction is applied where it is called.
+            // Templates are lowered per instance.
             if !function.type_parameters.is_empty()
-                || function.instruction.is_some()
                 || function.is_code_source()
                 || function.result == SourceType::Text
                 || function.parameters.contains(&SourceType::Text)

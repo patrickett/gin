@@ -2,31 +2,10 @@
 //!
 //! There is no name for the type of text, so nothing can be annotated, passed or stored as
 //! text. A string literal is a text value, a function may return one (its result is
-//! inferred, being unspellable), and an `#instruction` target must fold to a plain name.
+//! inferred, being unspellable).
 use typecheck::{
     CheckedSourceBodyKind, CheckedSourceModule, Limits, SourceCheckError, SourceType, check_module,
 };
-
-const TARGET: &str = "\
-#unrestricted
-#wrap
-Word is in 0 to 18446744073709551615
-
-#unrestricted
-Saved has
-    #register('x0')
-    result Word
-    #register('lr')
-    link Word
-
-#unrestricted
-OneArgument has
-    #register('x0')
-    value Word
-
-#instruction('bl $target')
-branch_link(target, input Type, output Type, inputs input) output
-";
 
 const SYMBOL: &str = "\
 #unrestricted
@@ -48,32 +27,6 @@ fn rejects(text: &str, expected: SourceCheckError) {
     assert_eq!(module(text).err(), Some(expected), "{text}");
 }
 
-fn call(target: &str) -> String {
-    format!(
-        "{TARGET}{SYMBOL}\
-         put(character Word) Word:\n    \
-         after := branch_link({target}, OneArgument, Saved, OneArgument(value: character))\n    \
-         return after.result\n"
-    )
-}
-
-fn symbol_of(text: &str, function: &str) -> Option<String> {
-    let module = module(text).unwrap();
-    let file = module.checked();
-    let index = file
-        .functions
-        .iter()
-        .position(|f| f.name == function)
-        .unwrap();
-    let body = file.bodies[index].as_ref().expect("a recorded body");
-    body.expressions.iter().find_map(|expr| match &expr.kind {
-        CheckedSourceBodyKind::Instruction { symbols, .. } => {
-            symbols.first().map(|(_, symbol)| symbol.clone())
-        }
-        _ => None,
-    })
-}
-
 #[test]
 fn a_method_returns_text_and_its_result_is_inferred() {
     let module = module(SYMBOL).unwrap();
@@ -86,79 +39,8 @@ fn a_method_returns_text_and_its_result_is_inferred() {
     assert_eq!(method.result, SourceType::Text);
 }
 
-#[test]
-fn a_variant_names_its_symbol_through_to_string() {
-    assert_eq!(
-        symbol_of(&call("Symbol.Putchar.to_string"), "put").as_deref(),
-        Some("putchar")
-    );
-    assert_eq!(
-        symbol_of(&call("Symbol.Labs.to_string"), "put").as_deref(),
-        Some("labs")
-    );
-}
-
-#[test]
-fn the_call_form_with_parentheses_is_the_same() {
-    let text = call("Symbol.Labs.to_string()");
-    assert_eq!(symbol_of(&text, "put").as_deref(), Some("labs"));
-}
-
-#[test]
-fn a_literal_is_still_a_target() {
-    assert_eq!(
-        symbol_of(&call("'putchar'"), "put").as_deref(),
-        Some("putchar")
-    );
-}
-
-#[test]
-fn a_local_variant_folds_too() {
-    let text = format!(
-        "{TARGET}{SYMBOL}\
-         put(character Word) Word:\n    \
-         which := Symbol.Putchar\n    \
-         after := branch_link(which.to_string, OneArgument, Saved, OneArgument(value: character))\n    \
-         return after.result\n"
-    );
-    assert_eq!(symbol_of(&text, "put").as_deref(), Some("putchar"));
-}
-
-/// Which symbol is a run-time choice here, so there is nothing to put in the instruction.
-#[test]
-fn a_target_that_is_not_known_at_compile_time_is_refused() {
-    let text = format!(
-        "{TARGET}{SYMBOL}\
-         put(which Symbol, character Word) Word:\n    \
-         after := branch_link(which.to_string, OneArgument, Saved, OneArgument(value: character))\n    \
-         return after.result\n"
-    );
-    rejects(&text, SourceCheckError::InstructionTarget);
-}
-
-#[test]
-fn text_that_is_not_a_plain_name_is_refused_as_a_target_only() {
-    let spaced = "\
-#unrestricted
-Symbol is .Putchar or .Labs
-
-Symbol has
-    to_string(self): when self is
-        .Putchar then 'two words'
-        .Labs then 'labs'
-";
-    module(spaced).unwrap();
-    let text = format!(
-        "{TARGET}{spaced}\
-         put(character Word) Word:\n    \
-         after := branch_link(Symbol.Putchar.to_string, OneArgument, Saved, \
-         OneArgument(value: character))\n    return after.result\n"
-    );
-    rejects(&text, SourceCheckError::InstructionTarget);
-}
-
-/// `Text` names compile-time text (decided with the register records: a record may hold it, as a
-/// compile-time-only record). A bare unannotated parameter is still a type parameter, not text.
+/// `Text` names compile-time text: a record may hold it, as a compile-time-only record. A bare
+/// unannotated parameter is still a type parameter, not text.
 #[test]
 fn text_is_nameable_as_a_type() {
     assert!(module("Box has\n    value Text\n").is_ok());

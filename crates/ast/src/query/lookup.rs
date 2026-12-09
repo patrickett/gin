@@ -224,9 +224,6 @@ impl<'syntax> Lookup<'syntax> {
                     self.add(index, Kind::AttributeHash, *hash);
                     self.add(index, Kind::UncheckedKeyword, *keyword);
                 }
-                crate::FieldAttribute::Register { hash, .. } => {
-                    self.add(index, Kind::AttributeHash, *hash);
-                }
             },
             Kind::Destructure(pattern) => {
                 self.add(
@@ -495,7 +492,6 @@ impl<'syntax> Lookup<'syntax> {
             | Item::Unchecked
             | Item::Wrap
             | Item::Unrestricted
-            | Item::Instruction { .. }
             | Item::Error => {}
         }
     }

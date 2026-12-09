@@ -161,8 +161,7 @@ pub fn declarations(file: &SourceFile) -> Vec<Decl> {
             | Item::Entry
             | Item::Unchecked
             | Item::Wrap
-            | Item::Unrestricted
-            | Item::Instruction { .. } => {
+            | Item::Unrestricted => {
                 marker.get_or_insert(start);
                 continue;
             }

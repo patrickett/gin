@@ -60,7 +60,6 @@ impl SourceFile {
                 | Item::Unchecked
                 | Item::Wrap
                 | Item::Unrestricted
-                | Item::Instruction { .. }
                 | Item::Error => None,
             }
         })

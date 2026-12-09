@@ -456,10 +456,7 @@ impl Context<'_> {
                     Some(self.as_wide(value, given, &format!("k{id}"), ops))
                 }
                 CheckedSourceBodyKind::Construct { schema, fields } => {
-                    // Registers going into an instruction are read from this node there.
-                    if !fields.is_empty() && self.registers(*schema).is_some() {
-                        None
-                    } else if fields.is_empty() && self.nullary(*schema) {
+                    if fields.is_empty() && self.nullary(*schema) {
                         // A record with nothing in it is only which one it is: its tag.
                         let name = format!("%tag{id}");
                         let tag = self.case_identity(&expr.ty)?;
@@ -533,20 +530,6 @@ impl Context<'_> {
                         values.get(fields[0] as usize)?.clone()
                     }
                 }
-                CheckedSourceBodyKind::Instruction {
-                    text,
-                    symbols,
-                    input,
-                } => {
-                    let call = Instruction { id, text, symbols };
-                    self.lower_instruction(
-                        call,
-                        (&body.expressions[*input as usize], &expr.ty),
-                        values,
-                        ops,
-                        declarations,
-                    )?
-                }
                 // Never read: any registers of the right count.
                 CheckedSourceBodyKind::Undefined => match self.register_width(&expr.ty)? {
                     0 => None,
@@ -605,23 +588,6 @@ impl Context<'_> {
                 }
                 CheckedSourceBodyKind::Field { record, index } => {
                     let record_ty = &body.expressions[*record as usize].ty;
-                    if let CheckedSourceBodyKind::Instruction { .. } =
-                        body.expressions[*record as usize].kind
-                    {
-                        let registers = self.record_registers(record_ty)?.len();
-                        let source = values.get(*record as usize)?.clone()?;
-                        if registers == 1 {
-                            values[id] = Some(source);
-                        } else {
-                            let name = format!("%f{id}");
-                            let ty = register_struct(registers);
-                            ops.push(format!(
-                                "    {name} = llvm.extractvalue {source}[{index}] : {ty}"
-                            ));
-                            values[id] = Some(name);
-                        }
-                        continue;
-                    }
                     if self.slotted_record(record_ty).is_some() {
                         // A field of a record in a slot is read from it.
                         let (offset, width) = self.field_slot(record_ty, *index as usize)?;

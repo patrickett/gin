@@ -20,12 +20,12 @@ fn main() {
         let i = c
             .functions
             .iter()
-            .filter(|f| f.instruction.is_some())
+            .filter(|f| f.code.is_some())
             .count();
         functions += c.functions.len();
         bodies += b;
         println!(
-            "{path}: {} functions, {b} with bodies, {i} instructions",
+            "{path}: {} functions, {b} with bodies, {i} machine code",
             c.functions.len()
         );
     }

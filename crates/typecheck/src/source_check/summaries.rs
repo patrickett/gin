@@ -41,8 +41,8 @@ pub(super) struct Output {
     pub structural: Option<SourceType>,
     /// Coverage view survives calls independently of narrowed actual bounds.
     pub integer_domain: Option<(I256, I256)>,
-    /// A fresh value of a type parameter that only the machine can make (a `#instruction`
-    /// result, or a value read out of memory), passed on through whoever returns it.
+    /// A fresh value of a type parameter that only the machine can make (the result of a
+    /// function with no body, or a value read out of memory), passed on through whoever returns it.
     pub produced: bool,
 }
 

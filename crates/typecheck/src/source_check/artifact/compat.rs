@@ -549,8 +549,8 @@ fn bounds(verdict: &mut Verdict, old: &Node, new: &Node) {
 
 fn function(verdict: &mut Verdict, old: &[Node], new: &[Node]) {
     let (Ok(s), Ok(t)) = (
-        record(&old[1], SIGNATURE, 12),
-        record(&new[1], SIGNATURE, 12),
+        record(&old[1], SIGNATURE, 10),
+        record(&new[1], SIGNATURE, 10),
     ) else {
         verdict.say(Compatibility::Unknown, "malformed signature");
         return;
@@ -561,19 +561,17 @@ fn function(verdict: &mut Verdict, old: &[Node], new: &[Node]) {
         }
     };
     breaking(verdict, 0, "trait provision changed");
-    breaking(verdict, 1, "instruction changed");
-    breaking(verdict, 2, "literal parameters changed");
-    breaking(verdict, 3, "operator changed");
-    breaking(verdict, 6, "parameters changed");
-    breaking(verdict, 7, "`mut` parameters changed");
-    breaking(verdict, 10, "result type changed");
-    breaking(verdict, 11, "machine code changed");
-    if s[8] != t[8] {
+    breaking(verdict, 1, "operator changed");
+    breaking(verdict, 4, "parameters changed");
+    breaking(verdict, 5, "`mut` parameters changed");
+    breaking(verdict, 8, "result type changed");
+    breaking(verdict, 9, "machine code changed");
+    if s[6] != t[6] {
         verdict.say(Compatibility::Breaking, "generic parameters changed");
     } else {
-        bounds(verdict, &s[9], &t[9]);
+        bounds(verdict, &s[7], &t[7]);
     }
-    if old[2] != new[2] && s[6] == t[6] {
+    if old[2] != new[2] && s[4] == t[4] {
         verdict.say(Compatibility::Breaking, "parameters changed");
     }
     if old[3] != new[3] {
@@ -685,7 +683,7 @@ fn public_fields(node: &Node) -> Vec<Node> {
         .unwrap_or(&[])
         .iter()
         .map(|field| match field {
-            Node::Record(FIELD, f) if f.len() == 7 => Node::Record(FIELD, f[1..].to_vec()),
+            Node::Record(FIELD, f) if f.len() == 6 => Node::Record(FIELD, f[1..].to_vec()),
             other => other.clone(),
         })
         .collect()
@@ -756,18 +754,10 @@ fn layout(
         _ => {}
     }
     if old[3] != new[3] && fa == fb || old[5] != new[5] || private_old != private_new {
-        // Only the hidden part moved: layout only, unless the layout is observable.
-        // TODO(layout-compatibility): decide the semver promise for layout queries and register/FFI
-        // exposure before classifying these changes as compatible or breaking instead of Unknown.
-        let registers = |fields: &Node| {
-            list(fields).unwrap_or(&[]).iter().any(|f| matches!(f, Node::Record(FIELD, f) if f.len() == 7 && !matches!(f[3], Node::Absent)))
-        };
-        if registers(&old[3]) || registers(&new[3]) {
-            verdict.say(
-                Compatibility::Unknown,
-                "layout of a `#register` type changed (decision D4)",
-            );
-        } else if fa == fb && hidden_a > 0 && hidden_b > 0 {
+        // Only the hidden part moved: layout only.
+        // TODO(layout-compatibility): decide the semver promise for layout queries before
+        // classifying these changes as compatible.
+        if fa == fb && hidden_a > 0 && hidden_b > 0 {
             verdict.say(
                 Compatibility::Unchanged,
                 "private fields changed: layout only",

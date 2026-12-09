@@ -1,5 +1,5 @@
 //! An operation written as plain Gin arithmetic becomes the one machine instruction that does it,
-//! with no `#instruction` and nothing the compiler knows about the target: Gin lowers the
+//! with no machine code written and nothing the compiler knows about the target: Gin lowers the
 //! arithmetic and LLVM's instruction selection recognises it. Each test compiles one function
 //! with optimizations and reads its machine code back.
 #![cfg(target_arch = "aarch64")]

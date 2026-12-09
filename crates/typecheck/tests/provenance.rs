@@ -48,7 +48,7 @@ fn a_declined_statement_is_located() {
 #[test]
 fn a_recorded_body_and_a_bodiless_function_have_no_decline() {
     let file = check(
-        "#unrestricted\nNothing has\n\n#instruction('brk #0')\ntrap(input Type, output Type, inputs input) output\n\nok(a in 0 to 9) in 0 to 9: return a\n",
+        "#unchecked\ntrap: [0, 0, 32, 212] as ()\n\nok(a in 0 to 9) in 0 to 9: return a\n",
     );
     assert!(file.declines.is_empty(), "{:?}", file.declines);
     assert!(decline(&file, "ok").is_none());

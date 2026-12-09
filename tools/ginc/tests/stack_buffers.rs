@@ -1,17 +1,16 @@
-//! An array a function owns is handed to an instruction as its address: a `mut` borrow in a
-//! `#register` field, with no address ever held as a number.
+//! An array a function owns is handed to machine code as its address: a `mut` borrow, with no
+//! address ever held as a number.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
 use std::path::Path;
 use std::process::Command;
 
-const TARGET: &str = include_str!("instruction_blocks/arm64.gin");
-
 const MAIN: &str = "\
-use app.arm64 Word, CallerSaved, branch_link
-
 #unrestricted
 Byte is in 0 to 255
+
+#unrestricted
+Word is in 0 to 255
 
 Table has
     cells [Byte; 4]
@@ -20,16 +19,12 @@ Table has
         Table(_) := self
         return
 
-Fill has
-    #register('x0')
-    buffer mut [Byte; 4]
-    #register('x1')
-    value Word
-    #register('x2')
-    count Word
+#unchecked
+fill: [1, 0, 0, 57, 1, 4, 0, 57, 1, 8, 0, 57, 1, 12, 0, 57, 192, 3, 95, 214]
+    as (buffer mut [Byte; 4], value Word)
 
 set(table mut Table):
-    after := branch_link('memset', Fill, CallerSaved, Fill(buffer: mut table.cells, value: 7, count: 4))
+    fill(mut table.cells, 7)
 
 #entry
 start() in 0 to 255:
@@ -41,11 +36,9 @@ start() in 0 to 255:
 ";
 
 #[test]
-fn an_instruction_writes_through_a_borrowed_array_of_the_caller() {
+fn machine_code_writes_through_a_borrowed_array_of_the_caller() {
     let directory = tempfile::tempdir().unwrap();
     let root: &Path = directory.path();
-    std::fs::create_dir(root.join("arm64")).unwrap();
-    std::fs::write(root.join("arm64/arm64.gin"), TARGET).unwrap();
     std::fs::write(root.join("main.gin"), MAIN).unwrap();
     std::fs::write(
         root.join("mod.flask"),

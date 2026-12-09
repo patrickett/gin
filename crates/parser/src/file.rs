@@ -307,10 +307,6 @@ impl Cursor<'_, '_> {
         if matches!(self.current(), None | Some(Token::Newline)) {
             return Err(self.error("expected a compiler query name after '#'"));
         }
-        if self.peek_spelling(0) == Some("instruction") {
-            let [_, _, text, close] = self.parse_directive_text("#instruction('mnemonic')")?;
-            return Ok(self.node(Item::Instruction { text }, hash, close));
-        }
         let item = match self.peek_spelling(0) {
             Some("entry") => Item::Entry,
             Some("unchecked") => Item::Unchecked,
@@ -331,27 +327,8 @@ impl Cursor<'_, '_> {
         Ok(self.node(item, hash, name))
     }
 
-    /// The keyword and `('text')` of a directive: the spans of keyword, open paren, string
-    /// and close paren.
-    fn parse_directive_text(&mut self, form: &str) -> ParseResult<[ast::SpanId; 4]> {
-        let keyword = self.advance()?.span_id;
-        if self.current() != Some(Token::ParenOpen) {
-            return Err(self.error(&format!("expected a string argument: {form}")));
-        }
-        let open = self.advance()?.span_id;
-        if self.current() != Some(Token::String) {
-            return Err(self.error(&format!("expected a string argument: {form}")));
-        }
-        let text = self.advance()?.span_id;
-        if self.current() != Some(Token::ParenClose) {
-            return Err(self.error(&format!("expected ')' to close {form}")));
-        }
-        let close = self.advance()?.span_id;
-        Ok([keyword, open, text, close])
-    }
-
     /// Attributes on their own lines (or comma-joined) before a `has` member: `#private`
-    /// and `#register('x0')` before a field, `#infix('op')` before a method.
+    /// before a field, `#infix('op')` before a method.
     fn parse_attributed_member(&mut self) -> ParseResult<Attributed> {
         let mut attributes = Vec::new();
         for _ in self.position..self.tokens.len() {
@@ -404,23 +381,9 @@ impl Cursor<'_, '_> {
                     hash,
                     keyword,
                 ));
-            } else if self.peek_spelling(0) == Some("register") {
-                let [keyword, open, name, close] =
-                    self.parse_directive_text("#register('name')")?;
-                attributes.push(self.node(
-                    FieldAttribute::Register {
-                        hash,
-                        keyword,
-                        open,
-                        name,
-                        close,
-                    },
-                    hash,
-                    close,
-                ));
             } else {
                 return Err(self.error(
-                    "only #private, #inline, #unchecked, #register('name') and #infix('operator') attributes are supported",
+                    "only #private, #inline, #unchecked and #infix('operator') attributes are supported",
                 ));
             }
             // A comma separates attributes like a newline: `#private, #private`.
@@ -439,23 +402,14 @@ impl Cursor<'_, '_> {
         let infix = attributes
             .iter()
             .any(|attribute| matches!(attribute.value, FieldAttribute::Infix { .. }));
-        let register = attributes
-            .iter()
-            .any(|attribute| matches!(attribute.value, FieldAttribute::Register { .. }));
         if self.current() != Some(Token::Id) {
             return Err(self.error("an attribute must be followed by a has member"));
         }
         // A member with a parameter list is a method; `#private` marks a field or a method,
-        // `#infix` a method, and `#register` a field.
+        // and `#infix` a method.
         let method = self.starts_binding_parameters();
-        if infix && register {
-            return Err(self.error("#register marks a field and #infix a method, not both"));
-        }
         if infix && !method {
             return Err(self.error("#infix requires a method with a parameter list"));
-        }
-        if register && method {
-            return Err(self.error("#register marks a field, not a method or type"));
         }
         match self.parse_binding(BindingContext::Member)? {
             ParsedBinding::Complete(mut binding) => {

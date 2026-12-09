@@ -6,9 +6,9 @@ use std::path::Path;
 use std::process::Command;
 
 #[cfg(target_arch = "aarch64")]
-const TRAP: &str = "brk #0";
+const TRAP: &str = "0, 0, 32, 212";
 #[cfg(not(target_arch = "aarch64"))]
-const TRAP: &str = "ud2";
+const TRAP: &str = "15, 11";
 
 const ALL: &str = "[\"nounwind\", [\"memory\", \"0\"], \"willreturn\"]";
 const NO_RETURN_PROMISE: &str = "[\"nounwind\", [\"memory\", \"0\"]]";
@@ -60,11 +60,8 @@ fn each_function_is_marked_with_what_it_is_known_to_do() {
         "main.gin",
         &format!(
             "\
-#unrestricted
-Nothing has
-
-#instruction('{TRAP}')
-trap(input Type, output Type, inputs input) output
+#unchecked
+trap: [{TRAP}] as ()
 
 double(n in 0 to 9) in 0 to 19: n * 2 + 1
 
@@ -79,7 +76,7 @@ count(n in 0 to 9) in 0 to 10:
 counted(n in 0 to 9) in 0 to 10: count(n)
 
 risky() in 0 to 9:
-    trap(Nothing, Nothing, Nothing())
+    trap()
     return 2
 "
         ),
@@ -97,7 +94,7 @@ risky() in 0 to 9:
         attributes(&text, "@\"app.counted\"", false),
         NO_RETURN_PROMISE
     );
-    // An instruction may do anything but unwind.
+    // Machine code may do anything but unwind.
     assert_eq!(attributes(&text, "@\"app.risky\"", false), UNWINDS_NOT);
 }
 

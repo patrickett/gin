@@ -663,7 +663,6 @@ impl<'a> Checker<'a> {
             | Item::Unchecked
             | Item::Wrap
             | Item::Unrestricted
-            | Item::Instruction { .. }
             | Item::Import(_) => {}
             Item::Type(declaration) => {
                 let at = self.module.schema_cursor;

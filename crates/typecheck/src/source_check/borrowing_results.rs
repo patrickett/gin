@@ -148,7 +148,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The sources a function publishes: what its body returned loans on; for a function with
-    /// no body (an `#instruction`, a trait method) every borrowed argument, as long as the
+    /// no body (machine code, a trait method) every borrowed argument, as long as the
     /// result is a borrow or a view.
     pub(super) fn published_result_sources(
         &mut self,

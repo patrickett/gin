@@ -340,11 +340,11 @@ fn complete(buffer: &str) -> bool {
     }
     // A header or a marker line promises a body or a declaration on the lines that follow.
     let trimmed = last.trim();
-    // A bare `#word` (or `#instruction('..')`) is a marker for the line after it; `#size(x)` is a
-    // directive in an expression, which is whole.
+    // A bare `#word` is a marker for the line after it; `#size(x)` is a directive in an
+    // expression, which is whole.
     let marker = trimmed.strip_prefix('#').is_some_and(|rest| {
         rest.chars().all(|c| c.is_alphanumeric() || c == '_') && !rest.is_empty()
-    }) || trimmed.starts_with("#instruction(");
+    });
     if marker
         || [" has", " is", ":", " or", " then", " else", " do"]
             .iter()

@@ -182,8 +182,8 @@ const OPAQUE: &str = "\
 Cell has x in 0 to 9
 Holder has
   cell Cell
-#instruction('ldr x0, [x0]')
-cell_of(h ref Holder) ref Cell
+#unchecked
+cell_of: [0, 0, 64, 249, 192, 3, 95, 214] as (h ref Holder) ref Cell
 peek(c ref Cell): return
 bump(h mut Holder): return
 eat(h Holder):

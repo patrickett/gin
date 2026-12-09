@@ -798,9 +798,6 @@ fn check_file(file: &SourceFile) {
                 assert_eq!(check_span(file, item.span_id).extract(source), "#unchecked")
             }
             Item::Wrap => assert_eq!(check_span(file, item.span_id).extract(source), "#wrap"),
-            Item::Instruction { text } => {
-                contained(file, item.span_id, *text);
-            }
             Item::Unrestricted => {
                 assert_eq!(
                     check_span(file, item.span_id).extract(source),
@@ -997,17 +994,6 @@ fn check_binding<'a>(
             } => {
                 contained(file, attribute.span_id, hash);
                 contained(file, attribute.span_id, private_keyword);
-            }
-            ast::FieldAttribute::Register {
-                hash,
-                keyword,
-                open,
-                name,
-                close,
-            } => {
-                for part in [hash, keyword, open, name, close] {
-                    contained(file, attribute.span_id, part);
-                }
             }
             ast::FieldAttribute::Infix {
                 hash,

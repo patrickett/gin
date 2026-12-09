@@ -626,10 +626,6 @@ pub fn failure_details(error: SourceCheckError) -> (SourceCheckCode, &'static st
         SourceCheckError::UseAfterMove => (SourceCheckCode::UseAfterMove, "use after move"),
         SourceCheckError::Unconsumed => (SourceCheckCode::Unconsumed, "unconsumed value"),
         SourceCheckError::Privacy => (SourceCheckCode::Privacy, "source privacy check failed"),
-        SourceCheckError::InstructionTarget => (
-            SourceCheckCode::InstructionTarget,
-            "`#instruction` marks a body-less function, whose unannotated parameter takes a literal plain name",
-        ),
         SourceCheckError::WrapTarget => (
             SourceCheckCode::WrapTarget,
             "`#wrap` applies only to a named integer domain",
@@ -940,7 +936,6 @@ mod tests {
             SourceCheckError::UseAfterMove,
             SourceCheckError::Unconsumed,
             SourceCheckError::Privacy,
-            SourceCheckError::InstructionTarget,
             SourceCheckError::WrapTarget,
             SourceCheckError::UnrestrictedTarget,
             SourceCheckError::UnrestrictedField,

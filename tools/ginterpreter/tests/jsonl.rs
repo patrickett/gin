@@ -53,7 +53,7 @@ fn codes(response: &Value) -> Vec<String> {
         .collect()
 }
 
-const TRAP: &str = "#unrestricted\nNothing has\n\n#instruction('brk #0')\ntrap(input Type, output Type, inputs input) output\n\nrisky() in 0 to 9:\n    trap(Nothing, Nothing, Nothing())\n    return 2\n\n";
+const TRAP: &str = "#unchecked\ntrap: [0, 0, 32, 212] as ()\n\nrisky() in 0 to 9:\n    trap()\n    return 2\n\n";
 
 // ---- protocol ------------------------------------------------------------------------
 
@@ -408,12 +408,12 @@ fn a_reached_hole_gives_its_call_chain_and_an_untaken_one_never_fires() {
 }
 
 #[test]
-fn an_instruction_is_refused_by_name_only_when_reached() {
+fn machine_code_is_refused_by_name_only_when_reached() {
     let source = format!("{TRAP}choose(n in 0 to 9) in 0 to 9: when n < 5 then 1 else risky()\n");
     let untaken = one(json!({"id":1,"op":"$eval","source":source,"call":"choose","args":[3]}));
     assert_eq!(untaken["data"]["value"]["value"], 1);
     let taken = one(json!({"id":2,"op":"$eval","source":source,"call":"choose","args":[7]}));
-    assert_eq!(taken["data"]["reason"]["kind"], "instruction_refused");
+    assert_eq!(taken["data"]["reason"]["kind"], "machine_code_refused");
 }
 
 #[test]

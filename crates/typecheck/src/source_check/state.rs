@@ -45,8 +45,6 @@ pub(super) struct ModuleState<'a> {
     pub(super) imported: Vec<(u32, u32)>,
     pub(super) function_remaps: Vec<Rc<[usize]>>,
     pub(super) imported_names: std::collections::HashMap<symbols::Sym, usize>,
-    /// Functions marked `#instruction`, with their mnemonics.
-    pub(super) instructions: Vec<(&'a Binding, String)>,
     /// The machine code each `write: code as ...` folds to: (the function, its code).
     pub(super) codes: Vec<(usize, MachineCode)>,
     /// Variants a union declared itself: (union schema, bare name, layout). Not in
@@ -115,8 +113,6 @@ pub(super) struct ProofState<'a> {
     pub(super) multiples: Vec<(u32, I256)>,
     pub(super) next_identity: u32,
     pub(super) parameter_roles: Vec<calls::Parameter>,
-    /// Names of an instruction's unannotated parameters, in order.
-    pub(super) literals: Vec<&'a str>,
     /// Parallel to `parameter_roles`.
     pub(super) parameter_passing: Vec<calls::Passing>,
     /// Names of parameters that only add a bound to a type parameter of the receiver's type:
@@ -205,7 +201,6 @@ impl ProofState<'_> {
         self.bounds.clear();
         self.numbers.clear();
         self.parameter_roles.clear();
-        self.literals.clear();
         self.parameter_passing.clear();
         self.added_bounds.clear();
         self.owners.clear();

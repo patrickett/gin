@@ -193,9 +193,6 @@ impl<'a> Checker<'a> {
                     let written = supplied.next().ok_or(SourceCheckError::Type)?;
                     expressions.push((written, *template));
                 }
-                Parameter::Literal => {
-                    supplied.next().ok_or(SourceCheckError::Type)?;
-                }
             }
         }
         if skip > 0 || supplied.next().is_some() {

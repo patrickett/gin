@@ -69,7 +69,7 @@ macro_rules! tags {
         #[repr(u64)]
         enum Tag { $($tag = $number,)+ }
 
-        $(const $tag: u64 = Tag::$tag as u64;)+
+        $(#[allow(dead_code)] const $tag: u64 = Tag::$tag as u64;)+
 
         /// The readable name of a record tag, for [`dump_artifact`].
         pub fn artifact_tag_name(tag: u64) -> Option<&'static str> {
@@ -143,7 +143,7 @@ tags! {
     // Parameters, discriminants, domain claims.
     PARAMETER_TYPE = 80 => "type-parameter",
     PARAMETER_VALUE = 81 => "value-parameter",
-    PARAMETER_LITERAL = 82 => "literal-parameter",
+    RETIRED_LITERAL_PARAMETER = 82 => "literal-parameter",
     DISCRIMINANT_INTEGER = 83 => "discriminant-integer",
     DISCRIMINANT_TEXT = 84 => "discriminant-text",
     DOMAIN_COMPARE = 85 => "domain-compare",
@@ -164,7 +164,7 @@ tags! {
     K_CALL = 112 => "call",
     K_BOUND_CALL = 113 => "bound-call",
     K_SELECT = 114 => "select",
-    K_INSTRUCTION = 115 => "instruction",
+    RETIRED_INSTRUCTION = 115 => "instruction",
     K_LOAD = 116 => "load",
     K_STORE = 117 => "store",
     K_WIDEN = 118 => "widen",
@@ -518,7 +518,6 @@ impl<'m> Table<'m> {
                 Node::Uint(position as u64),
                 Node::text(&field.name),
                 self.ty(field.ty),
-                Node::option(field.register.as_deref(), Node::text),
                 Node::option(field.borrow, enc_borrow),
                 Node::option(field.length, |length| Node::Uint(length.into())),
                 Node::Bool(field.private),
@@ -748,8 +747,6 @@ impl<'m> Table<'m> {
             SIGNATURE,
             vec![
                 Node::option(s.provided_by.as_deref(), Node::text),
-                Node::option(s.instruction.as_deref(), Node::text),
-                texts(&s.literals),
                 Node::option(s.infix, enc_infix),
                 Node::Bool(s.private),
                 Node::text(&s.name),
@@ -784,7 +781,6 @@ impl<'m> Table<'m> {
             .map(|parameter| match parameter {
                 Parameter::Type => Node::record(PARAMETER_TYPE, Vec::new()),
                 Parameter::Value(ty) => Node::record(PARAMETER_VALUE, vec![self.ty(*ty)]),
-                Parameter::Literal => Node::record(PARAMETER_LITERAL, Vec::new()),
             })
             .collect();
         let constraints = self.constraints(&function.constraints);
@@ -1022,23 +1018,6 @@ impl<'m> Table<'m> {
                                 vec![n(r.then_start), n(r.else_start), Node::Bool(r.exclusive)],
                             )
                         }),
-                    ],
-                ),
-                K::Instruction {
-                    text,
-                    symbols,
-                    input,
-                } => Node::record(
-                    K_INSTRUCTION,
-                    vec![
-                        Node::text(text),
-                        Node::List(
-                            symbols
-                                .iter()
-                                .map(|(a, b)| pair(Node::text(a), Node::text(b)))
-                                .collect(),
-                        ),
-                        n(*input),
                     ],
                 ),
                 K::Load { pointer, index } => Node::record(K_LOAD, vec![n(*pointer), n(*index)]),
@@ -2107,16 +2086,15 @@ impl Build<'_> {
         node: &Node,
         which: Which,
     ) -> Result<(usize, CheckedSourceField), ArtifactError> {
-        let fields = record(node, FIELD, 7)?;
+        let fields = record(node, FIELD, 6)?;
         Ok((
             index(&fields[0])?,
             CheckedSourceField {
                 name: string(&fields[1])?,
                 ty: self.ty(&fields[2], which)?,
-                private: boolean(&fields[6])?,
-                register: optional(&fields[3], string)?,
-                borrow: optional(&fields[4], dec_borrow)?,
-                length: optional(&fields[5], small)?,
+                private: boolean(&fields[5])?,
+                borrow: optional(&fields[3], dec_borrow)?,
+                length: optional(&fields[4], small)?,
             },
         ))
     }
@@ -2326,11 +2304,10 @@ impl Build<'_> {
 
     fn function(&self, node: &Node, which: Which) -> Result<(String, Function), ArtifactError> {
         let fields = record(node, FUNCTION, 14)?;
-        let s = record(&fields[1], SIGNATURE, 12)?;
+        let s = record(&fields[1], SIGNATURE, 10)?;
         let signature = CheckedSourceFunction {
             provided_by: optional(&s[0], string)?,
-            instruction: optional(&s[1], string)?,
-            code: optional(&s[11], |node| {
+            code: optional(&s[9], |node| {
                 let parts = record(node, MACHINE_CODE, 1)?;
                 Ok(MachineCode {
                     bytes: each(&parts[0], |byte| {
@@ -2338,16 +2315,15 @@ impl Build<'_> {
                     })?,
                 })
             })?,
-            literals: each(&s[2], string)?,
-            infix: optional(&s[3], dec_infix)?,
-            private: boolean(&s[4])?,
-            name: string(&s[5])?,
+            infix: optional(&s[1], dec_infix)?,
+            private: boolean(&s[2])?,
+            name: string(&s[3])?,
             span: SpanId::INVALID,
-            parameters: each(&s[6], |ty| self.ty(ty, which))?,
-            mutated: each(&s[7], small)?,
-            type_parameters: each(&s[8], string)?,
-            type_bounds: each(&s[9], |bound| optional(bound, string))?,
-            result: self.ty(&s[10], which)?,
+            parameters: each(&s[4], |ty| self.ty(ty, which))?,
+            mutated: each(&s[5], small)?,
+            type_parameters: each(&s[6], string)?,
+            type_bounds: each(&s[7], |bound| optional(bound, string))?,
+            result: self.ty(&s[8], which)?,
             result_borrow: optional(&fields[11], dec_borrow)?,
         };
         let parameters = each(&fields[2], |node| match node {
@@ -2355,7 +2331,6 @@ impl Build<'_> {
             Node::Record(PARAMETER_VALUE, parts) if parts.len() == 1 => {
                 Ok(Parameter::Value(self.ty(&parts[0], which)?))
             }
-            Node::Record(PARAMETER_LITERAL, parts) if parts.is_empty() => Ok(Parameter::Literal),
             _ => Err(shape("parameter")),
         })?;
         let passing = each(&fields[3], dec_passing)?;
@@ -2654,18 +2629,6 @@ impl Build<'_> {
                                 exclusive: boolean(&parts[2])?,
                             })
                         })?,
-                    }
-                }
-                K_INSTRUCTION => {
-                    arity(3)?;
-                    let symbols = each(&f[1], |node| {
-                        let (a, b) = unpair(node)?;
-                        Ok((string(a)?, string(b)?))
-                    })?;
-                    K::Instruction {
-                        text: string(&f[0])?,
-                        symbols,
-                        input: id(&f[2])?,
                     }
                 }
                 K_LOAD => {

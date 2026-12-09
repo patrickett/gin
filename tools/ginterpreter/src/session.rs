@@ -645,8 +645,8 @@ pub fn reason_of(error: &Error) -> Json {
         Error::NoBody(function) => {
             json!({"kind": "unrecorded_body", "function": function, "detail": detail})
         }
-        Error::Unsupported { what, function } if what.contains("instruction") => {
-            json!({"kind": "instruction_refused", "function": function, "detail": detail})
+        Error::Unsupported { what, function } if what.contains("machine code") => {
+            json!({"kind": "machine_code_refused", "function": function, "detail": detail})
         }
         Error::Unsupported { function, .. } => {
             json!({"kind": "unsupported", "function": function, "detail": detail})

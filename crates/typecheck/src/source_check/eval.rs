@@ -441,7 +441,6 @@ impl Run<'_> {
             CheckedSourceBodyKind::While { .. } => None,
             CheckedSourceBodyKind::Unit
             | CheckedSourceBodyKind::Hole
-            | CheckedSourceBodyKind::Instruction { .. }
             | CheckedSourceBodyKind::Load { .. }
             | CheckedSourceBodyKind::ElementBorrow { .. }
             | CheckedSourceBodyKind::Store { .. }

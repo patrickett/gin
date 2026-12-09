@@ -194,11 +194,11 @@ band(n in 0 to 9) in 0 to 4:
     });
 }
 
-/// Reserved registers none of the programs touch, and one instruction that traps if executed.
+/// The bytes of one instruction that traps if executed.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-const TRAP: &str = "brk #0";
+const TRAP: &str = "0, 0, 32, 212";
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-const TRAP: &str = "ud2";
+const TRAP: &str = "15, 11";
 
 fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
@@ -219,7 +219,7 @@ fn package(main: &str) -> tempfile::TempDir {
 
 fn prelude() -> String {
     format!(
-        "#unrestricted\nNothing has\n\n#instruction('{TRAP}')\ntrap(input Type, output Type, inputs input) output\n\n#unrestricted\nMode is .Quiet or .Loud or .Off\n\npick(n in 0 to 9) Mode:\n    when n < 3 then return Mode.Quiet\n    when n < 6 then return Mode.Loud\n    return Mode.Off\n\nrisky() in 0 to 9:\n    trap(Nothing, Nothing, Nothing())\n    return 2\n\n"
+        "#unchecked\ntrap: [{TRAP}] as ()\n\n#unrestricted\nMode is .Quiet or .Loud or .Off\n\npick(n in 0 to 9) Mode:\n    when n < 3 then return Mode.Quiet\n    when n < 6 then return Mode.Loud\n    return Mode.Off\n\nrisky() in 0 to 9:\n    trap()\n    return 2\n\n"
     )
 }
 
@@ -261,7 +261,7 @@ fn the_first_arm_runs_its_instruction_only_when_taken() {
     let chain = "        n < 5 then risky()\n        n < 8 then 1\n        else 3";
     let text = String::from_utf8(mlir(&chain_program(chain, 9)).stdout).unwrap();
     assert!(text.contains("scf.if"), "{text}");
-    assert!(text.contains("llvm.inline_asm"), "{text}");
+    assert!(text.contains("call @\"chain.trap\""), "{text}");
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     assert_eq!(run(&chain_program(chain, 9)), Some(3));
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -300,7 +300,7 @@ fn a_variant_arm_runs_its_instruction_only_for_its_member() {
         )
     };
     let text = String::from_utf8(mlir(&chain(1)).stdout).unwrap();
-    assert!(text.contains("llvm.inline_asm"), "{text}");
+    assert!(text.contains("call @\"chain.trap\""), "{text}");
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         assert_eq!(run(&chain(1)), Some(1));

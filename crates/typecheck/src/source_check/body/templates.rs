@@ -144,9 +144,8 @@ impl<'a> Checker<'a> {
     ) -> Option<u32> {
         let receiver_place = self.recording_receiver.take();
         let mutated = &interface.signature.mutated;
-        if interface.signature.instruction.is_some()
-            // Generic borrowing calls do not yet record the address-valued result ABI.
-            || interface.result_borrow.is_some()
+        // Generic borrowing calls do not yet record the address-valued result ABI.
+        if interface.result_borrow.is_some()
             || (!mutated.is_empty() && (receiver.is_some() && receiver_place.is_none()))
         {
             return None;
@@ -187,7 +186,7 @@ impl<'a> Checker<'a> {
             match parameter {
                 // A type is no value: it is in `info.types`.
                 calls::Parameter::Type if argument.is_ok() => {}
-                calls::Parameter::Type | calls::Parameter::Literal => return None,
+                calls::Parameter::Type => return None,
                 calls::Parameter::Value(template) => {
                     places.push(match argument {
                         Err(_) => receiver_place,

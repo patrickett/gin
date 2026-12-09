@@ -264,7 +264,7 @@ fn summaries_are_strict_but_wider_input_ranges_are_compatible() {
 
 #[test]
 #[ignore = "classifier in progress: stopped mid-build"]
-fn generic_defaults_bounds_and_register_layouts() {
+fn generic_defaults_and_bounds() {
     // A type parameter added with a default (defaults are not in the surface language yet).
     let text = "Pair(a) has\n    x a\n";
     let (a, b) = edited(text, |node| {
@@ -281,7 +281,7 @@ fn generic_defaults_bounds_and_register_layouts() {
     let bounded = "Release has\n    release(self)\ndispose(element has Release, value element):\n    element.release(value)\n    return\n";
     let (a, b) = edited(bounded, |node| {
         visit(node, SIGNATURE, &|fields| {
-            fields[10] = Node::List(vec![Node::Absent])
+            fields[7] = Node::List(vec![Node::Absent])
         })
     });
     assert_eq!(
@@ -292,36 +292,6 @@ fn generic_defaults_bounds_and_register_layouts() {
         classify_artifacts(&b, &a).unwrap().result,
         Compatibility::Breaking
     );
-    // A private field change of a type with a `#register` field: its layout is observable (D4).
-    let text = "#unrestricted\nPoint has\n    #private\n    s in 0 to 9\n    x in 0 to 9\n";
-    let (a, b) = edited(text, |node| {
-        visit(node, LAYOUT, &|fields| {
-            fields[5] = Node::Uint(3);
-            fields[4] = Node::Uint(2);
-            if let Node::List(items) = &mut fields[3] {
-                for item in items {
-                    if let Node::Record(FIELD, field) = item {
-                        field[3] = Node::text("x0");
-                    }
-                }
-            }
-        })
-    });
-    // Old without the register; compare old-with-register to new-with-register.
-    let (_, with_register) = edited(text, |node| {
-        visit(node, LAYOUT, &|fields| {
-            if let Node::List(items) = &mut fields[3] {
-                for item in items {
-                    if let Node::Record(FIELD, field) = item {
-                        field[3] = Node::text("x0");
-                    }
-                }
-            }
-        })
-    });
-    let got = classify_artifacts(&with_register, &b).unwrap();
-    assert_eq!(got.result, Compatibility::Unknown, "{:?}", got.changes);
-    let _ = a;
 }
 
 #[test]

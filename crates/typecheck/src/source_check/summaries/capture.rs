@@ -230,7 +230,7 @@ impl Inputs {
                 SourceType::Array { .. } | SourceType::Sequence { .. } => {
                     return Err(SourceCheckError::Unconsumed);
                 }
-                // Only a `#instruction` drains a generic input: it hands it to the machine.
+                // Only a function with no body drains a generic input: it hands it to the machine.
                 SourceType::Generic { .. }
                     if self.values[index]
                         .owner
@@ -290,7 +290,7 @@ impl OutputCapture {
                 .is_some_and(|owner| checker.proof.owners[owner].drained);
         if input.is_none() {
             // Nothing can invent a value of an unknown type, except the machine: a
-            // `#instruction` result is marked as coming from it.
+            // result of a function with no body is marked as coming from it.
             let produced = value
                 .owner
                 .is_some_and(|owner| checker.proof.owners[owner].drained);

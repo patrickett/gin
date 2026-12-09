@@ -92,42 +92,6 @@ fn an_imported_union_brings_its_methods() {
 
 /// Compile-time text from a method of an imported union reaches an instruction operand.
 #[test]
-fn an_imported_to_string_names_the_symbol_of_an_instruction() {
-    let library = check(
-        "case.symbols",
-        "#unrestricted\nSymbol is .Putchar or .Labs\n\nSymbol has\n    to_string(self): when self is\n        .Putchar then 'putchar'\n        .Labs then 'labs'\n",
-        &[],
-    )
-    .unwrap();
-    let client = "\
-use case.symbols Symbol
-#unrestricted
-Word is in 0 to 255
-#unrestricted
-One has
-    #register('x0')
-    value Word
-#instruction('bl $target')
-call(target, input Type, output Type, inputs input) output
-put(character Word) Word:
-    after := call(Symbol.Putchar.to_string, One, One, One(value: character))
-    return after.value
-";
-    let module = check("case.client", client, &[&library]).unwrap();
-    let file = module.checked();
-    let index = file.functions.iter().position(|f| f.name == "put").unwrap();
-    let body = file.bodies[index].as_ref().expect("a recorded body");
-    let symbols = body.expressions.iter().find_map(|expr| match &expr.kind {
-        CheckedSourceBodyKind::Instruction { symbols, .. } => Some(symbols.clone()),
-        _ => None,
-    });
-    assert_eq!(
-        symbols,
-        Some(vec![("target".to_owned(), "putchar".to_owned())])
-    );
-}
-
-#[test]
 fn an_imported_domain_brings_its_operators() {
     let library = check(
         "case.numbers",
