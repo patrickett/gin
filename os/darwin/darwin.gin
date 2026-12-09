@@ -1,0 +1,22 @@
+use os.arm64 Byte, Word, move_wide, return_to_caller, set_when_carry, supervisor_call, three, four
+
+--- What a system call answers: its value, or with `failed` 1, the error number.
+#unrestricted
+Answer has
+    value Word
+    failed in 0 to 1
+
+--- Ends the program with `status`.
+exit: three(move_wide(16, 1), supervisor_call(0x80), return_to_caller()) as (status Word)
+
+--- Writes `length` bytes from `address` to `file`: how many went.
+write: four(move_wide(16, 4), supervisor_call(0x80), set_when_carry(1), return_to_caller())
+    as (file Word, address Word, length Word) Answer
+
+--- Maps `length` bytes: the address they start at.
+map: four(move_wide(16, 197), supervisor_call(0x80), set_when_carry(1), return_to_caller())
+    as (address Word, length Word, protection Word, flags Word, file Word, offset Word) Answer
+
+--- Unmaps the `length` bytes at `address`.
+unmap: four(move_wide(16, 73), supervisor_call(0x80), set_when_carry(1), return_to_caller())
+    as (address Word, length Word) Answer
