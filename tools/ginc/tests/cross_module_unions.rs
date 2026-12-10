@@ -1,14 +1,32 @@
 //! Unions crossing a module boundary: each module works out a union's registers from its own
-//! file, so a value one module builds must mean the same in the other. A driver calls
-//! `app.run(n)` for every `n` in `0..10`, so nothing is folded at compile time.
+//! file, so a value one module builds must mean the same in the other. The program learns `n`
+//! only when it runs, from the size of what its input is, so nothing is folded at compile time.
+#![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }
+
+/// Appended to each app: `run(n)` for the `n` its input's size names, one byte of the answer at
+/// a time, the low one for a size below 10.
+const DRIVER: &str = "
+use os.arm64 Word
+use os.darwin Answer, exit, system_call
+
+#unchecked
+seek: system_call(199) as (file Word, offset Word, whence Word) Answer
+
+#entry
+start():
+    end: seek(0, 0, 2)
+    asked: end.value
+    value: run(asked % 10)
+    when asked < 10 then exit(value % 256) else exit(value / 256)
+";
 
 /// `app.run(n)` for each `n` in `0..10`, with `library` as module `lib.util`.
 fn run_every_input(library: &str, app: &str) -> Vec<i64> {
@@ -30,53 +48,37 @@ fn run_with_libraries(libraries: &[(&str, &str)], app: &str) -> Vec<i64> {
         write(root, &format!("{name}/util/util.gin"), text);
         dependencies.push_str(&format!("{name}: \"../{name}\"\n"));
     }
+    for package in ["core", "os"] {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(package);
+        std::os::unix::fs::symlink(source.canonicalize().unwrap(), root.join(package)).unwrap();
+        dependencies.push_str(&format!("{package}: \"../{package}\"\n"));
+    }
     write(
         root,
         "app/mod.flask",
         &format!("#settings\nmodule: \"app\"\nversion: 0.1.0\n\n#dependencies\n{dependencies}"),
     );
-    write(root, "app/main.gin", app);
-    let objects = root.join("objects");
+    write(root, "app/main.gin", &format!("{app}{DRIVER}"));
+    let program = root.join("program");
     let built = Command::new(env!("CARGO_BIN_EXE_ginc"))
-        .args(["--emit", "obj", "--output", objects.to_str().unwrap()])
+        .args(["--emit", "exe", "--output", program.to_str().unwrap()])
         .arg(root.join("app"))
+        .env_remove("GINC_FAST_LLVM")
         .output()
         .unwrap();
     assert!(built.status.success(), "{built:?}");
-    let symbol = if cfg!(target_os = "macos") {
-        "_app.run"
-    } else {
-        "app.run"
+    let byte = |size: usize| {
+        let input = root.join("input");
+        std::fs::write(&input, vec![0u8; size]).unwrap();
+        let status = Command::new(&program)
+            .stdin(Stdio::from(std::fs::File::open(&input).unwrap()))
+            .status()
+            .unwrap();
+        i64::from(status.code().unwrap())
     };
-    write(
-        root,
-        "driver.c",
-        &format!(
-            "#include <stdio.h>\nextern long run(long) __asm__(\"{symbol}\");\n\
-             int main(void) {{ for (long n = 0; n < 10; n++) printf(\"%ld\\n\", run(n)); return 0; }}\n"
-        ),
-    );
-    let program = root.join("program");
-    let linked = Command::new("clang")
-        .arg(root.join("driver.c"))
-        .arg(objects.join("app.o"))
-        .args(
-            libraries
-                .iter()
-                .map(|(name, _)| objects.join(format!("{name}.util.o"))),
-        )
-        .arg("-o")
-        .arg(&program)
-        .output()
-        .unwrap();
-    assert!(linked.status.success(), "{linked:?}");
-    let output = Command::new(&program).output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| line.parse().unwrap())
-        .collect()
+    (0..10).map(|n| byte(n) + 256 * byte(n + 10)).collect()
 }
 
 #[test]
