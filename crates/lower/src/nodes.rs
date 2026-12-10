@@ -411,13 +411,21 @@ impl Context<'_> {
                     }
                 }
                 CheckedSourceBodyKind::CallOut { call, index } => {
-                    let CheckedSourceBodyKind::Call { callee, .. } =
-                        &body.expressions[*call as usize].kind
+                    let CheckedSourceBodyKind::Call {
+                        callee, arguments, ..
+                    } = &body.expressions[*call as usize].kind
                     else {
                         return None;
                     };
                     let returned = self.register_width(&body.expressions[*call as usize].ty)?;
                     let target = self.callee(*callee)?.1;
+                    // Machine code wrote the array where it was: it is still at the address given.
+                    if target.code.is_some() {
+                        let parameter = *target.mutated.get(*index as usize)?;
+                        let given = *arguments.get(parameter as usize)?;
+                        values[id] = Some(values.get(given as usize)?.clone()?);
+                        continue;
+                    }
                     // The callee's parameter types are in its own module's arena.
                     let width_of = |parameter: u32| {
                         self.callee_parameter_width(

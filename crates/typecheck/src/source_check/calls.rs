@@ -247,6 +247,21 @@ impl<'a> Checker<'a> {
             result,
             result_borrow: self.proof.result_borrow,
         };
+        // Machine code writes in place: it is given the address of what it is lent, and hands
+        // nothing back, so only an array, which is passed as its address, may be lent `mut`.
+        let lent_number = signature.mutated.iter().any(|&index| {
+            !matches!(
+                signature.parameters.get(index as usize),
+                Some(SourceType::Array { .. })
+            )
+        });
+        if signature.code.is_some() && lent_number {
+            let detail = format!(
+                "`{}` is machine code, which writes in place: what it is lent `mut` must be an array",
+                binding.name.value
+            );
+            return Err(self.explain(SourceCheckError::Type, detail));
+        }
         let summary = self
             .proof
             .summary

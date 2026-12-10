@@ -203,6 +203,10 @@ impl Context<'_> {
     /// The registers a call gives back for the places it was lent `mut`.
     pub(crate) fn mutated_width(&self, callee: CheckedSourceCallee) -> Option<usize> {
         let target = self.callee(callee)?.1;
+        // Machine code writes the arrays it is lent where they are and hands nothing back.
+        if target.code.is_some() {
+            return Some(0);
+        }
         let mut chosen = Vec::new();
         for &parameter in &target.mutated {
             chosen.push(*target.parameters.get(parameter as usize)?);

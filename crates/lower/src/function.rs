@@ -304,19 +304,12 @@ impl Context<'_> {
                 width => parameters.extend((0..width).map(|k| format!("%arg{index}_{k}: i64"))),
             }
         }
-        let mut results = if function.result_borrow.is_some() {
+        let results = if function.result_borrow.is_some() {
             1
         } else {
             self.passing_width(&function.result)
                 .ok_or_else(unsupported)?
         };
-        for &index in &function.mutated {
-            let ty = function
-                .parameters
-                .get(index as usize)
-                .ok_or_else(unsupported)?;
-            results += self.register_width(ty).ok_or_else(unsupported)?;
-        }
         let result = match results {
             0 => String::new(),
             1 => " -> i64".to_owned(),
