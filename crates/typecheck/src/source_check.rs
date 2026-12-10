@@ -1031,20 +1031,16 @@ impl<'a> Checker<'a> {
         // is checked as a function of its own.
         let code = diagnostics::code_binding(binding);
         if !self.proof.code_part && code.is_some() {
-            return self.declared_interface(
-                checked_parameters,
-                Some(result.unwrap_or(SourceType::Unit)),
-            );
+            return self
+                .declared_interface(checked_parameters, Some(result.unwrap_or(SourceType::Unit)));
         }
         let parameter_count = self.proof.names.len();
         if self.proof.abstract_trait.is_some() && binding.value.is_none() {
             // Only the signature is known; a call consumes its owners and yields the result.
             // A trait's claims on its variants are what every implementation provides.
             self.compile_variant_claims(binding)?;
-            return self.declared_interface(
-                checked_parameters,
-                Some(result.unwrap_or(SourceType::Unit)),
-            );
+            return self
+                .declared_interface(checked_parameters, Some(result.unwrap_or(SourceType::Unit)));
         }
         let body = binding
             .value

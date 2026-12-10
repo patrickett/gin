@@ -53,7 +53,8 @@ fn codes(response: &Value) -> Vec<String> {
         .collect()
 }
 
-const TRAP: &str = "#unchecked\ntrap: [0, 0, 32, 212] as ()\n\nrisky() in 0 to 9:\n    trap()\n    return 2\n\n";
+const TRAP: &str =
+    "#unchecked\ntrap: [0, 0, 32, 212] as ()\n\nrisky() in 0 to 9:\n    trap()\n    return 2\n\n";
 
 // ---- protocol ------------------------------------------------------------------------
 

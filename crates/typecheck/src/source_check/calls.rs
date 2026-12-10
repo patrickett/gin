@@ -249,12 +249,8 @@ impl<'a> Checker<'a> {
             .ok_or(SourceCheckError::Malformed)?;
         let bodiless = binding.value.is_none()
             || (!self.proof.code_part && diagnostics::code_binding(binding).is_some());
-        let result_sources = self.published_result_sources(
-            bodiless,
-            signature.result,
-            &positions,
-            &passing,
-        );
+        let result_sources =
+            self.published_result_sources(bodiless, signature.result, &positions, &passing);
         Ok(Function {
             signature,
             parameters: positions,

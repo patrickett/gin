@@ -3874,7 +3874,7 @@ impl<'a> Checker<'a> {
                         matches!(
                             node.kind,
                             CheckedSourceBodyKind::Call { .. }
-                                            | CheckedSourceBodyKind::Load { .. }
+                                | CheckedSourceBodyKind::Load { .. }
                                 | CheckedSourceBodyKind::ElementBorrow { .. }
                                 | CheckedSourceBodyKind::Store { .. }
                         )
@@ -4167,7 +4167,7 @@ impl<'a> Checker<'a> {
                         matches!(
                             arena[at].kind,
                             CheckedSourceBodyKind::Call { .. }
-                                            | CheckedSourceBodyKind::Store { .. }
+                                | CheckedSourceBodyKind::Store { .. }
                         )
                     })
                     .map(|at| at as u32),

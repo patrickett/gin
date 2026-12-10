@@ -10,9 +10,9 @@ use melior::{
     pass, utility,
 };
 use std::cell::OnceCell;
-use std::sync::OnceLock;
 use std::path::Path;
 use std::process::Command;
+use std::sync::OnceLock;
 use strum::Display;
 
 // AArch64 GlobalISel and its fallback disagree on stack slots for byte-array arguments.
@@ -402,9 +402,10 @@ impl NativeCompiler {
         static SDK: OnceLock<Option<Sdk>> = OnceLock::new();
         let ask = |flag: &str| {
             let output = Command::new("xcrun").arg(flag).output().ok()?;
-            output.status.success().then(|| {
-                String::from_utf8_lossy(&output.stdout).trim().to_owned()
-            })
+            output
+                .status
+                .success()
+                .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
         };
         let sdk = SDK.get_or_init(|| {
             Some(Sdk {

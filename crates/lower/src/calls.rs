@@ -270,6 +270,4 @@ impl Context<'_> {
             scopes: std::cell::RefCell::new(Scopes::default()),
         })
     }
-
-
 }

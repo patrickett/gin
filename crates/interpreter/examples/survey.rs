@@ -17,11 +17,7 @@ fn main() {
         checked += 1;
         let c = module.checked();
         let b = c.bodies.iter().filter(|b| b.is_some()).count();
-        let i = c
-            .functions
-            .iter()
-            .filter(|f| f.code.is_some())
-            .count();
+        let i = c.functions.iter().filter(|f| f.code.is_some()).count();
         functions += c.functions.len();
         bodies += b;
         println!(

@@ -32,9 +32,7 @@ fn package(main: &str) -> tempfile::TempDir {
 }
 
 fn prelude() -> String {
-    format!(
-        "#unchecked\ntrap: [{TRAP}] as ()\n\n"
-    )
+    format!("#unchecked\ntrap: [{TRAP}] as ()\n\n")
 }
 
 fn mlir(main: &str) -> std::process::Output {

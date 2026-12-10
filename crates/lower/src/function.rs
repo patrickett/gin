@@ -284,8 +284,6 @@ impl Context<'_> {
         }
         Ok(())
     }
-
-
 }
 
 /// The LLVM attributes of a function of `purity`. No Gin function unwinds.
@@ -310,7 +308,8 @@ impl Context<'_> {
         let mut results = if function.result_borrow.is_some() {
             1
         } else {
-            self.passing_width(&function.result).ok_or_else(unsupported)?
+            self.passing_width(&function.result)
+                .ok_or_else(unsupported)?
         };
         for &index in &function.mutated {
             let ty = function

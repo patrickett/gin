@@ -204,7 +204,6 @@ tags! {
     MACHINE_CODE = 158 => "machine-code",
 }
 
-
 /// Stable numbers of the small enums. Each pair of functions must stay inverse.
 macro_rules! stable_enum {
     ($encode:ident, $decode:ident, $ty:ty { $($variant:path = $tag:expr),+ $(,)? }) => {
@@ -763,14 +762,12 @@ impl<'m> Table<'m> {
                 Node::option(s.code.as_ref(), |code| {
                     Node::record(
                         MACHINE_CODE,
-                        vec![
-                            Node::List(
-                                code.bytes
-                                    .iter()
-                                    .map(|byte| Node::Int(I256::from(*byte)))
-                                    .collect(),
-                            ),
-                        ],
+                        vec![Node::List(
+                            code.bytes
+                                .iter()
+                                .map(|byte| Node::Int(I256::from(*byte)))
+                                .collect(),
+                        )],
                     )
                 }),
             ],
