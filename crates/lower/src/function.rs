@@ -286,10 +286,9 @@ impl Context<'_> {
     }
 }
 
-/// The LLVM attributes of a function of `purity`. No Gin function unwinds.
 impl Context<'_> {
     /// Machine code that is a whole function: a function with no prologue whose body is the
-    /// bytes. Its signature is the one any Gin function of its type has, so every caller agrees.
+    /// numbers of its code, each laid down in its bytes as memory holds it. Its signature is the one any Gin function of its type has, so every caller agrees.
     pub(crate) fn lower_whole_code(
         &self,
         function: &CheckedSourceFunction,
@@ -323,12 +322,19 @@ impl Context<'_> {
             1 => " -> i64".to_owned(),
             count => format!(" -> ({})", vec!["i64"; count].join(", ")),
         };
-        let bytes: Vec<String> = code.bytes.iter().map(u8::to_string).collect();
+        let directive = match code.unit {
+            1 => ".byte",
+            2 => ".2byte",
+            4 => ".4byte",
+            8 => ".8byte",
+            _ => return Err(unsupported()),
+        };
+        let units: Vec<String> = code.units.iter().map(u64::to_string).collect();
         Ok(format!(
-            "  func.func {}({}){result} attributes {{llvm.passthrough = [\"naked\", \"noinline\", \"nounwind\"]}} {{\n    llvm.inline_asm has_side_effects \".byte {}\", \"\" : () -> ()\n    llvm.unreachable\n  }}\n",
+            "  func.func {}({}){result} attributes {{llvm.passthrough = [\"naked\", \"noinline\", \"nounwind\"]}} {{\n    llvm.inline_asm has_side_effects \"{directive} {}\", \"\" : () -> ()\n    llvm.unreachable\n  }}\n",
             self.symbol(&function.name),
             parameters.join(", "),
-            bytes.join(", "),
+            units.join(", "),
         ))
     }
 }

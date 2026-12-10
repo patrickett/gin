@@ -215,8 +215,13 @@ impl<'a> Checker<'a> {
             _ => binding.name.value.clone(),
         };
         // Machine code is known as such to its callers from here; its bytes are folded later.
-        let code = (!self.proof.code_part && diagnostics::code_binding(binding).is_some())
-            .then(|| MachineCode { bytes: Vec::new() });
+        let code =
+            (!self.proof.code_part && diagnostics::code_binding(binding).is_some()).then(|| {
+                MachineCode {
+                    unit: 1,
+                    units: Vec::new(),
+                }
+            });
         let signature = CheckedSourceFunction {
             provided_by: None,
             code,

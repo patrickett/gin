@@ -1,6 +1,6 @@
 //! `exit: code as (status Word)`: a function that is machine code. Its callers are checked
-//! against the function type; its code is a Gin value folded while compiling into the bytes of
-//! a whole function.
+//! against the function type; its code is an array folded while compiling, whose memory image
+//! is a whole function.
 use typecheck::{
     CheckedSourceFile, Limits, MachineCode, SourceCheckError, SourceCheckFailure,
     check_file_diagnostic,
@@ -24,7 +24,7 @@ exit: bytes() as (status Word)
 ";
 
 #[test]
-fn the_code_is_folded_into_bytes() {
+fn the_code_is_folded_into_its_numbers() {
     let file = run(MACHINE).unwrap_or_else(|failure| panic!("{failure:?}"));
     let exit = file
         .functions
@@ -34,10 +34,39 @@ fn the_code_is_folded_into_bytes() {
     assert_eq!(
         exit.code,
         Some(MachineCode {
-            bytes: vec![48, 0, 128, 210, 192, 3, 95, 214],
+            unit: 1,
+            units: vec![48, 0, 128, 210, 192, 3, 95, 214],
         })
     );
     assert_eq!(exit.parameters.len(), 1);
+}
+
+#[test]
+fn each_number_takes_the_bytes_its_type_does() {
+    let text = "\
+#unrestricted
+Word is in 0 to 255
+#unrestricted
+Instruction is in 0 to 0xFFFFFFFF
+
+words() [Instruction; 2]: [0xD2800030 as Instruction, 0xD65F03C0 as Instruction]
+
+#unchecked
+exit: words() as (status Word)
+";
+    let file = run(text).unwrap_or_else(|failure| panic!("{failure:?}"));
+    let exit = file
+        .functions
+        .iter()
+        .find(|function| function.name == "exit")
+        .unwrap();
+    assert_eq!(
+        exit.code,
+        Some(MachineCode {
+            unit: 4,
+            units: vec![0xD2800030, 0xD65F03C0],
+        })
+    );
 }
 
 #[test]
@@ -63,7 +92,7 @@ fn code_is_unproved_and_must_say_so() {
 
 #[test]
 fn a_value_that_is_not_machine_code_is_refused() {
-    for value in ["Plain(n: 1)", "[1, 300]"] {
+    for value in ["Plain(n: 1)", "[1, 18446744073709551616]"] {
         let text = format!(
             "\
 #unrestricted

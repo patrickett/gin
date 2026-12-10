@@ -348,11 +348,15 @@ impl CheckedSourceFunction {
     }
 }
 
-/// Machine code that a Gin value worked out while compiling: the bytes of a whole function,
-/// entered by a call in the platform's convention and left by their own return.
+/// Machine code that a Gin value worked out while compiling: an array of numbers whose memory
+/// image is a whole function, entered by a call in the platform's convention and left by its
+/// own return.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MachineCode {
-    pub bytes: Vec<u8>,
+    /// The bytes each number takes: 1, 2, 4 or 8.
+    pub unit: u8,
+    /// The numbers in order, each as the unsigned bits its bytes hold.
+    pub units: Vec<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

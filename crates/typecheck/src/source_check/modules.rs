@@ -1657,15 +1657,25 @@ impl<'a> Checker<'a> {
             let detail = format!("the code of `{name}` is not known while compiling");
             checker.explain(SourceCheckError::Unsupported, detail)
         };
+        let not_code = |checker: &mut Self| {
+            let detail = format!(
+                "the code of `{name}` is not machine code: an array of whole numbers, each held in at most 8 bytes"
+            );
+            checker.explain(SourceCheckError::Type, detail)
+        };
         let function = self.module.functions[index]
             .clone()
             .ok_or(SourceCheckError::Malformed)?;
+        let Some(unit) = self.code_unit(function.signature.result) else {
+            return Err(not_code(self));
+        };
         let Some(body) = function.body.as_deref() else {
             return Err(unknown(self));
         };
         let resolver = body::TableBodies {
             functions: &self.module.functions,
             remap: None,
+            dependencies: Some(&self.module.function_remaps),
         };
         let mut fuel = CODE_FUEL;
         let value = eval::evaluate_value(body, &[], &resolver, &mut fuel);
@@ -1673,30 +1683,22 @@ impl<'a> Checker<'a> {
         let Some(value) = value else {
             return Err(unknown(self));
         };
-        self.machine_code(&value).ok_or_else(|| {
-            let detail = format!(
-                "the code of `{name}` is not machine code: an array of numbers, each from 0 to 255"
-            );
-            self.explain(SourceCheckError::Type, detail)
-        })
+        machine_code(&value, unit).ok_or_else(|| not_code(self))
     }
 
-    /// The bytes of a whole function: an array of numbers, each one byte.
-    fn machine_code(&self, value: &eval::Evaluated) -> Option<MachineCode> {
-        use eval::Evaluated;
-        let Evaluated::Array(elements) = value else {
+    /// The bytes each number of the array `ty` takes in memory, when it is an array of numbers
+    /// that fit a register.
+    fn code_unit(&self, ty: SourceType) -> Option<u8> {
+        let SourceType::Array { id } = ty else {
             return None;
         };
-        let byte = |value: &Evaluated| match value {
-            Evaluated::Integer(number) => num_traits::ToPrimitive::to_u8(number),
-            Evaluated::Record { fields, .. } => match fields.as_slice() {
-                [Evaluated::Integer(number)] => num_traits::ToPrimitive::to_u8(number),
-                _ => None,
-            },
-            _ => None,
+        let element = *self.module.instances.get(id as usize)?.arguments.first()?;
+        let (lower, upper) = match element {
+            SourceType::Integer { lower, upper } => (lower, upper),
+            _ => self.domain_bounds_of(element)?,
         };
-        let bytes = elements.iter().map(byte).collect::<Option<_>>()?;
-        Some(MachineCode { bytes })
+        let unit = range_bounds::bytes_for(lower, upper);
+        u8::try_from(unit).ok().filter(|unit| *unit <= 8)
     }
 
     fn charge_layout_copy(&mut self, index: usize) -> Result<()> {
@@ -2282,4 +2284,31 @@ mod tests {
         // The marker accepted the view inside `poke`; nothing checked after it is accepted.
         assert!(!checker.unchecked);
     }
+}
+
+/// The numbers of a folded array, each as the unsigned bits of its `unit` bytes in memory.
+fn machine_code(value: &eval::Evaluated, unit: u8) -> Option<MachineCode> {
+    use eval::Evaluated;
+    let Evaluated::Array(elements) = value else {
+        return None;
+    };
+    let wrap = I256::ONE << (u32::from(unit) * 8);
+    let bits = |value: &Evaluated| {
+        let number = match value {
+            Evaluated::Integer(number) => *number,
+            Evaluated::Record { fields, .. } => match fields.as_slice() {
+                [Evaluated::Integer(number)] => *number,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let number = if number < I256::ZERO {
+            number + wrap
+        } else {
+            number
+        };
+        num_traits::ToPrimitive::to_u64(&number)
+    };
+    let units = elements.iter().map(bits).collect::<Option<_>>()?;
+    Some(MachineCode { unit, units })
 }

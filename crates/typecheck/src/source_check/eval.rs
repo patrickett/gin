@@ -38,6 +38,12 @@ pub trait BodyResolver {
     /// `None` when the callee has no recorded body here (for example a function of a
     /// dependency, whose capsule is body-free). Evaluation then stops, never guesses.
     fn body(&self, callee: CheckedSourceCallee) -> Option<&CheckedSourceBody>;
+
+    /// What resolves the calls inside the body of `callee`, when that body belongs to another
+    /// module whose calls are numbered its own way; `None` keeps this resolver.
+    fn inner(&self, _callee: CheckedSourceCallee) -> Option<Box<dyn BodyResolver + '_>> {
+        None
+    }
 }
 
 /// Calls the checker's fold follows: nested this deep, evaluation is iterative within one body.
@@ -287,9 +293,11 @@ impl Run<'_> {
                 .iter()
                 .map(|id| known(&self.values, *id).cloned())
                 .collect();
+            let inner = resolver.inner(*callee);
+            let within = inner.as_deref().unwrap_or(resolver);
             let outcome = match (known, resolver.body(*callee)) {
                 (Some(known), Some(target)) => {
-                    run_body(target, &known, resolver, fuel, (depth + 1, self.depth_max))
+                    run_body(target, &known, within, fuel, (depth + 1, self.depth_max))
                 }
                 _ => None,
             };

@@ -762,12 +762,10 @@ impl<'m> Table<'m> {
                 Node::option(s.code.as_ref(), |code| {
                     Node::record(
                         MACHINE_CODE,
-                        vec![Node::List(
-                            code.bytes
-                                .iter()
-                                .map(|byte| Node::Int(I256::from(*byte)))
-                                .collect(),
-                        )],
+                        vec![
+                            Node::Uint(u64::from(code.unit)),
+                            Node::List(code.units.iter().map(|unit| Node::Uint(*unit)).collect()),
+                        ],
                     )
                 }),
             ],
@@ -2305,11 +2303,10 @@ impl Build<'_> {
         let signature = CheckedSourceFunction {
             provided_by: optional(&s[0], string)?,
             code: optional(&s[9], |node| {
-                let parts = record(node, MACHINE_CODE, 1)?;
+                let parts = record(node, MACHINE_CODE, 2)?;
                 Ok(MachineCode {
-                    bytes: each(&parts[0], |byte| {
-                        u8::try_from(small(byte)?).map_err(|_| shape("machine code byte"))
-                    })?,
+                    unit: u8::try_from(uint(&parts[0])?).map_err(|_| shape("machine code unit"))?,
+                    units: each(&parts[1], uint)?,
                 })
             })?,
             infix: optional(&s[1], dec_infix)?,

@@ -9,8 +9,8 @@ A function whose body is fully checked may be marked too, when what it returns i
 compiler cannot check: vouching that an address is memory the program owns, for example. Keep
 marked functions small, so that the unchecked code of a program is a short list to review.
 
-Machine code is marked the same way: bytes given a function type are run as they are, and the
-marker is the author's word that they do what the type says.
+Machine code is marked the same way: an array of numbers given a function type is run as the
+bytes memory holds it in, and the marker is the author's word that they do what the type says.
 
 # What a view promises
 
@@ -54,11 +54,8 @@ first(address Address) Byte:
 
 ```gin
 #unrestricted
-Byte is in 0 to 255
-
-#unrestricted
 Word is in 0 to 18446744073709551615
 
 #unchecked
-exit: [48, 0, 128, 210, 1, 16, 0, 212, 192, 3, 95, 214] as (status Word)
+exit: [0xD2800030, 0xD4001001, 0xD65F03C0] as (status Word)
 ```

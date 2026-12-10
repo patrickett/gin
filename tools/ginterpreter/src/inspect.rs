@@ -472,7 +472,7 @@ fn function_json(ctx: &Ctx<'_>, name: &str, indexes: &[usize]) -> Json {
                 "result_alternatives": written.map(|w| w.3.clone()).unwrap_or_default(),
                 "claims": written.and_then(|w| w.2.clone()),
                 "type_parameters": f.type_parameters.iter().enumerate().map(|(k, p)| json!({"name": p, "bound": f.type_bounds.get(k).cloned().flatten()})).collect::<Vec<_>>(),
-                "private": f.private, "infix": f.infix.map(|o| o.symbol()), "machine_code": f.code.as_ref().map(|code| &code.bytes),
+                "private": f.private, "infix": f.infix.map(|o| o.symbol()), "machine_code": f.code.as_ref().map(|code| json!({"unit": code.unit, "units": code.units})),
                 "defined_in": module.function_home(i).map(|h| h.0), "provided_by": f.provided_by,
                 "body": body, "instances": mine,
             })
