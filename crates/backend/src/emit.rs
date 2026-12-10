@@ -355,6 +355,7 @@ impl NativeCompiler {
 
     /// Link several object files, one per source module, into an executable with the system
     /// linker: no C compiler and no C runtime, only libSystem, which every Darwin program loads.
+    /// What nothing calls is left out, such as the encoders machine code is worked out with.
     pub fn link_executables(
         objects: &[&Path],
         output: &Path,
@@ -378,7 +379,7 @@ impl NativeCompiler {
             .args(["-platform_version", "macos", &sdk.version, &sdk.version])
             .arg("-syslibroot")
             .arg(&sdk.path)
-            .args(["-e", "_main", "-lSystem", "-o"])
+            .args(["-e", "_main", "-dead_strip", "-lSystem", "-o"])
             .arg(output)
             .args(objects);
         let linked = run_tool(
