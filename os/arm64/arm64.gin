@@ -2,34 +2,58 @@
 #wrap
 Word is in 0 to 18446744073709551615
 
+--- A general register, by its number.
 #unrestricted
-Byte is in 0 to 255
+Register is in 0 to 30
+
+--- One instruction: 32 bits.
+#unrestricted
+Instruction is in 0 to 0xFFFFFFFF
+
+x0 := 0
+x1 := 1
+x2 := 2
+x3 := 3
+x4 := 4
+x5 := 5
+x6 := 6
+x7 := 7
+x8 := 8
+x9 := 9
+x10 := 10
+x11 := 11
+x12 := 12
+x13 := 13
+x14 := 14
+x15 := 15
+x16 := 16
+x17 := 17
+x18 := 18
+x19 := 19
+x20 := 20
+x21 := 21
+x22 := 22
+x23 := 23
+x24 := 24
+x25 := 25
+x26 := 26
+x27 := 27
+x28 := 28
+x29 := 29
+x30 := 30
 
 --- Puts `value` in `target`, clearing the rest of it.
-move_wide(target in 0 to 30, value in 0 to 0xFFFF) in 0 to 0xFFFFFFFF: 0xD2800000 + value * 32 + target
+move_wide(target Register, value in 0 to 0xFFFF) Instruction:
+    number in domain of Register: target
+    (0xD2800000 + value * 32 + number) as Instruction
 
 --- Traps to the kernel with `value`.
-supervisor_call(value in 0 to 0xFFFF) in 0 to 0xFFFFFFFF: 0xD4000001 + value * 32
+supervisor_call(value in 0 to 0xFFFF) Instruction: (0xD4000001 + value * 32) as Instruction
 
 --- Puts 1 in `target` when the carry flag is set, else 0.
-set_when_carry(target in 0 to 30) in 0 to 0xFFFFFFFF: 0x9A9F37E0 + target
+set_when_carry(target Register) Instruction:
+    number in domain of Register: target
+    (0x9A9F37E0 + number) as Instruction
 
 --- Goes back to the caller.
-return_to_caller() in 0 to 0xFFFFFFFF: 0xD65F03C0
-
-low(word in 0 to 0xFFFFFFFF) Byte: word % 256
-
-three(a in 0 to 0xFFFFFFFF, b in 0 to 0xFFFFFFFF, c in 0 to 0xFFFFFFFF) [Byte; 12]:
-    [
-        low(a), low(a / 256), low(a / 65536), low(a / 16777216)
-        low(b), low(b / 256), low(b / 65536), low(b / 16777216)
-        low(c), low(c / 256), low(c / 65536), low(c / 16777216)
-    ]
-
-four(a in 0 to 0xFFFFFFFF, b in 0 to 0xFFFFFFFF, c in 0 to 0xFFFFFFFF, d in 0 to 0xFFFFFFFF) [Byte; 16]:
-    [
-        low(a), low(a / 256), low(a / 65536), low(a / 16777216)
-        low(b), low(b / 256), low(b / 65536), low(b / 16777216)
-        low(c), low(c / 256), low(c / 65536), low(c / 16777216)
-        low(d), low(d / 256), low(d / 65536), low(d / 16777216)
-    ]
+return_to_caller() Instruction: 0xD65F03C0 as Instruction
