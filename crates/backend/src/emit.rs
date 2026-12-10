@@ -544,7 +544,8 @@ impl NativeCompiler {
         let mut command = Command::new(llc);
         command
             .arg(if optimize { "-O2" } else { "-O0" })
-            .args(["--global-isel=false", "-filetype=obj", "-o"])
+            .args(["--global-isel=false", "--expand-div-rem-bits=64"])
+            .args(["-filetype=obj", "-o"])
             .arg(obj_path);
         if let Some(triple) = target {
             command.arg(format!("-mtriple={triple}"));

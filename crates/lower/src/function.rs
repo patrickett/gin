@@ -243,7 +243,8 @@ impl Context<'_> {
         };
         assert!(function.parameters.is_empty());
         Ok(format!(
-            "  func.func @main() -> i32 {{\n{body}    return %status : i32\n  }}\n"
+            "  func.func @main() -> i32 attributes {{{}}} {{\n{body}    return %status : i32\n  }}\n",
+            function_attributes(Purity::NONE)
         ))
     }
 
@@ -333,8 +334,10 @@ impl Context<'_> {
     }
 }
 
+/// What LLVM is told of every function: it does not unwind, and it is free-standing, so no call
+/// to a C library is made up for it from a loop.
 pub(crate) fn function_attributes(purity: Purity) -> String {
-    let mut attributes = vec!["\"nounwind\""];
+    let mut attributes = vec!["\"nounwind\"", "\"no-builtins\""];
     if purity.memory_free {
         attributes.push("[\"memory\", \"0\"]");
         if purity.returns {

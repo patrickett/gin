@@ -100,11 +100,11 @@ impl Context<'_> {
         ));
         format!("%addr{id}")
     }
-
-
 }
 
-/// Copy `bytes` bytes from the address in `source` to the address in `target` (both `i64`).
+/// Copy `bytes` bytes from the address in `source` to the address in `target` (both `i64`) by
+/// loads and stores, calling nothing. The two may overlap, so the copy runs forward when the
+/// target comes first and backward otherwise.
 pub(crate) fn copy_bytes(
     name: &str,
     source: &str,
@@ -112,6 +112,10 @@ pub(crate) fn copy_bytes(
     bytes: u64,
     ops: &mut Vec<String>,
 ) {
+    if bytes == 0 {
+        return;
+    }
+    let (words, tail) = (bytes / 8, bytes % 8);
     ops.push(format!(
         "    %cps{name} = llvm.inttoptr {source} : i64 to !llvm.ptr"
     ));
@@ -119,7 +123,70 @@ pub(crate) fn copy_bytes(
         "    %cpt{name} = llvm.inttoptr {target} : i64 to !llvm.ptr"
     ));
     ops.push(format!(
-        "    %cpn{name} = llvm.mlir.constant({bytes} : i64) : i64"
+        "    %cpf{name} = arith.cmpi ule, {target}, {source} : i64"
     ));
-    ops.push(format!("    \"llvm.intr.memmove\"(%cpt{name}, %cps{name}, %cpn{name}) <{{isVolatile = false}}> : (!llvm.ptr, !llvm.ptr, i64) -> ()"));
+    ops.push(format!("    %cpz{name} = arith.constant 0 : index"));
+    ops.push(format!("    %cpo{name} = arith.constant 1 : index"));
+    ops.push(format!("    scf.if %cpf{name} {{"));
+    copy_run(name, "fw", (0, words, 8), false, ops);
+    copy_run(name, "fb", (words * 8, tail, 1), false, ops);
+    ops.push("    } else {".to_owned());
+    copy_run(name, "bb", (words * 8, tail, 1), true, ops);
+    copy_run(name, "bw", (0, words, 8), true, ops);
+    ops.push("    }".to_owned());
+}
+
+/// Copy `count` pieces of `size` bytes each, the first `start` bytes in, last first when
+/// `backward`.
+fn copy_run(
+    name: &str,
+    run: &str,
+    (start, count, size): (u64, u64, u64),
+    backward: bool,
+    ops: &mut Vec<String>,
+) {
+    if count == 0 {
+        return;
+    }
+    let id = format!("{name}{run}");
+    ops.push(format!("    %cpn{id} = arith.constant {count} : index"));
+    ops.push(format!(
+        "    scf.for %cpi{id} = %cpz{name} to %cpn{id} step %cpo{name} {{"
+    ));
+    let piece = if backward {
+        ops.push(format!(
+            "      %cpl{id} = arith.subi %cpn{id}, %cpo{name} : index"
+        ));
+        ops.push(format!(
+            "      %cpr{id} = arith.subi %cpl{id}, %cpi{id} : index"
+        ));
+        format!("%cpr{id}")
+    } else {
+        format!("%cpi{id}")
+    };
+    let bits = size * 8;
+    ops.push(format!(
+        "      %cpk{id} = arith.index_cast {piece} : index to i64"
+    ));
+    ops.push(format!("      %cpw{id} = arith.constant {size} : i64"));
+    ops.push(format!("      %cpb{id} = arith.constant {start} : i64"));
+    ops.push(format!(
+        "      %cpm{id} = arith.muli %cpk{id}, %cpw{id} : i64"
+    ));
+    ops.push(format!(
+        "      %cpa{id} = arith.addi %cpm{id}, %cpb{id} : i64"
+    ));
+    ops.push(format!(
+        "      %cpx{id} = llvm.getelementptr %cps{name}[%cpa{id}] : (!llvm.ptr, i64) -> !llvm.ptr, i8"
+    ));
+    ops.push(format!(
+        "      %cpy{id} = llvm.getelementptr %cpt{name}[%cpa{id}] : (!llvm.ptr, i64) -> !llvm.ptr, i8"
+    ));
+    ops.push(format!(
+        "      %cpv{id} = llvm.load %cpx{id} {{alignment = 1 : i64}} : !llvm.ptr -> i{bits}"
+    ));
+    ops.push(format!(
+        "      llvm.store %cpv{id}, %cpy{id} {{alignment = 1 : i64}} : i{bits}, !llvm.ptr"
+    ));
+    ops.push("    }".to_owned());
 }
