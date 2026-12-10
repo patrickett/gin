@@ -39,7 +39,7 @@ fn emit(divisors: &str, body: &str) -> String {
 }
 
 fn main_function(divisors: &[i64]) -> String {
-    let mut body = String::from("module {\n  func.func @main() -> i32 {\n");
+    let mut body = String::from("module {\n  func.func @main() -> i32 attributes {llvm.passthrough = [\"nounwind\", \"no-builtins\"]} {\n");
     body.push_str("    %zero = arith.constant 0 : i32\n");
     let mut previous = "%zero".to_owned();
     let mut index = 0;

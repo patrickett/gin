@@ -600,7 +600,7 @@ fn a_record_up_to_sixteen_registers_travels_in_them_and_one_over_goes_by_address
     let text = emitted(&wide_record(17));
     assert!(
         text.contains("%arg0: i64, %sret0: i64")
-            && text.contains("llvm.intr.memmove")
+            && text.contains("scf.for %cpi")
             && !text.contains("%arg0_16"),
         "{text}"
     );

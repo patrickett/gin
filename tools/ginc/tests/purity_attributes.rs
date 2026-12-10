@@ -10,9 +10,9 @@ const TRAP: &str = "0, 0, 32, 212";
 #[cfg(not(target_arch = "aarch64"))]
 const TRAP: &str = "15, 11";
 
-const ALL: &str = "[\"nounwind\", [\"memory\", \"0\"], \"willreturn\"]";
-const NO_RETURN_PROMISE: &str = "[\"nounwind\", [\"memory\", \"0\"]]";
-const UNWINDS_NOT: &str = "[\"nounwind\"]";
+const ALL: &str = "[\"nounwind\", \"no-builtins\", [\"memory\", \"0\"], \"willreturn\"]";
+const NO_RETURN_PROMISE: &str = "[\"nounwind\", \"no-builtins\", [\"memory\", \"0\"]]";
+const UNWINDS_NOT: &str = "[\"nounwind\", \"no-builtins\"]";
 
 fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
