@@ -218,7 +218,7 @@ fn check_files(
     let graph = checker.call_graph(&bindings)?;
     checker.check_bodies(&bindings, &graph, limits.parameters_max)?;
     checker.entry_contract(&bindings)?;
-    checker.fold_codes(&bindings)?;
+    checker.fold_codes(&bindings, dependencies)?;
     let traits = checker.exported_traits(files.len(), name)?;
     let mut module = checker.finish_module(name, bindings.len(), dependencies)?;
     module.traits = traits;
@@ -1636,6 +1636,7 @@ impl<'a> Checker<'a> {
     pub(super) fn fold_codes(
         &mut self,
         bindings: &[FunctionDeclaration<'a>],
+        dependencies: &[&CheckedSourceModule],
     ) -> DiagnosticResult<()> {
         for (index, declaration) in bindings.iter().enumerate() {
             if !declaration.code_part {
@@ -1644,7 +1645,7 @@ impl<'a> Checker<'a> {
             let span = declaration.binding.name.span_id;
             let name = declaration.binding.name.value.as_str();
             let code = self
-                .fold_code(index, name)
+                .fold_code(index, name, dependencies)
                 .map_err(|error| self.failure(error, span))?;
             self.module.codes.push((index - 1, code));
         }
@@ -1652,9 +1653,16 @@ impl<'a> Checker<'a> {
     }
 
     /// The code part at `index` evaluated and read as machine code.
-    fn fold_code(&mut self, index: usize, name: &str) -> Result<MachineCode> {
+    fn fold_code(
+        &mut self,
+        index: usize,
+        name: &str,
+        dependencies: &[&CheckedSourceModule],
+    ) -> Result<MachineCode> {
         let unknown = |checker: &mut Self| {
-            let detail = format!("the code of `{name}` is not known while compiling");
+            let detail = format!(
+                "the code of `{name}` is not known while compiling: it is worked out from numbers and the functions of this module and of the modules it imports"
+            );
             checker.explain(SourceCheckError::Unsupported, detail)
         };
         let not_code = |checker: &mut Self| {
@@ -1672,10 +1680,11 @@ impl<'a> Checker<'a> {
         let Some(body) = function.body.as_deref() else {
             return Err(unknown(self));
         };
-        let resolver = body::TableBodies {
+        let resolver = CodeBodies {
             functions: &self.module.functions,
-            remap: None,
-            dependencies: Some(&self.module.function_remaps),
+            imported: &self.module.imported,
+            dependencies,
+            within: Within::Own,
         };
         let mut fuel = CODE_FUEL;
         let value = eval::evaluate_value(body, &[], &resolver, &mut fuel);
@@ -2239,6 +2248,124 @@ impl<'a> Checker<'a> {
     }
 }
 
+/// The numbers of a folded array, each as the unsigned bits of its `unit` bytes in memory.
+fn machine_code(value: &eval::Evaluated, unit: u8) -> Option<MachineCode> {
+    use eval::Evaluated;
+    let Evaluated::Array(elements) = value else {
+        return None;
+    };
+    let wrap = I256::ONE << (u32::from(unit) * 8);
+    let bits = |value: &Evaluated| {
+        let number = match value {
+            Evaluated::Integer(number) => *number,
+            Evaluated::Record { fields, .. } => match fields.as_slice() {
+                [Evaluated::Integer(number)] => *number,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let number = if number < I256::ZERO {
+            number + wrap
+        } else {
+            number
+        };
+        num_traits::ToPrimitive::to_u64(&number)
+    };
+    let units = elements.iter().map(bits).collect::<Option<_>>()?;
+    Some(MachineCode { unit, units })
+}
+
+/// Where the bodies a code fold runs are found: this module's own, and those of the modules it
+/// imports, each run in the capsule of the module that defined it.
+#[derive(Clone, Copy)]
+struct CodeBodies<'m> {
+    functions: &'m [Option<Rc<calls::Function>>],
+    imported: &'m [(u32, u32)],
+    dependencies: &'m [&'m CheckedSourceModule],
+    within: Within,
+}
+
+/// Whose numbering the calls of a body use.
+#[derive(Clone, Copy)]
+enum Within {
+    /// The module being checked.
+    Own,
+    /// The dependency at this slot: its calls index its table.
+    Dependency(usize),
+}
+
+impl<'m> CodeBodies<'m> {
+    fn locate(&self, callee: CheckedSourceCallee) -> Option<(&'m CheckedSourceBody, Within)> {
+        match (self.within, callee) {
+            (Within::Own, CheckedSourceCallee::Local { function }) => {
+                let own = self.functions.len() - self.imported.len();
+                match (function as usize).checked_sub(own) {
+                    None => {
+                        let entry = self.functions.get(function as usize)?.as_ref()?;
+                        Some((entry.body.as_deref()?, Within::Own))
+                    }
+                    Some(index) => {
+                        let &(slot, position) = self.imported.get(index)?;
+                        self.defined(slot as usize, position as usize)
+                    }
+                }
+            }
+            (
+                Within::Own,
+                CheckedSourceCallee::Dependency {
+                    dependency,
+                    function,
+                },
+            ) => self.defined(dependency as usize, function as usize),
+            (Within::Dependency(slot), CheckedSourceCallee::Local { function }) => {
+                self.defined(slot, function as usize)
+            }
+            (
+                Within::Dependency(slot),
+                CheckedSourceCallee::Dependency {
+                    dependency,
+                    function,
+                },
+            ) => {
+                let carrier = self.dependencies.get(slot)?;
+                let position = carrier
+                    .homes
+                    .imported
+                    .iter()
+                    .position(|origin| *origin == (dependency, function))?;
+                self.defined(slot, carrier.homes.own + position)
+            }
+        }
+    }
+
+    /// The body of function `position` of the table of the dependency at `slot`, found in the
+    /// capsule of the module that defined it, which this module must import too.
+    fn defined(&self, slot: usize, position: usize) -> Option<(&'m CheckedSourceBody, Within)> {
+        let (module, index) = self.dependencies.get(slot)?.homes.functions.get(position)?;
+        let home = self
+            .dependencies
+            .iter()
+            .position(|dependency| dependency.name == *module)?;
+        let body = self.dependencies[home]
+            .functions
+            .get(*index as usize)?
+            .body
+            .as_deref()?;
+        Some((body, Within::Dependency(home)))
+    }
+}
+
+impl eval::BodyResolver for CodeBodies<'_> {
+    fn body(&self, callee: CheckedSourceCallee) -> Option<&CheckedSourceBody> {
+        self.locate(callee).map(|(body, _)| body)
+    }
+
+    fn inner(&self, callee: CheckedSourceCallee) -> Option<Box<dyn eval::BodyResolver + '_>> {
+        let (_, within) = self.locate(callee)?;
+        Some(Box::new(CodeBodies { within, ..*self }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2284,31 +2411,4 @@ mod tests {
         // The marker accepted the view inside `poke`; nothing checked after it is accepted.
         assert!(!checker.unchecked);
     }
-}
-
-/// The numbers of a folded array, each as the unsigned bits of its `unit` bytes in memory.
-fn machine_code(value: &eval::Evaluated, unit: u8) -> Option<MachineCode> {
-    use eval::Evaluated;
-    let Evaluated::Array(elements) = value else {
-        return None;
-    };
-    let wrap = I256::ONE << (u32::from(unit) * 8);
-    let bits = |value: &Evaluated| {
-        let number = match value {
-            Evaluated::Integer(number) => *number,
-            Evaluated::Record { fields, .. } => match fields.as_slice() {
-                [Evaluated::Integer(number)] => *number,
-                _ => return None,
-            },
-            _ => return None,
-        };
-        let number = if number < I256::ZERO {
-            number + wrap
-        } else {
-            number
-        };
-        num_traits::ToPrimitive::to_u64(&number)
-    };
-    let units = elements.iter().map(bits).collect::<Option<_>>()?;
-    Some(MachineCode { unit, units })
 }

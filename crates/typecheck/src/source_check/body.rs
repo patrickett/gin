@@ -616,47 +616,19 @@ const FOLD_FUEL: u64 = 10_000;
 pub(super) struct TableBodies<'m> {
     pub(super) functions: &'m [Option<Rc<calls::Function>>],
     pub(super) remap: Option<&'m [usize]>,
-    /// For each dependency, where its functions sit in `functions`. Given, a call of this
-    /// module's into a dependency is followed into the body the dependency carries.
-    pub(super) dependencies: Option<&'m [Rc<[usize]>]>,
 }
 
 impl eval::BodyResolver for TableBodies<'_> {
     fn body(&self, callee: CheckedSourceCallee) -> Option<&CheckedSourceBody> {
-        let index = match (callee, self.remap) {
-            (CheckedSourceCallee::Local { function }, Some(remap)) => {
-                *remap.get(function as usize)?
-            }
-            (CheckedSourceCallee::Local { function }, None) => function as usize,
-            (
-                CheckedSourceCallee::Dependency {
-                    dependency,
-                    function,
-                },
-                None,
-            ) => *self
-                .dependencies?
-                .get(dependency as usize)?
-                .get(function as usize)?,
-            (CheckedSourceCallee::Dependency { .. }, Some(_)) => return None,
+        let CheckedSourceCallee::Local { function } = callee else {
+            return None;
+        };
+        let index = match self.remap {
+            Some(remap) => *remap.get(function as usize)?,
+            None => function as usize,
         };
         let entry = self.functions.get(index)?;
         entry.as_ref()?.body.as_deref()
-    }
-
-    fn inner(&self, callee: CheckedSourceCallee) -> Option<Box<dyn eval::BodyResolver + '_>> {
-        let CheckedSourceCallee::Dependency { dependency, .. } = callee else {
-            return None;
-        };
-        if self.remap.is_some() {
-            return None;
-        }
-        let remap = self.dependencies?.get(dependency as usize)?;
-        Some(Box::new(TableBodies {
-            functions: self.functions,
-            remap: Some(remap),
-            dependencies: None,
-        }))
     }
 }
 
@@ -2592,7 +2564,6 @@ impl<'a> Checker<'a> {
         let resolver = TableBodies {
             functions: &self.module.functions,
             remap,
-            dependencies: None,
         };
         let mut fuel = FOLD_FUEL;
         eval::evaluate_value(target, &known, &resolver, &mut fuel)
