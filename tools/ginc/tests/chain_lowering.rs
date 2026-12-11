@@ -194,43 +194,52 @@ band(n in 0 to 9) in 0 to 4:
     });
 }
 
-/// The bytes of one instruction that traps if executed.
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-const TRAP: &str = "0, 0, 32, 212";
-#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-const TRAP: &str = "15, 11";
-
 fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }
 
+/// `main` as the program of a package that has `core` and `os`.
 fn package(main: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
+    for package in ["core", "os"] {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(package);
+        std::os::unix::fs::symlink(
+            source.canonicalize().unwrap(),
+            directory.path().join(package),
+        )
+        .unwrap();
+    }
     write(
         directory.path(),
         "mod.flask",
-        "#settings\nmodule: \"chain\"\nversion: 0.1.0\n",
+        "#settings\nmodule: \"chain\"\nversion: 0.1.0\n\n#dependencies\ncore: \"./core\"\nos: \"./os\"\n",
     );
     write(directory.path(), "main.gin", main);
     directory
 }
 
 fn prelude() -> String {
-    format!(
-        "#unchecked\ntrap: [{TRAP}] as ()\n\n#unrestricted\nMode is .Quiet or .Loud or .Off\n\npick(n in 0 to 9) Mode:\n    when n < 3 then return Mode.Quiet\n    when n < 6 then return Mode.Loud\n    return Mode.Off\n\nrisky() in 0 to 9:\n    trap()\n    return 2\n\n"
-    )
+    "use os.arm64 breakpoint\nuse os.macho function\n\n#unchecked\ntrap: function('chain.trap', [breakpoint(0)]) as ()\n\n#unrestricted\nMode is .Quiet or .Loud or .Off\n\npick(n in 0 to 9) Mode:\n    when n < 3 then return Mode.Quiet\n    when n < 6 then return Mode.Loud\n    return Mode.Off\n\nrisky() in 0 to 9:\n    trap()\n    return 2\n\n".to_owned()
 }
 
-fn mlir(main: &str) -> std::process::Output {
+/// The MLIR of the program's own module.
+fn mlir(main: &str) -> String {
     let directory = package(main);
-    Command::new(env!("CARGO_BIN_EXE_ginc"))
+    let output = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .arg("--emit")
         .arg("mlir")
         .arg(directory.path())
         .output()
-        .unwrap()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let start = text.find("// gin module: chain\n").expect(&text);
+    let rest = &text[start..];
+    rest[..rest.find("```").unwrap_or(rest.len())].to_owned()
 }
 
 /// Build and run the program; its exit status is the value `start` returns.
@@ -259,7 +268,7 @@ fn chain_program(chain: &str, input: u32) -> String {
 #[test]
 fn the_first_arm_runs_its_instruction_only_when_taken() {
     let chain = "        n < 5 then risky()\n        n < 8 then 1\n        else 3";
-    let text = String::from_utf8(mlir(&chain_program(chain, 9)).stdout).unwrap();
+    let text = mlir(&chain_program(chain, 9));
     assert!(text.contains("scf.if"), "{text}");
     assert!(text.contains("call @\"chain.trap\""), "{text}");
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -275,7 +284,7 @@ fn a_middle_arm_runs_its_instruction_only_when_taken() {
     assert_eq!(run(&chain_program(chain, 1)), Some(1));
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     assert_eq!(run(&chain_program(chain, 8)), Some(3));
-    let text = String::from_utf8(mlir(&chain_program(chain, 1)).stdout).unwrap();
+    let text = mlir(&chain_program(chain, 1));
     assert!(text.contains("scf.if"), "{text}");
 }
 
@@ -286,7 +295,7 @@ fn the_else_runs_its_instruction_only_when_no_arm_holds() {
     assert_eq!(run(&chain_program(chain, 4)), Some(2));
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     assert_eq!(run(&chain_program(chain, 0)), Some(1));
-    let text = String::from_utf8(mlir(&chain_program(chain, 0)).stdout).unwrap();
+    let text = mlir(&chain_program(chain, 0));
     assert!(text.contains("scf.if"), "{text}");
 }
 
@@ -299,7 +308,7 @@ fn a_variant_arm_runs_its_instruction_only_for_its_member() {
             prelude()
         )
     };
-    let text = String::from_utf8(mlir(&chain(1)).stdout).unwrap();
+    let text = mlir(&chain(1));
     assert!(text.contains("call @\"chain.trap\""), "{text}");
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
@@ -314,8 +323,7 @@ fn a_variant_arm_runs_its_instruction_only_for_its_member() {
 fn a_joined_condition_is_one_comparison_and_lowers() {
     let chain = "        n < 3 and n > 0 then 1\n        else 3";
     let program = chain_program(chain, 1);
-    let output = mlir(&program);
-    assert!(output.status.success(), "{output:?}");
+    mlir(&program);
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         assert_eq!(run(&chain_program(chain, 1)), Some(1));

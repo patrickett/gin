@@ -666,13 +666,35 @@ fn a_read_and_a_write_through_an_address_lower_to_typed_llvm_memory_operations()
 }
 
 /// The kernel-call pattern of `core.target.kernel` (a domain result chosen by the target, each arm
-/// a call of machine code), written out so it is a fixture and not the library.
+/// a call of code), written out so it is a fixture and not the library.
 const KERNEL_PATTERN: &str = include_str!("fixtures/kernel_pattern.gin");
+
+/// A package whose program is `main`, with `core` and `os` beside it.
+fn package_with_os(main: &str) -> tempfile::TempDir {
+    let directory = tempfile::tempdir().unwrap();
+    for package in ["core", "os"] {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(package);
+        std::os::unix::fs::symlink(
+            source.canonicalize().unwrap(),
+            directory.path().join(package),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        directory.path().join("mod.flask"),
+        "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n\n#dependencies\ncore: \"./core\"\nos: \"./os\"\n",
+    )
+    .unwrap();
+    std::fs::write(directory.path().join("main.gin"), main).unwrap();
+    directory
+}
 
 #[test]
 fn a_target_chosen_domain_result_calls_the_code_of_its_target() {
     let source = format!("{KERNEL_PATTERN}\n#entry\nmain:\n    got: send(1, 0, 0)\n    return\n");
-    let directory = package(&[("main.gin", &source)]);
+    let directory = package_with_os(&source);
     let output = command(directory.path()).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
@@ -691,17 +713,11 @@ fn a_target_chosen_domain_result_calls_the_code_of_its_target() {
 fn a_built_executable_reads_stdin_and_writes_it_back_through_the_wrappers() {
     // Run: a page is mapped, four bytes are read into it and written back, through a file
     // standing in for a pipe.
-    let reserve = "#unchecked\nreserve_darwin: [176, 24, 128, 210, 1, 16, 0, 212, 192, 3, 95, 214]\n    as (address Address, length Size, protection Size, flags Size, file Size, offset Size) Address\n";
+    let reserve = "#unchecked\nreserve_darwin: import('app.reserve_darwin', 'mmap')\n    as (address Address, length Size, protection Size, flags Size, file Size, offset Size) Address\n";
     let source = format!(
         "{KERNEL_PATTERN}\n{reserve}\n#entry\nmain:\n    address: reserve_darwin(0, 64, 3, 4098, 18446744073709551615, 0)\n    got: receive(0, address, 16)\n    echoed: send(1, address, 4)\n    return\n"
     );
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::write(
-        directory.path().join("mod.flask"),
-        "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n",
-    )
-    .unwrap();
-    std::fs::write(directory.path().join("main.gin"), source).unwrap();
+    let directory = package_with_os(&source);
     let executable = directory.path().join("echo");
     let built = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "exe", "--output"])

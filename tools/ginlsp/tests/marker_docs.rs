@@ -1,6 +1,9 @@
 //! The `#marker` docs hover shows are checked like rustdoc examples: every `gin` block in them
 //! is a program the checker accepts, so the docs cannot drift from the language.
+use std::path::Path;
+
 use ginlsp::hover::MARKERS;
+use ginterpreter::check::{Checked, check_package, check_text};
 
 fn examples(docs: &str) -> Vec<&str> {
     docs.split("```gin\n")
@@ -30,7 +33,7 @@ fn every_marker_example_checks() {
     let mut failures = Vec::new();
     for (marker, docs) in MARKERS {
         for (i, code) in examples(docs).into_iter().enumerate() {
-            let checked = ginterpreter::check::check_text(&format!("{marker}-{i}.gin"), code);
+            let checked = check(&format!("{marker}-{i}.gin"), code);
             for flaw in &checked.flaws {
                 failures.push(format!(
                     "#{marker} example {}: {} ({})\n{code}",
@@ -42,6 +45,32 @@ fn every_marker_example_checks() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// `code` checked alone, or, when it imports, as the program of a package whose dependencies are
+/// this repository's `core` and `os`.
+fn check(file: &str, code: &str) -> Checked {
+    if !code.lines().any(|line| line.starts_with("use ")) {
+        return check_text(file, code);
+    }
+    let directory = tempfile::tempdir().unwrap();
+    for package in ["core", "os"] {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(package);
+        std::os::unix::fs::symlink(
+            source.canonicalize().unwrap(),
+            directory.path().join(package),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        directory.path().join("mod.flask"),
+        "#settings\nmodule: 'app'\nversion: 0.1.0\n\n#dependencies\ncore: './core'\nos: './os'\n",
+    )
+    .unwrap();
+    std::fs::write(directory.path().join("main.gin"), code).unwrap();
+    check_package(directory.path())
 }
 
 #[test]

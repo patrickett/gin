@@ -1,6 +1,7 @@
-//! A program takes nothing from a C library: copying a large array and dividing a number wider
-//! than a register are done by its own code, so the executable imports no symbol at all. Nor does
-//! it carry what only the compiler ran: the encoders its machine code was worked out with.
+//! A program takes from libSystem only the functions it calls: copying a large array and dividing
+//! a number wider than a register are done by its own code, so the executable imports `exit`
+//! alone. Nor does it carry what only the compiler ran: the encoders and the object-file builder
+//! its code was worked out with.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
 use std::path::Path;
@@ -51,19 +52,23 @@ fn build(profile: &str) -> (tempfile::TempDir, std::process::Output) {
 }
 
 #[test]
-fn a_program_imports_nothing_and_runs() {
+fn a_program_imports_only_what_it_calls_and_runs() {
     for profile in ["debug", "release"] {
         let (directory, output) = build(profile);
         assert!(output.status.success(), "{profile}: {output:?}");
         let program = directory.path().join("program");
         let imports = Command::new("nm").arg("-u").arg(&program).output().unwrap();
         assert!(imports.status.success(), "{imports:?}");
-        assert_eq!(String::from_utf8_lossy(&imports.stdout), "", "{profile}");
+        assert_eq!(
+            String::from_utf8_lossy(&imports.stdout),
+            "_exit\n",
+            "{profile}"
+        );
         let symbols = Command::new("nm").arg(&program).output().unwrap();
         let symbols = String::from_utf8_lossy(&symbols.stdout);
         assert!(symbols.contains("os.darwin.exit"), "{symbols}");
         assert!(!symbols.contains("os.arm64."), "{profile}: {symbols}");
-        assert!(!symbols.contains("system_call"), "{profile}: {symbols}");
+        assert!(!symbols.contains("os.macho."), "{profile}: {symbols}");
         let status = Command::new(&program).status().unwrap();
         assert_eq!(status.code(), Some(130), "{profile}");
     }

@@ -8,41 +8,52 @@
 use std::path::Path;
 use std::process::Command;
 
-/// The bytes of one instruction that traps if executed.
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-const TRAP: &str = "0, 0, 32, 212";
-#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-const TRAP: &str = "15, 11";
-
 fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }
 
+/// `main` as the program of a package that has `core` and `os`.
 fn package(main: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
+    for package in ["core", "os"] {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(package);
+        std::os::unix::fs::symlink(
+            source.canonicalize().unwrap(),
+            directory.path().join(package),
+        )
+        .unwrap();
+    }
     write(
         directory.path(),
         "mod.flask",
-        "#settings\nmodule: \"lazy\"\nversion: 0.1.0\n",
+        "#settings\nmodule: \"lazy\"\nversion: 0.1.0\n\n#dependencies\ncore: \"./core\"\nos: \"./os\"\n",
     );
     write(directory.path(), "main.gin", main);
     directory
 }
 
 fn prelude() -> String {
-    format!("#unchecked\ntrap: [{TRAP}] as ()\n\n")
+    "use os.arm64 breakpoint\nuse os.macho function\n\n#unchecked\ntrap: function('lazy.trap', [breakpoint(0)]) as ()\n\n".to_owned()
 }
 
-fn mlir(main: &str) -> std::process::Output {
+/// The MLIR of the program's own module.
+fn mlir(main: &str) -> String {
     let directory = package(main);
-    Command::new(env!("CARGO_BIN_EXE_ginc"))
+    let output = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .arg("--emit")
         .arg("mlir")
         .arg(directory.path())
         .output()
-        .unwrap()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let start = text.find("// gin module: lazy\n").expect(&text);
+    let rest = &text[start..];
+    rest[..rest.find("```").unwrap_or(rest.len())].to_owned()
 }
 
 /// Build and run the program; its exit status is the value `start` returns.
@@ -65,7 +76,7 @@ fn a_guards_rest_runs_only_when_the_guard_fails() {
         "{}guard(n in 0 to 9) in 0 to 9:\n    when n < 5 then return 1\n    trap()\n    return 2\n\n#entry\nstart() in 0 to 255: return guard(3)\n",
         prelude()
     );
-    let text = String::from_utf8(mlir(&source).stdout).unwrap();
+    let text = mlir(&source);
     // The trap is inside a branch, not before the select.
     let branch = text.find("scf.if").expect(&text);
     let instruction = text.find("call @\"lazy.trap\"").expect(&text);
@@ -84,7 +95,7 @@ fn the_guard_that_returns_does_not_run_the_trap_but_the_other_path_can() {
     );
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     assert_eq!(run(&source), Some(2));
-    let text = String::from_utf8(mlir(&source).stdout).unwrap();
+    let text = mlir(&source);
     assert!(text.contains("scf.if"), "{text}");
 }
 
@@ -96,7 +107,7 @@ fn a_one_armed_case_runs_its_rest_only_when_the_pattern_does_not_match() {
     );
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     assert_eq!(run(&source), Some(1));
-    let text = String::from_utf8(mlir(&source).stdout).unwrap();
+    let text = mlir(&source);
     assert!(text.contains("scf.if"), "{text}");
 }
 
@@ -108,7 +119,7 @@ fn a_value_conditional_calls_an_effectful_function_only_in_its_arm() {
     );
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     assert_eq!(run(&source), Some(1));
-    let text = String::from_utf8(mlir(&source).stdout).unwrap();
+    let text = mlir(&source);
     assert!(text.contains("scf.if"), "{text}");
 }
 
@@ -124,9 +135,7 @@ fn a_chain_whose_other_arm_runs_an_instruction_runs_it_only_there() {
     );
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     assert_eq!(run(&source), Some(1));
-    let output = mlir(&source);
-    assert!(output.status.success(), "{output:?}");
-    let text = String::from_utf8(output.stdout).unwrap();
+    let text = mlir(&source);
     let trap = text.find("call @\"lazy.trap\"").expect(&text);
     let branch = text.find("scf.if").expect(&text);
     let otherwise = text.find("} else {").expect(&text);
@@ -137,6 +146,6 @@ fn a_chain_whose_other_arm_runs_an_instruction_runs_it_only_there() {
 #[test]
 fn pure_arms_are_branches_too() {
     let source = "guard(n in 0 to 9) in 0 to 9:\n    when n < 5 then return 1\n    return 2\n\n#entry\nstart() in 0 to 255: return guard(3)\n";
-    let text = String::from_utf8(mlir(source).stdout).unwrap();
+    let text = mlir(source);
     assert!(text.contains("scf.if"), "{text}");
 }

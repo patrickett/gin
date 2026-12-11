@@ -14,11 +14,7 @@ fn write(root: &Path, path: &str, text: &str) {
 /// Appended to each app: `run(n)` for the `n` its input's size names, one byte of the answer at
 /// a time, the low one for a size below 10.
 const DRIVER: &str = "
-use os.arm64 Word
-use os.darwin Answer, exit, system_call
-
-#unchecked
-seek: system_call(199) as (file Word, offset Word, whence Word) Answer
+use os.darwin exit, seek
 
 #entry
 start():

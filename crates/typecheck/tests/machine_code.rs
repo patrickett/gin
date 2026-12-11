@@ -1,6 +1,6 @@
-//! `exit: code as (status Word)`: a function that is machine code. Its callers are checked
+//! `exit: code as (status Word)`: a function whose code is given. Its callers are checked
 //! against the function type; its code is an array folded while compiling, whose memory image
-//! is a whole function.
+//! is an object file that defines it. What is in the file is the linker's to judge.
 use typecheck::{
     CheckedSourceFile, Limits, MachineCode, SourceCheckError, SourceCheckFailure,
     check_file_diagnostic,
@@ -91,7 +91,7 @@ fn code_is_unproved_and_must_say_so() {
 }
 
 #[test]
-fn a_value_that_is_not_machine_code_is_refused() {
+fn a_value_that_is_not_an_object_files_bytes_is_refused() {
     for value in ["Plain(n: 1)", "[1, 18446744073709551616]"] {
         let text = format!(
             "\
@@ -105,13 +105,13 @@ Plain has
 exit: {value} as (status Word)
 "
         );
-        let failure = run(&text).expect_err("not machine code");
+        let failure = run(&text).expect_err("not an object file");
         assert_eq!(failure.error, SourceCheckError::Type, "{value}");
         assert!(
             failure
                 .detail
                 .as_deref()
-                .is_some_and(|detail| detail.contains("not machine code")),
+                .is_some_and(|detail| detail.contains("not an object file")),
             "{failure:?}"
         );
     }

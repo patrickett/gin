@@ -348,9 +348,9 @@ impl CheckedSourceFunction {
     }
 }
 
-/// Machine code that a Gin value worked out while compiling: an array of numbers whose memory
-/// image is a whole function, entered by a call in the platform's convention and left by its
-/// own return.
+/// The code of a function, worked out by a Gin value while compiling: an array of numbers whose
+/// memory image is an object file that defines the function under its symbol. The linker is
+/// given the file as it is; the function is entered by a call in the platform's convention.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MachineCode {
     /// The bytes each number takes: 1, 2, 4 or 8.
@@ -364,7 +364,8 @@ pub struct CheckedSourceFunction {
     /// The trait this method came from, when a provided trait added it to its type rather than
     /// the type writing it.
     pub provided_by: Option<String>,
-    /// `write: code as (file Word) Word`: this function has no body and is these bytes.
+    /// `write: code as (file Word) Word`: this function has no body; the object file these bytes
+    /// are defines it.
     pub code: Option<MachineCode>,
     /// The operator a `#infix` method implements; `a + b` dispatches here when the left
     /// operand has the type of the first parameter.

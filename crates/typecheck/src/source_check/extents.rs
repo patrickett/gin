@@ -580,6 +580,8 @@ impl<'a> Checker<'a> {
         self.proof.owners[owner].passing = calls::Passing::Ref;
         data.borrow = None;
         let view = self.pack_indexed(schema, Some(expected), vec![0, 1], vec![count, data])?;
+        // The length goes into the view's domain: one conversion, as the recorder makes it.
+        self.count_conversion();
         Ok(Some(view))
     }
 }

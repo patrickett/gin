@@ -286,52 +286,6 @@ impl Context<'_> {
     }
 }
 
-impl Context<'_> {
-    /// Machine code that is a whole function: a function with no prologue whose body is the
-    /// numbers of its code, each laid down in its bytes as memory holds it. Its signature is the one any Gin function of its type has, so every caller agrees.
-    pub(crate) fn lower_whole_code(
-        &self,
-        function: &CheckedSourceFunction,
-        code: &typecheck::MachineCode,
-    ) -> Result<String, LowerError> {
-        let unsupported = || LowerError::Unsupported {
-            function: function.name.clone(),
-        };
-        let mut parameters = Vec::new();
-        for (index, ty) in function.parameters.iter().enumerate() {
-            match self.passing_width(ty).ok_or_else(unsupported)? {
-                1 => parameters.push(format!("%arg{index}: i64")),
-                width => parameters.extend((0..width).map(|k| format!("%arg{index}_{k}: i64"))),
-            }
-        }
-        let results = if function.result_borrow.is_some() {
-            1
-        } else {
-            self.passing_width(&function.result)
-                .ok_or_else(unsupported)?
-        };
-        let result = match results {
-            0 => String::new(),
-            1 => " -> i64".to_owned(),
-            count => format!(" -> ({})", vec!["i64"; count].join(", ")),
-        };
-        let directive = match code.unit {
-            1 => ".byte",
-            2 => ".2byte",
-            4 => ".4byte",
-            8 => ".8byte",
-            _ => return Err(unsupported()),
-        };
-        let units: Vec<String> = code.units.iter().map(u64::to_string).collect();
-        Ok(format!(
-            "  func.func {}({}){result} attributes {{llvm.passthrough = [\"naked\", \"noinline\", \"nounwind\"]}} {{\n    llvm.inline_asm has_side_effects \"{directive} {}\", \"\" : () -> ()\n    llvm.unreachable\n  }}\n",
-            self.symbol(&function.name),
-            parameters.join(", "),
-            units.join(", "),
-        ))
-    }
-}
-
 /// What LLVM is told of every function: it does not unwind, and it is free-standing, so no call
 /// to a C library is made up for it from a loop.
 pub(crate) fn function_attributes(purity: Purity) -> String {

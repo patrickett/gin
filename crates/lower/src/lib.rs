@@ -207,16 +207,9 @@ fn lower_checked_tolerating(
     let mut declarations = Vec::new();
     let mut pieces: Vec<(String, String)> = Vec::new();
     for (index, function) in file.functions.iter().enumerate() {
-        // Machine code is defined as its bytes. A function of text is only ever run by the
-        // compiler, so it has no machine form. A template is lowered once per instance, and a
-        // stub is defined by its own module.
-        if let Some(code) = &function.code
-            && !externals.contains(&index)
-        {
-            let lowered = context.lower_whole_code(function, code)?;
-            pieces.push((context.symbol(&function.name), lowered));
-            continue;
-        }
+        // Code is defined by the object file it worked out, which the linker is given. A
+        // function of text is only ever run by the compiler, so it has no machine form. A
+        // template is lowered once per instance, and a stub is defined by its own module.
         if compile_time_only(file, function)
             || !function.type_parameters.is_empty()
             || externals.contains(&index)

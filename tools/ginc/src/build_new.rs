@@ -57,6 +57,47 @@ pub(crate) fn lower_capsules(
     Ok(texts)
 }
 
+/// The object file of each code binding some module of `texts` calls, as `(module.name, bytes)`:
+/// the memory image of the value it worked out while compiling, which the linker is given as it
+/// is.
+fn code_objects(checked: &CheckedPackage, texts: &[(String, String)]) -> Vec<(String, Vec<u8>)> {
+    let mut objects = Vec::new();
+    for module in &checked.capsules {
+        for function in &module.checked().functions {
+            let Some(code) = &function.code else {
+                continue;
+            };
+            let name = format!("{}.{}", module.name(), function.name);
+            let called = format!("@\"{name}\"(");
+            if !texts.iter().any(|(_, text)| text.contains(&called)) {
+                continue;
+            }
+            let unit = usize::from(code.unit);
+            let bytes = code
+                .units
+                .iter()
+                .flat_map(|number| number.to_le_bytes().into_iter().take(unit))
+                .collect();
+            objects.push((name, bytes));
+        }
+    }
+    objects
+}
+
+/// Write each code object into `directory` as `<module.name>.code.o`.
+fn write_code_objects(
+    objects: &[(String, Vec<u8>)],
+    directory: &Path,
+) -> Result<Vec<PathBuf>, CompileFailure> {
+    let mut paths = Vec::with_capacity(objects.len());
+    for (name, bytes) in objects {
+        let path = directory.join(format!("{name}.code.o"));
+        std::fs::write(&path, bytes).map_err(CompileFailure::ArtifactStorage)?;
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
 /// Compile each module's text to an object file at the path `path_of(index, module name)`.
 fn compile_objects(
     texts: &[(String, String)],
@@ -106,12 +147,14 @@ pub(crate) fn build_executable(
         ));
     }
     let texts = timings.run("lower", || lower_package(&checked))?;
+    let codes = code_objects(&checked, &texts);
     drop(checked);
     let scratch = tempfile::tempdir().map_err(CompileFailure::ArtifactStorage)?;
-    let objects = compile_objects(&texts, options, timings, |index, _| {
+    let mut objects = compile_objects(&texts, options, timings, |index, _| {
         scratch.path().join(format!("module{index}.o"))
     })?;
     drop(texts);
+    objects.extend(write_code_objects(&codes, scratch.path())?);
     let paths: Vec<&Path> = objects.iter().map(|object| object.as_path()).collect();
     let (linked, diagnostics) = timings.run("link", || {
         NativeCompiler::link_executables(&paths, output, options.target.as_deref())
@@ -125,7 +168,8 @@ pub(crate) fn build_executable(
     }
 }
 
-/// One object per module in `directory`, named `<module>.o`; nothing is linked.
+/// One object per module in `directory`, named `<module>.o`, and one per code binding a module
+/// calls, named `<module.name>.code.o`; nothing is linked.
 pub(crate) fn build_objects(
     checked: CheckedPackage,
     directory: &Path,
@@ -133,10 +177,12 @@ pub(crate) fn build_objects(
     timings: &mut CompilationTimings,
 ) -> Result<(), CompileFailure> {
     let texts = timings.run("lower", || lower_package(&checked))?;
+    let codes = code_objects(&checked, &texts);
     drop(checked);
     std::fs::create_dir_all(directory).map_err(CompileFailure::ArtifactStorage)?;
     compile_objects(&texts, options, timings, |_, name| {
         directory.join(format!("{name}.o"))
     })?;
+    write_code_objects(&codes, directory)?;
     Ok(())
 }

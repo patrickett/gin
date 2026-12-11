@@ -51,12 +51,13 @@ impl Context<'_> {
             operands.push(format!("%rsa{n}"));
         }
         let operands = &operands[..];
-        let foreign = match callee {
-            CheckedSourceCallee::Dependency { .. } => true,
-            CheckedSourceCallee::Local { function } => {
-                self.externals.contains(&(function as usize))
-            }
-        };
+        let foreign = target.code.is_some()
+            || match callee {
+                CheckedSourceCallee::Dependency { .. } => true,
+                CheckedSourceCallee::Local { function } => {
+                    self.externals.contains(&(function as usize))
+                }
+            };
         if foreign && !declarations.iter().any(|known| known.symbol == symbol) {
             declarations.push(Declaration {
                 symbol: symbol.clone(),

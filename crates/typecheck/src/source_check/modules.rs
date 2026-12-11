@@ -1652,7 +1652,7 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// The code part at `index` evaluated and read as machine code.
+    /// The code part at `index` evaluated and read as the bytes of an object file.
     fn fold_code(
         &mut self,
         index: usize,
@@ -1667,7 +1667,7 @@ impl<'a> Checker<'a> {
         };
         let not_code = |checker: &mut Self| {
             let detail = format!(
-                "the code of `{name}` is not machine code: an array of whole numbers, each held in at most 8 bytes"
+                "the code of `{name}` is not an object file: an array of whole numbers, each held in at most 8 bytes, whose memory image is the file"
             );
             checker.explain(SourceCheckError::Type, detail)
         };

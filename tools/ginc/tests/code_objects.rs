@@ -1,14 +1,14 @@
-//! Machine code that is a whole function: `write: system_call(4) as (file Word, ...) Answer` is
-//! called like any Gin function, in the platform's convention, and returns with its own `ret`.
-//! The code is the memory image of an array of instruction words that `os.arm64` encodes; no
-//! register is named to the compiler.
+//! A code binding is an object file: `write: import('app.write', 'write') as (...) Word` is the
+//! memory image of an array that `os.macho` worked out while compiling. The compiler writes it
+//! beside the modules' objects, gives it to the linker, and calls the function by name; it knows
+//! nothing of Mach-O, arm64 or libSystem.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use std::path::Path;
 use std::process::{Command, Output};
 
 fn build(main: &str) -> (Output, String) {
     let (program, directory) = built(main);
-    let mlir = ginc(&directory.path().join("os"), &["mlir"]);
+    let mlir = ginc(directory.path(), &["mlir"]);
     (Command::new(&program).output().unwrap(), mlir)
 }
 
@@ -54,6 +54,12 @@ fn ginc(root: &Path, emit: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+fn imports(program: &Path) -> String {
+    let output = Command::new("nm").arg("-u").arg(program).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
 /// A program that writes `length` bytes from `address` to `file` and exits with what `field` of
 /// the answer holds.
 fn program(file: u32, address: u64, length: u32, field: &str) -> String {
@@ -71,37 +77,92 @@ start() in 0 to 255:
 }
 
 #[test]
-fn a_whole_function_is_its_instruction_words_with_no_register_named() {
-    let (output, mlir) = build(&program(1, 0, 0, "value"));
-    assert_eq!(output.status.code(), Some(0), "{mlir}");
-    assert!(mlir.contains("\"naked\""), "{mlir}");
-    assert!(
-        mlir.contains(".4byte "),
-        "one word for each instruction: {mlir}"
-    );
-    assert!(!mlir.contains("{x"), "no register is named: {mlir}");
-    assert!(!mlir.contains("~{"), "nothing is clobbered: {mlir}");
-}
-
-/// `read` writes into an array the program owns, through its address: the array is where it was
-/// when the call returns, whatever the kernel left in the other registers.
-#[test]
-fn an_array_lent_mut_is_written_where_it_is() {
+fn a_function_of_libsystem_is_called_through_an_object_that_gin_built() {
     let main = "\
 use os.arm64 Word
-use os.darwin Answer, exit, system_call
+use os.macho import
 
 #unrestricted
 Byte is in 0 to 255
 
 #unchecked
-read: system_call(3) as (file Word, buffer mut [Byte; 4], length Word) Answer
+put: import('app.put', 'write') as (file Word, buffer ref [Byte; 6], length Word) Word
+
+#entry
+start() in 0 to 255:
+    text: [104 as Byte, 101 as Byte, 108 as Byte, 108 as Byte, 111 as Byte, 10 as Byte]
+    written: put(1, text, 6)
+    when written = 6 then return 0
+    1
+";
+    let (program, directory) = built(main);
+    let output = Command::new(&program).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"hello\n");
+    assert_eq!(imports(&program), "_write\n");
+    let mlir = ginc(directory.path(), &["mlir"]);
+    assert!(
+        mlir.contains("func.func private @\"app.put\"(i64, i64, i64) -> i64"),
+        "declared, not defined: {mlir}"
+    );
+    assert!(!mlir.contains("inline_asm"), "{mlir}");
+}
+
+#[test]
+fn instruction_words_are_a_function_through_an_object_that_gin_built() {
+    let main = "\
+use os.arm64 Word, move_wide, return_to_caller, x0
+use os.macho function
+
+#unchecked
+seven: function('app.seven', [move_wide(x0, 7), return_to_caller()]) as () Word
+
+#entry
+start() in 0 to 255:
+    answer: seven()
+    when answer = 7 then return 7
+    1
+";
+    let (program, _directory) = built(main);
+    assert_eq!(Command::new(&program).status().unwrap().code(), Some(7));
+    assert_eq!(imports(&program), "");
+}
+
+#[test]
+fn only_the_code_a_program_calls_is_linked() {
+    let (output, mlir) = build(&program(1, 0, 0, "value"));
+    assert_eq!(output.status.code(), Some(0), "{mlir}");
+    let (program, _directory) = built(&program(1, 0, 0, "value"));
+    let imports = imports(&program);
+    assert!(imports.contains("_write\n"), "{imports}");
+    assert!(imports.contains("_exit\n"), "{imports}");
+    assert!(!imports.contains("_mmap"), "{imports}");
+    let symbols = Command::new("nm").arg(&program).output().unwrap();
+    let symbols = String::from_utf8_lossy(&symbols.stdout);
+    assert!(!symbols.contains("os.macho."), "{symbols}");
+    assert!(!symbols.contains("libsystem_map"), "{symbols}");
+}
+
+/// `read` writes into an array the program owns, through its address: the array is where it was
+/// when the call returns.
+#[test]
+fn an_array_lent_mut_is_written_where_it_is() {
+    let main = "\
+use os.arm64 Word
+use os.darwin exit
+use os.macho import
+
+#unrestricted
+Byte is in 0 to 255
+
+#unchecked
+read: import('app.read', 'read') as (file Word, buffer mut [Byte; 4], length Word) Word
 
 #entry
 start():
     buffer: [0 as Byte; 4]
     got: read(0, mut buffer, 4)
-    when buffer.[2] = 67 then exit(got.value) else exit(200)
+    when buffer.[2] = 67 then exit(got) else exit(200)
 ";
     let (program, _directory) = built(main);
     let mut child = Command::new(&program)
@@ -113,13 +174,13 @@ start():
 }
 
 #[test]
-fn a_number_lent_mut_to_machine_code_is_refused() {
+fn a_number_lent_mut_to_code_is_refused() {
     let main = "\
 use os.arm64 Word
-use os.darwin Answer, system_call
+use os.macho import
 
 #unchecked
-bump: system_call(3) as (file mut Word) Answer
+bump: import('app.bump', 'read') as (file mut Word) Word
 ";
     let directory = tempfile::tempdir().unwrap();
     let output = compile(directory.path(), main);
@@ -129,7 +190,7 @@ bump: system_call(3) as (file mut Word) Answer
 }
 
 #[test]
-fn the_carry_flag_comes_back_as_a_second_result() {
+fn a_failure_answers_the_error_number_libsystem_left() {
     let (output, _) = build(&program(99, 0, 0, "failed"));
     assert_eq!(output.status.code(), Some(1));
     let (output, _) = build(&program(99, 0, 0, "value"));
