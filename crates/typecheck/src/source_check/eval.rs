@@ -219,7 +219,7 @@ fn run_body(
     fuel: &mut u64,
     (depth, depth_max): (usize, usize),
 ) -> Option<Outcome> {
-    if depth > depth_max || body.effects {
+    if depth > depth_max || (body.effects && effects_in_arms(body)) {
         return None;
     }
     // The arena is postorder, so one forward pass sees every operand before its user. The
@@ -273,6 +273,23 @@ impl Run<'_> {
         let expression = &body.expressions[id];
         let resolver = self.resolver;
         let depth = self.depth;
+        if let CheckedSourceBodyKind::Store {
+            pointer,
+            index,
+            value,
+        } = expression.kind
+        {
+            return self.store(pointer, index, value);
+        }
+        // What a `while` or a bound call does to memory is not worked out here.
+        if body.effects
+            && matches!(
+                expression.kind,
+                CheckedSourceBodyKind::While { .. } | CheckedSourceBodyKind::BoundCall { .. }
+            )
+        {
+            return None;
+        }
         if let CheckedSourceBodyKind::Loop {
             start,
             end,
@@ -301,8 +318,11 @@ impl Run<'_> {
                 }
                 _ => None,
             };
+            // A body that writes memory stops at a call it cannot follow: what that call wrote
+            // is not known.
             let (value, outs) = match outcome {
                 Some((value, outs)) => (value, Some(outs)),
+                None if body.effects => return None,
                 None => (None, None),
             };
             self.values[id] = value;
@@ -310,6 +330,34 @@ impl Run<'_> {
             return Some(());
         }
         self.values[id] = self.value(id);
+        Some(())
+    }
+
+    /// `value` written as the element at `index` of the array `pointer` holds. Only an array this
+    /// run holds whole can be written; a write anywhere else stops the run.
+    fn store(&mut self, pointer: u32, index: u32, value: u32) -> Option<()> {
+        let holds = matches!(
+            self.body.expressions.get(pointer as usize)?.kind,
+            CheckedSourceBodyKind::RepeatArray { .. }
+                | CheckedSourceBodyKind::ArrayLiteral { .. }
+                | CheckedSourceBodyKind::Parameter { .. }
+                | CheckedSourceBodyKind::Call { .. }
+                | CheckedSourceBodyKind::CallOut { .. }
+                | CheckedSourceBodyKind::LoopCarried
+                | CheckedSourceBodyKind::LoopResult { .. }
+        );
+        if !holds {
+            return None;
+        }
+        let element = known(&self.values, value)?.clone();
+        let Evaluated::Integer(at) = known(&self.values, index)? else {
+            return None;
+        };
+        let at = usize::try_from(at.as_i128()).ok()?;
+        let Some(Evaluated::Array(elements)) = self.values.get_mut(pointer as usize)? else {
+            return None;
+        };
+        *elements.get_mut(at)? = element;
         Some(())
     }
 
@@ -422,9 +470,34 @@ impl Run<'_> {
                 let element = known(values, *element)?;
                 Some(Evaluated::Array(vec![element.clone(); *count as usize]))
             }
-            // Bytes in memory are not a compile-time value.
-            CheckedSourceBodyKind::TextBytes { .. } | CheckedSourceBodyKind::SubArray { .. } => {
-                None
+            // A text read as bytes: its length, then its bytes, as the view's two fields. Each
+            // byte is a value of a domain over 0 to 255, a record of its number; a record of a
+            // known type is that type wherever it is recorded, so it names no schema here.
+            CheckedSourceBodyKind::TextBytes { text } => Some(Evaluated::Record {
+                schema: u32::MAX,
+                fields: vec![
+                    Evaluated::Integer(I256::from(text.len() as u64)),
+                    Evaluated::Array(
+                        text.bytes()
+                            .map(|byte| Evaluated::Record {
+                                schema: u32::MAX,
+                                fields: vec![Evaluated::Integer(I256::from(byte))],
+                            })
+                            .collect(),
+                    ),
+                ],
+            }),
+            // A part of an array is an address into it, not a value of its own.
+            CheckedSourceBodyKind::SubArray { .. } => None,
+            CheckedSourceBodyKind::Load { pointer, index }
+            | CheckedSourceBodyKind::ElementBorrow { pointer, index } => {
+                match (known(values, *pointer)?, known(values, *index)?) {
+                    (Evaluated::Array(elements), Evaluated::Integer(at)) => elements
+                        .get(usize::try_from(at.as_i128()).ok()?)
+                        .cloned()
+                        .filter(|value| within(expression.ty, value)),
+                    _ => None,
+                }
             }
             CheckedSourceBodyKind::CallOut { call, index } => self
                 .outs
@@ -447,11 +520,9 @@ impl Run<'_> {
             // A `while` is not folded: how many passes it runs is not worked out here, so
             // what it leaves is unknown and anything that reads it is computed at run time.
             CheckedSourceBodyKind::While { .. } => None,
+            CheckedSourceBodyKind::Store { .. } => unreachable!("handled above"),
             CheckedSourceBodyKind::Unit
             | CheckedSourceBodyKind::Hole
-            | CheckedSourceBodyKind::Load { .. }
-            | CheckedSourceBodyKind::ElementBorrow { .. }
-            | CheckedSourceBodyKind::Store { .. }
             | CheckedSourceBodyKind::Return { .. }
             | CheckedSourceBodyKind::Block { .. } => None,
         }
@@ -501,6 +572,31 @@ impl Run<'_> {
 
 fn known(values: &[Option<Evaluated>], id: u32) -> Option<&Evaluated> {
     values.get(id as usize)?.as_ref()
+}
+
+/// Whether a write of memory, or a call that may make one, sits in an arm of a choice, or may: every
+/// node of a choice is evaluated, so the run would make the writes of the arm not taken too.
+fn effects_in_arms(body: &CheckedSourceBody) -> bool {
+    let writes = |node: usize| {
+        matches!(
+            body.expressions[node].kind,
+            CheckedSourceBodyKind::Store { .. }
+                | CheckedSourceBodyKind::Call { .. }
+                | CheckedSourceBodyKind::BoundCall { .. }
+        )
+    };
+    body.expressions
+        .iter()
+        .enumerate()
+        .any(|(id, expression)| match &expression.kind {
+            CheckedSourceBodyKind::Select { region, .. } => region
+                .as_ref()
+                .is_none_or(|region| (region.then_start as usize..id).any(writes)),
+            CheckedSourceBodyKind::Match { region, .. } => region
+                .as_ref()
+                .is_none_or(|region| (region.member_start as usize..id).any(writes)),
+            _ => false,
+        })
 }
 
 /// The value a body returns: the block's `result` when that is a `return`. The first `return` among

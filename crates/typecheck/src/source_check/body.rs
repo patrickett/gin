@@ -17,8 +17,9 @@ mod templates;
 /// An executable checked body for one function.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedSourceBody {
-    /// Running this body touches the machine, directly or through a call. Such a body is
-    /// never evaluated at compile time, even when every input is known.
+    /// Running this body writes memory or touches the machine, directly or through a call. It is
+    /// evaluated at compile time only when every write is to an array the evaluation holds and
+    /// every call can be followed.
     pub effects: bool,
     /// Postorder arena: every child precedes its parent.
     pub expressions: Vec<CheckedSourceBodyExpr>,
