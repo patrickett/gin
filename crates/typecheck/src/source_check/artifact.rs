@@ -182,6 +182,7 @@ tags! {
     K_BUNDLE = 130 => "bundle",
     K_PART = 131 => "part",
     K_UNDEFINED = 132 => "undefined",
+    K_NUMBER_PARAMETER = 133 => "number-parameter",
     // Bodies and the payload around them.
     BODY = 140 => "body",
     EXPR = 141 => "expr",
@@ -1071,6 +1072,9 @@ impl<'m> Table<'m> {
                 K::TextBytes { text } => Node::record(K_TEXT_BYTES, vec![Node::text(text)]),
                 K::Layout { queried, alignment } => {
                     Node::record(K_LAYOUT, vec![self.ty(*queried), Node::Bool(*alignment)])
+                }
+                K::NumberParameter { generic } => {
+                    Node::record(K_NUMBER_PARAMETER, vec![n(*generic)])
                 }
                 K::LoopCounter => Node::record(K_LOOP_COUNTER, Vec::new()),
                 K::LoopCarried => Node::record(K_LOOP_CARRIED, Vec::new()),
@@ -2708,6 +2712,12 @@ impl Build<'_> {
                     K::Layout {
                         queried: self.ty(&f[0], Which::Inst)?,
                         alignment: boolean(&f[1])?,
+                    }
+                }
+                K_NUMBER_PARAMETER => {
+                    arity(1)?;
+                    K::NumberParameter {
+                        generic: id(&f[0])?,
                     }
                 }
                 K_LOOP_COUNTER => {

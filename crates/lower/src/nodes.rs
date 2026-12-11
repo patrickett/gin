@@ -1018,7 +1018,8 @@ impl Context<'_> {
                 }
                 CheckedSourceBodyKind::Unit | CheckedSourceBodyKind::Return { .. } => None,
                 // Replaced by a number when the instance was made; one left here has no type.
-                CheckedSourceBodyKind::Layout { .. } => return None,
+                CheckedSourceBodyKind::Layout { .. }
+                | CheckedSourceBodyKind::NumberParameter { .. } => return None,
                 // The array moved on by `start` elements: its address plus `start` times the size of
                 // one element, scaled as a load of that element would be.
                 // A slot in the entry block, filled with the element: one per array made, so it is

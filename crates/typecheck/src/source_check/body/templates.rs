@@ -112,7 +112,16 @@ impl<'a> Checker<'a> {
             .iter()
             .map(|argument| self.peek_substituted(*argument, types, depth + 1))
             .collect::<Option<Vec<_>>>()?;
-        let head = instance.head;
+        // `[element; capacity]` given its number is the array of that many elements.
+        let (head, arguments) = match (instance.head, arguments.as_slice()) {
+            (CheckedSourceInstanceHead::Sized, [element, SourceType::Integer { lower, upper }])
+                if lower == upper =>
+            {
+                let extent = u32::try_from(lower.as_i128()).ok()?;
+                (CheckedSourceInstanceHead::Array { extent }, vec![*element])
+            }
+            _ => (instance.head, arguments),
+        };
         let found = self
             .module
             .instance_index

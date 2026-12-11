@@ -446,6 +446,10 @@ pub enum CheckedSourceBodyKind {
         queried: SourceType,
         alignment: bool,
     },
+    /// A number parameter of the function, or of the type whose method this is (`capacity` in
+    /// `Buf(element, capacity Length)`), read as a value: `generic` indexes the body's type
+    /// parameters. A number only once the instance is made, when lowering replaces it by one.
+    NumberParameter { generic: u32 },
     /// The number of the current pass of the enclosing loop.
     LoopCounter,
     /// A value carried into the current pass of the enclosing loop.
@@ -998,10 +1002,13 @@ impl<'a> Checker<'a> {
                     return None;
                 };
                 let instance = self.module.instances.get(id as usize)?;
-                // A borrowed array, or an owned one of a known length (held at an address too).
+                // A borrowed array, or an owned one of a length known now or once the instance
+                // is made (held at an address too).
                 if !matches!(
                     instance.head,
-                    CheckedSourceInstanceHead::Slice | CheckedSourceInstanceHead::Array { .. }
+                    CheckedSourceInstanceHead::Slice
+                        | CheckedSourceInstanceHead::Array { .. }
+                        | CheckedSourceInstanceHead::Sized
                 ) {
                     return None;
                 }
@@ -6739,11 +6746,13 @@ impl<'a> Checker<'a> {
                 return None;
             };
             let instance = self.module.instances.get(id as usize)?;
-            let numbers = matches!(instance.head, CheckedSourceInstanceHead::Array { .. })
-                && instance.arguments.first().is_some_and(|element| {
-                    matches!(element, SourceType::Integer { .. })
-                        || self.domain_bounds_of(*element).is_some()
-                });
+            let numbers = matches!(
+                instance.head,
+                CheckedSourceInstanceHead::Array { .. } | CheckedSourceInstanceHead::Sized
+            ) && instance.arguments.first().is_some_and(|element| {
+                matches!(element, SourceType::Integer { .. })
+                    || self.domain_bounds_of(*element).is_some()
+            });
             let empty = self
                 .text_of(body.span_id)
                 .is_some_and(|text| text.trim() == "()");
@@ -7347,6 +7356,14 @@ impl<'a> Checker<'a> {
             .position(|(other, _)| *other == name)
             .filter(|position| *position < parameter_count)
         else {
+            if let Some((generic, lower, upper)) = self.number_parameter(name) {
+                return Some(push(
+                    arena,
+                    span,
+                    SourceType::Integer { lower, upper },
+                    CheckedSourceBodyKind::NumberParameter { generic },
+                ));
+            }
             if let Some(value) = self.known_constant(name) {
                 return Some(push_integer(arena, span, value));
             }

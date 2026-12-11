@@ -176,6 +176,19 @@ impl<'a> Checker<'a> {
             .and_then(|number| number.value)
     }
 
+    /// The generic index and range of the number parameter `name`, inside its function or a
+    /// method of its type.
+    pub(super) fn number_parameter(&self, name: &str) -> Option<(u32, I256, I256)> {
+        self.number_value(name)?;
+        let index = self
+            .proof
+            .generics
+            .iter()
+            .position(|other| *other == name)? as u32;
+        let number = self.is_number_generic(SourceType::Generic { index })?;
+        Some((index, number.lower, number.upper))
+    }
+
     fn is_number_generic(&self, ty: SourceType) -> Option<NumberParam> {
         let SourceType::Generic { index } = ty else {
             return None;

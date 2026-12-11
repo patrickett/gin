@@ -342,6 +342,12 @@ impl<'p> Interpreter<'p> {
                     function: frame.function.name.clone(),
                 });
             }
+            Kind::NumberParameter { .. } => {
+                return Err(Error::Unsupported {
+                    what: "a number parameter read as a value",
+                    function: frame.function.name.clone(),
+                });
+            }
             Kind::Hole => {
                 return Err(Error::HoleReached {
                     function: frame.function.name.clone(),

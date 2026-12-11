@@ -206,15 +206,17 @@ pub fn evaluate_value_with(
     fuel: &mut u64,
     depth_max: usize,
 ) -> Option<Evaluated> {
-    run_body(body, arguments, resolver, fuel, (0, depth_max))?.0
+    run_body(body, (arguments, &[]), resolver, fuel, (0, depth_max))?.0
 }
 
 /// The result of a body, and the value each `mut` parameter holds when it returns.
 type Outcome = (Option<Evaluated>, Vec<Option<Evaluated>>);
 
+/// `numbers` is the number each of the body's type parameters is given, by index: `None` for a
+/// type, or a number not known here.
 fn run_body(
     body: &CheckedSourceBody,
-    arguments: &[Evaluated],
+    (arguments, numbers): (&[Evaluated], &[Option<I256>]),
     resolver: &dyn BodyResolver,
     fuel: &mut u64,
     (depth, depth_max): (usize, usize),
@@ -227,6 +229,7 @@ fn run_body(
     let mut run = Run {
         body,
         arguments,
+        numbers,
         resolver,
         depth,
         depth_max,
@@ -253,6 +256,7 @@ fn run_body(
 struct Run<'a> {
     body: &'a CheckedSourceBody,
     arguments: &'a [Evaluated],
+    numbers: &'a [Option<I256>],
     resolver: &'a dyn BodyResolver,
     depth: usize,
     depth_max: usize,
@@ -303,19 +307,33 @@ impl Run<'_> {
         if let CheckedSourceBodyKind::Call {
             callee,
             arguments: ids,
-            ..
+            type_arguments,
         } = &expression.kind
         {
             let known: Option<Vec<Evaluated>> = ids
                 .iter()
                 .map(|id| known(&self.values, *id).cloned())
                 .collect();
+            let numbers: Vec<Option<I256>> = type_arguments
+                .iter()
+                .map(|ty| match *ty {
+                    SourceType::Integer { lower, upper } if lower == upper => Some(lower),
+                    SourceType::Generic { index } => {
+                        self.numbers.get(index as usize).copied().flatten()
+                    }
+                    _ => None,
+                })
+                .collect();
             let inner = resolver.inner(*callee);
             let within = inner.as_deref().unwrap_or(resolver);
             let outcome = match (known, resolver.body(*callee)) {
-                (Some(known), Some(target)) => {
-                    run_body(target, &known, within, fuel, (depth + 1, self.depth_max))
-                }
+                (Some(known), Some(target)) => run_body(
+                    target,
+                    (&known, &numbers),
+                    within,
+                    fuel,
+                    (depth + 1, self.depth_max),
+                ),
                 _ => None,
             };
             // A body that writes memory stops at a call it cannot follow: what that call wrote
@@ -460,6 +478,12 @@ impl Run<'_> {
             CheckedSourceBodyKind::BoundCall { .. } => None,
             // A size that depends on a type parameter is not known here.
             CheckedSourceBodyKind::Layout { .. } => None,
+            CheckedSourceBodyKind::NumberParameter { generic } => self
+                .numbers
+                .get(*generic as usize)
+                .copied()
+                .flatten()
+                .map(Evaluated::Integer),
             CheckedSourceBodyKind::ArrayLiteral { elements } => Some(Evaluated::Array(
                 elements
                     .iter()

@@ -211,6 +211,47 @@ fn an_instance_of_eight_registers_is_within_the_limit() {
     assert_eq!(run(source), Some(1));
 }
 
+/// A number parameter read in a body is the number of each instance, and `[element; count]` the
+/// array of that many elements, for a free function and for a method of a type.
+#[test]
+fn a_number_parameter_is_the_number_each_instance_is_given() {
+    let source = "\
+#unrestricted
+Byte is in 0 to 255
+
+last(count in 1 to 8, bytes [Byte; count]) in 0 to 263:
+    number in domain of Byte: bytes.[count - 1]
+    for byte in bytes do
+        ()
+    number + count
+
+Bytes(count in 1 to 8) has
+    items [Byte; count]
+
+    size(self ref) in 1 to 8: count
+
+    end(self):
+        Bytes(items) := self
+        for item in items do
+            ()
+        return
+
+#entry
+start() in 0 to 255:
+    three: last([1 as Byte, 2 as Byte, 3 as Byte])
+    two: last([10 as Byte, 20 as Byte])
+    held: Bytes(items: [7 as Byte, 8 as Byte, 9 as Byte, 10 as Byte])
+    size: held.size
+    held.end
+    when three = 6 and two = 22 and size = 4 then return 9
+    1
+";
+    let text = mlir(source);
+    assert_eq!(definitions(&text, "last<"), 2, "{text}");
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    assert_eq!(run(source), Some(9));
+}
+
 #[test]
 fn lowering_twice_gives_the_same_text() {
     let source = format!(

@@ -419,6 +419,18 @@ impl<'a> World<'a> {
             CheckedSourceInstanceHead::Slice if args.len() == 1 => {
                 MonoType::Slice(Box::new(args.remove(0)))
             }
+            // `[element; capacity]` once the instance gives `capacity` its number.
+            CheckedSourceInstanceHead::Sized => match args.as_slice() {
+                [_, MonoType::Integer(SourceType::Integer { lower, upper })] if lower == upper => {
+                    let extent = u32::try_from(lower.as_i128())
+                        .map_err(|_| unsupported("an array longer than a type can say"))?;
+                    MonoType::Array {
+                        extent,
+                        element: Box::new(args.remove(0)),
+                    }
+                }
+                _ => return Err(unsupported("an array whose length is not a number")),
+            },
             CheckedSourceInstanceHead::Sequence => MonoType::Sequence(args),
             _ => return Err(unsupported("a type with no machine form")),
         })
@@ -809,6 +821,28 @@ impl<'a> World<'a> {
                     let (kind, ty) = typecheck::integer_node(if *alignment { align } else { size });
                     rewritten.expressions[id].kind = kind;
                     rewritten.expressions[id].ty = ty;
+                }
+                // The number the instance gives the number parameter.
+                CheckedSourceBodyKind::NumberParameter { generic } => {
+                    let Some(MonoType::Integer(SourceType::Integer { lower, upper })) =
+                        arguments.get(*generic as usize)
+                    else {
+                        return Err(MonoError::Unsupported {
+                            what: "a number parameter that is not given a number".to_owned(),
+                            chain: chain(),
+                        });
+                    };
+                    if lower != upper {
+                        return Err(MonoError::Unsupported {
+                            what: "a number parameter given a range".to_owned(),
+                            chain: chain(),
+                        });
+                    }
+                    rewritten.expressions[id].kind = CheckedSourceBodyKind::Integer(*lower);
+                    rewritten.expressions[id].ty = SourceType::Integer {
+                        lower: *lower,
+                        upper: *lower,
+                    };
                 }
                 CheckedSourceBodyKind::BoundCall {
                     generic,

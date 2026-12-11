@@ -150,7 +150,9 @@ impl Facts<'_> {
                 continue;
             }
             match &expr.kind {
-                CheckedSourceBodyKind::Layout { .. } | CheckedSourceBodyKind::TextBytes { .. } => {}
+                CheckedSourceBodyKind::Layout { .. }
+                | CheckedSourceBodyKind::NumberParameter { .. }
+                | CheckedSourceBodyKind::TextBytes { .. } => {}
                 CheckedSourceBodyKind::SubArray { base, start } => pending.extend([*base, *start]),
                 CheckedSourceBodyKind::RepeatArray { element, .. } => pending.push(*element),
                 CheckedSourceBodyKind::ArrayLiteral { elements } => pending.extend(elements),
