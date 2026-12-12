@@ -1,7 +1,7 @@
-//! A code binding is an object file: `write: import('app.write', 'write') as (...) Word` is the
-//! memory image of an array that `os.macho` worked out while compiling. The compiler writes it
-//! beside the modules' objects, gives it to the linker, and calls the function by name; it knows
-//! nothing of Mach-O, arm64 or libSystem.
+//! A code binding is an object file: `write: import(#symbol, 'write') as (...) Word` is one that
+//! `os.macho` worked out while compiling, defining `#symbol`, the name the binding is called by.
+//! The compiler writes it beside the modules' objects, gives it to the linker, and calls the
+//! function by that name; it knows nothing of Mach-O, arm64 or libSystem.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use std::path::Path;
 use std::process::{Command, Output};
@@ -21,6 +21,11 @@ fn built(main: &str) -> (std::path::PathBuf, tempfile::TempDir) {
 }
 
 fn compile(root: &Path, main: &str) -> Output {
+    emit(root, main, "exe", "program")
+}
+
+/// `main` as the program of a package that has `core` and `os`, emitted as `kind` at `output`.
+fn emit(root: &Path, main: &str, kind: &str, output: &str) -> Output {
     for package in ["core", "os"] {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
@@ -34,8 +39,8 @@ fn compile(root: &Path, main: &str) -> Output {
     )
     .unwrap();
     Command::new(env!("CARGO_BIN_EXE_ginc"))
-        .args(["--emit", "exe", "--output"])
-        .arg(root.join("program"))
+        .args(["--emit", kind, "--output"])
+        .arg(root.join(output))
         .arg(root)
         .env_remove("GINC_FAST_LLVM")
         .output()
@@ -86,7 +91,7 @@ use os.macho import
 Byte is in 0 to 255
 
 #unchecked
-put: import('app.put', 'write') as (file Word, buffer ref [Byte; 6], length Word) Word
+put: import(#symbol, 'write') as (file Word, buffer ref [Byte; 6], length Word) Word
 
 #entry
 start() in 0 to 255:
@@ -115,7 +120,7 @@ use os.arm64 Word, move_wide, return_to_caller, x0
 use os.macho function
 
 #unchecked
-seven: function('app.seven', [move_wide(x0, 7), return_to_caller()]) as () Word
+seven: function(#symbol, [move_wide(x0, 7), return_to_caller()]) as () Word
 
 #entry
 start() in 0 to 255:
@@ -126,6 +131,38 @@ start() in 0 to 255:
     let (program, _directory) = built(main);
     assert_eq!(Command::new(&program).status().unwrap().code(), Some(7));
     assert_eq!(imports(&program), "");
+}
+
+/// The object is as long as the file `os.macho` worked out, defines the symbol the binding is
+/// called by, and names no version of the system: the linker gives the program its own.
+#[test]
+fn an_object_is_its_file_and_defines_its_binding() {
+    let main = "\
+use os.arm64 Word
+use os.macho import
+
+#unchecked
+put: import(#symbol, 'write') as (file Word, length Word) Word
+
+#entry
+start() in 0 to 255: put(1, 0) % 256
+";
+    let directory = tempfile::tempdir().unwrap();
+    let output = emit(directory.path(), main, "obj", "objects");
+    assert!(output.status.success(), "{output:?}");
+    let object = directory.path().join("objects/app.put.code.o");
+    assert_eq!(std::fs::metadata(&object).unwrap().len(), 384);
+    let symbols = Command::new("nm").arg(&object).output().unwrap();
+    let symbols = String::from_utf8_lossy(&symbols.stdout);
+    assert!(symbols.contains("T _app.put\n"), "{symbols}");
+    assert!(symbols.contains("U _write\n"), "{symbols}");
+    let commands = Command::new("otool")
+        .arg("-l")
+        .arg(&object)
+        .output()
+        .unwrap();
+    let commands = String::from_utf8_lossy(&commands.stdout);
+    assert!(commands.contains("minos 0.0"), "{commands}");
 }
 
 #[test]
@@ -156,7 +193,7 @@ use os.macho import
 Byte is in 0 to 255
 
 #unchecked
-read: import('app.read', 'read') as (file Word, buffer mut [Byte; 4], length Word) Word
+read: import(#symbol, 'read') as (file Word, buffer mut [Byte; 4], length Word) Word
 
 #entry
 start():
@@ -180,7 +217,7 @@ use os.arm64 Word
 use os.macho import
 
 #unchecked
-bump: import('app.bump', 'read') as (file mut Word) Word
+bump: import(#symbol, 'read') as (file mut Word) Word
 ";
     let directory = tempfile::tempdir().unwrap();
     let output = compile(directory.path(), main);

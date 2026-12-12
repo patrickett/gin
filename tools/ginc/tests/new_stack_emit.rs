@@ -713,7 +713,7 @@ fn a_target_chosen_domain_result_calls_the_code_of_its_target() {
 fn a_built_executable_reads_stdin_and_writes_it_back_through_the_wrappers() {
     // Run: a page is mapped, four bytes are read into it and written back, through a file
     // standing in for a pipe.
-    let reserve = "#unchecked\nreserve_darwin: import('app.reserve_darwin', 'mmap')\n    as (address Address, length Size, protection Size, flags Size, file Size, offset Size) Address\n";
+    let reserve = "#unchecked\nreserve_darwin: import(#symbol, 'mmap')\n    as (address Address, length Size, protection Size, flags Size, file Size, offset Size) Address\n";
     let source = format!(
         "{KERNEL_PATTERN}\n{reserve}\n#entry\nmain:\n    address: reserve_darwin(0, 64, 3, 4098, 18446744073709551615, 0)\n    got: receive(0, address, 16)\n    echoed: send(1, address, 4)\n    return\n"
     );

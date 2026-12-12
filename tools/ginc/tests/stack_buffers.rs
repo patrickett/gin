@@ -23,7 +23,7 @@ Table has
         return
 
 #unchecked
-fill: function('app.fill', [
+fill: function(#symbol, [
     0x39000001 as Instruction,
     0x39000401 as Instruction,
     0x39000801 as Instruction,

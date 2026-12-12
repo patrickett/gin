@@ -3,21 +3,28 @@ use os.arm64 Instruction, Word, branch
 #unrestricted
 Byte is in 0 to 255
 
---- A name for the linker, 1 to 64 bytes of text.
+--- A name for the linker, 1 to 255 bytes of text.
 Name has
-    len  in 1 to 64
+    len  in 1 to 255
     data ref [Byte; len]
+
+--- An object file: the first `length` of `bytes`.
+Object has
+    length in 1 to 4096
+    bytes  [Byte; 4096]
 
 --- An object file in which `name` is the `count` instructions `words`: a function by themselves,
 --- entered by a call and left by their own return.
-function(count in 1 to 150, name Name, words [Instruction; count]) [Byte; 1024]:
-    file: [0 as Byte; 1024]
+function(count in 1 to 876, name Name, words [Instruction; count]) Object:
+    file: [0 as Byte; 4096]
     length: count * 4
     symbols: (312 + length + 7) / 8 * 8
+    names: symbols + 16
+    size: (name.len + 10) / 8 * 8
     header(file, 4, 280)
     code_segment(file, 312, length, 0, 0)
-    build_version(file, 0x000E0000)
-    symbol_tables(file, symbols, 1, symbols + 16, name.len + 3)
+    platform(file)
+    symbol_tables(file, symbols, 1, names, size)
     for k in 0 to count - 1 do
         number in domain of Instruction: words.[k]
         at: 312 + k * 4
@@ -28,32 +35,33 @@ function(count in 1 to 150, name Name, words [Instruction; count]) [Byte; 1024]:
     for word in words do
         ()
     symbol(file, symbols, 1, 1)
-    put(file, symbols + 17, 95, 1)
-    spell(file, symbols + 18, name)
-    file
+    put(file, names + 1, 95, 1)
+    spell(file, names + 2, name)
+    Object(length: names + size, bytes: file)
 
 --- An object file in which `name` is one branch to `outside`. `ld` aims the branch at the library
 --- that has `outside`, and the system fills in its address when the program starts.
-import(name Name, outside Name) [Byte; 1024]:
-    file: [0 as Byte; 1024]
+import(name Name, outside Name) Object:
+    file: [0 as Byte; 4096]
+    length: name.len
+    size: (length + outside.len + 12) / 8 * 8
     header(file, 4, 280)
     code_segment(file, 312, 4, 316, 1)
-    build_version(file, 0x000E0000)
-    symbol_tables(file, 328, 2, 360, 152)
+    platform(file)
+    symbol_tables(file, 328, 2, 360, size)
     put(file, 312, branch(0) as Word, 4)
     put(file, 320, branch_fixup(1), 4)
     symbol(file, 328, 1, 1)
-    length: name.len
     symbol(file, 344, length + 3, 0)
     put(file, 361, 95, 1)
     spell(file, 362, name)
     put(file, 363 + length, 95, 1)
     spell(file, 364 + length, outside)
-    file
+    Object(length: 360 + size, bytes: file)
 
 --- The start of an object file for 64-bit Arm, followed by `commands` load commands that take
 --- `size` bytes, whose symbols the linker may keep or leave out one by one.
-header(file mut [Byte; 1024], commands Word, size Word):
+header(file mut [Byte; 4096], commands Word, size Word):
     put(file, 0, 0xFEEDFACF, 4)
     put(file, 4, 0x0100000C, 4)
     put(file, 12, 1, 4)
@@ -63,7 +71,7 @@ header(file mut [Byte; 1024], commands Word, size Word):
 
 --- One segment holding the `length` bytes of code at `code` as the section `__TEXT,__text`, whose
 --- `count` relocations start at `relocations`.
-code_segment(file mut [Byte; 1024], code Word, length Word, relocations Word, count Word):
+code_segment(file mut [Byte; 4096], code Word, length Word, relocations Word, count Word):
     put(file, 32, 0x19, 4)
     put(file, 36, 152, 4)
     put(file, 64, length, 8)
@@ -81,17 +89,15 @@ code_segment(file mut [Byte; 1024], code Word, length Word, relocations Word, co
     put(file, 164, count, 4)
     put(file, 168, 0x80000400, 4)
 
---- That the code is for macOS `minimum` or later.
-build_version(file mut [Byte; 1024], minimum Word):
+--- That the code is for macOS, of whichever version runs it.
+platform(file mut [Byte; 4096]):
     put(file, 184, 0x32, 4)
     put(file, 188, 24, 4)
     put(file, 192, 1, 4)
-    put(file, 196, minimum, 4)
-    put(file, 200, minimum, 4)
 
---- Where the `count` symbols and their names are: the one defined here first, then those to be
---- found elsewhere.
-symbol_tables(file mut [Byte; 1024], symbols Word, count in 1 to 2, names Word, size Word):
+--- Where the `count` symbols and the `size` bytes of their names are: the one defined here first,
+--- then those to be found elsewhere.
+symbol_tables(file mut [Byte; 4096], symbols Word, count in 1 to 2, names Word, size Word):
     put(file, 208, 0x2, 4)
     put(file, 212, 24, 4)
     put(file, 216, symbols, 4)
@@ -106,7 +112,7 @@ symbol_tables(file mut [Byte; 1024], symbols Word, count in 1 to 2, names Word, 
 
 --- The symbol at `at`, whose name starts at byte `name` of the names: defined at the start of the
 --- code when `defined` is 1, else to be found elsewhere.
-symbol(file mut [Byte; 1024], at in 0 to 1008, name Word, defined in 0 to 1):
+symbol(file mut [Byte; 4096], at in 0 to 4080, name Word, defined in 0 to 1):
     put(file, at, name, 4)
     put(file, at + 4, 1 + defined * 14, 1)
     put(file, at + 5, defined, 1)
@@ -115,13 +121,13 @@ symbol(file mut [Byte; 1024], at in 0 to 1008, name Word, defined in 0 to 1):
 branch_fixup(symbol in 0 to 0xFFFFFF) Word: (0x2D000000 + symbol) as Word
 
 --- Puts `value` in the `width` bytes at `at`, lowest byte first.
-put(file mut [Byte; 1024], at in 0 to 1016, value Word, width in 1 to 8):
+put(file mut [Byte; 4096], at in 0 to 4088, value Word, width in 1 to 8):
     rest: value
     for k in 0 to width - 1 do
         file.[at + k] :: (rest % 256) as Byte
         rest :: rest / 256
 
 --- Puts the bytes of `name` at `at`.
-spell(file mut [Byte; 1024], at in 0 to 960, name Name):
+spell(file mut [Byte; 4096], at in 0 to 3841, name Name):
     for k in 0 to name.len - 1 do
         file.[at + k] :: deref name.data.[k]
