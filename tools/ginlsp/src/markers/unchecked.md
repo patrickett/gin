@@ -12,8 +12,8 @@ marked functions small, so that the unchecked code of a program is a short list 
 Code is marked the same way: a value given a function type is the memory image of an object
 file that defines the function, worked out while compiling. The value is an array of numbers, or
 a length and an array whose first `length` numbers are the file. The compiler gives the file to
-the linker as it is and calls the function by its symbol, `module.name`, which the code reads as
-`#symbol`; the marker is the author's word that the code does what the type says.
+the linker as it is and calls the function by its symbol, `module.name`; the marker is the
+author's word that the code does what the type says.
 
 # What a view promises
 
@@ -60,5 +60,5 @@ use os.arm64 Word
 use os.macho import
 
 #unchecked
-exit: import(#symbol, 'exit') as (status Word)
+exit: import('app.exit', 'exit') as (status Word)
 ```

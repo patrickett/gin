@@ -367,7 +367,6 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        self.module.name = name.to_owned();
         Ok(())
     }
 
@@ -1710,41 +1709,6 @@ impl<'a> Checker<'a> {
             .code_unit(array)
             .filter(|_| number)
             .map(CodeShape::Length))
-    }
-
-    /// `#symbol`, in the code of a binding: the symbol the compiler calls the binding by, which
-    /// the object file must define. `None` anywhere else.
-    pub(super) fn code_symbol(&self) -> Option<String> {
-        if !self.proof.code_part {
-            return None;
-        }
-        let name = self.module.current_function.strip_suffix(CODE_SUFFIX)?;
-        Some(match self.module.name.is_empty() {
-            true => name.to_owned(),
-            false => format!("{}.{name}", self.module.name),
-        })
-    }
-
-    /// `#symbol` checked: a text of the length of the symbol, known now.
-    pub(super) fn symbol_fact(
-        &mut self,
-        expression: &'a Expression,
-        hash: SpanId,
-        name: &'a Name,
-    ) -> Result<Value> {
-        self.child(expression.span_id, hash)?;
-        self.child(expression.span_id, name.span_id)?;
-        self.token(hash, "#")?;
-        self.name(name)?;
-        let Some(symbol) = self.code_symbol() else {
-            let detail = "`#symbol` is known only in the code of a binding, where it is the symbol the binding is called by".to_owned();
-            return Err(self.explain(SourceCheckError::Unsupported, detail));
-        };
-        self.charge(symbol.len() + 1)?;
-        let mut value = self.fresh_value(SourceType::Text)?;
-        let length = I256::from(symbol.len() as u64);
-        (value.lower, value.upper, value.integer_domain) = (length, length, Some((length, length)));
-        Ok(value)
     }
 
     /// The bytes each number of the array `ty` takes in memory, when it is an array of numbers

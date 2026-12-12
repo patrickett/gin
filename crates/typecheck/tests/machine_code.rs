@@ -70,9 +70,10 @@ exit: words() as (status Word)
     );
 }
 
-/// `#symbol` is the name the binding is called by, read in its code as a view of its bytes; a
-/// length and an array are the file their first `length` numbers make.
-const SPELLED: &str = "\
+/// A length and an array: the file is their first `length` numbers.
+#[test]
+fn the_code_is_the_first_length_numbers() {
+    let text = "\
 #unrestricted
 Byte is in 0 to 255
 #unrestricted
@@ -91,12 +92,11 @@ spelled(name Name) Object:
     for k in 0 to name.len - 1 do
         file.[k] :: deref name.data.[k]
     Object(length: name.len, bytes: file)
-";
 
-#[test]
-fn the_symbol_is_the_name_the_binding_is_called_by() {
-    let text = format!("{SPELLED}\n#unchecked\nexit: spelled(#symbol) as (status Word)\n");
-    let file = run(&text).unwrap_or_else(|failure| panic!("{failure:?}"));
+#unchecked
+exit: spelled('exit') as (status Word)
+";
+    let file = run(text).unwrap_or_else(|failure| panic!("{failure:?}"));
     let exit = file
         .functions
         .iter()
@@ -108,19 +108,6 @@ fn the_symbol_is_the_name_the_binding_is_called_by() {
             unit: 1,
             units: b"exit".iter().map(|&byte| u64::from(byte)).collect(),
         })
-    );
-}
-
-#[test]
-fn the_symbol_is_known_only_in_code() {
-    let text = format!("{SPELLED}\nnamed() Object: spelled(#symbol)\n");
-    let failure = run(&text).expect_err("no symbol outside code");
-    assert!(
-        failure
-            .detail
-            .as_deref()
-            .is_some_and(|detail| detail.contains("`#symbol` is known only in the code")),
-        "{failure:?}"
     );
 }
 

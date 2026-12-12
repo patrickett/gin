@@ -1,7 +1,7 @@
-//! A code binding is an object file: `write: import(#symbol, 'write') as (...) Word` is one that
-//! `os.macho` worked out while compiling, defining `#symbol`, the name the binding is called by.
-//! The compiler writes it beside the modules' objects, gives it to the linker, and calls the
-//! function by that name; it knows nothing of Mach-O, arm64 or libSystem.
+//! A code binding is an object file: `write: import('app.write', 'write') as (...) Word` is one
+//! that `os.macho` worked out while compiling. The compiler writes it beside the modules' objects,
+//! gives it to the linker, and calls the function by name; it knows nothing of Mach-O, arm64 or
+//! libSystem.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use std::path::Path;
 use std::process::{Command, Output};
@@ -91,7 +91,7 @@ use os.macho import
 Byte is in 0 to 255
 
 #unchecked
-put: import(#symbol, 'write') as (file Word, buffer ref [Byte; 6], length Word) Word
+put: import('app.put', 'write') as (file Word, buffer ref [Byte; 6], length Word) Word
 
 #entry
 start() in 0 to 255:
@@ -120,7 +120,7 @@ use os.arm64 Word, move_wide, return_to_caller, x0
 use os.macho function
 
 #unchecked
-seven: function(#symbol, [move_wide(x0, 7), return_to_caller()]) as () Word
+seven: function('app.seven', [move_wide(x0, 7), return_to_caller()]) as () Word
 
 #entry
 start() in 0 to 255:
@@ -142,7 +142,7 @@ use os.arm64 Word
 use os.macho import
 
 #unchecked
-put: import(#symbol, 'write') as (file Word, length Word) Word
+put: import('app.put', 'write') as (file Word, length Word) Word
 
 #entry
 start() in 0 to 255: put(1, 0) % 256
@@ -193,7 +193,7 @@ use os.macho import
 Byte is in 0 to 255
 
 #unchecked
-read: import(#symbol, 'read') as (file Word, buffer mut [Byte; 4], length Word) Word
+read: import('app.read', 'read') as (file Word, buffer mut [Byte; 4], length Word) Word
 
 #entry
 start():
@@ -217,7 +217,7 @@ use os.arm64 Word
 use os.macho import
 
 #unchecked
-bump: import(#symbol, 'read') as (file mut Word) Word
+bump: import('app.bump', 'read') as (file mut Word) Word
 ";
     let directory = tempfile::tempdir().unwrap();
     let output = compile(directory.path(), main);
