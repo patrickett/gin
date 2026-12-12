@@ -133,10 +133,10 @@ start() in 0 to 255:
     assert_eq!(imports(&program), "");
 }
 
-/// The object is as long as the file `os.macho` worked out, defines the symbol the binding is
+/// The object is the bytes of the array `os.macho` worked out, defines the symbol the binding is
 /// called by, and names no version of the system: the linker gives the program its own.
 #[test]
-fn an_object_is_its_file_and_defines_its_binding() {
+fn an_object_is_its_array_and_defines_its_binding() {
     let main = "\
 use os.arm64 Word
 use os.macho import
@@ -151,7 +151,7 @@ start() in 0 to 255: put(1, 0) % 256
     let output = emit(directory.path(), main, "obj", "objects");
     assert!(output.status.success(), "{output:?}");
     let object = directory.path().join("objects/app.put.code.o");
-    assert_eq!(std::fs::metadata(&object).unwrap().len(), 384);
+    assert_eq!(std::fs::metadata(&object).unwrap().len(), 4096);
     let symbols = Command::new("nm").arg(&object).output().unwrap();
     let symbols = String::from_utf8_lossy(&symbols.stdout);
     assert!(symbols.contains("T _app.put\n"), "{symbols}");

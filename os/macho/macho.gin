@@ -8,14 +8,9 @@ Name has
     len  in 1 to 255
     data ref [Byte; len]
 
---- An object file: the first `length` of `bytes`.
-Object has
-    length in 1 to 4096
-    bytes  [Byte; 4096]
-
 --- An object file in which `name` is the `count` instructions `words`: a function by themselves,
 --- entered by a call and left by their own return.
-function(count in 1 to 876, name Name, words [Instruction; count]) Object:
+function(count in 1 to 876, name Name, words [Instruction; count]) [Byte; 4096]:
     file: [0 as Byte; 4096]
     length: count * 4
     symbols: (312 + length + 7) / 8 * 8
@@ -37,11 +32,11 @@ function(count in 1 to 876, name Name, words [Instruction; count]) Object:
     symbol(file, symbols, 1, 1)
     put(file, names + 1, 95, 1)
     spell(file, names + 2, name)
-    Object(length: names + size, bytes: file)
+    file
 
 --- An object file in which `name` is one branch to `outside`. `ld` aims the branch at the library
 --- that has `outside`, and the system fills in its address when the program starts.
-import(name Name, outside Name) Object:
+import(name Name, outside Name) [Byte; 4096]:
     file: [0 as Byte; 4096]
     length: name.len
     size: (length + outside.len + 12) / 8 * 8
@@ -57,7 +52,7 @@ import(name Name, outside Name) Object:
     spell(file, 362, name)
     put(file, 363 + length, 95, 1)
     spell(file, 364 + length, outside)
-    Object(length: 360 + size, bytes: file)
+    file
 
 --- The start of an object file for 64-bit Arm, followed by `commands` load commands that take
 --- `size` bytes, whose symbols the linker may keep or leave out one by one.

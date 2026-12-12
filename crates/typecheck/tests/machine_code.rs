@@ -1,7 +1,6 @@
 //! `exit: code as (status Word)`: a function whose code is given. Its callers are checked
-//! against the function type; its code is an array folded while compiling, or a length and an
-//! array, whose memory image is an object file that defines it. What is in the file is the
-//! linker's to judge.
+//! against the function type; its code is an array folded while compiling, whose memory image
+//! is an object file that defines it. What is in the file is the linker's to judge.
 use typecheck::{
     CheckedSourceFile, Limits, MachineCode, SourceCheckError, SourceCheckFailure,
     check_file_diagnostic,
@@ -70,47 +69,6 @@ exit: words() as (status Word)
     );
 }
 
-/// A length and an array: the file is their first `length` numbers.
-#[test]
-fn the_code_is_the_first_length_numbers() {
-    let text = "\
-#unrestricted
-Byte is in 0 to 255
-#unrestricted
-Word is in 0 to 255
-
-Name has
-    len  in 1 to 255
-    data ref [Byte; len]
-
-Object has
-    length in 1 to 255
-    bytes  [Byte; 255]
-
-spelled(name Name) Object:
-    file: [0 as Byte; 255]
-    for k in 0 to name.len - 1 do
-        file.[k] :: deref name.data.[k]
-    Object(length: name.len, bytes: file)
-
-#unchecked
-exit: spelled('exit') as (status Word)
-";
-    let file = run(text).unwrap_or_else(|failure| panic!("{failure:?}"));
-    let exit = file
-        .functions
-        .iter()
-        .find(|function| function.name == "exit")
-        .unwrap();
-    assert_eq!(
-        exit.code,
-        Some(MachineCode {
-            unit: 1,
-            units: b"exit".iter().map(|&byte| u64::from(byte)).collect(),
-        })
-    );
-}
-
 #[test]
 fn a_call_is_checked_against_the_function_type() {
     run(&format!("{MACHINE}stop(n Word): exit(n)\n")).unwrap();
@@ -134,11 +92,7 @@ fn code_is_unproved_and_must_say_so() {
 
 #[test]
 fn a_value_that_is_not_an_object_files_bytes_is_refused() {
-    for value in [
-        "Plain(n: 1)",
-        "Pair(n: 1, m: 2)",
-        "[1, 18446744073709551616]",
-    ] {
+    for value in ["Plain(n: 1)", "[1, 18446744073709551616]"] {
         let text = format!(
             "\
 #unrestricted
@@ -146,10 +100,6 @@ Word is in 0 to 255
 #unrestricted
 Plain has
     n in 0 to 9
-#unrestricted
-Pair has
-    n in 0 to 9
-    m in 0 to 9
 
 #unchecked
 exit: {value} as (status Word)

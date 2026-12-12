@@ -354,9 +354,8 @@ impl CheckedSourceFunction {
 }
 
 /// The code of a function, worked out by a Gin value while compiling: an array of numbers whose
-/// memory image is an object file that defines the function under its symbol, or a length and
-/// such an array, whose first `length` numbers are. The linker is given the file as it is; the
-/// function is entered by a call in the platform's convention.
+/// memory image is an object file that defines the function under its symbol. The linker is
+/// given the file as it is; the function is entered by a call in the platform's convention.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MachineCode {
     /// The bytes each number takes: 1, 2, 4 or 8.
