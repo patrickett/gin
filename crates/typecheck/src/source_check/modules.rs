@@ -367,6 +367,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        self.module.name = name.to_owned();
         Ok(())
     }
 
@@ -1667,14 +1668,14 @@ impl<'a> Checker<'a> {
         };
         let not_code = |checker: &mut Self| {
             let detail = format!(
-                "the code of `{name}` is not an object file: an array of whole numbers, each held in at most 8 bytes, whose memory image is the file"
+                "the code of `{name}` is not an object file: an array of whole numbers, each held in at most 8 bytes, whose memory image is the file, or a length and such an array, whose first `length` numbers are"
             );
             checker.explain(SourceCheckError::Type, detail)
         };
         let function = self.module.functions[index]
             .clone()
             .ok_or(SourceCheckError::Malformed)?;
-        let Some(unit) = self.code_unit(function.signature.result) else {
+        let Some(shape) = self.code_shape(function.signature.result)? else {
             return Err(not_code(self));
         };
         let Some(body) = function.body.as_deref() else {
@@ -1692,7 +1693,58 @@ impl<'a> Checker<'a> {
         let Some(value) = value else {
             return Err(unknown(self));
         };
-        machine_code(&value, unit).ok_or_else(|| not_code(self))
+        machine_code(&value, shape).ok_or_else(|| not_code(self))
+    }
+
+    /// How a value of type `ty` is read as the bytes of an object file, when it can be.
+    fn code_shape(&mut self, ty: SourceType) -> Result<Option<CodeShape>> {
+        let SourceType::Aggregate { id } = ty else {
+            return Ok(self.code_unit(ty).map(CodeShape::Array));
+        };
+        let [length, array] = self.instance_fields(id)?[..] else {
+            return Ok(None);
+        };
+        let number =
+            matches!(length, SourceType::Integer { .. }) || self.domain_bounds_of(length).is_some();
+        Ok(self
+            .code_unit(array)
+            .filter(|_| number)
+            .map(CodeShape::Length))
+    }
+
+    /// `#symbol`, in the code of a binding: the symbol the compiler calls the binding by, which
+    /// the object file must define. `None` anywhere else.
+    pub(super) fn code_symbol(&self) -> Option<String> {
+        if !self.proof.code_part {
+            return None;
+        }
+        let name = self.module.current_function.strip_suffix(CODE_SUFFIX)?;
+        Some(match self.module.name.is_empty() {
+            true => name.to_owned(),
+            false => format!("{}.{name}", self.module.name),
+        })
+    }
+
+    /// `#symbol` checked: a text of the length of the symbol, known now.
+    pub(super) fn symbol_fact(
+        &mut self,
+        expression: &'a Expression,
+        hash: SpanId,
+        name: &'a Name,
+    ) -> Result<Value> {
+        self.child(expression.span_id, hash)?;
+        self.child(expression.span_id, name.span_id)?;
+        self.token(hash, "#")?;
+        self.name(name)?;
+        let Some(symbol) = self.code_symbol() else {
+            let detail = "`#symbol` is known only in the code of a binding, where it is the symbol the binding is called by".to_owned();
+            return Err(self.explain(SourceCheckError::Unsupported, detail));
+        };
+        self.charge(symbol.len() + 1)?;
+        let mut value = self.fresh_value(SourceType::Text)?;
+        let length = I256::from(symbol.len() as u64);
+        (value.lower, value.upper, value.integer_domain) = (length, length, Some((length, length)));
+        Ok(value)
     }
 
     /// The bytes each number of the array `ty` takes in memory, when it is an array of numbers
@@ -2248,22 +2300,41 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// The numbers of a folded array, each as the unsigned bits of its `unit` bytes in memory.
-fn machine_code(value: &eval::Evaluated, unit: u8) -> Option<MachineCode> {
+/// How a code value holds the bytes of its object file; each carries the bytes one of its
+/// numbers takes in memory.
+#[derive(Clone, Copy)]
+enum CodeShape {
+    /// An array of numbers: all of them.
+    Array(u8),
+    /// A length and an array of numbers: the first `length` of them.
+    Length(u8),
+}
+
+/// The numbers of a folded code value, each as the unsigned bits of its bytes in memory.
+fn machine_code(value: &eval::Evaluated, shape: CodeShape) -> Option<MachineCode> {
     use eval::Evaluated;
-    let Evaluated::Array(elements) = value else {
-        return None;
+    let number = |value: &Evaluated| match value {
+        Evaluated::Integer(number) => Some(*number),
+        Evaluated::Record { fields, .. } => match fields.as_slice() {
+            [Evaluated::Integer(number)] => Some(*number),
+            _ => None,
+        },
+        _ => None,
+    };
+    let (elements, unit) = match (value, shape) {
+        (Evaluated::Array(elements), CodeShape::Array(unit)) => (&elements[..], unit),
+        (Evaluated::Record { fields, .. }, CodeShape::Length(unit)) => match fields.as_slice() {
+            [length, Evaluated::Array(elements)] => {
+                let length = usize::try_from(number(length)?.as_i128()).ok()?;
+                (elements.get(..length)?, unit)
+            }
+            _ => return None,
+        },
+        _ => return None,
     };
     let wrap = I256::ONE << (u32::from(unit) * 8);
     let bits = |value: &Evaluated| {
-        let number = match value {
-            Evaluated::Integer(number) => *number,
-            Evaluated::Record { fields, .. } => match fields.as_slice() {
-                [Evaluated::Integer(number)] => *number,
-                _ => return None,
-            },
-            _ => return None,
-        };
+        let number = number(value)?;
         let number = if number < I256::ZERO {
             number + wrap
         } else {

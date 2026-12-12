@@ -74,6 +74,8 @@ pub(super) struct ModuleState<'a> {
     /// The qualified name of the function whose body is being checked, for the stable key of
     /// a layout the checker makes inside it.
     pub(super) current_function: String,
+    /// This module's name, which the symbol of each of its functions starts with.
+    pub(super) name: String,
 }
 
 /// The types the checker settled for one call or construction of a generic body: the type

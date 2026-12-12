@@ -1215,6 +1215,12 @@ impl<'a> Checker<'a> {
                     _ => None,
                 }
             }
+            Expr::Query { name, .. } if name.value == "symbol" => Some(push(
+                arena,
+                span,
+                SourceType::Text,
+                CheckedSourceBodyKind::Text(self.code_symbol()?),
+            )),
             Expr::Call { callee, arguments } => self.record_call(
                 expression,
                 callee,

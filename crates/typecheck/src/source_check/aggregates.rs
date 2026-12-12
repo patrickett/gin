@@ -1769,6 +1769,9 @@ impl<'a> Checker<'a> {
                     );
                     values.push(self.fresh_value(ty)?);
                 }
+                Expr::Query { hash, name } if name.value == "symbol" => {
+                    values.push(self.symbol_fact(expression, *hash, name)?);
+                }
                 // A compile-time query (`#size(x)`, `#target.triple`) is not defined yet: what
                 // they would answer depends on layouts and a target the checker is not given.
                 Expr::Query { .. } => return Err(SourceCheckError::Unsupported),
