@@ -7,6 +7,8 @@
 //! `Trait.method` signatures a bound reads. Names a default body mentions resolve in the
 //! importer, so it must import them too. A trait the importer does not name stays unknown.
 use super::*;
+use diagnostics::DiagnosticResult;
+use imports::Dependency;
 use std::sync::Arc;
 
 /// One trait a capsule defines: its name and the exact text of its declaration.
@@ -218,5 +220,38 @@ impl<'a> Checker<'a> {
             }
         }
         Ok((output, names))
+    }
+}
+
+impl<'a> Checker<'a> {
+    /// A trait declared by a dependency is read in the dependency's scope: the names its text
+    /// mentions were respelled uniquely when the capsule was made, and each spelling is bound
+    /// here to the very type the dependency meant, whatever this module has in scope. Binding
+    /// them all costs nothing a module that uses no trait notices: nothing else can spell them.
+    pub(super) fn import_trait_names(
+        &mut self,
+        dependencies: &[&CheckedSourceModule],
+        remaps: &[Dependency],
+    ) -> DiagnosticResult<()> {
+        for (dependency, remap) in dependencies.iter().zip(remaps) {
+            for source in &dependency.traits {
+                self.charge(source.names.len() + 1)
+                    .map_err(|error| self.failure(error, SpanId::INVALID))?;
+                for (mangled, layout) in &source.names {
+                    let Some(target) = remap.types.get(*layout) else {
+                        continue;
+                    };
+                    if !self
+                        .module
+                        .type_names
+                        .iter()
+                        .any(|(name, found)| name == mangled && found == target)
+                    {
+                        self.module.type_names.push((mangled.clone(), *target));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }

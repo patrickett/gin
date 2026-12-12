@@ -17,8 +17,10 @@ mod calls;
 mod case_guards;
 mod chains;
 mod claim_arithmetic;
+mod code;
 mod constants;
 mod contracts;
+mod declarations;
 mod diagnostics;
 mod drain_loops;
 mod element_writes;
@@ -27,7 +29,9 @@ mod extents;
 mod guards;
 mod homes;
 mod imported_traits;
+mod imports;
 mod inference;
+mod instances;
 mod integer_ops;
 mod integers;
 mod joins;
@@ -41,6 +45,7 @@ mod modules;
 mod numbers;
 mod open_numbers;
 mod postconditions;
+mod provisions;
 mod range_bounds;
 mod raw_pointers;
 mod reconstruction;
@@ -1310,7 +1315,7 @@ impl<'a> Checker<'a> {
             }
             let passing = self.parameter_passing(written, parameter_span)?;
             let name = self.name(&parameter.name)?;
-            if modules::receiver_annotation(&parameter.annotation)
+            if declarations::receiver_annotation(&parameter.annotation)
                 && name == "self"
                 && checked_parameters.is_empty()
                 && let Some(receiver) = self.proof.receiver

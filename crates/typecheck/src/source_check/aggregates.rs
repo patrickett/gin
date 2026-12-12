@@ -2975,7 +2975,7 @@ impl<'a> Checker<'a> {
         let Some(schema) = self.proof.receiver_schema else {
             return Ok(());
         };
-        if !modules::takes_self(binding) && numbers::writes_type_parameters(binding) {
+        if !declarations::takes_self(binding) && numbers::writes_type_parameters(binding) {
             return Ok(());
         }
         // Method bodies use the names the `has` block of the type writes.
