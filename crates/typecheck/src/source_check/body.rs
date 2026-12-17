@@ -1149,7 +1149,7 @@ impl<'a> Checker<'a> {
                 // A variant with no payload that the checker built over type arguments: its type
                 // says which of the several variants of that name it is.
                 if !scope.iter().any(|(local, _)| local == name)
-                    && !self.proof.names.iter().any(|(other, _)| other == name)
+                    && !self.proof.names.contains(name)
                     && let Some(schema) = self.variant_built_here(expression, name)
                     && self.module.layouts[schema].schema.fields.is_empty()
                 {
@@ -1471,7 +1471,7 @@ impl<'a> Checker<'a> {
             Expr::Member { base, name }
                 if matches!(&base.value, Expr::Name(union)
                     if !scope.iter().any(|(local, _)| *local == union)
-                        && !self.proof.names.iter().any(|(other, _)| other == union)
+                        && !self.proof.names.contains(union)
                         && self.recorded_qualified_variant(union, &name.value).is_some()) =>
             {
                 let Expr::Name(union) = &base.value else {
@@ -1940,7 +1940,7 @@ impl<'a> Checker<'a> {
         if let Expr::Member { base, name } = &callee.value
             && let Expr::Name(union) = &base.value
             && !scope.iter().any(|(local, _)| *local == union)
-            && !self.proof.names.iter().any(|(other, _)| other == union)
+            && !self.proof.names.contains(union)
             && let Some(schema) = self.recorded_qualified_variant(union, &name.value)
             && !self.module.layouts[schema].schema.fields.is_empty()
         {

@@ -953,11 +953,14 @@ impl<'a> Checker<'a> {
                     self.charge(1)?;
                     pending.push((&select.base, scope));
                 }
+                // A local is rarely named as a function is, so the scope is searched only then.
                 Expr::Name(name) => {
-                    let (bound, followed) = scopes.binds(scope, name);
-                    self.charge(followed)?;
-                    if !bound && let Some(index) = self.lookup_symbol(name, true)? {
-                        edges.push(index);
+                    if let Some(index) = self.lookup_symbol(name, true)? {
+                        let (bound, followed) = scopes.binds(scope, name);
+                        self.charge(followed)?;
+                        if !bound {
+                            edges.push(index);
+                        }
                     }
                 }
                 Expr::Call { callee, arguments } => {

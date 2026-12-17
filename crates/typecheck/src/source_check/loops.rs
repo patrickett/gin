@@ -50,7 +50,7 @@ struct LoopScan<'a> {
 
 pub(super) struct Iteration<'a> {
     frame: Box<Frame<'a>>,
-    names: Vec<(&'a str, Value)>,
+    names: state::Names<'a>,
     inventory: Vec<FramedOwner>,
     /// Existing owners in this element's subtree, not unrelated captured obligations.
     current: Vec<bool>,

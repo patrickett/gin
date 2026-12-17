@@ -1374,9 +1374,7 @@ impl<'a> Checker<'a> {
                 && !matches!(&written.value, Annotation::Expression(e) if matches!(&e.value, Expr::Name(n) if n == "Type"))
                 && numbers::names_array_length(binding, name)
             {
-                if self.proof.generics.contains(&name)
-                    || self.proof.names.iter().any(|(n, _)| *n == name)
-                {
+                if self.proof.generics.contains(&name) || self.proof.names.contains(name) {
                     return Err(SourceCheckError::Duplicate);
                 }
                 let (lower, upper) = self
@@ -1427,9 +1425,7 @@ impl<'a> Checker<'a> {
                         .bounds
                         .push((self.proof.generics.len() as u32, bound));
                 }
-                if self.proof.generics.contains(&name)
-                    || self.proof.names.iter().any(|(n, _)| *n == name)
-                {
+                if self.proof.generics.contains(&name) || self.proof.names.contains(name) {
                     return Err(SourceCheckError::Duplicate);
                 }
                 if passing != calls::Passing::Owner {
@@ -1509,15 +1505,8 @@ impl<'a> Checker<'a> {
 
     fn insert(&mut self, name: &'a str, mut value: Value) -> Result<()> {
         self.proof.assignable.retain(|other| *other != name);
-        self.charge(
-            self.proof
-                .names
-                .len()
-                .checked_mul(name.len() + 1)
-                .ok_or(SourceCheckError::Budget)?
-                + 1,
-        )?;
-        if self.proof.names.iter().any(|(other, _)| *other == name) {
+        self.charge(name.len() + 2)?;
+        if self.proof.names.contains(name) {
             return Err(SourceCheckError::Duplicate);
         }
         if self.proof.generics.contains(&name) {
@@ -1911,17 +1900,8 @@ impl<'a> Checker<'a> {
     }
 
     fn local_position(&mut self, name: &str) -> Result<Option<usize>> {
-        for index in 0..self.proof.names.len() {
-            self.charge(1)?;
-            let other = self.proof.names[index].0;
-            if other.len() == name.len() {
-                self.charge(name.len())?;
-                if other == name {
-                    return Ok(Some(index));
-                }
-            }
-        }
-        Ok(None)
+        self.charge(name.len() + 1)?;
+        Ok(self.proof.names.position(name))
     }
 
     fn integer(&mut self, text: &str, negative: bool) -> Result<I256> {

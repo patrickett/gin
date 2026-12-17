@@ -75,7 +75,7 @@ pub(super) enum EvalTask<'a> {
     Destructure(&'a Spanned<VariantPattern>),
     /// `lower to upper := range`: bind the two ends of the range.
     RangeEnds(&'a RangeDestructureStatement, SpanId),
-    Scope(Vec<(&'a str, Value)>, Vec<&'a str>),
+    Scope(state::Names<'a>, Vec<&'a str>),
     Arm(&'a MatchArm, Value, Option<SourceType>),
     /// A detached check of an arm no world selects: the arm, the variant its pattern names, the
     /// declared result, and the owner of the real subject, whose claims for that variant hold in
@@ -725,7 +725,7 @@ impl<'a> Checker<'a> {
             return Ok(false);
         }
         self.charge(self.proof.names.len() + self.proof.generics.len())?;
-        let shadowed = self.proof.names.iter().any(|(name, _)| *name == "Type")
+        let shadowed = self.proof.names.contains("Type")
             || self.proof.generics.contains(&"Type")
             || self.lookup_symbol("Type", false)?.is_some()
             || self.lookup_symbol("Type", true)?.is_some();
@@ -2019,7 +2019,7 @@ impl<'a> Checker<'a> {
                     let number = self.local(name, name, expression.span_id)?;
                     values.push(number);
                 }
-                Expr::Name(name) if !self.proof.names.iter().any(|(other, _)| *other == name) => {
+                Expr::Name(name) if !self.proof.names.contains(name) => {
                     values.push(self.bare_value(expression, expected)?);
                 }
                 Expr::Chain(_) => {

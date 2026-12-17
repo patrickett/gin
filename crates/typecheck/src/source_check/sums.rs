@@ -12,7 +12,7 @@ const PATTERN_NESTING_MAX: usize = 8;
 /// never enter a feasible world's output summary.
 #[derive(Clone)]
 pub(super) struct ValidationState<'a> {
-    pub(super) names: Vec<(&'a str, Value)>,
+    pub(super) names: state::Names<'a>,
     pub(super) owners: Vec<aggregates::Owner>,
     pub(super) facts: scalars::Facts,
     pub(super) scalars: scalars::Scalars,
@@ -4284,15 +4284,15 @@ impl<'a> Checker<'a> {
 
     pub(super) fn end_arm_scope(
         &mut self,
-        mut saved: Vec<(&'a str, Value)>,
+        mut saved: state::Names<'a>,
         hidden: &[&'a str],
     ) -> Result<()> {
-        self.charge_product(saved.len(), self.proof.names.len() + hidden.len() + 1)?;
+        self.charge_product(saved.len(), hidden.len() + 1)?;
         for (name, value) in &mut saved {
             if !hidden.contains(name)
-                && let Some((_, current)) = self.proof.names.iter().find(|(n, _)| n == name)
+                && let Some(at) = self.proof.names.position(name)
             {
-                *value = *current;
+                *value = self.proof.names[at].1;
             }
         }
         self.proof.names = saved;

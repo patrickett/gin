@@ -229,7 +229,7 @@ impl<'a> Checker<'a> {
         self.proof.restore_validation(before);
         self.proof.next_identity = next_identity;
         self.proof.assignable = frame.assignable;
-        self.proof.names = merged;
+        self.proof.names = merged.into();
         for (index, a, b) in spans {
             let lower = a.lower.min(b.lower);
             let upper = a.upper.max(b.upper);

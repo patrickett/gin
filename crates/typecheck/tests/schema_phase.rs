@@ -255,7 +255,9 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // identity, and a narrowing follows only the facts of what it changed (`scalars.rs`).
         // (4601, 16) -> (4581, 16), 2026-12-17: the call graph shares the names in scope instead
         // of copying them for each expression (`calls.rs`, `Scopes`).
-        ("schemas", parse(SCHEMAS), &[][..], (4581, 16)),
+        // (4581, 16) -> (4611, 16), 2026-12-17: locals are found by name through an index, not by searching
+        // them all (`state.rs`, `Names`).
+        ("schemas", parse(SCHEMAS), &[][..], (4611, 16)),
         // 2262 -> 2313: an importer copies the library's accessors (G4) and reads a plain
         // accessor of an imported type as its field.
         // 2313 -> 2264, 2026-11-04: the imported library has two fewer schemas (see "schemas").
@@ -271,7 +273,8 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // (2337, 7) -> (2342, 7), 2026-11-28: a summary records the ranges of a record argument's numbers.
         // (2342, 7) -> (2273, 7), 2026-12-13: intervals and facts by identity (see "schemas").
         // (2273, 7) -> (2254, 7), 2026-12-17: shared scopes in the call graph (see "schemas").
-        ("client", parse(CLIENT), &[&library][..], (2254, 7)),
+        // (2254, 7) -> (2285, 7), 2026-12-17: locals by name (see "schemas").
+        ("client", parse(CLIENT), &[&library][..], (2285, 7)),
     ] {
         let work = minimum(&source, dependencies, false, None);
         let flow = minimum(&source, dependencies, true, None);

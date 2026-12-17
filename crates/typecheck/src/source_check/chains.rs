@@ -54,7 +54,7 @@ pub(super) struct CondFrame<'a> {
     operands: bool,
     site: Site<'a>,
     expected: Option<SourceType>,
-    scope: Option<(Vec<(&'a str, Value)>, Vec<&'a str>)>,
+    scope: Option<(state::Names<'a>, Vec<&'a str>)>,
 }
 
 /// The terms of a condition in source order and how they combine; `None` for a condition made

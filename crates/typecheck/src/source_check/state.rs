@@ -85,11 +85,138 @@ pub(super) struct CallInfo {
     pub(super) result: SourceType,
 }
 
+/// The locals in scope, in the order they were bound, each found by name through an index.
+#[derive(Clone, Default)]
+pub(super) struct Names<'a> {
+    entries: Vec<(&'a str, Value)>,
+    /// Where the first local of each name is.
+    first: std::collections::HashMap<&'a str, usize>,
+}
+
+impl<'a> Names<'a> {
+    /// Where the first local named `name` is.
+    pub(super) fn position(&self, name: &str) -> Option<usize> {
+        self.first.get(name).copied()
+    }
+
+    pub(super) fn contains(&self, name: &str) -> bool {
+        self.first.contains_key(name)
+    }
+
+    pub(super) fn push(&mut self, entry: (&'a str, Value)) {
+        self.first.entry(entry.0).or_insert(self.entries.len());
+        self.entries.push(entry);
+    }
+
+    pub(super) fn pop(&mut self) -> Option<(&'a str, Value)> {
+        let entry = self.entries.pop()?;
+        if self.first.get(entry.0) == Some(&self.entries.len()) {
+            self.first.remove(entry.0);
+        }
+        Some(entry)
+    }
+
+    pub(super) fn truncate(&mut self, length: usize) {
+        while self.entries.len() > length {
+            self.pop();
+        }
+    }
+
+    /// The locals from `at` on, taken out.
+    pub(super) fn split_off(&mut self, at: usize) -> Vec<(&'a str, Value)> {
+        let taken = self.entries[at..].to_vec();
+        self.truncate(at);
+        taken
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+        self.first.clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn capacity(&self) -> usize {
+        self.entries.capacity()
+    }
+
+    pub(super) fn retain(&mut self, keep: impl FnMut(&(&'a str, Value)) -> bool) {
+        self.entries.retain(keep);
+        self.index();
+    }
+
+    fn index(&mut self) {
+        self.first.clear();
+        for (at, (name, _)) in self.entries.iter().enumerate() {
+            self.first.entry(name).or_insert(at);
+        }
+    }
+}
+
+impl<'a> std::ops::Deref for Names<'a> {
+    type Target = [(&'a str, Value)];
+
+    fn deref(&self) -> &Self::Target {
+        &self.entries
+    }
+}
+
+impl std::ops::DerefMut for Names<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.entries
+    }
+}
+
+impl<'a> From<Vec<(&'a str, Value)>> for Names<'a> {
+    fn from(entries: Vec<(&'a str, Value)>) -> Self {
+        let mut names = Self {
+            entries,
+            first: Default::default(),
+        };
+        names.index();
+        names
+    }
+}
+
+impl<'a, 'n> IntoIterator for &'n Names<'a> {
+    type Item = &'n (&'a str, Value);
+    type IntoIter = std::slice::Iter<'n, (&'a str, Value)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter()
+    }
+}
+
+impl<'a> IntoIterator for Names<'a> {
+    type Item = (&'a str, Value);
+    type IntoIter = std::vec::IntoIter<(&'a str, Value)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.into_iter()
+    }
+}
+
+impl<'a, 'n> IntoIterator for &'n mut Names<'a> {
+    type Item = &'n mut (&'a str, Value);
+    type IntoIter = std::slice::IterMut<'n, (&'a str, Value)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter_mut()
+    }
+}
+
+impl<'a> Extend<(&'a str, Value)> for Names<'a> {
+    fn extend<T: IntoIterator<Item = (&'a str, Value)>>(&mut self, entries: T) {
+        for entry in entries {
+            self.push(entry);
+        }
+    }
+}
+
 /// Proof workspace used for declaration validation and each verified body world.
 /// Clearing vectors at boundaries retains the existing allocation reuse policy.
 #[derive(Default)]
 pub(super) struct ProofState<'a> {
-    pub(super) names: Vec<(&'a str, Value)>,
+    pub(super) names: Names<'a>,
     /// Names in scope that `::` may reassign: `mut` parameters and `:` locals. Rebinding a
     /// name through `insert` clears any stale entry, so scope exit cannot leak mutability.
     pub(super) assignable: Vec<&'a str>,
