@@ -22,6 +22,9 @@ pub enum Error {
     /// is a machine instruction, which has none.
     #[error("no executable body was recorded for `{0}`")]
     NoBody(String),
+    /// The checker did not record its body because the body uses `construct`.
+    #[error("`{function}` uses {construct}, which the compiler cannot run yet")]
+    Declined { function: String, construct: String },
     #[error("{what} is not supported by the interpreter yet (in `{function}`)")]
     Unsupported {
         what: &'static str,
@@ -84,6 +87,10 @@ impl Error {
                 "" => "it reached a `#todo`".to_owned(),
                 _ => format!("`{function}({})` reached a `#todo`", arguments.join(", ")),
             },
+            Self::Declined {
+                function,
+                construct,
+            } => format!("`{function}` uses {construct}, which the compiler cannot run yet"),
             Self::OutOfFuel(steps) => format!("it takes more than {steps} steps to work out"),
             Self::DepthExceeded(calls) => {
                 format!("it takes more than {calls} nested calls to work out")

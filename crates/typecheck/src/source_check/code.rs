@@ -250,4 +250,15 @@ impl eval::BodyResolver for CodeBodies<'_> {
             .and_then(|index| self.functions.get(index)?.as_ref())
             .map_or("", |function| &function.signature.name)
     }
+
+    fn declined(&self, within: u32, callee: CheckedSourceCallee) -> Option<&str> {
+        let function = self
+            .functions
+            .get(self.index(Within::of(within), callee)?)?;
+        let function = function.as_ref()?;
+        if function.body.is_some() {
+            return None;
+        }
+        Some(&function.decline.as_ref()?.construct)
+    }
 }

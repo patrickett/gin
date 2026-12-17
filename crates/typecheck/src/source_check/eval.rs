@@ -54,6 +54,12 @@ pub trait BodyResolver {
     fn name(&self, _within: u32, _callee: CheckedSourceCallee) -> &str {
         ""
     }
+
+    /// The construct the recorder declined in the function `callee` names, when that is why it
+    /// has no body.
+    fn declined(&self, _within: u32, _callee: CheckedSourceCallee) -> Option<&str> {
+        None
+    }
 }
 
 /// Calls the checker's fold follows: nested this deep, evaluation is iterative within one body.

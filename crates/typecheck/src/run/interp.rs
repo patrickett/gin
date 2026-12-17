@@ -656,7 +656,15 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                     types.push(self.source.canonical(frame.at, *ty, &frame.env)?);
                 }
                 let callee = self.source.resolve(frame.at, *callee).ok_or_else(|| {
-                    Self::inconsistent(frame, id, "a callee that is not part of the program")
+                    self.source
+                        .unrecorded(frame.at, *callee)
+                        .unwrap_or_else(|| {
+                            Self::inconsistent(
+                                frame,
+                                id,
+                                "a callee that is not part of the program",
+                            )
+                        })
                 })?;
                 let outcome = self.invoke(callee, types, values)?;
                 frame.outs[id as usize] = Some(outcome.mutated);

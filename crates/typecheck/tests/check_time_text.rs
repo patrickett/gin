@@ -178,6 +178,19 @@ bits := count('a')
         refused("bits() in 0 to 9: return #todo\n", &[]),
         "`bits` has no number while compiling: it reached a `#todo`"
     );
+    let declined = "\
+find(m in 1 to 9) in 0 to 9:
+    for k in 0 to m - 1 do
+        for j in 0 to m - 1 do
+            when j > 300 then
+                return 0
+    9
+bits := find(3)
+";
+    assert_eq!(
+        refused(declined, &[]),
+        "`bits` has no number while compiling: `find` uses a loop form, which the compiler cannot run yet"
+    );
     // The client does not see the module its library works `bits` out with, so the library
     // says why.
     let base = module("case.base", UNFINISHED, &[], "").expect("base checks");

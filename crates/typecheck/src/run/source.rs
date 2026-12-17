@@ -30,6 +30,10 @@ pub trait Source<'p> {
     fn info(&self, at: Self::At) -> Option<Info<'p>>;
     /// The function a body of `from` calls.
     fn resolve(&self, from: Self::At, callee: CheckedSourceCallee) -> Option<Self::At>;
+    /// Why `callee`, which a body of `from` calls, has no body to run, when the program is why.
+    fn unrecorded(&self, _from: Self::At, _callee: CheckedSourceCallee) -> Option<Error> {
+        None
+    }
     /// The tag of a record of `layout` typed `ty` in a body of `from`.
     fn case_tag(
         &self,
@@ -355,6 +359,14 @@ impl<'p> Source<'p> for Resolved<'p> {
         let (body, within) = self.resolver.locate(from.within, callee)?;
         let name = self.resolver.name(from.within, callee);
         Some(ResolvedAt { body, within, name })
+    }
+
+    fn unrecorded(&self, from: ResolvedAt<'p>, callee: CheckedSourceCallee) -> Option<Error> {
+        let construct = self.resolver.declined(from.within, callee)?;
+        Some(Error::Declined {
+            function: self.resolver.name(from.within, callee).to_owned(),
+            construct: construct.to_owned(),
+        })
     }
 
     fn case_tag(
