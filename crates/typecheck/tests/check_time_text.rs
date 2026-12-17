@@ -314,6 +314,23 @@ fn an_arm_another_build_takes_need_not_check_in_this_one() {
     assert!(picked(&unknown, "fast").is_err());
 }
 
+#[test]
+fn a_when_over_the_target_checks_only_the_targets_arm() {
+    let pick = "\
+#unrestricted
+Small is in 0 to 10
+pick() Small:
+    when #target is
+        'x86_64-unknown-linux-gnu' then 99
+        else 1
+";
+    assert!(module("case.target", pick, &[], "aarch64-apple-darwin").is_ok());
+    assert_eq!(
+        module("case.target", pick, &[], "x86_64-unknown-linux-gnu").err(),
+        Some(SourceCheckError::Type)
+    );
+}
+
 /// A text of the module being checked is not known while its bodies are checked, and neither is
 /// a parameter: every arm is held to this build.
 #[test]

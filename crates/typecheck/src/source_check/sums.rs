@@ -3462,12 +3462,16 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// The text `subject` is, when it names a constant another module worked out: a function of
-    /// no parameters whose body, brought in with it, gives text. A constant of this module has no
-    /// body while this module's bodies are checked, so its text is not known here.
+    /// The text `subject` is, when it is `#target` or names a constant another module worked out:
+    /// a function of no parameters whose body, brought in with it, gives text. A constant of this
+    /// module has no body while this module's bodies are checked, so its text is not known here.
     fn known_text(&mut self, subject: &'a Expression) -> Result<Option<String>> {
-        let Expr::Name(name) = &subject.value else {
-            return Ok(None);
+        let name = match &subject.value {
+            Expr::Name(name) => name,
+            Expr::Query { name, .. } if name.value == "target" => {
+                return Ok(Some(self.target.clone()));
+            }
+            _ => return Ok(None),
         };
         if self.local_position(name)?.is_some() {
             return Ok(None);
