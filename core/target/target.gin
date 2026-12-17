@@ -3,13 +3,29 @@
 triple := #target
 
 --- The width of a machine register on the target, in bits: the width of an address.
-register_bits := bits_of(triple)
+register_bits := bits()
 
---- The width of a machine register on the target `name`, for each target Gin builds for.
-bits_of(name Text) in 8 to 64:
-    when name is
-        'aarch64-apple-darwin' then 64
-        'x86_64-apple-darwin' then 64
-        'aarch64-unknown-linux-gnu' then 64
-        'x86_64-unknown-linux-gnu' then 64
-        else #todo
+--- The width of a machine register for each architecture Gin builds for, whichever vendor,
+--- system and version the triple goes on to name.
+bits() in 8 to 64:
+    when starts(#target, 'aarch64-') = 1 then
+        return 64
+    when starts(#target, 'x86_64-') = 1 then
+        return 64
+    #todo
+
+#unrestricted
+Byte is in 0 to 255
+
+--- 1 when the `n` bytes of `text` begin with the `m` bytes of `prefix`, else 0.
+starts(n in 1 to 255, text ref [Byte; n], m in 1 to 255, prefix ref [Byte; m]) in 0 to 1:
+    when m > n then
+        return 0
+    for k in 0 to m - 1 do
+        have: deref text.[k]
+        want: deref prefix.[k]
+        when have < want then
+            return 0
+        when have > want then
+            return 0
+    1

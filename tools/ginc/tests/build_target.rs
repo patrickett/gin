@@ -24,7 +24,7 @@ fn core_for(options: &[&str]) -> Output {
 }
 
 /// Which targets Gin builds for is `core.target`'s to say, not ginc's: it has a register width
-/// for each of them, and none for another.
+/// for each architecture, whatever version the triple names, and none for another.
 #[test]
 fn core_reads_the_target_ginc_compiles_for() {
     assert!(core_for(&[]).status.success());
@@ -33,6 +33,8 @@ fn core_reads_the_target_ginc_compiles_for() {
         "x86_64-apple-darwin",
         "aarch64-unknown-linux-gnu",
         "x86_64-unknown-linux-gnu",
+        "aarch64-apple-macosx14.0.0",
+        "x86_64-apple-darwin23.1.0",
     ] {
         let output = core_for(&["--target", triple]);
         assert!(output.status.success(), "{triple}: {output:?}");
@@ -41,10 +43,8 @@ fn core_reads_the_target_ginc_compiles_for() {
     assert!(!unknown.status.success());
     let messages = messages(&unknown);
     assert!(
-        messages.contains(
-            "`register_bits` has no number while compiling: \
-             `bits_of('riscv64-unknown-none')` reached a `#todo`"
-        ),
+        messages
+            .contains("`register_bits` has no number while compiling: `bits()` reached a `#todo`"),
         "{messages}"
     );
 }
@@ -82,42 +82,32 @@ fn a_build_says_which_call_left_a_constant_without_a_value() {
     );
 }
 
-/// A function that takes a number and calls `bits_of` with the target says which call stops,
-/// when the target has no register width.
-#[cfg(unix)]
+/// A function that takes a number and calls another with known arguments says which call stops.
 #[test]
 fn a_build_says_which_call_with_known_arguments_stops() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
-    std::os::unix::fs::symlink(core.canonicalize().unwrap(), root.join("core")).unwrap();
-    std::fs::create_dir(root.join("app")).unwrap();
+    std::fs::create_dir(root.join("size")).unwrap();
     std::fs::write(
-        root.join("app/mod.flask"),
-        "#settings\nmodule: \"app\"\nversion: 0.1.0\n\n#dependencies\ncore: '../core'\n",
+        root.join("size/size.gin"),
+        "width(name Text) in 0 to 64:\n    when name is\n        'wide' then 64\n        else #todo\n",
     )
     .unwrap();
     std::fs::write(
-        root.join("app/main.gin"),
-        "use core.target bits_of, triple\n\nf(n in 0 to 9) in 0 to 99: n + bits_of(triple)\n",
+        root.join("main.gin"),
+        "use app.size width\n\nf(n in 0 to 9) in 0 to 99: n + width('x')\n",
     )
     .unwrap();
-    let app = root.join("app");
-    let listed = ginc(
-        &app,
-        &["--emit", "mlir", "--target", "x86_64-unknown-linux-gnu"],
-    );
-    assert!(listed.status.success(), "{listed:?}");
-    let unlisted = ginc(
-        &app,
-        &["--emit", "mlir", "--target", "riscv64-unknown-none"],
-    );
-    assert!(!unlisted.status.success());
-    let messages = messages(&unlisted);
+    std::fs::write(
+        root.join("mod.flask"),
+        "#settings\nmodule: \"app\"\nversion: 0.1.0\n\n#dependencies\n",
+    )
+    .unwrap();
+    let built = ginc(root, &["--emit", "mlir"]);
+    assert!(!built.status.success());
+    let messages = messages(&built);
     assert!(
-        messages.contains(
-            "`f` cannot be compiled: `bits_of('riscv64-unknown-none')` reached a `#todo`"
-        ),
+        messages.contains("`f` cannot be compiled: `width('x')` reached a `#todo`"),
         "{messages}"
     );
 }
