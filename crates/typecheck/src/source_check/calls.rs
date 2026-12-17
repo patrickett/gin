@@ -893,11 +893,14 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Budget);
         }
         self.charge(parameter_count)?;
-        let scope: Vec<_> = binding
-            .parameters
-            .as_ref()
-            .map(|p| p.value.iter().map(|p| p.name.value.as_str()).collect())
-            .unwrap_or_default();
+        let mut scopes = Scopes::default();
+        let parameters = binding.parameters.iter().flat_map(|parameters| {
+            parameters
+                .value
+                .iter()
+                .map(|parameter| parameter.name.value.as_str())
+        });
+        let scope = scopes.bind_all(Scope::default(), parameters);
         // Names whose type is written: parameters, and the function's top-level locals given a
         // type or a constructor. `x.m` on one of them is `T.m`, known exactly.
         let typed = self.typed_names(binding, &body.expression);
@@ -905,7 +908,7 @@ impl<'a> Checker<'a> {
         let mut edges = Vec::new();
         let mut weak = Vec::new();
         while let Some((expression, scope)) = pending.pop() {
-            self.charge(scope.len() + 1)?;
+            self.charge(1)?;
             match &expression.value {
                 Expr::Loop(loop_expression) => {
                     if let LoopExpression::For {
@@ -915,37 +918,35 @@ impl<'a> Checker<'a> {
                         ..
                     } = loop_expression.as_ref()
                     {
-                        self.charge(scope.len() * 2 + 3)?;
-                        pending.push((iterable, scope.clone()));
-                        let mut body_scope = scope;
-                        body_scope.push(&binder.value);
-                        pending.push((body, body_scope));
+                        self.charge(3)?;
+                        pending.push((iterable, scope));
+                        pending.push((body, scopes.bind(scope, &binder.value)));
                     } else if let LoopExpression::While {
                         condition, body, ..
                     } = loop_expression.as_ref()
                     {
                         // A `while` calls what its condition and body call (G-E: a bound call
                         // in the body was checked before the trait method it reaches).
-                        self.charge(scope.len() * 2 + 2)?;
-                        pending.push((condition, scope.clone()));
+                        self.charge(2)?;
+                        pending.push((condition, scope));
                         pending.push((body, scope));
                     }
                 }
                 Expr::Sequence(sequence) => {
-                    self.charge_product(sequence.elements.len(), scope.len() + 1)?;
+                    self.charge(sequence.elements.len())?;
                     for element in &sequence.elements {
-                        pending.push((element, scope.clone()));
+                        pending.push((element, scope));
                     }
                 }
                 Expr::Array(array) => {
-                    self.charge_product(array.elements.len(), scope.len() + 1)?;
+                    self.charge(array.elements.len())?;
                     for element in &array.elements {
-                        pending.push((element, scope.clone()));
+                        pending.push((element, scope));
                     }
                 }
                 Expr::Select(select) => {
-                    self.charge(scope.len() + 2)?;
-                    pending.push((&select.base, scope.clone()));
+                    self.charge(2)?;
+                    pending.push((&select.base, scope));
                     pending.push((&select.index, scope));
                 }
                 Expr::NumericSelect(select) => {
@@ -953,26 +954,26 @@ impl<'a> Checker<'a> {
                     pending.push((&select.base, scope));
                 }
                 Expr::Name(name) => {
-                    if !scope.contains(&name.as_str())
-                        && let Some(index) = self.lookup_symbol(name, true)?
-                    {
+                    let (bound, followed) = scopes.binds(scope, name);
+                    self.charge(followed)?;
+                    if !bound && let Some(index) = self.lookup_symbol(name, true)? {
                         edges.push(index);
                     }
                 }
                 Expr::Call { callee, arguments } => {
-                    self.charge_product(arguments.value.len() + 1, scope.len() + 1)?;
-                    pending.push((callee, scope.clone()));
+                    self.charge(arguments.value.len() + 1)?;
+                    pending.push((callee, scope));
                     for argument in &arguments.value {
                         let value = match &argument.value {
                             Argument::Positional(value) | Argument::Named { value, .. } => value,
                             Argument::Typed { annotation, .. } => annotation,
                         };
-                        pending.push((value, scope.clone()));
+                        pending.push((value, scope));
                     }
                 }
                 // `Type.name`: a function of a named type, known exactly.
                 Expr::Member { base, name }
-                    if matches!(&base.value, Expr::Name(head) if !scope.contains(&head.as_str()))
+                    if matches!(&base.value, Expr::Name(head) if !scopes.binds(scope, head).0)
                         && {
                             let Expr::Name(head) = &base.value else {
                                 unreachable!()
@@ -1054,7 +1055,7 @@ impl<'a> Checker<'a> {
                     pending.push((child, scope));
                 }
                 Expr::Block(block) => {
-                    self.graph_block(block, scope, &mut pending, own, &mut weak)?
+                    self.graph_block(block, scope, &mut scopes, &mut pending, own, &mut weak)?
                 }
                 // A subject can call a method, and the arms' values see the binders of their
                 // conditions: the names of an `is` pattern are added to the scope of the value.
@@ -1063,31 +1064,31 @@ impl<'a> Checker<'a> {
                     pending.push((&test.subject, scope));
                 }
                 Expr::Chain(chain) => {
-                    self.charge_product(chain.arms.len() + 1, scope.len() + 1)?;
+                    self.charge(chain.arms.len() + 1)?;
                     for arm in &chain.arms {
-                        let mut arm_scope = scope.clone();
-                        collect_binders(&arm.condition, &mut arm_scope);
-                        pending.push((&arm.condition, scope.clone()));
-                        pending.push((&arm.value.value, arm_scope));
+                        let mut binders = Vec::new();
+                        collect_binders(&arm.condition, &mut binders);
+                        self.charge(binders.len())?;
+                        pending.push((&arm.condition, scope));
+                        pending.push((&arm.value.value, scopes.bind_all(scope, binders)));
                     }
                     pending.push((&chain.otherwise, scope));
                 }
                 Expr::Conditional(case) => {
                     self.charge(3)?;
-                    pending.push((&case.condition, scope.clone()));
-                    pending.push((&case.then_branch, scope.clone()));
+                    pending.push((&case.condition, scope));
+                    pending.push((&case.then_branch, scope));
                     pending.push((&case.else_branch, scope));
                 }
                 Expr::Match(case) => {
-                    pending.push((&case.subject, scope.clone()));
+                    pending.push((&case.subject, scope));
                     for arm in &case.arms.value {
-                        self.charge(scope.len() + 1)?;
-                        let mut arm_scope = scope.clone();
+                        self.charge(1)?;
+                        let mut binders = Vec::new();
                         if let MatchPattern::Variant(pattern) = &arm.pattern.value
                             && let Some(fields) = &pattern.fields
                         {
-                            self.charge(fields.binders.value.len())?;
-                            arm_scope.extend(
+                            binders.extend(
                                 fields
                                     .binders
                                     .value
@@ -1096,8 +1097,12 @@ impl<'a> Checker<'a> {
                             );
                         }
                         if let Some(guard) = &arm.guard {
-                            collect_binders(&guard.condition, &mut arm_scope);
-                            pending.push((&guard.condition, arm_scope.clone()));
+                            collect_binders(&guard.condition, &mut binders);
+                        }
+                        self.charge(binders.len())?;
+                        let arm_scope = scopes.bind_all(scope, binders);
+                        if let Some(guard) = &arm.guard {
+                            pending.push((&guard.condition, arm_scope));
                         }
                         pending.push((&arm.body, arm_scope));
                     }
@@ -1120,7 +1125,7 @@ impl<'a> Checker<'a> {
                                 .map(|(_, function)| *function),
                         );
                     }
-                    pending.push((left, scope.clone()));
+                    pending.push((left, scope));
                     pending.push((right, scope));
                 }
                 _ => {}
@@ -1132,8 +1137,9 @@ impl<'a> Checker<'a> {
     fn graph_block(
         &mut self,
         block: &'a Block,
-        mut scope: Vec<&'a str>,
-        pending: &mut Vec<(&'a Expression, Vec<&'a str>)>,
+        mut scope: Scope,
+        scopes: &mut Scopes<'a>,
+        pending: &mut Vec<(&'a Expression, Scope)>,
         own: usize,
         weak: &mut Vec<usize>,
     ) -> Result<()> {
@@ -1142,17 +1148,16 @@ impl<'a> Checker<'a> {
             match &statement.value {
                 Statement::Binding(binding) => {
                     if let Some(body) = &binding.value {
-                        self.charge(scope.len())?;
-                        pending.push((&body.expression, scope.clone()));
+                        pending.push((&body.expression, scope));
                     }
-                    scope.push(&binding.name.value);
+                    scope = scopes.bind(scope, &binding.name.value);
                 }
                 Statement::Destructure(pattern) => {
-                    self.charge(scope.len())?;
-                    pending.push((&pattern.value, scope.clone()));
+                    pending.push((&pattern.value, scope));
                     if let Some(fields) = &pattern.pattern.fields {
                         self.charge(fields.binders.value.len())?;
-                        scope.extend(
+                        scope = scopes.bind_all(
+                            scope,
                             fields
                                 .binders
                                 .value
@@ -1163,21 +1168,21 @@ impl<'a> Checker<'a> {
                 }
                 Statement::RangeDestructure(pattern) => {
                     self.charge(2)?;
-                    scope.extend([pattern.lower.value.as_str(), pattern.upper.value.as_str()]);
+                    scope = scopes.bind_all(
+                        scope,
+                        [pattern.lower.value.as_str(), pattern.upper.value.as_str()],
+                    );
                 }
                 Statement::Return(ret) => {
                     self.charge(1)?;
                     if let Some(value) = &ret.value {
-                        self.charge(scope.len())?;
-                        pending.push((value, scope.clone()));
+                        pending.push((value, scope));
                     }
                 }
                 Statement::Expression(value) => {
-                    self.charge(scope.len())?;
-                    pending.push((value, scope.clone()));
+                    pending.push((value, scope));
                 }
                 Statement::Assign(assign) => {
-                    self.charge(scope.len())?;
                     // `place +: value` uses the place type's operator like `place + value`.
                     if let Some(operator) = assign
                         .compound
@@ -1193,19 +1198,20 @@ impl<'a> Checker<'a> {
                                 .map(|(_, function)| *function),
                         );
                     }
-                    pending.push((&assign.value, scope.clone()));
+                    pending.push((&assign.value, scope));
                 }
                 Statement::WhenIs(when) => {
-                    self.charge(scope.len())?;
-                    pending.push((&when.subject, scope.clone()));
+                    pending.push((&when.subject, scope));
                     let otherwise = when.else_branch.iter().map(|branch| &branch.block);
                     for block in std::iter::once(&when.then_block).chain(otherwise) {
                         // The pattern's binders are in scope in its block.
-                        let mut inner = scope.clone();
+                        let mut inner = scope;
                         if let MatchPattern::Variant(pattern) = &when.pattern.value
                             && let Some(fields) = &pattern.fields
                         {
-                            inner.extend(
+                            self.charge(fields.binders.value.len())?;
+                            inner = scopes.bind_all(
+                                scope,
                                 fields
                                     .binders
                                     .value
@@ -1213,15 +1219,14 @@ impl<'a> Checker<'a> {
                                     .map(|binder| binder.value.as_str()),
                             );
                         }
-                        self.graph_block(&block.value, inner, pending, own, weak)?;
+                        self.graph_block(&block.value, inner, scopes, pending, own, weak)?;
                     }
                 }
                 Statement::When(when) => {
-                    self.charge(scope.len())?;
-                    pending.push((&when.condition, scope.clone()));
+                    pending.push((&when.condition, scope));
                     let otherwise = when.else_branch.iter().map(|branch| &branch.block);
                     for block in std::iter::once(&when.then_block).chain(otherwise) {
-                        self.graph_block(&block.value, scope.clone(), pending, own, weak)?;
+                        self.graph_block(&block.value, scope, scopes, pending, own, weak)?;
                     }
                 }
                 _ => {}
@@ -1353,6 +1358,44 @@ impl<'a> Checker<'a> {
             .map_err(|error| self.failure(error, binding.span))?;
         self.module.functions[index] = Some(Rc::new(function));
         Ok(())
+    }
+}
+
+/// The names in scope at one point of a body: the last one bound, which links to those bound
+/// before it, so every expression that sees the same names shares them.
+#[derive(Clone, Copy, Default)]
+struct Scope(u32);
+
+/// Every name a body binds, each linked to the scope it was bound in.
+#[derive(Default)]
+struct Scopes<'a> {
+    links: Vec<(&'a str, Scope)>,
+}
+
+impl<'a> Scopes<'a> {
+    fn bind(&mut self, scope: Scope, name: &'a str) -> Scope {
+        self.links.push((name, scope));
+        Scope(self.links.len() as u32)
+    }
+
+    fn bind_all(&mut self, scope: Scope, names: impl IntoIterator<Item = &'a str>) -> Scope {
+        names
+            .into_iter()
+            .fold(scope, |scope, name| self.bind(scope, name))
+    }
+
+    /// Whether `scope` binds `name`, and how many links were followed to find out.
+    fn binds(&self, mut scope: Scope, name: &str) -> (bool, usize) {
+        let mut followed = 0;
+        while let Some(&(bound, before)) = scope.0.checked_sub(1).map(|at| &self.links[at as usize])
+        {
+            followed += 1;
+            if bound == name {
+                return (true, followed);
+            }
+            scope = before;
+        }
+        (false, followed)
     }
 }
 

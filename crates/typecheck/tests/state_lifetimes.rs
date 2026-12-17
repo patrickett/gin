@@ -120,7 +120,9 @@ fn shared_work_and_flow_boundaries_are_characterized_before_state_moves() {
         // (955, 3) -> (958, 3), 2026-11-28: a summary records the ranges of a record argument's numbers.
         // (958, 3) -> (946, 3), 2026-12-13: a number's interval and facts are found by its
         // identity, and a narrowing follows only the facts of what it changed (`scalars.rs`).
-        ("scalars", SCALARS, &[][..], (946, 3)),
+        // (946, 3) -> (940, 3), 2026-12-17: the call graph shares the names in scope instead of copying them
+        // for each expression (`calls.rs`, `Scopes`).
+        ("scalars", SCALARS, &[][..], (940, 3)),
         // 7218 -> 7219: every type name looked up first asks the (empty) alias list.
         // 7247 -> 6703 (flow 138 -> 135), 2026-11-04: `Slot` declares its own variants, so the
         // fixture no longer declares the records `Empty` and `Full`.
@@ -128,14 +130,17 @@ fn shared_work_and_flow_boundaries_are_characterized_before_state_moves() {
         // cases too (`modules.rs`, `compact_instances`).
         // (6772, 135) -> (6796, 135), 2026-11-28: a summary records the ranges of a record argument's numbers.
         // (6796, 135) -> (6533, 135), 2026-12-13: intervals and facts by identity (see "scalars").
-        ("worlds", WORLDS, &[][..], (6533, 135)),
+        // (6533, 135) -> (6428, 135), 2026-12-17: shared scopes in the call graph (see "scalars").
+        ("worlds", WORLDS, &[][..], (6428, 135)),
         // 2226 -> 2227: a constant stored by a transition is given an identity (one charge).
         // (2280, 12) -> (2294, 12), 2026-11-28: a summary records the ranges of a record argument's numbers.
         // (2294, 12) -> (2143, 12), 2026-12-13: intervals and facts by identity (see "scalars").
-        ("integers", INTEGERS, &[][..], (2143, 12)),
+        // (2143, 12) -> (2113, 12), 2026-12-17: shared scopes in the call graph (see "scalars").
+        ("integers", INTEGERS, &[][..], (2113, 12)),
         // (2460, 19) -> (2466, 19), 2026-11-28: a summary records the ranges of a record argument's numbers.
         // (2466, 19) -> (2386, 19), 2026-12-13: intervals and facts by identity (see "scalars").
-        ("imports", CLIENT, &[&dependency][..], (2386, 19)),
+        // (2386, 19) -> (2341, 19), 2026-12-17: shared scopes in the call graph (see "scalars").
+        ("imports", CLIENT, &[&dependency][..], (2341, 19)),
     ];
     for (name, text, dependencies, expected) in cases {
         let work = minimum(text, dependencies, false);

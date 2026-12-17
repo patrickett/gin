@@ -265,23 +265,28 @@ fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
         // (4146, 30) -> (4267, 30), 2026-12-04: its `[Number(..), Number(..)]` is recorded.
         // (4267, 30) -> (4052, 30), 2026-12-13: a number's interval and facts are found by its
         // identity, and a narrowing follows only the facts of what it changed (`scalars.rs`).
-        ("origins", ORIGIN_CLIENT, &library, (4052, 30)),
+        // (4052, 30) -> (3907, 30), 2026-12-17: the call graph shares the names in scope instead of copying them
+        // for each expression (`calls.rs`, `Scopes`).
+        ("origins", ORIGIN_CLIENT, &library, (3907, 30)),
         // re-pinned 2026-11-04 ((7755, 58) -> (7765, 58)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // 2026-11-21: guards 7188 -> 7189: the library's generic union keeps its own cases.
         // (7223, 58) -> (7327, 58), 2026-11-28: a summary records the ranges of a record argument's numbers.
         // (7327, 58) -> (6838, 58), 2026-12-13: intervals and facts by identity (see "origins").
-        ("guards", GUARD_CLIENT, &guards, (6838, 58)),
+        // (6838, 58) -> (6674, 58), 2026-12-17: shared scopes in the call graph (see "origins").
+        ("guards", GUARD_CLIENT, &guards, (6674, 58)),
         // re-pinned 2026-11-04 ((2667, 27) -> (2408, 27)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // re-pinned 2026-11-21 ((2458, 27) -> (2585, 35)): the fixture reads its values out of an
         // address view (`address as ref [T; 1]`), the only way to reach memory from a number.
         // 2026-11-28: fresh 2585 -> 2607: merged with the 2026-11-22 kept instances (+22).
         // (2607, 35) -> (2609, 35), 2026-11-28: a summary records the ranges of a record argument's numbers.
         // (2609, 35) -> (2545, 35), 2026-12-13: intervals and facts by identity (see "origins").
-        ("fresh", FRESH_CLIENT, &fresh, (2545, 35)),
+        // (2545, 35) -> (2518, 35), 2026-12-17: shared scopes in the call graph (see "origins").
+        ("fresh", FRESH_CLIENT, &fresh, (2518, 35)),
         // re-pinned 2026-11-04 ((2686, 26) -> (2198, 23)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // (2164, 23) -> (2165, 23), 2026-11-28: a summary records the ranges of a record argument's numbers.
         // (2165, 23) -> (1997, 23), 2026-12-13: intervals and facts by identity (see "origins").
-        ("coverage", COVERAGE_CLIENT, &coverage, (1997, 23)),
+        // (1997, 23) -> (1978, 23), 2026-12-17: shared scopes in the call graph (see "origins").
+        ("coverage", COVERAGE_CLIENT, &coverage, (1978, 23)),
     ] {
         let work = minimum(text, dependency, false);
         let flow = minimum(text, dependency, true);
