@@ -1,7 +1,6 @@
 //! `lower to upper := domain of T`: the bounds a type declares, as numbers known at compile time.
 //! The compiler has no `.min` or `.max` of its own; those are library code (`range_values.rs`).
-//! The queries `#size(x)` and `#index_bits(x)` parse but are not defined; `#target` is, and has
-//! its own tests (`target_facts.rs`).
+//! The queries `#size(x)` and `#index_bits(x)` parse but are not defined.
 use typecheck::{
     CheckedSourceBodyKind, CheckedSourceModule, Limits, SourceCheckError, check_module,
 };

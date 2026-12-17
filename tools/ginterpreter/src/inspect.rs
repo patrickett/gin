@@ -135,7 +135,10 @@ pub fn inspect(checked: &Checked, name: &str) -> Json {
         module: module.name(),
         files: &files,
         dependencies: &[],
-        limits: typecheck::Limits::default(),
+        limits: typecheck::Limits {
+            target: package::host_target(),
+            ..typecheck::Limits::default()
+        },
     };
     inspect_module(module, &checked.decls, &scope, name)
 }
@@ -513,15 +516,14 @@ pub fn value_in_program(
     )
 }
 
-/// The whole image: definitions and their dependencies, the constants and aliases folded, the
-/// target facts the checker folds, and the instances monomorphization has asked for.
+/// The whole image: definitions and their dependencies, the constants and aliases folded, and
+/// the instances monomorphization has asked for.
 pub fn image_json(
     checked: &Checked,
     image: &Image,
     kept: &dyn Fn(usize) -> Option<bool>,
     revision: u64,
 ) -> Json {
-    let target = typecheck::Limits::default().target;
     let (constants, aliases, instances) = match &checked.module {
         Some(m) => (
             m.constants()
@@ -551,9 +553,7 @@ pub fn image_json(
         "modules": [{"name": "main", "imports": image.defs.iter().filter(|d| d.kind == "import").map(|d| d.name.clone()).collect::<Vec<_>>()}],
         "definitions": image.json(Some(kept)),
         "counts": by_kind,
-        "folded": {"constants": constants, "aliases": aliases,
-            "target": {"triple": target.to_string(), "register_bits": typecheck::register_bits(&target),
-                "note": "the `#target` facts the checker folds into bodies; definitions that mention `#target` are marked"}},
+        "folded": {"constants": constants, "aliases": aliases},
         "instances": instances,
         "dependency_note": "`uses` via `checker` or `folded` are exact; via `text` is over-approximate and only appears for a function whose body the recorder declined, and for types and constants",
     })

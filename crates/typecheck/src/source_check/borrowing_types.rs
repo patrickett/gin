@@ -124,11 +124,13 @@ impl<'a> Checker<'a> {
         let Some(instance) = self.module.instances.get(id as usize) else {
             return false;
         };
-        matches!(instance.head, CheckedSourceInstanceHead::Array { .. })
-            && instance
-                .arguments
-                .first()
-                .is_some_and(|element| self.capability_of(*element) == Capability::Unrestricted)
+        matches!(
+            instance.head,
+            CheckedSourceInstanceHead::Array { .. } | CheckedSourceInstanceHead::Sized
+        ) && instance
+            .arguments
+            .first()
+            .is_some_and(|element| self.capability_of(*element) == Capability::Unrestricted)
     }
 
     /// Whether values of `ty` are views: a record that borrows (itself, or through a field that

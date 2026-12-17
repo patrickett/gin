@@ -1,4 +1,4 @@
-//! How one function and its symbols lower: the signature, the body's nodes in order, the entry shim.
+//! How one function and its symbols lower: the signature and the body's nodes in order.
 
 use super::*;
 
@@ -216,36 +216,6 @@ impl Context<'_> {
         let all = 0..body.expressions.len();
         self.lower_range(body, all, 0, &nesting, &mut values, ops, declarations)?;
         Some(values)
-    }
-
-    /// The C `main` the linker needs: call the entry and return its exit status.
-    pub(crate) fn entry_shim(&self, entry: u32) -> Result<String, LowerError> {
-        let function = self
-            .file
-            .functions
-            .get(entry as usize)
-            .ok_or_else(|| LowerError::MissingBody("`#entry`".to_owned()))?;
-        let symbol = self.symbol(&function.name);
-        let unsupported = || LowerError::Unsupported {
-            function: function.name.clone(),
-        };
-        let body = match &function.result {
-            SourceType::Unit => format!(
-                "    func.call {symbol}() : () -> ()\n    %status = arith.constant 0 : i32\n"
-            ),
-            ty => {
-                integer_type(ty).ok_or_else(unsupported)?;
-                format!(
-                    "    %value = func.call {symbol}() : () -> i64\n\
-                     \x20   %status = arith.trunci %value : i64 to i32\n"
-                )
-            }
-        };
-        assert!(function.parameters.is_empty());
-        Ok(format!(
-            "  func.func @main() -> i32 attributes {{{}}} {{\n{body}    return %status : i32\n  }}\n",
-            function_attributes(Purity::NONE)
-        ))
     }
 
     pub(crate) fn symbol(&self, name: &str) -> String {

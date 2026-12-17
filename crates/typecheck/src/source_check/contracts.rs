@@ -253,9 +253,8 @@ impl<'a> Checker<'a> {
                     return match self.number_term(name) {
                         // Neither: a module constant is a number known now.
                         Err(SourceCheckError::UnknownName) => self
-                            .constant_value(name)?
-                            .map(Term::Constant)
-                            .ok_or(SourceCheckError::UnknownName),
+                            .constant_number(name, expression.span_id)
+                            .map(Term::Constant),
                         other => other,
                     };
                 };

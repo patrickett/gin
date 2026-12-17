@@ -229,7 +229,8 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// The entry function takes no arguments and yields unit or an exit status.
+    /// The system calls the entry, not Gin: it takes numbers, in the registers the system
+    /// passes them in, and returns an exit status.
     pub(super) fn entry_contract(
         &mut self,
         bindings: &[FunctionDeclaration<'a>],
@@ -244,14 +245,23 @@ impl<'a> Checker<'a> {
         let signature = &function.signature;
         let status = I256::from(u8::MAX);
         let exit_status = match signature.result {
-            SourceType::Unit => true,
             SourceType::Integer { lower, upper } => lower >= I256::ZERO && upper <= status,
             _ => false,
         };
-        if signature.parameters.is_empty() && signature.type_parameters.is_empty() && exit_status {
+        let numbers = signature
+            .parameters
+            .iter()
+            .zip(&function.passing)
+            .all(|(ty, passing)| matches!(ty, SourceType::Integer { .. }) && !passing.borrows());
+        if signature.type_parameters.is_empty() && numbers && exit_status {
             return Ok(());
         }
-        Err(self.failure(SourceCheckError::Type, span))
+        let detail = format!(
+            "the system starts the program at `{}`, so it takes numbers and returns an exit status within `0 to 255`",
+            signature.name
+        );
+        let error = self.explain(SourceCheckError::Type, detail);
+        Err(self.failure(error, span))
     }
 
     fn function_declaration(

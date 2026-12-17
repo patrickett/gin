@@ -47,31 +47,20 @@ fn a_query_composes_with_arithmetic_and_folds() {
     assert_eq!(root_integer(&file, "twice"), Some(10));
 }
 
+/// `#target` is the text the program is compiled for, and nothing more: no query has members.
 #[test]
-fn the_target_facts_are_recorded() {
-    let limits = Limits {
-        target: "i686-unknown-linux-gnu".parse().unwrap(),
-        ..Limits::default()
-    };
-    let file = check_file(
-        &parser::parse_strict("bits() in 0 to 255: return #target.register_bits\n").unwrap(),
-        limits.clone(),
-    )
-    .unwrap();
-    assert_eq!(root_integer(&file, "bits"), Some(32));
-    // The triple is compile-time text.
-    let file = check_file(
-        &parser::parse_strict("name() in 0 to 255:\n    t: #target.triple\n    return 1\n")
-            .unwrap(),
-        limits,
-    )
-    .unwrap();
-    let body = file.bodies[0].as_ref().expect("recorded");
-    assert!(
-        body.expressions
-            .iter()
-            .any(|e| matches!(&e.kind, Kind::Text(t) if t == "i686-unknown-linux-gnu"))
-    );
+fn the_target_is_a_text_with_no_members() {
+    for text in [
+        "bits() in 0 to 255: return #target.register_bits\n",
+        "name() in 0 to 255:\n    t: #target.triple\n    return 1\n",
+        "f() in 0 to 9: return #machine.triple\n",
+    ] {
+        assert_eq!(
+            check(text).err(),
+            Some(SourceCheckError::Unsupported),
+            "{text}"
+        );
+    }
 }
 
 #[test]

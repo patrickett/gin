@@ -146,7 +146,8 @@ impl ModuleId {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Header {
     pub module: ModuleId,
-    /// The target triple: `#target` facts are check-time facts, so each layer is per target.
+    /// What the layers were checked for. A program reads the target it is compiled for
+    /// (`#target`) while it is checked, so a layer holds for one target.
     pub target: String,
     /// The compiler that built the artifact. An artifact is a cache of that compiler's work.
     pub compiler: String,

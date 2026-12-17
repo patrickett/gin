@@ -264,9 +264,7 @@ fn declarations_that_no_longer_check_are_not_loaded() {
 fn a_snapshot_for_another_target_drops_all_derived_state() {
     let directory = tempfile::tempdir().unwrap();
     let path = snapshot(directory.path());
-    edit(&path, |body| {
-        body["target"]["triple"] = json!("riscv64-unknown-elf")
-    });
+    edit(&path, |body| body["target"] = json!("riscv64-unknown-elf"));
     let r = session(&[restore(&path), inspect("value")]);
     assert_eq!(r[0]["data"]["restored"], true);
     assert_eq!(r[0]["data"]["kept"], json!([]));

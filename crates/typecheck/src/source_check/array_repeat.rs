@@ -19,6 +19,15 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Type);
         };
         let length = array.length.as_ref().ok_or(SourceCheckError::Malformed)?;
+        let scope = self.generic_scope();
+        if self.names_a_number(&length.value, &scope) {
+            let number = self.length_type(&length.value, &scope)?;
+            if let SourceType::Generic { .. } = number {
+                return self.sized_repeat_tasks(
+                    expression, only, number, expected, visited, tasks, values,
+                );
+            }
+        }
         let count = self.array_constant(&length.value)?;
         if count < I256::ZERO {
             return Err(SourceCheckError::Type);
@@ -60,6 +69,55 @@ impl<'a> Checker<'a> {
         let owner = value.owner.ok_or(SourceCheckError::Type)?;
         self.proof.owners[owner].drained =
             extent == 0 || self.capability_of(element) == Capability::Unrestricted;
+        self.obligate(owner);
+        values.push(value);
+        Ok(())
+    }
+
+    /// `[value; capacity]` or `[value; 361 + n + m]`: as long as a number parameter, so each
+    /// copy is unrestricted and the array's length is that parameter's number.
+    #[allow(clippy::too_many_arguments)]
+    fn sized_repeat_tasks(
+        &mut self,
+        expression: &'a Expression,
+        only: &'a Expression,
+        number: SourceType,
+        expected: Option<SourceType>,
+        visited: bool,
+        tasks: &mut Vec<aggregates::EvalTask<'a>>,
+        values: &mut Vec<Value>,
+    ) -> Result<()> {
+        let element = match expected {
+            Some(ty) => Some(self.array_layout(ty)?.0),
+            None => None,
+        };
+        if !visited {
+            self.charge(2)?;
+            tasks.push(aggregates::EvalTask::Expression(expression, expected, true));
+            tasks.push(aggregates::EvalTask::Expression(only, element, false));
+            return Ok(());
+        }
+        let mut child = values.pop().ok_or(SourceCheckError::Malformed)?;
+        let element = match element {
+            Some(ty) => ty,
+            None => self.array_infer_element(std::slice::from_ref(&child))?,
+        };
+        child = self.view_as(child, element)?;
+        if self.capability_of(element) != Capability::Unrestricted {
+            let detail =
+                "repeating a value copies it, so its type must be `#unrestricted`".to_owned();
+            return Err(self.explain(SourceCheckError::Type, detail));
+        }
+        self.release(child)?;
+        let ty = self.sized_array(element, number)?;
+        if expected.is_some_and(|expected| expected != ty) {
+            return Err(SourceCheckError::Type);
+        }
+        self.note_type(expression, ty);
+        let value = self.fresh_value(ty)?;
+        let owner = value.owner.ok_or(SourceCheckError::Type)?;
+        self.bind_sized_extent(owner, ty);
+        self.proof.owners[owner].drained = true;
         self.obligate(owner);
         values.push(value);
         Ok(())

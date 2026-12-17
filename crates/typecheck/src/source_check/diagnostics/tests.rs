@@ -197,7 +197,7 @@ fn caught_errors_cannot_leave_context_for_a_later_failure() {
         .map_err(|error| checker.failure(error, source.items[0].span_id));
     assert!(ignored.is_err());
     let later = checker
-        .local("absent", "absent")
+        .local("absent", "absent", source.items[1].span_id)
         .map_err(|error| checker.failure(error, source.items[1].span_id));
     let failure = later.err().unwrap();
     assert_eq!(failure.error, SourceCheckError::UnknownName);

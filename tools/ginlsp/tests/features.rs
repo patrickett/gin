@@ -512,6 +512,38 @@ fn a_flaw_in_the_importer_does_not_appear_on_the_imported_file() {
     client.shutdown();
 }
 
+/// A package is checked for the target its manifest names, as `ginc` compiles it: 99 is no
+/// `Small`, and that is a flaw only where the arm it stands in is the one that runs.
+#[test]
+fn a_package_is_checked_for_the_target_its_manifest_names() {
+    const BUILD: &str = "\
+target := #target
+";
+    const PICK: &str = "\
+use app.build target
+#unrestricted
+Small is in 0 to 10
+pick() Small:
+    when target is
+        'x86_64-unknown-linux-gnu' then 99
+        else 1
+";
+    for (target, flaws) in [("x86_64-unknown-linux-gnu", 1), ("aarch64-apple-darwin", 0)] {
+        let dir = package(&[("main.gin", PICK), ("build/build.gin", BUILD)]);
+        write(
+            dir.path(),
+            "mod.flask",
+            &MANIFEST.replace("library", target),
+        );
+        let main = file_uri(&dir, "main.gin");
+        let mut client = Client::initialized(&[]);
+        client.open(&main, PICK);
+        let found = client.diagnostics(&main);
+        assert_eq!(found.len(), flaws, "{target}: {found:?}");
+        client.shutdown();
+    }
+}
+
 #[test]
 fn go_to_definition_finds_declarations_in_the_file_the_module_and_through_imports() {
     let dir = package(&[

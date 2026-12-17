@@ -56,6 +56,7 @@ impl<'a> Checker<'a> {
         self.proof.names = names;
         self.proof.facts = facts;
         self.proof.scalars = scalars;
+        self.proof.keep_lengths();
         self.proof.integer_guards = guards;
         self.proof.assignable = assignable;
         self.proof.owners[owner].drained = true;

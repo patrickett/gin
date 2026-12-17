@@ -7,8 +7,7 @@ const MAIN: &str = include_str!("mutable_element_borrow/main.gin");
 fn records_and_emits_a_returned_mutable_element_borrow() {
     let directory = tempfile::tempdir().unwrap();
     let input = directory.path().join("main.gin");
-    // Standalone files have unqualified symbols; avoid colliding with the C entry shim.
-    std::fs::write(&input, MAIN.replace("main()", "start()")).unwrap();
+    std::fs::write(&input, MAIN).unwrap();
     for emit in ["check", "mlir"] {
         let output = Command::new(env!("CARGO_BIN_EXE_ginc"))
             .args(["--emit", emit])

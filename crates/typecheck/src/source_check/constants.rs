@@ -6,6 +6,7 @@
 //! constant that depends on itself is an error that names it. The value is published with
 //! the checked module, so an importer reads `core.slice.max_length` as the number it is.
 use super::*;
+use diagnostics::FunctionDeclaration;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -17,6 +18,8 @@ enum State {
 
 struct Declared<'a> {
     binding: &'a Binding,
+    /// The whole declaration.
+    span: SpanId,
     state: State,
 }
 
@@ -26,6 +29,8 @@ const DEPTH_MAX: usize = 64;
 #[derive(Default)]
 pub(super) struct Constants<'a> {
     local: Vec<Declared<'a>>,
+    /// Constants whose checked body evaluated to an integer: numbers for importers.
+    folded: Vec<(String, I256)>,
     imported: Vec<(String, I256)>,
     depth: usize,
 }
@@ -45,9 +50,9 @@ pub(super) fn is_constant(binding: &Binding) -> bool {
             .is_some_and(|body| body.operator.value == BindingOperator::ColonEquals)
 }
 
-/// Whether the constant is an exact integer (literals, names, `+ - * / % << >>`,
-/// `#target.register_bits`). Any other compile-time value (a record, text, a choice by target)
-/// is a constant that is worked out by checking its expression as a function of no parameters.
+/// Whether the constant is an exact integer (literals, names, `+ - * / % << >>`). Any other
+/// compile-time value (a record, text, a choice by text) is a constant that is worked out by
+/// checking its expression as a function of no parameters.
 pub(super) fn integer_form(root: &Expression) -> bool {
     match &root.value {
         Expr::Name(_) | Expr::Literal(LiteralKind::Integer) => true,
@@ -56,32 +61,8 @@ pub(super) fn integer_form(root: &Expression) -> bool {
             operator.value == UnaryOperator::Negate && integer_form(operand)
         }
         Expr::Binary { left, right, .. } => integer_form(left) && integer_form(right),
-        Expr::Member { base, name } => {
-            matches!(&base.value, Expr::Query { .. }) && name.value == "register_bits"
-        }
-        // `when #target.triple is 'aarch64-apple-darwin' then 72 else 36`: a number chosen by the
-        // target, still an exact integer, so it can size an array or bound a domain.
-        Expr::Conditional(case) => {
-            target_choice(&case.condition).is_some()
-                && integer_form(&case.then_branch)
-                && integer_form(&case.else_branch)
-        }
         _ => false,
     }
-}
-
-/// `#target.triple is 'text'`: the text, when the condition is that test.
-fn target_choice(condition: &Expression) -> Option<&Expression> {
-    let Expr::IsTest(test) = &condition.value else {
-        return None;
-    };
-    let Expr::Member { base, name } = &test.subject.value else {
-        return None;
-    };
-    let MatchPattern::Text(text) = &test.pattern.value else {
-        return None;
-    };
-    (matches!(&base.value, Expr::Query { .. }) && name.value == "triple").then_some(text)
 }
 
 impl<'a> Checker<'a> {
@@ -94,6 +75,7 @@ impl<'a> Checker<'a> {
         self.charge(name.len() + 2)?;
         self.module.constants.local.push(Declared {
             binding,
+            span: parent,
             state: State::Pending,
         });
         Ok(())
@@ -102,7 +84,7 @@ impl<'a> Checker<'a> {
     /// Evaluate every constant of this module, so errors in an unused one are still found.
     pub(super) fn evaluate_constants(&mut self) -> diagnostics::DiagnosticResult<()> {
         for index in 0..self.module.constants.local.len() {
-            let span = self.module.constants.local[index].binding.name.span_id;
+            let span = self.module.constants.local[index].span;
             self.constant_at(index)
                 .map_err(|error| self.failure(error, span))?;
         }
@@ -119,7 +101,54 @@ impl<'a> Checker<'a> {
                 State::Done(value) => Some((declared.binding.name.value.clone(), value)),
                 _ => None,
             })
+            .chain(self.module.constants.folded.iter().cloned())
             .collect()
+    }
+
+    /// Run the checked body of every constant that is not an integer form, and keep the ones that
+    /// give an integer: `bits := when chosen is 'x86_64' then 64 else 32` becomes the number it
+    /// is, as its body and for an importer. Bodies are checked after this module's layouts, so
+    /// only importers can use the number as a bound.
+    pub(super) fn fold_constants(&mut self, bindings: &[FunctionDeclaration<'a>]) -> Result<()> {
+        for (index, declaration) in bindings.iter().enumerate() {
+            if declaration.receiver.is_some() || !is_constant(declaration.binding) {
+                continue;
+            }
+            self.charge(1)?;
+            let Some(body) = self.module.functions[index]
+                .as_ref()
+                .and_then(|function| function.body.clone())
+            else {
+                continue;
+            };
+            let resolver = body::TableBodies {
+                functions: &self.module.functions,
+                remap: None,
+            };
+            let mut fuel = body::FOLD_FUEL;
+            let value = eval::evaluate_value(&body, &[], &resolver, &mut fuel);
+            self.charge((body::FOLD_FUEL - fuel) as usize)?;
+            if let Some(eval::Evaluated::Integer(value)) = value {
+                let root = &body.expressions[body.root as usize];
+                let folded = body::CheckedSourceBody {
+                    effects: false,
+                    expressions: vec![body::CheckedSourceBodyExpr {
+                        span: root.span,
+                        ty: root.ty,
+                        kind: body::CheckedSourceBodyKind::Integer(value),
+                    }],
+                    root: 0,
+                    outputs: Vec::new(),
+                    lengths: Vec::new(),
+                };
+                if let Some(function) = self.module.functions[index].as_mut() {
+                    std::rc::Rc::make_mut(function).body = Some(folded.into());
+                }
+                let name = declaration.binding.name.value.clone();
+                self.module.constants.folded.push((name, value));
+            }
+        }
+        Ok(())
     }
 
     /// Bring a dependency's constant into scope.
@@ -190,6 +219,14 @@ impl<'a> Checker<'a> {
             .map(|(_, value)| *value))
     }
 
+    /// The number `name`, written at `span`, stands for in a type or a claim.
+    pub(super) fn constant_number(&mut self, name: &str, span: SpanId) -> Result<I256> {
+        match self.constant_value(name)? {
+            Some(value) => Ok(value),
+            None => Err(self.not_a_number(name, span)),
+        }
+    }
+
     /// The value of an already evaluated constant, without any work.
     pub(super) fn known_constant(&self, name: &str) -> Option<I256> {
         let constants = &self.module.constants;
@@ -251,10 +288,7 @@ impl<'a> Checker<'a> {
                         return Err(SourceCheckError::Malformed);
                     }
                     self.charge(name.len())?;
-                    let value = self
-                        .constant_value(name)?
-                        .ok_or(SourceCheckError::UnknownName)?;
-                    values.push(value);
+                    values.push(self.constant_number(name, expression.span_id)?);
                 }
                 Expr::Literal(LiteralKind::Integer) => values.push(self.integer(text, false)?),
                 Expr::Group(child) => {
@@ -295,34 +329,6 @@ impl<'a> Checker<'a> {
                         tasks.push((left, false));
                     }
                 }
-                // A number chosen by the target triple: only the branch the target takes is read.
-                Expr::Conditional(case) if target_choice(&case.condition).is_some() => {
-                    let text = target_choice(&case.condition).ok_or(SourceCheckError::Malformed)?;
-                    self.child(expression.span_id, case.condition.span_id)?;
-                    self.child(expression.span_id, case.then_branch.span_id)?;
-                    self.child(expression.span_id, case.else_branch.span_id)?;
-                    self.token(case.when_keyword, "when")?;
-                    self.token(case.then_keyword, "then")?;
-                    self.token(case.else_keyword, "else")?;
-                    let written = self.span(text.span_id)?;
-                    let wanted = quoted(written).ok_or(SourceCheckError::Malformed)?;
-                    self.charge(wanted.len() + 1)?;
-                    let taken = wanted == self.target.to_string();
-                    self.charge(1)?;
-                    tasks.push(if taken {
-                        (&case.then_branch, false)
-                    } else {
-                        (&case.else_branch, false)
-                    });
-                }
-                // `#target.register_bits`: a fact about the machine, known now.
-                Expr::Member { base, name }
-                    if matches!(&base.value, Expr::Query { .. })
-                        && name.value == "register_bits" =>
-                {
-                    let value = self.target_fact(expression, base, name)?;
-                    values.push(value.lower);
-                }
                 _ => return Err(SourceCheckError::Unsupported),
             }
         }
@@ -331,6 +337,82 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Malformed);
         }
         Ok(value)
+    }
+
+    /// Why `name`, written at `span`, gives no number in a type or a claim: it is unknown, it is
+    /// no constant or no number, or what it is was not worked out.
+    pub(super) fn not_a_number(&mut self, name: &str, span: SpanId) -> SourceCheckError {
+        self.culprit = Some(span);
+        let not_constant = |checker: &mut Self| {
+            let detail =
+                format!("`{name}` is not a constant: a number here must be known while compiling");
+            checker.explain(SourceCheckError::Unsupported, detail)
+        };
+        if let Ok(Some(_)) = self.local_position(name) {
+            return not_constant(self);
+        }
+        let Some(index) = self
+            .module
+            .function_names
+            .iter()
+            .find_map(|(other, index)| (other == name).then_some(*index))
+        else {
+            return SourceCheckError::UnknownName;
+        };
+        let own = self
+            .files
+            .iter()
+            .flat_map(|file| &file.items)
+            .find_map(|item| match &item.value {
+                Item::Binding(binding) if binding.name.value == name => Some(binding),
+                _ => None,
+            });
+        let function = self.module.functions[index].clone();
+        let takes = match own {
+            Some(binding) => binding.parameters.as_ref().map_or(0, |all| all.value.len()),
+            None => function.as_ref().map_or(0, |known| known.parameters.len()),
+        };
+        if takes > 0 {
+            let detail = format!("`{name}` is a function, not a number");
+            return self.explain(SourceCheckError::Type, detail);
+        }
+        if own.is_some_and(|binding| !is_constant(binding)) {
+            return not_constant(self);
+        }
+        if let Some(function) = &function
+            && !matches!(function.signature.result, SourceType::Integer { .. })
+        {
+            let given = self.type_phrase(function.signature.result);
+            let detail = format!("`{name}` is {given}, not a number");
+            return self.explain(SourceCheckError::Type, detail);
+        }
+        if own.is_some() {
+            let detail = format!(
+                "`{name}` is worked out after its own module is checked, so any number it gives is \
+                 only for modules that import it"
+            );
+            return self.explain(SourceCheckError::Unsupported, detail);
+        }
+        let mut fuel = body::FOLD_FUEL;
+        let ran = function
+            .as_ref()
+            .and_then(|function| function.body.as_deref())
+            .zip(self.bodies_for(index))
+            .map(|(body, resolver)| eval::what_stops(body, &resolver, &mut fuel));
+        if let Err(error) = self.charge((body::FOLD_FUEL - fuel) as usize) {
+            return error;
+        }
+        let reason = match ran {
+            // A constant its run gives a number is one already.
+            Some(None) => return not_constant(self),
+            Some(Some(stopped)) => stopped.reason(),
+            None => None,
+        };
+        let reason = reason
+            .as_deref()
+            .unwrap_or("its own module could not work it out");
+        let detail = format!("`{name}` has no number while compiling: {reason}");
+        self.explain(SourceCheckError::Unsupported, detail)
     }
 
     fn constant_binary(

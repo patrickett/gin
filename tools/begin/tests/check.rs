@@ -31,7 +31,11 @@ fn check_rejects_new_stack_invalid_return_and_honors_target() {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(records.last().unwrap()["success"], false);
-    fs::write(dir.path().join("main.gin"), "#entry\nstart(): return\n").unwrap();
+    fs::write(
+        dir.path().join("main.gin"),
+        "#entry\nstart() in 0 to 255: 0\n",
+    )
+    .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_begin"))
         .current_dir(dir.path())
         .args(["check", "--target", "riscv64-unknown-none"])

@@ -1,0 +1,15 @@
+--- The target the program is compiled for, as the compiler names it: `ginc app --target
+--- x86_64-unknown-linux-gnu`, else the package's target, else the machine it runs on.
+triple := #target
+
+--- The width of a machine register on the target, in bits: the width of an address.
+register_bits := bits_of(triple)
+
+--- The width of a machine register on the target `name`, for each target Gin builds for.
+bits_of(name Text) in 8 to 64:
+    when name is
+        'aarch64-apple-darwin' then 64
+        'x86_64-apple-darwin' then 64
+        'aarch64-unknown-linux-gnu' then 64
+        'x86_64-unknown-linux-gnu' then 64
+        else #todo

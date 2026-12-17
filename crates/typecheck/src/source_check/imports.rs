@@ -270,6 +270,11 @@ impl<'a> Checker<'a> {
                 });
                 continue;
             }
+            self.charge_product(dependency.constants.len(), name.len() + 1)?;
+            if dependency.constants.iter().any(|(other, _)| other == name) {
+                self.import_constant(name, &dependency.constants)?;
+                continue;
+            }
             self.charge_product(dependency.exports.len(), name.len() + 1)?;
             let Some(export) = dependency
                 .exports

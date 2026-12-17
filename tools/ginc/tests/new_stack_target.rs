@@ -1,14 +1,27 @@
-//! `#target` follows `--target`, else the package's `mod.flask` `target:`, else the host.
+//! A program reads the target it is compiled for as `#target`: `--target`, else the package's
+//! `mod.flask` `target:`, else the host.
 use std::process::{Command, Output};
 
-const PICK: &str = "pick() in 0 to 9: return when #target.triple is\n    'aarch64-apple-darwin' then 1\n    'x86_64-apple-darwin' then 2\n    'aarch64-unknown-linux-gnu' then 3\n    'x86_64-unknown-linux-gnu' then 4\n    else 0\n#entry\nstart() in 0 to 9: return pick()\n";
+const PICK: &str = "\
+target := #target
+
+pick() in 0 to 9:
+    when target is
+        'aarch64-apple-darwin' then 1
+        'x86_64-apple-darwin' then 2
+        'aarch64-unknown-linux-gnu' then 3
+        'x86_64-unknown-linux-gnu' then 4
+        else 0
+";
+
+const START: &str = "#entry\nstart() in 0 to 9: pick()\n";
 
 fn package(manifest_target: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
     let manifest =
         format!("#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"{manifest_target}\"\n");
     std::fs::write(directory.path().join("mod.flask"), manifest).unwrap();
-    std::fs::write(directory.path().join("main.gin"), PICK).unwrap();
+    std::fs::write(directory.path().join("main.gin"), format!("{PICK}{START}")).unwrap();
     directory
 }
 
@@ -52,10 +65,12 @@ fn host_arm() -> &'static str {
         "1"
     } else if cfg!(all(target_arch = "x86_64", target_os = "macos")) {
         "2"
-    } else if cfg!(target_arch = "aarch64") {
+    } else if cfg!(all(target_arch = "aarch64", target_os = "linux")) {
         "3"
-    } else {
+    } else if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
         "4"
+    } else {
+        "0"
     }
 }
 
@@ -95,22 +110,22 @@ fn the_manifest_target_is_used_and_the_option_overrides_it() {
     assert_ne!(darwin, "4");
 }
 
+/// ginc keeps no list of targets: a triple the program has no arm for is its `else`, and only
+/// what is not a triple is refused.
 #[test]
-fn an_unknown_target_is_refused_and_the_supported_ones_are_listed() {
+fn any_triple_is_a_target_and_what_is_not_a_triple_is_refused() {
     let directory = package("library");
-    let output = emit(directory.path(), &["--target", "riscv64-unknown-none"]);
+    let unnamed = emit(directory.path(), &["--target", "riscv64-unknown-none"]);
+    assert_eq!(arm(&unnamed), "0");
+    let output = emit(directory.path(), &["--target", "not-a-triple"]);
     assert!(!output.status.success(), "{output:?}");
     let text = String::from_utf8_lossy(&output.stdout).to_string()
         + &String::from_utf8_lossy(&output.stderr);
     assert!(
-        text.contains("unknown target `riscv64-unknown-none`"),
+        text.contains("invalid target triple `not-a-triple`"),
         "{text}"
     );
-    assert!(
-        text.contains("x86_64-unknown-linux-gnu") && text.contains("aarch64-apple-darwin"),
-        "{text}"
-    );
-    let unknown_manifest = package("riscv64-unknown-none");
+    let unknown_manifest = package("not-a-triple");
     assert!(!emit(unknown_manifest.path(), &[]).status.success());
 }
 
@@ -118,15 +133,36 @@ fn an_unknown_target_is_refused_and_the_supported_ones_are_listed() {
 fn a_single_file_check_honours_the_option_too() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("input.gin");
-    std::fs::write(
-        &path,
-        PICK.replace("#entry\nstart() in 0 to 9: return pick()\n", ""),
-    )
-    .unwrap();
+    std::fs::write(&path, PICK).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "mlir", "--target", "x86_64-unknown-linux-gnu"])
         .arg(&path)
         .output()
         .unwrap();
     assert_eq!(arm(&output), "4");
+}
+
+/// A program for the other processor this machine's system runs on links with nothing more said:
+/// its object carries the version of the system, as a build for this machine does, and the
+/// linker reads the platform there.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_program_links_for_the_other_processor_of_this_system() {
+    let (target, processor) = if cfg!(target_arch = "aarch64") {
+        ("x86_64-apple-darwin", [0x07, 0x00, 0x00, 0x01])
+    } else {
+        ("aarch64-apple-darwin", [0x0C, 0x00, 0x00, 0x01])
+    };
+    let directory = package("library");
+    let executable = directory.path().join("program");
+    let built = Command::new(env!("CARGO_BIN_EXE_ginc"))
+        .args(["--emit", "exe", "--target", target, "--output"])
+        .arg(&executable)
+        .arg(directory.path())
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    let bytes = std::fs::read(&executable).unwrap();
+    assert_eq!(bytes[..4], [0xCF, 0xFA, 0xED, 0xFE]);
+    assert_eq!(bytes[4..8], processor);
 }

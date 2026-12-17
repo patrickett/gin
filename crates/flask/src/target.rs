@@ -1,6 +1,6 @@
 //! The `target:` a manifest names: `library`, or a full target triple.
 
-use target_lexicon::Triple;
+pub use target_lexicon::Triple;
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

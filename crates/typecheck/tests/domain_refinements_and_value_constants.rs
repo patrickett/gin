@@ -88,9 +88,9 @@ fn a_constant_may_be_a_record() {
 }
 
 #[test]
-fn a_constant_may_be_a_record_of_records_chosen_by_target() {
+fn a_constant_may_be_a_record_of_records_chosen_by_a_text() {
     check(&format!(
-        "{RECORDS}rax := Reg(arch: 'x86_64', index: 0)\npick := when #target.triple is\n    'x86_64-unknown-linux-gnu' then Desc(reg: rax, target: 'linux')\n    else Desc(reg: rax, target: 'other')\n\nis_linux() in 0 to 1:\n    d: pick\n    return when d.target is\n        'linux' then 1\n        else 0\n"
+        "{RECORDS}rax := Reg(arch: 'x86_64', index: 0)\nmachine := 'x86_64-unknown-linux-gnu'\npick := when machine is\n    'x86_64-unknown-linux-gnu' then Desc(reg: rax, target: 'linux')\n    else Desc(reg: rax, target: 'other')\n\nis_linux() in 0 to 1:\n    d: pick\n    return when d.target is\n        'linux' then 1\n        else 0\n"
     ))
     .unwrap();
 }

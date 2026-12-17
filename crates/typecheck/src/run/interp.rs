@@ -9,21 +9,25 @@
 //!   would not terminate costs nothing when not taken, as in a compiled branch);
 //! * a loop body is the node range `body_start..loop`, cleared and re-demanded once per pass;
 //! * a call runs the callee's body in a fresh frame; the `mut` parameters come back through
-//!   `CallOut` nodes.
+//!   `CallOut` nodes;
+//! * an array the run holds is read and written where it is; memory itself is not modelled. In a
+//!   body that writes, whatever reads or writes an array runs in program order: a read, a write,
+//!   a call handed an array, and a loop holding any of them.
 //!
 //! Generic functions run as templates: the frame carries the concrete types the function was
-//! applied to, and only `Call` type arguments and `BoundCall` look at them.
+//! applied to, then the lengths its body works out from them, and only `Call` type arguments,
+//! `BoundCall` and number parameters look at them.
 
-use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use i256::I256;
-use typecheck::{
-    CheckedSourceBody, CheckedSourceBodyKind as Kind, CheckedSourceCallee, CheckedSourceFunction,
-    CheckedSourceInstanceHead, CheckedSourceModule, SourceType, apply, wrap_into,
-};
 
-use super::{Error, RtType, Tag, Value};
+use super::{Error, Modules, RtType, Source, Tag, Value};
+use crate::source_check::{
+    CheckedSourceBody, CheckedSourceBodyKind as Kind, CheckedSourceModule, MatchRegion, SourceType,
+    apply, compare, regions, wrap_into,
+};
 
 /// What a run may cost.
 #[derive(Debug, Clone, Copy)]
@@ -46,39 +50,38 @@ impl Default for Limits {
 /// What a function gave back: its result, and the value each `mut` parameter holds after it,
 /// in the order of the function's `mutated`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Outcome {
-    pub value: Value,
-    pub mutated: Vec<Value>,
+pub struct Outcome<T = Tag> {
+    pub value: Value<T>,
+    pub mutated: Vec<Value<T>>,
 }
 
-pub struct Interpreter<'p> {
-    modules: &'p [CheckedSourceModule],
+pub struct Interpreter<'p, S: Source<'p> = Modules<'p>> {
+    source: S,
     limits: Limits,
     spent: u64,
     depth: usize,
     /// The functions being run, outermost first.
-    stack: Vec<String>,
-    tags: HashMap<(usize, u32), Tag>,
+    stack: Vec<&'p str>,
 }
 
 /// One function being run.
-struct Frame<'p> {
-    module: usize,
-    function: &'p CheckedSourceFunction,
+struct Frame<'p, S: Source<'p>> {
+    at: S::At,
+    name: &'p str,
     body: &'p CheckedSourceBody,
-    arguments: Vec<Value>,
+    arguments: Vec<Value<S::Tag>>,
     env: Rc<Vec<RtType>>,
-    values: Vec<Option<Value>>,
+    values: Vec<Option<Value<S::Tag>>>,
     /// For a `Call` node: the `mut` parameters after the call.
-    outs: Vec<Option<Vec<Value>>>,
+    outs: Vec<Option<Vec<Value<S::Tag>>>>,
     /// For a `Loop`/`While` node: the carried values when it ended.
-    finals: Vec<Option<Vec<Value>>>,
+    finals: Vec<Option<Vec<Value<S::Tag>>>>,
     /// How many loop bodies and effectful arms each node sits in. Only for a body that
     /// reaches the machine (`CheckedSourceBody::effects`); see [`Interpreter::run_effects`].
     nesting: Option<Vec<u32>>,
 }
 
-impl<'p> Interpreter<'p> {
+impl<'p> Interpreter<'p, Modules<'p>> {
     /// An interpreter over checked modules, dependencies first and the root last.
     pub fn new<M: AsRef<[CheckedSourceModule]> + ?Sized>(modules: &'p M) -> Self {
         Self::with_limits(modules, Limits::default())
@@ -88,29 +91,26 @@ impl<'p> Interpreter<'p> {
         modules: &'p M,
         limits: Limits,
     ) -> Self {
-        Self {
-            modules: modules.as_ref(),
-            limits,
-            spent: 0,
-            depth: 0,
-            stack: Vec::new(),
-            tags: HashMap::new(),
-        }
+        Self::over(Modules::new(modules.as_ref()), limits)
     }
 
-    /// Nodes evaluated so far.
-    pub fn steps(&self) -> u64 {
-        self.spent
-    }
-
-    /// Run the root module's `#entry` function.
+    /// Run the root module's `#entry` function. The numbers the system starts a program with
+    /// are not the interpreter's to give, so an entry that takes them is not run.
     pub fn run_entry(&mut self) -> Result<Outcome, Error> {
-        let root = self.modules.len() - 1;
-        let entry = self.modules[root].checked().entry;
-        let Some(index) = entry else {
+        let (root, module) = self.source.root();
+        let checked = module.checked();
+        let Some(index) = checked.entry else {
             return Err(Error::NoSuchFunction("#entry".to_owned()));
         };
-        self.invoke(root, index as usize, Vec::new(), Vec::new())
+        let function = &checked.functions[index as usize];
+        if !function.parameters.is_empty() {
+            return Err(Error::Arity {
+                function: function.name.clone(),
+                expected: function.parameters.len(),
+                given: 0,
+            });
+        }
+        self.invoke((root, index as usize), Vec::new(), Vec::new())
     }
 
     /// Run the function the root module defines under `name` (`Type.method` for a method) on
@@ -121,8 +121,7 @@ impl<'p> Interpreter<'p> {
         types: &[RtType],
         arguments: &[Value],
     ) -> Result<Outcome, Error> {
-        let root = self.modules.len() - 1;
-        let module = &self.modules[root];
+        let (root, module) = self.source.root();
         let index = module
             .checked()
             .functions
@@ -135,19 +134,7 @@ impl<'p> Interpreter<'p> {
                         .is_some_and(|(home, own)| home == module.name() && own as usize == index)
             })
             .ok_or_else(|| Error::NoSuchFunction(name.to_owned()))?;
-        self.invoke(root, index, types.to_vec(), arguments.to_vec())
-    }
-
-    /// Run function `index` of the table of `module`.
-    fn invoke(
-        &mut self,
-        module: usize,
-        index: usize,
-        types: Vec<RtType>,
-        arguments: Vec<Value>,
-    ) -> Result<Outcome, Error> {
-        let checked = self.modules[module].checked();
-        let function = &checked.functions[index];
+        let function = &module.checked().functions[index];
         if function.type_parameters.len() != types.len() {
             return Err(Error::TypeArity {
                 function: function.name.clone(),
@@ -162,22 +149,69 @@ impl<'p> Interpreter<'p> {
                 given: arguments.len(),
             });
         }
-        if function.code.is_some() {
+        self.invoke((root, index), types.to_vec(), arguments.to_vec())
+    }
+}
+
+impl<'p, S: Source<'p>> Interpreter<'p, S> {
+    /// An interpreter over the functions `source` holds.
+    pub fn over(source: S, limits: Limits) -> Self {
+        Self {
+            source,
+            limits,
+            spent: 0,
+            depth: 0,
+            stack: Vec::new(),
+        }
+    }
+
+    /// Nodes evaluated so far.
+    pub fn steps(&self) -> u64 {
+        self.spent
+    }
+
+    /// Run the function at `at` on `arguments`; `types` are its written type arguments. The
+    /// recorded body that calls it fixes how many there are, so they are not counted again here.
+    /// The numbers its body works out from them (its lengths) follow them.
+    pub fn invoke(
+        &mut self,
+        at: S::At,
+        mut types: Vec<RtType>,
+        arguments: Vec<Value<S::Tag>>,
+    ) -> Result<Outcome<S::Tag>, Error> {
+        let Some(function) = self.source.info(at) else {
+            return Err(Error::NoBody(String::new()));
+        };
+        if function.code {
             return Err(Error::Unsupported {
                 what: "machine code",
-                function: function.name.clone(),
+                function: function.name.to_owned(),
             });
         }
-        let Some(body) = &checked.bodies[index] else {
-            return Err(Error::NoBody(function.name.clone()));
+        let Some(body) = function.body else {
+            return Err(Error::NoBody(function.name.to_owned()));
         };
         if self.depth >= self.limits.calls {
             return Err(Error::DepthExceeded(self.limits.calls));
         }
+        for length in &body.lengths {
+            let number = length.value(|index| match types.get(index as usize) {
+                Some(RtType::Integer(SourceType::Integer { lower, upper })) if lower == upper => {
+                    Some(*lower)
+                }
+                _ => None,
+            });
+            types.push(number.map_or(RtType::Unit, |number| {
+                RtType::Integer(SourceType::Integer {
+                    lower: number,
+                    upper: number,
+                })
+            }));
+        }
         let count = body.expressions.len();
         let mut frame = Frame {
-            module,
-            function,
+            at,
+            name: function.name,
             body,
             arguments,
             env: Rc::new(types),
@@ -187,7 +221,7 @@ impl<'p> Interpreter<'p> {
             nesting: None,
         };
         self.depth += 1;
-        self.stack.push(function.name.clone());
+        self.stack.push(function.name);
         let result = self
             .start(&mut frame)
             .and_then(|()| self.finish(&mut frame));
@@ -199,34 +233,41 @@ impl<'p> Interpreter<'p> {
     /// A body that reaches the machine runs its effects whether or not a value depends on them,
     /// in order, each only when the region it sits in runs. The interpreter has no machine, so
     /// reaching one is an error, found before anything else runs.
-    fn start(&mut self, frame: &mut Frame<'p>) -> Result<(), Error> {
+    fn start(&mut self, frame: &mut Frame<'p, S>) -> Result<(), Error> {
         if !frame.body.effects {
             return Ok(());
         }
         let body = frame.body;
-        let module = frame.module;
-        // The same regions the lowering branches on: one definition (`typecheck::regions`).
-        let nesting = typecheck::regions::nesting(body, &|kind| self.effectful(module, kind));
+        let at = frame.at;
+        // The same regions the lowering branches on: one definition (`regions`).
+        let nesting = regions::nesting(body, &|kind| self.effectful(at, body, kind));
         frame.nesting = Some(nesting);
         self.run_effects(frame, 0..body.expressions.len(), 0)
     }
 
     /// Run the effectful nodes of `range` that sit exactly `level` regions deep, in order, whether
-    /// or not a value depends on them. An instruction among them is an error, so is a call that
-    /// reaches one; calls that turn out pure just run.
+    /// or not a value depends on them. A call that reaches machine code among them is an error;
+    /// calls that turn out pure just run.
     fn run_effects(
         &mut self,
-        frame: &mut Frame<'p>,
+        frame: &mut Frame<'p, S>,
         range: std::ops::Range<usize>,
         level: u32,
     ) -> Result<(), Error> {
         let Some(nesting) = &frame.nesting else {
             return Ok(());
         };
+        let effectful =
+            |id: usize| self.effectful(frame.at, frame.body, &frame.body.expressions[id].kind);
         let due: Vec<u32> = range
             .filter(|&id| {
                 nesting[id] == level
-                    && self.effectful(frame.module, &frame.body.expressions[id].kind)
+                    && match frame.body.expressions[id].kind {
+                        Kind::Loop { body_start, .. } | Kind::While { body_start, .. } => {
+                            (body_start as usize..id).any(effectful)
+                        }
+                        _ => effectful(id),
+                    }
             })
             .map(|id| id as u32)
             .collect();
@@ -236,20 +277,29 @@ impl<'p> Interpreter<'p> {
         Ok(())
     }
 
-    fn effectful(&self, module: usize, kind: &Kind) -> bool {
+    /// Whether `kind` runs where it stands rather than when its value is wanted: what touches
+    /// memory, and a call handed an array, which must read it before a later write does.
+    fn effectful(&self, at: S::At, body: &CheckedSourceBody, kind: &Kind) -> bool {
         match kind {
             Kind::Load { .. }
             | Kind::ElementBorrow { .. }
             | Kind::Store { .. }
             | Kind::BoundCall { .. } => true,
-            Kind::Call { callee, .. } => {
-                self.resolve(module, *callee).is_none_or(|(home, index)| {
-                    let checked = self.modules[home].checked();
-                    checked.functions[index].code.is_some()
-                        || checked.bodies[index]
-                            .as_ref()
-                            .is_none_or(|body| body.effects)
-                })
+            Kind::Call {
+                callee, arguments, ..
+            } => {
+                arguments.iter().any(|argument| {
+                    matches!(
+                        body.expressions[*argument as usize].ty,
+                        SourceType::Array { .. }
+                    )
+                }) || self
+                    .source
+                    .resolve(at, *callee)
+                    .and_then(|callee| self.source.info(callee))
+                    .is_none_or(|function| {
+                        function.code || function.body.is_none_or(|body| body.effects)
+                    })
             }
             _ => false,
         }
@@ -259,14 +309,14 @@ impl<'p> Interpreter<'p> {
     /// instruction and its nodes belong to it alone (the rule `lower` lowers by).
     fn lazy_arms(
         &self,
-        module: usize,
+        at: S::At,
         body: &CheckedSourceBody,
         id: usize,
     ) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
-        typecheck::regions::lazy_arms(body, id, &|kind| self.effectful(module, kind))
+        regions::lazy_arms(body, id, &|kind| self.effectful(at, body, kind))
     }
 
-    fn finish(&mut self, frame: &mut Frame<'p>) -> Result<Outcome, Error> {
+    fn finish(&mut self, frame: &mut Frame<'p, S>) -> Result<Outcome<S::Tag>, Error> {
         let value = self.eval(frame, frame.body.root)?;
         let mut mutated = Vec::with_capacity(frame.body.outputs.len());
         for output in &frame.body.outputs {
@@ -275,26 +325,66 @@ impl<'p> Interpreter<'p> {
         Ok(Outcome { value, mutated })
     }
 
-    fn inconsistent(frame: &Frame<'_>, node: u32, what: impl Into<String>) -> Error {
+    fn inconsistent(frame: &Frame<'p, S>, node: u32, what: impl Into<String>) -> Error {
         Error::Inconsistent {
-            function: frame.function.name.clone(),
+            function: frame.name.to_owned(),
             node,
             what: what.into(),
         }
     }
 
-    fn integer(&mut self, frame: &mut Frame<'p>, node: u32) -> Result<I256, Error> {
+    fn integer(&mut self, frame: &mut Frame<'p, S>, node: u32) -> Result<I256, Error> {
         match self.eval(frame, node)? {
             Value::Integer(value) => Ok(value),
             other => Err(Self::inconsistent(
                 frame,
                 node,
-                format!("expected an integer, found {other}"),
+                format!("expected an integer, found {other:?}"),
             )),
         }
     }
 
-    fn eval(&mut self, frame: &mut Frame<'p>, id: u32) -> Result<Value, Error> {
+    /// The number the type parameter `generic` of the running function stands for.
+    fn number(frame: &Frame<'p, S>, node: u32, generic: u32) -> Result<I256, Error> {
+        match frame.env.get(generic as usize) {
+            Some(RtType::Integer(SourceType::Integer { lower, upper })) if lower == upper => {
+                Ok(*lower)
+            }
+            _ => Err(Self::inconsistent(
+                frame,
+                node,
+                "a number parameter the call gave no number for",
+            )),
+        }
+    }
+
+    /// Where element `index` of the array `pointer` holds sits. Only an array the run holds is
+    /// read or written; memory itself is not modelled.
+    fn element(
+        &mut self,
+        frame: &mut Frame<'p, S>,
+        node: u32,
+        pointer: u32,
+        index: u32,
+    ) -> Result<usize, Error> {
+        if frame.values[pointer as usize].is_none() {
+            self.eval(frame, pointer)?;
+        }
+        let Some(Value::Array(elements)) = &frame.values[pointer as usize] else {
+            return Err(Error::Unsupported {
+                what: "raw memory outside the arrays a run holds",
+                function: frame.name.to_owned(),
+            });
+        };
+        let count = elements.len();
+        let at = self.integer(frame, index)?;
+        usize::try_from(at.as_i128())
+            .ok()
+            .filter(|at| *at < count)
+            .ok_or_else(|| Self::inconsistent(frame, node, "an element past the array's end"))
+    }
+
+    fn eval(&mut self, frame: &mut Frame<'p, S>, id: u32) -> Result<Value<S::Tag>, Error> {
         if let Some(value) = &frame.values[id as usize] {
             return Ok(value.clone());
         }
@@ -313,7 +403,7 @@ impl<'p> Interpreter<'p> {
                     && (*n < lower || *n > upper)
                 {
                     return Err(Error::ArgumentOutOfDomain {
-                        function: frame.function.name.clone(),
+                        function: frame.name.to_owned(),
                         value: *n,
                         lower,
                         upper,
@@ -324,35 +414,62 @@ impl<'p> Interpreter<'p> {
             Kind::Integer(value) => Value::Integer(*value),
             Kind::Text(text) => Value::Text(text.clone()),
             Kind::Unit => Value::Unit,
-            Kind::TextBytes { .. } | Kind::SubArray { .. } | Kind::RepeatArray { .. } => {
-                return Err(Error::Unsupported {
-                    what: "text as bytes in memory",
-                    function: frame.function.name.clone(),
-                });
+            Kind::NumberParameter { generic } => Value::Integer(Self::number(frame, id, *generic)?),
+            Kind::TextEqual { left, right } => {
+                let (Value::Text(left), Value::Text(right)) =
+                    (self.eval(frame, *left)?, self.eval(frame, *right)?)
+                else {
+                    return Err(Self::inconsistent(
+                        frame,
+                        id,
+                        "a text test of something else",
+                    ));
+                };
+                Value::Integer(I256::from(u8::from(left == right)))
             }
-            Kind::ArrayLiteral { .. } => {
+            Kind::ArrayLiteral { elements } => {
+                let mut values = Vec::with_capacity(elements.len());
+                for element in elements {
+                    values.push(self.eval(frame, *element)?);
+                }
+                Value::Array(Arc::new(values))
+            }
+            Kind::RepeatArray { element, count } => {
+                Value::Array(Arc::new(vec![self.eval(frame, *element)?; *count as usize]))
+            }
+            Kind::RepeatSized { element, generic } => {
+                let count = Self::number(frame, id, *generic)?;
+                let count = usize::try_from(count.as_i128()).map_err(|_| {
+                    Self::inconsistent(frame, id, "an array of a negative number of elements")
+                })?;
+                Value::Array(Arc::new(vec![self.eval(frame, *element)?; count]))
+            }
+            Kind::TextBytes { text } => {
+                let mut bytes = Vec::with_capacity(text.len());
+                for byte in text.bytes() {
+                    bytes.push(self.source.byte(frame.at, expr.ty, byte)?);
+                }
+                Value::Array(Arc::new(bytes))
+            }
+            // A part of an array is an address into it, not a value of its own.
+            Kind::SubArray { .. } => {
                 return Err(Error::Unsupported {
-                    what: "an array of written elements",
-                    function: frame.function.name.clone(),
+                    what: "a part of an array",
+                    function: frame.name.to_owned(),
                 });
             }
             Kind::Layout { .. } => {
                 return Err(Error::Unsupported {
                     what: "a size that depends on a type parameter",
-                    function: frame.function.name.clone(),
-                });
-            }
-            Kind::NumberParameter { .. } => {
-                return Err(Error::Unsupported {
-                    what: "a number parameter read as a value",
-                    function: frame.function.name.clone(),
+                    function: frame.name.to_owned(),
                 });
             }
             Kind::Hole => {
                 return Err(Error::HoleReached {
-                    function: frame.function.name.clone(),
+                    function: frame.name.to_owned(),
+                    arguments: frame.arguments.iter().map(Value::brief).collect(),
                     node: id,
-                    stack: self.stack.clone(),
+                    stack: self.stack.iter().map(|name| (*name).to_owned()).collect(),
                 });
             }
             Kind::Binary {
@@ -383,7 +500,9 @@ impl<'p> Interpreter<'p> {
             }
             Kind::Widen { operand } => self.eval(frame, *operand)?,
             Kind::Construct { schema, fields } => {
-                let tag = self.case_tag(frame, *schema, expr.ty)?;
+                let tag = self
+                    .source
+                    .case_tag(frame.at, *schema, expr.ty, &frame.env)?;
                 let mut values = Vec::with_capacity(fields.len());
                 for field in fields {
                     values.push(self.eval(frame, *field)?);
@@ -407,11 +526,7 @@ impl<'p> Interpreter<'p> {
                     values.push(self.eval(frame, *part)?);
                 }
                 Value::Record {
-                    tag: Tag {
-                        home: "".into(),
-                        name: "(bundle)".into(),
-                        instance: "".into(),
-                    },
+                    tag: self.source.bundle_tag(),
                     fields: values,
                 }
             }
@@ -423,7 +538,7 @@ impl<'p> Interpreter<'p> {
                     return Err(Self::inconsistent(
                         frame,
                         id,
-                        format!("no part {index} in {other}"),
+                        format!("no part {index} in {other:?}"),
                     ));
                 }
             },
@@ -435,7 +550,7 @@ impl<'p> Interpreter<'p> {
                     return Err(Self::inconsistent(
                         frame,
                         id,
-                        format!("no field {index} in {other}"),
+                        format!("no field {index} in {other:?}"),
                     ));
                 }
             },
@@ -443,28 +558,21 @@ impl<'p> Interpreter<'p> {
                 subject,
                 schema,
                 index,
-            } => {
-                let expected = self.tag_of(frame.module, *schema)?;
-                match self.eval(frame, *subject)? {
-                    Value::Record { tag, mut fields }
-                        if tag.home == expected.home
-                            && tag.name == expected.name
-                            && (*index as usize) < fields.len() =>
-                    {
-                        fields.swap_remove(*index as usize)
-                    }
-                    other => {
-                        return Err(Self::inconsistent(
-                            frame,
-                            id,
-                            format!(
-                                "payload field {index} of {} read from {other}",
-                                expected.name
-                            ),
-                        ));
-                    }
+            } => match self.eval(frame, *subject)? {
+                Value::Record { tag, mut fields }
+                    if self.source.of_layout(frame.at, *schema, &tag)?
+                        && (*index as usize) < fields.len() =>
+                {
+                    fields.swap_remove(*index as usize)
                 }
-            }
+                _ => {
+                    return Err(Self::inconsistent(
+                        frame,
+                        id,
+                        format!("payload field {index} of layout {schema} read from another case"),
+                    ));
+                }
+            },
             Kind::Match { subject, arms, .. } => {
                 let Value::Record { tag, .. } = self.eval(frame, *subject)? else {
                     return Err(Self::inconsistent(
@@ -473,24 +581,32 @@ impl<'p> Interpreter<'p> {
                         "a match over something that is not a record",
                     ));
                 };
+                // Exactly one arm is the subject's case. A source that tells cases apart only by
+                // layout cannot pick between twins, and stops.
                 let mut chosen = None;
                 for arm in arms {
-                    if self.case_tag(frame, arm.schema, arm.case)? == tag {
+                    if self
+                        .source
+                        .case_tag(frame.at, arm.schema, arm.case, &frame.env)?
+                        == tag
+                    {
+                        if chosen.is_some() {
+                            return Err(Self::inconsistent(frame, id, "two arms for one case"));
+                        }
                         chosen = Some(arm.body);
-                        break;
                     }
                 }
                 let Some(arm) = chosen else {
                     return Err(Self::inconsistent(
                         frame,
                         id,
-                        format!("no arm for member {}", tag.name),
+                        format!("no arm for member {tag:?}"),
                     ));
                 };
                 if let (Some(nesting), Some(region), Some((member, others))) = (
                     &frame.nesting,
                     Self::match_region(body, id),
-                    self.lazy_arms(frame.module, body, id as usize),
+                    self.lazy_arms(frame.at, body, id as usize),
                 ) {
                     let range = if arm == region.member_body {
                         member
@@ -512,13 +628,13 @@ impl<'p> Interpreter<'p> {
             } => {
                 let left = self.integer(frame, *left)?;
                 let right = self.integer(frame, *right)?;
-                let holds = typecheck::compare(*comparison, left, right).ok_or_else(|| {
+                let holds = compare(*comparison, left, right).ok_or_else(|| {
                     Self::inconsistent(frame, id, "a selection by a non-comparison")
                 })?;
                 if let (Some(nesting), Some(_), Some((taken, other))) = (
                     &frame.nesting,
                     region,
-                    self.lazy_arms(frame.module, body, id as usize),
+                    self.lazy_arms(frame.at, body, id as usize),
                 ) {
                     let range = if holds { taken } else { other };
                     let level = nesting[id as usize] + 1;
@@ -537,12 +653,12 @@ impl<'p> Interpreter<'p> {
                 }
                 let mut types = Vec::with_capacity(type_arguments.len());
                 for ty in type_arguments {
-                    types.push(self.canonical(frame.module, *ty, &frame.env, 0)?);
+                    types.push(self.source.canonical(frame.at, *ty, &frame.env)?);
                 }
-                let (module, index) = self.resolve(frame.module, *callee).ok_or_else(|| {
+                let callee = self.source.resolve(frame.at, *callee).ok_or_else(|| {
                     Self::inconsistent(frame, id, "a callee that is not part of the program")
                 })?;
-                let outcome = self.invoke(module, index, types, values)?;
+                let outcome = self.invoke(callee, types, values)?;
                 frame.outs[id as usize] = Some(outcome.mutated);
                 outcome.value
             }
@@ -556,41 +672,15 @@ impl<'p> Interpreter<'p> {
                 for argument in arguments {
                     values.push(self.eval(frame, *argument)?);
                 }
-                let given = frame.env.get(*generic as usize).cloned();
-                let Some(RtType::Nominal { home, name, args }) = given else {
+                let given = frame.env.get(*generic as usize);
+                let found = given.and_then(|given| self.source.bound_method(given, method));
+                let Some((provider, implicit)) = found else {
                     return Err(Error::BoundNotSatisfied {
-                        ty: frame
-                            .env
-                            .get(*generic as usize)
-                            .map_or("?".to_owned(), RtType::spell),
+                        ty: given.map_or("?".to_owned(), RtType::spell),
                         method: method.clone(),
                     });
                 };
-                let wanted = format!("{name}.{method}");
-                let found = self
-                    .modules
-                    .iter()
-                    .position(|module| module.name() == home)
-                    .and_then(|module| {
-                        let table = &self.modules[module].checked().functions;
-                        Some((
-                            module,
-                            table.iter().position(|function| function.name == wanted)?,
-                        ))
-                    });
-                let Some((module, index)) = found else {
-                    return Err(Error::BoundNotSatisfied {
-                        ty: RtType::Nominal { home, name, args }.spell(),
-                        method: method.clone(),
-                    });
-                };
-                let provider = &self.modules[module].checked().functions[index];
-                let implicit = if provider.type_parameters.is_empty() {
-                    Vec::new()
-                } else {
-                    args
-                };
-                let outcome = self.invoke(module, index, implicit, values)?;
+                let outcome = self.invoke(provider, implicit, values)?;
                 frame.outs[id as usize] = Some(outcome.mutated);
                 outcome.value
             }
@@ -628,16 +718,17 @@ impl<'p> Interpreter<'p> {
                         return Err(Error::OutOfFuel(self.limits.fuel));
                     }
                     Self::clear(frame, *body_start, id);
-                    if let Some(nesting) = &frame.nesting {
-                        let level = nesting[id as usize] + 1;
-                        self.run_effects(frame, *body_start as usize..id as usize, level)?;
-                    }
                     frame.values[*counter as usize] = Some(Value::Integer(number));
                     for (slot, value) in carried.iter().zip(&carry) {
                         frame.values[slot.placeholder as usize] = Some(value.clone());
                     }
-                    for (slot, value) in carried.iter().zip(&mut carry) {
-                        *value = self.eval(frame, slot.next)?;
+                    carry.clear();
+                    if let Some(nesting) = &frame.nesting {
+                        let level = nesting[id as usize] + 1;
+                        self.run_effects(frame, *body_start as usize..id as usize, level)?;
+                    }
+                    for slot in carried {
+                        carry.push(self.eval(frame, slot.next)?);
                     }
                     number = number.checked_add(I256::ONE).ok_or_else(|| {
                         Self::inconsistent(frame, id, "a loop counter left the checker's width")
@@ -671,7 +762,7 @@ impl<'p> Interpreter<'p> {
                     }
                     let left = self.integer(frame, *left)?;
                     let right = self.integer(frame, *right)?;
-                    let holds = typecheck::compare(*comparison, left, right).ok_or_else(|| {
+                    let holds = compare(*comparison, left, right).ok_or_else(|| {
                         Self::inconsistent(frame, id, "a while over a non-comparison")
                     })?;
                     let mut go = holds != *negated;
@@ -681,12 +772,13 @@ impl<'p> Interpreter<'p> {
                     if !go {
                         break;
                     }
+                    carry.clear();
                     if let Some(nesting) = &frame.nesting {
                         let level = nesting[id as usize] + 1;
                         self.run_effects(frame, *body_start as usize..id as usize, level)?;
                     }
-                    for (slot, value) in carried.iter().zip(&mut carry) {
-                        *value = self.eval(frame, slot.next)?;
+                    for slot in carried {
+                        carry.push(self.eval(frame, slot.next)?);
                     }
                 }
                 frame.finals[id as usize] = Some(carry);
@@ -715,12 +807,44 @@ impl<'p> Interpreter<'p> {
                     }
                 }
             }
-            Kind::Load { .. } | Kind::ElementBorrow { .. } | Kind::Store { .. } => {
-                // Memory is not byte-addressed here yet: refuse rather than invent a model.
-                return Err(Error::Unsupported {
-                    what: "raw memory before byte-addressed memory exists",
-                    function: frame.function.name.clone(),
-                });
+            // An element of an array the run holds, read where it is.
+            Kind::Load { pointer, index } | Kind::ElementBorrow { pointer, index } => {
+                let at = self.element(frame, id, *pointer, *index)?;
+                match &frame.values[*pointer as usize] {
+                    Some(Value::Array(elements)) => elements[at].clone(),
+                    _ => unreachable!("`element` found an array here"),
+                }
+            }
+            // An element of an array the run holds, written where it is. An array inside another
+            // value is a copy here, so a write to it would be lost.
+            Kind::Store {
+                pointer,
+                index,
+                value,
+            } => {
+                if !matches!(
+                    body.expressions[*pointer as usize].kind,
+                    Kind::RepeatArray { .. }
+                        | Kind::RepeatSized { .. }
+                        | Kind::ArrayLiteral { .. }
+                        | Kind::Parameter { .. }
+                        | Kind::Call { .. }
+                        | Kind::CallOut { .. }
+                        | Kind::LoopCarried
+                        | Kind::LoopResult { .. }
+                ) {
+                    return Err(Error::Unsupported {
+                        what: "a write into an array held inside another value",
+                        function: frame.name.to_owned(),
+                    });
+                }
+                let at = self.element(frame, id, *pointer, *index)?;
+                let element = self.eval(frame, *value)?;
+                match &mut frame.values[*pointer as usize] {
+                    Some(Value::Array(elements)) => Arc::make_mut(elements)[at] = element,
+                    _ => unreachable!("`element` found an array here"),
+                }
+                Value::Unit
             }
         };
         // The checker proved every integer node inside its domain. Re-check that claim.
@@ -728,7 +852,7 @@ impl<'p> Interpreter<'p> {
             && (*n < lower || *n > upper)
         {
             return Err(Error::DomainViolated {
-                function: frame.function.name.clone(),
+                function: frame.name.to_owned(),
                 node: id,
                 value: *n,
                 lower,
@@ -739,7 +863,7 @@ impl<'p> Interpreter<'p> {
         Ok(value)
     }
 
-    fn match_region(body: &CheckedSourceBody, id: u32) -> Option<typecheck::MatchRegion> {
+    fn match_region(body: &CheckedSourceBody, id: u32) -> Option<MatchRegion> {
         match &body.expressions[id as usize].kind {
             Kind::Match { region, .. } => *region,
             _ => None,
@@ -747,158 +871,21 @@ impl<'p> Interpreter<'p> {
     }
 
     /// Forget what the nodes `from..to` held, so the next pass of a loop recomputes them.
-    fn clear(frame: &mut Frame<'_>, from: u32, to: u32) {
+    fn clear(frame: &mut Frame<'p, S>, from: u32, to: u32) {
         for node in from as usize..to as usize {
             frame.values[node] = None;
             frame.outs[node] = None;
             frame.finals[node] = None;
         }
     }
-
-    /// The module and table index of the function a callee of a body of `module` names.
-    fn resolve(&self, module: usize, callee: CheckedSourceCallee) -> Option<(usize, usize)> {
-        let frame = &self.modules[module];
-        let (home, index) = match callee {
-            CheckedSourceCallee::Local { function } => frame.function_home(function as usize)?,
-            CheckedSourceCallee::Dependency {
-                dependency,
-                function,
-            } => {
-                let name = frame.dependency_name(dependency as usize)?;
-                let dependency = self.modules.iter().find(|m| m.name() == name)?;
-                dependency.function_home(function as usize)?
-            }
-        };
-        let home = self.modules.iter().position(|m| m.name() == home)?;
-        Some((home, index as usize))
-    }
-
-    fn tag_of(&mut self, module: usize, layout: u32) -> Result<Tag, Error> {
-        if let Some(tag) = self.tags.get(&(module, layout)) {
-            return Ok(tag.clone());
-        }
-        let frame = &self.modules[module];
-        let (Some(home), Some(aggregate)) = (
-            frame.layout_home(layout as usize),
-            frame.checked().aggregates.get(layout as usize),
-        ) else {
-            return Err(Error::Inconsistent {
-                function: frame.name().to_owned(),
-                node: layout,
-                what: "a layout the module does not have".to_owned(),
-            });
-        };
-        // A number case is one shape in every union, so it is one tag in every union.
-        let tag = if aggregate.name.ends_with(".#number") {
-            Tag {
-                home: "".into(),
-                name: "#number".into(),
-                instance: "".into(),
-            }
-        } else {
-            Tag {
-                home: home.into(),
-                name: aggregate.name.as_str().into(),
-                instance: "".into(),
-            }
-        };
-        self.tags.insert((module, layout), tag.clone());
-        Ok(tag)
-    }
-
-    /// The tag of a record of the layout `layout` whose type is `ty` in `frame`: a case of a
-    /// generic union carries its concrete arguments. A number case is one in every union.
-    fn case_tag(&mut self, frame: &Frame<'_>, layout: u32, ty: SourceType) -> Result<Tag, Error> {
-        let mut tag = self.tag_of(frame.module, layout)?;
-        if tag.home.is_empty() {
-            return Ok(tag);
-        }
-        let SourceType::Aggregate { id } = ty else {
-            return Ok(tag);
-        };
-        let file = self.modules[frame.module].checked();
-        let Some(instance) = file.instances.get(id as usize) else {
-            return Ok(tag);
-        };
-        if instance.head != (CheckedSourceInstanceHead::Nominal { schema: layout })
-            || instance.arguments.is_empty()
-        {
-            return Ok(tag);
-        }
-        let arguments = instance.arguments.clone();
-        let mut concrete = Vec::with_capacity(arguments.len());
-        for argument in arguments {
-            concrete.push(self.canonical(frame.module, argument, &frame.env, 0)?);
-        }
-        tag.instance = format!("{concrete:?}").into();
-        Ok(tag)
-    }
-
-    /// `ty`, written in `module` with its type parameters standing for `env`, as a concrete type.
-    fn canonical(
-        &self,
-        module: usize,
-        ty: SourceType,
-        env: &[RtType],
-        depth: u32,
-    ) -> Result<RtType, Error> {
-        let unsupported = |what: &str| Error::Inconsistent {
-            function: self.modules[module].name().to_owned(),
-            node: 0,
-            what: what.to_owned(),
-        };
-        if depth > 64 {
-            return Err(unsupported("a type nested too deeply"));
-        }
-        let id = match ty {
-            SourceType::Unit => return Ok(RtType::Unit),
-            SourceType::Text => return Err(unsupported("text as a type argument")),
-            SourceType::Integer { .. } => return Ok(RtType::Integer(ty)),
-            SourceType::Generic { index } => {
-                return env
-                    .get(index as usize)
-                    .cloned()
-                    .ok_or_else(|| unsupported("a type parameter with no argument"));
-            }
-            SourceType::Aggregate { id }
-            | SourceType::Sum { id }
-            | SourceType::Array { id }
-            | SourceType::Sequence { id } => id,
-        };
-        let frame = &self.modules[module];
-        let file = frame.checked();
-        let instance = file
-            .instances
-            .get(id as usize)
-            .ok_or_else(|| unsupported("an unknown type"))?;
-        let mut args = Vec::with_capacity(instance.arguments.len());
-        for argument in &instance.arguments {
-            args.push(self.canonical(module, *argument, env, depth + 1)?);
-        }
-        Ok(match instance.head {
-            CheckedSourceInstanceHead::Nominal { schema } => RtType::Nominal {
-                home: frame
-                    .layout_home(schema as usize)
-                    .ok_or_else(|| unsupported("a type with no home"))?
-                    .to_owned(),
-                name: file.aggregates[schema as usize].name.clone(),
-                args,
-            },
-            CheckedSourceInstanceHead::Array { extent } if args.len() == 1 => RtType::Array {
-                extent,
-                element: Box::new(args.remove(0)),
-            },
-            CheckedSourceInstanceHead::Sequence => RtType::Sequence(args),
-            _ => return Err(unsupported("a type with no run-time form")),
-        })
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Limits as CheckLimits;
+    use crate::source_check::{CheckedSourceBodyExpr, check_module};
     use ast::SpanId;
-    use typecheck::{CheckedSourceBodyExpr, Limits as CheckLimits, check_module};
 
     /// The one thing the interpreter re-checks: a node whose value leaves the domain the
     /// checker recorded for it. The checker never produces such a body, so this one is forged.
@@ -919,10 +906,11 @@ mod tests {
             }],
             root: 0,
             outputs: Vec::new(),
+            lengths: Vec::new(),
         };
         let mut frame = Frame {
-            module: 0,
-            function: &checked.functions[0],
+            at: (0, 0),
+            name: &checked.functions[0].name,
             body: &forged,
             arguments: Vec::new(),
             env: Rc::new(Vec::new()),

@@ -29,7 +29,7 @@ pub struct Args {
     pub emit: Emit,
     #[arg(short, long)]
     pub output: Option<PathBuf>,
-    /// Target triple; defaults to the package target or host.
+    /// Target triple; defaults to the package target or host. The program reads it as `#target`.
     #[arg(long)]
     pub target: Option<String>,
     #[arg(long, default_value = "debug")]
@@ -87,6 +87,11 @@ mod tests {
             assert_eq!(args.message_format, MessageFormat::Json);
             assert_eq!(args.max_errors, Some(2));
         }
+    }
+
+    #[test]
+    fn a_program_is_given_no_words_of_its_own() {
+        assert!(Args::try_parse_from(["ginc", "package", "--", "--size", "wide"]).is_err());
     }
 
     #[test]

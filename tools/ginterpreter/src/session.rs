@@ -499,16 +499,18 @@ pub fn check_once(text: &str) -> Result<CheckedSourceModule, Vec<Flaw>> {
             .collect::<Vec<_>>()
     })?;
     let decls = crate::source::declarations(&parsed);
-    typecheck::check_module_diagnostic("main", &parsed, &[], typecheck::Limits::default()).map_err(
-        |failure| {
-            vec![crate::check::check_failure_flaw(
-                &failure,
-                SESSION_FILE,
-                &source,
-                &decls,
-            )]
-        },
-    )
+    let limits = typecheck::Limits {
+        target: package::host_target(),
+        ..typecheck::Limits::default()
+    };
+    typecheck::check_module_diagnostic("main", &parsed, &[], limits).map_err(|failure| {
+        vec![crate::check::check_failure_flaw(
+            &failure,
+            SESSION_FILE,
+            &source,
+            &decls,
+        )]
+    })
 }
 
 fn result_type(module: &CheckedSourceModule) -> String {
@@ -690,6 +692,10 @@ pub fn value_json(program: &Program<impl AsRef<[CheckedSourceModule]>>, value: &
                 .map(|(i, f)| json!({"name": names.get(i).filter(|_| names.len() == fields.len()), "value": value_json(program, f)}))
                 .collect();
             json!({"kind": "record", "type": tag.short(), "sum": tag.sum(), "home": &*tag.home, "fields": fields})
+        }
+        Value::Array(elements) => {
+            let elements: Vec<Json> = elements.iter().map(|e| value_json(program, e)).collect();
+            json!({"kind": "array", "elements": elements})
         }
     }
 }

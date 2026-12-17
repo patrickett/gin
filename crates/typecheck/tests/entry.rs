@@ -20,20 +20,23 @@ fn the_entry_index_follows_declaration_order_not_marker_order() {
 }
 
 #[test]
-fn a_unit_entry_is_allowed_and_no_marker_means_no_entry() {
-    assert_eq!(
-        check("#entry\nmain():\n    return\n").unwrap().entry,
-        Some(0)
-    );
+fn no_marker_means_no_entry() {
     assert_eq!(check("main() in 0 to 255: return 0\n").unwrap().entry, None);
 }
 
 #[test]
-fn an_entry_with_parameters_or_a_wide_result_is_a_type_error() {
+fn an_entry_takes_numbers_from_the_system() {
+    let text = "#entry\nmain(count in 0 to 2147483647, words in 0 to 18446744073709551615, environment in 0 to 18446744073709551615) in 0 to 255: count % 256\n";
+    assert_eq!(check(text).unwrap().entry, Some(0));
+}
+
+#[test]
+fn an_entry_without_an_exit_status_or_taking_a_record_is_a_type_error() {
     for text in [
-        "#entry\nmain(x in 0 to 255) in 0 to 255: return x\n",
-        "#entry\nmain() in 0 to 256: return 0\n",
-        "#entry\nmain() in 0 to 1000: return 0\n",
+        "#entry\nmain():\n    return\n",
+        "#entry\nmain() in 0 to 256: 0\n",
+        "#entry\nmain() in 0 to 1000: 0\n",
+        "#unrestricted\nPair has\n    left in 0 to 9\n    right in 0 to 9\n\n#entry\nmain(pair Pair) in 0 to 255: pair.left\n",
     ] {
         assert_eq!(check(text).unwrap_err(), SourceCheckError::Type, "{text:?}");
     }

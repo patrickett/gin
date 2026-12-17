@@ -6,22 +6,18 @@ fn compile_with(
     name: &str,
     text: &str,
     dependencies: &[&CheckedSourceModule],
-    bits: u32,
+    target: &str,
 ) -> Result<CheckedSourceModule, SourceCheckError> {
     let source = parser::parse_strict(text).expect("valid syntax");
-    let triple = match bits {
-        32 => "i686-unknown-linux-gnu",
-        _ => "aarch64-apple-darwin",
-    };
     let limits = Limits {
-        target: triple.parse().unwrap(),
+        target: target.to_owned(),
         ..Limits::default()
     };
     check_module(name, &source, dependencies, limits)
 }
 
 fn compile(text: &str) -> Result<CheckedSourceModule, SourceCheckError> {
-    compile_with("case.constants", text, &[], 64)
+    compile_with("case.constants", text, &[], "")
 }
 
 #[test]
@@ -155,31 +151,44 @@ clamp(n in 0 to 1000 where <= limit) in 0 to 32: n
     assert!(compile(&wrong).is_err());
 }
 
-const TARGET_LIBRARY: &str = "\
-index_bits := #target.register_bits
-max_length := (1 << index_bits) - 1
+/// A library that works out a register width from the target the program is compiled for.
+const MACHINE: &str = "\
+bits_of(name Text) in 8 to 64:
+    when name is
+        'narrow' then 32
+        else 64
+
+register_bits := bits_of(#target)
+";
+
+const LENGTHS: &str = "\
+use core.machine register_bits
+max_length := (1 << register_bits) - 1
 #unrestricted
 Length is in 0 to max_length
 ";
 
 #[test]
-fn the_target_register_width_reaches_the_bounds() {
-    let source = format!("{TARGET_LIBRARY}ok(x in 0 to max_length) in 0 to 4294967295: x\n");
+fn a_register_width_the_target_decides_reaches_the_bounds() {
+    let machine =
+        |target: &str| compile_with("core.machine", MACHINE, &[], target).expect("library checks");
+    let source = format!("{LENGTHS}ok(x in 0 to max_length) in 0 to 4294967295: x\n");
     // On 32 bits the top is 2^32 - 1, so the claim holds; on 64 bits it does not.
-    compile_with("case.t32", &source, &[], 32).expect("checks on 32 bits");
-    assert!(compile_with("case.t64", &source, &[], 64).is_err());
-    let wide =
-        format!("{TARGET_LIBRARY}ok(x in 0 to max_length) in 0 to 18446744073709551615: x\n");
-    compile_with("case.t64", &wide, &[], 64).expect("checks on 64 bits");
+    let narrow = machine("narrow");
+    compile_with("case.t32", &source, &[&narrow], "").expect("checks on 32 bits");
+    let wide = machine("wide");
+    assert!(compile_with("case.t64", &source, &[&wide], "").is_err());
+    let all = format!("{LENGTHS}ok(x in 0 to max_length) in 0 to 18446744073709551615: x\n");
+    compile_with("case.t64", &all, &[&wide], "").expect("checks on 64 bits");
 }
 
 #[test]
 fn an_imported_constant_bounds_a_domain() {
     let library = compile_with(
         "core.slice",
-        "bits := #target.register_bits\nmax_length := (1 << bits) - 1\n",
+        "bits := 32\nmax_length := (1 << bits) - 1\n",
         &[],
-        32,
+        "",
     )
     .expect("library checks");
     let client = "\
@@ -188,9 +197,29 @@ use core.slice max_length
 Length is in 0 to max_length
 ok(x in 0 to max_length) in 0 to 4294967295: x
 ";
-    compile_with("app.client", client, &[&library], 32).expect("client checks");
+    compile_with("app.client", client, &[&library], "").expect("client checks");
     let wrong = client.replace("4294967295", "4294967294");
-    assert!(compile_with("app.client", &wrong, &[&library], 32).is_err());
+    assert!(compile_with("app.client", &wrong, &[&library], "").is_err());
+}
+
+#[test]
+fn a_constant_worked_out_by_a_call_bounds_an_importers_domain() {
+    let library = compile_with(
+        "core.machine",
+        "chosen := 'x86_64'\nbits := when chosen is\n    'x86_64' then 64\n    else 32\ndouble(n in 0 to 100) in 0 to 200: n * 2\nwide := double(bits)\n",
+        &[],
+        "",
+    )
+    .expect("library checks");
+    let client = "\
+use core.machine wide
+#unrestricted
+Small is in 0 to wide
+f() Small: 128
+";
+    compile_with("app.client", client, &[&library], "").expect("client checks");
+    let wrong = client.replace("128", "129");
+    assert!(compile_with("app.client", &wrong, &[&library], "").is_err());
 }
 
 #[test]
@@ -224,16 +253,17 @@ fn a_parameter_hides_a_constant() {
     compile(source).expect("checks");
 }
 
+/// A number chosen by a text is worked out from its checked body, so it bounds an importer's
+/// domain: here the text is none of those named, so the `else` is taken, 5.
 #[test]
-fn an_integer_constant_may_be_chosen_by_the_target() {
-    // The target here is none of these named triples, so the `else` is taken: 5.
-    let ok = "size := when #target.triple is 'no-such-target' then 1 else 5\n#unrestricted\nLimited is in 0 to size\nf() Limited: return 5\n";
-    let file = parser::parse_strict(ok).unwrap();
-    assert!(typecheck::check_file(&file, typecheck::Limits::default()).is_ok());
-    // Negative controls: the other branch is not the one taken, and 6 is out of range.
-    let other = ok
-        .replace("then 1 else 5", "then 9 else 5")
-        .replace("return 5", "return 6");
-    let file = parser::parse_strict(&other).unwrap();
-    assert!(typecheck::check_file(&file, typecheck::Limits::default()).is_err());
+fn an_integer_constant_chosen_by_a_text_bounds_an_importers_domain() {
+    let library =
+        "machine := 'plain'\nsize := when machine is\n    'no-such-machine' then 1\n    else 5\n";
+    let library = compile_with("core.sizes", library, &[], "").expect("library checks");
+    let client =
+        "use core.sizes size\n#unrestricted\nLimited is in 0 to size\nf() Limited: return 5\n";
+    compile_with("app.client", client, &[&library], "").expect("client checks");
+    // Negative control: 6 is out of range.
+    let wrong = client.replace("return 5", "return 6");
+    assert!(compile_with("app.client", &wrong, &[&library], "").is_err());
 }

@@ -36,8 +36,8 @@ pub enum Expr {
         operator: Spanned<BinaryOperator>,
         right: Box<Expression>,
     },
-    /// `#name`, a compile-time query: `#size(x)` is a call of it and `#target.triple` a member
-    /// of it. Which queries exist is the checker's to say.
+    /// `#name`, a compile-time query: `#target` by itself, or called, as `#size(x)`. Which
+    /// queries exist is the checker's to say.
     Query {
         hash: SpanId,
         name: Name,

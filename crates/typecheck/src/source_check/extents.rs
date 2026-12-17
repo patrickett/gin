@@ -182,12 +182,10 @@ impl<'a> Checker<'a> {
     }
 
     fn scalar_bounds(&mut self, identity: u32) -> Result<(I256, I256)> {
-        self.charge(self.proof.scalars.len())?;
+        self.charge(1)?;
         self.proof
             .scalars
-            .iter()
-            .find(|(id, _, _)| *id == identity)
-            .map(|(_, lower, upper)| (*lower, *upper))
+            .get(identity)
             .ok_or(SourceCheckError::Type)
     }
 
@@ -521,67 +519,88 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// A text literal where a read-only view of bytes is wanted: `len` and `data ref [Byte; len]`,
-    /// the shape of `SliceView(Byte)`. The literal is the one array whose address and exact length
-    /// the compiler knows, so no acceptance is needed: the view's length is the literal's byte
-    /// length, which the value carries, and the data is read-only. A `mut` view, a view of
-    /// another element type, or a text that is not a literal (no length) is not this.
-    /// Whether `ty` is the shape a literal can be viewed as: `len` and `data ref [Byte; len]`.
-    pub(super) fn is_byte_view(&self, ty: SourceType) -> bool {
-        let SourceType::Aggregate { id } = ty else {
+    /// Whether `ty` is an array of exactly `length` bytes (`[Byte; 14]`).
+    pub(super) fn is_text_array(&self, ty: SourceType, length: usize) -> bool {
+        let SourceType::Array { id } = ty else {
             return false;
         };
-        let schema = self.module.instances[id as usize].schema();
-        let fields = &self.module.layouts[schema].schema.fields;
-        fields.len() == 2
-            && fields[1].length == Some(0)
-            && fields[1].borrow == Some(BorrowKind::Shared)
-            && fields[0].borrow.is_none()
+        let instance = &self.module.instances[id as usize];
+        matches!(instance.head, CheckedSourceInstanceHead::Array { extent } if extent as usize == length)
+            && self.domain_bounds_of(instance.arguments[0])
+                == Some((I256::ZERO, I256::from(255u32)))
     }
 
-    pub(super) fn text_as_bytes(
+    /// The bytes of a text literal as an array of them, `[Byte; 14]` for `'os.darwin.exit'`, when
+    /// `template` is an array of bytes (of any length, or of a number parameter's): what a call
+    /// infers its number parameter from.
+    pub(super) fn text_array_type(
         &mut self,
         text: Value,
-        expected: SourceType,
-    ) -> Result<Option<Value>> {
-        let SourceType::Aggregate { id } = expected else {
+        template: SourceType,
+    ) -> Result<Option<SourceType>> {
+        let (Some(length), SourceType::Array { id }) = (literal_length(text), template) else {
             return Ok(None);
         };
-        let schema = self.module.instances[id as usize].schema();
-        let fields = &self.module.layouts[schema].schema.fields;
-        let shaped = fields.len() == 2
-            && fields[1].length == Some(0)
-            && fields[1].borrow == Some(BorrowKind::Shared)
-            && fields[0].borrow.is_none();
-        if !shaped {
+        let instance = &self.module.instances[id as usize];
+        if !matches!(
+            instance.head,
+            CheckedSourceInstanceHead::Array { .. } | CheckedSourceInstanceHead::Sized
+        ) {
             return Ok(None);
         }
-        // Only a literal carries its length.
-        let Some((length, _)) = text
-            .integer_domain
-            .filter(|(low, high)| low == high && *low == text.lower)
-        else {
-            return Err(SourceCheckError::Type);
-        };
-        let typed = self.instance_fields(id)?;
-        let (SourceType::Array { .. }, true) = (typed[1], true) else {
-            return Err(SourceCheckError::Type);
-        };
-        let (element, _) = self.array_layout(typed[1])?;
-        // Bytes: a domain over 0 to 255.
+        let element = instance.arguments[0];
         if self.domain_bounds_of(element) != Some((I256::ZERO, I256::from(255u32))) {
-            return Err(SourceCheckError::Type);
+            return Ok(None);
         }
-        let mut count = Value::integer(length, length);
-        count = self.ensure_identity(count)?;
-        let mut data = self.fresh_value(typed[1])?;
+        let length = u32::try_from(length.as_u64()).map_err(|_| SourceCheckError::Budget)?;
+        self.array_type(element, length).map(Some)
+    }
+
+    /// An argument viewed as its parameter's type `expected`. A text literal lent `ref` where an
+    /// array of bytes is wanted is the array of its bytes; given or lent `mut`, it would be
+    /// written, and its bytes are read-only.
+    pub(super) fn argument_as(
+        &mut self,
+        value: Value,
+        expected: SourceType,
+        passing: calls::Passing,
+    ) -> Result<Value> {
+        if self.text_array_type(value, expected)?.is_some() {
+            if passing != calls::Passing::Ref {
+                let detail = "a text's bytes are read-only: a text is an array of them only where it is lent `ref`".to_owned();
+                return Err(self.explain(SourceCheckError::Type, detail));
+            }
+            if let Some(array) = self.text_as_array(value, expected)? {
+                return Ok(array);
+            }
+        }
+        self.view_as(value, expected)
+    }
+
+    /// A text literal where an array of exactly its bytes is wanted: those bytes, read-only.
+    fn text_as_array(&mut self, text: Value, expected: SourceType) -> Result<Option<Value>> {
+        let Some(wanted) = self.text_array_type(text, expected)? else {
+            return Ok(None);
+        };
+        if wanted != expected {
+            return Ok(None);
+        }
+        let mut data = self.fresh_value(expected)?;
         let owner = data.owner.ok_or(SourceCheckError::Type)?;
-        self.proof.owners[owner].extent = count.identity;
         self.proof.owners[owner].passing = calls::Passing::Ref;
         data.borrow = None;
-        let view = self.pack_indexed(schema, Some(expected), vec![0, 1], vec![count, data])?;
-        // The length goes into the view's domain: one conversion, as the recorder makes it.
         self.count_conversion();
-        Ok(Some(view))
+        Ok(Some(data))
     }
+}
+
+/// The length of the text literal `text`, which only a literal carries.
+fn literal_length(text: Value) -> Option<I256> {
+    if text.ty != SourceType::Text {
+        return None;
+    }
+    let (length, _) = text
+        .integer_domain
+        .filter(|(low, high)| low == high && *low == text.lower)?;
+    Some(length)
 }

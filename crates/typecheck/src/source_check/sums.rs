@@ -14,8 +14,8 @@ const PATTERN_NESTING_MAX: usize = 8;
 pub(super) struct ValidationState<'a> {
     pub(super) names: Vec<(&'a str, Value)>,
     pub(super) owners: Vec<aggregates::Owner>,
-    pub(super) facts: Vec<(u32, BinaryOperator, u32)>,
-    pub(super) scalars: Vec<(u32, I256, I256)>,
+    pub(super) facts: scalars::Facts,
+    pub(super) scalars: scalars::Scalars,
     pub(super) integer_guards: Vec<(u32, I256)>,
     pub(super) multiples: Vec<(u32, I256)>,
     pub(super) next_identity: u32,
@@ -42,11 +42,44 @@ impl<'a> ProofState<'a> {
         self.integer_guards = state.integer_guards;
         self.multiples = state.multiples;
         self.next_identity = state.next_identity;
-        // Identities are reused after a restore: equations about the ones made since are gone.
+        // Identities are reused after a restore: equations about the ones made since are gone,
+        // but for the numbers lengths are given, which are the function's wherever first written.
         let next = self.next_identity;
+        let lengths = self.length_identities();
         self.definitions
             .retain(|definition| definition.result < next);
+        self.sums
+            .retain(|sum| sum.result < next || lengths.contains(&sum.result));
         self.layout_ids.retain(|(_, _, identity)| *identity < next);
+        self.keep_lengths();
+    }
+
+    fn length_identities(&self) -> Vec<u32> {
+        let written = self.generics.len();
+        self.numbers
+            .iter()
+            .filter(|number| number.index as usize >= written)
+            .filter_map(|number| number.value.and_then(|value| value.identity))
+            .collect()
+    }
+
+    /// After scalars were put back: the number each length is given keeps its interval, and its
+    /// identity is never given to another number.
+    pub(super) fn keep_lengths(&mut self) {
+        let written = self.generics.len();
+        for number in &self.numbers {
+            let Some(identity) = number.value.and_then(|value| value.identity) else {
+                continue;
+            };
+            if (number.index as usize) < written {
+                continue;
+            }
+            if !self.scalars.contains(identity) {
+                self.scalars.insert(identity, number.lower, number.upper);
+                self.scalars.unsettle(identity);
+            }
+            self.next_identity = self.next_identity.max(identity.saturating_add(1));
+        }
     }
 }
 
@@ -2056,6 +2089,7 @@ impl<'a> Checker<'a> {
         let previous = self.inferred_override.take();
         let reached = std::mem::take(&mut self.reached);
         let unreached = std::mem::take(&mut self.unreached);
+        let lengths = std::mem::take(&mut self.function_lengths);
         let mut checked = self.function_worlds_once(binding, parameters_max);
         if checked.is_ok() {
             checked = match self.joined_inferred_result(binding) {
@@ -2069,6 +2103,7 @@ impl<'a> Checker<'a> {
         }
         self.inferred_results = outer;
         self.inferred_override = previous;
+        self.function_lengths = lengths;
         self.report_unreached();
         self.reached = reached;
         self.unreached = unreached;
@@ -2126,6 +2161,7 @@ impl<'a> Checker<'a> {
             self.replay.begin_world();
             let (parameters, result) = self.function(binding, parameters_max)?;
             let outcome = self.publish_function(binding, parameters, result)?;
+            self.function_lengths.clone_from(&self.proof.lengths);
             if let Some(function) = &mut function {
                 // Static validation may explore hypothetical nested sum fields.
                 // Those choices can repeat a real outcome, but cannot add one.
@@ -2294,11 +2330,6 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn view_as(&mut self, mut value: Value, expected: SourceType) -> Result<Value> {
-        if value.ty == SourceType::Text
-            && let Some(view) = self.text_as_bytes(value, expected)?
-        {
-            return Ok(view);
-        }
         // A number going where a union holds numbers becomes its number case: the range's own
         // type is not kept, only its value.
         if let SourceType::Sum { id } = expected
@@ -3431,9 +3462,38 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// A case over compile-time text. Which text the subject is is not known to the checker (the
-    /// recorder knows it and picks the arm), so every arm is a possible world and each is checked.
-    /// Text is an open set, so the last arm is `else`.
+    /// The text `subject` is, when it names a constant another module worked out: a function of
+    /// no parameters whose body, brought in with it, gives text. A constant of this module has no
+    /// body while this module's bodies are checked, so its text is not known here.
+    fn known_text(&mut self, subject: &'a Expression) -> Result<Option<String>> {
+        let Expr::Name(name) = &subject.value else {
+            return Ok(None);
+        };
+        if self.local_position(name)?.is_some() {
+            return Ok(None);
+        }
+        let Some(function) = self.lookup_symbol(name, true)? else {
+            return Ok(None);
+        };
+        let own = self.module.functions.len() - self.module.imported.len();
+        let Some(interface) = self.module.functions[function].clone() else {
+            return Ok(None);
+        };
+        if function < own || !interface.parameters.is_empty() {
+            return Ok(None);
+        }
+        let (value, spent) = self.fold_call(function, &interface, &[], &[]);
+        self.charge(spent)?;
+        Ok(match value {
+            Some(eval::Evaluated::Text(text)) => Some(text),
+            _ => None,
+        })
+    }
+
+    /// A case over compile-time text. Text is an open set, so the last arm is `else`. Where the
+    /// subject's text is known (`known_text`), its arm is the one that runs. Otherwise which
+    /// text it is is not known to the checker (the recorder knows it and picks the arm), so
+    /// every arm is a possible world and each is checked.
     fn text_match_tasks(
         &mut self,
         case: &'a MatchExpression,
@@ -3486,18 +3546,14 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Type);
         }
         self.charge(arms.len())?;
-        // `when #target.triple is ...`: the target is known, so one arm runs. The others are still
-        // checked, as code that never runs on this target (their conversions are not the body's).
-        if let Expr::Member { base, name } = &case.subject.value
-            && matches!(&base.value, Expr::Query { .. })
-            && name.value == "triple"
-        {
-            let triple = self.target.to_string();
+        // The text is known, so one arm runs. The others are still checked, as code that never
+        // runs in this build (their conversions are not the body's).
+        if let Some(known) = self.known_text(&case.subject)? {
             let mut taken = None;
             for (position, arm) in arms.iter().enumerate() {
                 let matches = match &arm.pattern.value {
                     MatchPattern::Text(literal) => {
-                        quoted(self.span(literal.span_id)?).is_some_and(|text| text == triple)
+                        quoted(self.span(literal.span_id)?).is_some_and(|text| text == known)
                     }
                     _ => false,
                 };
@@ -4526,8 +4582,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `base.value`: the active variant's literal, as an integer or a text whose byte length is
-    /// known (so it may become a byte view, as a literal does).
+    /// `base.value`: the active variant's literal, as an integer or a text.
     pub(super) fn discriminant_value(
         &mut self,
         expression: &'a Expression,
@@ -4555,14 +4610,7 @@ impl<'a> Checker<'a> {
             .ok_or(SourceCheckError::Type)?;
         match value {
             Discriminant::Integer(number) => Ok(Value::integer(number, number)),
-            Discriminant::Text(text) => {
-                self.charge(text.len() + 1)?;
-                let mut value = self.fresh_value(SourceType::Text)?;
-                let length = I256::from(text.len() as u64);
-                (value.lower, value.upper, value.integer_domain) =
-                    (length, length, Some((length, length)));
-                Ok(value)
-            }
+            Discriminant::Text(_) => self.fresh_value(SourceType::Text),
         }
     }
 }

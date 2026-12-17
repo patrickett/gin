@@ -600,6 +600,7 @@ impl<'a> Checker<'a> {
         self.proof.names = names;
         self.proof.facts = facts;
         self.proof.scalars = scalars;
+        self.proof.keep_lengths();
         self.proof.integer_guards = guards;
         self.proof.assignable = assignable;
         self.forget_named(Some(&modified))?;
@@ -804,18 +805,15 @@ impl<'a> Checker<'a> {
             self.proof.result_sources.len(),
         );
         // Its choices are its own, so the replay of the real code is not disturbed.
-        let choices = std::mem::take(&mut self.replay.choices);
-        let flags = std::mem::take(&mut self.replay.outcome_flags);
-        let cursor = std::mem::replace(&mut self.replay.choice_cursor, 0);
+        let path = self.replay.set_aside();
         let result = check(self);
-        self.replay.choices = choices;
-        self.replay.outcome_flags = flags;
-        self.replay.choice_cursor = cursor;
+        self.replay.resume(path);
         self.proof.names = names;
         self.proof.assignable = assignable;
         self.proof.owners = owners;
         self.proof.facts = facts;
         self.proof.scalars = scalars;
+        self.proof.keep_lengths();
         self.proof.integer_guards = guards;
         self.conversions_checked = checked;
         self.conversion_events.truncate(events);

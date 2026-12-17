@@ -208,6 +208,7 @@ fn check_files(
     checker.resolve_aliases()?;
     let graph = checker.call_graph(&bindings)?;
     checker.check_bodies(&bindings, &graph, limits.parameters_max)?;
+    checker.fold_constants(&bindings)?;
     checker.entry_contract(&bindings)?;
     checker.fold_codes(&bindings, dependencies)?;
     let traits = checker.exported_traits(files.len(), name)?;
@@ -286,37 +287,19 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn lookup_symbol(&mut self, name: &'a str, function: bool) -> Result<Option<usize>> {
-        // A replay sees the same immutable source strings. Pointer keys are local
-        // to this checker and never occur in a published dependency capsule.
-        let key = (name.as_ptr() as usize, name.len(), function);
-        let cached = if let Some(cache) = &self.replay.symbol_cache {
-            let count = cache.len();
-            self.charge((usize::BITS - count.leading_zeros()) as usize + 1)?;
-            Some(
-                self.replay
-                    .symbol_cache
-                    .as_ref()
-                    .unwrap()
-                    .binary_search_by_key(&key, |entry| entry.0),
-            )
-        } else {
-            None
-        };
-        if let Some(Ok(index)) = cached {
-            return Ok(self.replay.symbol_cache.as_ref().unwrap()[index].1);
-        }
         let symbol = self.source_symbol(name)?;
+        let key = (symbol, function);
+        if let Some(cache) = &self.replay.symbol_cache
+            && let Some(found) = cache.get(&key)
+        {
+            return Ok(*found);
+        }
         let result = match self.indexed_symbol(symbol, function)? {
             Some(found) => found,
             None => self.searched_symbol(name, function)?,
         };
-        if let Some(Err(index)) = cached {
-            self.charge(self.replay.symbol_cache.as_ref().unwrap().len() + 1)?;
-            self.replay
-                .symbol_cache
-                .as_mut()
-                .unwrap()
-                .insert(index, (key, result));
+        if let Some(cache) = &mut self.replay.symbol_cache {
+            cache.insert(key, result);
         }
         Ok(result)
     }
@@ -367,7 +350,6 @@ impl<'a> Checker<'a> {
         count: usize,
         dependencies: &[&CheckedSourceModule],
     ) -> Result<CheckedSourceModule> {
-        let register_bits = self.register_bits()?;
         let interface_instances = self.compact_instances()?;
         self.charge(
             self.module.layouts.len()
@@ -459,7 +441,6 @@ impl<'a> Checker<'a> {
                 notes: self.module.notes,
                 declines,
                 folds,
-                register_bits,
             },
             layouts: self.module.layouts,
             accessors: self.accessors.clone(),

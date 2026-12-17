@@ -294,6 +294,18 @@ fn dependency_callees_survive_read_write_read() {
 }
 
 #[test]
+fn a_bodys_number_parameters_survive_read_write_read() {
+    let text = "#unrestricted\nByte is in 0 to 255\n\nsize(n in 1 to 9, words ref [Byte; n]) in 1 to 9: n\n\nwide(a in 1 to 9, b in 1 to 9, c in 1 to 9, x ref [Byte; a], y ref [Byte; b], z ref [Byte; c]) [Byte; c + 7]: [0 as Byte; c + 7]\n";
+    let base = module("base", text, &[]);
+    let identity = identity(base_id(), &[]);
+    let bytes = write_artifact(&base, &identity).unwrap();
+    let read = ArtifactReader::new()
+        .read(&bytes, &expectation(&identity))
+        .unwrap();
+    assert_eq!(write_artifact(&read, &identity).unwrap(), bytes);
+}
+
+#[test]
 fn the_same_module_gives_the_same_bytes() {
     let base = module("base", BASE, &[]);
     let identity = identity(base_id(), &[]);

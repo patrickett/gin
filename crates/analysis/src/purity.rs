@@ -154,8 +154,10 @@ impl Facts<'_> {
                 | CheckedSourceBodyKind::NumberParameter { .. }
                 | CheckedSourceBodyKind::TextBytes { .. } => {}
                 CheckedSourceBodyKind::SubArray { base, start } => pending.extend([*base, *start]),
-                CheckedSourceBodyKind::RepeatArray { element, .. } => pending.push(*element),
+                CheckedSourceBodyKind::RepeatArray { element, .. }
+                | CheckedSourceBodyKind::RepeatSized { element, .. } => pending.push(*element),
                 CheckedSourceBodyKind::ArrayLiteral { elements } => pending.extend(elements),
+                CheckedSourceBodyKind::TextEqual { left, right } => pending.extend([*left, *right]),
                 CheckedSourceBodyKind::Load { .. }
                 | CheckedSourceBodyKind::ElementBorrow { .. }
                 | CheckedSourceBodyKind::Store { .. } => return true,

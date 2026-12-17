@@ -433,23 +433,20 @@ impl<'a> Checker<'a> {
         let Some(identity) = variable.identity else {
             return Ok(());
         };
-        // Identities are handed out in order, so the scalars are sorted by them.
-        self.charge((usize::BITS - self.proof.scalars.len().leading_zeros()) as usize + 1)?;
-        if let Ok(position) = self
-            .proof
-            .scalars
-            .binary_search_by_key(&identity, |(candidate, _, _)| *candidate)
-        {
-            let entry = &mut self.proof.scalars[position];
-            if entry.1 == number && entry.1 < entry.2 {
-                entry.1 = number
+        self.charge(1)?;
+        if let Some(entry) = self.proof.scalars.get_mut(identity) {
+            if entry.0 == number && entry.0 < entry.1 {
+                entry.0 = number
                     .checked_add(I256::ONE)
                     .ok_or(SourceCheckError::Type)?;
-            } else if entry.2 == number && entry.1 < entry.2 {
-                entry.2 = number
+            } else if entry.1 == number && entry.0 < entry.1 {
+                entry.1 = number
                     .checked_sub(I256::ONE)
                     .ok_or(SourceCheckError::Type)?;
+            } else {
+                return Ok(());
             }
+            self.proof.scalars.unsettle(identity);
         }
         Ok(())
     }

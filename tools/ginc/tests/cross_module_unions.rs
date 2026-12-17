@@ -17,11 +17,12 @@ const DRIVER: &str = "
 use os.darwin exit, seek
 
 #entry
-start():
+start() in 0 to 255:
     end: seek(0, 0, 2)
     asked: end.value
     value: run(asked % 10)
     when asked < 10 then exit(value % 256) else exit(value / 256)
+    0
 ";
 
 /// `app.run(n)` for each `n` in `0..10`, with `library` as module `lib.util`.

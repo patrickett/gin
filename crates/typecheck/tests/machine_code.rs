@@ -2,8 +2,8 @@
 //! against the function type; its code is an array folded while compiling, whose memory image
 //! is an object file that defines it. What is in the file is the linker's to judge.
 use typecheck::{
-    CheckedSourceFile, Limits, MachineCode, SourceCheckError, SourceCheckFailure,
-    check_file_diagnostic,
+    CheckedSourceFile, CheckedSourceModule, Limits, MachineCode, SourceCheckError,
+    SourceCheckFailure, check_file_diagnostic, check_module,
 };
 
 fn run(text: &str) -> Result<CheckedSourceFile, SourceCheckFailure> {
@@ -67,6 +67,50 @@ exit: words() as (status Word)
             units: vec![0xD2800030, 0xD65F03C0],
         })
     );
+}
+
+/// `code` runs in three modules, each with types of its own before `Shape`'s cases.
+#[test]
+fn a_union_case_is_the_same_one_in_every_module_the_code_runs_in() {
+    let module = |name: &str, text: &str, dependencies: &[&CheckedSourceModule]| {
+        let source = parser::parse_strict(text).expect("valid syntax");
+        check_module(name, &source, dependencies, Limits::default()).expect(text)
+    };
+    let last = module("app.last", "same(n in 0 to 9) in 0 to 9: n\n", &[]);
+    let shape = "\
+use app.last same
+#unrestricted
+Shape is .Round or .Square or .Flat
+#unrestricted
+Byte is in 0 to 255
+number(shape Shape) in 0 to 9:
+    when shape is
+        .Round then 1
+        .Square then 2
+        .Flat then 3
+code(shape Shape) [Byte; 2]: [same(number(shape)), 7]
+";
+    let shape = module("app.shape", shape, &[&last]);
+    for (case, number) in [("Round", 1), ("Square", 2), ("Flat", 3)] {
+        let text = format!(
+            "\
+use app.last same
+use app.shape Shape, code
+#unrestricted
+Own has
+    left in 0 to 9
+pick() Shape: .{case}
+#unchecked
+run: code(pick()) as ()
+f(it Own) in 0 to 9: same(it.left)
+"
+        );
+        let checked = module("app.main", &text, &[&last, &shape]);
+        let functions = &checked.checked().functions;
+        let run = functions.iter().find(|function| function.name == "run");
+        let code = run.and_then(|function| function.code.as_ref());
+        assert_eq!(code.expect("code").units, [number, 7], "{case}");
+    }
 }
 
 #[test]

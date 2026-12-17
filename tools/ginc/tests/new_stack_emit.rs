@@ -326,12 +326,20 @@ fn a_two_module_package_links_into_an_executable_with_the_entry_status() {
 }
 
 #[test]
-fn a_unit_entry_exits_zero() {
-    let directory = package(&[("main.gin", "#entry\nstart():\n    return\n")]);
+fn the_system_starts_the_entry_itself_with_the_arguments() {
+    let directory = package(&[(
+        "main.gin",
+        "#entry\nstart(count in 0 to 2147483647, words in 0 to 18446744073709551615, environment in 0 to 18446744073709551615) in 0 to 255:\n    when words = 0 or environment = 0 then 255 else count % 256\n",
+    )]);
     let program = directory.path().join("program");
     let output = exe_command(directory.path(), &program).output().unwrap();
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(Command::new(&program).status().unwrap().code(), Some(0));
+    let status = Command::new(&program).args(["a", "b"]).status().unwrap();
+    assert_eq!(status.code(), Some(3));
+    let symbols = Command::new("nm").arg(&program).output().unwrap();
+    let symbols = String::from_utf8(symbols.stdout).unwrap();
+    assert!(symbols.contains(" _app.start\n"), "{symbols}");
+    assert!(!symbols.contains(" _main\n"), "{symbols}");
 }
 
 const NUMERIC: &str = "\
@@ -454,7 +462,7 @@ fn an_entry_outside_the_root_module_is_rejected() {
 
 #[test]
 fn an_executable_goes_to_the_default_output_and_needs_a_package_directory() {
-    let directory = package(&[("main.gin", "#entry\nstart():\n    return\n")]);
+    let directory = package(&[("main.gin", "#entry\nstart() in 0 to 255: 0\n")]);
     let without_output = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "exe"])
         .arg(directory.path())
@@ -462,7 +470,7 @@ fn an_executable_goes_to_the_default_output_and_needs_a_package_directory() {
         .unwrap();
     assert!(without_output.status.success(), "{without_output:?}");
     assert!(directory.path().join("target/debug/app").is_file());
-    let (single, file) = fixture("#entry\nstart():\n    return\n");
+    let (single, file) = fixture("#entry\nstart() in 0 to 255: 0\n");
     let program = single.path().join("program");
     let output = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "exe", "--output"])
@@ -665,8 +673,8 @@ fn a_read_and_a_write_through_an_address_lower_to_typed_llvm_memory_operations()
     assert!(!stdout.contains("llvm.load") && !stdout.contains("llvm.store"));
 }
 
-/// The kernel-call pattern of `core.target.kernel` (a domain result chosen by the target, each arm
-/// a call of code), written out so it is a fixture and not the library.
+/// The kernel-call pattern (a domain result chosen by `core.target`'s triple, each arm a call of
+/// code), written out so it is a fixture and not the library.
 const KERNEL_PATTERN: &str = include_str!("fixtures/kernel_pattern.gin");
 
 /// A package whose program is `main`, with `core` and `os` beside it.
@@ -693,7 +701,8 @@ fn package_with_os(main: &str) -> tempfile::TempDir {
 
 #[test]
 fn a_target_chosen_domain_result_calls_the_code_of_its_target() {
-    let source = format!("{KERNEL_PATTERN}\n#entry\nmain:\n    got: send(1, 0, 0)\n    return\n");
+    let source =
+        format!("{KERNEL_PATTERN}\n#entry\nmain() in 0 to 255:\n    got: send(1, 0, 0)\n    0\n");
     let directory = package_with_os(&source);
     let output = command(directory.path()).output().unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -715,7 +724,7 @@ fn a_built_executable_reads_stdin_and_writes_it_back_through_the_wrappers() {
     // standing in for a pipe.
     let reserve = "#unchecked\nreserve_darwin: import('app.reserve_darwin', 'mmap')\n    as (address Address, length Size, protection Size, flags Size, file Size, offset Size) Address\n";
     let source = format!(
-        "{KERNEL_PATTERN}\n{reserve}\n#entry\nmain:\n    address: reserve_darwin(0, 64, 3, 4098, 18446744073709551615, 0)\n    got: receive(0, address, 16)\n    echoed: send(1, address, 4)\n    return\n"
+        "{KERNEL_PATTERN}\n{reserve}\n#entry\nmain() in 0 to 255:\n    address: reserve_darwin(0, 64, 3, 4098, 18446744073709551615, 0)\n    got: receive(0, address, 16)\n    echoed: send(1, address, 4)\n    0\n"
     );
     let directory = package_with_os(&source);
     let executable = directory.path().join("echo");

@@ -4,7 +4,7 @@
 //! `a to b` are range values, a type argument takes one (`Range(domain of Byte)`), and the
 //! library writes `min` and `max` itself. The one primitive it offers for that is the pattern
 //! a range is written as: `lower to upper := domain of Byte` binds the integers the range
-//! starts and ends at, known at check time, like `#target.register_bits`.
+//! starts and ends at, known at check time.
 //!
 //! Inside a generic body `r` is not known, so each end is some value of `r` (it is in the
 //! range). A function whose whole body takes one end of a range parameter is marked, so a call

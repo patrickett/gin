@@ -9,7 +9,8 @@
 //!   claims already record (`facts`: `a < b`, `a <= b`, `a = b`), the interval of each identity
 //!   (`scalars`), and **definitions** (`defs`): when `a + b` or `a - b` is computed and either
 //!   side is already related to something, the result gets an identity `r` and the equation
-//!   `r = a + b` is recorded.
+//!   `r = a + b` is recorded; `c * a` with `c` a constant is `r = c * a`. A **sum** defines a
+//!   number by several at once: the length `361 + n + m` of an array is `r = 361 + n + m`.
 //! * **Claims** become facts the same way: `first + count <= max` on a field is the definition
 //!   of `r = first + count` and the interval `r <= max`. A claim that is destructured with its
 //!   record keeps its identities, so it is still a fact about the same numbers afterwards; a
@@ -47,6 +48,14 @@ pub(super) struct Definition {
     pub multiply: bool,
     /// `result = constant - left` (a constant minus a number): the two sum to the constant.
     pub reflect: bool,
+}
+
+/// `result = constant + sum(coefficient * identity)`: a number worked out from several others.
+#[derive(Clone, Debug)]
+pub(super) struct Sum {
+    pub result: u32,
+    pub constant: i128,
+    pub terms: Vec<(u32, i128)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -95,7 +104,26 @@ impl<'a> Checker<'a> {
             .proof
             .facts
             .iter()
-            .any(|(l, _, r)| *l == identity || *r == identity))
+            .any(|(l, _, r)| *l == identity || *r == identity)
+            || self.proof.sums.iter().any(|sum| {
+                sum.result == identity || sum.terms.iter().any(|(term, _)| *term == identity)
+            }))
+    }
+
+    /// `result = constant + sum(coefficient * identity)`, for good.
+    pub(super) fn define_sum(
+        &mut self,
+        result: u32,
+        constant: i128,
+        terms: Vec<(u32, i128)>,
+    ) -> Result<()> {
+        self.charge(terms.len() + 1)?;
+        self.proof.sums.push(Sum {
+            result,
+            constant,
+            terms,
+        });
+        Ok(())
     }
 
     /// `result` is `left + right` or `left - right` (already worked out as an interval): when
@@ -184,7 +212,9 @@ impl<'a> Checker<'a> {
             }
         }
         loop {
-            self.charge(self.proof.definitions.len() + self.proof.facts.len() + 1)?;
+            self.charge(
+                self.proof.definitions.len() + self.proof.facts.len() + self.proof.sums.len() + 1,
+            )?;
             let before = variables.len();
             let mut found: Vec<u32> = Vec::new();
             for d in &self.proof.definitions {
@@ -196,9 +226,15 @@ impl<'a> Checker<'a> {
                     found.extend(ids);
                 }
             }
-            for (l, _, r) in &self.proof.facts {
+            for (l, _, r) in self.proof.facts.iter() {
                 if variables.contains(l) || variables.contains(r) {
                     found.extend([*l, *r]);
+                }
+            }
+            for sum in &self.proof.sums {
+                let ids = std::iter::once(sum.result).chain(sum.terms.iter().map(|(id, _)| *id));
+                if ids.clone().any(|id| variables.contains(&id)) {
+                    found.extend(ids);
                 }
             }
             for id in found {
@@ -228,7 +264,7 @@ impl<'a> Checker<'a> {
         };
         self.charge(variables.len() * 2)?;
         for (index, id) in variables.iter().enumerate() {
-            if let Some((_, lower, upper)) = self.proof.scalars.iter().find(|(s, _, _)| s == id) {
+            if let Some((lower, upper)) = self.proof.scalars.get(*id) {
                 if let Some(upper) = upper.to_i128() {
                     rows.push(row(&[(index, 1)], upper));
                 }
@@ -245,8 +281,13 @@ impl<'a> Checker<'a> {
                 continue;
             };
             if d.multiply {
-                // A product gives elimination no row (a constant factor would be linear, but
-                // that is not built); it is remembered so the same product is the same number.
+                // A product of two numbers gives elimination no row; it is remembered so the same
+                // product is the same number. A constant factor is linear: result - c * left = 0.
+                if let Operand::Constant(c) = d.right {
+                    let negated = c.checked_neg().ok_or(SourceCheckError::Overflow)?;
+                    rows.push(row(&[(result, 1), (left, negated)], 0));
+                    rows.push(row(&[(result, -1), (left, c)], 0));
+                }
                 continue;
             }
             match d.right {
@@ -277,7 +318,40 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        for (l, operator, r) in &self.proof.facts {
+        for sum in &self.proof.sums {
+            let Some(result) = at(sum.result) else {
+                continue;
+            };
+            let mut entries = vec![(result, 1)];
+            for (id, coefficient) in &sum.terms {
+                let Some(index) = at(*id) else {
+                    continue;
+                };
+                entries.push((
+                    index,
+                    coefficient
+                        .checked_neg()
+                        .ok_or(SourceCheckError::Overflow)?,
+                ));
+            }
+            if entries.len() != sum.terms.len() + 1 {
+                continue;
+            }
+            // result - sum(coefficient * x) = constant
+            let negated = entries
+                .iter()
+                .map(|(i, c)| Some((*i, c.checked_neg()?)))
+                .collect::<Option<Vec<_>>>()
+                .ok_or(SourceCheckError::Overflow)?;
+            rows.push(row(&entries, sum.constant));
+            rows.push(row(
+                &negated,
+                sum.constant
+                    .checked_neg()
+                    .ok_or(SourceCheckError::Overflow)?,
+            ));
+        }
+        for (l, operator, r) in self.proof.facts.iter() {
             let (Some(l), Some(r)) = (at(*l), at(*r)) else {
                 continue;
             };

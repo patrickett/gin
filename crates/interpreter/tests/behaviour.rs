@@ -110,6 +110,25 @@ fn an_unknown_function_and_a_wrong_arity_are_refused() {
 }
 
 #[test]
+fn an_entry_that_takes_what_the_system_gives_is_not_run() {
+    let source = "#entry\nstart(count in 0 to 2147483647) in 0 to 255: count % 256\n";
+    let outcome = with_big_stack(move || {
+        let program = Program::from_source(source).expect("the program checks");
+        Interpreter::new(&program)
+            .run_entry()
+            .map(|outcome| outcome.value)
+    });
+    assert!(matches!(
+        outcome,
+        Err(Error::Arity {
+            expected: 1,
+            given: 0,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn an_argument_outside_its_domain_is_refused() {
     let source = "f(n in 0 to 9) in 0 to 9: return n\n";
     assert!(matches!(
@@ -245,12 +264,49 @@ fn raw_memory_is_refused_by_name_until_memory_is_byte_addressed() {
     }
 }
 
+fn byte(source: &str) -> String {
+    format!("{:?}", call(source, "f", &[]))
+}
+
 #[test]
-fn a_target_choice_records_the_arm_of_its_target_and_an_unknown_target_takes_else() {
-    // A domain result chosen by the target: the arms for other targets are checked but are not the
-    // body, so the conversions the body records are those of the arm that runs. On a target none
-    // of the arms names, `else` runs.
-    let source = "#unrestricted\nResult is in -100 to 100\npick() Result: return when #target.triple is\n    'no-such-a' then 1\n    'no-such-b' then 2\n    else 3\n";
+fn a_call_handed_an_array_reads_it_where_it_stands() {
+    let read = format!("{MEMORY}read(source ref [Byte; 8]) Byte: deref source.[0]\n");
+    let before = format!(
+        "{read}f() Byte:\n    table: [0 as Byte; 8]\n    seen: read(table)\n    table.[0] :: 3\n    seen\n"
+    );
+    assert!(
+        byte(&before).contains("fields: [Integer(0)]"),
+        "{}",
+        byte(&before)
+    );
+    let after = format!(
+        "{read}f() Byte:\n    table: [0 as Byte; 8]\n    table.[0] :: 3\n    seen: read(table)\n    seen\n"
+    );
+    assert!(
+        byte(&after).contains("fields: [Integer(3)]"),
+        "{}",
+        byte(&after)
+    );
+}
+
+#[test]
+fn a_loop_that_only_writes_runs_and_sees_its_counter() {
+    let source = format!(
+        "{MEMORY}f() Byte:\n    table: [0 as Byte; 8]\n    for i in 0 to 7 do\n        table.[i] :: (i + 1) as Byte\n    deref table.[5]\n"
+    );
+    assert!(
+        byte(&source).contains("fields: [Integer(6)]"),
+        "{}",
+        byte(&source)
+    );
+}
+
+#[test]
+fn a_choice_by_text_records_the_arm_of_its_text_and_an_unnamed_text_takes_else() {
+    // A domain result chosen by a text known while compiling: the other arms are checked but are
+    // not the body, so the conversions the body records are those of the arm that runs. For a
+    // text none of the arms names, `else` runs.
+    let source = "machine := 'plain'\n#unrestricted\nResult is in -100 to 100\npick() Result: return when machine is\n    'no-such-a' then 1\n    'no-such-b' then 2\n    else 3\n";
     let answer = format!("{:?}", call(source, "pick", &[]));
     assert!(answer.contains("fields: [Integer(3)]"), "{answer}");
 }

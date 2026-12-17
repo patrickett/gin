@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use typecheck::{
     AggregateKind, CheckedSourceBody, CheckedSourceBodyKind, CheckedSourceCallee,
     CheckedSourceFile, CheckedSourceFunction, CheckedSourceInstance, CheckedSourceInstanceHead,
-    CheckedSourceModule, SourceType,
+    CheckedSourceModule, Length, SourceType,
 };
 
 /// What instantiation may cost. A generic function itself has no size; each instance does.
@@ -84,6 +84,10 @@ impl<'a> Program<'a> {
         Self {
             modules: modules.into_iter().collect(),
         }
+    }
+
+    pub fn modules(&self) -> &[&'a CheckedSourceModule] {
+        &self.modules
     }
 
     pub fn module(&self, name: &str) -> Option<&'a CheckedSourceModule> {
@@ -163,6 +167,23 @@ fn spell_all(types: &[MonoType]) -> String {
         .map(MonoType::spell)
         .collect::<Vec<_>>()
         .join(",")
+}
+
+/// `arguments`, the written ones a call gives, then the number each length is for them.
+fn with_lengths(arguments: &[MonoType], lengths: &[Length]) -> Option<Vec<MonoType>> {
+    let number = |index: u32| match arguments.get(index as usize)? {
+        MonoType::Integer(SourceType::Integer { lower, upper }) if lower == upper => Some(*lower),
+        _ => None,
+    };
+    let mut all = arguments.to_vec();
+    for length in lengths {
+        let value = length.value(number)?;
+        all.push(MonoType::Integer(SourceType::Integer {
+            lower: value,
+            upper: value,
+        }));
+    }
+    Some(all)
 }
 
 /// One function applied to concrete type arguments.
@@ -692,6 +713,8 @@ impl<'a> World<'a> {
         function.name = symbol;
         function.type_parameters.clear();
         function.type_bounds.clear();
+        function.lengths.clear();
+        function.number_ranges.clear();
         self.file.functions.push(function);
         self.file.bodies.push(None);
         self.instances.insert(key.clone(), at);
@@ -750,10 +773,14 @@ impl<'a> World<'a> {
         };
         let chain_text = self.chain_of(&requester);
         let chain = move || chain_text.clone();
-        let parameters =
-            self.translate_all(module, &template.parameters, &key.arguments, &chain)?;
-        let result = self.translate(module, template.result, &key.arguments, &chain)?;
-        let rewritten = self.rewrite_body(module, body, &key.arguments, &requester)?;
+        let arguments =
+            with_lengths(&key.arguments, &body.lengths).ok_or_else(|| MonoError::Unsupported {
+                what: "a length that is not a number for these arguments".to_owned(),
+                chain: chain(),
+            })?;
+        let parameters = self.translate_all(module, &template.parameters, &arguments, &chain)?;
+        let result = self.translate(module, template.result, &arguments, &chain)?;
+        let rewritten = self.rewrite_body(module, body, &arguments, &requester)?;
         self.file.functions[index].parameters = parameters;
         self.file.functions[index].result = result;
         self.file.bodies[index] = Some(rewritten);
@@ -782,6 +809,7 @@ impl<'a> World<'a> {
         let chain_text = self.chain_of(requester);
         let chain = move || chain_text.clone();
         let mut rewritten = body.clone();
+        rewritten.lengths.clear();
         for (id, expr) in body.expressions.iter().enumerate() {
             let ty = self.translate(frame, expr.ty, arguments, &chain)?;
             let out = &mut rewritten.expressions[id];
@@ -842,6 +870,28 @@ impl<'a> World<'a> {
                     rewritten.expressions[id].ty = SourceType::Integer {
                         lower: *lower,
                         upper: *lower,
+                    };
+                }
+                // As many copies as the instance gives the number parameter.
+                CheckedSourceBodyKind::RepeatSized { element, generic } => {
+                    let count = match arguments.get(*generic as usize) {
+                        Some(MonoType::Integer(SourceType::Integer { lower, upper }))
+                            if lower == upper =>
+                        {
+                            u32::try_from(lower.as_i128()).ok()
+                        }
+                        _ => None,
+                    };
+                    let Some(count) = count else {
+                        return Err(MonoError::Unsupported {
+                            what: "an array as long as a number parameter not given a number"
+                                .to_owned(),
+                            chain: chain(),
+                        });
+                    };
+                    rewritten.expressions[id].kind = CheckedSourceBodyKind::RepeatArray {
+                        element: *element,
+                        count,
                     };
                 }
                 CheckedSourceBodyKind::BoundCall {

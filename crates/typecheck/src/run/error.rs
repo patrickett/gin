@@ -54,10 +54,12 @@ pub enum Error {
         what: String,
     },
     /// A `#todo` hole was reached. `stack` is the call chain, outermost first, ending in the
-    /// function that holds the hole.
+    /// function that holds the hole; `arguments` are what that function was given, as a program
+    /// writes them.
     #[error("reached a `#todo` hole in `{function}` (called from {})", .stack.join(" -> "))]
     HoleReached {
         function: String,
+        arguments: Vec<String>,
         node: u32,
         stack: Vec<String>,
     },
@@ -67,4 +69,26 @@ pub enum Error {
     DepthExceeded(usize),
     #[error("a bound call `{method}` on `{ty}` found no such method")]
     BoundNotSatisfied { ty: String, method: String },
+}
+
+impl Error {
+    /// Why what was run has no value, as the end of a sentence about it, when the program itself
+    /// is why. A function run without a name is the one the sentence is about.
+    pub fn reason(&self) -> Option<String> {
+        Some(match self {
+            Self::HoleReached {
+                function,
+                arguments,
+                ..
+            } => match function.as_str() {
+                "" => "it reached a `#todo`".to_owned(),
+                _ => format!("`{function}({})` reached a `#todo`", arguments.join(", ")),
+            },
+            Self::OutOfFuel(steps) => format!("it takes more than {steps} steps to work out"),
+            Self::DepthExceeded(calls) => {
+                format!("it takes more than {calls} nested calls to work out")
+            }
+            _ => return None,
+        })
+    }
 }

@@ -121,10 +121,7 @@ impl<'a> Checker<'a> {
                 // A module constant is closed too: the number it evaluated to.
                 Expr::Name(name) => {
                     self.token(expression.span_id, name)?;
-                    let value = self
-                        .constant_value(name)?
-                        .ok_or(SourceCheckError::UnknownName)?;
-                    values.push(value);
+                    values.push(self.constant_number(name, expression.span_id)?);
                 }
                 _ => return Err(SourceCheckError::Unsupported),
             }
@@ -195,7 +192,7 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    fn array_pack(
+    pub(super) fn array_pack(
         &mut self,
         mut children: Vec<Value>,
         expected: Option<SourceType>,
@@ -381,8 +378,10 @@ pub(super) fn array_element_view(value: Value) -> SourceType {
         SourceType::Sum { id }
     } else if let Some(ty) = value.structural {
         ty
-    } else if let Some((lower, upper)) = value.integer_domain {
-        assert!(matches!(value.ty, SourceType::Integer { .. }));
+    } else if let (Some((lower, upper)), SourceType::Integer { .. }) =
+        (value.integer_domain, value.ty)
+    {
+        // Text carries its byte length here too; its element type is text.
         SourceType::Integer { lower, upper }
     } else {
         value.ty

@@ -296,11 +296,9 @@ impl Checker<'_> {
             };
             let (mut lower, mut upper) = (value.lower, value.upper);
             if let Some(identity) = value.identity {
-                if let Some((_, l, u)) =
-                    self.proof.scalars.iter().find(|(id, _, _)| *id == identity)
-                {
-                    lower = lower.max(*l);
-                    upper = upper.min(*u);
+                if let Some((l, u)) = self.proof.scalars.get(identity) {
+                    lower = lower.max(l);
+                    upper = upper.min(u);
                 }
                 for (id, modulus) in &self.proof.multiples {
                     if *id == identity {
@@ -333,7 +331,7 @@ impl Checker<'_> {
                 });
             }
         }
-        for (left, operator, right) in &self.proof.facts {
+        for (left, operator, right) in self.proof.facts.iter() {
             let symbol = match operator {
                 BinaryOperator::Less => "<",
                 BinaryOperator::LessOrEqual => "<=",

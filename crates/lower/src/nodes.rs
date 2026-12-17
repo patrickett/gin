@@ -914,7 +914,7 @@ impl Context<'_> {
                 }
                 // Text has no machine form and so no value: whatever would need one is left
                 // unlowered, but a text nothing reads costs nothing.
-                CheckedSourceBodyKind::Text(_) => None,
+                CheckedSourceBodyKind::Text(_) | CheckedSourceBodyKind::TextEqual { .. } => None,
                 // The value is unchanged; only its declared range differs.
                 CheckedSourceBodyKind::Widen { operand } => {
                     let from = &body.expressions[*operand as usize].ty;
@@ -1019,7 +1019,8 @@ impl Context<'_> {
                 CheckedSourceBodyKind::Unit | CheckedSourceBodyKind::Return { .. } => None,
                 // Replaced by a number when the instance was made; one left here has no type.
                 CheckedSourceBodyKind::Layout { .. }
-                | CheckedSourceBodyKind::NumberParameter { .. } => return None,
+                | CheckedSourceBodyKind::NumberParameter { .. }
+                | CheckedSourceBodyKind::RepeatSized { .. } => return None,
                 // The array moved on by `start` elements: its address plus `start` times the size of
                 // one element, scaled as a load of that element would be.
                 // A slot in the entry block, filled with the element: one per array made, so it is
@@ -1153,7 +1154,7 @@ impl Context<'_> {
                     ));
                     Some(format!("%sint{id}"))
                 }
-                // The literal's length, and the address of its bytes in a read-only global.
+                // The address of the literal's bytes in a read-only global.
                 CheckedSourceBodyKind::TextBytes { text } => {
                     let index = {
                         let mut texts = self.texts.borrow_mut();
@@ -1169,16 +1170,12 @@ impl Context<'_> {
                         }
                     };
                     ops.push(format!(
-                        "    %tlen{id} = arith.constant {} : i64",
-                        text.len()
-                    ));
-                    ops.push(format!(
                         "    %tptr{id} = llvm.mlir.addressof @gin.text.{index} : !llvm.ptr"
                     ));
                     ops.push(format!(
                         "    %taddr{id} = llvm.ptrtoint %tptr{id} : !llvm.ptr to i64"
                     ));
-                    Some(format!("%tlen{id}, %taddr{id}"))
+                    Some(format!("%taddr{id}"))
                 }
                 // Refused up front in `lower_function`; never lowered to anything.
                 CheckedSourceBodyKind::Hole => return None,

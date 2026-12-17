@@ -30,6 +30,17 @@ impl<'a> Checker<'a> {
         self.proof.call_info.push((key, info));
     }
 
+    /// The checker gave `expression` the type `ty`, which the recording cannot work out alone
+    /// (`[value; 361 + n + m]`).
+    pub(in crate::source_check) fn note_type(&mut self, expression: &Expression, ty: SourceType) {
+        let info = CallInfo {
+            types: Vec::new(),
+            result: ty,
+        };
+        let key = (expression.span_id, self.proof.receiver_schema);
+        self.proof.call_info.push((key, info));
+    }
+
     /// The checker built a value of the generic type `ty` at `expression`.
     pub(in crate::source_check) fn note_construct(
         &mut self,
@@ -232,7 +243,9 @@ impl<'a> Checker<'a> {
                 let template = *interface.signature.parameters.get(parameter as usize)?;
                 if !matches!(
                     template,
-                    SourceType::Integer { .. } | SourceType::Aggregate { .. }
+                    SourceType::Integer { .. }
+                        | SourceType::Aggregate { .. }
+                        | SourceType::Array { .. }
                 ) {
                     return None;
                 }

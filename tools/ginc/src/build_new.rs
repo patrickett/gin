@@ -84,6 +84,16 @@ fn code_objects(checked: &CheckedPackage, texts: &[(String, String)]) -> Vec<(St
     objects
 }
 
+/// The symbol of the root module's `#entry` function, where the system starts the program.
+fn entry_symbol(checked: &CheckedPackage) -> Option<String> {
+    let module = checked.capsules.get(checked.graph.root?)?;
+    let function = module
+        .checked()
+        .functions
+        .get(module.checked().entry? as usize)?;
+    Some(format!("{}.{}", module.name(), function.name))
+}
+
 /// Write each code object into `directory` as `<module.name>.code.o`.
 fn write_code_objects(
     objects: &[(String, Vec<u8>)],
@@ -141,11 +151,11 @@ pub(crate) fn build_executable(
     options: &BuildOptions,
     timings: &mut CompilationTimings,
 ) -> Result<(), CompileFailure> {
-    if checked.entry().is_none() {
+    let Some(entry) = entry_symbol(&checked) else {
         return Err(CompileFailure::Package(
             "the root module has no `#entry` function to build".to_owned(),
         ));
-    }
+    };
     let texts = timings.run("lower", || lower_package(&checked))?;
     let codes = code_objects(&checked, &texts);
     drop(checked);
@@ -157,7 +167,7 @@ pub(crate) fn build_executable(
     objects.extend(write_code_objects(&codes, scratch.path())?);
     let paths: Vec<&Path> = objects.iter().map(|object| object.as_path()).collect();
     let (linked, diagnostics) = timings.run("link", || {
-        NativeCompiler::link_executables(&paths, output, options.target.as_deref())
+        NativeCompiler::link_executables(&paths, output, Some(&entry), options.target.as_deref())
     });
     match linked {
         true => Ok(()),

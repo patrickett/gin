@@ -77,10 +77,11 @@ impl HoleInfo {
     }
 }
 
-fn limits() -> Limits {
+fn limits(target: String) -> Limits {
     let defaults = Limits::default();
     Limits {
         work_max: defaults.work_max * 10,
+        target,
         ..defaults
     }
 }
@@ -146,7 +147,7 @@ pub fn check_text(file: &str, text: &str) -> Checked {
         "main",
         std::slice::from_ref(&parsed),
         &[],
-        limits(),
+        limits(package::host_target()),
         package::REMOVALS_MODULE_MAX,
         &[],
     );
@@ -248,9 +249,9 @@ pub fn check_opened_package(
 ) -> (Checked, Vec<PathBuf>) {
     let graph_limits = package::GraphLimits::default();
     let report = if package.has_sources_at(&[]) {
-        package.check_collecting(graph_limits, limits())
+        package.check_collecting(graph_limits, limits(package.target_triple()))
     } else {
-        package.check_all_collecting(graph_limits, limits())
+        package.check_all_collecting(graph_limits, limits(package.target_triple()))
     };
     match report {
         Ok(report) => {

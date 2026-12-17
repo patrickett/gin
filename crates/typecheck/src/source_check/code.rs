@@ -60,8 +60,8 @@ impl<'a> Checker<'a> {
         let resolver = CodeBodies {
             functions: &self.module.functions,
             imported: &self.module.imported,
+            remaps: &self.module.function_remaps,
             dependencies,
-            within: Within::Own,
         };
         let mut fuel = CODE_FUEL;
         let value = eval::evaluate_value(body, &[], &resolver, &mut fuel);
@@ -115,14 +115,15 @@ fn machine_code(value: &eval::Evaluated, unit: u8) -> Option<MachineCode> {
     Some(MachineCode { unit, units })
 }
 
-/// Where the bodies a code fold runs are found: this module's own, and those of the modules it
-/// imports, each run in the capsule of the module that defined it.
+/// Where the bodies a code fold runs are found: this module's table, which holds its own and
+/// those of the modules it imports, all naming types by this module's numbers. The calls of an
+/// imported body keep the numbers of the module that defined it.
 #[derive(Clone, Copy)]
 struct CodeBodies<'m> {
     functions: &'m [Option<Rc<calls::Function>>],
     imported: &'m [(u32, u32)],
+    remaps: &'m [Rc<[usize]>],
     dependencies: &'m [&'m CheckedSourceModule],
-    within: Within,
 }
 
 /// Whose numbering the calls of a body use.
@@ -134,22 +135,31 @@ enum Within {
     Dependency(usize),
 }
 
+impl Within {
+    /// As the evaluator carries it: 0 for the module being checked, else one more than the slot.
+    fn number(self) -> u32 {
+        match self {
+            Within::Own => 0,
+            Within::Dependency(slot) => slot as u32 + 1,
+        }
+    }
+
+    fn of(number: u32) -> Self {
+        match number.checked_sub(1) {
+            None => Within::Own,
+            Some(slot) => Within::Dependency(slot as usize),
+        }
+    }
+}
+
 impl<'m> CodeBodies<'m> {
-    fn locate(&self, callee: CheckedSourceCallee) -> Option<(&'m CheckedSourceBody, Within)> {
-        match (self.within, callee) {
-            (Within::Own, CheckedSourceCallee::Local { function }) => {
-                let own = self.functions.len() - self.imported.len();
-                match (function as usize).checked_sub(own) {
-                    None => {
-                        let entry = self.functions.get(function as usize)?.as_ref()?;
-                        Some((entry.body.as_deref()?, Within::Own))
-                    }
-                    Some(index) => {
-                        let &(slot, position) = self.imported.get(index)?;
-                        self.defined(slot as usize, position as usize)
-                    }
-                }
-            }
+    fn find(
+        &self,
+        within: Within,
+        callee: CheckedSourceCallee,
+    ) -> Option<(&'m CheckedSourceBody, Within)> {
+        match (within, callee) {
+            (Within::Own, CheckedSourceCallee::Local { function }) => self.held(function as usize),
             (
                 Within::Own,
                 CheckedSourceCallee::Dependency {
@@ -178,30 +188,35 @@ impl<'m> CodeBodies<'m> {
         }
     }
 
-    /// The body of function `position` of the table of the dependency at `slot`, found in the
-    /// capsule of the module that defined it, which this module must import too.
+    /// The body of function `position` of the table of the dependency at `slot`.
     fn defined(&self, slot: usize, position: usize) -> Option<(&'m CheckedSourceBody, Within)> {
-        let (module, index) = self.dependencies.get(slot)?.homes.functions.get(position)?;
-        let home = self
-            .dependencies
-            .iter()
-            .position(|dependency| dependency.name == *module)?;
-        let body = self.dependencies[home]
-            .functions
-            .get(*index as usize)?
-            .body
-            .as_deref()?;
-        Some((body, Within::Dependency(home)))
+        self.held(*self.remaps.get(slot)?.get(position)?)
+    }
+
+    /// The body of function `index` of this module's table. An imported one has a body only
+    /// when this module imports the module that defined it, whose slot is then its origin's.
+    fn held(&self, index: usize) -> Option<(&'m CheckedSourceBody, Within)> {
+        let body = self.functions.get(index)?.as_ref()?.body.as_deref()?;
+        let own = self.functions.len() - self.imported.len();
+        let within = match index.checked_sub(own) {
+            None => Within::Own,
+            Some(imported) => Within::Dependency(self.imported.get(imported)?.0 as usize),
+        };
+        Some((body, within))
     }
 }
 
 impl eval::BodyResolver for CodeBodies<'_> {
     fn body(&self, callee: CheckedSourceCallee) -> Option<&CheckedSourceBody> {
-        self.locate(callee).map(|(body, _)| body)
+        self.find(Within::Own, callee).map(|(body, _)| body)
     }
 
-    fn inner(&self, callee: CheckedSourceCallee) -> Option<Box<dyn eval::BodyResolver + '_>> {
-        let (_, within) = self.locate(callee)?;
-        Some(Box::new(CodeBodies { within, ..*self }))
+    fn locate(
+        &self,
+        within: u32,
+        callee: CheckedSourceCallee,
+    ) -> Option<(&CheckedSourceBody, u32)> {
+        let (body, within) = self.find(Within::of(within), callee)?;
+        Some((body, within.number()))
     }
 }

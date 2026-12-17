@@ -117,12 +117,7 @@ impl Inputs {
             else {
                 continue;
             };
-            let Some(&(_, low, high)) = checker
-                .proof
-                .scalars
-                .iter()
-                .find(|(id, _, _)| *id == identity)
-            else {
+            let Some((low, high)) = checker.proof.scalars.get(identity) else {
                 continue;
             };
             if low > lower || high < upper {

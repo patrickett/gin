@@ -1212,7 +1212,7 @@ impl<'a> Checker<'a> {
         };
         if matches!(ty, SourceType::Integer { .. }) {
             self.charge(1)?;
-            self.proof.scalars.push((identity, lower, upper));
+            self.proof.scalars.insert(identity, lower, upper);
         }
         let owner = if matches!(
             ty,
@@ -1544,7 +1544,7 @@ impl<'a> Checker<'a> {
         let right = right.identity.ok_or(SourceCheckError::Type)?;
         self.charge(1)?;
         self.proof.facts.push((left, operator, right));
-        self.consistent_facts()?;
+        self.settle(&[left, right])?;
         Ok(())
     }
 
@@ -1633,6 +1633,12 @@ impl<'a> Checker<'a> {
             leaf.operands(pending);
             return Ok(());
         }
+        if let [.., left, right] = values[..]
+            && left.ty == SourceType::Text
+            && right.ty == SourceType::Text
+        {
+            return self.text_conditional(case, relation, expected, pending, values);
+        }
         let right = self.pop_operand(relation, values)?;
         let left = values.pop().ok_or(SourceCheckError::Malformed)?;
         // An unrestricted domain compares as the number it holds.
@@ -1678,6 +1684,39 @@ impl<'a> Checker<'a> {
             pending.push(EvalTask::Expression(&case.else_branch, expected, false));
         }
         Ok(())
+    }
+
+    /// `when a = b` (or `not a = b`) of two texts. Text is compared while compiling, where a
+    /// world does not know which text it holds, so either branch may run and nothing is learned.
+    fn text_conditional(
+        &mut self,
+        case: &'a ConditionalExpression,
+        relation: guards::Relation,
+        expected: Option<SourceType>,
+        pending: &mut Vec<EvalTask<'a>>,
+        values: &mut Vec<Value>,
+    ) -> Result<()> {
+        self.text_relation(relation)?;
+        values.truncate(values.len() - 2);
+        let branch = match self.choose(2)? {
+            0 => &case.then_branch,
+            _ => &case.else_branch,
+        };
+        self.reach(branch.span_id);
+        pending.push(EvalTask::Expression(branch, expected, false));
+        Ok(())
+    }
+
+    /// Texts are the same or not; they have no order.
+    pub(super) fn text_relation(&mut self, relation: guards::Relation) -> Result<()> {
+        if matches!(
+            relation,
+            guards::Relation::Equal | guards::Relation::NotEqual
+        ) {
+            return Ok(());
+        }
+        let detail = "texts are the same or not (`a = b`); they have no order".to_owned();
+        Err(self.explain(SourceCheckError::Type, detail))
     }
 
     pub(super) fn comparison_possible(operator: BinaryOperator, left: Value, right: Value) -> bool {
@@ -1769,8 +1808,10 @@ impl<'a> Checker<'a> {
                     );
                     values.push(self.fresh_value(ty)?);
                 }
-                // A compile-time query (`#size(x)`, `#target.triple`) is not defined yet: what
-                // they would answer depends on layouts and a target the checker is not given.
+                Expr::Query { name, .. } if name.value == "target" => {
+                    values.push(self.target_value(expression)?);
+                }
+                // Any other query stands only as a call.
                 Expr::Query { .. } => return Err(SourceCheckError::Unsupported),
                 Expr::Call { .. } if is_unchecked(expression) => {
                     self.culprit = Some(expression.span_id);
@@ -1795,9 +1836,9 @@ impl<'a> Checker<'a> {
                 Expr::Call { callee, .. } if matches!(callee.value, Expr::Query { .. }) => {
                     return Err(SourceCheckError::Unsupported);
                 }
-                // `#target.triple`, `#target.register_bits`: facts about the machine, known now.
-                Expr::Member { base, name } if matches!(base.value, Expr::Query { .. }) => {
-                    values.push(self.target_fact(expression, base, name)?);
+                // No query has members.
+                Expr::Member { base, .. } if matches!(base.value, Expr::Query { .. }) => {
+                    return Err(SourceCheckError::Unsupported);
                 }
                 Expr::Cast {
                     value,
@@ -1975,7 +2016,7 @@ impl<'a> Checker<'a> {
                 Expr::Name(name) if self.constant_in_scope(name)? => {
                     // A module constant read as a value: the number it evaluated to.
                     self.token(expression.span_id, name)?;
-                    let number = self.local(name, name)?;
+                    let number = self.local(name, name, expression.span_id)?;
                     values.push(number);
                 }
                 Expr::Name(name) if !self.proof.names.iter().any(|(other, _)| *other == name) => {
@@ -3015,135 +3056,6 @@ impl<'a> Checker<'a> {
         }
         Ok(output)
     }
-
-    pub(super) fn narrow_scalar(&mut self, value: Value) -> Result<()> {
-        self.charge(self.proof.scalars.len())?;
-        if let Some(identity) = value.identity {
-            let scalar = self
-                .proof
-                .scalars
-                .iter_mut()
-                .find(|(id, _, _)| *id == identity)
-                .ok_or(SourceCheckError::Type)?;
-            scalar.1 = scalar.1.max(value.lower);
-            scalar.2 = scalar.2.min(value.upper);
-        }
-        self.consistent_facts()
-    }
-
-    fn fact_edges(&mut self) -> Result<Vec<(usize, usize, bool)>> {
-        // One pass over the scalars builds the index (only when there are facts to look up);
-        // each fact then costs two lookups and its edges.
-        if !self.proof.facts.is_empty() {
-            self.charge(self.proof.scalars.len())?;
-        }
-        self.charge_product(self.proof.facts.len(), 2)?;
-        edges_indexed(&self.proof.facts, &self.proof.scalars)
-    }
-
-    fn consistent_facts(&mut self) -> Result<()> {
-        let edges = self.fact_edges()?;
-        self.charge(self.proof.scalars.len())?;
-        let mut bounds = self.proof.scalars.clone();
-        for _ in 0..=bounds.len() {
-            self.charge(edges.len() + bounds.len())?;
-            let mut changed = false;
-            for (left, right, strict) in &edges {
-                let lower = if *strict {
-                    bounds[*left]
-                        .1
-                        .checked_add(I256::ONE)
-                        .ok_or(SourceCheckError::Type)?
-                } else {
-                    bounds[*left].1
-                };
-                let upper = if *strict {
-                    bounds[*right]
-                        .2
-                        .checked_sub(I256::ONE)
-                        .ok_or(SourceCheckError::Type)?
-                } else {
-                    bounds[*right].2
-                };
-                if lower > bounds[*right].1 {
-                    bounds[*right].1 = lower;
-                    changed = true;
-                }
-                if upper < bounds[*left].2 {
-                    bounds[*left].2 = upper;
-                    changed = true;
-                }
-            }
-            if bounds.iter().any(|(_, lower, upper)| lower > upper) {
-                return Err(SourceCheckError::Type);
-            }
-            if !changed {
-                self.proof.scalars = bounds;
-                return Ok(());
-            }
-        }
-        Err(SourceCheckError::Type)
-    }
-
-    pub(super) fn entails(
-        &mut self,
-        operator: BinaryOperator,
-        left: u32,
-        right: u32,
-    ) -> Result<bool> {
-        self.charge_product(self.proof.scalars.len(), 2)?;
-        let left = self
-            .proof
-            .scalars
-            .iter()
-            .position(|(id, _, _)| *id == left)
-            .ok_or(SourceCheckError::Type)?;
-        let right = self
-            .proof
-            .scalars
-            .iter()
-            .position(|(id, _, _)| *id == right)
-            .ok_or(SourceCheckError::Type)?;
-        let edges = self.fact_edges()?;
-        match operator {
-            BinaryOperator::Equal => Ok(self.reaches(&edges, left, right, false)?
-                && self.reaches(&edges, right, left, false)?),
-            BinaryOperator::Less => self.reaches(&edges, left, right, true),
-            BinaryOperator::LessOrEqual => self.reaches(&edges, left, right, false),
-            BinaryOperator::Greater => self.reaches(&edges, right, left, true),
-            BinaryOperator::GreaterOrEqual => self.reaches(&edges, right, left, false),
-            _ => Err(SourceCheckError::Unsupported),
-        }
-    }
-
-    fn reaches(
-        &mut self,
-        edges: &[(usize, usize, bool)],
-        left: usize,
-        right: usize,
-        strict: bool,
-    ) -> Result<bool> {
-        self.charge(self.proof.scalars.len() + 1)?;
-        let mut seen = vec![[false; 2]; self.proof.scalars.len()];
-        let mut pending = vec![(left, false)];
-        while let Some((node, path_strict)) = pending.pop() {
-            self.charge(1)?;
-            if node == right && (!strict || path_strict) {
-                return Ok(true);
-            }
-            if seen[node][usize::from(path_strict)] {
-                continue;
-            }
-            seen[node][usize::from(path_strict)] = true;
-            self.charge(edges.len())?;
-            for (from, to, edge_strict) in edges {
-                if *from == node {
-                    pending.push((*to, path_strict || *edge_strict));
-                }
-            }
-        }
-        Ok(false)
-    }
 }
 
 /// The trait a bound names: `Release`, or `Add` in `Add(Result)`.
@@ -3210,108 +3122,6 @@ impl<'a> Checker<'a> {
             return Ok(None);
         }
         Ok(Some(self.scalar_facts(child)?))
-    }
-}
-
-type FactEdges = Vec<(usize, usize, bool)>;
-
-/// The edges of the facts over the scalars, finding each scalar through an index built once.
-/// The first scalar with an id wins, as `position` does.
-fn edges_indexed(
-    facts: &[(u32, BinaryOperator, u32)],
-    scalars: &[(u32, I256, I256)],
-) -> Result<FactEdges> {
-    let mut index = std::collections::BTreeMap::new();
-    for (position, (id, _, _)) in scalars.iter().enumerate() {
-        index.entry(*id).or_insert(position);
-    }
-    let mut edges = Vec::new();
-    for (left, operator, right) in facts {
-        let left = *index.get(left).ok_or(SourceCheckError::Type)?;
-        let right = *index.get(right).ok_or(SourceCheckError::Type)?;
-        push_edges(&mut edges, left, *operator, right)?;
-    }
-    Ok(edges)
-}
-
-fn push_edges(
-    edges: &mut FactEdges,
-    left: usize,
-    operator: BinaryOperator,
-    right: usize,
-) -> Result<()> {
-    match operator {
-        BinaryOperator::Equal => {
-            edges.push((left, right, false));
-            edges.push((right, left, false));
-        }
-        BinaryOperator::Less => edges.push((left, right, true)),
-        BinaryOperator::LessOrEqual => edges.push((left, right, false)),
-        BinaryOperator::Greater => edges.push((right, left, true)),
-        BinaryOperator::GreaterOrEqual => edges.push((right, left, false)),
-        _ => return Err(SourceCheckError::Unsupported),
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod fact_edge_tests {
-    use super::*;
-
-    /// The earlier implementation: two linear scans of the scalars per fact.
-    fn edges_scanned(
-        facts: &[(u32, BinaryOperator, u32)],
-        scalars: &[(u32, I256, I256)],
-    ) -> Result<FactEdges> {
-        let mut edges = Vec::new();
-        for (left, operator, right) in facts {
-            let left = scalars
-                .iter()
-                .position(|(id, _, _)| id == left)
-                .ok_or(SourceCheckError::Type)?;
-            let right = scalars
-                .iter()
-                .position(|(id, _, _)| id == right)
-                .ok_or(SourceCheckError::Type)?;
-            push_edges(&mut edges, left, *operator, right)?;
-        }
-        Ok(edges)
-    }
-
-    #[test]
-    fn indexed_edges_match_the_scanned_edges() {
-        use BinaryOperator::*;
-        let operators = [Equal, Less, LessOrEqual, Greater, GreaterOrEqual, Add];
-        // Ids repeat (the first wins) and some are absent, to cover every outcome.
-        let scalars: Vec<(u32, I256, I256)> = [7u32, 3, 9, 3, 1, 12]
-            .iter()
-            .map(|id| (*id, I256::ZERO, I256::from(10)))
-            .collect();
-        let ids = [7u32, 3, 9, 1, 12, 99];
-        let mut seed = 12345u32;
-        let mut next = move || {
-            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            (seed >> 16) as usize
-        };
-        for length in 0..12 {
-            for _ in 0..200 {
-                let facts: Vec<_> = (0..length)
-                    .map(|_| {
-                        (
-                            ids[next() % ids.len()],
-                            operators[next() % operators.len()],
-                            ids[next() % ids.len()],
-                        )
-                    })
-                    .collect();
-                assert_eq!(
-                    edges_indexed(&facts, &scalars),
-                    edges_scanned(&facts, &scalars),
-                    "{facts:?}"
-                );
-            }
-        }
-        assert_eq!(edges_indexed(&[], &scalars), Ok(Vec::new()));
     }
 }
 

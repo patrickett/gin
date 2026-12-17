@@ -32,14 +32,15 @@ use analysis::branches::{branch_arms, holding_probability};
 use analysis::mono::{self, MonoLimits, Program};
 use analysis::purity::Purity;
 use analysis::registers::{
-    REGISTER_LIMIT, SumForm, fits_i64, fits_register, fits_u64, fits_wide, integer_type, is_wide,
+    REGISTER_LIMIT, SumForm, fits_i64, fits_register, fits_u64, fits_wide, is_wide,
 };
 use num_traits::ToPrimitive;
 use std::collections::BTreeSet;
 use typecheck::{
     AggregateKind, CheckedArithmetic, CheckedSourceBody, CheckedSourceBodyKind,
     CheckedSourceCallee, CheckedSourceFile, CheckedSourceFunction, CheckedSourceInstanceHead,
-    CheckedSourceModule, SourceType,
+    CheckedSourceModule, FOLD_DEPTH, FOLD_FUEL, SourceType,
+    run::{Interpreter, Limits, Modules},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -58,7 +59,7 @@ pub enum LowerError {
 
 /// A single file has no module name, so its symbols stay bare.
 pub fn lower_file(file: &CheckedSourceFile) -> Result<String, LowerError> {
-    lower_checked("", file, &[], &BTreeSet::new(), None)
+    lower_checked(&Program::new([]), "", file, &[], &BTreeSet::new(), None)
 }
 
 /// As `lower_program`, for a library module of an executable: a function that cannot be
@@ -71,6 +72,7 @@ pub fn lower_library(
     let dependencies = program.dependencies(module);
     if !mono::needs_world(module) {
         return lower_checked_tolerating(
+            program,
             module.name(),
             module.checked(),
             &dependencies,
@@ -81,6 +83,7 @@ pub fn lower_library(
     }
     let world = mono::World::build(program, module, MonoLimits::default())?;
     lower_checked_tolerating(
+        program,
         module.name(),
         &world.file,
         &dependencies,
@@ -99,6 +102,7 @@ pub fn lower_program(
     let dependencies = program.dependencies(module);
     if !mono::needs_world(module) {
         return lower_checked(
+            program,
             module.name(),
             module.checked(),
             &dependencies,
@@ -108,6 +112,7 @@ pub fn lower_program(
     }
     let world = mono::World::build(program, module, MonoLimits::default())?;
     lower_checked(
+        program,
         module.name(),
         &world.file,
         &dependencies,
@@ -149,13 +154,14 @@ struct Declaration {
 }
 
 fn lower_checked(
+    program: &Program<'_>,
     module: &str,
     file: &CheckedSourceFile,
     dependencies: &[&CheckedSourceModule],
     externals: &BTreeSet<usize>,
     world: Option<&mono::World<'_>>,
 ) -> Result<String, LowerError> {
-    lower_checked_tolerating(module, file, dependencies, externals, world, None)
+    lower_checked_tolerating(program, module, file, dependencies, externals, world, None)
 }
 
 /// A function that could not be lowered, by symbol, and why. A library module of an executable
@@ -166,7 +172,31 @@ pub struct Skipped {
     pub error: String,
 }
 
+/// Why function `index` of `module` never gets as far as a value, when it takes nothing and so can
+/// be run here: a constant worked out from text has no machine form to fall back on.
+fn without_value(program: &Program<'_>, module: &str, index: usize) -> Option<LowerError> {
+    let modules = program.modules();
+    let at = modules.iter().position(|known| known.name() == module)?;
+    let function = modules[at].checked().functions.get(index)?;
+    if !function.parameters.is_empty() || !function.type_parameters.is_empty() {
+        return None;
+    }
+    let limits = Limits {
+        fuel: FOLD_FUEL,
+        calls: FOLD_DEPTH + 1,
+    };
+    let reason = Interpreter::over(Modules::new(modules.iter().copied()), limits)
+        .invoke((at, index), Vec::new(), Vec::new())
+        .err()?
+        .reason()?;
+    Some(LowerError::Generic(format!(
+        "`{}` cannot be compiled: {reason}",
+        function.name
+    )))
+}
+
 fn lower_checked_tolerating(
+    program: &Program<'_>,
     module: &str,
     file: &CheckedSourceFile,
     dependencies: &[&CheckedSourceModule],
@@ -232,7 +262,14 @@ fn lower_checked_tolerating(
                     None => format!("`{}`", function.name),
                 },
             )),
-            Some(body) => context.lower_function(function, body, &mut declarations),
+            Some(body) => context
+                .lower_function(function, body, &mut declarations)
+                .map_err(|error| match error {
+                    LowerError::Unsupported { .. } => {
+                        without_value(program, module, index).unwrap_or(error)
+                    }
+                    _ => error,
+                }),
         };
         match (lowered, skipped.as_deref_mut()) {
             (Ok(lowered), _) => pieces.push((context.symbol(&function.name), lowered)),
@@ -294,9 +331,6 @@ fn lower_checked_tolerating(
         next += 1;
     }
     output.push_str(&text);
-    if let Some(entry) = file.entry {
-        output.push_str(&context.entry_shim(entry)?);
-    }
     output.push_str("}\n");
     verify_mlir(&output)?;
     Ok(output)

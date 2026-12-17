@@ -1,6 +1,7 @@
-//! Where the checker's compile-time evaluator (`typecheck::evaluate_body`, which also does
-//! the fold of a call with known arguments at check time) and the interpreter agree, and every
-//! place they differ, pinned. A test failing here means evaluator behavior changed.
+//! The checker's compile-time fold (`typecheck::evaluate_body`, which also folds a call with
+//! known arguments at check time) and the interpreter run on one evaluator (`typecheck::run`):
+//! where they agree, and every place their sources still differ, pinned. A test failing here
+//! means evaluator behavior changed.
 use interpreter::{Error, Interpreter, Limits, Program, Value, with_big_stack};
 use typecheck::{
     BodyResolver, CheckedSourceBody, CheckedSourceBodyKind as Kind, CheckedSourceCallee,
@@ -209,17 +210,16 @@ fn records_and_sums_agree_too() {
 
 const WHILE: &str = "count(n in 0 to 9) in 0 to 10:\n    i in 0 to 10: 0\n    while i < n do\n        i :: i + 1\n    return i\n";
 
-/// D3. `while`: the evaluator does not run it ("how many passes it takes is not worked out");
-/// the interpreter does. A fold therefore leaves the call, and the interpreter's value is the
-/// answer. Deliberate for the fold; closed by the shared evaluator.
+/// D3. `while`: one evaluator, so the fold runs it as the interpreter does, and a call with
+/// known arguments folds to its value.
 #[test]
-fn a_while_is_run_by_the_interpreter_and_declined_by_the_evaluator() {
-    assert_eq!(by_evaluator(WHILE, "count", &[4], FUEL), None);
+fn a_while_is_run_by_the_fold_and_the_interpreter() {
+    assert_eq!(by_evaluator(WHILE, "count", &[4], FUEL), Some(4));
     assert_eq!(
         by_interpreter(WHILE, "count", &[4], 1_000_000).unwrap(),
         Value::integer(4)
     );
-    assert!(has_call(&format!(
+    assert!(!has_call(&format!(
         "{WHILE}\nstart() in 0 to 255: return count(4)\n"
     )));
 }
@@ -235,37 +235,19 @@ fn least_fuel(run: impl Fn(u64) -> bool) -> u64 {
         .expect("succeeds with some fuel")
 }
 
-/// D2. Eager arms: the evaluator runs every node, so the call in the arm that is not taken is run
-/// too, and costs fuel (and when it costs more than the budget the whole evaluation is abandoned).
-/// The interpreter evaluates only the arm taken. Deliberate (an over-approximation of cost, never
-/// of value).
+/// D2. Lazy arms: both run only the arm taken, so an arm not taken costs nothing, and both need
+/// the same fuel.
 #[test]
-fn an_arm_not_taken_costs_the_evaluator_fuel_and_the_interpreter_nothing() {
+fn an_arm_not_taken_costs_nothing() {
     let source = pick_source();
     let evaluator = least_fuel(|fuel| by_evaluator(&source, "pick", &[3], fuel) == Some(1));
     let interpreter = least_fuel(|fuel| by_interpreter(&source, "pick", &[3], fuel).is_ok());
-    assert!(
-        interpreter < evaluator,
-        "interpreter {interpreter}, evaluator {evaluator}"
-    );
-    // With a budget in between, one finishes and the other gives up.
-    let between = interpreter;
-    assert_eq!(by_evaluator(&source, "pick", &[3], between), None);
-    assert_eq!(
-        by_interpreter(&source, "pick", &[3], between).unwrap(),
-        Value::integer(1)
-    );
-    // Negative control: when the arm is taken the interpreter pays for it as well.
+    assert_eq!(evaluator, interpreter);
+    // Negative control: when the arm is taken it is paid for.
     let taken = least_fuel(|fuel| by_interpreter(&source, "pick", &[9], fuel).is_ok());
     assert!(taken > interpreter, "{taken} {interpreter}");
-    assert!(matches!(
-        by_interpreter(&source, "pick", &[9], between),
-        Err(Error::OutOfFuel(_))
-    ));
-    assert_eq!(
-        by_interpreter(&source, "pick", &[9], 1_000_000).unwrap(),
-        Value::integer(45)
-    );
+    assert_eq!(by_evaluator(&source, "pick", &[9], interpreter), None);
+    assert_eq!(by_evaluator(&source, "pick", &[9], FUEL), Some(45));
 }
 
 /// D16. Call depth: the evaluator follows 32 nested calls; the interpreter 256. Deliberate.

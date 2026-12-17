@@ -125,35 +125,20 @@ impl<'a> Checker<'a> {
         Ok(value)
     }
 
-    /// `#target.<field>`. The compiler reports only primitive facts of the machine; the rest is
-    /// left to be worked out in Gin from them and from the ranges types declare.
-    pub(super) fn target_fact(
-        &mut self,
-        expression: &'a Expression,
-        base: &'a Expression,
-        name: &'a Name,
-    ) -> Result<Value> {
-        let Expr::Query { hash, name: query } = &base.value else {
+    /// `#target`: the triple the program is compiled for, as a text.
+    pub(super) fn target_value(&mut self, expression: &'a Expression) -> Result<Value> {
+        let Expr::Query { hash, name } = &expression.value else {
             return Err(SourceCheckError::Malformed);
         };
-        self.child(expression.span_id, base.span_id)?;
+        self.child(expression.span_id, *hash)?;
         self.child(expression.span_id, name.span_id)?;
-        self.child(base.span_id, *hash)?;
-        self.child(base.span_id, query.span_id)?;
         self.token(*hash, "#")?;
-        self.name(query)?;
         self.name(name)?;
-        self.charge(4)?;
-        if query.value != "target" {
-            return Err(SourceCheckError::Unsupported);
-        }
-        match name.value.as_str() {
-            "triple" => self.fresh_value(SourceType::Text),
-            "register_bits" => {
-                let bits = I256::from(self.register_bits()?);
-                Ok(Value::integer(bits, bits))
-            }
-            _ => Err(SourceCheckError::UnknownName),
-        }
+        self.charge(self.target.len() + 1)?;
+        // As a text literal: its byte length travels with it.
+        let mut text = self.fresh_value(SourceType::Text)?;
+        let length = I256::from(self.target.len() as u64);
+        (text.lower, text.upper, text.integer_domain) = (length, length, Some((length, length)));
+        Ok(text)
     }
 }

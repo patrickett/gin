@@ -59,16 +59,15 @@ impl<'a> Checker<'a> {
 
     pub(super) fn scalar_facts(&mut self, mut value: Value) -> Result<Value> {
         if matches!(value.ty, SourceType::Integer { .. }) {
-            self.charge(self.proof.scalars.len())?;
+            self.charge(1)?;
             if let Some(identity) = value.identity {
-                let (_, lower, upper) = self
+                let (lower, upper) = self
                     .proof
                     .scalars
-                    .iter()
-                    .find(|(id, _, _)| *id == identity)
+                    .get(identity)
                     .ok_or(SourceCheckError::Type)?;
-                value.lower = value.lower.max(*lower);
-                value.upper = value.upper.min(*upper);
+                value.lower = value.lower.max(lower);
+                value.upper = value.upper.min(upper);
             }
             if value.lower > value.upper {
                 return Err(SourceCheckError::Type);
@@ -225,11 +224,11 @@ impl<'a> Checker<'a> {
 
     pub(super) fn hypothetical_integer(&mut self, mut value: Value, number: I256) -> Result<Value> {
         self.charge(
-            self.proof.scalars.len()
-                + self.proof.facts.len()
+            self.proof.facts.len()
                 + self.proof.integer_guards.len()
                 + self.proof.names.len()
-                + self.proof.owners.len(),
+                + self.proof.owners.len()
+                + 1,
         )?;
         if let Some(identity) = value.identity {
             self.proof
@@ -239,10 +238,9 @@ impl<'a> Checker<'a> {
             let scalar = self
                 .proof
                 .scalars
-                .iter_mut()
-                .find(|(id, _, _)| *id == identity)
+                .get_mut(identity)
                 .ok_or(SourceCheckError::Type)?;
-            *scalar = (identity, number, number);
+            *scalar = (number, number);
             for (_, alias) in &mut self.proof.names {
                 if alias.identity == Some(identity) {
                     alias.lower = number;

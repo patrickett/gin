@@ -18,5 +18,6 @@ Some(
         ],
         root: 0,
         outputs: [],
+        lengths: [],
     },
 )

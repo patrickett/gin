@@ -32,6 +32,10 @@ fn a_hole_in_a_callee_reports_the_whole_call_chain() {
         "{error:?}"
     );
     assert!(error.to_string().contains("outer -> inner"), "{error}");
+    assert_eq!(
+        error.reason().as_deref(),
+        Some("`inner(1)` reached a `#todo`")
+    );
 }
 
 #[test]

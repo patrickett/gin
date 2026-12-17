@@ -51,6 +51,7 @@ mod raw_pointers;
 mod reconstruction;
 pub mod regions;
 mod returns;
+mod scalars;
 mod schema_annotations;
 mod schema_syntax;
 mod schema_validation;
@@ -74,8 +75,8 @@ pub use artifact::{
 };
 pub use body::{
     CheckedArithmetic, CheckedSourceBody, CheckedSourceBodyExpr, CheckedSourceBodyKind,
-    CheckedSourceCallee, CheckedSourceLoopCarry, CheckedSourceMatchArm, InfixOperator, MatchRegion,
-    SelectRegion,
+    CheckedSourceCallee, CheckedSourceLoopCarry, CheckedSourceMatchArm, FOLD_FUEL, InfixOperator,
+    MatchRegion, SelectRegion,
 };
 pub use diagnostics::{
     SourceCheckFailure, SourceCheckNote, SourceCheckNoteKind, SourceFact, check_file_diagnostic,
@@ -180,9 +181,6 @@ pub struct CheckedSourceFile {
     /// Calls the recorder replaced by their value (the compile-time evaluation rule), as
     /// (calling function, callee): the dependency a recorded body no longer shows.
     pub folds: Vec<(u32, CheckedSourceCallee)>,
-    /// The width of a register on the target the file was checked for, in bits: the size of a
-    /// pointer.
-    pub register_bits: u32,
 }
 
 /// Why the recorder declined a body: the first construct it could not place.
@@ -388,9 +386,38 @@ pub struct CheckedSourceFunction {
     pub type_parameters: Vec<String>,
     /// Beside each type parameter, the trait an argument must provide; empty when none has one.
     pub type_bounds: Vec<Option<String>>,
+    /// The lengths the result is made of: `lengths[i]` is the number type parameter
+    /// `type_parameters.len() + i` stands for, worked out from the written ones. In
+    /// `[Byte; 361 + n + m]` it is `361 + n + m`. A caller works each out to know what it is
+    /// given; a call never passes one.
+    pub lengths: Vec<Length>,
+    /// The range of each type parameter that is a number, by position (`None` for a type); empty
+    /// when none is. The body was proved for numbers in them, so a call's must lie in them.
+    pub number_ranges: Vec<Option<(I256, I256)>>,
     pub result: SourceType,
     /// A borrowing result travels as the address of its source place, not as a copied value.
     pub result_borrow: Option<BorrowKind>,
+}
+
+/// A number worked out from number parameters: `constant` plus each type parameter's number
+/// times its coefficient. Its terms name type parameters by index, in increasing order, each
+/// once and never with a zero coefficient.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Length {
+    pub constant: I256,
+    pub terms: Vec<(u32, I256)>,
+}
+
+impl Length {
+    /// The number this length is when each type parameter is given `number(index)`; `None` when
+    /// one is not known or the sum does not fit.
+    pub fn value(&self, number: impl Fn(u32) -> Option<I256>) -> Option<I256> {
+        self.terms
+            .iter()
+            .try_fold(self.constant, |sum, (index, coefficient)| {
+                sum.checked_add(number(*index)?.checked_mul(*coefficient)?)
+            })
+    }
 }
 
 /// The contents of a single-quoted literal as written. A quote or a backslash inside is not
@@ -498,7 +525,7 @@ impl Value {
     }
 }
 
-type SymbolCache = Vec<((usize, usize, bool), Option<usize>)>;
+type SymbolCache = std::collections::HashMap<(symbols::Sym, bool), Option<usize>>;
 
 /// A byte range of one file of the module being checked.
 #[derive(Clone, Copy)]
@@ -566,7 +593,7 @@ struct Checker<'a> {
     /// The declared type of each `mut` parameter, in `recording_mutated` order.
     recording_output_types: Vec<SourceType>,
     /// What `#target` reports.
-    target: target_lexicon::Triple,
+    target: String,
     remaining: u32,
     flow_remaining: u32,
     /// The budget that ran out was the ownership-flow one, not the work one.
@@ -582,6 +609,10 @@ struct Checker<'a> {
     /// Worlds started for that function, and the index of the choice the latest one advanced.
     world_count: usize,
     world_advanced: usize,
+    /// The lengths of that function, in the order its worlds first met them. Each world starts
+    /// from them, so a length has one number in every world, and the recording, which holds
+    /// what every world checked, means the same length by it wherever it is used.
+    function_lengths: Vec<Length>,
     /// The expression most recently visited, for locating a failure exactly (`failure.culprit`).
     culprit: Option<SpanId>,
     /// The first construct the recorder could not place in the body being recorded.
@@ -696,6 +727,7 @@ impl<'a> Checker<'a> {
             inferred_override: None,
             world_count: 0,
             world_advanced: usize::MAX,
+            function_lengths: Vec::new(),
             culprit: None,
             unchecked: false,
             unchecked_functions: Vec::new(),
@@ -750,11 +782,6 @@ impl<'a> Checker<'a> {
             self.child(alternative.span_id, alternative.value.annotation.span_id)?;
         }
         Ok(())
-    }
-
-    /// The width of a register on the target being checked, in bits.
-    fn register_bits(&self) -> Result<u32> {
-        crate::register_bits(&self.target).ok_or(SourceCheckError::Unsupported)
     }
 
     fn charge(&mut self, amount: usize) -> Result<()> {
@@ -972,11 +999,13 @@ impl<'a> Checker<'a> {
         assert!(self.proof.summary.is_none());
         self.plain_with(binding, true)?;
         self.proof.begin_body();
+        self.proof.lengths.clone_from(&self.function_lengths);
         self.proof.in_copy = self.proof.receiver.is_some() && binding.name.value == "copy";
         self.conversions_checked = 0;
         self.world_sites.clear();
         self.implicit_type_parameters(binding)?;
         let checked_parameters = self.function_parameters(binding, parameters_max)?;
+        self.open_lengths()?;
         // A result written as variants declares the variants as its own (`sums.rs`).
         // A provider that writes no result may take its trait's result list.
         let own = if binding.alternatives.is_empty()
@@ -1720,7 +1749,7 @@ impl<'a> Checker<'a> {
             let text = self.span(expression.span_id)?;
             match &expression.value {
                 Expr::Name(name) => {
-                    values.push(self.local(name, text)?);
+                    values.push(self.local(name, text, expression.span_id)?);
                 }
                 Expr::Literal(LiteralKind::Integer) => {
                     let number = self.integer(text, false)?;
@@ -1731,7 +1760,7 @@ impl<'a> Checker<'a> {
                     let contents = quoted(text).ok_or(SourceCheckError::Unsupported)?;
                     self.charge(contents.len())?;
                     // The byte length of the literal travels with it: it is the exact length of
-                    // the bytes the literal becomes when it is used at run time (`text_bytes`).
+                    // the array of bytes the literal becomes when it is used at run time.
                     let mut text = self.fresh_value(SourceType::Text)?;
                     let length = I256::from(contents.len() as u64);
                     (text.lower, text.upper, text.integer_domain) =
@@ -1819,7 +1848,7 @@ impl<'a> Checker<'a> {
         values.pop().ok_or(SourceCheckError::Malformed)
     }
 
-    fn local(&mut self, name: &str, text: &str) -> Result<Value> {
+    fn local(&mut self, name: &str, text: &str, span: SpanId) -> Result<Value> {
         self.charge(name.len())?;
         if text != name {
             return Err(SourceCheckError::Malformed);
@@ -1829,9 +1858,7 @@ impl<'a> Checker<'a> {
         }
         let Some(index) = self.local_position(name)? else {
             // Not a local: a module constant is a number known now.
-            let value = self
-                .constant_value(name)?
-                .ok_or(SourceCheckError::UnknownName)?;
+            let value = self.constant_number(name, span)?;
             return self.scalar_facts(Value::integer(value, value));
         };
         let value = self.proof.names[index].1;

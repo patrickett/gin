@@ -22,9 +22,8 @@ pub(super) struct JoinFrame<'a> {
     assignable: Vec<&'a str>,
     /// The state at the end of the then-block, once it has run.
     then_end: Option<ValidationState<'a>>,
-    relation: guards::Relation,
-    left: Value,
-    right: guards::Operand,
+    /// The comparison the branch learns from: none for texts, which only compiling tells apart.
+    test: Option<(guards::Relation, Value, guards::Operand)>,
     /// Whether the else path is possible, so whether there is anything to join with.
     fails: bool,
 }
@@ -74,27 +73,41 @@ impl<'a> Checker<'a> {
             leaf.operands(pending);
             return Ok(());
         }
-        let right = self.pop_operand(relation, values)?;
-        let left = values.pop().ok_or(SourceCheckError::Malformed)?;
-        // An unrestricted domain compares as the number it holds.
-        let left = self.condition_number(left)?;
-        self.scalar(left)?;
-        let left = self.ensure_identity(left)?;
-        let holds = relation.possible(left, right);
-        let fails = relation.negate().possible(left, right);
+        let test = match values[..] {
+            [.., left, right] if left.ty == SourceType::Text && right.ty == SourceType::Text => {
+                self.text_relation(relation)?;
+                values.truncate(values.len() - 2);
+                None
+            }
+            _ => {
+                let right = self.pop_operand(relation, values)?;
+                let left = values.pop().ok_or(SourceCheckError::Malformed)?;
+                // An unrestricted domain compares as the number it holds.
+                let left = self.condition_number(left)?;
+                self.scalar(left)?;
+                Some((relation, self.ensure_identity(left)?, right))
+            }
+        };
+        let (holds, fails) = match test {
+            Some((relation, left, right)) => (
+                relation.possible(left, right),
+                relation.negate().possible(left, right),
+            ),
+            None => (true, true),
+        };
         let before = self.validation_state()?;
         let frame = JoinFrame {
             when,
             before,
             assignable: self.proof.assignable.clone(),
             then_end: None,
-            relation,
-            left,
-            right,
+            test,
             fails,
         };
         if holds {
-            self.assume_relation(relation, left, right)?;
+            if let Some((relation, left, right)) = test {
+                self.assume_relation(relation, left, right)?;
+            }
             pending.push(EvalTask::JoinThen(Box::new(frame)));
             self.statement_tasks(
                 when.then_block.span_id,
@@ -131,7 +144,9 @@ impl<'a> Checker<'a> {
     ) -> Result<()> {
         self.proof.restore_validation(frame.before.clone());
         self.proof.assignable = frame.assignable.clone();
-        self.assume_relation(frame.relation.negate(), frame.left, frame.right)?;
+        if let Some((relation, left, right)) = frame.test {
+            self.assume_relation(relation.negate(), left, right)?;
+        }
         let when = frame.when;
         pending.push(EvalTask::JoinElse(Box::new(frame)));
         if let Some(branch) = &when.else_branch {
@@ -197,10 +212,12 @@ impl<'a> Checker<'a> {
                 merged.push((name, original));
                 continue;
             }
-            if !matches!(original.ty, SourceType::Integer { .. })
-                || !matches!(a.ty, SourceType::Integer { .. })
-                || !matches!(b.ty, SourceType::Integer { .. })
-            {
+            let joinable = |ty: SourceType| match original.ty {
+                SourceType::Integer { .. } => matches!(ty, SourceType::Integer { .. }),
+                SourceType::Text => ty == SourceType::Text,
+                _ => false,
+            };
+            if !joinable(a.ty) || !joinable(b.ty) {
                 return Err(SourceCheckError::Unsupported);
             }
             spans.push((index, a, b));
@@ -216,8 +233,16 @@ impl<'a> Checker<'a> {
         for (index, a, b) in spans {
             let lower = a.lower.min(b.lower);
             let upper = a.upper.max(b.upper);
-            let fresh = self.fresh_value(SourceType::Integer { lower, upper })?;
             let original = self.proof.names[index].1;
+            // A text is one of the two, whose byte length is one of theirs.
+            if original.ty == SourceType::Text {
+                let mut fresh = self.fresh_value(SourceType::Text)?;
+                (fresh.lower, fresh.upper, fresh.integer_domain) =
+                    (lower, upper, Some((lower, upper)));
+                self.proof.names[index].1 = fresh;
+                continue;
+            }
+            let fresh = self.fresh_value(SourceType::Integer { lower, upper })?;
             self.proof.names[index].1 = Value {
                 integer_domain: original.integer_domain,
                 available: true,

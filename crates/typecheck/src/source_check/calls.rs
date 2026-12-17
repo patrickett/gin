@@ -244,6 +244,8 @@ impl<'a> Checker<'a> {
                 .collect(),
             type_parameters: self.checked_type_parameters()?,
             type_bounds: self.checked_type_bounds(),
+            lengths: self.result_lengths(result)?,
+            number_ranges: self.published_number_ranges()?,
             result,
             result_borrow: self.proof.result_borrow,
         };
@@ -498,9 +500,13 @@ impl<'a> Checker<'a> {
         {
             return Err(SourceCheckError::Type);
         }
-        let Arguments { types, expressions } =
-            self.call_arguments(&interface, receiver, arguments)?;
+        let Arguments {
+            mut types,
+            expressions,
+        } = self.call_arguments(&interface, receiver, arguments)?;
         self.check_type_bounds(&interface.signature.type_bounds, &types)?;
+        self.check_numbers(&interface.signature.number_ranges, &types)?;
+        self.call_lengths(&interface.signature.lengths, &mut types)?;
         let constraints = self.number_constraints(&interface.constraints, &types)?;
         let passing: Vec<Passing> = interface
             .parameters
@@ -514,9 +520,11 @@ impl<'a> Checker<'a> {
                 return Err(SourceCheckError::Malformed);
             }
             let mut actual = values.split_off(values.len() - expressions.len());
-            for ((_, template), value) in expressions.iter().zip(&mut actual) {
+            for (((_, template), value), passing) in
+                expressions.iter().zip(&mut actual).zip(&passing)
+            {
                 let expected = self.substitute(*template, &types)?;
-                *value = self.view_as(*value, expected)?;
+                *value = self.argument_as(*value, expected, *passing)?;
             }
             // What is lent `mut` must be writable: a `ref` borrow written out as the argument
             // is not.
@@ -537,7 +545,10 @@ impl<'a> Checker<'a> {
                 Some(exact) => exact.ty,
                 None => self.substitute(interface.signature.result, &types)?,
             };
-            self.note_call(expression, &types, result);
+            let written = types
+                .get(..interface.signature.type_parameters.len())
+                .ok_or(SourceCheckError::Malformed)?;
+            self.note_call(expression, written, result);
             let value = match known {
                 Some(exact) => exact,
                 None => self.apply_outcomes(&interface.summaries, &actual, &types)?,

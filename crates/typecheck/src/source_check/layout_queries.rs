@@ -1,5 +1,5 @@
 //! `#size(T)` and `#alignment(T)`: the bytes a value of `T` takes and the address multiple it
-//! sits on, known at check time like `#target.register_bits`.
+//! sits on, known at check time.
 //!
 //! A domain takes the fewest whole machine bytes (1, 2, 4, 8, 16, 32) its range needs, signed
 //! when it reaches below zero; a record places its fields largest alignment first (declared
@@ -180,7 +180,7 @@ impl<'a> Checker<'a> {
                 .find(|(found, wanted, _)| *found == index && *wanted == alignment)
                 .copied()
             {
-                let known = self.proof.scalars.iter().any(|(id, _, _)| *id == identity);
+                let known = self.proof.scalars.contains(identity);
                 if known {
                     let mut value = Value::integer(I256::ONE, I256::from(UNKNOWN_MAX));
                     value.identity = Some(identity);

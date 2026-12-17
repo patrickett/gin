@@ -1,3 +1,4 @@
+use core.target triple
 use os.macho import
 
 #unrestricted
@@ -20,13 +21,13 @@ read_x86: [72, 199, 192, 0, 0, 0, 0, 15, 5, 195] as (fd Result, pointer Address,
 write_x86: [72, 199, 192, 1, 0, 0, 0, 15, 5, 195] as (fd Result, pointer Address, size Size) Result
 
 receive(fd Result, pointer Address, size Size) Result:
-    return when #target.triple is
+    when triple is
         'aarch64-apple-darwin' then read_darwin(fd, pointer, size)
         'x86_64-unknown-linux-gnu' then read_x86(fd, pointer, size)
         else 0
 
 send(fd Result, pointer Address, size Size) Result:
-    return when #target.triple is
+    when triple is
         'aarch64-apple-darwin' then write_darwin(fd, pointer, size)
         'x86_64-unknown-linux-gnu' then write_x86(fd, pointer, size)
         else 0

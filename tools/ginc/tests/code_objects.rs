@@ -151,7 +151,16 @@ start() in 0 to 255: put(1, 0) % 256
     let output = emit(directory.path(), main, "obj", "objects");
     assert!(output.status.success(), "{output:?}");
     let object = directory.path().join("objects/app.put.code.o");
-    assert_eq!(std::fs::metadata(&object).unwrap().len(), 4096);
+    assert_eq!(std::fs::metadata(&object).unwrap().len(), 361 + 7 + 5);
+    let stripped = directory.path().join("stripped.o");
+    let strip = Command::new("strip")
+        .arg("-x")
+        .arg(&object)
+        .arg("-o")
+        .arg(&stripped)
+        .output()
+        .unwrap();
+    assert!(strip.status.success(), "{strip:?}");
     let symbols = Command::new("nm").arg(&object).output().unwrap();
     let symbols = String::from_utf8_lossy(&symbols.stdout);
     assert!(symbols.contains("T _app.put\n"), "{symbols}");
@@ -196,10 +205,11 @@ Byte is in 0 to 255
 read: import('app.read', 'read') as (file Word, buffer mut [Byte; 4], length Word) Word
 
 #entry
-start():
+start() in 0 to 255:
     buffer: [0 as Byte; 4]
     got: read(0, mut buffer, 4)
     when buffer.[2] = 67 then exit(got) else exit(200)
+    0
 ";
     let (program, _directory) = built(main);
     let mut child = Command::new(&program)

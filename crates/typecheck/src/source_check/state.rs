@@ -97,9 +97,11 @@ pub(super) struct ProofState<'a> {
     pub(super) owners: Vec<aggregates::Owner>,
     /// Whether a handle has taken a loan in this body, so that loan checks can be skipped.
     pub(super) loaned: bool,
-    pub(super) facts: Vec<(u32, BinaryOperator, u32)>,
+    pub(super) facts: scalars::Facts,
     /// `result = left +- right` equations between identities (`linear.rs`).
     pub(super) definitions: Vec<linear::Definition>,
+    /// `result = constant + sum(coefficient * identity)`: the length parameters (`numbers.rs`).
+    pub(super) sums: Vec<linear::Sum>,
     /// `(generic index, is alignment, identity)`: the number `#size(T)` / `#alignment(T)` of a type
     /// parameter, one identity per query, so two readings of it are the same number.
     pub(super) layout_ids: Vec<(u32, bool, u32)>,
@@ -107,7 +109,7 @@ pub(super) struct ProofState<'a> {
     pub(super) relate_always: bool,
     /// Applying a callee's effects: stores assume the record's claims instead of proving them.
     pub(super) trusting_effects: bool,
-    pub(super) scalars: Vec<(u32, I256, I256)>,
+    pub(super) scalars: scalars::Scalars,
     pub(super) integer_guards: Vec<(u32, I256)>,
     /// `(identity, modulus)`: the number is known to be a multiple of the modulus.
     pub(super) multiples: Vec<(u32, I256)>,
@@ -128,6 +130,12 @@ pub(super) struct ProofState<'a> {
     pub(super) bounds: Vec<(u32, &'a Expression)>,
     /// The type parameters that are compile-time numbers (`capacity Length`). See `numbers.rs`.
     pub(super) numbers: Vec<numbers::NumberParam>,
+    /// The number parameters worked out from the written ones, numbered after them: the
+    /// lengths `[Byte; 361 + n + m]` names (`numbers.rs`).
+    pub(super) lengths: Vec<Length>,
+    /// The written type parameters are all known, so a length may be given a number parameter
+    /// of its own: from the result's annotation on.
+    pub(super) lengths_open: bool,
     /// The method being checked is a type's own `copy`, where `deref self` may duplicate a
     /// linear value.
     pub(super) in_copy: bool,
@@ -200,6 +208,8 @@ impl ProofState<'_> {
         self.generics.clear();
         self.bounds.clear();
         self.numbers.clear();
+        self.lengths.clear();
+        self.lengths_open = false;
         self.parameter_roles.clear();
         self.parameter_passing.clear();
         self.added_bounds.clear();
@@ -207,6 +217,7 @@ impl ProofState<'_> {
         self.loaned = false;
         self.facts.clear();
         self.definitions.clear();
+        self.sums.clear();
         self.layout_ids.clear();
         self.scalars.clear();
         self.integer_guards.clear();
@@ -236,6 +247,7 @@ impl ProofState<'_> {
         self.owners.clear();
         self.facts.clear();
         self.definitions.clear();
+        self.sums.clear();
         self.layout_ids.clear();
         self.scalars.clear();
     }
@@ -255,15 +267,38 @@ pub(super) struct ReplayState {
     pub(super) type_cache: Option<Vec<((usize, bool), SourceType)>>,
 }
 
+/// The choices of a path put aside ([`ReplayState::set_aside`]).
+pub(super) struct PathChoices {
+    choices: Vec<(usize, usize)>,
+    outcome_flags: Vec<bool>,
+    choice_cursor: usize,
+}
+
 impl ReplayState {
     pub(super) fn begin_function(&mut self) {
         assert!(self.choices.is_empty());
-        self.symbol_cache = Some(Vec::new());
+        self.symbol_cache = Some(SymbolCache::new());
         self.type_cache = Some(Vec::new());
     }
 
     pub(super) fn begin_world(&mut self) {
         self.choice_cursor = 0;
+    }
+
+    /// Put the choices of the path being checked aside, for code whose choices are its own.
+    pub(super) fn set_aside(&mut self) -> PathChoices {
+        PathChoices {
+            choices: std::mem::take(&mut self.choices),
+            outcome_flags: std::mem::take(&mut self.outcome_flags),
+            choice_cursor: std::mem::take(&mut self.choice_cursor),
+        }
+    }
+
+    /// Take the path put aside up again: the choices made meanwhile.
+    pub(super) fn resume(&mut self, path: PathChoices) -> Vec<(usize, usize)> {
+        self.outcome_flags = path.outcome_flags;
+        self.choice_cursor = path.choice_cursor;
+        std::mem::replace(&mut self.choices, path.choices)
     }
 
     pub(super) fn finish_function(&mut self) {
@@ -368,14 +403,9 @@ mod tests {
         let capacities_before = capacities(&checker.proof);
         let identity = checker.proof.next_identity;
         let summary = checker.proof.summary.clone();
-        let accounting = (checker.remaining, checker.flow_remaining);
         checker.replay.begin_function();
-        checker
-            .replay
-            .symbol_cache
-            .as_mut()
-            .unwrap()
-            .push(((1, 2, false), None));
+        checker.lookup_symbol("missing", false).unwrap();
+        let accounting = (checker.remaining, checker.flow_remaining);
         checker
             .replay
             .type_cache
@@ -414,7 +444,6 @@ mod tests {
             .cache_source_type((7, false), SourceType::Unit)
             .unwrap();
         checker.lookup_symbol("missing", false).unwrap();
-        let symbols = checker.replay.symbol_cache.as_ref().unwrap().as_ptr();
         let types = checker.replay.type_cache.as_ref().unwrap().as_ptr();
         checker.replay.choices.push((1, 2));
         checker.replay.choice_cursor = 1;
@@ -425,10 +454,6 @@ mod tests {
 
         assert_eq!(checker.replay.choice_cursor, 0);
         assert_eq!(checker.replay.choices, [(1, 2)]);
-        assert_eq!(
-            checker.replay.symbol_cache.as_ref().unwrap().as_ptr(),
-            symbols
-        );
         assert_eq!(checker.replay.type_cache.as_ref().unwrap().as_ptr(), types);
         assert_eq!(checker.replay.symbol_cache.as_ref().unwrap().len(), 1);
         assert_eq!(checker.replay.type_cache.as_ref().unwrap().len(), 1);

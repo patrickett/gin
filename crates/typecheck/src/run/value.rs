@@ -30,9 +30,10 @@ impl Tag {
     }
 }
 
-/// A value of a Gin program.
+/// A value of a Gin program. `T` tells records apart: a [`Tag`] in a whole program, a layout
+/// number while a module is being checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Value {
+pub enum Value<T = Tag> {
     Unit,
     /// An exact integer. The checker proves every integer inside its domain.
     Integer(I256),
@@ -40,12 +41,14 @@ pub enum Value {
     Text(String),
     /// A record, a member of a sum (its payload is its fields), or a named domain (one field).
     Record {
-        tag: Tag,
-        fields: Vec<Value>,
+        tag: T,
+        fields: Vec<Value<T>>,
     },
+    /// An array the compiler holds: its elements in order, shared until one holder writes.
+    Array(Arc<Vec<Value<T>>>),
 }
 
-impl Value {
+impl<T> Value<T> {
     pub fn integer(value: i128) -> Self {
         Self::Integer(I256::from(value))
     }
@@ -57,7 +60,19 @@ impl Value {
             _ => None,
         }
     }
+
+    /// The value as a program writes it when it is a number or a short text, else `…`.
+    pub(super) fn brief(&self) -> String {
+        match self {
+            Self::Integer(value) => value.to_string(),
+            Self::Text(text) if text.chars().count() <= BRIEF_MAX => format!("'{text}'"),
+            _ => "…".to_owned(),
+        }
+    }
 }
+
+/// The longest text a message quotes.
+const BRIEF_MAX: usize = 60;
 
 impl fmt::Display for Value {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -75,6 +90,16 @@ impl fmt::Display for Value {
                     write!(out, "{field}")?;
                 }
                 write!(out, ")")
+            }
+            Self::Array(elements) => {
+                write!(out, "[")?;
+                for (position, element) in elements.iter().enumerate() {
+                    if position > 0 {
+                        write!(out, ", ")?;
+                    }
+                    write!(out, "{element}")?;
+                }
+                write!(out, "]")
             }
         }
     }

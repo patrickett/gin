@@ -129,3 +129,26 @@ fn array_parameters_are_apart_for_llvm_and_a_call_with_them_swapped_still_sees_i
     assert!(text.contains("noalias_scopes = [#llvm.alias_scope<id = \"spread.1\""));
     runs(SWAPPED, 3);
 }
+
+const LISTED: &str = "\
+#unrestricted
+Byte is in 0 to 255
+
+bump(values mut [Byte; 3], at in 0 to 2):
+    values.[at] :: 7
+    return
+
+same(seen Byte, wanted Byte) in 0 to 1: when seen = wanted then 1 else 0
+
+#entry
+start() in 0 to 255:
+    values: [3 as Byte, 4 as Byte, 250 as Byte]
+    bump(mut values, 1)
+    same(deref values.[0], 3) + same(deref values.[1], 7) + same(deref values.[2], 250)
+";
+
+// An array written out element by element is built where the program runs, and can be written.
+#[test]
+fn an_array_listed_element_by_element_is_built_at_run_time() {
+    runs(LISTED, 3);
+}

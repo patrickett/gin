@@ -25,7 +25,6 @@ pub struct Def {
     /// definition; an over-approximation, only for what the checker records nothing of: a
     /// function whose body it declined, and types and constants).
     pub uses: BTreeMap<usize, &'static str>,
-    pub mentions_target: bool,
 }
 
 pub struct Image {
@@ -85,7 +84,6 @@ impl Image {
                     key: d.key.clone(),
                     name: d.name.clone(),
                     kind: d.kind,
-                    mentions_target: text.contains("#target"),
                     text,
                     uses: BTreeMap::new(),
                 }
@@ -180,7 +178,6 @@ impl Image {
                     "uses": d.uses.iter().map(|(t, via)| json!({"key": self.defs[*t].key, "via": via})).collect::<Vec<_>>(),
                     "used_by": self.used_by(i).iter().map(|u| self.defs[*u].key.clone()).collect::<Vec<_>>(),
                     "affects": self.affects(i).iter().map(|u| self.defs[*u].key.clone()).collect::<Vec<_>>(),
-                    "mentions_target": d.mentions_target,
                 });
                 if let Some(cached) = filter.and_then(|f| f(i)) {
                     value["evaluated_state_kept"] = json!(cached);

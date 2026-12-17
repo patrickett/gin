@@ -26,5 +26,5 @@ pub use snapshot::{
     MetadataError, SignedSnapshot, Snapshot, SnapshotSignature, TrustRoot, VerifiedSnapshot,
 };
 pub use storage::GinHome;
-pub use target::{TargetError, parse_target};
+pub use target::{TargetError, Triple, parse_target};
 pub use version::{VersionBump, VersionError};

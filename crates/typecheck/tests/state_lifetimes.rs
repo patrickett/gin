@@ -118,19 +118,24 @@ fn shared_work_and_flow_boundaries_are_characterized_before_state_moves() {
     let dependency = dependency();
     let cases = [
         // (955, 3) -> (958, 3), 2026-11-28: a summary records the ranges of a record argument's numbers.
-        ("scalars", SCALARS, &[][..], (958, 3)),
+        // (958, 3) -> (946, 3), 2026-12-13: a number's interval and facts are found by its
+        // identity, and a narrowing follows only the facts of what it changed (`scalars.rs`).
+        ("scalars", SCALARS, &[][..], (946, 3)),
         // 7218 -> 7219: every type name looked up first asks the (empty) alias list.
         // 7247 -> 6703 (flow 138 -> 135), 2026-11-04: `Slot` declares its own variants, so the
         // fixture no longer declares the records `Empty` and `Full`.
         // 2026-11-21: worlds 6729 -> 6750: a kept instance of a generic union keeps its own
         // cases too (`modules.rs`, `compact_instances`).
         // (6772, 135) -> (6796, 135), 2026-11-28: a summary records the ranges of a record argument's numbers.
-        ("worlds", WORLDS, &[][..], (6796, 135)),
+        // (6796, 135) -> (6533, 135), 2026-12-13: intervals and facts by identity (see "scalars").
+        ("worlds", WORLDS, &[][..], (6533, 135)),
         // 2226 -> 2227: a constant stored by a transition is given an identity (one charge).
         // (2280, 12) -> (2294, 12), 2026-11-28: a summary records the ranges of a record argument's numbers.
-        ("integers", INTEGERS, &[][..], (2294, 12)),
+        // (2294, 12) -> (2143, 12), 2026-12-13: intervals and facts by identity (see "scalars").
+        ("integers", INTEGERS, &[][..], (2143, 12)),
         // (2460, 19) -> (2466, 19), 2026-11-28: a summary records the ranges of a record argument's numbers.
-        ("imports", CLIENT, &[&dependency][..], (2466, 19)),
+        // (2466, 19) -> (2386, 19), 2026-12-13: intervals and facts by identity (see "scalars").
+        ("imports", CLIENT, &[&dependency][..], (2386, 19)),
     ];
     for (name, text, dependencies, expected) in cases {
         let work = minimum(text, dependencies, false);

@@ -203,6 +203,9 @@ tags! {
     K_ELEMENT_BORROW = 156 => "element-borrow",
     K_ARRAY_LITERAL = 157 => "array-literal",
     MACHINE_CODE = 158 => "machine-code",
+    LENGTH = 159 => "length",
+    K_REPEAT_SIZED = 160 => "repeat-sized",
+    K_TEXT_EQUAL = 161 => "text-equal",
 }
 
 /// Stable numbers of the small enums. Each pair of functions must stay inverse.
@@ -349,6 +352,37 @@ fn uints<T: Copy + Into<u64>>(items: &[T]) -> Node {
 
 fn usizes(items: &[usize]) -> Node {
     Node::List(items.iter().map(|item| Node::Uint(*item as u64)).collect())
+}
+
+fn lengths_node(lengths: &[Length]) -> Node {
+    Node::List(
+        lengths
+            .iter()
+            .map(|length| {
+                let terms = length
+                    .terms
+                    .iter()
+                    .map(|(index, coefficient)| {
+                        pair(Node::Uint(u64::from(*index)), Node::Int(*coefficient))
+                    })
+                    .collect();
+                Node::record(LENGTH, vec![Node::Int(length.constant), Node::List(terms)])
+            })
+            .collect(),
+    )
+}
+
+fn lengths(node: &Node) -> Result<Vec<Length>, ArtifactError> {
+    each(node, |node| {
+        let parts = record(node, LENGTH, 2)?;
+        Ok(Length {
+            constant: int(&parts[0])?,
+            terms: each(&parts[1], |term| {
+                let (index, coefficient) = unpair(term)?;
+                Ok((small(index)?, int(coefficient)?))
+            })?,
+        })
+    })
 }
 
 fn pair(left: Node, right: Node) -> Node {
@@ -769,6 +803,17 @@ impl<'m> Table<'m> {
                         ],
                     )
                 }),
+                lengths_node(&s.lengths),
+                Node::List(
+                    s.number_ranges
+                        .iter()
+                        .map(|range| {
+                            Node::option(range.as_ref(), |(lower, upper)| {
+                                pair(Node::Int(*lower), Node::Int(*upper))
+                            })
+                        })
+                        .collect(),
+                ),
             ],
         );
         let parameters = function
@@ -1069,6 +1114,9 @@ impl<'m> Table<'m> {
                 K::RepeatArray { element, count } => {
                     Node::record(K_REPEAT_ARRAY, vec![n(*element), n(*count)])
                 }
+                K::RepeatSized { element, generic } => {
+                    Node::record(K_REPEAT_SIZED, vec![n(*element), n(*generic)])
+                }
                 K::TextBytes { text } => Node::record(K_TEXT_BYTES, vec![Node::text(text)]),
                 K::Layout { queried, alignment } => {
                     Node::record(K_LAYOUT, vec![self.ty(*queried), Node::Bool(*alignment)])
@@ -1086,6 +1134,9 @@ impl<'m> Table<'m> {
                 }
                 K::Bundle { parts } => Node::record(K_BUNDLE, vec![ns(parts)]),
                 K::ArrayLiteral { elements } => Node::record(K_ARRAY_LITERAL, vec![ns(elements)]),
+                K::TextEqual { left, right } => {
+                    Node::record(K_TEXT_EQUAL, vec![n(*left), n(*right)])
+                }
                 K::Part { bundle, index } => Node::record(K_PART, vec![n(*bundle), n(*index)]),
                 K::Undefined => Node::record(K_UNDEFINED, Vec::new()),
             };
@@ -1098,6 +1149,7 @@ impl<'m> Table<'m> {
                 Node::Uint(body.root.into()),
                 ns(&body.outputs),
                 Node::List(expressions),
+                lengths_node(&body.lengths),
             ],
         ))
     }
@@ -1625,22 +1677,12 @@ impl ArtifactReader {
             sig: record(&artifact.signature.body, SIG, 9)?,
             inst: record(&artifact.instantiation.body, INST, 6)?,
         };
-        let register_bits = artifact
-            .header()
-            .target
-            .parse::<target_lexicon::Triple>()
-            .ok()
-            .filter(crate::supported)
-            .as_ref()
-            .and_then(crate::register_bits)
-            .ok_or(shape("unknown target"))?;
-        self.capsule(&artifact.header().module, register_bits, &layers)
+        self.capsule(&artifact.header().module, &layers)
     }
 
     fn capsule(
         &mut self,
         id: &ModuleId,
-        register_bits: u32,
         layers: &Layers<'_>,
     ) -> Result<CheckedSourceModule, ArtifactError> {
         let mut build = Build {
@@ -1931,7 +1973,6 @@ impl ArtifactReader {
                 notes,
                 declines,
                 folds,
-                register_bits,
             },
             layouts: build.layouts,
             functions,
@@ -2303,7 +2344,7 @@ impl Build<'_> {
 
     fn function(&self, node: &Node, which: Which) -> Result<(String, Function), ArtifactError> {
         let fields = record(node, FUNCTION, 14)?;
-        let s = record(&fields[1], SIGNATURE, 10)?;
+        let s = record(&fields[1], SIGNATURE, 12)?;
         let signature = CheckedSourceFunction {
             provided_by: optional(&s[0], string)?,
             code: optional(&s[9], |node| {
@@ -2321,6 +2362,13 @@ impl Build<'_> {
             mutated: each(&s[5], small)?,
             type_parameters: each(&s[6], string)?,
             type_bounds: each(&s[7], |bound| optional(bound, string))?,
+            lengths: lengths(&s[10])?,
+            number_ranges: each(&s[11], |node| {
+                optional(node, |range| {
+                    let (lower, upper) = unpair(range)?;
+                    Ok((int(lower)?, int(upper)?))
+                })
+            })?,
             result: self.ty(&s[8], which)?,
             result_borrow: optional(&fields[11], dec_borrow)?,
         };
@@ -2460,7 +2508,7 @@ impl Build<'_> {
         own: &HashMap<String, usize>,
     ) -> Result<CheckedSourceBody, ArtifactError> {
         use CheckedSourceBodyKind as K;
-        let fields = record(node, BODY, 4)?;
+        let fields = record(node, BODY, 5)?;
         let nodes = list(&fields[3])?;
         let length = nodes.len();
         // Every node a body names is one of its own: a forged id must not reach past it.
@@ -2701,6 +2749,13 @@ impl Build<'_> {
                         count: id(&f[1])?,
                     }
                 }
+                K_REPEAT_SIZED => {
+                    arity(2)?;
+                    K::RepeatSized {
+                        element: id(&f[0])?,
+                        generic: small(&f[1])?,
+                    }
+                }
                 K_TEXT_BYTES => {
                     arity(1)?;
                     K::TextBytes {
@@ -2717,7 +2772,7 @@ impl Build<'_> {
                 K_NUMBER_PARAMETER => {
                     arity(1)?;
                     K::NumberParameter {
-                        generic: id(&f[0])?,
+                        generic: small(&f[0])?,
                     }
                 }
                 K_LOOP_COUNTER => {
@@ -2752,6 +2807,13 @@ impl Build<'_> {
                         elements: ids(&f[0])?,
                     }
                 }
+                K_TEXT_EQUAL => {
+                    arity(2)?;
+                    K::TextEqual {
+                        left: id(&f[0])?,
+                        right: id(&f[1])?,
+                    }
+                }
                 K_PART => {
                     arity(2)?;
                     K::Part {
@@ -2777,6 +2839,7 @@ impl Build<'_> {
             root: id(&fields[1])?,
             outputs: ids(&fields[2])?,
             expressions,
+            lengths: lengths(&fields[4])?,
         })
     }
 }

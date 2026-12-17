@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
-const PROGRAM: &str = "#entry\nstart():\n    return\n";
+const PROGRAM: &str = "#entry\nstart() in 0 to 255: 0\n";
 
 fn ginc() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ginc"));

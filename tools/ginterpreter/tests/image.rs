@@ -384,7 +384,6 @@ fn the_image_shows_what_uses_what_and_what_a_change_would_affect() {
     // Negative control: an unrelated definition is affected by nothing and affects nothing.
     assert_eq!(def("fn alone/0")["affects"], json!([]));
     assert_eq!(def("fn alone/0")["uses"], json!([]));
-    assert_eq!(image["folded"]["target"]["register_bits"], 64);
     // A call the checker folded into a value leaves no call in the body, but the checker
     // remembers the callee: the edge is exact and says it was folded.
     let folded = &session(&[

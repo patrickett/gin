@@ -66,14 +66,6 @@ fn a_size_is_an_emitted_constant_and_the_executable_exits_with_it() {
 }
 
 #[test]
-fn the_target_register_width_is_emitted() {
-    assert_eq!(
-        run("#entry\nstart() in 0 to 255: return #target.register_bits\n"),
-        Some(64)
-    );
-}
-
-#[test]
 fn a_size_that_depends_on_a_type_parameter_lowers_per_instance() {
     // The node becomes the instance's number: `Word` is one byte, `Pair` two.
     let source = "#unrestricted\nWord has value in 0 to 255\n#unrestricted\nPair has\n    a in 0 to 255\n    b in 0 to 255\n\nwidth(element) in 0 to 4611686018427387904: return #size(element)\n\n#entry\nstart() in 0 to 255:\n    x in 0 to 4611686018427387904: width(Word)\n    y in 0 to 4611686018427387904: width(Pair)\n    when y > x then\n        return 7\n    return 1\n";

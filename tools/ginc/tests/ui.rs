@@ -598,9 +598,7 @@ fn revision_gate(line: &str) -> Option<&str> {
 }
 
 fn supported_target(target: &str) -> bool {
-    target
-        .parse::<typecheck::Triple>()
-        .is_ok_and(|triple| typecheck::supported(&triple))
+    flask::parse_target(target).is_ok()
 }
 
 fn parse_directives(source: &str) -> Result<Directives, String> {

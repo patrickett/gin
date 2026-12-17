@@ -95,6 +95,7 @@ Some(
         ],
         root: 6,
         outputs: [],
+        lengths: [],
     },
 )
 fn level
@@ -230,5 +231,6 @@ Some(
         ],
         root: 9,
         outputs: [],
+        lengths: [],
     },
 )

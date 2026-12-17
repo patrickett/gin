@@ -253,6 +253,35 @@ start() in 0 to 255:
 }
 
 #[test]
+fn an_instance_is_named_by_the_numbers_written_and_works_out_its_lengths() {
+    let source = "\
+#unrestricted
+Byte is in 0 to 255
+
+pad(n in 1 to 255, words [Byte; n]) [Byte; 2 * n + 3]:
+    file: [0 as Byte; 2 * n + 3]
+    for k in 0 to n - 1 do
+        file.[2 * k + 1] :: words.[k]
+    file
+
+last(n in 1 to 255, words [Byte; n]) in 0 to 255:
+    padded: pad(words)
+    value in domain of Byte: padded.[2 * n - 1]
+    value
+
+#entry
+start() in 0 to 255:
+    words [Byte; 3]: [5, 6, 7]
+    last(words)
+";
+    let text = mlir(source);
+    assert_eq!(definitions(&text, "mono.pad<i<3..3>>"), 1, "{text}");
+    assert_eq!(definitions(&text, "mono.last<i<3..3>>"), 1, "{text}");
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    assert_eq!(run(source), Some(7));
+}
+
+#[test]
 fn lowering_twice_gives_the_same_text() {
     let source = format!(
         "{MEASURE}#entry\nstart() in 0 to 255:\n    s Small := 4\n    b Big := 4\n    x in 0 to 100: weigh(Small, s)\n    y in 0 to 100: weigh(Big, b)\n    return x + y\n"

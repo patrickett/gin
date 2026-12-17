@@ -23,9 +23,12 @@ fn copy(from: &Path, to: &Path) {
 }
 
 fn check_all(root: &Path) -> Result<package::CheckedPackage, PackageError> {
-    Package::open(root)
-        .expect("core manifest opens")
-        .check_all(GraphLimits::default(), Limits::default())
+    let package = Package::open(root).expect("core manifest opens");
+    let limits = Limits {
+        target: package.target_triple(),
+        ..Limits::default()
+    };
+    package.check_all(GraphLimits::default(), limits)
 }
 
 #[test]

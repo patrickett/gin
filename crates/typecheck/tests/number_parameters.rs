@@ -1,11 +1,34 @@
 //! A type parameter annotated by an integer domain (`capacity Length`) takes a number known at
 //! check time. Instances with different numbers are different types; the number is also a value
 //! inside the type's methods and the length of `[element; capacity]`.
-use typecheck::{Limits, SourceCheckError, check_file};
+use i256::I256;
+use typecheck::{
+    CheckedSourceBodyKind, CheckedSourceFile, Length, Limits, SourceCheckError, check_file,
+};
 
 fn check(text: &str) -> Result<(), SourceCheckError> {
     let source = parser::parse_strict(text).expect("strict source syntax");
     check_file(&source, Limits::default()).map(|_| ())
+}
+
+fn checked(text: &str) -> CheckedSourceFile {
+    let source = parser::parse_strict(text).expect("strict source syntax");
+    check_file(&source, Limits::default()).unwrap()
+}
+
+fn function(file: &CheckedSourceFile, name: &str) -> usize {
+    file.functions
+        .iter()
+        .position(|function| function.name == name)
+        .unwrap()
+}
+
+/// `constant` plus `coefficient` times the first type parameter.
+fn of_first(constant: i32, coefficient: i32) -> Length {
+    Length {
+        constant: I256::from(constant),
+        terms: vec![(0, I256::from(coefficient))],
+    }
 }
 
 const BASE: &str = "\
@@ -274,4 +297,207 @@ fn a_free_function_may_take_a_number_parameter() {
         ))
         .is_err()
     );
+}
+
+const PAD: &str = "\
+#unrestricted
+Byte is in 0 to 255
+
+pad(n in 1 to 255, words [Byte; n]) [Byte; 2 * n + 3]:
+    file: [0 as Byte; 2 * n + 3]
+    for k in 0 to n - 1 do
+        file.[2 * k + 1] :: words.[k]
+    file
+
+";
+
+#[test]
+fn a_length_may_be_worked_out_from_number_parameters() {
+    check(&format!(
+        "{PAD}last(n in 1 to 255, words [Byte; n]) in 0 to 255:\n    padded: pad(words)\n    value in domain of Byte: padded.[2 * n + 2]\n    value\n"
+    ))
+    .unwrap();
+    assert_eq!(
+        check(&format!(
+            "{PAD}past(n in 1 to 255, words [Byte; n]) in 0 to 255:\n    padded: pad(words)\n    value in domain of Byte: padded.[2 * n + 3]\n    value\n"
+        )),
+        Err(SourceCheckError::Unproved)
+    );
+}
+
+#[test]
+fn a_caller_gives_each_length_its_number() {
+    check(&format!(
+        "{PAD}use_it(words [Byte; 3]) in 0 to 255:\n    padded: pad(words)\n    value in domain of Byte: padded.[8]\n    value\n"
+    ))
+    .unwrap();
+    assert!(
+        check(&format!(
+            "{PAD}use_it(words [Byte; 3]) in 0 to 255:\n    padded: pad(words)\n    value in domain of Byte: padded.[9]\n    value\n"
+        ))
+        .is_err()
+    );
+}
+
+#[test]
+fn one_sum_written_in_any_order_is_one_length() {
+    check(
+        "#unrestricted\nByte is in 0 to 255\n\njoin(n in 1 to 9, m in 1 to 9) [Byte; n + m + 1]:\n    [0 as Byte; 1 + m + n]\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_length_is_a_sum_of_number_parameters_each_times_a_constant() {
+    assert_eq!(
+        check(
+            "#unrestricted\nByte is in 0 to 255\n\ngrid(n in 1 to 9, m in 1 to 9) [Byte; n * m]:\n    [0 as Byte; n * m]\n",
+        ),
+        Err(SourceCheckError::Unsupported)
+    );
+    // A call works out lengths from the numbers it gives, not numbers from a length.
+    assert_eq!(
+        check(
+            "#unrestricted\nByte is in 0 to 255\n\nfirst(n in 1 to 9, words ref [Byte; n + 1]) in 0 to 255: n\n",
+        ),
+        Err(SourceCheckError::Unsupported)
+    );
+}
+
+const SPELL: &str = "\
+#unrestricted
+Byte is in 0 to 255
+
+second(n in 2 to 255, name ref [Byte; n]) in 0 to 255:
+    value in domain of Byte: deref name.[1]
+    value
+
+scribble(name mut [Byte; 5]):
+    name.[0] :: 1 as Byte
+
+";
+
+#[test]
+fn a_text_lent_ref_is_an_array_of_its_bytes() {
+    check(&format!("{SPELL}use_it() in 0 to 255: second('hello')\n")).unwrap();
+    // One byte has no second.
+    assert!(check(&format!("{SPELL}use_it() in 0 to 255: second('h')\n")).is_err());
+    // Its bytes are read-only.
+    assert_eq!(
+        check(&format!(
+            "{SPELL}use_it() in 0 to 255:\n    scribble('hello')\n    0\n"
+        )),
+        Err(SourceCheckError::Type)
+    );
+}
+
+#[test]
+fn only_a_literal_is_an_array_of_its_bytes() {
+    let registers = "#unrestricted\nX16 is 'x16'\n#unrestricted\nNzcv is 'nzcv'\n#unrestricted\nRegister is X16 or Nzcv\n";
+    assert_eq!(
+        check(&format!(
+            "{SPELL}{registers}use_it(register Register) in 0 to 255: second(register.value)\n"
+        )),
+        Err(SourceCheckError::Type)
+    );
+}
+
+#[test]
+fn a_free_functions_numbers_lie_in_their_ranges() {
+    let base = "#unrestricted\nByte is in 0 to 255\n\nsecond(n in 2 to 9, words ref [Byte; n]) in 0 to 255:\n    value in domain of Byte: deref words.[1]\n    value\n\n";
+    check(&format!(
+        "{base}use_it(w ref [Byte; 2]) in 0 to 255: second(w)\n"
+    ))
+    .unwrap();
+    // Read off the array, or written.
+    assert_eq!(
+        check(&format!(
+            "{base}use_it(w ref [Byte; 1]) in 0 to 255: second(w)\n"
+        )),
+        Err(SourceCheckError::Type)
+    );
+    assert_eq!(
+        check(&format!(
+            "{base}use_it(w ref [Byte; 1]) in 0 to 255: second(1, w)\n"
+        )),
+        Err(SourceCheckError::Type)
+    );
+    // A caller's own number lies in it when its range does.
+    check(&format!(
+        "{base}use_it(m in 2 to 9, w ref [Byte; m]) in 0 to 255: second(w)\n"
+    ))
+    .unwrap();
+    assert_eq!(
+        check(&format!(
+            "{base}use_it(m in 1 to 9, w ref [Byte; m]) in 0 to 255: second(w)\n"
+        )),
+        Err(SourceCheckError::Type)
+    );
+}
+
+#[test]
+fn a_length_first_written_in_a_branch_is_the_same_length_after_it() {
+    let at = |index: &str| {
+        format!(
+            "#unrestricted\nByte is in 0 to 255\n\nf(n in 1 to 9, w ref [Byte; n]) in 0 to 255:\n    when n > 3 then\n        a: [0 as Byte; n + 1]\n        a.[n] :: 1 as Byte\n    else\n        big: 200 - n\n        b: [0 as Byte; n + 1]\n        b.[{index}] :: 1 as Byte\n    0\n"
+        )
+    };
+    check(&at("n")).unwrap();
+    assert_eq!(check(&at("n + 50")), Err(SourceCheckError::Unproved));
+}
+
+#[test]
+fn a_signature_holds_only_the_lengths_its_result_is_made_of() {
+    let file = checked(&format!(
+        "{PAD}last(n in 1 to 255, words [Byte; n]) in 0 to 255:\n    padded: pad(words)\n    value in domain of Byte: padded.[2 * n + 1]\n    value\n"
+    ));
+    let (pad, last) = (function(&file, "pad"), function(&file, "last"));
+    assert_eq!(file.functions[pad].lengths, [of_first(3, 2)]);
+    assert!(file.functions[last].lengths.is_empty());
+    let body = file.bodies[last].as_ref().unwrap();
+    assert_eq!(body.lengths, [of_first(3, 2)]);
+    let given: Vec<usize> = body
+        .expressions
+        .iter()
+        .filter_map(|expression| match &expression.kind {
+            CheckedSourceBodyKind::Call { type_arguments, .. } => Some(type_arguments.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(given, [1]);
+}
+
+#[test]
+fn an_edit_to_the_body_alone_leaves_the_signature_as_it_was() {
+    let calling = checked(&format!(
+        "{PAD}last(n in 1 to 255, words [Byte; n]) in 0 to 255:\n    padded: pad(words)\n    value in domain of Byte: padded.[2 * n + 1]\n    value\n"
+    ));
+    let reading = checked(&format!(
+        "{PAD}last(n in 1 to 255, words [Byte; n]) in 0 to 255:\n    value in domain of Byte: words.[n - 1]\n    value\n"
+    ));
+    let last = |file: &CheckedSourceFile| file.functions[function(file, "last")].clone();
+    let (calling, reading) = (last(&calling), last(&reading));
+    assert_eq!(calling.lengths, reading.lengths);
+    assert_eq!(calling.type_parameters, reading.type_parameters);
+    assert_eq!(calling.number_ranges, reading.number_ranges);
+}
+
+#[test]
+fn a_length_keeps_its_number_in_every_world() {
+    let file = checked(
+        "#unrestricted\nByte is in 0 to 255\n\nf(n in 1 to 9, w ref [Byte; n]) in 0 to 255:\n    when n > 3 then\n        a: [0 as Byte; n + 1]\n        a.[n] :: 1 as Byte\n        return 0\n    b: [0 as Byte; n + 30]\n    b.[n + 29] :: 9 as Byte\n    deref b.[n + 29]\n",
+    );
+    let body = file.bodies[function(&file, "f")].as_ref().unwrap();
+    let mut sizes: Vec<Length> = body
+        .expressions
+        .iter()
+        .filter_map(|expression| match expression.kind {
+            CheckedSourceBodyKind::RepeatSized { generic, .. } => {
+                Some(body.lengths[generic as usize - 1].clone())
+            }
+            _ => None,
+        })
+        .collect();
+    sizes.sort();
+    assert_eq!(sizes, [of_first(1, 1), of_first(30, 1)]);
 }

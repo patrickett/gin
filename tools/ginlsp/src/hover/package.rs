@@ -76,6 +76,7 @@ impl PackageHover {
         let defaults = typecheck::Limits::default();
         let limits = typecheck::Limits {
             work_max: defaults.work_max * 10,
+            target: package.target_triple(),
             ..defaults
         };
         let report = package

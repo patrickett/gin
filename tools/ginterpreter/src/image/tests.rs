@@ -14,7 +14,6 @@ fn closure_hashes_preserve_snapshot_identity_for_every_four_definition_graph() {
                     .filter(|target| edges & (1 << (index * COUNT + target)) != 0)
                     .map(|target| (target, "checker"))
                     .collect(),
-                mentions_target: false,
             })
             .collect();
         let expected: Vec<u64> = (0..COUNT)

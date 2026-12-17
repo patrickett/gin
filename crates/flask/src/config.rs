@@ -129,6 +129,15 @@ impl FlaskConfig {
         self.target.as_deref()
     }
 
+    /// The target the package is compiled for when no option names one: its `target:` when that
+    /// names a machine, else the host. `library` and no key both mean the host.
+    pub fn default_target(&self) -> crate::Triple {
+        self.target()
+            .filter(|target| *target != "library")
+            .and_then(|target| crate::parse_target(target).ok())
+            .unwrap_or_else(crate::Triple::host)
+    }
+
     pub fn dependency_names(&self) -> Vec<&str> {
         self.dependencies.keys().map(|s| s.as_str()).collect()
     }

@@ -20,6 +20,7 @@
 //!   a call supplies the instance, or to the scalar inside the method.
 use super::contracts::{Constraint, Term};
 use super::*;
+use num_traits::ToPrimitive;
 
 /// A number parameter of the schema or method being checked.
 #[derive(Clone, Copy)]
@@ -201,33 +202,382 @@ impl<'a> Checker<'a> {
     }
 
     /// `[element; capacity]` with `capacity` a number parameter in `scope`: that parameter.
+    /// `[element; 361 + n + m]`, a length worked out from number parameters: the number
+    /// parameter that length is given (`length_number`).
     pub(super) fn symbolic_extent(
         &mut self,
         expression: &'a Expression,
         array: &'a ArrayExpression,
         scope: &[(&'a str, SourceType)],
     ) -> Result<Option<SourceType>> {
-        if self.proof.numbers.is_empty() {
-            return Ok(None);
-        }
         let Some(length) = &array.length else {
             return Ok(None);
         };
-        let Expr::Name(name) = &length.value.value else {
-            return Ok(None);
-        };
-        let Some((_, ty)) = scope.iter().find(|(other, _)| other == name) else {
-            return Ok(None);
-        };
-        if self.is_number_generic(*ty).is_none() {
+        if !self.names_a_number(&length.value, scope) {
             return Ok(None);
         }
         self.array_syntax(expression, array)?;
-        self.token(length.value.span_id, name)?;
         if array.elements.len() != 1 {
             return Err(SourceCheckError::Type);
         }
-        Ok(Some(*ty))
+        self.length_type(&length.value, scope).map(Some)
+    }
+
+    /// Whether the length `expression` names a number parameter in `scope` (shape only).
+    pub(super) fn names_a_number(
+        &self,
+        expression: &Expression,
+        scope: &[(&'a str, SourceType)],
+    ) -> bool {
+        if self.proof.numbers.is_empty() {
+            return false;
+        }
+        let numbers: Vec<(&str, u32)> = scope
+            .iter()
+            .filter_map(|(name, ty)| Some((*name, self.is_number_generic(*ty)?.index)))
+            .collect();
+        names_a_number(expression, &numbers, 0)
+    }
+
+    /// The type of the length `expression`, which names number parameters in `scope`: the
+    /// parameter it is, or the one the sum it is was given, or the number it comes to.
+    pub(super) fn length_type(
+        &mut self,
+        expression: &'a Expression,
+        scope: &[(&'a str, SourceType)],
+    ) -> Result<SourceType> {
+        let numbers: Vec<(&'a str, u32)> = scope
+            .iter()
+            .filter_map(|(name, ty)| Some((*name, self.is_number_generic(*ty)?.index)))
+            .collect();
+        if let Expr::Name(name) = &expression.value
+            && let Some((_, index)) = numbers.iter().find(|(other, _)| other == name)
+        {
+            self.token(expression.span_id, name)?;
+            return Ok(SourceType::Generic { index: *index });
+        }
+        let term = self.length_term(expression, &numbers)?;
+        self.length_number(term)
+    }
+
+    /// `361 + n + m`: integers, module constants and the number parameters `numbers`, joined by
+    /// `+`, `-`, and `*` with a constant on one side. A length that divides a number parameter
+    /// has no exact number of its own, so `/` and `%` take constants only.
+    fn length_term(&mut self, root: &'a Expression, numbers: &[(&'a str, u32)]) -> Result<Length> {
+        self.charge(1)?;
+        let mut tasks = vec![(root, false)];
+        let mut values: Vec<Length> = Vec::new();
+        let constant = |value: I256| Length {
+            constant: value,
+            terms: Vec::new(),
+        };
+        while let Some((expression, visited)) = tasks.pop() {
+            self.charge(1)?;
+            match &expression.value {
+                Expr::Group(child) => {
+                    self.group_syntax(expression, child)?;
+                    tasks.push((child, false));
+                }
+                Expr::Binary {
+                    left,
+                    operator,
+                    right,
+                } => {
+                    if !visited {
+                        self.child(expression.span_id, left.span_id)?;
+                        self.child(expression.span_id, right.span_id)?;
+                        self.child(expression.span_id, operator.span_id)?;
+                        self.charge(3)?;
+                        tasks.push((expression, true));
+                        tasks.push((right, false));
+                        tasks.push((left, false));
+                        continue;
+                    }
+                    let right = values.pop().ok_or(SourceCheckError::Malformed)?;
+                    let left = values.pop().ok_or(SourceCheckError::Malformed)?;
+                    let combined = match operator.value {
+                        BinaryOperator::Add => {
+                            self.token(operator.span_id, "+")?;
+                            add_lengths(&left, &right, I256::ONE)
+                        }
+                        BinaryOperator::Subtract => {
+                            self.token(operator.span_id, "-")?;
+                            add_lengths(&left, &right, -I256::ONE)
+                        }
+                        BinaryOperator::Multiply => {
+                            self.token(operator.span_id, "*")?;
+                            match (left.terms.is_empty(), right.terms.is_empty()) {
+                                (true, _) => scale_length(&right, left.constant),
+                                (_, true) => scale_length(&left, right.constant),
+                                _ => {
+                                    let detail = "a length is a sum of number parameters, each times a constant: two of them multiplied are not".to_owned();
+                                    return Err(self.explain(SourceCheckError::Unsupported, detail));
+                                }
+                            }
+                        }
+                        BinaryOperator::Divide | BinaryOperator::Remainder
+                            if left.terms.is_empty() && right.terms.is_empty() =>
+                        {
+                            let divide = operator.value == BinaryOperator::Divide;
+                            self.token(operator.span_id, if divide { "/" } else { "%" })?;
+                            let value = if divide {
+                                left.constant.checked_div(right.constant)
+                            } else {
+                                left.constant.checked_rem(right.constant)
+                            };
+                            value.map(constant)
+                        }
+                        BinaryOperator::Divide | BinaryOperator::Remainder => {
+                            let detail = "a length is a sum of number parameters, each times a constant: dividing one gives no exact length".to_owned();
+                            return Err(self.explain(SourceCheckError::Unsupported, detail));
+                        }
+                        _ => return Err(SourceCheckError::Unsupported),
+                    };
+                    values.push(combined.ok_or(SourceCheckError::Overflow)?);
+                }
+                Expr::Unary { operator, operand } => {
+                    if !visited {
+                        self.child(expression.span_id, operand.span_id)?;
+                        self.child(expression.span_id, operator.span_id)?;
+                        self.token(operator.span_id, "-")?;
+                        tasks.push((expression, true));
+                        tasks.push((operand, false));
+                        continue;
+                    }
+                    let value = values.pop().ok_or(SourceCheckError::Malformed)?;
+                    let negated = scale_length(&value, -I256::ONE);
+                    values.push(negated.ok_or(SourceCheckError::Overflow)?);
+                }
+                Expr::Literal(LiteralKind::Integer) => {
+                    let text = self.span(expression.span_id)?;
+                    values.push(constant(self.integer(text, false)?));
+                }
+                Expr::Name(name) => {
+                    self.token(expression.span_id, name)?;
+                    if let Some((_, index)) = numbers.iter().find(|(other, _)| other == name) {
+                        values.push(Length {
+                            constant: I256::ZERO,
+                            terms: vec![(*index, I256::ONE)],
+                        });
+                    } else {
+                        let value = self.constant_number(name, expression.span_id)?;
+                        values.push(constant(value));
+                    }
+                }
+                _ => return Err(SourceCheckError::Unsupported),
+            }
+        }
+        let [length] = <[Length; 1]>::try_from(values).map_err(|_| SourceCheckError::Malformed)?;
+        Ok(length)
+    }
+
+    /// The type a length stands for: the number when it is one, the number parameter when it is
+    /// one alone, else the number parameter the length is given. Each different length (as a
+    /// sum, so `n + m` and `m + n` are one) is given one, numbered after the written parameters,
+    /// whose number the facts define as the sum. A parameter's own length cannot be one: a call
+    /// works out the lengths from the parameters, not the parameters from a length.
+    pub(super) fn length_number(&mut self, length: Length) -> Result<SourceType> {
+        let length = self.written_length(&length)?;
+        if length.terms.is_empty() {
+            return Ok(SourceType::Integer {
+                lower: length.constant,
+                upper: length.constant,
+            });
+        }
+        if length.constant == I256::ZERO
+            && let [(index, coefficient)] = length.terms.as_slice()
+            && *coefficient == I256::ONE
+        {
+            return Ok(SourceType::Generic { index: *index });
+        }
+        if !self.proof.lengths_open {
+            let detail = "a parameter's array is as long as a number or one number parameter: a call works out other lengths from those, not the parameters from a length".to_owned();
+            return Err(self.explain(SourceCheckError::Unsupported, detail));
+        }
+        let written = self.proof.generics.len();
+        self.charge(self.proof.lengths.len() + 1)?;
+        if let Some(position) = self.proof.lengths.iter().position(|other| *other == length) {
+            return Ok(SourceType::Generic {
+                index: (written + position) as u32,
+            });
+        }
+        let index = (written + self.proof.lengths.len()) as u32;
+        self.length_parameter(index, &length)?;
+        self.proof.lengths.push(length);
+        Ok(SourceType::Generic { index })
+    }
+
+    /// Once the parameters are known, the lengths earlier worlds of this function met are
+    /// numbers here too, each under the number it had there.
+    pub(super) fn open_lengths(&mut self) -> Result<()> {
+        self.proof.lengths_open = true;
+        let written = self.proof.generics.len();
+        let lengths = self.proof.lengths.clone();
+        for (position, length) in lengths.iter().enumerate() {
+            self.length_parameter((written + position) as u32, length)?;
+        }
+        Ok(())
+    }
+
+    /// Number parameter `index` as the length `length`: its interval from the written numbers'
+    /// own, and the fact that it is their sum.
+    fn length_parameter(&mut self, index: u32, length: &Length) -> Result<()> {
+        let (mut lower, mut upper) = (length.constant, length.constant);
+        let mut terms = Vec::with_capacity(length.terms.len());
+        for (index, coefficient) in &length.terms {
+            let number = self
+                .is_number_generic(SourceType::Generic { index: *index })
+                .ok_or(SourceCheckError::Type)?;
+            let low = number.lower.checked_mul(*coefficient);
+            let high = number.upper.checked_mul(*coefficient);
+            let (Some(low), Some(high)) = (low, high) else {
+                return Err(SourceCheckError::Overflow);
+            };
+            let (low, high) = (low.min(high), low.max(high));
+            lower = lower.checked_add(low).ok_or(SourceCheckError::Overflow)?;
+            upper = upper.checked_add(high).ok_or(SourceCheckError::Overflow)?;
+            let identity = number
+                .value
+                .and_then(|value| value.identity)
+                .ok_or(SourceCheckError::Unsupported)?;
+            let coefficient = coefficient.to_i128().ok_or(SourceCheckError::Overflow)?;
+            terms.push((identity, coefficient));
+        }
+        if lower < I256::ZERO {
+            let detail = format!(
+                "this length is {lower} for some of its parameters' numbers: an array is never shorter than empty"
+            );
+            return Err(self.explain(SourceCheckError::Type, detail));
+        }
+        if upper > I256::from(u32::MAX) {
+            return Err(SourceCheckError::Budget);
+        }
+        let constant = length
+            .constant
+            .to_i128()
+            .ok_or(SourceCheckError::Overflow)?;
+        let value = self.fresh_value(SourceType::Integer { lower, upper })?;
+        let identity = value.identity.ok_or(SourceCheckError::Type)?;
+        self.define_sum(identity, constant, terms)?;
+        self.proof.numbers.push(NumberParam {
+            index,
+            lower,
+            upper,
+            value: Some(value),
+        });
+        Ok(())
+    }
+
+    /// The lengths a function's result is made of: the leading ones, up to the last its type
+    /// names. A caller works these out to know what it is given; those only the body uses stay
+    /// with the body.
+    pub(super) fn result_lengths(&mut self, result: SourceType) -> Result<Vec<Length>> {
+        if self.proof.lengths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let written = self.proof.generics.len();
+        let mut count = 0;
+        let mut seen = Vec::new();
+        let mut pending = vec![result];
+        while let Some(ty) = pending.pop() {
+            self.charge(seen.len() + 1)?;
+            let id = match ty {
+                SourceType::Generic { index } => {
+                    if let Some(position) = (index as usize).checked_sub(written) {
+                        count = count.max(position + 1);
+                    }
+                    continue;
+                }
+                SourceType::Aggregate { id }
+                | SourceType::Sum { id }
+                | SourceType::Array { id }
+                | SourceType::Sequence { id } => id,
+                _ => continue,
+            };
+            if seen.contains(&id) {
+                continue;
+            }
+            seen.push(id);
+            let instance = self
+                .module
+                .instances
+                .get(id as usize)
+                .ok_or(SourceCheckError::Malformed)?;
+            pending.extend(instance.arguments.iter().copied());
+        }
+        self.proof
+            .lengths
+            .get(..count)
+            .map(<[Length]>::to_vec)
+            .ok_or(SourceCheckError::Malformed)
+    }
+
+    /// A call's type arguments, followed by the number each length parameter of the callee is
+    /// given: its sum over the numbers the call gives. Inside a function whose own numbers are
+    /// abstract, that sum is a length of the caller's, and the caller's parameter for it.
+    pub(super) fn call_lengths(
+        &mut self,
+        lengths: &[Length],
+        types: &mut Vec<SourceType>,
+    ) -> Result<()> {
+        self.charge(lengths.len())?;
+        let mut given = Vec::with_capacity(lengths.len());
+        for length in lengths {
+            let mut value = Length {
+                constant: length.constant,
+                terms: Vec::new(),
+            };
+            for (index, coefficient) in &length.terms {
+                self.charge(1)?;
+                let part = match types.get(*index as usize) {
+                    Some(SourceType::Integer { lower, upper }) if lower == upper => Length {
+                        constant: *lower,
+                        terms: Vec::new(),
+                    },
+                    Some(SourceType::Generic { index }) => Length {
+                        constant: I256::ZERO,
+                        terms: vec![(*index, I256::ONE)],
+                    },
+                    _ => {
+                        let detail = "a length is worked out from the numbers a call gives its number parameters".to_owned();
+                        return Err(self.explain(SourceCheckError::Type, detail));
+                    }
+                };
+                let scaled = scale_length(&part, *coefficient).ok_or(SourceCheckError::Overflow)?;
+                value =
+                    add_lengths(&value, &scaled, I256::ONE).ok_or(SourceCheckError::Overflow)?;
+            }
+            given.push(self.length_number(value)?);
+        }
+        types.extend(given);
+        Ok(())
+    }
+
+    /// `length` with each length parameter in it replaced by the sum it is given, and in order.
+    fn written_length(&mut self, length: &Length) -> Result<Length> {
+        let written = self.proof.generics.len() as u32;
+        let mut output = Length {
+            constant: length.constant,
+            terms: Vec::new(),
+        };
+        for (index, coefficient) in &length.terms {
+            self.charge(1)?;
+            let part = match index.checked_sub(written) {
+                Some(position) => self
+                    .proof
+                    .lengths
+                    .get(position as usize)
+                    .cloned()
+                    .ok_or(SourceCheckError::Type)?,
+                None => Length {
+                    constant: I256::ZERO,
+                    terms: vec![(*index, I256::ONE)],
+                },
+            };
+            let scaled = scale_length(&part, *coefficient).ok_or(SourceCheckError::Overflow)?;
+            output = add_lengths(&output, &scaled, I256::ONE).ok_or(SourceCheckError::Overflow)?;
+        }
+        Ok(output)
     }
 
     pub(super) fn sized_array(
@@ -290,13 +640,29 @@ impl<'a> Checker<'a> {
     }
 
     /// An integer literal, a constant, or a number parameter written where a type argument
-    /// goes. Returns `None` when `expression` names a type or something else.
+    /// goes. A type is the same on every path, so a constant that may be one of several numbers
+    /// gives none, and working it out is no choice of the path being checked.
     pub(super) fn number_argument(&mut self, expression: &'a Expression) -> Result<SourceType> {
-        let value = self.evaluate(expression, None)?;
-        self.scalar(value)?;
-        if value.lower != value.upper {
-            return Err(SourceCheckError::Unsupported);
-        }
+        let path = self.replay.set_aside();
+        let value = self.evaluate(expression, None);
+        let choices = self.replay.resume(path);
+        let value = value.and_then(|value| self.scalar(value).map(|_| value));
+        let value = match value {
+            Ok(value)
+                if value.lower == value.upper && choices.iter().all(|(_, count)| *count == 1) =>
+            {
+                value
+            }
+            Err(error)
+                if error == SourceCheckError::Budget || !constants::integer_form(expression) =>
+            {
+                return Err(error);
+            }
+            _ => {
+                self.constant_expression(expression)?;
+                return Err(SourceCheckError::Unsupported);
+            }
+        };
         Ok(SourceType::Integer {
             lower: value.lower,
             upper: value.lower,
@@ -311,6 +677,16 @@ impl<'a> Checker<'a> {
         arguments: &[SourceType],
     ) -> Result<()> {
         let ranges = self.number_ranges(schema)?;
+        self.check_numbers(&ranges, arguments)
+    }
+
+    /// Each argument for a number parameter one number within the parameter's range, or a number
+    /// parameter of the caller's whose range lies within it.
+    pub(super) fn check_numbers(
+        &mut self,
+        ranges: &[Option<(I256, I256)>],
+        arguments: &[SourceType],
+    ) -> Result<()> {
         if ranges.is_empty() {
             return Ok(());
         }
@@ -353,6 +729,26 @@ impl<'a> Checker<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The range of each type parameter of the function being checked that is a number, by
+    /// position; empty when none is.
+    pub(super) fn published_number_ranges(&mut self) -> Result<Vec<Option<(I256, I256)>>> {
+        let written = self.proof.generics.len();
+        self.charge(written * self.proof.numbers.len())?;
+        let ranges: Vec<Option<(I256, I256)>> = (0..written)
+            .map(|index| {
+                self.proof
+                    .numbers
+                    .iter()
+                    .find(|number| number.index as usize == index)
+                    .map(|number| (number.lower, number.upper))
+            })
+            .collect();
+        if ranges.iter().all(Option::is_none) {
+            return Ok(Vec::new());
+        }
+        Ok(ranges)
     }
 
     /// `capacity` in a claim: the parameter itself, as a term.
@@ -416,6 +812,51 @@ impl<'a> Checker<'a> {
             output.push(constraint);
         }
         Ok(output)
+    }
+}
+
+/// `left + factor * right`, its terms in order and none zero.
+pub(super) fn add_lengths(left: &Length, right: &Length, factor: I256) -> Option<Length> {
+    let mut terms = left.terms.clone();
+    for (index, coefficient) in &right.terms {
+        let scaled = coefficient.checked_mul(factor)?;
+        match terms.iter_mut().find(|(other, _)| other == index) {
+            Some((_, existing)) => *existing = existing.checked_add(scaled)?,
+            None => terms.push((*index, scaled)),
+        }
+    }
+    terms.retain(|(_, coefficient)| *coefficient != I256::ZERO);
+    terms.sort_by_key(|(index, _)| *index);
+    Some(Length {
+        constant: left
+            .constant
+            .checked_add(right.constant.checked_mul(factor)?)?,
+        terms,
+    })
+}
+
+/// `factor * length`.
+pub(super) fn scale_length(length: &Length, factor: I256) -> Option<Length> {
+    let zero = Length {
+        constant: I256::ZERO,
+        terms: Vec::new(),
+    };
+    add_lengths(&zero, length, factor)
+}
+
+/// Whether `expression` names one of the number parameters `numbers` (shape only).
+fn names_a_number(expression: &Expression, numbers: &[(&str, u32)], depth: u32) -> bool {
+    if depth > 64 {
+        return false;
+    }
+    match &expression.value {
+        Expr::Name(name) => numbers.iter().any(|(other, _)| other == name),
+        Expr::Group(inner) => names_a_number(inner, numbers, depth + 1),
+        Expr::Unary { operand, .. } => names_a_number(operand, numbers, depth + 1),
+        Expr::Binary { left, right, .. } => {
+            names_a_number(left, numbers, depth + 1) || names_a_number(right, numbers, depth + 1)
+        }
+        _ => false,
     }
 }
 
@@ -731,9 +1172,9 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// Whether `name` is written as the length of an array type in some parameter or the result of
-/// `binding`: `[element; name]`. A parameter of a free function so used is a compile-time
-/// number, as a number parameter of a type is.
+/// Whether `name` is written in the length of an array type in some parameter or the result of
+/// `binding`: `[element; name]`, `[element; 4 * name + 8]`. A parameter of a free function so
+/// used is a compile-time number, as a number parameter of a type is.
 pub(super) fn names_array_length(binding: &Binding, name: &str) -> bool {
     fn within(expression: &Expression, name: &str, depth: u32) -> bool {
         if depth > 16 {
@@ -742,7 +1183,7 @@ pub(super) fn names_array_length(binding: &Binding, name: &str) -> bool {
         match &expression.value {
             Expr::Array(array) => {
                 array.length.as_ref().is_some_and(|length| {
-                    matches!(&length.value.value, Expr::Name(other) if other == name)
+                    names_a_number(&length.value, &[(name, 0)], 0)
                 }) || array.elements.iter().any(|e| within(e, name, depth + 1))
             }
             Expr::PrefixedType(prefix) => within(&prefix.target, name, depth + 1),

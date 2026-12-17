@@ -344,42 +344,45 @@ impl NativeCompiler {
         context
     }
 
-    /// Link an object file into an executable.
+    /// Link an object file into an executable that starts at `main`.
     pub fn link_executable(
         obj_path: &Path,
         output: &Path,
         target: Option<&str>,
     ) -> (bool, Vec<Diagnostic>) {
-        Self::link_executables(&[obj_path], output, target)
+        Self::link_executables(&[obj_path], output, None, target)
     }
 
     /// Link several object files, one per source module, into an executable with the system
     /// linker: no C compiler and no C runtime, only libSystem, which every Darwin program loads.
-    /// What nothing calls is left out, such as the encoders machine code is worked out with.
+    /// The program starts at `entry`, a symbol as Gin names it, or at the linker's own default,
+    /// `main`. What nothing calls is left out, such as the encoders machine code is worked out
+    /// with. The linker reads the architecture and platform from the objects.
     pub fn link_executables(
         objects: &[&Path],
         output: &Path,
+        entry: Option<&str>,
         target: Option<&str>,
     ) -> (bool, Vec<Diagnostic>) {
         assert!(!objects.is_empty(), "linking needs at least one object");
         let mut symptoms = Vec::new();
         let triple = target.map_or_else(host_triple, str::to_owned);
-        let Some(platform) = darwin(&triple) else {
+        if !darwin(&triple) {
             symptoms.push(codegen_internal(format!(
                 "linking for '{triple}' is not supported: only Darwin targets link today"
             )));
             return (false, symptoms);
-        };
+        }
         let Some(sdk) = Self::darwin_sdk(&mut symptoms) else {
             return (false, symptoms);
         };
         let mut command = Command::new("ld");
+        command.arg("-syslibroot").arg(sdk);
+        if let Some(entry) = entry {
+            command.arg("-e").arg(format!("_{entry}"));
+        }
         command
-            .args(["-arch", platform.arch])
-            .args(["-platform_version", "macos", &sdk.version, &sdk.version])
-            .arg("-syslibroot")
-            .arg(&sdk.path)
-            .args(["-e", "_main", "-dead_strip", "-lSystem", "-o"])
+            .args(["-dead_strip", "-lSystem", "-o"])
             .arg(output)
             .args(objects);
         let linked = run_tool(
@@ -398,28 +401,22 @@ impl NativeCompiler {
         (linked.is_some(), symptoms)
     }
 
-    /// Where the Darwin SDK is and which version it is, asked of `xcrun` once.
-    fn darwin_sdk(symptoms: &mut Vec<Diagnostic>) -> Option<&'static Sdk> {
-        static SDK: OnceLock<Option<Sdk>> = OnceLock::new();
-        let ask = |flag: &str| {
-            let output = Command::new("xcrun").arg(flag).output().ok()?;
+    /// Where the Darwin SDK is, asked of `xcrun` once: libSystem is found inside it.
+    fn darwin_sdk(symptoms: &mut Vec<Diagnostic>) -> Option<&'static str> {
+        static SDK: OnceLock<Option<String>> = OnceLock::new();
+        let sdk = SDK.get_or_init(|| {
+            let output = Command::new("xcrun").arg("--show-sdk-path").output().ok()?;
             output
                 .status
                 .success()
                 .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-        };
-        let sdk = SDK.get_or_init(|| {
-            Some(Sdk {
-                path: ask("--show-sdk-path")?,
-                version: ask("--show-sdk-version")?,
-            })
         });
         if sdk.is_none() {
             symptoms.push(codegen_internal(
                 "the Darwin SDK was not found: install the Xcode command line tools",
             ));
         }
-        sdk.as_ref()
+        sdk.as_deref()
     }
 
     /// Find an LLVM/MLIR tool on PATH or in common Homebrew locations.
@@ -512,6 +509,7 @@ impl NativeCompiler {
         let (Some(opt), Some(llc)) = (tool(&OPT, "opt"), tool(&LLC, "llc")) else {
             return false;
         };
+        let target = target.map(|target| object_triple(target, default_triple(llc)));
         let failed = |stage: &'static str| {
             move |result: &std::process::Output| {
                 format!(
@@ -526,7 +524,7 @@ impl NativeCompiler {
         let input = if optimize {
             let mut command = Command::new(opt);
             command.args(["-passes=default<O2>", "-o", "-"]);
-            if let Some(triple) = target {
+            if let Some(triple) = &target {
                 command.arg(format!("-mtriple={triple}"));
             }
             let Some(output) = run_tool(
@@ -549,7 +547,7 @@ impl NativeCompiler {
             .args(["--global-isel=false", "--expand-div-rem-bits=64"])
             .args(["-filetype=obj", "-o"])
             .arg(obj_path);
-        if let Some(triple) = target {
+        if let Some(triple) = &target {
             command.arg(format!("-mtriple={triple}"));
         }
         run_tool(
@@ -563,28 +561,42 @@ impl NativeCompiler {
     }
 }
 
-/// The Darwin SDK a program links against.
-struct Sdk {
-    path: String,
-    version: String,
+/// What `llc` compiles for when it is given no target: this machine, with the version of the
+/// operating system it runs.
+fn default_triple(llc: &str) -> Option<&'static str> {
+    static DEFAULT: OnceLock<Option<String>> = OnceLock::new();
+    DEFAULT
+        .get_or_init(|| {
+            let output = Command::new(llc).arg("--version").output().ok()?;
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("Default target: "))
+                .map(str::to_owned)
+        })
+        .as_deref()
 }
 
-/// What `ld` is told of a Darwin target.
-struct Darwin {
-    arch: &'static str,
-}
-
-fn darwin(triple: &str) -> Option<Darwin> {
-    let (arch, rest) = triple.split_once('-')?;
-    if !rest.contains("apple") {
-        return None;
-    }
-    let arch = match arch {
-        "aarch64" | "arm64" => "arm64",
-        "x86_64" => "x86_64",
-        _ => return None,
+/// The triple `llc` is given for `target`. A target on the operating system this machine runs
+/// that names no version of it is compiled for the version this machine runs, as a build for
+/// this machine is: the linker reads the platform from the object, and `llc` writes one only
+/// for a system whose version it knows.
+fn object_triple(target: &str, default: Option<&str>) -> String {
+    let versioned = || {
+        let (architecture, system) = target.split_once('-')?;
+        let (_, running) = default?.split_once('-')?;
+        let version = running.strip_prefix(system)?;
+        let known = version.starts_with(|first: char| first.is_ascii_digit())
+            && version
+                .chars()
+                .all(|part| part.is_ascii_digit() || part == '.');
+        known.then(|| format!("{architecture}-{running}"))
     };
-    Some(Darwin { arch })
+    versioned().unwrap_or_else(|| target.to_owned())
+}
+
+/// Whether `triple` names an Apple platform, the only kind `ld` links for today.
+fn darwin(triple: &str) -> bool {
+    triple.split('-').nth(1) == Some("apple")
 }
 
 fn host_triple() -> String {
@@ -598,6 +610,30 @@ fn host_triple() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_target_on_this_machines_system_takes_the_version_it_runs() {
+        let mac = Some("arm64-apple-darwin27.2.0");
+        assert_eq!(
+            object_triple("x86_64-apple-darwin", mac),
+            "x86_64-apple-darwin27.2.0"
+        );
+        // A version the target names is kept, and so is a target for another system.
+        for other in ["x86_64-apple-macosx11.0.0", "x86_64-unknown-linux-gnu"] {
+            assert_eq!(object_triple(other, mac), other);
+        }
+        // A system `llc` knows no version of gives none, and neither does an `llc` that does not
+        // say what it compiles for.
+        let linux = Some("x86_64-unknown-linux-gnu");
+        assert_eq!(
+            object_triple("aarch64-unknown-linux-gnu", linux),
+            "aarch64-unknown-linux-gnu"
+        );
+        assert_eq!(
+            object_triple("x86_64-apple-darwin", None),
+            "x86_64-apple-darwin"
+        );
+    }
 
     #[test]
     fn a_functions_purity_attributes_reach_llvm() {

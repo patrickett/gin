@@ -96,6 +96,7 @@ pub struct Package {
     root: PathBuf,
     name: String,
     dependencies: Vec<(String, DependencyRoot)>,
+    target: flask::Triple,
     /// Texts that stand in for files on disk, keyed by canonical path (an editor's unsaved
     /// buffers). Empty for a command-line check.
     overlay: Arc<BTreeMap<PathBuf, String>>,
@@ -120,6 +121,11 @@ pub struct SyntaxFailure {
     pub path: PathBuf,
     pub text: Arc<str>,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+/// What a check of a file that lies in no package reads as `#target`: the host, as `ginc` gives it.
+pub fn host_target() -> String {
+    flask::Triple::host().to_string()
 }
 
 impl Package {
@@ -157,6 +163,7 @@ impl Package {
         dependencies.sort_by(|left, right| left.0.cmp(&right.0));
         Ok(Self {
             root: root.to_owned(),
+            target: config.default_target(),
             name: config.name,
             dependencies,
             overlay: Arc::default(),
@@ -186,6 +193,12 @@ impl Package {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// What a check of this package reads as `#target` when no one says otherwise: the manifest's
+    /// target or else the host, as `ginc` gives it.
+    pub fn target_triple(&self) -> String {
+        self.target.to_string()
     }
 
     /// Load the module at `segments` below the root; no segments is the root module. The first

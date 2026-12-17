@@ -32,7 +32,6 @@ impl Session {
             let checked = self.current.take().expect("current");
             (Image::build(&checked), checked)
         };
-        let target = typecheck::Limits::default().target;
         let cache: Vec<Value> = {
             let mut entries: Vec<(&String, &(u64, Value))> = self.cache.iter().collect();
             entries.sort_by(|a, b| a.0.cmp(b.0));
@@ -40,7 +39,7 @@ impl Session {
         };
         let body = json!({
             "revision": self.revision,
-            "target": {"triple": target.to_string(), "register_bits": typecheck::register_bits(&target)},
+            "target": package::host_target(),
             "declarations": self.decls.iter().map(|(key, text)| json!({"key": key, "text": text})).collect::<Vec<_>>(),
             "definitions": image.defs.iter().enumerate().map(|(i, d)| json!({"key": d.key, "closure": hex(image.closure[i])})).collect::<Vec<_>>(),
             "cache": cache,
@@ -134,9 +133,7 @@ impl Session {
         }
         let image = Image::build(&checked);
         let mut notices = Vec::new();
-        let target = typecheck::Limits::default().target;
-        let same_target = body["target"]["triple"] == target.to_string()
-            && body["target"]["register_bits"] == json!(typecheck::register_bits(&target));
+        let same_target = body["target"] == json!(package::host_target());
         if !same_target {
             notices.push(notice(
                 "snapshot_target_changed",

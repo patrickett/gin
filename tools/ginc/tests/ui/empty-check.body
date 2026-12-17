@@ -45,5 +45,6 @@ Some(
         ],
         root: 2,
         outputs: [],
+        lengths: [],
     },
 )

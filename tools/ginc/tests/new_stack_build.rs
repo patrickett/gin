@@ -3,7 +3,7 @@
 use std::process::{Command, Output};
 
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
-const PROGRAM: &str = "#entry\nstart():\n    return\n";
+const PROGRAM: &str = "#entry\nstart() in 0 to 255: 0\n";
 
 fn ginc() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ginc"));
@@ -165,7 +165,7 @@ fn emit_obj_writes_one_object_per_module_and_links_nothing() {
     let directory = package(&[
         (
             "main.gin",
-            "use app.util five\n#entry\nstart():\n    return\n",
+            "use app.util five\n#entry\nstart() in 0 to 255: 0\n",
         ),
         ("util/util.gin", "five() in 0 to 16: return 5\n"),
     ]);

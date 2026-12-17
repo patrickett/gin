@@ -19,53 +19,28 @@ fn failure_text(error: &CompileFailure) -> String {
     }
 }
 
-/// A target ginc builds for: one of [`typecheck::SUPPORTED_TARGETS`].
-fn parse_target(triple: &str) -> Result<typecheck::Triple, String> {
-    flask::parse_target(triple)
-        .ok()
-        .filter(typecheck::supported)
-        .ok_or_else(|| refused("unknown target", triple))
+/// `triple` as a target triple. Which targets Gin builds for is the library's to say: a program
+/// reads the triple as `#target`.
+fn parse_target(triple: &str) -> Result<flask::Triple, String> {
+    flask::parse_target(triple).map_err(|error| error.to_string())
 }
 
-/// The machine this runs on as the default target, held to the same list as `--target`.
-fn host_target(host: typecheck::Triple) -> Result<typecheck::Triple, String> {
-    if typecheck::supported(&host) {
-        return Ok(host);
-    }
-    Err(refused("unsupported host", &host.to_string()))
-}
-
-fn refused(what: &str, triple: &str) -> String {
-    format!(
-        "{what} `{triple}`; supported targets: {}",
-        typecheck::SUPPORTED_TARGETS.join(", ")
-    )
-}
-
-/// What `#target` answers: `--target`, else the package's `mod.flask` `target:` when it names a
+/// The target of this run: `--target`, else the package's `mod.flask` `target:` when it names a
 /// machine (`library` or no key means the host), else the host.
 #[cfg(test)]
-pub(crate) fn resolve_target(args: &Args) -> Result<typecheck::Triple, String> {
+pub(crate) fn resolve_target(args: &Args) -> Result<flask::Triple, String> {
     resolve_target_in(args, args.input.is_dir().then_some(args.input.as_path()))
 }
 
 /// As [`resolve_target`], reading the manifest of the package at `root`.
-fn resolve_target_in(
-    args: &Args,
-    root: Option<&std::path::Path>,
-) -> Result<typecheck::Triple, String> {
+fn resolve_target_in(args: &Args, root: Option<&std::path::Path>) -> Result<flask::Triple, String> {
     if let Some(triple) = &args.target {
         return parse_target(triple);
     }
-    if let Some(root) = root
-        && let Ok(raw) = std::fs::read_to_string(flask::FlaskConfig::manifest_path(root))
-        && let Ok(config) = flask::FlaskConfig::parse_manifest(&raw)
-        && let Some(triple) = config.target()
-        && triple != "library"
-    {
-        return parse_target(triple);
-    }
-    host_target(typecheck::Triple::host())
+    Ok(root
+        .and_then(|root| std::fs::read_to_string(flask::FlaskConfig::manifest_path(root)).ok())
+        .and_then(|raw| flask::FlaskConfig::parse_manifest(&raw).ok())
+        .map_or_else(flask::Triple::host, |config| config.default_target()))
 }
 
 /// What an input names: a package (and the module of it that is the root of this run), or a
@@ -295,7 +270,7 @@ fn build_options(
 ) -> Result<crate::build_new::BuildOptions, CompileFailure> {
     let target = resolve_target_in(args, Some(root)).map_err(CompileFailure::InvalidOptions)?;
     // Only a foreign target is named to the object compiler and the linker; the host is their default.
-    let foreign = (target != typecheck::Triple::host()).then(|| target.to_string());
+    let foreign = (target != flask::Triple::host()).then(|| target.to_string());
     Ok(crate::build_new::BuildOptions {
         profile: args.profile,
         fast_llvm: args.fast_llvm || crate::compile::GinCompiler::fast_llvm_enabled(),
@@ -363,7 +338,7 @@ fn load_and_check(
     };
     let target = resolve_target_in(args, None).map_err(invalid)?;
     let limits = typecheck::Limits {
-        target,
+        target: target.to_string(),
         // Migration: flip to `Wrapped` when `core` has no bare type member left in an `or` list.
         ..typecheck::Limits::default()
     };
@@ -422,7 +397,7 @@ fn load_and_check_package(
         // tables of its own: a client of `core.io` and `core.string` holds ~4400 entries, over the
         // 4096 a single file is given. A package is allowed what its imports bring.
         definitions_max: 65536,
-        target,
+        target: target.to_string(),
         // Migration: flip to `Wrapped` when `core` has no bare type member left in an `or` list.
         ..typecheck::Limits::default()
     };
@@ -695,25 +670,21 @@ mod tests {
     use crate::compile::GinCompiler;
     use crate::reporting::MessageFormat;
 
-    /// With no `--target` and no manifest target the host is the target, and it is held to the
-    /// same list `--target` is: an unsupported host is refused, not built for.
+    /// With no `--target` and no manifest target the host is the target.
     #[test]
-    fn the_host_is_the_default_target_only_when_ginc_builds_for_it() {
-        let host = |triple: &str| host_target(triple.parse().unwrap());
+    fn the_target_is_the_one_given_else_the_host() {
         assert_eq!(
-            host("aarch64-apple-darwin").unwrap().to_string(),
-            "aarch64-apple-darwin"
+            resolve_target(&Args::default()).unwrap(),
+            flask::Triple::host()
         );
-        for unsupported in ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-musl"] {
-            let refused = host(unsupported).unwrap_err();
-            assert!(refused.contains(unsupported), "{refused}");
-            assert_eq!(
-                refused,
-                parse_target(unsupported)
-                    .unwrap_err()
-                    .replace("unknown target", "unsupported host")
-            );
-        }
+        let chosen = Args {
+            target: Some("x86_64-unknown-linux-gnu".into()),
+            ..Args::default()
+        };
+        assert_eq!(
+            resolve_target(&chosen).unwrap().to_string(),
+            "x86_64-unknown-linux-gnu"
+        );
     }
 
     fn args(input: std::path::PathBuf) -> Args {
@@ -847,17 +818,18 @@ mod tests {
         validate_options(&human, Emit::Mlir).unwrap();
     }
 
+    /// Any triple is a target to ginc, whether or not the library builds for it. What is not a
+    /// triple is refused.
     #[test]
-    fn a_target_is_accepted_and_an_unknown_one_is_refused() {
-        let known = Args {
-            target: Some("x86_64-unknown-linux-gnu".into()),
-            ..Args::default()
-        };
-        assert!(validate_options(&known, Emit::Check).is_ok());
-        assert_eq!(
-            resolve_target(&known).unwrap().to_string(),
-            "x86_64-unknown-linux-gnu"
-        );
+    fn a_target_is_a_triple() {
+        for triple in ["x86_64-unknown-linux-gnu", "riscv64-unknown-none"] {
+            let named = Args {
+                target: Some(triple.into()),
+                ..Args::default()
+            };
+            assert!(validate_options(&named, Emit::Check).is_ok());
+            assert_eq!(resolve_target(&named).unwrap().to_string(), triple);
+        }
         for bad in ["library", "invalid-target"] {
             let unknown = Args {
                 target: Some(bad.into()),
@@ -865,7 +837,7 @@ mod tests {
             };
             let error = resolve_target(&unknown).unwrap_err();
             assert!(
-                error.contains("unknown target") && error.contains("aarch64-apple-darwin"),
+                error.contains("invalid target triple") && error.contains(bad),
                 "{error}"
             );
         }

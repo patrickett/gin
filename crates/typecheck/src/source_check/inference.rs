@@ -240,11 +240,15 @@ impl<'a> Checker<'a> {
         let mut actual = values.split_off(values.len() - expressions.len());
         // Arguments first: they are what the call is given.
         for (position, ((_, template), value)) in expressions.iter().zip(&actual).enumerate() {
-            let ty = value
+            let mut ty = value
                 .sum
                 .map(|id| SourceType::Sum { id })
                 .or(value.structural)
                 .unwrap_or(value.ty);
+            // A literal given for an array of bytes is as long as its text.
+            if let Some(array) = self.text_array_type(*value, *template)? {
+                ty = array;
+            }
             let mut mentioned = Vec::new();
             self.mentioned_generics(*template, &mut mentioned)?;
             if mentioned.is_empty() {
@@ -286,14 +290,19 @@ impl<'a> Checker<'a> {
         }
         self.check_inferred_numbers(&interface, &types)?;
         self.check_type_bounds(&interface.signature.type_bounds, &types)?;
+        self.check_numbers(&interface.signature.number_ranges, &types)?;
+        self.call_lengths(&interface.signature.lengths, &mut types)?;
         let constraints = self.number_constraints(&interface.constraints, &types)?;
-        for ((_, template), value) in expressions.iter().zip(&mut actual) {
+        for (((_, template), value), passing) in expressions.iter().zip(&mut actual).zip(&passing) {
             let expected = self.substitute(*template, &types)?;
-            *value = self.view_as(*value, expected)?;
+            *value = self.argument_as(*value, expected, *passing)?;
         }
         self.constraints(&constraints, &mut actual, false)?;
         let result = self.substitute(interface.signature.result, &types)?;
-        self.note_call(expression, &types, result);
+        let written = types
+            .get(..interface.signature.type_parameters.len())
+            .ok_or(SourceCheckError::Malformed)?;
+        self.note_call(expression, written, result);
         let value = self.apply_outcomes(&interface.summaries, &actual, &types)?;
         self.apply_effects(
             interface.effects.as_deref(),
