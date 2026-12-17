@@ -133,6 +133,59 @@ start() in 0 to 255:
     assert_eq!(imports(&program), "");
 }
 
+#[test]
+fn a_function_of_many_instructions_is_one_object() {
+    let main = "\
+use os.arm64 Instruction, Word, move_wide, return_to_caller, x0
+use os.macho function
+
+body() [Instruction; 16384]:
+    words: [move_wide(x0, 7); 16384]
+    words.[16383] :: return_to_caller()
+    words
+
+#unchecked
+seven: function('app.seven', body()) as () Word
+
+#entry
+start() in 0 to 255:
+    answer: seven()
+    when answer = 7 then return 7
+    1
+";
+    let (program, _directory) = built(main);
+    assert_eq!(Command::new(&program).status().unwrap().code(), Some(7));
+}
+
+#[test]
+fn code_that_cannot_be_worked_out_says_what_stopped_it() {
+    let main = "\
+use os.arm64 Instruction, Word, return_to_caller
+use os.macho function
+
+words(name Text) [Instruction; 1]:
+    when name is
+        'arm' then [return_to_caller()]
+        else #todo
+
+#unchecked
+seven: function('app.seven', words('other')) as () Word
+
+#entry
+start() in 0 to 255: seven() % 256
+";
+    let directory = tempfile::tempdir().unwrap();
+    let output = compile(directory.path(), main);
+    assert!(!output.status.success());
+    let messages = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        messages.contains(
+            "the code of `seven` is not known while compiling: `words('other')` reached a `#todo`"
+        ),
+        "{messages}"
+    );
+}
+
 /// The object is the bytes of the array `os.macho` worked out, defines the symbol the binding is
 /// called by, and names no version of the system: the linker gives the program its own.
 #[test]

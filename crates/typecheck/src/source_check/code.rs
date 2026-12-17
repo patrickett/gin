@@ -5,7 +5,7 @@ use super::*;
 use diagnostics::{DiagnosticResult, FunctionDeclaration};
 
 /// How much evaluation the code of one machine-code function may take.
-const CODE_FUEL: u64 = 1 << 20;
+const CODE_FUEL: u64 = 1 << 24;
 
 impl<'a> Checker<'a> {
     /// The machine code of each `write: code as ...` of this module, worked out from the code's
@@ -36,10 +36,11 @@ impl<'a> Checker<'a> {
         name: &str,
         dependencies: &[&CheckedSourceModule],
     ) -> Result<MachineCode> {
-        let unknown = |checker: &mut Self| {
-            let detail = format!(
-                "the code of `{name}` is not known while compiling: it is worked out from numbers and the functions of this module and of the modules it imports"
-            );
+        let unknown = |checker: &mut Self, reason: Option<String>| {
+            let reason = reason.unwrap_or_else(|| {
+                "it is worked out from numbers and the functions of this module and of the modules it imports".to_owned()
+            });
+            let detail = format!("the code of `{name}` is not known while compiling: {reason}");
             checker.explain(SourceCheckError::Unsupported, detail)
         };
         let not_code = |checker: &mut Self| {
@@ -55,14 +56,24 @@ impl<'a> Checker<'a> {
             return Err(not_code(self));
         };
         let Some(body) = function.body.as_deref() else {
-            return Err(unknown(self));
+            return Err(unknown(self, None));
         };
         let resolver = self.module_bodies(dependencies);
         let mut fuel = CODE_FUEL;
         let value = eval::evaluate_value(body, &[], &resolver, &mut fuel);
-        self.charge((CODE_FUEL - fuel) as usize)?;
+        let mut spent = CODE_FUEL - fuel;
+        let reason = match value {
+            Some(_) => None,
+            None => {
+                let mut fuel = CODE_FUEL;
+                let stopped = eval::what_stops(body, &resolver, &mut fuel);
+                spent += CODE_FUEL - fuel;
+                stopped.and_then(|stopped| stopped.reason())
+            }
+        };
+        self.charge(spent as usize)?;
         let Some(value) = value else {
-            return Err(unknown(self));
+            return Err(unknown(self, reason));
         };
         machine_code(&value, unit).ok_or_else(|| not_code(self))
     }

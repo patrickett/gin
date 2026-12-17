@@ -5,7 +5,7 @@ Byte is in 0 to 255
 
 --- An object file in which `name` is the `count` instructions `words`: a function by themselves,
 --- entered by a call and left by their own return.
-function(count in 1 to 4096, n in 1 to 255, name ref [Byte; n], words [Instruction; count]) [Byte; 331 + 4 * count + n]:
+function(count in 1 to 262144, n in 1 to 255, name ref [Byte; n], words [Instruction; count]) [Byte; 331 + 4 * count + n]:
     file: [0 as Byte; 331 + 4 * count + n]
     symbols := 312 + 4 * count
     header(file, 4, 280)
@@ -46,7 +46,7 @@ import(n in 1 to 255, m in 1 to 255, name ref [Byte; n], outside ref [Byte; m]) 
 
 --- The start of an object file for 64-bit Arm, followed by `commands` load commands that take
 --- `size` bytes, whose symbols the linker may keep or leave out one by one.
-header(length in 336 to 16970, file mut [Byte; length], commands Word, size Word):
+header(length in 336 to 1049162, file mut [Byte; length], commands Word, size Word):
     put(file, 0, 0xFEEDFACF, 4)
     put(file, 4, 0x0100000C, 4)
     put(file, 12, 1, 4)
@@ -56,7 +56,7 @@ header(length in 336 to 16970, file mut [Byte; length], commands Word, size Word
 
 --- One segment holding the `size` bytes of code at `code` as the section `__TEXT,__text`, whose
 --- `count` relocations start at `relocations`.
-code_segment(length in 336 to 16970, file mut [Byte; length], code Word, size Word, relocations Word, count Word):
+code_segment(length in 336 to 1049162, file mut [Byte; length], code Word, size Word, relocations Word, count Word):
     put(file, 32, 0x19, 4)
     put(file, 36, 152, 4)
     put(file, 64, size, 8)
@@ -75,14 +75,14 @@ code_segment(length in 336 to 16970, file mut [Byte; length], code Word, size Wo
     put(file, 168, 0x80000400, 4)
 
 --- That the code is for macOS, of whichever version runs it.
-platform(length in 336 to 16970, file mut [Byte; length]):
+platform(length in 336 to 1049162, file mut [Byte; length]):
     put(file, 184, 0x32, 4)
     put(file, 188, 24, 4)
     put(file, 192, 1, 4)
 
 --- Where the `count` symbols and the `size` bytes of their names are: the one defined here first,
 --- then those to be found elsewhere. The names end the file.
-symbol_tables(length in 336 to 16970, file mut [Byte; length], symbols Word, count in 1 to 2, names Word, size Word):
+symbol_tables(length in 336 to 1049162, file mut [Byte; length], symbols Word, count in 1 to 2, names Word, size Word):
     put(file, 208, 0x2, 4)
     put(file, 212, 24, 4)
     put(file, 216, symbols, 4)
@@ -97,7 +97,7 @@ symbol_tables(length in 336 to 16970, file mut [Byte; length], symbols Word, cou
 
 --- The symbol at `at`, whose name starts at byte `name` of the names: defined at the start of the
 --- code when `defined` is 1, else to be found elsewhere.
-symbol(length in 336 to 16970, file mut [Byte; length], at in 0 to 16970, name Word, defined in 0 to 1 where at + 6 <= length):
+symbol(length in 336 to 1049162, file mut [Byte; length], at in 0 to 1049162, name Word, defined in 0 to 1 where at + 6 <= length):
     put(file, at, name, 4)
     put(file, at + 4, 1 + defined * 14, 1)
     put(file, at + 5, defined, 1)
@@ -106,13 +106,13 @@ symbol(length in 336 to 16970, file mut [Byte; length], at in 0 to 16970, name W
 branch_fixup(symbol in 0 to 0xFFFFFF) Word: (0x2D000000 + symbol) as Word
 
 --- Puts `value` in the `width` bytes at `at`, lowest byte first.
-put(length in 336 to 16970, file mut [Byte; length], at in 0 to 16970, value Word, width in 1 to 8 where at + width <= length):
+put(length in 336 to 1049162, file mut [Byte; length], at in 0 to 1049162, value Word, width in 1 to 8 where at + width <= length):
     rest: value
     for k in 0 to width - 1 do
         file.[at + k] :: (rest % 256) as Byte
         rest :: rest / 256
 
 --- Puts the bytes of `name` at `at`.
-spell(length in 336 to 16970, file mut [Byte; length], at in 0 to 16970, n in 1 to 255, name ref [Byte; n] where at + n <= length):
+spell(length in 336 to 1049162, file mut [Byte; length], at in 0 to 1049162, n in 1 to 255, name ref [Byte; n] where at + n <= length):
     for k in 0 to n - 1 do
         file.[at + k] :: deref name.[k]
