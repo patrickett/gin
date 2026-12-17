@@ -71,6 +71,26 @@ fn a_loop_over_an_array_of_text_finds_the_word_after_a_flag() {
 }
 
 #[test]
+fn a_loop_left_on_either_of_two_tests_folds() {
+    let starts = "\
+#unrestricted
+Byte is in 0 to 255
+starts(n in 1 to 255, text ref [Byte; n], m in 1 to 255, prefix ref [Byte; m]) in 0 to 1:
+    when m > n then
+        return 0
+    for k in 0 to m - 1 do
+        have: deref text.[k]
+        want: deref prefix.[k]
+        when have < want or have > want then
+            return 0
+    1
+";
+    let bits = |prefix: &str| format!("{starts}bits := 32 * starts(#target, '{prefix}') + 8\n");
+    assert_eq!(bound(&bits("aarch64-"), "aarch64-apple-darwin"), 40);
+    assert_eq!(bound(&bits("x86_64-"), "aarch64-apple-darwin"), 8);
+}
+
+#[test]
 fn the_target_is_the_text_the_compiler_is_given() {
     let library = format!("{FIND}bits := width(#target)\n");
     assert_eq!(bound(&library, "wide"), 64);

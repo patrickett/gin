@@ -5509,14 +5509,15 @@ impl<'a> Checker<'a> {
     ) -> Option<()> {
         let exit = match test {
             Test::Condition(condition) => {
-                let (_, leaves) = super::guards::conditions(condition)?;
-                let [leaf] = leaves[..] else {
+                let (connective, leaves) = super::guards::conditions(condition)?;
+                let mut tests = Vec::new();
+                for leaf in &leaves {
+                    tests.push(self.record_leaf(leaf, parameter_count, depth, arena, scope)?);
+                }
+                let [test] = &self.combine_tests(tests, connective, span, arena)?[..] else {
                     return None;
                 };
-                (
-                    self.record_leaf(&leaf, parameter_count, depth, arena, scope)?,
-                    None,
-                )
+                (test.clone(), None)
             }
             Test::Pattern(when) => {
                 if when.else_branch.is_some() {
