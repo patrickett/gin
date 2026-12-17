@@ -110,6 +110,7 @@ tags! {
     TRANSITION = 33 => "transition",
     PAIR = 34 => "pair",
     BOUND_QUERY = 35 => "bound-query",
+    UNWORKED = 36 => "unworked-constant",
     // Type heads.
     HEAD_NOMINAL = 40 => "nominal",
     HEAD_ARRAY = 41 => "array",
@@ -1423,6 +1424,8 @@ fn artifact_nodes(
     accessors.sort();
     let mut plain: Vec<&(String, String)> = module.plain_accessors.iter().collect();
     plain.sort();
+    let mut unworked: Vec<&(String, String)> = module.unworked.iter().collect();
+    unworked.sort();
     let in_sig = sig.seen.clone();
     let signature = Node::record(
         SIG,
@@ -1457,6 +1460,14 @@ fn artifact_nodes(
                     .iter()
                     .map(|(ty, method)| {
                         Node::record(PLAIN_ACCESSOR, vec![Node::text(ty), Node::text(method)])
+                    })
+                    .collect(),
+            ),
+            Node::List(
+                unworked
+                    .iter()
+                    .map(|(name, reason)| {
+                        Node::record(UNWORKED, vec![Node::text(name), Node::text(reason)])
                     })
                     .collect(),
             ),
@@ -1674,7 +1685,7 @@ impl ArtifactReader {
         let artifact = interface_codec::decode_artifact(bytes)?;
         artifact.verify(expected)?;
         let layers = Layers {
-            sig: record(&artifact.signature.body, SIG, 9)?,
+            sig: record(&artifact.signature.body, SIG, 10)?,
             inst: record(&artifact.instantiation.body, INST, 6)?,
         };
         self.capsule(&artifact.header().module, &layers)
@@ -1879,6 +1890,10 @@ impl ArtifactReader {
             let fields = record(node, CONSTANT, 2)?;
             Ok((string(&fields[0])?, int(&fields[1])?))
         })?;
+        let unworked = each(&layers.sig[9], |node| {
+            let fields = record(node, UNWORKED, 2)?;
+            Ok((string(&fields[0])?, string(&fields[1])?))
+        })?;
         let aliases = each(&layers.sig[5], |node| {
             let fields = record(node, ALIAS, 2)?;
             Ok((string(&fields[0])?, build.ty(&fields[1], Which::Sig)?))
@@ -1979,6 +1994,7 @@ impl ArtifactReader {
             function_origins,
             exports,
             constants,
+            unworked,
             aliases,
             homes: homes::Homes {
                 dependencies,

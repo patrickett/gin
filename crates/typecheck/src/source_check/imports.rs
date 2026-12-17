@@ -295,6 +295,7 @@ impl<'a> Checker<'a> {
                     self.import_methods(name, dependency, remap)?;
                 }
                 Export::Function(index) => {
+                    self.import_unworked(name, &dependency.unworked);
                     self.module
                         .function_names
                         .push((name.to_owned(), remap.functions[index]));

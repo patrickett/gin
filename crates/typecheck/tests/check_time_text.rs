@@ -178,13 +178,26 @@ bits := count('a')
         refused("bits() in 0 to 9: return #todo\n", &[]),
         "`bits` has no number while compiling: it reached a `#todo`"
     );
-    // The client does not see the module its library works `bits` out with.
+    // The client does not see the module its library works `bits` out with, so the library
+    // says why.
     let base = module("case.base", UNFINISHED, &[], "").expect("base checks");
     assert_eq!(
         refused(
             "use case.base bits_of\nbits := bits_of('unknown')\n",
             &[&base]
         ),
+        "`bits` has no number while compiling: `bits_of('unknown')` reached a `#todo`"
+    );
+    // Nor does the library see the module its own dependency works it out with.
+    let middle = module(
+        "case.middle",
+        "use case.base bits_of\nhalf(n in 0 to 9) in 0 to 99: n + bits_of('unknown')\n",
+        &[&base],
+        "",
+    )
+    .expect("middle checks");
+    assert_eq!(
+        refused("use case.middle half\nbits := half(6)\n", &[&middle]),
         "`bits` has no number while compiling: its own module could not work it out"
     );
 }

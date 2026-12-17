@@ -31,7 +31,12 @@ pub(super) struct Constants<'a> {
     local: Vec<Declared<'a>>,
     /// Constants whose checked body evaluated to an integer: numbers for importers.
     folded: Vec<(String, I256)>,
+    /// Constants of this module whose run stopped, and why: for importers, which may not see
+    /// the bodies the run went through.
+    unworked: Vec<(String, String)>,
     imported: Vec<(String, I256)>,
+    /// Why constants another module could not work out stopped, by the name they are imported as.
+    imported_unworked: Vec<(String, String)>,
     depth: usize,
 }
 
@@ -109,7 +114,11 @@ impl<'a> Checker<'a> {
     /// give an integer: `bits := when chosen is 'x86_64' then 64 else 32` becomes the number it
     /// is, as its body and for an importer. Bodies are checked after this module's layouts, so
     /// only importers can use the number as a bound.
-    pub(super) fn fold_constants(&mut self, bindings: &[FunctionDeclaration<'a>]) -> Result<()> {
+    pub(super) fn fold_constants(
+        &mut self,
+        bindings: &[FunctionDeclaration<'a>],
+        dependencies: &[&CheckedSourceModule],
+    ) -> Result<()> {
         for (index, declaration) in bindings.iter().enumerate() {
             if declaration.receiver.is_some() || !is_constant(declaration.binding) {
                 continue;
@@ -121,13 +130,24 @@ impl<'a> Checker<'a> {
             else {
                 continue;
             };
-            let resolver = body::TableBodies {
-                functions: &self.module.functions,
-                remap: None,
-            };
+            let resolver = self.module_bodies(dependencies);
             let mut fuel = body::FOLD_FUEL;
             let value = eval::evaluate_value(&body, &[], &resolver, &mut fuel);
-            self.charge((body::FOLD_FUEL - fuel) as usize)?;
+            let mut spent = body::FOLD_FUEL - fuel;
+            let stopped = match value {
+                Some(_) => None,
+                None => {
+                    let mut fuel = body::FOLD_FUEL;
+                    let stopped = eval::what_stops(&body, &resolver, &mut fuel);
+                    spent += body::FOLD_FUEL - fuel;
+                    stopped
+                }
+            };
+            self.charge(spent as usize)?;
+            let name = declaration.binding.name.value.clone();
+            if let Some(reason) = stopped.and_then(|stopped| stopped.reason()) {
+                self.module.constants.unworked.push((name.clone(), reason));
+            }
             if let Some(eval::Evaluated::Integer(value)) = value {
                 let root = &body.expressions[body.root as usize];
                 let folded = body::CheckedSourceBody {
@@ -144,11 +164,25 @@ impl<'a> Checker<'a> {
                 if let Some(function) = self.module.functions[index].as_mut() {
                     std::rc::Rc::make_mut(function).body = Some(folded.into());
                 }
-                let name = declaration.binding.name.value.clone();
                 self.module.constants.folded.push((name, value));
             }
         }
         Ok(())
+    }
+
+    /// The constants of this module whose run stopped, and why.
+    pub(super) fn unworked_constants(&self) -> Vec<(String, String)> {
+        self.module.constants.unworked.clone()
+    }
+
+    /// Note why the constant `name` of a dependency has no value, if it published a reason.
+    pub(super) fn import_unworked(&mut self, name: &str, dependency: &[(String, String)]) {
+        if let Some((_, reason)) = dependency.iter().find(|(other, _)| other == name) {
+            self.module
+                .constants
+                .imported_unworked
+                .push((name.to_owned(), reason.clone()));
+        }
     }
 
     /// Bring a dependency's constant into scope.
@@ -408,6 +442,14 @@ impl<'a> Checker<'a> {
             Some(Some(stopped)) => stopped.reason(),
             None => None,
         };
+        let reason = reason.or_else(|| {
+            self.module
+                .constants
+                .imported_unworked
+                .iter()
+                .find(|(other, _)| other == name)
+                .map(|(_, reason)| reason.clone())
+        });
         let reason = reason
             .as_deref()
             .unwrap_or("its own module could not work it out");

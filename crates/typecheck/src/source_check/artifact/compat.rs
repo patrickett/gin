@@ -246,7 +246,7 @@ impl Expander<'_> {
 
 impl Surface {
     fn of(artifact: &interface_codec::Artifact) -> Result<Self, ArtifactError> {
-        let sig = record(&artifact.signature.body, SIG, 9)?;
+        let sig = record(&artifact.signature.body, SIG, 10)?;
         let inst = record(&artifact.instantiation.body, INST, 6)?;
         let own = &artifact.header().module;
         let sig_table = list(&sig[0])?;

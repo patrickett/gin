@@ -18,6 +18,8 @@ pub struct CheckedSourceModule {
     pub(super) exports: Vec<(String, Export)>,
     /// The module's constants as the numbers they evaluated to.
     pub(super) constants: Vec<(String, I256)>,
+    /// The module's constants whose run stopped, and why.
+    pub(super) unworked: Vec<(String, String)>,
     /// The module's type aliases and the types they stand for.
     pub(super) aliases: Vec<(String, SourceType)>,
     pub(super) homes: homes::Homes,
@@ -208,7 +210,7 @@ fn check_files(
     checker.resolve_aliases()?;
     let graph = checker.call_graph(&bindings)?;
     checker.check_bodies(&bindings, &graph, limits.parameters_max)?;
-    checker.fold_constants(&bindings)?;
+    checker.fold_constants(&bindings, dependencies)?;
     checker.entry_contract(&bindings)?;
     checker.fold_codes(&bindings, dependencies)?;
     let traits = checker.exported_traits(files.len(), name)?;
@@ -410,6 +412,7 @@ impl<'a> Checker<'a> {
             functions.push(function);
         }
         let constants = self.exported_constants();
+        let unworked = self.unworked_constants();
         let aliases = self.exported_aliases();
         let function_origins = (0..count)
             .map(|declaration| contracts::Origin {
@@ -449,6 +452,7 @@ impl<'a> Checker<'a> {
             function_origins,
             exports,
             constants,
+            unworked,
             aliases,
             homes: homes::Homes {
                 imported: self.module.imported,
