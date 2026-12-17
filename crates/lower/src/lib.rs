@@ -40,7 +40,7 @@ use typecheck::{
     AggregateKind, CheckedArithmetic, CheckedSourceBody, CheckedSourceBodyKind,
     CheckedSourceCallee, CheckedSourceFile, CheckedSourceFunction, CheckedSourceInstanceHead,
     CheckedSourceModule, FOLD_DEPTH, FOLD_FUEL, SourceType,
-    run::{Interpreter, Limits, Modules},
+    run::{Interpreter, Limits, Modules, Source, Value},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -172,23 +172,58 @@ pub struct Skipped {
     pub error: String,
 }
 
-/// Why function `index` of `module` never gets as far as a value, when it takes nothing and so can
-/// be run here: a constant worked out from text has no machine form to fall back on.
+/// Why function `index` of `module` cannot be compiled, when the program is why: it takes nothing
+/// and its run stops, or it makes a call whose arguments are all known and whose run stops. Such
+/// a value is worked out from text, which has no machine form to fall back on.
 fn without_value(program: &Program<'_>, module: &str, index: usize) -> Option<LowerError> {
     let modules = program.modules();
     let at = modules.iter().position(|known| known.name() == module)?;
-    let function = modules[at].checked().functions.get(index)?;
-    if !function.parameters.is_empty() || !function.type_parameters.is_empty() {
+    let file = modules[at].checked();
+    let function = file.functions.get(index)?;
+    if !function.type_parameters.is_empty() {
         return None;
     }
+    let source = || Modules::new(modules.iter().copied());
     let limits = Limits {
         fuel: FOLD_FUEL,
         calls: FOLD_DEPTH + 1,
     };
-    let reason = Interpreter::over(Modules::new(modules.iter().copied()), limits)
-        .invoke((at, index), Vec::new(), Vec::new())
-        .err()?
-        .reason()?;
+    let stops = |callee, arguments| {
+        Interpreter::over(source(), limits)
+            .invoke(callee, Vec::new(), arguments)
+            .err()?
+            .reason()
+    };
+    let reason = if function.parameters.is_empty() {
+        stops((at, index), Vec::new())
+    } else {
+        let body = file.bodies.get(index)?.as_ref()?;
+        body.expressions.iter().find_map(|node| {
+            let CheckedSourceBodyKind::Call {
+                callee,
+                arguments,
+                type_arguments,
+            } = &node.kind
+            else {
+                return None;
+            };
+            if !type_arguments.is_empty() {
+                return None;
+            }
+            let known = arguments
+                .iter()
+                .map(
+                    |argument| match &body.expressions.get(*argument as usize)?.kind {
+                        CheckedSourceBodyKind::Integer(value) => Some(Value::Integer(*value)),
+                        CheckedSourceBodyKind::Text(text) => Some(Value::Text(text.clone())),
+                        _ => None,
+                    },
+                )
+                .collect::<Option<Vec<_>>>()?;
+            let callee = source().resolve((at, index), *callee)?;
+            stops(callee, known)
+        })
+    }?;
     Some(LowerError::Generic(format!(
         "`{}` cannot be compiled: {reason}",
         function.name

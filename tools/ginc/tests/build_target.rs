@@ -81,3 +81,43 @@ fn a_build_says_which_call_left_a_constant_without_a_value() {
         "{messages}"
     );
 }
+
+/// A function that takes a number and calls `bits_of` with the target says which call stops,
+/// when the target has no register width.
+#[cfg(unix)]
+#[test]
+fn a_build_says_which_call_with_known_arguments_stops() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
+    std::os::unix::fs::symlink(core.canonicalize().unwrap(), root.join("core")).unwrap();
+    std::fs::create_dir(root.join("app")).unwrap();
+    std::fs::write(
+        root.join("app/mod.flask"),
+        "#settings\nmodule: \"app\"\nversion: 0.1.0\n\n#dependencies\ncore: '../core'\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app/main.gin"),
+        "use core.target bits_of, triple\n\nf(n in 0 to 9) in 0 to 99: n + bits_of(triple)\n",
+    )
+    .unwrap();
+    let app = root.join("app");
+    let listed = ginc(
+        &app,
+        &["--emit", "mlir", "--target", "x86_64-unknown-linux-gnu"],
+    );
+    assert!(listed.status.success(), "{listed:?}");
+    let unlisted = ginc(
+        &app,
+        &["--emit", "mlir", "--target", "riscv64-unknown-none"],
+    );
+    assert!(!unlisted.status.success());
+    let messages = messages(&unlisted);
+    assert!(
+        messages.contains(
+            "`f` cannot be compiled: `bits_of('riscv64-unknown-none')` reached a `#todo`"
+        ),
+        "{messages}"
+    );
+}
