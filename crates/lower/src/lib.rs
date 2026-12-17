@@ -371,11 +371,17 @@ fn lower_checked_tolerating(
     Ok(output)
 }
 
-/// The register holding `value`: unsigned values above `i64::MAX` keep their bit pattern.
-fn register_bits(value: i128) -> Option<i64> {
-    i64::try_from(value)
-        .ok()
-        .or_else(|| u64::try_from(value).ok().map(|bits| bits as i64))
+/// `value` held in `bits` bits, read as signed: an unsigned value past the signed range keeps
+/// its bit pattern.
+fn register_bits(value: i128, bits: u32) -> Option<i64> {
+    let half = 1i128 << (bits - 1);
+    if (-half..half).contains(&value) {
+        return i64::try_from(value).ok();
+    }
+    (0..2 * half)
+        .contains(&value)
+        .then(|| i64::try_from(value - 2 * half).ok())
+        .flatten()
 }
 
 fn verify_mlir(text: &str) -> Result<(), LowerError> {

@@ -50,7 +50,7 @@ const POINT: &str = "#unrestricted\nPoint has\n    x in 0 to 9\n    y in 0 to 30
 #[test]
 fn a_size_is_an_emitted_constant_and_the_executable_exits_with_it() {
     let text = mlir(&format!("{POINT}size() in 0 to 255: return #size(Point)\n"));
-    assert!(text.contains("arith.constant 4 : i64"), "{text}");
+    assert!(text.contains("arith.constant 4 : i8"), "{text}");
     assert_eq!(
         run(&format!(
             "{POINT}#entry\nstart() in 0 to 255: return #size(Point)\n"

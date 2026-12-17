@@ -47,7 +47,11 @@ fn emits_verified_mlir_for_a_real_new_source_fixture() {
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("func.func @echo"), "{stdout}");
-    assert!(stdout.contains("return %arg0 : i64"), "{stdout}");
+    assert!(
+        stdout.contains("%zp0 = arith.trunci %arg0 : i64 to i8"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("return %zret : i64"), "{stdout}");
     assert!(
         stdout.trim_start().starts_with("```mlir\nmodule {"),
         "{stdout}"
@@ -62,7 +66,7 @@ fn emits_an_integer_constant_body() {
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("func.func @answer"), "{stdout}");
-    assert!(stdout.contains("arith.constant 3 : i64"), "{stdout}");
+    assert!(stdout.contains("arith.constant 3 : i8"), "{stdout}");
 }
 
 #[test]
@@ -265,7 +269,7 @@ fn a_two_module_package_emits_one_mlir_module_per_gin_module() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("func.call @\"app.util.id\"(%arg0)"),
+        stdout.contains("func.call @\"app.util.id\"(%za64)"),
         "{stdout}"
     );
     assert!(
@@ -511,9 +515,9 @@ fn arithmetic_on_unknown_values_lowers_to_machine_operations() {
          diff(a in 0 to 100, b in 0 to 100) in -100 to 100: return a - b\n\
          scaled(a in 0 to 10) in 0 to 30: return a * 3\n",
     );
-    assert!(mlir.contains("arith.addi %arg0, %arg1 : i64"), "{mlir}");
-    assert!(mlir.contains("arith.subi %arg0, %arg1 : i64"), "{mlir}");
-    assert!(mlir.contains("arith.muli %arg0, %const"), "{mlir}");
+    assert!(mlir.contains("arith.addi %zp0, %zp1 : i8"), "{mlir}");
+    assert!(mlir.contains("arith.subi %zp0, %zp1 : i8"), "{mlir}");
+    assert!(mlir.contains("arith.muli %zp0, %const"), "{mlir}");
 }
 
 #[test]
@@ -524,8 +528,8 @@ fn operations_on_known_values_never_reach_the_output() {
          constant() in 0 to 16: return 2 + 3 * 4\n",
     );
     // `again` is the constant 6 and `constant` is 14; neither calls nor computes.
-    assert!(mlir.contains("arith.constant 6 : i64"), "{mlir}");
-    assert!(mlir.contains("arith.constant 14 : i64"), "{mlir}");
+    assert!(mlir.contains("arith.constant 6 : i8"), "{mlir}");
+    assert!(mlir.contains("arith.constant 14 : i8"), "{mlir}");
     for forbidden in ["func.call", "arith.addi", "arith.muli"] {
         assert!(!mlir.contains(forbidden), "{forbidden} in {mlir}");
     }
@@ -563,7 +567,7 @@ fn a_call_into_another_module_with_known_arguments_leaves_no_call_or_declaration
     let stdout = String::from_utf8(output.stdout).unwrap();
     let app = &stdout[stdout.find("// gin module: app\n").expect("app block")..];
     // The importer holds the value 5: no call, and so no private declaration to link.
-    assert!(app.contains("arith.constant 5 : i64"), "{app}");
+    assert!(app.contains("arith.constant 5 : i8"), "{app}");
     for forbidden in ["func.call", "func.func private"] {
         assert!(!app.contains(forbidden), "{forbidden} in {app}");
     }
@@ -585,10 +589,12 @@ fn a_record_of_numbers_travels_as_registers() {
         stdout.contains("@swap(%arg0_0: i64, %arg0_1: i64) -> (i64, i64)"),
         "{stdout}"
     );
-    assert!(
-        stdout.contains("return %arg0_1, %arg0_0 : i64, i64"),
-        "{stdout}"
+    let swap = &stdout[stdout.find("@swap").unwrap()..];
+    let (x, y) = (
+        swap.find("arith.trunci %arg0_1").unwrap(),
+        swap.find("arith.trunci %arg0_0").unwrap(),
     );
+    assert!(x < y, "{stdout}");
 }
 
 /// A record of `count` fields, passed through `id`.
@@ -766,7 +772,11 @@ fn a_deref_of_a_ref_parameter_is_a_read_of_it() {
         mlir.contains("func.func @Small.copy_of(%arg0: i64) -> i64"),
         "{mlir}"
     );
-    assert!(mlir.contains("return %arg0 : i64"), "{mlir}");
+    assert!(
+        mlir.contains("%zp0 = arith.trunci %arg0 : i64 to i8"),
+        "{mlir}"
+    );
+    assert!(mlir.contains("return %zret : i64"), "{mlir}");
 }
 
 #[test]
@@ -865,7 +875,10 @@ fn an_unproved_index_never_reaches_lowering() {
 fn element_writes_store_values_and_mutable_element_results_return_addresses() {
     let writer = "#unrestricted\nByte is in 0 to 255\nBytes has\n    len in 0 to 1000\n    data mut [Byte; len]\n    put(self mut, index in 0 to 1000 where index < self.len, value Byte):\n        self.data.[index] :: value\n        return\n";
     let mlir = emitted(writer);
-    assert!(mlir.contains("llvm.store %narrow"), "{mlir}");
+    assert!(
+        mlir.contains("llvm.store %zp1, %addr4 : i8, !llvm.ptr"),
+        "{mlir}"
+    );
     assert!(mlir.contains("-> (i64, i64)"), "{mlir}");
     // Negative control: no bound, no store.
     let unbounded = writer.replace(" where index < self.len", "");

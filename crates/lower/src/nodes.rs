@@ -29,7 +29,12 @@ impl Context<'_> {
                 CheckedSourceBodyKind::Parameter { index } => {
                     match self.register_width(&expr.ty)? {
                         0 => None,
-                        1 => Some(format!("%arg{index}")),
+                        1 => Some(self.out_of_register(
+                            &format!("%arg{index}"),
+                            &expr.ty,
+                            &format!("zp{id}"),
+                            ops,
+                        )),
                         width => Some(
                             (0..width)
                                 .map(|k| format!("%arg{index}_{k}"))
@@ -43,14 +48,10 @@ impl Context<'_> {
                     if self.memory_element(&expr.ty).is_none() =>
                 {
                     let (size, fields) = self.memory_record(&expr.ty)?;
-                    let base = self.record_address(
-                        id,
-                        values.get(*pointer as usize)?.as_ref()?,
-                        values.get(*index as usize)?.as_ref()?,
-                        size,
-                        ops,
-                    );
                     let tags = self.scopes.borrow().tags(*pointer);
+                    let (pointer, index) =
+                        self.address_operands(body, (*pointer, *index), id, values, ops)?;
+                    let base = self.record_address(id, &pointer, &index, size, ops);
                     let mut names = Vec::with_capacity(fields.len());
                     for (k, (offset, bits, signed)) in fields.into_iter().enumerate() {
                         let address = self.field_address(id, k, &base, offset, ops);
@@ -75,27 +76,28 @@ impl Context<'_> {
                 CheckedSourceBodyKind::Load { pointer, index }
                 | CheckedSourceBodyKind::ElementBorrow { pointer, index } => {
                     let (bits, signed) = self.memory_element(&expr.ty)?;
-                    let address = self.memory_address(
-                        id,
-                        values.get(*pointer as usize)?.as_ref()?,
-                        values.get(*index as usize)?.as_ref()?,
-                        bits,
-                        ops,
-                    );
                     let tags = self.scopes.borrow().tags(*pointer);
-                    let name = format!("%load{id}");
-                    if bits == 64 {
+                    let (pointer, index) =
+                        self.address_operands(body, (*pointer, *index), id, values, ops)?;
+                    let address = self.memory_address(id, &pointer, &index, bits, ops);
+                    let held = self.held(&expr.ty)?.0;
+                    if bits == held {
                         ops.push(format!(
-                            "    {name} = llvm.load {address}{tags} : !llvm.ptr -> i64"
+                            "    %load{id} = llvm.load {address}{tags} : !llvm.ptr -> i{bits}"
                         ));
+                        Some(format!("%load{id}"))
                     } else {
                         ops.push(format!(
                             "    %raw{id} = llvm.load {address}{tags} : !llvm.ptr -> i{bits}"
                         ));
-                        let extend = if signed { "arith.extsi" } else { "arith.extui" };
-                        ops.push(format!("    {name} = {extend} %raw{id} : i{bits} to i64"));
+                        Some(convert(
+                            &format!("%raw{id}"),
+                            (bits, signed),
+                            held,
+                            &format!("load{id}"),
+                            ops,
+                        ))
                     }
-                    Some(name)
                 }
                 CheckedSourceBodyKind::Store {
                     pointer,
@@ -107,14 +109,10 @@ impl Context<'_> {
                 {
                     let element = &body.expressions[*value as usize].ty;
                     let (size, fields) = self.memory_record(element)?;
-                    let base = self.record_address(
-                        id,
-                        values.get(*pointer as usize)?.as_ref()?,
-                        values.get(*index as usize)?.as_ref()?,
-                        size,
-                        ops,
-                    );
                     let tags = self.scopes.borrow().tags(*pointer);
+                    let (pointer, index) =
+                        self.address_operands(body, (*pointer, *index), id, values, ops)?;
+                    let base = self.record_address(id, &pointer, &index, size, ops);
                     let stored = match values.get(*value as usize)? {
                         Some(stored) => stored.split(", ").map(str::to_owned).collect(),
                         None => Vec::new(),
@@ -148,27 +146,15 @@ impl Context<'_> {
                 } => {
                     let element = &body.expressions[*value as usize].ty;
                     let (bits, _) = self.memory_element(element)?;
-                    let address = self.memory_address(
-                        id,
-                        values.get(*pointer as usize)?.as_ref()?,
-                        values.get(*index as usize)?.as_ref()?,
-                        bits,
-                        ops,
-                    );
-                    let stored = values.get(*value as usize)?.as_ref()?.clone();
                     let tags = self.scopes.borrow().tags(*pointer);
-                    if bits == 64 {
-                        ops.push(format!(
-                            "    llvm.store {stored}, {address}{tags} : i64, !llvm.ptr"
-                        ));
-                    } else {
-                        ops.push(format!(
-                            "    %narrow{id} = arith.trunci {stored} : i64 to i{bits}"
-                        ));
-                        ops.push(format!(
-                            "    llvm.store %narrow{id}, {address}{tags} : i{bits}, !llvm.ptr"
-                        ));
-                    }
+                    let (pointer, index) =
+                        self.address_operands(body, (*pointer, *index), id, values, ops)?;
+                    let address = self.memory_address(id, &pointer, &index, bits, ops);
+                    let stored = values.get(*value as usize)?.as_ref()?.clone();
+                    let stored = self.resize(&stored, element, bits, &format!("narrow{id}"), ops);
+                    ops.push(format!(
+                        "    llvm.store {stored}, {address}{tags} : i{bits}, !llvm.ptr"
+                    ));
                     None
                 }
                 // Held in 128 bits: the constant's bit pattern, read as a signed `i128`.
@@ -181,9 +167,10 @@ impl Context<'_> {
                     Some(name)
                 }
                 CheckedSourceBodyKind::Integer(value) => {
-                    let bits = register_bits(value.to_i128()?)?;
+                    let held = self.held(&expr.ty).map_or(64, |(bits, _)| bits);
+                    let bits = register_bits(value.to_i128()?, held)?;
                     let name = format!("%const{}", ops.len());
-                    ops.push(format!("    {name} = arith.constant {bits} : i64"));
+                    ops.push(format!("    {name} = arith.constant {bits} : i{held}"));
                     Some(name)
                 }
                 CheckedSourceBodyKind::Binary {
@@ -222,11 +209,14 @@ impl Context<'_> {
                         {
                             return None;
                         }
-                        let left = values.get(*left as usize)?.clone()?;
-                        let right = values.get(*right as usize)?.clone()?;
+                        let left = values.get(*left as usize)?.as_ref()?;
+                        let right = values.get(*right as usize)?.as_ref()?;
+                        let left = self.resize(left, operands[0], 64, &format!("zbl{id}"), ops);
+                        let right = self.resize(right, operands[1], 64, &format!("zbr{id}"), ops);
                         let name = format!("%t{id}");
                         ops.push(format!("    {name} = {operation} {left}, {right} : i64"));
-                        values[id] = Some(name);
+                        values[id] =
+                            Some(self.out_of_register(&name, &expr.ty, &format!("tn{id}"), ops));
                         continue;
                     }
                     if operands.iter().all(|ty| fits_wide(ty))
@@ -263,13 +253,13 @@ impl Context<'_> {
                             }
                             _ => return None,
                         };
-                        let left = widened(
+                        let left = self.widened(
                             values.get(*left as usize)?.as_ref()?,
                             operands[0],
                             id * 2,
                             ops,
                         );
-                        let right = widened(
+                        let right = self.widened(
                             values.get(*right as usize)?.as_ref()?,
                             operands[1],
                             id * 2 + 1,
@@ -277,14 +267,10 @@ impl Context<'_> {
                         );
                         let name = format!("%t{id}");
                         ops.push(format!("    {name} = {operation} {left}, {right} : i128"));
-                        // A result that fits a register is held in one.
-                        if !is_wide(&expr.ty) {
-                            let narrow = format!("%tn{id}");
-                            ops.push(format!("    {narrow} = arith.trunci {name} : i128 to i64"));
-                            values[id] = Some(narrow);
-                        } else {
-                            values[id] = Some(name);
-                        }
+                        // A result that fits a register is held in its own width.
+                        let held = self.held(&expr.ty)?.0;
+                        values[id] =
+                            Some(convert(&name, (128, true), held, &format!("tn{id}"), ops));
                         continue;
                     }
                     // Exact, it needs more than 128 bits: only its low 128 bits can be made, so it
@@ -296,13 +282,35 @@ impl Context<'_> {
                     if !operands.iter().all(|ty| fits_i64(ty)) || !fits_i64(&expr.ty) {
                         return None;
                     }
-                    let left = values.get(*left as usize)?.clone()?;
-                    let right = values.get(*right as usize)?.clone()?;
+                    let shift = matches!(
+                        operator,
+                        CheckedArithmetic::ShiftLeft | CheckedArithmetic::ShiftRight
+                    );
+                    // Worked in a width that holds both operands and the result: as they are
+                    // held when only the low bits matter, else read as signed. A shift by as
+                    // much as that width or more is worked in the whole register.
+                    let together = [operands[0], operands[1], &expr.ty];
+                    let mut width = match modular_operation(*operator) {
+                        Some(_) => together
+                            .iter()
+                            .map(|ty| Some(self.held(ty)?.0))
+                            .collect::<Option<Vec<_>>>()?
+                            .into_iter()
+                            .max()?,
+                        None => self.signed_width(&together)?,
+                    };
+                    if shift && !shift_below(operands[1], i128::from(width))? {
+                        width = 64;
+                    }
+                    let left = values.get(*left as usize)?.as_ref()?;
+                    let right = values.get(*right as usize)?.as_ref()?;
+                    let left = self.resize(left, operands[0], width, &format!("zbl{id}"), ops);
+                    let right = self.resize(right, operands[1], width, &format!("zbr{id}"), ops);
                     let right = if matches!(operator, CheckedArithmetic::Remainder)
-                        && integer_contains(operands[0], i64::MIN)
+                        && integer_contains(operands[0], i64::MIN >> (64 - width))
                         && integer_contains(operands[1], -1)
                     {
-                        remainder_divisor(&right, id, ops)
+                        remainder_divisor(&right, id, width, ops)
                     } else {
                         right
                     };
@@ -323,15 +331,14 @@ impl Context<'_> {
                     };
                     // A shift by 64 or more bits is undefined in the machine: the amount must be
                     // provably below the register width, not only below what the checker allows.
-                    if matches!(
-                        operator,
-                        CheckedArithmetic::ShiftLeft | CheckedArithmetic::ShiftRight
-                    ) && !shift_below(operands[1], 64)?
-                    {
+                    if shift && !shift_below(operands[1], 64)? {
                         return None;
                     }
-                    ops.push(format!("    {name} = {operation} {left}, {right} : i64"));
-                    Some(name)
+                    ops.push(format!(
+                        "    {name} = {operation} {left}, {right} : i{width}"
+                    ));
+                    let held = self.held(&expr.ty)?.0;
+                    Some(convert(&name, (width, true), held, &format!("tn{id}"), ops))
                 }
                 CheckedSourceBodyKind::Call {
                     callee, arguments, ..
@@ -401,13 +408,21 @@ impl Context<'_> {
                             let parts = [format!("{name}#0"), format!("{name}#1")];
                             Some(join_wide(&parts, id, ops))
                         }
-                        (_, 1) => Some(name),
-                        (width, _) => Some(
-                            (0..width)
+                        (_, 1) => {
+                            Some(self.out_of_register(&name, &expr.ty, &format!("zc{id}"), ops))
+                        }
+                        (width, _) => {
+                            let registers = (0..width)
                                 .map(|k| format!("{name}#{k}"))
                                 .collect::<Vec<_>>()
-                                .join(", "),
-                        ),
+                                .join(", ");
+                            Some(self.out_of_register(
+                                &registers,
+                                &expr.ty,
+                                &format!("zc{id}"),
+                                ops,
+                            ))
+                        }
                     }
                 }
                 CheckedSourceBodyKind::CallOut { call, index } => {
@@ -423,7 +438,10 @@ impl Context<'_> {
                     if target.code.is_some() {
                         let parameter = *target.mutated.get(*index as usize)?;
                         let given = *arguments.get(parameter as usize)?;
-                        values[id] = Some(values.get(given as usize)?.clone()?);
+                        let value = values.get(given as usize)?.clone()?;
+                        let given = &body.expressions[given as usize].ty;
+                        values[id] =
+                            Some(self.retype(&value, given, &expr.ty, &format!("zo{id}"), ops));
                         continue;
                     }
                     // The callee's parameter types are in its own module's arena.
@@ -445,14 +463,15 @@ impl Context<'_> {
                     }
                     let width = width_of(parameter)?;
                     let count = returned + self.mutated_width(*callee)?;
-                    Some(if count == 1 {
+                    let registers = if count == 1 {
                         format!("%call{call}")
                     } else {
                         (position..position + width)
                             .map(|k| format!("%call{call}#{k}"))
                             .collect::<Vec<_>>()
                             .join(", ")
-                    })
+                    };
+                    Some(self.out_of_register(&registers, &expr.ty, &format!("zo{id}"), ops))
                 }
                 // A domain is its integer: building one and reading it are the identity.
                 CheckedSourceBodyKind::Construct { fields, .. } if self.wide_number(&expr.ty) => {
@@ -535,14 +554,22 @@ impl Context<'_> {
                     } else if fields.len() != 1 {
                         return None;
                     } else {
-                        values.get(fields[0] as usize)?.clone()
+                        let given = &body.expressions[fields[0] as usize].ty;
+                        values.get(fields[0] as usize)?.as_ref().map(|value| {
+                            self.retype(value, given, &expr.ty, &format!("zd{id}"), ops)
+                        })
                     }
                 }
                 // Never read: any registers of the right count.
                 CheckedSourceBodyKind::Undefined => match self.register_width(&expr.ty)? {
                     0 => None,
                     width => {
-                        ops.push(format!("    %undef{id} = arith.constant 0 : i64"));
+                        let ty = if width == 1 {
+                            self.number_type(&expr.ty)
+                        } else {
+                            "i64".to_owned()
+                        };
+                        ops.push(format!("    %undef{id} = arith.constant 0 : {ty}"));
                         Some(vec![format!("%undef{id}"); width].join(", "))
                     }
                 },
@@ -561,13 +588,16 @@ impl Context<'_> {
                     for (index, part) in parts.iter().enumerate() {
                         if let Some(value) = values.get(*part as usize)?.clone() {
                             let given = &body.expressions[*part as usize].ty;
-                            let value = match declared.as_ref().and_then(|types| types.get(index)) {
-                                Some(want) if want != given => {
-                                    self.coerce(&value, given, want, id * 64 + index, ops)?
-                                }
-                                _ => value,
-                            };
-                            registers.push(value);
+                            let (value, ty) =
+                                match declared.as_ref().and_then(|types| types.get(index)) {
+                                    Some(want) if want != given => (
+                                        self.coerce(&value, given, want, id * 64 + index, ops)?,
+                                        want,
+                                    ),
+                                    _ => (value, given),
+                                };
+                            let name = format!("zu{}", id * 64 + index);
+                            registers.push(self.to_register(&value, ty, &name, ops));
                         }
                     }
                     (!registers.is_empty()).then(|| registers.join(", "))
@@ -586,7 +616,8 @@ impl Context<'_> {
                         if registers.len() != *offsets.last()? {
                             return None;
                         }
-                        Some(registers[start..end].join(", "))
+                        let part = registers[start..end].join(", ");
+                        Some(self.out_of_register(&part, &expr.ty, &format!("zv{id}"), ops))
                     }
                 }
                 CheckedSourceBodyKind::Field { record, index: 0 }
@@ -627,7 +658,9 @@ impl Context<'_> {
                     } else if *index != 0 {
                         return None;
                     } else {
-                        values.get(*record as usize)?.clone()
+                        values.get(*record as usize)?.as_ref().map(|value| {
+                            self.retype(value, record_ty, &expr.ty, &format!("zd{id}"), ops)
+                        })
                     }
                 }
                 // A payload field of a sum: its slice of the member's payload registers.
@@ -681,12 +714,12 @@ impl Context<'_> {
                         }
                         let x =
                             self.modular(body, *operand, id, values, &mut Default::default(), ops)?;
-                        let name = format!("%cut{id}");
-                        ops.push(format!("    {name} = arith.trunci {x} : i128 to i64"));
-                        values[id] = Some(name);
+                        let held = self.held(&expr.ty)?.0;
+                        values[id] = Some(convert(&x, (128, true), held, &format!("cut{id}"), ops));
                         continue;
                     }
                     let x = values.get(*operand as usize)?.clone()?;
+                    let held = self.held(&expr.ty)?.0;
                     let bounds = (lower.to_i128()?, upper.to_i128()?);
                     // Reducing into the signed or unsigned 64-bit range keeps the low 64 bits,
                     // which a register already holds either way.
@@ -694,19 +727,22 @@ impl Context<'_> {
                     let unsigned = (0, i128::from(u64::MAX));
                     let register = bounds == signed || bounds == unsigned;
                     if register && fits_register(operand_ty) {
-                        values[id] = Some(x);
+                        let x = self.to_register(&x, operand_ty, &format!("zw{id}"), ops);
+                        values[id] = Some(convert(&x, (64, true), held, &format!("cut{id}"), ops));
                         continue;
                     }
                     if is_wide(operand_ty) {
                         if !register {
                             return None;
                         }
-                        let name = format!("%cut{id}");
-                        ops.push(format!("    {name} = arith.trunci {x} : i128 to i64"));
-                        values[id] = Some(name);
+                        values[id] = Some(convert(&x, (128, true), held, &format!("cut{id}"), ops));
                         continue;
                     }
-                    lower_wrap(id, bounds, operand_ty, &x, ops)?
+                    let x = self.to_register(&x, operand_ty, &format!("zw{id}"), ops);
+                    let wrapped = lower_wrap(id, bounds, operand_ty, &x, ops)?;
+                    wrapped.map(|wrapped| {
+                        convert(&wrapped, (64, true), held, &format!("cut{id}"), ops)
+                    })
                 }
                 // Each arm that is its own run of nodes is a branch, as Rust's `if` is: only the
                 // arm taken runs, and LLVM turns cheap branches into a select itself. Arms a chain
@@ -731,7 +767,7 @@ impl Context<'_> {
                         } else {
                             self.register_width(&expr.ty)?
                         };
-                        compare_nodes(*comparison, (*left, *right), body, values, id, ops)?;
+                        self.compare_nodes(*comparison, (*left, *right), body, values, id, ops)?;
                         self.lower_branches(
                             body,
                             id,
@@ -775,7 +811,14 @@ impl Context<'_> {
                                 id * 64 + 1,
                                 ops,
                             )?;
-                            compare_nodes(*comparison, (*left, *right), body, values, id, ops)?;
+                            self.compare_nodes(
+                                *comparison,
+                                (*left, *right),
+                                body,
+                                values,
+                                id,
+                                ops,
+                            )?;
                             if self.wide_number(&expr.ty) {
                                 // A choice of numbers one of which needs 128 bits: all are held in 128.
                                 let then_value = self.as_wide(
@@ -801,8 +844,8 @@ impl Context<'_> {
                                 self.select_registers(
                                     &format!("s{id}"),
                                     &format!("%c{id}"),
-                                    &then_value,
-                                    &else_value,
+                                    (&then_value, &else_value),
+                                    &expr.ty,
                                     ops,
                                 )
                             }
@@ -905,7 +948,13 @@ impl Context<'_> {
                                 chosen = if wide {
                                     select_wide(&name, &test, &body_value, &chosen, ops)
                                 } else {
-                                    self.select_registers(&name, &test, &body_value, &chosen, ops)?
+                                    self.select_registers(
+                                        &name,
+                                        &test,
+                                        (&body_value, &chosen),
+                                        &expr.ty,
+                                        ops,
+                                    )?
                                 };
                             }
                             Some(chosen)
@@ -924,9 +973,14 @@ impl Context<'_> {
                         && is_wide(from)
                         && !is_wide(&expr.ty)
                     {
-                        let name = format!("%narrow{id}");
-                        ops.push(format!("    {name} = arith.trunci {value} : i128 to i64"));
-                        values[id] = Some(name);
+                        let held = self.held(&expr.ty).map_or(64, |(bits, _)| bits);
+                        values[id] = Some(convert(
+                            value,
+                            (128, true),
+                            held,
+                            &format!("narrow{id}"),
+                            ops,
+                        ));
                         continue;
                     }
                     // A union widened to one holding all its cases: padded to the wider shape.
@@ -939,7 +993,9 @@ impl Context<'_> {
                         values[id] = Some(self.coerce(value, from, &expr.ty, id, ops)?);
                         continue;
                     }
-                    value
+                    value.map(|value| {
+                        self.retype(&value, from, &expr.ty, &format!("narrow{id}"), ops)
+                    })
                 }
                 // Set by the loop that lowers the pass.
                 CheckedSourceBodyKind::LoopCounter | CheckedSourceBodyKind::LoopCarried => {
@@ -1003,18 +1059,28 @@ impl Context<'_> {
                     Some(if self.wide_number(&expr.ty) {
                         join_wide(&[part(offset), part(offset + 1)], format!("wr{id}"), ops)
                     } else if total == 1 {
-                        format!("%loop{looped}")
+                        self.out_of_register(
+                            &format!("%loop{looped}"),
+                            &expr.ty,
+                            &format!("zl{id}"),
+                            ops,
+                        )
                     } else {
-                        (offset..offset + width)
+                        let registers = (offset..offset + width)
                             .map(|k| format!("%loop{looped}#{k}"))
                             .collect::<Vec<_>>()
-                            .join(", ")
+                            .join(", ");
+                        self.out_of_register(&registers, &expr.ty, &format!("zl{id}"), ops)
                     })
                 }
                 // A block is its result: the effects before it are nodes of their own, which
                 // were lowered in order.
                 CheckedSourceBodyKind::Block { result, .. } => {
-                    values.get(*result as usize)?.clone()
+                    let from = &body.expressions[*result as usize].ty;
+                    values
+                        .get(*result as usize)?
+                        .as_ref()
+                        .map(|value| self.retype(value, from, &expr.ty, &format!("zy{id}"), ops))
                 }
                 CheckedSourceBodyKind::Unit | CheckedSourceBodyKind::Return { .. } => None,
                 // Replaced by a number when the instance was made; one left here has no type.
@@ -1062,16 +1128,18 @@ impl Context<'_> {
                         "      %foff{id} = arith.muli %fix{id}, %fsz{id} : i64"
                     ));
                     ops.push(format!("      %fat{id} = llvm.getelementptr %slot{id}[%foff{id}] : (!llvm.ptr, i64) -> !llvm.ptr, i8"));
-                    for (k, ((offset, bits, _), stored)) in fields.iter().zip(stored).enumerate() {
+                    let held = self.held(&element_ty).map_or(64, |(bits, _)| bits);
+                    for (k, ((offset, bits, signed), stored)) in
+                        fields.iter().zip(stored).enumerate()
+                    {
                         let address = self.field_address(id, k, &format!("%fat{id}"), *offset, ops);
-                        let value = if *bits == 64 {
-                            stored.to_owned()
-                        } else {
-                            ops.push(format!(
-                                "      %fill{id}_{k} = arith.trunci {stored} : i64 to i{bits}"
-                            ));
-                            format!("%fill{id}_{k}")
-                        };
+                        let value = convert(
+                            stored,
+                            (held, *signed),
+                            *bits,
+                            &format!("fill{id}_{k}"),
+                            ops,
+                        );
                         ops.push(format!(
                             "      llvm.store {value}, {address} : i{bits}, !llvm.ptr"
                         ));
@@ -1106,12 +1174,17 @@ impl Context<'_> {
                     drop(slots);
                     for (index, element) in elements.iter().enumerate() {
                         let value = values.get(*element as usize)?.clone()?;
+                        let given = &body.expressions[*element as usize].ty;
+                        let held = match self.memory_element(&element_ty) {
+                            Some(_) => self.held(given),
+                            None => None,
+                        };
                         let stored: Vec<_> = value.split(", ").collect();
                         if stored.len() != fields.len() {
                             return None;
                         }
                         let base = size.checked_mul(index as u64)?;
-                        for (k, ((offset, bits, _), stored)) in
+                        for (k, ((offset, bits, signed), stored)) in
                             fields.iter().zip(stored).enumerate()
                         {
                             let place = index * fields.len() + k;
@@ -1122,14 +1195,13 @@ impl Context<'_> {
                                 base.checked_add(*offset)?,
                                 ops,
                             );
-                            let value = if *bits == 64 {
-                                stored.to_owned()
-                            } else {
-                                ops.push(format!(
-                                    "    %fill{id}_{place} = arith.trunci {stored} : i64 to i{bits}"
-                                ));
-                                format!("%fill{id}_{place}")
-                            };
+                            let value = convert(
+                                stored,
+                                held.unwrap_or((64, *signed)),
+                                *bits,
+                                &format!("fill{id}_{place}"),
+                                ops,
+                            );
                             ops.push(format!(
                                 "    llvm.store {value}, {address} : i{bits}, !llvm.ptr"
                             ));
@@ -1145,8 +1217,8 @@ impl Context<'_> {
                         return None;
                     };
                     let element = *self.file.instances.get(array as usize)?.arguments.first()?;
-                    let address = values.get(*base as usize)?.clone()?;
-                    let start = values.get(*start as usize)?.clone()?;
+                    let (address, start) =
+                        self.address_operands(body, (*base, *start), id, values, ops)?;
                     let (size, _) = typecheck::layout_in_file(self.file, element)?;
                     let moved = self.record_address(id, &address, &start, size, ops);
                     ops.push(format!(
@@ -1219,6 +1291,8 @@ impl Context<'_> {
         let width = if wide { 1 } else { width };
         let types = if wide {
             "i128".to_owned()
+        } else if width == 1 {
+            self.number_type(result_ty)
         } else {
             vec!["i64"; width].join(", ")
         };
@@ -1255,6 +1329,67 @@ impl Context<'_> {
             format!("%s{id}")
         }))
     }
+
+    /// `%c{id}`: the comparison of two nodes, in 128 bits when either is wider than a register.
+    pub(crate) fn compare_nodes(
+        &self,
+        comparison: typecheck::InfixOperator,
+        (left, right): (u32, u32),
+        body: &CheckedSourceBody,
+        values: &[Option<String>],
+        id: usize,
+        ops: &mut Vec<String>,
+    ) -> Option<()> {
+        use typecheck::InfixOperator as Op;
+        let types = [left, right].map(|node| &body.expressions[node as usize].ty);
+        let (left_value, right_value) = (
+            values.get(left as usize)?.clone()?,
+            values.get(right as usize)?.clone()?,
+        );
+        let predicate = comparison_predicate(comparison, types);
+        if types.iter().all(|ty| fits_wide(ty))
+            && (types.iter().any(|ty| is_wide(ty)) || predicate.is_none())
+        {
+            // Bits above 2^127 read as negative when signed: a number past `i128::MAX` is compared
+            // unsigned, which needs every operand non-negative.
+            let signed = types.iter().all(|ty| fits_i128(ty));
+            if !signed && !types.iter().all(|ty| non_negative(ty)) {
+                return None;
+            }
+            let predicate = match (comparison, signed) {
+                (Op::Equal, _) => "eq",
+                (Op::Less, true) => "slt",
+                (Op::LessOrEqual, true) => "sle",
+                (Op::Greater, true) => "sgt",
+                (Op::GreaterOrEqual, true) => "sge",
+                (Op::Less, false) => "ult",
+                (Op::LessOrEqual, false) => "ule",
+                (Op::Greater, false) => "ugt",
+                (Op::GreaterOrEqual, false) => "uge",
+                _ => return None,
+            };
+            let left_value = self.widened(&left_value, types[0], id * 2 + 100_000, ops);
+            let right_value = self.widened(&right_value, types[1], id * 2 + 100_001, ops);
+            ops.push(format!(
+                "    %c{id} = arith.cmpi {predicate}, {left_value}, {right_value} : i128"
+            ));
+            return Some(());
+        }
+        let predicate = predicate?;
+        let probability = holding_probability(body, comparison, (left, right));
+        let name = match probability {
+            Some(_) => format!("c{id}r"),
+            None => format!("c{id}"),
+        };
+        self.compare(&name, predicate, (&left_value, &right_value), types, ops)?;
+        if let Some(probability) = probability {
+            ops.push(format!("    %c{id}t = arith.constant true"));
+            ops.push(format!(
+                "    %c{id} = \"llvm.intr.expect.with.probability\"(%{name}, %c{id}t) <{{prob = {probability:.6} : f64}}> : (i1, i1) -> i1"
+            ));
+        }
+        Some(())
+    }
 }
 
 /// The comparison for operands of these types: signed when both fit `i64`, unsigned when both
@@ -1281,68 +1416,6 @@ pub(crate) fn comparison_predicate(
         (Op::GreaterOrEqual, _, true) => Some("uge"),
         _ => None,
     }
-}
-
-/// `%c{id}`: the comparison of two nodes, in 128 bits when either is wider than a register.
-pub(crate) fn compare_nodes(
-    comparison: typecheck::InfixOperator,
-    (left, right): (u32, u32),
-    body: &CheckedSourceBody,
-    values: &[Option<String>],
-    id: usize,
-    ops: &mut Vec<String>,
-) -> Option<()> {
-    use typecheck::InfixOperator as Op;
-    let types = [left, right].map(|node| &body.expressions[node as usize].ty);
-    let (left_value, right_value) = (
-        values.get(left as usize)?.clone()?,
-        values.get(right as usize)?.clone()?,
-    );
-    let predicate = comparison_predicate(comparison, types);
-    if types.iter().all(|ty| fits_wide(ty))
-        && (types.iter().any(|ty| is_wide(ty)) || predicate.is_none())
-    {
-        // Bits above 2^127 read as negative when signed: a number past `i128::MAX` is compared
-        // unsigned, which needs every operand non-negative.
-        let signed = types.iter().all(|ty| fits_i128(ty));
-        if !signed && !types.iter().all(|ty| non_negative(ty)) {
-            return None;
-        }
-        let predicate = match (comparison, signed) {
-            (Op::Equal, _) => "eq",
-            (Op::Less, true) => "slt",
-            (Op::LessOrEqual, true) => "sle",
-            (Op::Greater, true) => "sgt",
-            (Op::GreaterOrEqual, true) => "sge",
-            (Op::Less, false) => "ult",
-            (Op::LessOrEqual, false) => "ule",
-            (Op::Greater, false) => "ugt",
-            (Op::GreaterOrEqual, false) => "uge",
-            _ => return None,
-        };
-        let left_value = widened(&left_value, types[0], id * 2 + 100_000, ops);
-        let right_value = widened(&right_value, types[1], id * 2 + 100_001, ops);
-        ops.push(format!(
-            "    %c{id} = arith.cmpi {predicate}, {left_value}, {right_value} : i128"
-        ));
-        return Some(());
-    }
-    let predicate = predicate?;
-    let probability = holding_probability(body, comparison, (left, right));
-    let name = match probability {
-        Some(_) => format!("%c{id}r"),
-        None => format!("%c{id}"),
-    };
-    ops.push(format!(
-        "    {name} = arith.cmpi {predicate}, {left_value}, {right_value} : i64"
-    ));
-    if let Some(probability) = probability {
-        ops.push(format!("    %c{id}t = arith.constant true"));
-        ops.push(format!(
-            "    %c{id} = \"llvm.intr.expect.with.probability\"({name}, %c{id}t) <{{prob = {probability:.6} : f64}}> : (i1, i1) -> i1"
-        ));
-    }
-    Some(())
 }
 
 /// Whether node `id` is inside the body of a loop of `body`.

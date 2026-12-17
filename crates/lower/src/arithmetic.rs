@@ -3,6 +3,142 @@
 use super::*;
 
 impl Context<'_> {
+    /// The bits a number of `ty` is held in inside a function, and whether its range goes below
+    /// zero; `None` for anything else, which is held in `i64` registers.
+    pub(crate) fn held(&self, ty: &SourceType) -> Option<(u32, bool)> {
+        if !matches!(
+            ty,
+            SourceType::Integer { .. } | SourceType::Aggregate { .. }
+        ) {
+            return None;
+        }
+        self.number_bits(ty)
+    }
+
+    /// The MLIR type of a value of `ty` that is one register.
+    pub(crate) fn number_type(&self, ty: &SourceType) -> String {
+        match self.held(ty) {
+            Some((bits, _)) => format!("i{bits}"),
+            None => "i64".to_owned(),
+        }
+    }
+
+    /// `value`, a `from`, held in `bits`; a value of anything but a number is left as it is.
+    pub(crate) fn resize(
+        &self,
+        value: &str,
+        from: &SourceType,
+        bits: u32,
+        name: &str,
+        ops: &mut Vec<String>,
+    ) -> String {
+        match self.held(from) {
+            Some(held) => convert(value, held, bits, name, ops),
+            None => value.to_owned(),
+        }
+    }
+
+    /// `value`, a `ty`, in the `i64` register it is passed and stored in. A 128-bit number, and
+    /// anything but a number, is left as it is.
+    pub(crate) fn to_register(
+        &self,
+        value: &str,
+        ty: &SourceType,
+        name: &str,
+        ops: &mut Vec<String>,
+    ) -> String {
+        match self.held(ty) {
+            Some(held @ (bits, _)) if bits <= 64 => convert(value, held, 64, name, ops),
+            _ => value.to_owned(),
+        }
+    }
+
+    /// The value of `ty` an `i64` register holds, the reverse of `to_register`.
+    pub(crate) fn out_of_register(
+        &self,
+        value: &str,
+        ty: &SourceType,
+        name: &str,
+        ops: &mut Vec<String>,
+    ) -> String {
+        match self.held(ty) {
+            Some((bits, _)) if bits <= 64 => convert(value, (64, false), bits, name, ops),
+            _ => value.to_owned(),
+        }
+    }
+
+    /// `value`, a `from`, as a `to` is held: a number resized, a number going where no number
+    /// is expected put in its register, and the reverse. A 128-bit number is left as it is.
+    pub(crate) fn retype(
+        &self,
+        value: &str,
+        from: &SourceType,
+        to: &SourceType,
+        name: &str,
+        ops: &mut Vec<String>,
+    ) -> String {
+        match (self.held(from), self.held(to)) {
+            (Some(held @ (bits, _)), Some((target, _))) if bits <= 64 && target <= 64 => {
+                convert(value, held, target, name, ops)
+            }
+            (Some(_), None) => self.to_register(value, from, name, ops),
+            (None, Some(_)) => self.out_of_register(value, to, name, ops),
+            _ => value.to_owned(),
+        }
+    }
+
+    /// The width in bits numbers of `types` are worked on together in when read as signed: the
+    /// narrowest that holds each of them signed, and none is held wider than.
+    pub(crate) fn signed_width(&self, types: &[&SourceType]) -> Option<u32> {
+        let mut width = 8;
+        for ty in types {
+            let SourceType::Integer { lower, upper } = self.range_bounds(ty)? else {
+                return None;
+            };
+            let (lower, upper) = (lower.to_i128()?, upper.to_i128()?);
+            let bits = [8, 16, 32, 64]
+                .into_iter()
+                .find(|bits| lower >= -(1i128 << (bits - 1)) && upper < (1i128 << (bits - 1)))?;
+            width = width.max(bits).max(self.held(ty)?.0);
+        }
+        Some(width)
+    }
+
+    /// `%{name}`, the comparison by `predicate` of `left` and `right`, numbers of `types`, in a
+    /// width that holds both: signed when both fit `i64`, else the whole register.
+    pub(crate) fn compare(
+        &self,
+        name: &str,
+        predicate: &str,
+        (left, right): (&str, &str),
+        types: [&SourceType; 2],
+        ops: &mut Vec<String>,
+    ) -> Option<()> {
+        let width = if types.iter().all(|ty| fits_i64(ty)) {
+            self.signed_width(&types)?
+        } else {
+            64
+        };
+        let left = self.resize(left, types[0], width, &format!("{name}l"), ops);
+        let right = self.resize(right, types[1], width, &format!("{name}r"), ops);
+        ops.push(format!(
+            "    %{name} = arith.cmpi {predicate}, {left}, {right} : i{width}"
+        ));
+        Some(())
+    }
+
+    /// `value` (a number of `ty`) as an `i128`: a 128-bit number already is one, and any other
+    /// number is extended by its sign. The extension, when one is made, is named `%wide{id}`.
+    pub(crate) fn widened(
+        &self,
+        value: &str,
+        ty: &SourceType,
+        id: usize,
+        ops: &mut Vec<String>,
+    ) -> String {
+        self.resize(value, ty, 128, &format!("wide{id}"), ops)
+    }
+
     /// The low 128 bits of node `node`, read by the wrap `reader`: a value already made, or an
     /// addition, subtraction, multiplication, bit operation or left shift of such, made here.
     /// A node the operand reaches more than once (a value bound once and read twice) is made
@@ -41,14 +177,7 @@ impl Context<'_> {
             if !fits_register(&expr.ty) {
                 return None;
             }
-            let name = format!("%mw{node}_{reader}");
-            let extend = if fits_i64(&expr.ty) {
-                "arith.extsi"
-            } else {
-                "arith.extui"
-            };
-            ops.push(format!("    {name} = {extend} {value} : i64 to i128"));
-            return Some(name);
+            return Some(self.resize(value, &expr.ty, 128, &format!("mw{node}_{reader}"), ops));
         }
         let CheckedSourceBodyKind::Binary {
             operator,
@@ -148,19 +277,45 @@ pub(crate) fn integer_contains(ty: &SourceType, value: i64) -> bool {
 }
 
 // LLVM's signed remainder is undefined for MIN % -1, but n % 1 gives the same zero result.
-pub(crate) fn remainder_divisor(value: &str, id: usize, ops: &mut Vec<String>) -> String {
+pub(crate) fn remainder_divisor(
+    value: &str,
+    id: usize,
+    bits: u32,
+    ops: &mut Vec<String>,
+) -> String {
     let divisor = format!("%rem_divisor{id}");
     ops.push(format!(
-        "    %rem_negative_one{id} = arith.constant -1 : i64"
+        "    %rem_negative_one{id} = arith.constant -1 : i{bits}"
     ));
-    ops.push(format!("    %rem_one{id} = arith.constant 1 : i64"));
+    ops.push(format!("    %rem_one{id} = arith.constant 1 : i{bits}"));
     ops.push(format!(
-        "    %rem_negative{id} = arith.cmpi eq, {value}, %rem_negative_one{id} : i64"
+        "    %rem_negative{id} = arith.cmpi eq, {value}, %rem_negative_one{id} : i{bits}"
     ));
     ops.push(format!(
-        "    {divisor} = arith.select %rem_negative{id}, %rem_one{id}, {value} : i64"
+        "    {divisor} = arith.select %rem_negative{id}, %rem_one{id}, {value} : i{bits}"
     ));
     divisor
+}
+
+/// `value`, held in `from` bits and signed when `signed`, held in `to` bits as `%{name}`:
+/// extended by its sign, or cut to its low bits. The same width is `value` itself.
+pub(crate) fn convert(
+    value: &str,
+    (from, signed): (u32, bool),
+    to: u32,
+    name: &str,
+    ops: &mut Vec<String>,
+) -> String {
+    let operation = match from.cmp(&to) {
+        std::cmp::Ordering::Equal => return value.to_owned(),
+        std::cmp::Ordering::Less if signed => "arith.extsi",
+        std::cmp::Ordering::Less => "arith.extui",
+        std::cmp::Ordering::Greater => "arith.trunci",
+    };
+    ops.push(format!(
+        "    %{name} = {operation} {value} : i{from} to i{to}"
+    ));
+    format!("%{name}")
 }
 
 pub(crate) fn non_negative(ty: &SourceType) -> bool {

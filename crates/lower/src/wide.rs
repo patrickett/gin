@@ -24,21 +24,8 @@ impl Context<'_> {
         name: &str,
         ops: &mut Vec<String>,
     ) -> String {
-        if self.wide_number(ty) {
-            return value.to_owned();
-        }
-        let number = self
-            .domain_of(ty)
-            .and_then(|schema| self.file.aggregates.get(schema)?.fields.first())
-            .map_or(*ty, |field| field.ty);
-        let name = format!("%aw{name}");
-        let extend = if fits_i64(&number) {
-            "arith.extsi"
-        } else {
-            "arith.extui"
-        };
-        ops.push(format!("    {name} = {extend} {value} : i64 to i128"));
-        name
+        let held = self.held(ty).unwrap_or((64, false));
+        convert(value, held, 128, &format!("aw{name}"), ops)
     }
 
     /// A record field's registers from the value given for it: a 128-bit number is split into
@@ -52,7 +39,8 @@ impl Context<'_> {
         ops: &mut Vec<String>,
     ) -> Option<String> {
         if !self.wide_number(expected) {
-            return self.coerce(value, given, expected, position, ops);
+            let value = self.coerce(value, given, expected, position, ops)?;
+            return Some(self.to_register(&value, expected, &format!("zr{position}"), ops));
         }
         let wide = self.as_wide(value, given, &format!("f{position}"), ops);
         Some(split_wide(&wide, format!("f{position}"), ops))
@@ -67,7 +55,7 @@ impl Context<'_> {
         ops: &mut Vec<String>,
     ) -> Option<String> {
         if !self.wide_number(ty) {
-            return Some(registers.join(", "));
+            return Some(self.out_of_register(&registers.join(", "), ty, &format!("zf{id}"), ops));
         }
         let [low, high] = <[String; 2]>::try_from(registers).ok()?;
         Some(join_wide(&[low, high], format!("f{id}"), ops))
@@ -128,20 +116,4 @@ pub(crate) fn split_wide(value: &str, id: impl std::fmt::Display, ops: &mut Vec<
 
 pub(crate) fn fits_i128(ty: &SourceType) -> bool {
     matches!(ty, SourceType::Integer { lower, upper } if lower.to_i128().is_some() && upper.to_i128().is_some())
-}
-
-/// `value` as a 128-bit number: itself when its type is wider than a register, else extended
-/// (sign for a signed register, zero for an unsigned one).
-pub(crate) fn widened(value: &str, ty: &SourceType, id: usize, ops: &mut Vec<String>) -> String {
-    if is_wide(ty) {
-        return value.to_owned();
-    }
-    let name = format!("%wide{id}");
-    let extend = if fits_i64(ty) {
-        "arith.extsi"
-    } else {
-        "arith.extui"
-    };
-    ops.push(format!("    {name} = {extend} {value} : i64 to i128"));
-    name
 }

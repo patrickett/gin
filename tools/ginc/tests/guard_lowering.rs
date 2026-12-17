@@ -646,7 +646,7 @@ fn a_negated_test_is_evaluated_at_compile_time_by_the_arm_it_takes() {
     let (_directory, path) = fixture(&source);
     let text = emit(&path);
     let both = &text[text.find("@both").unwrap()..];
-    assert!(both.contains("arith.constant 12 : i64"), "{text}");
+    assert!(both.contains("arith.constant 12 : i8"), "{text}");
 }
 
 /// The arms of `pick` give a number and a union's own case: each arm becomes the union's number
@@ -693,7 +693,7 @@ fn a_membership_test_is_evaluated_at_compile_time_by_the_arm_it_takes() {
     let (_directory, path) = fixture(&source);
     let text = emit(&path);
     let both = &text[text.find("@both").unwrap()..];
-    assert!(both.contains("arith.constant 22 : i64"), "{text}");
+    assert!(both.contains("arith.constant 22 : i8"), "{text}");
 }
 
 /// A loop goes on while every test of an `and` holds, or while one of an `or` does; each pass

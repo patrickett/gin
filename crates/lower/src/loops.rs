@@ -53,8 +53,12 @@ impl Context<'_> {
                     .collect()
             }
         };
-        let low = values.get(start as usize)?.clone()?;
-        let high = values.get(end as usize)?.clone()?;
+        let bound = |node: u32, name: String, ops: &mut Vec<String>| {
+            let value = values.get(node as usize)?.as_ref()?;
+            Some(self.to_register(value, &body.expressions[node as usize].ty, &name, ops))
+        };
+        let low = bound(start, format!("zs{id}"), ops)?;
+        let high = bound(end, format!("ze{id}"), ops)?;
         ops.push(format!("    %one{id} = arith.constant 1 : i64"));
         ops.push(format!("    %last{id} = arith.addi {high}, %one{id} : i64"));
         ops.push(format!(
@@ -83,8 +87,13 @@ impl Context<'_> {
             let mut accumulators = Vec::new();
             for (index, carry) in carried.iter().enumerate() {
                 let initial = values.get(carry.initial as usize)?.clone()?;
-                let initial =
-                    self.carried_registers(body, carry, initial, format!("fi{id}_{index}"), ops);
+                let initial = self.carried_registers(
+                    body,
+                    carry,
+                    (initial, carry.initial),
+                    format!("fi{id}_{index}"),
+                    ops,
+                );
                 let parts: Vec<&str> = initial.split(", ").collect();
                 if parts.len() != widths[index] {
                     return None;
@@ -104,7 +113,9 @@ impl Context<'_> {
         ops.push(format!(
             "      %cnt{id} = arith.index_cast %iv{id} : index to i64"
         ));
-        values[counter as usize] = Some(format!("%cnt{id}"));
+        let count = &body.expressions[counter as usize].ty;
+        values[counter as usize] =
+            Some(self.out_of_register(&format!("%cnt{id}"), count, &format!("zt{id}"), ops));
         for (index, carry) in carried.iter().enumerate() {
             values[carry.placeholder as usize] = self.carried_value(
                 body,
@@ -127,8 +138,13 @@ impl Context<'_> {
             let mut nexts = Vec::new();
             for (index, carry) in carried.iter().enumerate() {
                 let next = values.get(carry.next as usize)?.clone()?;
-                let next =
-                    self.carried_registers(body, carry, next, format!("fn{id}_{index}"), ops);
+                let next = self.carried_registers(
+                    body,
+                    carry,
+                    (next, carry.next),
+                    format!("fn{id}_{index}"),
+                    ops,
+                );
                 let parts: Vec<String> = next.split(", ").map(str::to_owned).collect();
                 if parts.len() != widths[index] {
                     return None;
@@ -145,20 +161,21 @@ impl Context<'_> {
         Some(())
     }
 
-    /// A value a loop carries, as the registers it is carried in: a 128-bit number is split
-    /// into its low and high bits; any other value is its registers already.
+    /// A value a loop carries, the value of node `node`, as the registers it is carried in: a
+    /// 128-bit number is split into its low and high bits, any other number is put in its
+    /// register, and any other value is its registers already.
     pub(crate) fn carried_registers(
         &self,
         body: &CheckedSourceBody,
         carry: &typecheck::CheckedSourceLoopCarry,
-        value: String,
+        (value, node): (String, u32),
         name: String,
         ops: &mut Vec<String>,
     ) -> String {
         if self.wide_number(&body.expressions[carry.placeholder as usize].ty) {
             split_wide(&value, name, ops)
         } else {
-            value
+            self.to_register(&value, &body.expressions[node as usize].ty, &name, ops)
         }
     }
 
@@ -171,8 +188,9 @@ impl Context<'_> {
         name: String,
         ops: &mut Vec<String>,
     ) -> Option<String> {
-        if !self.wide_number(&body.expressions[carry.placeholder as usize].ty) {
-            return Some(registers.join(", "));
+        let ty = &body.expressions[carry.placeholder as usize].ty;
+        if !self.wide_number(ty) {
+            return Some(self.out_of_register(&registers.join(", "), ty, &name, ops));
         }
         let [low, high] = <[String; 2]>::try_from(registers).ok()?;
         Some(join_wide(&[low, high], name, ops))
@@ -238,8 +256,13 @@ impl Context<'_> {
         let mut initials = Vec::new();
         for (index, carry) in carried.iter().enumerate() {
             let initial = values.get(carry.initial as usize)?.clone()?;
-            let initial =
-                self.carried_registers(body, carry, initial, format!("wi{id}_{index}"), ops);
+            let initial = self.carried_registers(
+                body,
+                carry,
+                (initial, carry.initial),
+                format!("wi{id}_{index}"),
+                ops,
+            );
             let parts: Vec<&str> = initial.split(", ").collect();
             if parts.len() != widths[index] {
                 return None;
@@ -287,9 +310,13 @@ impl Context<'_> {
         )?;
         let left = values.get(left as usize)?.clone()?;
         let right = values.get(right as usize)?.clone()?;
-        ops.push(format!(
-            "      %wc{id} = arith.cmpi {predicate}, {left}, {right} : i64"
-        ));
+        self.compare(
+            &format!("wc{id}"),
+            predicate,
+            (&left, &right),
+            operands,
+            ops,
+        )?;
         // A `return` in the body sets the flag; the loop goes on only while it is still zero.
         let mut condition = format!("%wc{id}");
         if let Some(flag) = exit {
@@ -343,7 +370,13 @@ impl Context<'_> {
         let mut nexts = Vec::new();
         for (index, carry) in carried.iter().enumerate() {
             let next = values.get(carry.next as usize)?.clone()?;
-            let next = self.carried_registers(body, carry, next, format!("wn{id}_{index}"), ops);
+            let next = self.carried_registers(
+                body,
+                carry,
+                (next, carry.next),
+                format!("wn{id}_{index}"),
+                ops,
+            );
             let parts: Vec<String> = next.split(", ").map(str::to_owned).collect();
             if parts.len() != widths[index] {
                 return None;

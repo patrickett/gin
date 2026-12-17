@@ -118,15 +118,19 @@ impl Context<'_> {
         id: usize,
         ops: &mut Vec<String>,
     ) -> Option<String> {
+        let local = |ops: &mut Vec<String>| {
+            let value = self.coerce(value, given, expected, id, ops)?;
+            Some(self.to_register(&value, expected, &format!("za{id}"), ops))
+        };
         let CheckedSourceCallee::Dependency { dependency, .. } = callee else {
-            return self.coerce(value, given, expected, id, ops);
+            return local(ops);
         };
         if !self.module_world_differs() {
-            return self.coerce(value, given, expected, id, ops);
+            return local(ops);
         }
         if !matches!(expected, SourceType::Sum { .. }) {
             // Anything but a sum is passed in its registers as it is.
-            return Some(value.to_owned());
+            return Some(self.to_register(value, given, &format!("za{id}"), ops));
         }
         let there = self.dependency_context(dependency)?;
         if matches!(given, SourceType::Integer { .. }) {
@@ -185,9 +189,13 @@ impl Context<'_> {
         if let Some(placed) = self.into_number_case(value, from, to, id, ops) {
             return Some(placed);
         }
-        if !matches!(to, SourceType::Sum { .. }) || !matches!(from, SourceType::Aggregate { .. }) {
+        if !matches!(to, SourceType::Sum { .. }) {
+            return Some(self.retype(value, from, to, &format!("zk{id}"), ops));
+        }
+        if !matches!(from, SourceType::Aggregate { .. }) {
             return Some(value.to_owned());
         }
+        let value = &self.to_register(value, from, &format!("zk{id}"), ops);
         let member = self.schema_of(from)?;
         let holds = self
             .sum_cases(to)?

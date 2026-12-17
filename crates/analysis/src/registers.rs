@@ -231,6 +231,18 @@ impl Facts<'_> {
             .map(|bits| (bits, signed))
     }
 
+    /// The width in bits a number of type `ty` (an integer, or a domain over one) is held in
+    /// inside a function, and whether its range goes below zero: as in memory, or 128 bits.
+    pub fn number_bits(&self, ty: &SourceType) -> Option<(u32, bool)> {
+        if self.wide_number(ty) {
+            let SourceType::Integer { lower, .. } = self.range_bounds(ty)? else {
+                return None;
+            };
+            return Some((128, lower.to_i128().is_some_and(|lower| lower < 0)));
+        }
+        self.memory_element(ty)
+    }
+
     /// The schema of the linear or unrestricted domain `ty` names, when it is one.
     pub fn domain_of(&self, ty: &SourceType) -> Option<usize> {
         let SourceType::Aggregate { id } = ty else {

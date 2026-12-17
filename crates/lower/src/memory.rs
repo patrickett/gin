@@ -45,6 +45,26 @@ impl Context<'_> {
         Some(())
     }
 
+    /// The address and the index nodes `pointer` and `index` of memory operation `id` give,
+    /// each in an `i64` register.
+    pub(crate) fn address_operands(
+        &self,
+        body: &CheckedSourceBody,
+        (pointer, index): (u32, u32),
+        id: usize,
+        values: &[Option<String>],
+        ops: &mut Vec<String>,
+    ) -> Option<(String, String)> {
+        let operand = |node: u32, name: String, ops: &mut Vec<String>| {
+            let value = values.get(node as usize)?.as_ref()?;
+            Some(self.to_register(value, &body.expressions[node as usize].ty, &name, ops))
+        };
+        Some((
+            operand(pointer, format!("zq{id}"), ops)?,
+            operand(index, format!("zi{id}"), ops)?,
+        ))
+    }
+
     /// The address of record `index` of `pointer`, where each record takes `size` bytes.
     pub(crate) fn record_address(
         &self,

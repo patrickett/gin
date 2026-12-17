@@ -98,20 +98,26 @@ impl Context<'_> {
             } else if self.wide_number(&function.result) {
                 let value = self.as_wide(&value, given, "r", &mut ops);
                 split_wide(&value, body.expressions.len(), &mut ops)
+            } else if self.held(given).is_some() && self.held(&function.result).is_some() {
+                self.to_register(&value, given, "zret", &mut ops)
             } else {
-                self.coerce(
-                    &value,
-                    given,
-                    &function.result,
-                    body.expressions.len(),
-                    &mut ops,
-                )
-                .ok_or_else(unsupported)?
+                let value = self
+                    .coerce(
+                        &value,
+                        given,
+                        &function.result,
+                        body.expressions.len(),
+                        &mut ops,
+                    )
+                    .ok_or_else(unsupported)?;
+                self.to_register(&value, &function.result, "zret", &mut ops)
             };
             returning.push(value);
         }
-        for output in &body.outputs {
-            returning.push(values[*output as usize].clone().ok_or_else(unsupported)?);
+        for (k, output) in body.outputs.iter().enumerate() {
+            let value = values[*output as usize].clone().ok_or_else(unsupported)?;
+            let ty = &body.expressions[*output as usize].ty;
+            returning.push(self.to_register(&value, ty, &format!("zout{k}"), &mut ops));
         }
         // A record is several registers: flatten them into the list.
         let returning: Vec<String> = returning

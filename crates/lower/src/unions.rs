@@ -195,7 +195,13 @@ impl Context<'_> {
                 None => encoded,
                 Some(rest) => {
                     let test = self.member_test(from, value, case, &format!("re{id}_{k}"), ops)?;
-                    self.select_registers(&format!("re{id}_{k}s"), &test, &encoded, &rest, ops)?
+                    self.select_registers(
+                        &format!("re{id}_{k}s"),
+                        &test,
+                        (&encoded, &rest),
+                        to,
+                        ops,
+                    )?
                 }
             });
         }
@@ -309,16 +315,17 @@ impl Context<'_> {
         if self.member_field_width(field, &arguments)? != 1 || is_wide(&held) {
             return None;
         }
-        self.encode_member(value, &number_case, to, id, ops)
+        let value = self.to_register(value, from, &format!("zn{id}"), ops);
+        self.encode_member(&value, &number_case, to, id, ops)
     }
 
-    /// `then_value` or `else_value` by `condition`, register by register.
+    /// `then_value` or `else_value`, values of `ty`, by `condition`, register by register.
     pub(crate) fn select_registers(
         &self,
         id: &str,
         condition: &str,
-        then_value: &str,
-        else_value: &str,
+        (then_value, else_value): (&str, &str),
+        ty: &SourceType,
         ops: &mut Vec<String>,
     ) -> Option<String> {
         let then_parts: Vec<&str> = then_value.split(", ").collect();
@@ -329,7 +336,8 @@ impl Context<'_> {
         if then_parts.len() == 1 {
             let name = format!("%{id}");
             ops.push(format!(
-                "    {name} = arith.select {condition}, {then_value}, {else_value} : i64"
+                "    {name} = arith.select {condition}, {then_value}, {else_value} : {}",
+                self.number_type(ty)
             ));
             return Some(name);
         }
