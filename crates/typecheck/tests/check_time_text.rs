@@ -91,6 +91,28 @@ starts(n in 1 to 255, text ref [Byte; n], m in 1 to 255, prefix ref [Byte; m]) i
 }
 
 #[test]
+fn an_array_lent_mut_by_name_keeps_what_the_callee_wrote() {
+    let bump = "\
+#unrestricted
+Count is in 0 to 64
+bump(values mut [Count; 2]):
+    values.[1] :: 31
+
+lent() in 0 to 64:
+    values: [2 as Count, 30 as Count]
+    bump(mut values)
+    deref values.[1]
+
+passed() in 0 to 64:
+    values: [2 as Count, 30 as Count]
+    bump(values)
+    deref values.[1]
+";
+    assert_eq!(bound(&format!("{bump}bits := lent()\n"), ""), 31);
+    assert_eq!(bound(&format!("{bump}bits := passed()\n"), ""), 31);
+}
+
+#[test]
 fn the_target_is_the_text_the_compiler_is_given() {
     let library = format!("{FIND}bits := width(#target)\n");
     assert_eq!(bound(&library, "wide"), 64);

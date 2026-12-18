@@ -495,6 +495,22 @@ fn push(
 /// each to the node holding its value.
 type Scope<'a> = Vec<(&'a str, u32)>;
 
+/// The place `mut place` or `ref place` lends whole, or `value` when it is not such a loan.
+fn lent_whole(value: &Expression) -> &Expression {
+    match &value.value {
+        Expr::PrefixedType(prefixed)
+            if matches!(
+                prefixed.keyword.value,
+                TypePrefixKind::Ref | TypePrefixKind::Mut
+            ) && prefixed.group.is_none()
+                && !matches!(prefixed.target.value, Expr::Select(_)) =>
+        {
+            &prefixed.target
+        }
+        _ => value,
+    }
+}
+
 /// Scope entries holding an ElementBorrow denote its place. A use reads it anew; `deref`
 /// wraps the read in a value node so a copied-out local does not retain that place.
 fn reload_place(node: u32, span: SpanId, arena: &mut Vec<CheckedSourceBodyExpr>) -> u32 {
@@ -2473,7 +2489,7 @@ impl<'a> Checker<'a> {
     ) -> Option<()> {
         for (index, &parameter) in mutated.iter().enumerate() {
             // `places` is by value parameter: the receiver first, then the written values.
-            let value = (*places.get(parameter as usize)?)?;
+            let value = lent_whole((*places.get(parameter as usize)?)?);
             // A local, or a field path of one: the record is rebuilt around what came back.
             let ty = types[index];
             // A view made for the call: the callee wrote the memory, and no local names it.

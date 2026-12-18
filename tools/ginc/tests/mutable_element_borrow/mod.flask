@@ -1,4 +1,0 @@
-#settings
-module: "app"
-version: 0.1.0
-target: "aarch64-apple-darwin"
