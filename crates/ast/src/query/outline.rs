@@ -53,7 +53,7 @@ impl SourceFile {
             match &item.value {
                 Item::Binding(binding) => Some(Declaration::from_binding(self, span, binding)),
                 Item::Type(declaration) => Some(Declaration::from_type(self, span, declaration)),
-                Item::Import(_)
+                Item::Destructure(_)
                 | Item::Expression(_)
                 | Item::Private
                 | Item::Entry

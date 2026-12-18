@@ -96,7 +96,7 @@ fn a_depth_three_pattern_is_covered_leaf_by_leaf() {
 
 #[test]
 fn nested_patterns_stay_out_of_destructures_and_one_line_tests() {
-    let destructure = format!("{HEAD}h(r Outcome):\n    Flaw(OutOfMemory) := r\n    return\n");
+    let destructure = format!("{HEAD}h(r Outcome):\n    r is Flaw(OutOfMemory)\n    return\n");
     let (error, message) = run(&destructure).unwrap_err();
     assert_eq!(error, SourceCheckError::Malformed);
     assert!(
@@ -154,13 +154,13 @@ fn a_linear_payload_in_a_nested_pattern_is_consumed_exactly_once_by_every_arm() 
             "{LINEAR}take(w Wrapped, k in 0 to 3) in 0 to 3: return when w is\n    .Outside then 0\n{arms}    .Inside(.None) then 1\n"
         )
     };
-    let consume = "        Token(n) := token\n        return n\n";
+    let consume = "        token is Token(n)\n        return n\n";
     let guarded_both = format!(
         "    .Inside(.Some(token)) and k > 1 then\n{consume}    .Inside(.Some(token)) then\n{consume}"
     );
     assert_eq!(run(&take(&guarded_both)), Ok(()));
     // Consumed twice (the exact reason: a second use of a moved value).
-    let twice = "    .Inside(.Some(token)) then\n        Token(n) := token\n        Token(m) := token\n        return n\n".to_string();
+    let twice = "    .Inside(.Some(token)) then\n        token is Token(n)\n        token is Token(m)\n        return n\n".to_string();
     assert_eq!(code(&take(&twice)), SourceCheckError::UseAfterMove);
     // The guarded arm drops the payload.
     let guarded_leaks = format!(
@@ -190,7 +190,7 @@ fn a_guarded_nested_arm_over_an_imported_union_needs_its_fallback() {
             .unwrap_or_else(|e| panic!("{e:?}"));
     let client = |arms: &str| {
         format!(
-            "use lib.outcome Outcome, classify\n\nrank(n in 0 to 9) in 0 to 9: return when classify(n) is\n    .Value(v) then v\n{arms}    .Other(_) then 3\n"
+            "lib.outcome use Outcome, classify\n\nrank(n in 0 to 9) in 0 to 9: return when classify(n) is\n    .Value(v) then v\n{arms}    .Other(_) then 3\n"
         )
     };
     let check = |text: &str| {

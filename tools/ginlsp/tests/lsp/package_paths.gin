@@ -1,0 +1,53 @@
+lib.util use fiver: five
+-- @14 hover: five() in 0 to 9
+-- @14 hover: Five, always.
+-- @14 def: vendor/lib/util/five.gin 2:1
+-- @5 hover: A module of the files `five`.
+run() in 0 to 99: app.math.double(lib.util.five())
+-- @28 hover: double(value in 0 to 9) in 0 to 18
+-- @28 def: math.gin 1:1
+-- @23 hover: The file `math.gin` of this module, `app`.
+-- @23 def: math.gin 1:1
+-- @44 hover: five() in 0 to 9
+-- @44 hover: lib.util
+-- @44 hover: Five, always.
+-- @44 def: vendor/lib/util/five.gin 2:1
+-- @39 hover: A module of the files `five`.
+-- @39 def: vendor/lib/util/five.gin 1:1
+-- @35 hover: A package.
+-- @19 hover: A module of the files `main`, `math`.
+size(box app.math.Box) in 0 to 9: box.value
+-- @19 hover: size = 1, align = 1
+-- @19 def: math.gin 3:1
+--                                     ^ hover-not: A module
+five() in 0 to 9: fiver()
+shadowed() in 0 to 99:
+    double in 0 to 9: 1
+    app.math.double(double) + lib.util.five() + five()
+-- @14 hover: double(value in 0 to 9) in 0 to 18
+-- @14 def: math.gin 1:1
+-- @21 hover-not: double(value
+-- @40 hover: Five, always.
+-- @40 def: vendor/lib/util/five.gin 2:1
+-- @49 def: 23:1
+-- clean
+-- file: mod.flask
+#settings
+module: "app"
+version: 0.1.0
+target: "library"
+
+#dependencies
+lib: "./vendor/lib"
+-- file: math.gin
+double(value in 0 to 9) in 0 to 18: value + value
+#unrestricted
+Box has value in 0 to 9
+-- file: vendor/lib/mod.flask
+#settings
+module: "lib"
+version: 0.1.0
+target: "library"
+-- file: vendor/lib/util/five.gin
+--- Five, always.
+five() in 0 to 9: 5

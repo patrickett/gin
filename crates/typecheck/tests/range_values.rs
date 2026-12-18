@@ -1,5 +1,5 @@
 //! A range is a value: `domain of T` and `a to b` are accepted where a type argument goes, and
-//! `lower to upper := r` takes it apart at check time. The compiler has no `.min` or `.max` of
+//! `r is lower to upper` takes it apart at check time. The compiler has no `.min` or `.max` of
 //! its own for a library type: `Range(r)` is ordinary library code built on that pattern.
 use typecheck::{Limits, SourceCheckError, check_file};
 
@@ -13,11 +13,11 @@ Range(r) has
     value r
 
     min() r:
-        lower to _upper := r
+        r is lower to _upper
         return lower
 
     max() r:
-        _lower to upper := r
+        r is _lower to upper
         return upper
 
 #unrestricted
@@ -85,7 +85,7 @@ fn an_empty_range_is_not_a_range() {
 fn a_range_is_not_read_from_something_that_is_not_one() {
     assert_eq!(
         check(&with(
-            "Pair has\n    first Byte\n    second Byte\n\nbad() in 0 to 255:\n    lower to _upper := domain of Pair\n    return lower"
+            "Pair has\n    first Byte\n    second Byte\n\nbad() in 0 to 255:\n    domain of Pair is lower to _upper\n    return lower"
         )),
         Err(SourceCheckError::Type)
     );
@@ -94,11 +94,11 @@ fn a_range_is_not_read_from_something_that_is_not_one() {
 #[test]
 fn a_domain_is_taken_apart_directly() {
     check(&with(
-        "top() in 255 to 255:\n    _lower to upper := domain of Byte\n    return upper",
+        "top() in 255 to 255:\n    domain of Byte is _lower to upper\n    return upper",
     ))
     .unwrap();
     check(&with(
-        "bottom() in 0 to 0:\n    lower to _upper := domain of Byte\n    return lower",
+        "bottom() in 0 to 0:\n    domain of Byte is lower to _upper\n    return lower",
     ))
     .unwrap();
 }
@@ -116,8 +116,47 @@ fn a_range_parameter_is_not_known_inside_its_type() {
     // Inside `Range(r)` the ends are some numbers of `r`, not a particular one.
     assert_eq!(
         check(
-            "Span(r) has\n    value r\n\n    first() in 0 to 0:\n        lower to _upper := r\n        return lower\n"
+            "Span(r) has\n    value r\n\n    first() in 0 to 0:\n        r is lower to _upper\n        return lower\n"
         ),
         Err(SourceCheckError::Type)
     );
+}
+
+#[test]
+fn a_value_is_not_taken_apart_as_a_range() {
+    assert_eq!(
+        check(&with(
+            "Pair has\n    a Byte\n    b Byte\nfirst() Byte:\n    p := Pair(a: 1, b: 2)\n    p is low to _high\n    low",
+        )),
+        Err(SourceCheckError::Unsupported)
+    );
+    assert_eq!(
+        check(&with(
+            "Pair has\n    a Byte\n    b Byte\nfirst(p Pair) Byte:\n    p is low to _high\n    return low",
+        )),
+        Err(SourceCheckError::Unsupported)
+    );
+    check(&with(
+        "Pair has\n    a Byte\n    b Byte\nfirst(p Pair) Byte:\n    p is (low, _high)\n    return low",
+    ))
+    .unwrap();
+}
+
+#[test]
+fn a_range_is_taken_apart_only_by_its_ends() {
+    for body in [
+        "f() Byte:\n    domain of Byte is (lo, hi)\n    lo",
+        "f() Byte:\n    domain of Byte is Pair(lo, hi)\n    lo",
+        "f() Byte:\n    5 to 9 is (lo, hi)\n    lo",
+        "Span(r) has\n    value r\n\n    first() r:\n        r is (lo, _hi)\n        lo",
+        "Span(r) has\n    value r\n\n    first() r:\n        r is Pair(lo, _hi)\n        lo",
+    ] {
+        let text = with(body);
+        let file = parser::parse_strict(&text).expect("strict source syntax");
+        let failure = typecheck::check_file_diagnostic(&file, Limits::default()).unwrap_err();
+        assert_eq!(failure.error, SourceCheckError::Unsupported, "{body}");
+        let detail = failure.detail.unwrap_or_default();
+        assert!(detail.contains("`lower to upper`"), "{body}: {detail}");
+    }
+    check(&with("f() Byte:\n    domain of Byte is lo to _hi\n    lo")).unwrap();
 }

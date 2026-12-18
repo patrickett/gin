@@ -21,7 +21,7 @@ fn with(types: &str, tail: &str) -> String {
 #[test]
 fn an_unmarked_parameter_is_an_owner_that_must_be_ended_or_passed_on() {
     assert!(check(&with(P, "forward(p P) P: return p\n")).is_ok());
-    assert!(check(&with(P, "eat(p P):\n  P(x) := p\n  return\n")).is_ok());
+    assert!(check(&with(P, "eat(p P):\n  p is P(x)\n  return\n")).is_ok());
     assert_eq!(
         check(&with(P, "leak(p P): return\n")),
         Err(SourceCheckError::Unconsumed)
@@ -42,7 +42,7 @@ fn a_borrow_cannot_be_moved_ended_or_returned() {
         for body in [
             "give(p WORD P) P: return p\n",
             "alias(p WORD P):\n  q: p\n  return\n",
-            "eat(p WORD P):\n  P(x) := p\n  return\n",
+            "eat(p WORD P):\n  p is P(x)\n  return\n",
         ] {
             let source = with(P, &body.replace("WORD", word));
             assert_eq!(
@@ -65,7 +65,7 @@ fn reading_an_unrestricted_borrow_copies_it() {
 
 #[test]
 fn an_end_parameter_must_be_ended_here_and_cannot_come_back_out() {
-    assert!(check(&with(P, "finish(p end P):\n  P(x) := p\n  return\n")).is_ok());
+    assert!(check(&with(P, "finish(p end P):\n  p is P(x)\n  return\n")).is_ok());
     assert_eq!(
         check(&with(P, "forward(p end P) P: return p\n")),
         Err(SourceCheckError::EndEscape)
@@ -106,7 +106,7 @@ P has x in 0 to 9
 look(p ref P): return
 poke(p mut P): return
 eat(p P):
-  P(x) := p
+  p is P(x)
   return
 ";
 
@@ -140,7 +140,7 @@ fn a_moved_value_cannot_be_lent_and_a_lent_value_can_still_be_moved() {
 fn borrows_within_one_call_must_not_overlap() {
     let source = |header: &str, call: &str| {
         format!(
-            "P has x in 0 to 9\n{header}go():\n  p: P(x: 3)\n  {call}\n  eat(p)\n  return\neat(p P):\n  P(x) := p\n  return\n"
+            "P has x in 0 to 9\n{header}go():\n  p: P(x: 3)\n  {call}\n  eat(p)\n  return\neat(p P):\n  p is P(x)\n  return\n"
         )
     };
     let shared = source("two(a ref P, b ref P): return\n", "two(p, p)");
@@ -149,7 +149,7 @@ fn borrows_within_one_call_must_not_overlap() {
         ("two(a mut P, b mut P): return\n", "two(p, p)"),
         ("two(a mut P, b ref P): return\n", "two(p, p)"),
         ("two(a ref P, b mut P): return\n", "two(p, p)"),
-        ("two(a ref P, b P):\n  P(x) := b\n  return\n", "two(p, p)"),
+        ("two(a ref P, b P):\n  b is P(x)\n  return\n", "two(p, p)"),
     ] {
         assert_eq!(
             check(&source(header, call)),
@@ -183,7 +183,7 @@ fn shared_access_cannot_be_lent_out_exclusively() {
 #[test]
 fn a_borrowed_parameter_can_be_passed_to_another_borrow_but_not_an_owner() {
     let to_owner =
-        "P has x in 0 to 9\neat(p P):\n  P(x) := p\n  return\nlook(p ref P):\n  eat(p)\n  return\n";
+        "P has x in 0 to 9\neat(p P):\n  p is P(x)\n  return\nlook(p ref P):\n  eat(p)\n  return\n";
     assert_eq!(check(to_owner), Err(SourceCheckError::MoveOutOfBorrow));
 }
 
@@ -193,7 +193,7 @@ P has
   peek(self ref): return
   poke(self mut): return
   eat(self):
-    P(x) := self
+    self is P(x)
     return
 ";
 
@@ -210,7 +210,7 @@ fn a_ref_receiver_borrows_the_value_a_method_is_called_on() {
 
 #[test]
 fn a_borrowing_method_cannot_consume_its_receiver() {
-    let source = "P has\n  x in 0 to 9\n  bad(self ref):\n    P(x) := self\n    return\n";
+    let source = "P has\n  x in 0 to 9\n  bad(self ref):\n    self is P(x)\n    return\n";
     assert_eq!(check(source), Err(SourceCheckError::MoveOutOfBorrow));
 }
 

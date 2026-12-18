@@ -95,7 +95,7 @@ describe(value Both) in 0 to 99:
         .Pair(first, second) then first + second
 ";
     let app = "\
-use lib.util A, describe
+lib.util use A, describe
 
 make(n in 0 to 9) A: when n = 0 then .Empty else n + 0
 
@@ -119,7 +119,7 @@ Slot is .Vacant or .Full(Small)
 keep(value Slot) Slot: value
 ";
     let app = "\
-use lib.util Small, Slot, keep
+lib.util use Small, Slot, keep
 
 make(n in 0 to 9) Slot: when n = 0 then .Vacant else .Full(n)
 
@@ -152,7 +152,7 @@ count(value Slot(Small)) in 0 to 9:
         .Vacant then 0
 ";
     let app = "\
-use lib.util fill, count
+lib.util use fill, count
 
 run(n in 0 to 9) in 0 to 99:
     when fill(n) is
@@ -178,7 +178,7 @@ Slot(element) is .Vacant or .Full(element)
 keep(value Slot(Small)) Slot(Small): value
 ";
     let app = "\
-use lib.util Small, Slot, keep
+lib.util use Small, Slot, keep
 
 make(n in 0 to 9) Slot(Small): when n = 0 then .Vacant else .Full(n)
 
@@ -247,10 +247,10 @@ run(n in 0 to 9) in 0 to 999: describe(make(n)) + measure(quantity(n)) * 2 + cou
         })
         .collect();
     let uses = [
-        "use first.util A, describe\n",
-        "use second.util Q, measure, count\n",
+        "alpha.util use A, describe\n",
+        "beta.util use Q, measure, count\n",
     ];
-    let libraries = [("first", first), ("second", second)];
+    let libraries = [("alpha", first), ("beta", second)];
     for order in [[0, 1], [1, 0]] {
         let app = format!("{}{}\n{body}", uses[order[0]], uses[order[1]]);
         assert_eq!(run_with_libraries(&libraries, &app), expected, "{app}");

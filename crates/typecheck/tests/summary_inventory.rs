@@ -7,7 +7,7 @@ Box(element) has value element
 identity(element Type, value element) element: return value
 pack(element Type, value element) Box(element): return Box(value: value)
 unpack(element Type, boxed Box(element)) element:
-    Box(value) := boxed
+    boxed is Box(value)
     return value
 swap(element Type, values [element; 2]) [element; 2]:
     first: values.[0]
@@ -20,24 +20,24 @@ rebuild(element Type, slot Slot(element)) Slot(element):
 ";
 
 const ORIGIN_CLIENT: &str = "\
-use inventory.library identity, pack, unpack, swap
+inventory.library use identity, pack, unpack, swap
 Number has value in 0 to 16
 observe(first in 0 to 16, second in 0 to 16) in 0 to 16 and = second:
     values: swap(Number, [Number(value: first), Number(value: second)])
     boxed: pack(Number, values.[0])
     remaining: values.[1]
-    Number(selected) := identity(Number, unpack(Number, boxed))
-    Number(other) := remaining
+    identity(Number, unpack(Number, boxed)) is Number(selected)
+    remaining is Number(other)
     return selected
 ";
 
 const GUARDS: &str = "\
-use inventory.library Slot, rebuild
+inventory.library use Slot, rebuild
 Index has value in 0 to 1
 Packet(element) has first Slot(element), second Slot(element)
 conditional(element Type, first Index, second Index, slot Slot(element)) Slot(element):
-    Index(left) := first
-    Index(right) := second
+    first is Index(left)
+    second is Index(right)
     return when left is
         0 then
             return when right is
@@ -50,9 +50,9 @@ conditional(element Type, first Index, second Index, slot Slot(element)) Slot(el
 ";
 
 const GUARD_CLIENT: &str = "\
-use inventory.guards Index, Packet, conditional
+inventory.guards use Index, Packet, conditional
 forward(element Type, flag in 0 to 1, packet Packet(element)) Packet(element):
-    Packet(first, second) := packet
+    packet is Packet(first, second)
     return Packet(
         first: conditional(element, Index(value: flag), Index(value: flag), first),
         second: conditional(element, Index(value: flag), Index(value: flag), second)
@@ -75,14 +75,14 @@ read(address Address) Number:
     region: address as mut [Number; 1]
     return deref region.[0]
 finish(value Marker):
-    Marker := value
+    value is Marker()
     return
 ";
 
 const FRESH_CLIENT: &str = "\
-use inventory.fresh Fresh, Address, load, finish
+inventory.fresh use Fresh, Address, load, finish
 drain(pointer Address):
-    Fresh(choice) := load(pointer)
+    load(pointer) is Fresh(choice)
     when choice is
         .Empty then ()
         .Full(value) then finish(value)
@@ -97,7 +97,7 @@ make() (Big,): return (.A,)
 ";
 
 const COVERAGE_CLIENT: &str = "\
-use inventory.coverage Big, Flag, identity, make
+inventory.coverage use Big, Flag, identity, make
 observe() Flag:
     values: identity((Big,), make())
     value: values.0
@@ -153,7 +153,7 @@ fn capture_and_replay_do_not_duplicate_or_forget_original_children() {
         SourceCheckError::UseAfterMove,
     );
     rejects(
-        &ORIGIN_CLIENT.replace("    Number(other) := remaining\n", ""),
+        &ORIGIN_CLIENT.replace("    remaining is Number(other)\n", ""),
         &library,
         SourceCheckError::Unconsumed,
     );
@@ -182,9 +182,9 @@ fn fresh_outputs_keep_unmaterialized_record_and_sum_layouts() {
 fn fresh_scalar_outputs_do_not_acquire_unrelated_input_facts() {
     let library = accepts("inventory.fresh", FRESH, &[]);
     let valid = "\
-use inventory.fresh Number, Address, read
+inventory.fresh use Number, Address, read
 observe(pointer Address, other in 0 to 16) in 0 to 16:
-    Number(value) := read(pointer)
+    read(pointer) is Number(value)
     return value
 ";
     accepts("case.client", valid, &[&library]);
@@ -262,20 +262,24 @@ fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
         // re-pinned 2026-11-04 ((4539, 30) -> (4484, 30)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // 2026-11-21: origins 4138 -> 4139: the library's generic union keeps its own cases.
         // (4139, 30) -> (4146, 30), 2026-11-28: a summary records the ranges of a record argument's numbers.
-        ("origins", ORIGIN_CLIENT, &library, (4146, 30)),
+        // (4146, 30) -> (4123, 30), 2026-12-13: `lib.ops use Add` takes names from a module.
+        ("origins", ORIGIN_CLIENT, &library, (4123, 30)),
         // re-pinned 2026-11-04 ((7755, 58) -> (7765, 58)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // 2026-11-21: guards 7188 -> 7189: the library's generic union keeps its own cases.
         // (7223, 58) -> (7327, 58), 2026-11-28: a summary records the ranges of a record argument's numbers.
-        ("guards", GUARD_CLIENT, &guards, (7327, 58)),
+        // (7327, 58) -> (7305, 58), 2026-12-13: `lib.ops use Add` takes names from a module.
+        ("guards", GUARD_CLIENT, &guards, (7305, 58)),
         // re-pinned 2026-11-04 ((2667, 27) -> (2408, 27)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // re-pinned 2026-11-21 ((2458, 27) -> (2585, 35)): the fixture reads its values out of an
         // address view (`address as ref [T; 1]`), the only way to reach memory from a number.
         // 2026-11-28: fresh 2585 -> 2607: merged with the 2026-11-22 kept instances (+22).
         // (2607, 35) -> (2609, 35), 2026-11-28: a summary records the ranges of a record argument's numbers.
-        ("fresh", FRESH_CLIENT, &fresh, (2609, 35)),
+        // (2609, 35) -> (2588, 35), 2026-12-13: `lib.ops use Add` takes names from a module.
+        ("fresh", FRESH_CLIENT, &fresh, (2588, 35)),
         // re-pinned 2026-11-04 ((2686, 26) -> (2198, 23)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // (2164, 23) -> (2165, 23), 2026-11-28: a summary records the ranges of a record argument's numbers.
-        ("coverage", COVERAGE_CLIENT, &coverage, (2165, 23)),
+        // (2165, 23) -> (2141, 23), 2026-12-13: `lib.ops use Add` takes names from a module.
+        ("coverage", COVERAGE_CLIENT, &coverage, (2141, 23)),
     ] {
         let work = minimum(text, dependency, false);
         let flow = minimum(text, dependency, true);

@@ -93,7 +93,7 @@ fn nested_cases_and_ordinary_arm_blocks_share_the_iterative_stack() {
         "inspect(slot Slot): when slot is\n",
         "    Empty then None\n",
         "    .Full(value) then\n",
-        "        Empty := slot\n",
+        "        slot is Empty()\n",
         "        local := when value is\n",
         "            Empty then None\n",
         "            Full(other) then when other is\n",
@@ -147,16 +147,17 @@ fn arm_binder_queries_have_only_their_own_arm_as_ancestor() {
 }
 
 #[test]
-fn bare_and_explicit_nullary_destructuring_are_distinct() {
-    let file = parser::parse_strict("main:\n    Empty := slot\n    Empty() := slot\n").unwrap();
+fn a_case_is_taken_with_or_without_parentheses() {
+    let file =
+        parser::parse_strict("main:\n    slot is Empty\n    slot is Empty()\n    0\n").unwrap();
     let Expr::Block(body) = &value(&file, 0).value else {
         panic!("block")
     };
-    for (index, present) in [(0, false), (1, true)] {
+    for (index, case) in [(0, true), (1, true)] {
         let Statement::Destructure(statement) = &body.statements[index].value else {
             panic!("pattern")
         };
-        assert_eq!(statement.pattern.value.fields.is_some(), present);
+        assert_eq!(statement.pattern.value.case().is_some(), case);
     }
 }
 

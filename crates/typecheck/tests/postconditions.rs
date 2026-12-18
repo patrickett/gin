@@ -156,11 +156,14 @@ fn a_contract_reaches_callers_in_other_files() {
     use typecheck::check_module_files;
     let files: Vec<_> = [
         "reset(x mut in 0 to 9) where x :: 0:\n  x :: 0\n  return\n",
-        "use reset\n\nf(a in 0 to 9) in 0 to 0:\n  n in 0 to 9: a\n  reset(n)\n  return n\n",
+        "app.first use reset\n\nf(a in 0 to 9) in 0 to 0:\n  n in 0 to 9: a\n  reset(n)\n  return n\n",
     ]
     .iter()
     .enumerate()
-    .map(|(index, text)| parser::parse_strict_file(text, index as u32).unwrap())
+    .map(|(index, text)| ast::SourceFile {
+        name: Some(["first", "second"][index].to_owned()),
+        ..parser::parse_strict_file(text, index as u32).unwrap()
+    })
     .collect();
     let module = check_module_files("app", &files, &[], Limits::default());
     assert!(module.is_ok(), "{:?}", module.err());

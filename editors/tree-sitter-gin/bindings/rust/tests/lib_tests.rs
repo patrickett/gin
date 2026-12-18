@@ -116,7 +116,7 @@ fn dot_bracket_indexing_is_the_only_element_access_form() {
         );
     }
     for source in [
-        "read: values.(index)\n",
+        "read: values use index\n",
         "write:\n    values.(index):: value\n    return\n",
     ] {
         let tree = parser.parse(source, None).unwrap();

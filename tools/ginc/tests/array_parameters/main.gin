@@ -10,7 +10,7 @@ Window has
 Crate has
     cells [Byte; 16]
     end(self):
-        Crate(_) := self
+        self is Crate(_)
         return
 
 fill(target mut [Byte; 16], value Byte):

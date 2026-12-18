@@ -47,7 +47,7 @@ Token has
     n in 0 to 9
 
     release(self):
-        Token(n) := self
+        self is Token(n)
         return
 
 ";

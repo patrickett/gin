@@ -21,7 +21,7 @@ const BOX: &str = "\
 Box has
     value in 0 to 9
     get(self) in 0 to 9:
-        Box(value) := self
+        self is Box(value)
         return value
 ";
 
@@ -34,7 +34,7 @@ fn an_imported_record_brings_its_methods() {
     let library = library();
     for call in ["held.get", "held.get()"] {
         let client = format!(
-            "use case.boxes Box\nanswer() in 0 to 9:\n    held := Box(value: 4)\n    return {call}\n"
+            "case.boxes use Box\nanswer() in 0 to 9:\n    held := Box(value: 4)\n    return {call}\n"
         );
         let checked = check("case.client", &client, &[&library]);
         assert!(checked.is_ok(), "{call}: {:?}", checked.err());
@@ -44,7 +44,7 @@ fn an_imported_record_brings_its_methods() {
 #[test]
 fn a_method_is_called_on_a_parameter_of_the_imported_type() {
     let library = library();
-    let client = "use case.boxes Box\nread(box Box) in 0 to 9: return box.get\n";
+    let client = "case.boxes use Box\nread(box Box) in 0 to 9: return box.get\n";
     assert!(check("case.client", client, &[&library]).is_ok());
 }
 
@@ -52,7 +52,7 @@ fn a_method_is_called_on_a_parameter_of_the_imported_type() {
 fn an_imported_method_folds_at_compile_time() {
     let library = library();
     let client =
-        "use case.boxes Box\nanswer() in 0 to 9:\n    held := Box(value: 4)\n    return held.get\n";
+        "case.boxes use Box\nanswer() in 0 to 9:\n    held := Box(value: 4)\n    return held.get\n";
     let module = check("case.client", client, &[&library]).unwrap();
     let file = module.checked();
     let index = file
@@ -82,11 +82,11 @@ fn an_imported_union_brings_its_methods() {
     )
     .unwrap();
     for receiver in ["Symbol.Labs.code", "Symbol.Labs.code()"] {
-        let client = format!("use case.symbols Symbol\nanswer() in 0 to 1: return {receiver}\n");
+        let client = format!("case.symbols use Symbol\nanswer() in 0 to 1: return {receiver}\n");
         let checked = check("case.client", &client, &[&library]);
         assert!(checked.is_ok(), "{receiver}: {:?}", checked.err());
     }
-    let client = "use case.symbols Symbol\nread(symbol Symbol) in 0 to 1: return symbol.code\n";
+    let client = "case.symbols use Symbol\nread(symbol Symbol) in 0 to 1: return symbol.code\n";
     assert!(check("case.client", client, &[&library]).is_ok());
 }
 
@@ -100,7 +100,7 @@ fn an_imported_to_string_names_the_symbol_of_an_instruction() {
     )
     .unwrap();
     let client = "\
-use case.symbols Symbol
+case.symbols use Symbol
 #unrestricted
 Word is in 0 to 255
 #unrestricted
@@ -147,7 +147,7 @@ Word has Numeric
         &[],
     )
     .unwrap();
-    let client = "use case.numbers Word\nsum(a Word, b Word) Word: return a + b\n";
+    let client = "case.numbers use Word\nsum(a Word, b Word) Word: return a + b\n";
     let checked = check("case.client", client, &[&library]);
     assert!(checked.is_ok(), "{:?}", checked.err());
 }
@@ -163,7 +163,7 @@ fn importing_a_function_alone_does_not_import_a_types_methods() {
     )
     .unwrap();
     let client =
-        "use case.boxes make\nanswer() in 0 to 9:\n    held := make()\n    return held.get\n";
+        "case.boxes use make\nanswer() in 0 to 9:\n    held := make()\n    return held.get\n";
     assert!(check("case.client", client, &[&library]).is_err());
 }
 
@@ -171,7 +171,7 @@ fn importing_a_function_alone_does_not_import_a_types_methods() {
 fn an_imported_method_does_not_clash_with_a_local_function_of_another_name() {
     let library = library();
     let client =
-        "use case.boxes Box\nget() in 0 to 9: return 1\nanswer() in 0 to 9: return get()\n";
+        "case.boxes use Box\nget() in 0 to 9: return 1\nanswer() in 0 to 9: return get()\n";
     assert!(check("case.client", client, &[&library]).is_ok());
 }
 
@@ -179,7 +179,7 @@ fn an_imported_method_does_not_clash_with_a_local_function_of_another_name() {
 #[test]
 fn a_local_type_of_an_imported_types_name_is_refused() {
     let library = library();
-    let client = "use case.boxes Box\nBox has\n    other in 0 to 9\n";
+    let client = "case.boxes use Box\nBox has\n    other in 0 to 9\n";
     assert!(check("case.client", client, &[&library]).is_err());
 }
 
@@ -206,7 +206,7 @@ letter(mode Mode) in 0 to 255: when mode is
 Padding1 has
 Padding2 has
 Padding3 has
-use case.modes Mode, letter
+case.modes use Mode, letter
 
 loud() in 0 to 255: return letter(Mode.Loud)
 quiet() in 0 to 255: return letter(Mode.Quiet)
@@ -246,7 +246,7 @@ fn overlapping_numberings_do_not_fold_to_the_wrong_arm() {
         &[],
     )
     .unwrap();
-    let client = "Padding has\nuse case.modes Mode, letter\n\nloud() in 0 to 255: return letter(Mode.Loud)\nquiet() in 0 to 255: return letter(Mode.Quiet)\n";
+    let client = "Padding has\ncase.modes use Mode, letter\n\nloud() in 0 to 255: return letter(Mode.Loud)\nquiet() in 0 to 255: return letter(Mode.Quiet)\n";
     let module = check("case.client", client, &[&library]).unwrap();
     let file = module.checked();
     let folded = |function: &str| -> Vec<_> {

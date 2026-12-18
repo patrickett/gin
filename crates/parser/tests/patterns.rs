@@ -1,6 +1,4 @@
-use ast::{
-    BindingOperator, Block, DestructureStatement, Expr, Item, SourceFile, SpanId, Statement,
-};
+use ast::{Block, DestructureStatement, Expr, Item, SourceFile, SpanId, Statement};
 
 fn body(file: &SourceFile) -> &Block {
     let Item::Binding(binding) = &file.items[0].value else {
@@ -25,13 +23,26 @@ fn text(file: &SourceFile, span: SpanId) -> &str {
 
 #[test]
 fn flat_patterns_preserve_constructor_binders_punctuation_and_rhs() {
-    let source = "--- hé 🦀\nmain:\n    Pair(left, right) := make(value)\n    return left\n";
+    let source = "--- hé 🦀\nmain:\n    make(value) is Pair(left, right)\n    return left\n";
     let file = parser::parse_strict(source).unwrap();
     let pattern = pattern(&file, 0);
-    let fields = pattern.pattern.value.fields.as_ref().unwrap();
-    assert_eq!(pattern.pattern.value.constructor.value, "Pair");
+    let fields = pattern
+        .pattern
+        .value
+        .case()
+        .unwrap()
+        .fields
+        .as_ref()
+        .unwrap();
     assert_eq!(
-        text(&file, pattern.pattern.value.constructor.span_id),
+        pattern.pattern.value.case().unwrap().constructor.value,
+        "Pair"
+    );
+    assert_eq!(
+        text(
+            &file,
+            pattern.pattern.value.case().unwrap().constructor.span_id
+        ),
         "Pair"
     );
     assert_eq!(text(&file, fields.binders.span_id), "(left, right)");
@@ -47,13 +58,12 @@ fn flat_patterns_preserve_constructor_binders_punctuation_and_rhs() {
     for name in &fields.binders.value {
         assert_eq!(text(&file, name.span_id), name.value);
     }
-    assert_eq!(pattern.operator.value, BindingOperator::ColonEquals);
-    assert_eq!(text(&file, pattern.operator.span_id), ":=");
+    assert_eq!(text(&file, pattern.keyword), "is");
     assert!(matches!(pattern.value.value, Expr::Call { .. }));
     assert_eq!(text(&file, pattern.value.span_id), "make(value)");
     assert_eq!(
         text(&file, body(&file).statements[0].span_id),
-        "Pair(left, right) := make(value)"
+        "make(value) is Pair(left, right)"
     );
     assert!(matches!(
         body(&file).statements[1].value,
@@ -65,12 +75,20 @@ fn flat_patterns_preserve_constructor_binders_punctuation_and_rhs() {
 fn duplicate_empty_and_multiline_binders_are_syntax_not_semantic_checks() {
     let source = concat!(
         "main:\n",
-        "    Pair(value, value,) := pair\n",
-        "    Empty() := empty\n",
-        "    Triple(\n        first,\n        second\n    ) := triple\n",
+        "    pair is Pair(value, value,)\n",
+        "    empty is Empty()\n",
+        "    triple is Triple(\n        first,\n        second\n    )\n",
+        "    first\n",
     );
     let file = parser::parse_strict(source).unwrap();
-    let duplicate = pattern(&file, 0).pattern.value.fields.as_ref().unwrap();
+    let duplicate = pattern(&file, 0)
+        .pattern
+        .value
+        .case()
+        .unwrap()
+        .fields
+        .as_ref()
+        .unwrap();
     assert_eq!(duplicate.binders.value.len(), 2);
     assert_eq!(
         duplicate.binders.value[0].value,
@@ -80,15 +98,21 @@ fn duplicate_empty_and_multiline_binders_are_syntax_not_semantic_checks() {
         duplicate.binders.value[0].span_id,
         duplicate.binders.value[1].span_id
     );
-    let empty = pattern(&file, 1).pattern.value.fields.as_ref().unwrap();
+    let empty = pattern(&file, 1)
+        .pattern
+        .value
+        .case()
+        .unwrap()
+        .fields
+        .as_ref()
+        .unwrap();
     assert!(empty.binders.value.is_empty());
     assert_eq!(text(&file, empty.binders.span_id), "()");
     assert_eq!(
         pattern(&file, 2)
             .pattern
             .value
-            .fields
-            .as_ref()
+            .fields()
             .unwrap()
             .binders
             .value
@@ -108,7 +132,8 @@ fn body_only_disambiguation_preserves_calls_and_other_binding_headers() {
         "    typed(value) Int := value\n",
         "    inferred(value) := value\n",
         "    constant() := 2\n",
-        "    Pair(value) := pair\n",
+        "    pair is Pair(value)\n",
+        "    value\n",
     );
     let file = parser::parse_strict(source).unwrap();
     let Item::Binding(top) = &file.items[0].value else {
@@ -139,14 +164,13 @@ fn body_only_disambiguation_preserves_calls_and_other_binding_headers() {
 fn unsupported_patterns_diagnose_and_recover_before_following_statements() {
     for rejected in [
         "Pair(Inner(value), other) := pair",
-        "Pair(name: 1) := pair",
-        "Pair(value Int) := pair",
-        "Pair(value ref) := pair",
-        "Pair(,value) := pair",
-        "Pair(value,, other) := pair",
+        "pair is Pair(name: 1)",
+        "pair is Pair(value Int)",
+        "pair is Pair(value ref)",
+        "pair is Pair(,value)",
+        "pair is Pair(value,, other)",
         "Pair(value) :: pair",
         "Pair(value) += pair",
-        "module.Pair(value) := pair",
     ] {
         let source = format!("main:\n    {rejected}\n    return value\nlater := 2\n");
         let output = parser::parse(&source).unwrap();
@@ -171,7 +195,7 @@ fn unsupported_patterns_diagnose_and_recover_before_following_statements() {
 fn pattern_and_modified_headers_recover_after_an_unfinished_expression_call() {
     for header in ["next end Parcel", "next ref Parcel", "next mut Parcel"] {
         let source = format!(
-            "main:\n    pending := consume(\n    Parcel(value) := parcel\n    {header} := parcel\n    return value\nlater := 2\n"
+            "main:\n    pending := consume(\n    parcel is Parcel(value)\n    {header} := parcel\n    return value\nlater := 2\n"
         );
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors(), "{header}");
@@ -189,7 +213,7 @@ fn pattern_and_modified_headers_recover_after_an_unfinished_expression_call() {
 
 #[test]
 fn missing_value_is_explicit_recovery_not_a_valid_pattern() {
-    let output = parser::parse("main:\n    Pair(value) :=\n    return value\n").unwrap();
+    let output = parser::parse("main:\n    is Pair(value)\n    return value\n").unwrap();
     assert!(output.has_errors());
     assert_eq!(pattern(&output.file, 0).value.value, Expr::Missing);
     assert_eq!(
@@ -206,7 +230,7 @@ fn missing_value_is_explicit_recovery_not_a_valid_pattern() {
 fn pattern_values_obey_expression_depth_budgets() {
     use parser::{ParseFailure, ParseLimit, ParseLimits, ParseOptions};
     let failure = parser::parse_with_options(
-        "main:\n    Pair(value) := - - -value\n",
+        "main:\n    (- - -value) is Pair(value)\n",
         ParseOptions {
             limits: ParseLimits {
                 expression_depth_max: 2,
@@ -229,24 +253,40 @@ fn pattern_values_obey_expression_depth_budgets() {
 /// the checker gives it meaning, so any number may appear in one pattern.
 #[test]
 fn a_wildcard_is_a_binder_that_discards() {
-    let source = "main:\n    Pair(_, _) := pair\n    return 0\n";
+    let source = "main:\n    pair is Pair(_, _)\n    return 0\n";
     let file = parser::parse_strict(source).unwrap();
     let Statement::Destructure(pattern) = &body(&file).statements[0].value else {
         panic!("destructure")
     };
-    let binders = &pattern.pattern.value.fields.as_ref().unwrap().binders.value;
+    let binders = &pattern
+        .pattern
+        .value
+        .case()
+        .unwrap()
+        .fields
+        .as_ref()
+        .unwrap()
+        .binders
+        .value;
     assert_eq!(binders.len(), 2);
     assert!(binders.iter().all(|binder| binder.value == "_"));
 }
 
 #[test]
 fn a_binder_may_name_its_field() {
-    let source = "main:\n    Pair(second: right, left) := pair\n    return second\n";
+    let source = "main:\n    pair is Pair(second: right, left)\n    return second\n";
     let file = parser::parse_strict(source).unwrap();
     let Statement::Destructure(destructure) = &body(&file).statements[0].value else {
         panic!("a destructure");
     };
-    let fields = destructure.pattern.value.fields.as_ref().unwrap();
+    let fields = destructure
+        .pattern
+        .value
+        .case()
+        .unwrap()
+        .fields
+        .as_ref()
+        .unwrap();
     assert_eq!(fields.binders.value.len(), 2);
     assert_eq!(
         fields
@@ -259,14 +299,15 @@ fn a_binder_may_name_its_field() {
 }
 
 #[test]
-fn a_range_is_taken_apart_into_its_ends() {
-    let source = "main:\n    lower to _upper := domain of Byte\n    return lower\n";
+fn a_range_is_taken_apart_as_a_record_is() {
+    let source = "main:\n    domain of Byte is lower to _upper\n    return lower\n";
     let file = parser::parse_strict(source).unwrap();
-    let Statement::RangeDestructure(range) = &body(&file).statements[0].value else {
-        panic!("a range destructure");
+    let Statement::Destructure(range) = &body(&file).statements[0].value else {
+        panic!("a destructure");
     };
-    assert_eq!(range.lower.value, "lower");
-    assert_eq!(range.upper.value, "_upper");
+    let (lower, upper) = range.ends().unwrap();
+    assert_eq!(lower.value, "lower");
+    assert_eq!(upper.value, "_upper");
     assert!(matches!(
         body(&file).statements[1].value,
         Statement::Return(_)
@@ -281,4 +322,17 @@ fn a_range_expression_is_not_a_range_pattern() {
         body(&file).statements[0].value,
         Statement::Binding(_)
     ));
+}
+
+#[test]
+fn names_need_no_parentheses_when_there_are_two_or_more() {
+    let source = "main:\n    pair is (left, right)\n    single is (only)\n    name := value\n    return left\n";
+    let file = parser::parse_strict(source).unwrap();
+    let statements = &body(&file).statements;
+    let Statement::Destructure(both) = &statements[0].value else {
+        panic!("a destructure");
+    };
+    assert_eq!(both.pattern.value.fields().unwrap().binders.value.len(), 2);
+    assert!(matches!(statements[1].value, Statement::Destructure(_)));
+    assert!(matches!(statements[2].value, Statement::Binding(_)));
 }

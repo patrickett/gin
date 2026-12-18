@@ -3,7 +3,7 @@
 //! imports. They work on the recovered tree, so they keep answering while the text has syntax
 //! errors.
 
-use ast::{Binding, Import, ImportSource, Item, SourceFile, TypeBody, TypeMember};
+use ast::{Binding, Item, SourceFile, TypeBody, TypeMember};
 
 use lsp_types::{DocumentSymbol, SymbolKind};
 
@@ -61,7 +61,7 @@ pub fn declared(file: &SourceFile) -> Vec<Declared> {
         .collect()
 }
 
-/// The dotted module path and selected names of each `use` entry: `use app.util five, Six`.
+/// The dotted module path and taken names of each module import: `app.util use five, Six`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Imported {
     pub module: Vec<String>,
@@ -72,33 +72,20 @@ pub struct Imported {
 pub fn imports(file: &SourceFile) -> Vec<Imported> {
     let mut out = Vec::new();
     for item in &file.items {
-        let Item::Import(import) = &item.value else {
+        let Item::Destructure(destructure) = &item.value else {
             continue;
         };
-        let Import { entries } = &**import;
-        for entry in entries {
-            let ImportSource::Module(path) = &entry.value.source.value else {
-                continue;
-            };
-            let members = entry
-                .value
-                .members
-                .iter()
-                .filter_map(|m| {
-                    let exported = m.value.path.last()?.value.clone();
-                    let bound = m
-                        .value
-                        .alias
-                        .as_ref()
-                        .map_or_else(|| exported.clone(), |a| a.value.clone());
-                    Some((exported, bound))
-                })
-                .collect();
-            out.push(Imported {
-                module: path.iter().map(|n| n.value.clone()).collect(),
-                members,
-            });
-        }
+        let (Some(path), Some(fields)) = (destructure.path(), destructure.pattern.value.fields())
+        else {
+            continue;
+        };
+        out.push(Imported {
+            module: path.iter().map(|n| n.value.clone()).collect(),
+            members: fields
+                .named()
+                .map(|(binder, field)| (field.value.clone(), binder.value.clone()))
+                .collect(),
+        });
     }
     out
 }
@@ -179,7 +166,7 @@ pub fn document_symbols(file: &SourceFile, text: &str, index: &LineIndex) -> Vec
                     children,
                 ));
             }
-            Item::Import(_) => {
+            Item::Destructure(_) => {
                 let line = first_line(&text[span.start()..span.end()]);
                 out.push(symbol(
                     line,

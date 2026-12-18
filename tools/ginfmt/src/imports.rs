@@ -1,12 +1,13 @@
-//! Puts imports in order: the names of one `use` are sorted, `use` lines with nothing between
-//! them are sorted among themselves, and those of them that name the same module become one.
+//! Puts imports in order: the names taken from a module, `core.memory use Region, carve`, are
+//! sorted, such lines with nothing between them are sorted among themselves, and those of them
+//! that name the same module become one.
 
-use ast::{ImportSource, Item, SourceFile, SpanId, Spanned};
+use ast::{DestructurePattern, Item, PatternFields, SourceFile, SpanId, Spanned};
 
 struct Statement {
     start: usize,
     end: usize,
-    /// `use core.memory`, for a statement that only lists names of one module.
+    /// `core.memory`, for a statement that takes names from a module.
     module: Option<String>,
     names: Vec<String>,
     text: String,
@@ -17,50 +18,59 @@ fn text(source: &str, file: &SourceFile, span: SpanId) -> String {
     source[span.start()..span.end()].to_owned()
 }
 
+/// Each binder of `core.memory use Region, text: Str` as written, with the field it renames.
+fn entries(source: &str, file: &SourceFile, fields: &PatternFields) -> Vec<String> {
+    fields
+        .binders
+        .value
+        .iter()
+        .zip(&fields.selectors)
+        .map(|(binder, selector)| {
+            let start = file.span_table.get(binder.span_id).start();
+            let end = file
+                .span_table
+                .get(selector.as_ref().unwrap_or(binder).span_id)
+                .end();
+            source[start..end].to_owned()
+        })
+        .collect()
+}
+
 fn statement(source: &str, file: &SourceFile, item: &Spanned<Item>) -> Option<Statement> {
-    let Item::Import(import) = &item.value else {
+    let Item::Destructure(destructure) = &item.value else {
         return None;
     };
+    let DestructurePattern::Fields(fields) = &destructure.pattern.value else {
+        return None;
+    };
+    destructure.path()?;
     let span = file.span_table.get(item.span_id);
     let start = source[..span.start()].rfind('\n').map_or(0, |at| at + 1);
     let end = span.start() + source[span.start()..].find('\n')?;
     if span.end() > end || span.start() > start || !source[span.end()..end].trim().is_empty() {
         return None;
     }
-    let entries = &import.entries;
-    let plain = entries.iter().all(|entry| {
-        let entry = &entry.value;
-        matches!(entry.source.value, ImportSource::Current(_))
-            && entry.members.is_empty()
-            && entry.alias.is_none()
-    });
-    let listed: Vec<SpanId> = match entries.as_slice() {
-        _ if plain => entries.iter().map(|entry| entry.span_id).collect(),
-        [entry] if entry.value.alias.is_none() => {
-            entry.value.members.iter().map(|m| m.span_id).collect()
-        }
-        _ => Vec::new(),
-    };
-    let (first, last) = match (listed.first(), listed.last()) {
-        (Some(first), Some(last)) => (
-            file.span_table.get(*first).start(),
-            file.span_table.get(*last).end(),
-        ),
-        _ => (span.end(), span.end()),
-    };
-    let module = (first < span.end() && source[last..span.end()].trim().is_empty()).then(|| {
-        source[span.start()..first]
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    });
+    let module = text(source, file, destructure.value.span_id);
     Some(Statement {
         start,
         end,
-        names: listed.iter().map(|id| text(source, file, *id)).collect(),
+        names: entries(source, file, fields),
         text: source[span.start()..span.end()].to_owned(),
-        module,
+        module: Some(module),
     })
+}
+
+/// `core.memory use Address, Region`.
+/// `core.memory use Address, Region`; a line too long to stay one takes its names in
+/// parentheses, `core.memory use (Address, Region)`, and the wrapper breaks inside them.
+fn taken(names: &[&str], module: &str) -> String {
+    let bare = format!("{module} use {}", names.join(", "));
+    let width = crate::Options::default().width.unwrap_or(usize::MAX);
+    if bare.chars().count() <= width {
+        bare
+    } else {
+        format!("{module} use ({})", names.join(", "))
+    }
 }
 
 fn lines(run: &[Statement]) -> Vec<String> {
@@ -79,7 +89,7 @@ fn lines(run: &[Statement]) -> Vec<String> {
     }
     for (module, mut names) in modules {
         names.sort_unstable();
-        lines.push(format!("{module} {}", names.join(", ")));
+        lines.push(taken(&names, module));
     }
     lines.sort_unstable();
     lines
@@ -119,23 +129,15 @@ pub fn sort(source: &str, file: &SourceFile) -> String {
 pub fn imported(source: &str, file: &SourceFile) -> Vec<String> {
     let mut found = Vec::new();
     for item in &file.items {
-        let Item::Import(import) = &item.value else {
+        let Item::Destructure(destructure) = &item.value else {
             continue;
         };
-        for entry in &import.entries {
-            let from = text(source, file, entry.value.source.span_id);
-            let alias = entry
-                .value
-                .alias
-                .as_ref()
-                .map(|name| name.value.to_string());
-            if entry.value.members.is_empty() {
-                found.push(format!("{from} as {alias:?}"));
-            }
-            for member in &entry.value.members {
-                let member = text(source, file, member.span_id);
-                found.push(format!("{from} {member} as {alias:?}"));
-            }
+        let Some(fields) = destructure.pattern.value.fields() else {
+            continue;
+        };
+        let from = text(source, file, destructure.value.span_id);
+        for entry in entries(source, file, fields) {
+            found.push(format!("{from} {entry}"));
         }
     }
     let spaced = |entry: String| entry.split_whitespace().collect::<Vec<_>>().join(" ");

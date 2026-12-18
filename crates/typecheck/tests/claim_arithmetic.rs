@@ -20,7 +20,7 @@ Cell(element) has
     count in 0 to 1000 where count * #size(element) <= limit
 
     release(self):
-        Cell(count) := self
+        self is Cell(count)
         return
 
 ";
@@ -120,7 +120,7 @@ const BOUNDED: &str = "\
 Bounded has
     #inline
     max() Self:
-        _lower to upper := domain of Self
+        domain of Self is _lower to upper
         upper as Self
 
 #unrestricted
@@ -223,10 +223,10 @@ Boxed(element) has
     n Narrow(element)
 Picked(element) is .Got(Boxed(element)) or .Missed
 pick(element Type, h Holder) Picked(element):
-    Holder(n) := h
+    h is Holder(n)
     when n > 0 then Picked.Got(Boxed(n: n as Narrow(element))) else Picked.Missed
 unbox(element Type, b Boxed(element)) Wide:
-    Boxed(n) := b
+    b is Boxed(n)
     n as Wide
 ";
 

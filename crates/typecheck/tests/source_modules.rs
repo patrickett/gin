@@ -60,7 +60,7 @@ fn renaming_the_entire_library_and_client_preserves_capabilities() {
         .replace("window", "parcel");
     let library = accepts("unrelated.package", &renamed_library, &[]);
     accepts("different.client", &renamed_client, &[&library]);
-    let forge = "use unrelated.package Parcel
+    let forge = "unrelated.package use Parcel
 forge(item Type, value item) Parcel(item):
     return Parcel(cargo: value, start: 0, finish: 0)
 ";
@@ -71,29 +71,29 @@ forge(item Type, value item) Parcel(item):
 fn private_fields_cannot_be_read_constructed_or_destructured_by_clients() {
     let library = library();
     for text in [
-        "use demo.window Window
+        "demo.window use Window
 forge(item Type, value item) Window(item):
     return Window(payload: value, lower: 0, upper: 0)
 ",
-        "use demo.window Window
+        "demo.window use Window
 peek(item Type, window Window(item)) item:
     return window.payload
 ",
-        "use demo.window Window
+        "demo.window use Window
 peek(item Type, window Window(item)) item:
     return (window).payload
 ",
-        "use demo.window Window, make_window
+        "demo.window use Window, make_window
 peek(item Type, value item) item:
     return make_window(item, value, 0, 0).payload
 ",
-        "use demo.window Window, make_window
+        "demo.window use Window, make_window
 peek(item Type, value item) item:
     return (make_window(item, value, 0, 0)).payload
 ",
-        "use demo.window Window
+        "demo.window use Window
 unpack(item Type, window Window(item)) item:
-    Window(value, lo, hi) := window
+    window is Window(value, lo, hi)
     return value
 ",
     ] {
@@ -104,12 +104,12 @@ unpack(item Type, window Window(item)) item:
 #[test]
 fn call_sites_prove_relational_requirements_instead_of_assuming_them() {
     let library = library();
-    let text = "use demo.window Window, make_window
+    let text = "demo.window use Window, make_window
 bad(item Type, value item, lo in 0 to 16, hi in 0 to 16) Window(item):
     return make_window(item, value, lo, hi)
 ";
     rejects("app.client", text, &[&library], "Unproved");
-    let invalid = "use demo.window Window, make_window
+    let invalid = "demo.window use Window, make_window
 bad(item Type, value item) Window(item):
     return make_window(item, value, 5, 0)
 ";
@@ -122,13 +122,13 @@ bad(item Type, value item) Window(item):
 fn calls_transfer_inputs_and_returned_children_without_duplication_or_drop() {
     let library = library();
     for text in [
-        "use demo.window Window, make_window, take_window
+        "demo.window use Window, make_window, take_window
 bad(item Type, value item, lo in 0 to 16, hi in 0 to 16 where >= lo) item:
     first: make_window(item, value, lo, hi)
     second: make_window(item, value, lo, hi)
     return take_window(item, second)
 ",
-        "use demo.window Window, take_window
+        "demo.window use Window, take_window
 bad(item Type, window Window(item)) item:
     moved: take_window(item, window)
     return take_window(item, window)
@@ -137,12 +137,12 @@ bad(item Type, window Window(item)) item:
         rejects("app.client", text, &[&library], "UseAfterMove");
     }
     for text in [
-        "use demo.window make_window
+        "demo.window use make_window
 bad(item Type, value item):
     make_window(item, value, 0, 0)
     return
 ",
-        "use demo.window Window, take_window
+        "demo.window use Window, take_window
 bad(item Type, window Window(item)):
     take_window(item, window)
     return
@@ -159,7 +159,7 @@ fn exported_numeric_refinements_are_established_by_real_library_bodies() {
         "echo(value in 0 to 16) in 0 to 16 and >= value: return value\n",
         &[],
     );
-    let client = "use demo.numeric echo
+    let client = "demo.numeric use echo
 forward(value in 0 to 16) in 0 to 16 and >= value:
     return echo(value)
 ";
@@ -190,7 +190,7 @@ fn body_changes_revalidate_inferred_return_identity() {
         "identity(value in 0 to 16) in 0 to 16: return 0\n",
         &[],
     );
-    let client = "use demo.identity identity
+    let client = "demo.identity use identity
 same(value in 0 to 16) in 0 to 16 and = value: return identity(value)
 ";
     accepts("app.client", client, &[&identity]);
@@ -216,12 +216,12 @@ fn a_signature_or_an_invalid_owned_body_cannot_publish_an_interface() {
 #[test]
 fn client_names_do_not_capture_library_nominal_types_or_metatype_roles() {
     let library = library();
-    let spoof = "use demo.window make_window
+    let spoof = "demo.window use make_window
 Window(item) has payload item, lower in 0 to 16, upper in 0 to 16 where >= lower
 spoof(item Type, value item) Window(item): return make_window(item, value, 0, 0)
 ";
     rejects("app.client", spoof, &[&library], "Type");
-    let metatype = "use demo.window Window, make_window
+    let metatype = "demo.window use Window, make_window
 Type has
 Marker has
 make(value Marker) Window(Marker): return make_window(Marker, value, 0, 0)
@@ -234,14 +234,14 @@ fn imported_type_named_type_is_not_a_metatype_parameter() {
     let owned = accepts("types", "Token has\nType has payload Token\n", &[]);
     rejects(
         "app.client",
-        "use types Type\nforget(value Type): return\n",
+        "types use Type\nforget(value Type): return\n",
         &[&owned],
         "Unconsumed",
     );
     let generic = accepts("generic_types", "Type(item) has value item\n", &[]);
     rejects(
         "app.client",
-        "use generic_types Type\nforget(value Type): return\n",
+        "generic_types use Type\nforget(value Type): return\n",
         &[&generic],
         "Type",
     );
@@ -288,8 +288,8 @@ fn different_modules_do_not_share_nominal_identity_by_spelling() {
         .replace("rebuild_window", "rebuild_other")
         .replace("take_window", "take_other");
     let second = accepts("demo.other", &other, &[]);
-    let client = "use demo.window Window
-use demo.other make_other
+    let client = "demo.window use Window
+demo.other use make_other
 wrong(item Type, value item) Window(item): return make_other(item, value, 0, 0)
 ";
     rejects("app.client", client, &[&first, &second], "Type");
@@ -305,7 +305,7 @@ fn duplicate_dependency_names_cannot_grant_defining_module_privileges() {
 #[test]
 fn a_local_value_is_not_an_imported_callable() {
     let library = library();
-    let client = "use demo.window Window, take_window
+    let client = "demo.window use Window, take_window
 bad(item Type, window Window(item)) item:
     take_window: 0
     return take_window(item, window)
@@ -317,7 +317,7 @@ bad(item Type, window Window(item)) item:
 fn imports_require_available_verified_exports() {
     let library = library();
     assert!(compile("app.client", CLIENT, &[]).is_err());
-    assert!(compile("app.client", "use demo.window nonexistent\n", &[&library]).is_err());
+    assert!(compile("app.client", "demo.window use nonexistent\n", &[&library]).is_err());
 }
 
 #[test]
@@ -334,7 +334,7 @@ second(a in 0 to 16, b in 0 to 16) in 0 to 16:
     return b
 ";
     let library = accepts("demo.forward", implementation, &[]);
-    let client = "use demo.forward first
+    let client = "demo.forward use first
 client(x in 0 to 16, y in 0 to 16) in 0 to 16 and >= x:
     return first(x, y)
 ";
@@ -352,13 +352,13 @@ fn function_type_arguments_and_runtime_arity_are_checked_separately() {
     let library = library();
     for arguments in ["item, value, 0", "item, value, 0, 0, 0"] {
         let source = format!(
-            "use demo.window Window, make_window
+            "demo.window use Window, make_window
 bad(item Type, value item) Window(item): return make_window({arguments})
 "
         );
         rejects("app.client", &source, &[&library], "Type");
     }
-    let mismatch = "use demo.window Window, make_window
+    let mismatch = "demo.window use Window, make_window
 bad(a Type, b Type, value b) Window(a): return make_window(a, value, 0, 0)
 ";
     rejects("app.client", mismatch, &[&library], "Type");
@@ -377,7 +377,7 @@ fn client_work_depends_on_the_interface_not_library_body_length() {
     }
     implementation.push_str("    return value\n");
     let long = accepts("demo.identity", &implementation, &[]);
-    let text = "use demo.identity identity
+    let text = "demo.identity use identity
 forward(value in 0 to 16) in 0 to 16 and = value: return identity(value)
 ";
     let source = parser::parse_strict(text).unwrap();
@@ -412,15 +412,15 @@ identity(value in 0 to 16) in 0 to 16:\n";
     let short = accepts("demo.identity", &format!("{prefix}    return value\n"), &[]);
     let implementation = format!(
         "{prefix}    temp: Box(value: Marker())
-    Box(marker) := temp
-    Marker() := marker
+    temp is Box(marker)
+    marker is Marker()
     return value
 "
     );
     let long = accepts("demo.identity", &implementation, &[]);
     assert_eq!(short.interface_instances(), long.interface_instances());
     let source = parser::parse_strict(
-        "use demo.identity identity\n\
+        "demo.identity use identity\n\
 forward(value in 0 to 16) in 0 to 16 and = value: return identity(value)\n",
     )
     .unwrap();
@@ -448,7 +448,7 @@ forward(value in 0 to 16) in 0 to 16 and = value: return identity(value)\n",
 fn a_proof_claim_cannot_end_an_owned_parameter_by_calling_a_function() {
     let library = "Marker has
 consume(marker Marker, value in 0 to 0) in 0 to 0:
-    Marker() := marker
+    marker is Marker()
     return value
 ";
     accepts("demo.pure", library, &[]);

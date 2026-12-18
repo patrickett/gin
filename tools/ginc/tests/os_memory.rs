@@ -6,20 +6,20 @@ use std::path::Path;
 use std::process::Command;
 
 const PRELUDE: &str = "\
-use core.memory Apart, Carved, Empty, Joined, Region, Room, Taken, carve, dissolve, fill, join, release, take
-use os.memory Lease, Reserved, Returned, give_back, leak, reserve
+core.memory use Apart, Carved, Empty, Joined, Region, Room, Taken, carve, dissolve, fill, join, release, take
+os.memory use Lease, Reserved, Returned, give_back, leak, reserve
 
 Token has
     n in 0 to 9
     end(self) in 0 to 9:
-        Token(n) := self
+        self is Token(n)
         n
 
 finish(held Lease, block Region) in 0 to 1:
     when give_back(held, block) is
         .Done then 0
         .Kept(kept) then
-            Reserved(lease, memory) := kept
+            kept is Reserved(lease, memory)
             leak(lease)
             span: dissolve(memory)
             1
@@ -28,7 +28,7 @@ settle(lease Lease, front Region, back Region) in 0 to 1:
     when join(front, back) is
         .One(whole) then finish(lease, whole)
         .Two(parts) then
-            Apart(first, second) := parts
+            parts is Apart(first, second)
             span: dissolve(second)
             finish(lease, first)
 
@@ -37,17 +37,17 @@ settle(lease Lease, front Region, back Region) in 0 to 1:
 const WHOLE: &str = "\
 stored(lease Lease, empty Empty(Token), rest Region) in 0 to 19:
     full: fill(Token, empty, Token(n: 7))
-    Taken(value, slot) := take(Token, full)
+    take(Token, full) is Taken(value, slot)
     kept: settle(lease, release(Token, slot), rest)
     seen: value.end
     when kept = 0 then seen else seen + 10
 
 #entry
 start() in 0 to 255:
-    Reserved(lease, memory) := reserve(16)
+    reserve(16) is Reserved(lease, memory)
     when carve(Token, memory) is
         .Cut(room) then
-            Room(slot, rest) := room
+            room is Room(slot, rest)
             stored(lease, slot, rest)
         .Whole(rest) then finish(lease, rest) + 100
 ";
@@ -55,10 +55,10 @@ start() in 0 to 255:
 const PART: &str = "\
 #entry
 start() in 0 to 255:
-    Reserved(lease, memory) := reserve(16)
+    reserve(16) is Reserved(lease, memory)
     when carve(Token, memory) is
         .Cut(room) then
-            Room(slot, rest) := room
+            room is Room(slot, rest)
             span: dissolve(release(Token, slot))
             finish(lease, rest) + 40
         .Whole(rest) then finish(lease, rest) + 100
@@ -122,11 +122,11 @@ fn a_part_of_the_memory_is_not_given_back_in_its_place() {
 #[test]
 fn a_lease_is_neither_dropped_nor_made_up() {
     refused(
-        "#entry\nstart() in 0 to 255:\n    Reserved(lease, memory) := reserve(16)\n    span: dissolve(memory)\n    0\n",
+        "#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, memory)\n    span: dissolve(memory)\n    0\n",
         "source-check-unconsumed",
     );
     refused(
-        "#entry\nstart() in 0 to 255:\n    Reserved(lease, memory) := reserve(16)\n    finish(Lease(address: 4096, length: 16), memory)\n",
+        "#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, memory)\n    finish(Lease(address: 4096, length: 16), memory)\n",
         "source-check-privacy",
     );
 }

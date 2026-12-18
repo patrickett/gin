@@ -278,7 +278,7 @@ f(n in 0 to 9) in 0 to 9:
     while i < 10 do
         when i = n then return 1
         i :: i + 1
-    Token(number) := t
+    t is Token(number)
     return number
 ";
     assert_eq!(check(source).unwrap_err(), SourceCheckError::Unconsumed);
@@ -297,10 +297,10 @@ f(n in 0 to 9) in 0 to 9:
     i in 0 to 10: 0
     while i < 10 do
         when i = n then
-            Token(number) := t
+            t is Token(number)
             return number
         i :: i + 1
-    Token(number) := t
+    t is Token(number)
     return number
 ";
     ok(source);
@@ -313,14 +313,14 @@ Token has number in 0 to 9
 f(flag in 0 to 1) in 0 to 9:
     token := Token(number: 1)
     while flag = 1 do
-        Token(number) := token
+        token is Token(number)
         return number
     return 0
 ";
     assert_eq!(check(source).unwrap_err(), SourceCheckError::Unconsumed);
     ok(&source.replace(
         "    return 0\n",
-        "    Token(number) := token\n    return number\n",
+        "    token is Token(number)\n    return number\n",
     ));
     ok(&source.replace("flag in 0 to 1", "flag in 1 to 1"));
 }

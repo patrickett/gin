@@ -183,7 +183,7 @@ fn an_imported_constant_bounds_a_domain() {
     )
     .expect("library checks");
     let client = "\
-use core.slice max_length
+core.slice use max_length
 #unrestricted
 Length is in 0 to max_length
 ok(x in 0 to max_length) in 0 to 4294967295: x

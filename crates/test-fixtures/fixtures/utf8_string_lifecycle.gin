@@ -1,8 +1,8 @@
-use core.string String
-use core.alloc GlobalAllocator, max_count
-use core.slice Byte, Length
-use core.collection List
-use core.ops CopyResult
+core.string use String
+core.alloc use GlobalAllocator, max_count
+core.slice use Byte, Length
+core.collection use List
+core.ops use CopyResult
 pass: return
 #entry
 main:

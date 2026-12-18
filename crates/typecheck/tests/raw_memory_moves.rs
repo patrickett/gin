@@ -11,7 +11,7 @@ Byte is in 0 to 255
 Token has
     n in 0 to 9
     end(self):
-        Token(n) := self
+        self is Token(n)
         return
 ";
 
@@ -198,26 +198,26 @@ Taken(element) has
     slot Empty(element)
 #unchecked
 fill(element Type, slot Empty(element), value element) Full(element):
-    Empty(address) := slot
+    slot is Empty(address)
     base: address
     region: base as mut [element; 1]
     region.[0] :: value
     Full(address: address)
 #unchecked
 take(element Type, slot Full(element)) Taken(element):
-    Full(address) := slot
+    slot is Full(address)
     base: address
     region: base as mut [element; 1]
     Taken(value: deref region.[0], slot: Empty(address: address))
 free(element Type, slot Empty(element)):
-    Empty(address) := slot
+    slot is Empty(address)
     return
 ";
 
 #[test]
 fn slot_tokens_over_any_element_are_built_from_the_two_moves() {
     assert_eq!(check(SLOTS), Ok(()));
-    let round = "round(empty Empty(Token), token Token) Token:\n    full: fill(Token, empty, token)\n    Taken(value, slot) := take(Token, full)\n    free(Token, slot)\n    value\n";
+    let round = "round(empty Empty(Token), token Token) Token:\n    full: fill(Token, empty, token)\n    take(Token, full) is Taken(value, slot)\n    free(Token, slot)\n    value\n";
     assert_eq!(check(&format!("{SLOTS}{round}")), Ok(()));
 }
 

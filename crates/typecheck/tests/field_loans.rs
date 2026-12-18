@@ -15,7 +15,7 @@ Pair has
 look(c ref Cell): return
 poke(c mut Cell): return
 eat(c Cell):
-  Cell(n) := c
+  c is Cell(n)
   return
 ";
 
@@ -24,7 +24,7 @@ eat(c Cell):
 fn go(body: &str) -> String {
     let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
     format!(
-        "{BASE}go(flag in 0 to 1):\n  p: Pair(a: Cell(n: 1), b: Cell(n: 2))\n  when flag = 0 then\n{inner}  Pair(a, b) := p\n  eat(a)\n  eat(b)\n  return\n"
+        "{BASE}go(flag in 0 to 1):\n  p: Pair(a: Cell(n: 1), b: Cell(n: 2))\n  when flag = 0 then\n{inner}  p is Pair(a, b)\n  eat(a)\n  eat(b)\n  return\n"
     )
 }
 
@@ -96,11 +96,11 @@ fn a_field_overlaps_the_whole_and_the_parts_inside_it() {
 #[test]
 fn a_field_loan_still_forbids_moving_the_whole() {
     rejects(
-        "h: ref p.a\nPair(a, b) := p\nlook(h)\n",
+        "h: ref p.a\np is Pair(a, b)\nlook(h)\n",
         SourceCheckError::BorrowConflict,
     );
     rejects(
-        "h: mut p.a\nPair(a, b) := p\npoke(h)\n",
+        "h: mut p.a\np is Pair(a, b)\npoke(h)\n",
         SourceCheckError::BorrowConflict,
     );
 }
@@ -143,14 +143,14 @@ MutView has
 look(c ref Cell): return
 poke(c mut Cell): return
 eat(c Cell):
-  Cell(n) := c
+  c is Cell(n)
   return
 ";
 
 fn views(body: &str) -> String {
     let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
     format!(
-        "{VIEWS}go(flag in 0 to 1):\n  p: Pair(a: Cell(n: 1), b: Cell(n: 2))\n  when flag = 0 then\n{inner}  Pair(a, b) := p\n  eat(a)\n  eat(b)\n  return\n"
+        "{VIEWS}go(flag in 0 to 1):\n  p: Pair(a: Cell(n: 1), b: Cell(n: 2))\n  when flag = 0 then\n{inner}  p is Pair(a, b)\n  eat(a)\n  eat(b)\n  return\n"
     )
 }
 

@@ -22,6 +22,8 @@ pub(crate) use type_layout::TypeLayout;
 #[derive(Clone, Copy)]
 pub(crate) enum ExpressionEnd {
     Line,
+    /// The value a statement takes apart: ends at the `use` of a module or the `is` of a value.
+    Destructured,
     /// The condition of a `when` statement: ends at `then` (or `is`, which makes it a case).
     Condition,
     /// The domain after `is in`: a name, a call or a range, up to `and`/`or`.
@@ -69,7 +71,11 @@ impl ExpressionEnd {
     fn is_value(self) -> bool {
         matches!(
             self,
-            Self::Line | Self::Condition | Self::ReturnValue | Self::ParameterDefault
+            Self::Line
+                | Self::Destructured
+                | Self::Condition
+                | Self::ReturnValue
+                | Self::ParameterDefault
         )
     }
 
@@ -93,6 +99,7 @@ impl ExpressionEnd {
         }
         match self {
             Self::Line | Self::ParameterDefault => false,
+            Self::Destructured => matches!(token, Some(Token::Use | Token::Is)),
             Self::Condition => matches!(token, Some(Token::Then | Token::Is)),
             Self::Domain => matches!(token, Some(Token::And | Token::Or)),
             Self::ReturnValue => token == Some(Token::Thus),
@@ -347,6 +354,13 @@ impl Cursor<'_, '_> {
     pub fn parse_expression(&mut self) -> ParseResult<Expression> {
         Ok(self
             .parse_expression_inner(None, ExpressionEnd::Line)?
+            .expression)
+    }
+
+    /// The value a destructure takes apart, up to its `use` or `is`.
+    pub(crate) fn parse_destructured_value(&mut self) -> ParseResult<Expression> {
+        Ok(self
+            .parse_expression_inner(None, ExpressionEnd::Destructured)?
             .expression)
     }
 

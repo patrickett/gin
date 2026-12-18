@@ -239,10 +239,12 @@ fn check_module(
                 .iter()
                 .filter_map(|&dependency| progress.capsules[dependency].as_ref())
                 .collect();
+            let roots: Vec<&str> = module.roots.iter().map(String::as_str).collect();
             check_recovering(
                 &module.name,
                 &module.files,
                 &dependencies,
+                &roots,
                 limits,
                 budget,
                 &visible,

@@ -6,8 +6,8 @@ use std::path::Path;
 use std::process::Command;
 
 const PRELUDE: &str = "\
-use core.memory Address, Apart, Carved, Empty, Full, Joined, Region, Room, Span, Taken, carve, dissolve, fill, join, region, release, take
-use os.memory Lease, Reserved, Returned, give_back, leak, reserve
+core.memory use Address, Apart, Carved, Empty, Full, Joined, Region, Room, Span, Taken, carve, dissolve, fill, join, region, release, take
+os.memory use Lease, Reserved, Returned, give_back, leak, reserve
 
 #unrestricted
 Wide is in 0 to 18446744073709551615
@@ -15,14 +15,14 @@ Wide is in 0 to 18446744073709551615
 Token has
     n in 0 to 9
     end(self) in 0 to 9:
-        Token(n) := self
+        self is Token(n)
         n
 
 Pair has
     a in 0 to 9
     b in 0 to 65535
     end(self) in 0 to 99:
-        Pair(a, b) := self
+        self is Pair(a, b)
         when b <= 90 then a + b else 99
 
 Nest has
@@ -30,14 +30,14 @@ Nest has
     pair Pair
     last in 0 to 9
     end(self) in 0 to 117:
-        Nest(tag, pair, last) := self
+        self is Nest(tag, pair, last)
         tag + pair.end + last
 
 finish(lease Lease, block Region) in 0 to 1:
     when give_back(lease, block) is
         .Done then 0
         .Kept(kept) then
-            Reserved(held, memory) := kept
+            kept is Reserved(held, memory)
             leak(held)
             span: dissolve(memory)
             1
@@ -46,7 +46,7 @@ settle(lease Lease, left Region, right Region) in 0 to 1:
     when join(left, right) is
         .One(whole) then finish(lease, whole)
         .Two(parts) then
-            Apart(first, second) := parts
+            parts is Apart(first, second)
             span: dissolve(second)
             finish(lease, first)
 
@@ -55,15 +55,15 @@ settle(lease Lease, left Region, right Region) in 0 to 1:
 const MAIN: &str = "\
 token_stored(lease Lease, empty Empty(Token), rest Region) in 0 to 9:
     full: fill(Token, empty, Token(n: 7))
-    Taken(value, slot) := take(Token, full)
+    take(Token, full) is Taken(value, slot)
     kept: settle(lease, release(Token, slot), rest)
     value.end
 
 token_trip() in 0 to 9:
-    Reserved(lease, memory) := reserve(16)
+    reserve(16) is Reserved(lease, memory)
     when carve(Token, memory) is
         .Cut(room) then
-            Room(slot, rest) := room
+            room is Room(slot, rest)
             token_stored(lease, slot, rest)
         .Whole(rest) then
             kept: finish(lease, rest)
@@ -71,25 +71,25 @@ token_trip() in 0 to 9:
 
 nest_stored(lease Lease, empty Empty(Nest), rest Region) in 0 to 117:
     full: fill(Nest, empty, Nest(tag: 1, pair: Pair(a: 2, b: 30), last: 4))
-    Taken(value, slot) := take(Nest, full)
+    take(Nest, full) is Taken(value, slot)
     kept: settle(lease, release(Nest, slot), rest)
     value.end
 
 nest_trip() in 0 to 117:
-    Reserved(lease, memory) := reserve(16)
+    reserve(16) is Reserved(lease, memory)
     when carve(Nest, memory) is
         .Cut(room) then
-            Room(slot, rest) := room
+            room is Room(slot, rest)
             nest_stored(lease, slot, rest)
         .Whole(rest) then
             kept: finish(lease, rest)
             0
 
 too_short() in 0 to 1:
-    Reserved(lease, memory) := reserve(4)
+    reserve(4) is Reserved(lease, memory)
     when carve(Wide, memory) is
         .Cut(room) then
-            Room(slot, rest) := room
+            room is Room(slot, rest)
             kept: settle(lease, release(Wide, slot), rest)
             0
         .Whole(rest) then
@@ -99,7 +99,7 @@ too_short() in 0 to 1:
 after_one_byte(lease Lease, first Region, later Region) in 0 to 2:
     when carve(Wide, later) is
         .Cut(room) then
-            Room(slot, rest) := room
+            room is Room(slot, rest)
             span: dissolve(release(Wide, slot))
             kept: settle(lease, first, rest)
             0
@@ -108,10 +108,10 @@ after_one_byte(lease Lease, first Region, later Region) in 0 to 2:
             2
 
 misaligned() in 0 to 2:
-    Reserved(lease, memory) := reserve(16)
+    reserve(16) is Reserved(lease, memory)
     when carve(Token, memory) is
         .Cut(room) then
-            Room(slot, rest) := room
+            room is Room(slot, rest)
             after_one_byte(lease, release(Token, slot), rest)
         .Whole(rest) then
             kept: finish(lease, rest)
@@ -178,11 +178,11 @@ fn refused(main: &str, code: &str) {
 #[test]
 fn memory_that_is_not_given_back_is_refused() {
     refused(
-        "#entry\nstart() in 0 to 255:\n    Reserved(lease, block) := reserve(16)\n    leak(lease)\n    0\n",
+        "#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, block)\n    leak(lease)\n    0\n",
         "source-check-unconsumed",
     );
     refused(
-        "#entry\nstart() in 0 to 255:\n    Reserved(lease, memory) := reserve(16)\n    return when carve(Token, memory) is\n        .Cut(room) then\n            Room(slot, rest) := room\n            finish(lease, rest)\n        .Whole(rest) then finish(lease, rest)\n",
+        "#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, memory)\n    return when carve(Token, memory) is\n        .Cut(room) then\n            room is Room(slot, rest)\n            finish(lease, rest)\n        .Whole(rest) then finish(lease, rest)\n",
         "source-check-unconsumed",
     );
 }
@@ -190,7 +190,7 @@ fn memory_that_is_not_given_back_is_refused() {
 #[test]
 fn memory_is_given_back_once() {
     refused(
-        "#entry\nstart() in 0 to 255:\n    Reserved(lease, block) := reserve(16)\n    leak(lease)\n    first: dissolve(block)\n    second: dissolve(block)\n    0\n",
+        "#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, block)\n    leak(lease)\n    first: dissolve(block)\n    second: dissolve(block)\n    0\n",
         "source-check-use-after-move",
     );
 }

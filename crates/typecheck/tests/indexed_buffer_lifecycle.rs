@@ -42,28 +42,28 @@ fn drain_ends_all_four_occupancy_patterns_and_preserves_scalar_identity() {
     let lifecycle = lifecycle(&buffer);
     let observers = "
 empty_zero in 0 to 16 and = 0:
-    Ended(zero, one) := empty
+    empty is Ended(zero, one)
     return zero
 empty_one in 0 to 16 and = 0:
-    Ended(zero, one) := empty
+    empty is Ended(zero, one)
     return one
 zero_present(number in 1 to 16) in 0 to 16 and = number:
-    Ended(zero, one) := zero_only(number)
+    zero_only(number) is Ended(zero, one)
     return zero
 zero_other(number in 1 to 16) in 0 to 16 and = 0:
-    Ended(zero, one) := zero_only(number)
+    zero_only(number) is Ended(zero, one)
     return one
 one_other(number in 1 to 16) in 0 to 16 and = 0:
-    Ended(zero, one) := one_only(number)
+    one_only(number) is Ended(zero, one)
     return zero
 one_present(number in 1 to 16) in 0 to 16 and = number:
-    Ended(zero, one) := one_only(number)
+    one_only(number) is Ended(zero, one)
     return one
 both_zero(first in 1 to 16, second in 1 to 16) in 0 to 16 and = first:
-    Ended(zero, one) := both(first, second)
+    both(first, second) is Ended(zero, one)
     return zero
 both_one(first in 1 to 16, second in 1 to 16) in 0 to 16 and = second:
-    Ended(zero, one) := both(first, second)
+    both(first, second) is Ended(zero, one)
     return one
 ";
     let source = format!("{CLIENT}{observers}");
@@ -75,7 +75,7 @@ fn missing_payload_cleanup_or_empty_buffer_close_rejects() {
     let buffer = buffer();
     for (before, after) in [
         ("number: end_token(value)", "number: 0"),
-        ("    .Closed := close_buffer(Token, empty)\n", ""),
+        ("    close_buffer(Token, empty) is .Closed\n", ""),
     ] {
         let mutant = mutate(LIFECYCLE, before, after);
         assert_eq!(
@@ -118,22 +118,22 @@ fn partial_build_failure_and_success_have_explicit_cleanup() {
     let build = check("example.build", BUILD, &[&buffer, &lifecycle]).unwrap();
     let observers = "
 failed_first(first in 1 to 16, second in 1 to 16) in 0 to 16 and = first:
-    .Aborted(ended, proposal_number) := failed(first, second)
-    Ended(zero, one) := ended
+    failed(first, second) is .Aborted(ended, proposal_number)
+    ended is Ended(zero, one)
     return zero
 failed_second_empty(first in 1 to 16, second in 1 to 16) in 0 to 16 and = 0:
-    .Aborted(ended, proposal_number) := failed(first, second)
-    Ended(zero, one) := ended
+    failed(first, second) is .Aborted(ended, proposal_number)
+    ended is Ended(zero, one)
     return one
 failed_proposal(first in 1 to 16, second in 1 to 16) in 1 to 16 and = second:
-    .Aborted(ended, proposal_number) := failed(first, second)
-    Ended(zero, one) := ended
+    failed(first, second) is .Aborted(ended, proposal_number)
+    ended is Ended(zero, one)
     return proposal_number
 succeeded_first(first in 1 to 16, second in 1 to 16) in 0 to 16 and = first:
-    Ended(zero, one) := succeeded(first, second)
+    succeeded(first, second) is Ended(zero, one)
     return zero
 succeeded_second(first in 1 to 16, second in 1 to 16) in 0 to 16 and = second:
-    Ended(zero, one) := succeeded(first, second)
+    succeeded(first, second) is Ended(zero, one)
     return one
 ";
     let source = format!("{BUILD_CLIENT}{observers}");
@@ -180,7 +180,7 @@ fn scalar_observers_reject_swapped_cleanup_receipts() {
     let source = format!(
         "{CLIENT}
 observe(first in 1 to 16, second in 1 to 16) in 0 to 16 and = second:
-    Ended(zero, one) := both(first, second)
+    both(first, second) is Ended(zero, one)
     return one
 "
     );
@@ -205,8 +205,8 @@ fn scalar_observers_reject_fabricated_failure_receipts_even_after_valid_ending()
     let source = format!(
         "{BUILD_CLIENT}
 observe(first in 1 to 16, second in 1 to 16) in 1 to 16 and = second:
-    .Aborted(ended, proposal_number) := failed(first, second)
-    Ended(zero, one) := ended
+    failed(first, second) is .Aborted(ended, proposal_number)
+    ended is Ended(zero, one)
     return proposal_number
 "
     );

@@ -178,7 +178,7 @@ fn a_range_may_begin_or_join_an_or_list() {
 
 #[test]
 fn a_destructuring_statement_may_name_a_case_with_its_dot() {
-    let file = parse("f(s Slot) Small:\n    .Full(v) := s\n    v\n");
+    let file = parse("f(s Slot) Small:\n    s is .Full(v)\n    v\n");
     let Item::Binding(binding) = &file.items[0].value else {
         panic!("expected a function");
     };
@@ -188,8 +188,11 @@ fn a_destructuring_statement_may_name_a_case_with_its_dot() {
     let Statement::Destructure(destructure) = &block.statements[0].value else {
         panic!("expected a destructure: {:?}", block.statements[0]);
     };
-    assert!(destructure.pattern.value.dot.is_some());
-    assert_eq!(destructure.pattern.value.constructor.value, "Full");
+    assert!(destructure.pattern.value.case().unwrap().dot.is_some());
+    assert_eq!(
+        destructure.pattern.value.case().unwrap().constructor.value,
+        "Full"
+    );
 }
 
 #[test]

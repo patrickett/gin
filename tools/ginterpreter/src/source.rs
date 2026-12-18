@@ -7,6 +7,8 @@ use ast::{Binding, Expr, Item, SourceFile, Statement, TypeBody, TypeMember};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParamInfo {
     pub name: String,
+    /// Where the name is written.
+    pub at: (usize, usize),
     pub convention: Option<String>,
     /// The annotation text as written (`in 0 to 9`, `Point`), or `None` for an unannotated one.
     pub ty: Option<String>,
@@ -16,6 +18,8 @@ pub struct ParamInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalInfo {
     pub name: String,
+    /// Where the name is written.
+    pub at: (usize, usize),
     pub ty: Option<String>,
 }
 
@@ -69,6 +73,11 @@ fn text(file: &SourceFile, id: ast::SpanId) -> &str {
     file.text.get(span.start()..span.end()).unwrap_or("")
 }
 
+fn at(file: &SourceFile, id: ast::SpanId) -> (usize, usize) {
+    let span = file.span_table.get(id);
+    (span.start(), span.end())
+}
+
 fn params(file: &SourceFile, binding: &Binding) -> Vec<ParamInfo> {
     let Some(list) = &binding.parameters else {
         return Vec::new();
@@ -77,6 +86,7 @@ fn params(file: &SourceFile, binding: &Binding) -> Vec<ParamInfo> {
         .iter()
         .map(|p| ParamInfo {
             name: p.value.name.value.clone(),
+            at: at(file, p.value.name.span_id),
             convention: p
                 .value
                 .convention
@@ -104,15 +114,83 @@ fn locals(file: &SourceFile, binding: &Binding) -> Vec<(usize, LocalInfo)> {
         .filter_map(|statement| match &statement.value {
             Statement::Binding(local) if local.parameters.is_none() => {
                 let end = file.span_table.get(statement.span_id).end();
-                Some((
+                Some(vec![(
                     end,
                     LocalInfo {
                         name: local.name.value.clone(),
+                        at: at(file, local.name.span_id),
                         ty: local
                             .annotation
                             .as_ref()
                             .map(|a| text(file, a.span_id).trim().to_owned()),
                     },
+                )])
+            }
+            Statement::Destructure(destructure) => {
+                let end = file.span_table.get(statement.span_id).end();
+                let fields = destructure.pattern.value.fields()?;
+                let declared = destructure
+                    .pattern
+                    .value
+                    .case()
+                    .map(|case| fields_of(file, &case.constructor.value))
+                    .unwrap_or_default();
+                Some(
+                    fields
+                        .binders
+                        .value
+                        .iter()
+                        .zip(&fields.selectors)
+                        .enumerate()
+                        .filter(|(_, (binder, _))| binder.value != "_")
+                        .map(|(index, (binder, selector))| {
+                            // Once one part is labelled, a bare part names its field.
+                            let labelled = fields.selectors.iter().any(Option::is_some);
+                            let field = match (selector, labelled) {
+                                (Some(name), _) => declared.iter().find(|(n, _)| *n == name.value),
+                                (None, true) => declared.iter().find(|(n, _)| *n == binder.value),
+                                (None, false) => declared.get(index),
+                            };
+                            let ty = field.and_then(|(_, ty)| ty.clone());
+                            (
+                                end,
+                                LocalInfo {
+                                    name: binder.value.clone(),
+                                    at: at(file, binder.span_id),
+                                    ty,
+                                },
+                            )
+                        })
+                        .collect(),
+                )
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// The fields of the record `name` declared in `file`, in order, each with its annotation.
+fn fields_of(file: &SourceFile, name: &str) -> Vec<(String, Option<String>)> {
+    file.items
+        .iter()
+        .find_map(|item| match &item.value {
+            Item::Type(declaration) if declaration.name.value == name => {
+                match &declaration.body.value {
+                    TypeBody::Has(members) => Some(members),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .into_iter()
+        .flatten()
+        .filter_map(|member| match &member.value {
+            TypeMember::Binding(field) if field.parameters.is_none() && field.value.is_none() => {
+                let ty = field.annotation.as_ref();
+                Some((
+                    field.name.value.clone(),
+                    ty.map(|a| text(file, a.span_id).trim().to_owned()),
                 ))
             }
             _ => None,
@@ -214,7 +292,7 @@ pub fn declarations(file: &SourceFile) -> Vec<Decl> {
                 }
                 out.push(d);
             }
-            Item::Import(_) => {
+            Item::Destructure(_) => {
                 let key = format!("import {}", file.text[start..end].trim());
                 out.push(decl("import", key.clone(), key, None));
             }

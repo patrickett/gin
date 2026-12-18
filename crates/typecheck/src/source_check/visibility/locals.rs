@@ -1,6 +1,6 @@
 use ast::{
-    Binding, Expr, LoopExpression, MatchPattern, Parameter, SourceFile, Span, Spanned, Statement,
-    SyntaxNode, SyntaxNodeKind as Kind, VariantPattern,
+    Binding, DestructurePattern, Expr, LoopExpression, MatchPattern, Parameter, SourceFile, Span,
+    SpanId, Spanned, Statement, SyntaxNode, SyntaxNodeKind as Kind, VariantPattern,
 };
 
 type Nodes<'a> = [(SyntaxNode<'a>, Option<usize>)];
@@ -8,6 +8,7 @@ type Nodes<'a> = [(SyntaxNode<'a>, Option<usize>)];
 pub(super) struct Local<'a> {
     pub name: &'a str,
     pub scope: Span,
+    pub binder: SpanId,
 }
 
 pub(super) fn collect<'a>(file: &SourceFile, nodes: &Nodes<'a>) -> Vec<Local<'a>> {
@@ -37,21 +38,24 @@ pub(super) fn collect<'a>(file: &SourceFile, nodes: &Nodes<'a>) -> Vec<Local<'a>
                         locals.push(Local {
                             name: &binding.name.value,
                             scope,
+                            binder: binding.name.span_id,
                         });
                     }
                 }
                 Statement::Destructure(destructure) => {
                     if let Some(scope) = following_scope(file, nodes, index) {
-                        pattern(&destructure.pattern.value, scope, &mut locals);
-                    }
-                }
-                Statement::RangeDestructure(range) => {
-                    if let Some(scope) = following_scope(file, nodes, index) {
-                        for name in [&range.lower, &range.upper] {
-                            locals.push(Local {
-                                name: &name.value,
-                                scope,
-                            });
+                        match &destructure.pattern.value {
+                            DestructurePattern::Case(variant) => {
+                                pattern(variant, scope, &mut locals);
+                            }
+                            DestructurePattern::Fields(fields)
+                            | DestructurePattern::Ends(fields) => {
+                                locals.extend(fields.binders.value.iter().map(|binder| Local {
+                                    name: &binder.value,
+                                    scope,
+                                    binder: binder.span_id,
+                                }));
+                            }
                         }
                     }
                 }
@@ -79,6 +83,7 @@ pub(super) fn collect<'a>(file: &SourceFile, nodes: &Nodes<'a>) -> Vec<Local<'a>
                 locals.push(Local {
                     name: &binder.value,
                     scope: Span::new(start, node.span.end()),
+                    binder: binder.span_id,
                 });
             }
             _ => {}
@@ -101,6 +106,7 @@ fn parameters<'a>(
         locals.push(Local {
             name: &parameter.value.name.value,
             scope: Span::new(start, end),
+            binder: parameter.value.name.span_id,
         });
     }
 }
@@ -118,6 +124,7 @@ fn result_binder<'a>(file: &SourceFile, binding: &'a Binding, locals: &mut Vec<L
         locals.push(Local {
             name: &name.value,
             scope: file.span_table.get(contract.span_id),
+            binder: name.span_id,
         });
     }
 }
@@ -134,6 +141,7 @@ fn pattern<'a>(variant: &'a VariantPattern, scope: Span, locals: &mut Vec<Local<
                 None => locals.push(Local {
                     name: &binder.value,
                     scope,
+                    binder: binder.span_id,
                 }),
             }
         }

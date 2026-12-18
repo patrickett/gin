@@ -16,8 +16,8 @@ Packet has Copy and Release
 
     #infix('+')
     merge(self own, other own Self) Self:
-        Packet(values) := self
-        Packet(values: right) := other
+        self is Packet(values)
+        other is Packet(values: right)
         values.append(right)
         return Self(values)
 
@@ -132,17 +132,17 @@ Printable has render Packet
         (member_default
           (block_body
             (destructure_statement
+              (self_expression)
               (type_identifier)
               (argument_list
-                (identifier))
-              (self_expression))
+                (identifier)))
             (destructure_statement
+              (identifier)
               (type_identifier)
               (argument_list
                 (named_argument
                   (identifier)
-                  (identifier)))
-              (identifier))
+                  (identifier))))
             (call_expression
               (member_expression
                 (identifier)

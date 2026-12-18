@@ -74,7 +74,7 @@ fn pair(methods: &str) -> String {
 #[test]
 fn a_record_claim_survives_destructuring_and_rebuilding() {
     accepted(&pair(
-        "    same(self) Pair:\n        Pair(first, count) := self\n        return Pair(first: first, count: count)\n\n    one(self where self.count = 1) Pair:\n        Pair(first, count) := self\n        return Pair(first: first, count: 1)\n\n    front(self, n in 0 to 1000 where n <= self.count) Pair:\n        Pair(first, count) := self\n        return Pair(first: first, count: n)\n",
+        "    same(self) Pair:\n        self is Pair(first, count)\n        return Pair(first: first, count: count)\n\n    one(self where self.count = 1) Pair:\n        self is Pair(first, count)\n        return Pair(first: first, count: 1)\n\n    front(self, n in 0 to 1000 where n <= self.count) Pair:\n        self is Pair(first, count)\n        return Pair(first: first, count: n)\n",
     ));
 }
 
@@ -82,17 +82,17 @@ fn a_record_claim_survives_destructuring_and_rebuilding() {
 fn a_rebuilt_record_must_still_show_its_claim() {
     // One more than it had.
     refused(&pair(
-        "    more(self) Pair:\n        Pair(first, count) := self\n        return Pair(first: first, count: count + 1)\n",
+        "    more(self) Pair:\n        self is Pair(first, count)\n        return Pair(first: first, count: count + 1)\n",
     ));
     // The same count with a first moved up.
     refused(&pair(
-        "    later(self) Pair:\n        Pair(first, count) := self\n        return Pair(first: first + 1, count: count)\n",
+        "    later(self) Pair:\n        self is Pair(first, count)\n        return Pair(first: first + 1, count: count)\n",
     ));
 }
 
 #[test]
 fn splitting_moves_the_boundary_with_checked_arithmetic() {
-    let split = "    split(self, n in 0 to 1000 where n <= self.count) front Pair, rest Pair:\n        Pair(first, count) := self\n        return Pair(first: first, count: n), Pair(first: first + n, count: count - n)\n";
+    let split = "    split(self, n in 0 to 1000 where n <= self.count) front Pair, rest Pair:\n        self is Pair(first, count)\n        return Pair(first: first, count: n), Pair(first: first + n, count: count - n)\n";
     accepted(&pair(split));
     // Taking more than there is leaves no room: the second half is not shown to fit.
     refused(&pair(&split.replace("n <= self.count", "n <= 1000")));

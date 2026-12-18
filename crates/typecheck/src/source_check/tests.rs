@@ -146,7 +146,7 @@ fn aggregate_budget_boundaries_and_flow_are_fail_closed() {
 fn new_span_occurrences_are_validated_without_panics() {
     let pristine = parser::parse_strict(concat!(
         "Box(element) has\n  #private\n  item element\n",
-        "f(element Type, x Box(element)) element:\n  Box(item) := x\n  return item\n",
+        "f(element Type, x Box(element)) element:\n  x is Box(item)\n  return item\n",
     ))
     .unwrap();
     for occurrence in 0..7 {
@@ -175,7 +175,9 @@ fn new_span_occurrences_are_validated_without_panics() {
                 let Statement::Destructure(pattern) = &mut block.statements[0].value else {
                     unreachable!()
                 };
-                let pattern = &mut pattern.pattern;
+                let DestructurePattern::Case(pattern) = &mut pattern.pattern.value else {
+                    unreachable!()
+                };
                 let fields = pattern.fields.as_mut().unwrap();
                 match occurrence {
                     3 => fields.binders.value[0].span_id = SpanId::INVALID,
@@ -233,14 +235,14 @@ fn diamond_imports_remap_nested_types_without_losing_origin() {
             "Box(element) has\n  #private\n  item element\n",
             "make(element Type, x element) Box(element): return Box(item: x)\n",
             "take(element Type, x Box(element)) element:\n",
-            "  Box(item) := x\n  return item\n",
+            "  x is Box(item)\n  return item\n",
         ),
         &[],
     );
     let middle = module(
         "middle",
         concat!(
-            "use base Box, make\n",
+            "base use Box, make\n",
             "Wrap(element) has item element\n",
             "build(element Type, x element) Box(Wrap(element)):\n",
             "  return make(Wrap(element), Wrap(item: x))\n",
@@ -250,12 +252,12 @@ fn diamond_imports_remap_nested_types_without_losing_origin() {
     let client = module(
         "client",
         concat!(
-            "use middle Wrap, build\n",
-            "use base Box, take\n",
+            "middle use Wrap, build\n",
+            "base use Box, take\n",
             "Other has\n",
             "roundtrip(element Type, x element) element:\n",
             "  wrapped: take(Wrap(element), build(element, x))\n",
-            "  Wrap(item) := wrapped\n",
+            "  wrapped is Wrap(item)\n",
             "  return item\n",
         ),
         &[&base, &middle],
@@ -272,7 +274,7 @@ fn generic_calls_cannot_end_unreturned_opaque_children() {
         run(concat!(
             "Pair(element) has first element, second element\n",
             "bad(element Type, pair Pair(element)) element:\n",
-            "  Pair(first, second) := pair\n",
+            "  pair is Pair(first, second)\n",
             "  return identity(element, first)\n",
             "identity(element Type, x element) element: return x\n",
         )),
@@ -291,8 +293,8 @@ fn discarded_body_only_type_instances_do_not_enter_dependency_work() {
             concat!(
                 "{}{}",
                 "  outer: Box(item: Box(item: x))\n",
-                "  Box(inner) := outer\n",
-                "  Box(value) := inner\n",
+                "  outer is Box(inner)\n",
+                "  inner is Box(value)\n",
                 "  return value\n",
             ),
             prefix, signature
@@ -305,7 +307,7 @@ fn discarded_body_only_type_instances_do_not_enter_dependency_work() {
     assert!(short.checked().instances.is_empty());
     assert_eq!(long.checked().instances.len(), 2);
     let source = parser::parse_strict(concat!(
-        "use library identity\n",
+        "library use identity\n",
         "forward(element Type, x element) element: return identity(element, x)\n",
     ))
     .unwrap();
@@ -336,7 +338,7 @@ fn module_work(source: &SourceFile, dependency: &CheckedSourceModule) -> u32 {
 #[test]
 fn imported_type_named_type_shadows_the_builtin_metakind() {
     let library = module("types", "Token has\nType has payload Token\n", &[]);
-    let source = parser::parse_strict("use types Type\nforget(value Type): return\n").unwrap();
+    let source = parser::parse_strict("types use Type\nforget(value Type): return\n").unwrap();
     assert!(matches!(
         check_module("client", &source, &[&library], crate::Limits::default()),
         Err(SourceCheckError::Unconsumed),
@@ -347,7 +349,7 @@ fn imported_type_named_type_shadows_the_builtin_metakind() {
     );
     let identity = module(
         "client",
-        "use types Type\nidentity(value Type) Type: return value\n",
+        "types use Type\nidentity(value Type) Type: return value\n",
         &[&library],
     );
     assert!(identity.checked().functions[0].type_parameters.is_empty());
@@ -398,12 +400,12 @@ fn untouched_sum_children_publish_original_origins_without_variant_products() {
                 "    .Empty then .Empty\n",
                 "    .Full(value) then .Full(value)\n",
                 "forward(element Type, buffer Buffer(element)) Buffer(element):\n",
-                "  Buffer(target",
+                "  buffer is Buffer(target",
             ));
             for index in 0..untouched {
                 write!(text, ", rest{index}").unwrap();
             }
-            text.push_str(") := buffer\n");
+            text.push_str(")\n");
             if call {
                 text.push_str("  selected: rebuild(element, target)\n");
             } else {
@@ -460,7 +462,7 @@ fn impossible_nested_guards_do_not_publish_speculative_sum_inspections() {
             "    .Empty then .Empty\n",
             "    .Full(value) then .Full(value)\n",
             "conditional(element Type, slot Slot(element), index Index) Slot(element):\n",
-            "  Index(value) := index\n",
+            "  index is Index(value)\n",
             "  return when value is\n",
             "    0 then slot\n",
             "    1 then rebuild(element, slot)\n",
@@ -471,14 +473,12 @@ fn impossible_nested_guards_do_not_publish_speculative_sum_inspections() {
         write!(text, ", rest{index} Slot(element)").unwrap();
     }
     text.push_str(
-        "\nforward(element Type, buffer Buffer(element)) Buffer(element):\n  Buffer(target",
+        "\nforward(element Type, buffer Buffer(element)) Buffer(element):\n  buffer is Buffer(target",
     );
     for index in 0..6 {
         write!(text, ", rest{index}").unwrap();
     }
-    text.push_str(
-        ") := buffer\n  return Buffer(target: conditional(element, target, Index(value: 0))",
-    );
+    text.push_str(")\n  return Buffer(target: conditional(element, target, Index(value: 0))");
     for index in 0..6 {
         write!(
             text,
@@ -532,7 +532,7 @@ fn nested_sum_worlds_account_for_each_outer_and_active_payload() {
     );
     let body = concat!(
         "f(element Type, pair Pair(element)) Pair(element):\n",
-        "  Pair(left, right) := pair\n",
+        "  pair is Pair(left, right)\n",
         "  return Pair(left: rebuild(element, left), right: rebuild(element, right))\n",
     );
     let result = run(&format!("{SUM}{declarations}{body}"));
@@ -595,7 +595,7 @@ fn impossible_arm_witnesses_are_checked_but_do_not_publish_origins() {
     // A caller may consume the real Empty outcome. The hypothetical Full payload
     // is absent from the published summary and cannot acquire a fresh generic origin.
     let client = parser::parse_strict(concat!(
-        "use example Slot, f\n",
+        "example use Slot, f\n",
         "g(element Type) Slot(element):\n",
         "  return when f(element) is\n",
         "    .Empty then .Empty\n",
@@ -718,7 +718,7 @@ fn imported_integer_guards_retain_actual_parameter_identity() {
     let source = parser::parse_strict(INTEGER_CHOICE).unwrap();
     let library = check_module("numbers", &source, &[], crate::Limits::default()).unwrap();
     let wrapper_source = parser::parse_strict(concat!(
-        "use numbers choose\n",
+        "numbers use choose\n",
         "forward(index in 0 to 1) in 0 to 1: return choose(index)\n",
     ))
     .unwrap();
@@ -730,7 +730,7 @@ fn imported_integer_guards_retain_actual_parameter_identity() {
     )
     .unwrap();
     let client = parser::parse_strict(concat!(
-        "use wrapper forward\n",
+        "wrapper use forward\n",
         "f(index in 0 to 1) out in 0 to 1 where out = index:\n",
         "  alias: index\n",
         "  a: forward(alias)\n",
@@ -741,7 +741,7 @@ fn imported_integer_guards_retain_actual_parameter_identity() {
     assert!(check_module("client", &client, &[&wrapper], crate::Limits::default()).is_ok());
     for argument in ["2", "index"] {
         let client = parser::parse_strict(&format!(
-            "use wrapper forward\nf(index in 0 to 2) in 0 to 1: return forward({argument})\n"
+            "wrapper use forward\nf(index in 0 to 2) in 0 to 1: return forward({argument})\n"
         ))
         .unwrap();
         assert_eq!(

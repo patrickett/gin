@@ -37,7 +37,7 @@ fn an_else_with_nothing_left_to_take_is_refused() {
 
 #[test]
 fn else_does_not_drop_a_linear_payload() {
-    let source = "Token has\n    n in 0 to 9\n    end(self):\n        Token(n) := self\nL is .Held(Token) or .None\nf(l L) in 0 to 1: when l is\n    .None then 1\n    else 0\n";
+    let source = "Token has\n    n in 0 to 9\n    end(self):\n        self is Token(n)\nL is .Held(Token) or .None\nf(l L) in 0 to 1: when l is\n    .None then 1\n    else 0\n";
     assert_eq!(check(source).map(|_| ()), Err(SourceCheckError::Unconsumed));
 }
 

@@ -18,12 +18,12 @@ Container(element) has
 make(lower in 0 to 16, upper in 0 to 16 where >= lower) Bounds:
     return Bounds(lower: lower, upper: upper)
 read_upper(bounds Bounds) in 0 to 16:
-    Bounds(lower, upper) := bounds
+    bounds is Bounds(lower, upper)
     return upper
 ";
 
 const CLIENT: &str = "\
-use case.schema Bounds, make, read_upper
+case.schema use Bounds, make, read_upper
 observe(lower in 0 to 16, upper in 0 to 16 where >= lower) in 0 to 16 and = upper:
     return read_upper(make(lower, upper))
 ";
@@ -164,7 +164,7 @@ fn imported_layouts_keep_constraints_and_use_site_privacy() {
         SourceCheckError::Unproved
     );
     let private = parse(
-        "use case.schema Bounds\n\
+        "case.schema use Bounds\n\
          construct() Bounds: return Bounds(lower: 0, upper: 0)\n",
     );
     assert_eq!(
@@ -265,7 +265,8 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // 2314 -> 2320, 2026-11-21: the imported library's `[Marker; 1]` field (see "schemas").
         // 2327 + 10 -> 2337, 2026-11-28: the two lines above merged.
         // (2337, 7) -> (2342, 7), 2026-11-28: a summary records the ranges of a record argument's numbers.
-        ("client", parse(CLIENT), &[&library][..], (2342, 7)),
+        // (2342, 7) -> (2325, 7), 2026-12-13: `lib.ops use Add` takes names from a module.
+        ("client", parse(CLIENT), &[&library][..], (2325, 7)),
     ] {
         let work = minimum(&source, dependencies, false, None);
         let flow = minimum(&source, dependencies, true, None);

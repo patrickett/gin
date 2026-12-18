@@ -55,10 +55,10 @@ CallerSaved has
 branch_link(target, input Type, output Type, inputs input) output
 ";
 
-const IMPORTS: &str = "use app.libc put, magnitude, announce, Mode\n";
+const IMPORTS: &str = "app.libc use put, magnitude, announce, Mode\n";
 
 const LIBC: &str = "\
-use app.arm64 Word, CallerSaved, branch_link
+app.arm64 use Word, CallerSaved, branch_link
 
 -- The C functions this library reaches, each named once. `to_string` is read by the
 -- compiler, so no text reaches the program and a typo is an unknown variant.

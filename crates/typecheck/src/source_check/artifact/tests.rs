@@ -22,7 +22,7 @@ double(d Digit) in 0 to 18: return d + d
 ";
 
 const APP: &str = "\
-use base Digit, Level, Shape, Box, wrap, pick, double, limit, Width
+base use Digit, Level, Shape, Box, wrap, pick, double, limit, Width
 total(d Digit) in 0 to 18: return double(d)
 same(d Digit) Digit: return pick(Digit, d)
 boxed(d Digit) Box(Digit): return wrap(Digit, d)
@@ -286,7 +286,7 @@ fn dependency_callees_survive_read_write_read() {
         .read(&rewritten, &expectation(&app_identity))
         .unwrap();
     assert_eq!(write_artifact(&again, &app_identity).unwrap(), app_bytes);
-    let top = "use base Digit\nuse app total\nf(d Digit) in 0 to 18: return total(d)\n";
+    let top = "base use Digit\napp use total\nf(d Digit) in 0 to 18: return total(d)\n";
     let base_read = reader
         .read(&base_bytes, &expectation(&base_identity))
         .unwrap();
@@ -568,9 +568,9 @@ fn every_tag_has_a_name_in_the_dump() {
 #[test]
 fn a_diamond_through_artifacts_checks_the_same() {
     const MID: &str =
-        "use base Digit, Box, wrap\nlift(d Digit) Box(Digit): return wrap(Digit, d)\n";
+        "base use Digit, Box, wrap\nlift(d Digit) Box(Digit): return wrap(Digit, d)\n";
     const TOP: &str =
-        "use base Digit, Box\nuse mid lift\ntop(d Digit) Box(Digit): return lift(d)\n";
+        "base use Digit, Box\nmid use lift\nraise(d Digit) Box(Digit): return lift(d)\n";
     let base = module("base", BASE, &[]);
     let mid = module("mid", MID, &[&base]);
     let top = module("top", TOP, &[&mid, &base]);
@@ -628,7 +628,7 @@ fn layouts_the_checker_makes_have_their_own_module_origin() {
     let b = module(
         "b",
         concat!(
-            "use a Code\n",
+            "a use Code\n",
             "split(c Code) first in 0 to 9, second in 0 to 9: return c, c\n",
             "pick(n in 0 to 9) .Low(Code) or\n  .High(Code):\n    return .Low(n as Code)\n",
         ),
@@ -665,7 +665,7 @@ fn layouts_the_checker_makes_have_their_own_module_origin() {
     );
     let c = module(
         "c",
-        "use a Code\nuse b split, pick\nfirst(x Code) in 0 to 9: return split(x).first\nuse_code(x Code) Code: return x\n",
+        "a use Code\nb use split, pick\nfirst(x Code) in 0 to 9: return split(x).first\nuse_code(x Code) Code: return x\n",
         &[&b, &a],
     );
     // `Code` and each layout `b` made stay distinct in the importer.
@@ -720,7 +720,7 @@ seven() Digit: return 7
 ";
 
 const USER: &str = "\
-use lib Digit, Pair, double, pick, seven
+lib use Digit, Pair, double, pick, seven
 twice() in 0 to 18: return double(seven())
 same(d Digit) Digit: return pick(Digit, d)
 total(d Digit) in 0 to 18: return double(d)
@@ -884,7 +884,7 @@ fn generic_empty_case_metadata_survives_an_artifact_roundtrip() {
     let restored = reader.read(&bytes, &expectation(&identity)).unwrap();
     module(
         "app",
-        "use base Slot\nPayload has number in 0 to 16\nempty() Slot(Payload): .Empty\n",
+        "base use Slot\nPayload has number in 0 to 16\nempty() Slot(Payload): .Empty\n",
         &[&restored],
     );
 }

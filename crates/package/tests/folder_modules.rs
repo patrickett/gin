@@ -145,3 +145,24 @@ fn limits_cannot_exceed_what_the_checker_can_address() {
         Err(LoadError::LimitsInvalid { .. })
     ));
 }
+
+#[test]
+fn a_file_and_a_folder_of_one_name_are_refused() {
+    let (_root, package) = package(&[
+        ("memory.gin", "one() in 0 to 1: return 1\n"),
+        ("memory/pointer.gin", "two() in 0 to 1: return 1\n"),
+    ]);
+    let refused = package.load_module(&[], PackageLimits::default());
+    assert!(
+        matches!(&refused, Err(LoadError::FileAndFolder { module, .. }) if module == "app.memory"),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn each_file_carries_its_name() {
+    let (_root, package) = package(&[("a.gin", ""), ("b.gin", "")]);
+    let module = package.load_module(&[], PackageLimits::default()).unwrap();
+    let names: Vec<_> = module.files.iter().map(|f| f.name.as_deref()).collect();
+    assert_eq!(names, [Some("a"), Some("b")]);
+}

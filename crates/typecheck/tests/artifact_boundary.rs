@@ -77,7 +77,7 @@ fn parameter_indexes_are_checked_against_the_signature() {
     assert!(matches!(read(&bytes), Err(ArtifactError::Shape(_))));
     let valid = read(&write_artifact(&module(text), &identity()).unwrap()).unwrap();
     let importer =
-        parser::parse_strict("use base double\nanswer() in 0 to 18: return double(4)\n").unwrap();
+        parser::parse_strict("base use double\nanswer() in 0 to 18: return double(4)\n").unwrap();
     assert!(check_module("app", &importer, &[&valid], Limits::default()).is_ok());
 }
 
@@ -194,7 +194,7 @@ Box(element) has value element
 identity(element Type, value element) element: return value
 pack(element Type, value element) Box(element): return Box(value: value)
 unpack(element Type, boxed Box(element)) element:
-    Box(value) := boxed
+    boxed is Box(value)
     return value
 swap(element Type, values [element; 2]) [element; 2]:
     first: values.[0]
@@ -210,14 +210,14 @@ rebuild(element Type, slot Slot(element)) Slot(element):
     assert_eq!(write_artifact(&library, &identity()).unwrap(), bytes);
     let importer = parser::parse_strict(
         "\
-use base identity, pack, unpack, swap
+base use identity, pack, unpack, swap
 Number has value in 0 to 16
 observe(first in 0 to 16, second in 0 to 16) in 0 to 16 and = second:
     values: swap(Number, [Number(value: first), Number(value: second)])
     boxed: pack(Number, values.[0])
     remaining: values.[1]
-    Number(selected) := identity(Number, unpack(Number, boxed))
-    Number(other) := remaining
+    identity(Number, unpack(Number, boxed)) is Number(selected)
+    remaining is Number(other)
     return selected
 ",
     )
@@ -230,7 +230,7 @@ fn materialized_summary_outputs_have_the_layouts_dense_fields() {
     let text = "#unrestricted\nPair has\n  a in 0 to 9\n  b in 0 to 9\nf() Pair: return Pair(a: 1, b: 2)\n";
     let bytes = write_artifact(&module(text), &identity()).unwrap();
     let valid = read(&bytes).unwrap();
-    let importer = parser::parse_strict("use base f\ng() in 0 to 9: return f().b\n").unwrap();
+    let importer = parser::parse_strict("base use f\ng() in 0 to 9: return f().b\n").unwrap();
     assert!(check_module("app", &importer, &[&valid], Limits::default()).is_ok());
     for children in [vec![], vec![Node::Uint(1), Node::Uint(1), Node::Uint(2)]] {
         let mut artifact = decode_artifact(&bytes).unwrap();

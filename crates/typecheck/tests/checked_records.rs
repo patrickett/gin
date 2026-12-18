@@ -53,7 +53,7 @@ fn integer(value: i64) -> Evaluated {
 #[test]
 fn destructuring_a_known_construction_is_its_field() {
     let body = body(
-        "make() in 0 to 255:\n    Register(contents) := Register(contents: 7)\n    return contents\n",
+        "make() in 0 to 255:\n    Register(contents: 7) is Register(contents)\n    return contents\n",
         "make",
     )
     .expect("recorded");
@@ -66,7 +66,7 @@ fn destructuring_a_known_construction_is_its_field() {
 #[test]
 fn destructuring_an_unknown_record_reads_a_field() {
     let body = body(
-        "read(register Register) in 0 to 255:\n    Register(contents) := register\n    return contents\n",
+        "read(register Register) in 0 to 255:\n    register is Register(contents)\n    return contents\n",
         "read",
     )
     .expect("recorded");
@@ -79,7 +79,7 @@ fn destructuring_an_unknown_record_reads_a_field() {
 #[test]
 fn a_record_body_is_evaluated_on_a_record_argument() {
     let body = body(
-        "read(register Register) in 0 to 255:\n    Register(contents) := register\n    return contents\n",
+        "read(register Register) in 0 to 255:\n    register is Register(contents)\n    return contents\n",
         "read",
     )
     .unwrap();
@@ -97,7 +97,7 @@ fn a_record_body_is_evaluated_on_a_record_argument() {
 #[test]
 fn a_known_record_argument_folds_the_call() {
     let body = body(
-        "read(register Register) in 0 to 255:\n    Register(contents) := register\n    return contents\n\
+        "read(register Register) in 0 to 255:\n    register is Register(contents)\n    return contents\n\
          nine() in 0 to 255: return read(Register(contents: 9))\n",
         "nine",
     )
@@ -127,7 +127,7 @@ fn a_call_returning_a_known_record_folds_to_a_construction() {
 #[test]
 fn a_record_of_unknown_fields_is_built_not_folded() {
     let body = body(
-        "copy(register Register) Register:\n    Register(contents) := register\n    return Register(contents: contents)\n",
+        "copy(register Register) Register:\n    register is Register(contents)\n    return Register(contents: contents)\n",
         "copy",
     )
     .unwrap();
@@ -157,7 +157,7 @@ fn locals_name_nodes_and_shadow_parameters() {
 fn linearity_is_still_the_checkers_not_the_recorders() {
     for (text, error) in [
         (
-            "twice(register Register) in 0 to 510:\n    Register(a) := register\n    Register(b) := register\n    return a + b\n",
+            "twice(register Register) in 0 to 510:\n    register is Register(a)\n    register is Register(b)\n    return a + b\n",
             SourceCheckError::UseAfterMove,
         ),
         (
@@ -174,7 +174,7 @@ fn what_is_not_recorded_stays_unrecorded() {
     // A generic function is recorded as a template (see `template_bodies.rs`); what the recorder
     // still cannot represent, here a local annotated with a type parameter, stays unrecorded.
     let checked = check(
-        "Box(element) has value element\nunbox(element Type, box Box(element)) element:\n    Box(value) := box\n    return value\n",
+        "Box(element) has value element\nunbox(element Type, box Box(element)) element:\n    box is Box(value)\n    return value\n",
     )
     .unwrap();
     assert!(checked.bodies[0].is_some());

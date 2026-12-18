@@ -46,7 +46,7 @@ right_bound(value Value) RightBox(Value): RightBox(item: value)
 fn imported_composition_imports_its_component_closure() {
     let library = check("lib.ops", COMPONENTS, &[]).unwrap();
     let client = "\
-use lib.ops Arithmetic
+lib.ops use Arithmetic
 #unrestricted
 Value is in 0 to 9
 Value has Arithmetic
@@ -150,13 +150,13 @@ fn an_imported_provider_keeps_its_transitive_bounds_without_reimporting_the_comp
     let ops = check("lib.ops", COMPONENTS, &[]).unwrap();
     let provider = check(
         "lib.value",
-        "use lib.ops Arithmetic\n#unrestricted\nValue is in 0 to 9\nValue has Arithmetic\n",
+        "lib.ops use Arithmetic\n#unrestricted\nValue is in 0 to 9\nValue has Arithmetic\n",
         &[&ops],
     )
     .unwrap();
     check(
         "app",
-        "use lib.ops Left\nuse lib.value Value\nBox(element has Left) has item element\nhold(v Value) Box(Value): Box(item: v)\n",
+        "lib.ops use Left\nlib.value use Value\nBox(element has Left) has item element\nhold(v Value) Box(Value): Box(item: v)\n",
         &[&ops, &provider],
     ).unwrap();
 }

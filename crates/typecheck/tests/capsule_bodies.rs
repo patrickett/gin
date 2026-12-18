@@ -31,7 +31,7 @@ fn an_imported_call_with_known_arguments_is_its_value() {
     let library = module("lib", LIBRARY, &[]);
     let app = module(
         "app",
-        "use lib id\nuse lib double\n\
+        "lib use id\nlib use double\n\
          seven() in 0 to 16: return id(7)\n\
          nine() in 0 to 17: return double(4) + 1\n",
         &[&library],
@@ -51,7 +51,7 @@ fn an_imported_call_with_an_unknown_argument_stays_a_call() {
     let library = module("lib", LIBRARY, &[]);
     let app = module(
         "app",
-        "use lib id\nthrough(x in 0 to 16) in 0 to 16: return id(x)\n",
+        "lib use id\nthrough(x in 0 to 16) in 0 to 16: return id(x)\n",
         &[&library],
     );
     assert!(matches!(
@@ -76,7 +76,7 @@ fn a_callee_that_calls_its_own_module_is_evaluated_through_that_module() {
     );
     let app = module(
         "app",
-        "use lib twice\nr() in 0 to 32: return twice(4)\n",
+        "lib use twice\nr() in 0 to 32: return twice(4)\n",
         &[&library],
     );
     assert_eq!(
@@ -92,12 +92,12 @@ fn evaluation_stops_at_a_dependency_of_a_dependency() {
     let util = module("util", LIBRARY, &[]);
     let library = module(
         "lib",
-        "use util id\nwrap(x in 0 to 16) in 0 to 16: return id(x)\n",
+        "util use id\nwrap(x in 0 to 16) in 0 to 16: return id(x)\n",
         &[&util],
     );
     let app = module(
         "app",
-        "use lib wrap\nr() in 0 to 16: return wrap(3)\n",
+        "lib use wrap\nr() in 0 to 16: return wrap(3)\n",
         &[&library],
     );
     assert!(matches!(
@@ -110,7 +110,7 @@ fn evaluation_stops_at_a_dependency_of_a_dependency() {
 fn editing_a_body_changes_what_dependents_fold_to() {
     // The accepted cost of the rule: the signature is identical, only the body differs,
     // and the dependent's recorded value follows the body.
-    let call = "use lib five\nanswer() in 0 to 16: return five()\n";
+    let call = "lib use five\nanswer() in 0 to 16: return five()\n";
     let before = module("lib", "five() in 0 to 16: return 5\n", &[]);
     let after = module("lib", "five() in 0 to 16: return 6\n", &[]);
     assert_eq!(

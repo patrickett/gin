@@ -15,7 +15,7 @@ const TYPES: &str = "\
 Held has
     n in 0 to 9
     end(self):
-        Held(n) := self
+        self is Held(n)
         return
     count(self ref) in 0 to 9: return self.n
 
@@ -90,24 +90,24 @@ fn module(
 fn another_modules_private_record_is_narrowed_but_not_opened() {
     let library = module(
         "lib.span",
-        "Secret has\n    #private\n    n in 0 to 9\n    end(self):\n        Secret(n) := self\n        return\n\nMaybe is .Secret(Secret) or .None\n\nfind() Maybe: return .Secret(Secret(n: 1))\n",
+        "Secret has\n    #private\n    n in 0 to 9\n    end(self):\n        self is Secret(n)\n        return\n\nMaybe is .Secret(Secret) or .None\n\nfind() Maybe: return .Secret(Secret(n: 1))\n",
         &[],
     )
     .unwrap();
     // Narrowing needs no access to the representation.
-    let narrow = "use lib.span Secret, Maybe, find\nrun():\n    m: find()\n    when m is .Secret(s) then\n        s.end\n        return\n    return\n";
+    let narrow = "lib.span use Secret, Maybe, find\nrun():\n    m: find()\n    when m is .Secret(s) then\n        s.end\n        return\n    return\n";
     assert!(
         module("app", narrow, &[&library]).is_ok(),
         "{:?}",
         module("app", narrow, &[&library]).err()
     );
     // Taking it apart, or reading a field, still does.
-    let open = "use lib.span Secret, Maybe, find\nrun():\n    m: find()\n    when m is .Secret(s) then\n        Secret(n) := s\n        return\n    return\n";
+    let open = "lib.span use Secret, Maybe, find\nrun():\n    m: find()\n    when m is .Secret(s) then\n        s is Secret(n)\n        return\n    return\n";
     assert_eq!(
         module("app", open, &[&library]).map(|_| ()),
         Err(SourceCheckError::Privacy)
     );
-    let read = "use lib.span Secret, Maybe, find\nrun() in 0 to 9:\n    m: find()\n    when m is .Secret(s) then\n        n: s.n\n        s.end\n        return n\n    return 0\n";
+    let read = "lib.span use Secret, Maybe, find\nrun() in 0 to 9:\n    m: find()\n    when m is .Secret(s) then\n        n: s.n\n        s.end\n        return n\n    return 0\n";
     assert_eq!(
         module("app", read, &[&library]).map(|_| ()),
         Err(SourceCheckError::Privacy)

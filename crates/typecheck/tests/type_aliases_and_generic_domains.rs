@@ -26,7 +26,7 @@ fn an_alias_is_exported_and_imported() {
     let library = check("lib.types", &format!("{BASE}Bytes is [Byte; 4]\n"), &[]).unwrap();
     check(
         "app",
-        "use lib.types Bytes, Byte\nid(p Bytes) [Byte; 4]: return p\n",
+        "lib.types use Bytes, Byte\nid(p Bytes) [Byte; 4]: return p\n",
         &[&library],
     )
     .unwrap();

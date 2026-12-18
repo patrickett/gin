@@ -203,12 +203,12 @@ fn closing_a_document_clears_its_diagnostics() {
 #[test]
 fn editing_an_open_dependency_rechecks_importers_in_both_directions() {
     let dir = package(&[
-        ("main.gin", "use app.util five\nagain() in 0 to 3: five()\n"),
+        ("main.gin", "app.util use five\nagain() in 0 to 3: five()\n"),
         ("util/five.gin", UTIL),
     ]);
     let (main, util) = (file_uri(&dir, "main.gin"), file_uri(&dir, "util/five.gin"));
     let mut client = Client::initialized(&[]);
-    client.open(&main, "use app.util five\nagain() in 0 to 3: five()\n");
+    client.open(&main, "app.util use five\nagain() in 0 to 3: five()\n");
     assert_eq!(client.diagnostics(&main).len(), 1);
     client.open(&util, "five() in 0 to 3: 3\n");
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
@@ -448,7 +448,7 @@ fn file_uri(dir: &tempfile::TempDir, path: &str) -> String {
     uri(&dir.path().canonicalize().unwrap().join(path))
 }
 
-const MAIN: &str = "use app.util five\nagain() in 0 to 16: five()\n";
+const MAIN: &str = "app.util use five\nagain() in 0 to 16: five()\n";
 const UTIL: &str = "five() in 0 to 16: 5\n";
 
 #[test]
@@ -494,7 +494,7 @@ fn a_flaw_in_an_imported_module_is_published_for_that_file_and_unsaved_buffers_c
 
 #[test]
 fn a_flaw_in_the_importer_does_not_appear_on_the_imported_file() {
-    let bad_main = "use app.util five\nagain() in 0 to 3: five()\n";
+    let bad_main = "app.util use five\nagain() in 0 to 3: five()\n";
     let dir = package(&[("main.gin", bad_main), ("util/five.gin", UTIL)]);
     let (main, util) = (file_uri(&dir, "main.gin"), file_uri(&dir, "util/five.gin"));
     let mut client = Client::initialized(&[]);
@@ -517,7 +517,7 @@ fn go_to_definition_finds_declarations_in_the_file_the_module_and_through_import
     let dir = package(&[
         (
             "main.gin",
-            "use app.util five\nagain() in 0 to 16: five()\nlocal() in 0 to 16: again()\n",
+            "app.util use five\nagain() in 0 to 16: five()\nlocal() in 0 to 16: again()\n",
         ),
         ("util/five.gin", UTIL),
         ("sibling.gin", "other() in 0 to 16: 1\n"),
@@ -526,7 +526,7 @@ fn go_to_definition_finds_declarations_in_the_file_the_module_and_through_import
     let mut client = Client::initialized(&[]);
     client.open(
         &main,
-        "use app.util five\nagain() in 0 to 16: five()\nlocal() in 0 to 16: again()\n",
+        "app.util use five\nagain() in 0 to 16: five()\nlocal() in 0 to 16: again()\n",
     );
     let def = |client: &mut Client, line: u32, character: u32| {
         client.request("textDocument/definition", json!({"textDocument": {"uri": main}, "position": {"line": line, "character": character}}))
@@ -556,14 +556,14 @@ fn go_to_definition_finds_a_sibling_file_of_the_same_module() {
     let dir = package(&[
         (
             "main.gin",
-            "use app.util five\nagain() in 0 to 16: other()\n",
+            "app.util use five\nagain() in 0 to 16: other()\n",
         ),
         ("util/five.gin", UTIL),
         ("extra.gin", "other() in 0 to 16: 1\n"),
     ]);
     let main = file_uri(&dir, "main.gin");
     let mut client = Client::initialized(&[]);
-    client.open(&main, "use app.util five\nagain() in 0 to 16: other()\n");
+    client.open(&main, "app.util use five\nagain() in 0 to 16: other()\n");
     let reply = client.request(
         "textDocument/definition",
         json!({"textDocument": {"uri": main}, "position": {"line": 1, "character": 22}}),
@@ -747,5 +747,46 @@ fn a_nested_when_offers_a_rewrite_to_a_chain() {
     // On the header, outside the conditional, nothing is offered.
     let reply = client.request("textDocument/codeAction", at(1));
     assert_eq!(reply["result"], json!([]), "{reply}");
+    client.shutdown();
+}
+
+#[test]
+fn a_part_taken_apart_with_is_hovers_and_goes_to_its_binder() {
+    let types = "#unrestricted\nByte is in 0 to 255\n#unrestricted\nFlag is in 0 to 1\nPair has\n    left Byte\n    right Flag\n\n";
+    let by_place =
+        format!("{types}get(p Pair, k Byte) Byte:\n    p is Pair(a, _)\n    total : k\n    a\n");
+    let by_label = format!(
+        "{types}get(p Pair) Byte:\n    p is Pair(b: right, left)\n    total : b\n    left\n"
+    );
+    let mut client = Client::initialized(&[]);
+    let (_place_dir, place) = temp_file("place.gin", &by_place);
+    client.open(&place, &by_place);
+    assert_eq!(client.diagnostics(&place), Vec::<Value>::new());
+    let (_label_dir, label) = temp_file("label.gin", &by_label);
+    client.open(&label, &by_label);
+    assert_eq!(client.diagnostics(&label), Vec::<Value>::new());
+    let def = |client: &mut Client, uri: &str, line: u32, character: u32| {
+        client.request(
+            "textDocument/definition",
+            json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}),
+        )["result"]["range"]
+            .clone()
+    };
+    let at = |line: u32, start: u32| json!({"start": {"line": line, "character": start}, "end": {"line": line, "character": start + 1}});
+    // A part has the type of the field in its place, not the field's getter.
+    let a = hover_text(&client.hover(&place, 11, 4));
+    assert!(a.contains("a Byte") && !a.contains("a()"), "{a}");
+    assert_eq!(def(&mut client, &place, 11, 4), at(9, 14));
+    // A parameter goes to where it is written too.
+    assert_eq!(def(&mut client, &place, 10, 12), at(8, 12));
+    // A labelled part has the type of the field it names, wherever it is written.
+    let b = hover_text(&client.hover(&label, 10, 12));
+    assert!(b.contains("b Flag"), "{b}");
+    assert_eq!(def(&mut client, &label, 10, 12), at(9, 14));
+    // A bare part beside a labelled one is the field it names.
+    let left = hover_text(&client.hover(&label, 11, 4));
+    assert!(left.contains("left Byte"), "{left}");
+    // Negative control: on the statement that binds it, `p` is still the parameter.
+    assert_eq!(def(&mut client, &label, 9, 4), at(8, 4));
     client.shutdown();
 }

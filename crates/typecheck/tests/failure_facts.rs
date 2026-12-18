@@ -8,12 +8,12 @@ use typecheck::{
 
 fn fail(text: &str) -> SourceCheckFailure {
     let file = parser::parse_strict(text).expect("parses");
-    check_module_diagnostic("m", &file, &[], Limits::default()).expect_err("fails")
+    check_module_diagnostic("facts", &file, &[], Limits::default()).expect_err("fails")
 }
 
 fn hole_facts(text: &str) -> Vec<SourceFact> {
     let file = parser::parse_strict(text).expect("parses");
-    let module = check_module_diagnostic("m", &file, &[], Limits::default()).expect("checks");
+    let module = check_module_diagnostic("facts", &file, &[], Limits::default()).expect("checks");
     let notes: Vec<_> = module
         .checked()
         .notes
@@ -130,7 +130,7 @@ fn a_hole_before_any_guard_has_only_the_declared_domain() {
 fn other_notes_and_unlocated_failures_publish_no_facts() {
     let file =
         parser::parse_strict("Small is in 0 to 255\nSmall has finish(self): return\n").unwrap();
-    let module = check_module_diagnostic("m", &file, &[], Limits::default()).unwrap();
+    let module = check_module_diagnostic("facts", &file, &[], Limits::default()).unwrap();
     assert!(module.checked().notes.iter().all(|n| n.facts.is_empty()));
     // A failure before any expression is visited has no culprit.
     let failure = fail("Thing has\n    a in 0 to 3\n    a in 0 to 3\n");

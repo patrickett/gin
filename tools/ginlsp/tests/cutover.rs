@@ -20,7 +20,7 @@ fn path_dependency_buffers_recheck_importers_and_close_restores_disk_state() {
         "#settings\nmodule: 'library'\nversion: 1.0.0\n",
     )
     .unwrap();
-    let importing = "use library five\nagain() in 0 to 3: five()\n";
+    let importing = "library use five\nagain() in 0 to 3: five()\n";
     let on_disk = "five() in 0 to 9: 5\n";
     std::fs::write(app.join("main.gin"), importing).unwrap();
     std::fs::write(library.join("main.gin"), on_disk).unwrap();

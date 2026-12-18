@@ -632,10 +632,10 @@ mod tests {
             let bindings = concat!(
                 "  wide: make()\n",
                 "  boxed: Box(value: wide)\n",
-                "  Box(values) := boxed\n",
+                "  boxed is Box(values)\n",
             );
             let client = format!(
-                "use library Big, Flag, Box, make\nobserve() Flag:\n\
+                "library use Big, Flag, Box, make\nobserve() Flag:\n\
                  {bindings}{extraction}  seen Flag: when value is\n    .A then .Seen\n    .B then .Seen\n"
             );
             let source = parser::parse_strict(&format!("{client}  return seen\n")).unwrap();

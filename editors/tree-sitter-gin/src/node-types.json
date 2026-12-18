@@ -260,6 +260,21 @@
     }
   },
   {
+    "type": "bare_binders",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "field_binder",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "bare_sequence",
     "named": true,
     "fields": {},
@@ -986,10 +1001,6 @@
         },
         {
           "type": "unassigned_binding",
-          "named": true
-        },
-        {
-          "type": "use_statement",
           "named": true
         },
         {
@@ -1853,17 +1864,31 @@
     "fields": {
       "fields": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "argument_list",
+            "named": true
+          },
+          {
+            "type": "field_binders",
+            "named": true
+          }
+        ]
+      },
+      "lower": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
       },
       "type": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "case_name",
@@ -1875,6 +1900,16 @@
           },
           {
             "type": "type_identifier",
+            "named": true
+          }
+        ]
+      },
+      "upper": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
@@ -2071,6 +2106,55 @@
     "type": "empty_member_list",
     "named": true,
     "fields": {}
+  },
+  {
+    "type": "field_binder",
+    "named": true,
+    "fields": {
+      "field": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "type_identifier",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "type_identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "field_binders",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "field_binder",
+          "named": true
+        }
+      ]
+    }
   },
   {
     "type": "field_default",
@@ -2396,10 +2480,6 @@
           "named": true
         },
         {
-          "type": "use_statement",
-          "named": true
-        },
-        {
           "type": "when_expression",
           "named": true
         },
@@ -2428,25 +2508,6 @@
         },
         {
           "type": "unterminated_string",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "import_symbol",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": true,
-      "types": [
-        {
-          "type": "identifier",
-          "named": true
-        },
-        {
-          "type": "type_identifier",
           "named": true
         }
       ]
@@ -3645,37 +3706,6 @@
     }
   },
   {
-    "type": "module_import",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "identifier",
-          "named": true
-        },
-        {
-          "type": "import_symbol",
-          "named": true
-        },
-        {
-          "type": "path",
-          "named": true
-        },
-        {
-          "type": "string",
-          "named": true
-        },
-        {
-          "type": "type_identifier",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
     "type": "named_argument",
     "named": true,
     "fields": {
@@ -4542,21 +4572,6 @@
     }
   },
   {
-    "type": "path",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": true,
-      "types": [
-        {
-          "type": "identifier",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
     "type": "pattern",
     "named": true,
     "fields": {},
@@ -4678,10 +4693,6 @@
           "named": true
         },
         {
-          "type": "destructure_statement",
-          "named": true
-        },
-        {
           "type": "domain_expression",
           "named": true
         },
@@ -4743,6 +4754,10 @@
         },
         {
           "type": "unassigned_binding",
+          "named": true
+        },
+        {
+          "type": "use_statement",
           "named": true
         },
         {
@@ -6220,10 +6235,6 @@
           "named": true
         },
         {
-          "type": "destructure_statement",
-          "named": true
-        },
-        {
           "type": "domain_expression",
           "named": true
         },
@@ -6698,16 +6709,111 @@
   {
     "type": "use_statement",
     "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": true,
-      "types": [
-        {
-          "type": "module_import",
-          "named": true
-        }
-      ]
+    "fields": {
+      "fields": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "bare_binders",
+            "named": true
+          },
+          {
+            "type": "field_binders",
+            "named": true
+          }
+        ]
+      },
+      "module": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "case_name",
+            "named": true
+          },
+          {
+            "type": "cast_expression",
+            "named": true
+          },
+          {
+            "type": "compile_time_query",
+            "named": true
+          },
+          {
+            "type": "domain_expression",
+            "named": true
+          },
+          {
+            "type": "for_expression",
+            "named": true
+          },
+          {
+            "type": "format_string",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "index_expression",
+            "named": true
+          },
+          {
+            "type": "literal",
+            "named": true
+          },
+          {
+            "type": "member_expression",
+            "named": true
+          },
+          {
+            "type": "parenthesized_expression",
+            "named": true
+          },
+          {
+            "type": "range_expression",
+            "named": true
+          },
+          {
+            "type": "self_expression",
+            "named": true
+          },
+          {
+            "type": "self_type",
+            "named": true
+          },
+          {
+            "type": "sequence_literal",
+            "named": true
+          },
+          {
+            "type": "type_identifier",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "when_expression",
+            "named": true
+          },
+          {
+            "type": "while_expression",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -8046,10 +8152,6 @@
         },
         {
           "type": "unassigned_binding",
-          "named": true
-        },
-        {
-          "type": "use_statement",
           "named": true
         },
         {

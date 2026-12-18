@@ -50,7 +50,7 @@ pub(crate) fn fingerprint_besides_imports(source: &str, file: &SourceFile) -> St
     let items: Vec<_> = file
         .items
         .iter()
-        .filter(|item| !matches!(item.value, ast::Item::Import(_)))
+        .filter(|item| !matches!(item.value, ast::Item::Destructure(_)))
         .collect();
     fingerprint_of(source, file, format!("{items:?}"))
 }

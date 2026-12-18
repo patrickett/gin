@@ -3,14 +3,22 @@ use ast::SourceFile;
 use typecheck::{Limits, SourceCheckError, check_module_files, check_module_files_diagnostic};
 
 const CALLEE: &str = "five() in 0 to 16: return 5\n";
-const CALLER: &str = "use five\n\nagain() in 0 to 16: return five()\n";
+const CALLER: &str = "app.callee use five\n\nagain() in 0 to 16: return five()\n";
 
 fn files(texts: &[&str]) -> Vec<SourceFile> {
     texts
         .iter()
         .enumerate()
         .map(|(index, text)| {
-            parser::parse_strict_file(text, index as u32).expect("strict multi-file fixture")
+            let name = match *text {
+                CALLEE => "callee".to_owned(),
+                FAILURE => "failure".to_owned(),
+                _ => format!("file{index}"),
+            };
+            SourceFile {
+                name: Some(name),
+                ..parser::parse_strict_file(text, index as u32).expect("strict multi-file fixture")
+            }
         })
         .collect()
 }
@@ -48,6 +56,7 @@ fn duplicate_names_across_files_are_rejected_and_attributed_to_the_later_file() 
         "app",
         &files(&[CALLEE, "five() in 0 to 16: return 6\n"]),
         &[],
+        &[],
         Limits::default(),
     )
     .expect_err("one namespace cannot declare five twice");
@@ -61,6 +70,7 @@ fn unknown_names_are_attributed_to_the_file_that_wrote_them() {
     let failure = check_module_files_diagnostic(
         "app",
         &files(&[CALLEE, CALLER, "broken() in 0 to 16: return missing()\n"]),
+        &[],
         &[],
         Limits::default(),
     )
@@ -101,13 +111,15 @@ fn a_file_parsed_for_another_slot_is_rejected_rather_than_misread() {
 
 const FAILURE: &str = "#unrestricted\nFailure is .Overflow or .DivideByZero\n";
 const UNIMPORTED: &str = "#unrestricted\nOutcome is .Done or .Flaw(Failure)\n";
-const IMPORTED: &str = "use Failure\n\n#unrestricted\nOutcome is .Done or .Flaw(Failure)\n";
+const IMPORTED: &str =
+    "app.failure use Failure\n\n#unrestricted\nOutcome is .Done or .Flaw(Failure)\n";
 
 #[test]
 fn a_type_from_a_sibling_file_must_be_imported_by_name() {
     let failure = check_module_files_diagnostic(
         "app",
         &files(&[FAILURE, UNIMPORTED]),
+        &[],
         &[],
         Limits::default(),
     )
@@ -116,14 +128,14 @@ fn a_type_from_a_sibling_file_must_be_imported_by_name() {
     assert_eq!(failure.file, Some(1));
     assert!(failure.span.is_some());
     let detail = failure.detail.expect("the failure says what to import");
-    assert!(detail.contains("use Failure"), "{detail}");
+    assert!(detail.contains("app.failure use Failure"), "{detail}");
 }
 
 #[test]
 fn a_type_imported_from_a_sibling_file_resolves() {
     for order in [[FAILURE, IMPORTED], [IMPORTED, FAILURE]] {
         check_module_files("app", &files(&order), &[], Limits::default())
-            .expect("`use Failure` brings the sibling's type into this file");
+            .expect("`app.failure use Failure` brings the sibling's type into this file");
     }
 }
 
@@ -131,7 +143,11 @@ fn a_type_imported_from_a_sibling_file_resolves() {
 fn a_sibling_import_must_name_something_a_sibling_declares() {
     let failure = check_module_files_diagnostic(
         "app",
-        &files(&[FAILURE, "use Missing\n\nfive() in 0 to 16: return 5\n"]),
+        &files(&[
+            FAILURE,
+            "app.failure use Missing\n\nfive() in 0 to 16: return 5\n",
+        ]),
+        &[],
         &[],
         Limits::default(),
     )
@@ -146,13 +162,14 @@ fn a_function_from_a_sibling_file_must_be_imported_by_name() {
         "app",
         &files(&[CALLEE, "again() in 0 to 16: return five()\n"]),
         &[],
+        &[],
         Limits::default(),
     )
     .expect_err("five is declared in another file and never imported");
     assert_eq!(failure.error, SourceCheckError::UnknownName);
     assert_eq!(failure.file, Some(1));
     let detail = failure.detail.expect("the failure says what to import");
-    assert!(detail.contains("use five"), "{detail}");
+    assert!(detail.contains("app.callee use five"), "{detail}");
 }
 
 #[test]

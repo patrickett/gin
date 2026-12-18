@@ -126,7 +126,7 @@ fn an_argument_outside_its_domain_is_refused() {
 /// twice never reaches the interpreter, which has no run-time ownership check to fall back on.
 #[test]
 fn a_program_the_checker_rejects_is_never_run() {
-    let source = "Token has value in 0 to 9\n\nspend(t Token) in 0 to 9:\n    Token(a) := t\n    Token(b) := t\n    return a\n";
+    let source = "Token has value in 0 to 9\n\nspend(t Token) in 0 to 9:\n    t is Token(a)\n    t is Token(b)\n    return a\n";
     let error = Program::from_source(source).unwrap_err();
     assert!(
         matches!(&error, LoadError::Check(failure) if failure.error == SourceCheckError::UseAfterMove),

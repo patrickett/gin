@@ -34,6 +34,7 @@ fn collection_views_borrow_original_nodes_and_keep_written_recovery() {
     let expression = located(&mut spans, Expr::Select(Box::new(select)), 0, text.len());
     let item = located(&mut spans, Item::Expression(expression), 0, text.len());
     let file = SourceFile {
+        name: None,
         symbols: Default::default(),
         text: text.into(),
         span_table: spans,
@@ -108,6 +109,7 @@ fn raw_loop_binder_and_range_queries_do_not_create_outline_declarations() {
     );
     let item = located(&mut spans, Item::Expression(expression), 0, text.len());
     let file = SourceFile {
+        name: None,
         symbols: Default::default(),
         text: text.into(),
         span_table: spans,
@@ -154,6 +156,7 @@ fn raw_missing_for_do_has_a_borrowed_zero_width_keyword_view() {
     );
     let item = located(&mut spans, Item::Expression(expression), 0, text.len());
     let file = SourceFile {
+        name: None,
         symbols: Default::default(),
         text: text.into(),
         span_table: spans,

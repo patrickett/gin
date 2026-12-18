@@ -24,7 +24,7 @@ fn write_package(root: &Path, modules: usize, functions_per_module: usize) {
             ));
         }
         std::fs::write(root.join(&name).join("main.gin"), functions).unwrap();
-        imports.push_str(&format!("use app.{name} {name}\n"));
+        imports.push_str(&format!("app.{name} use {name}\n"));
         expression = format!("{name}({expression})");
     }
     std::fs::write(

@@ -1,4 +1,4 @@
-//! `lower to upper := domain of T`: the bounds a type declares, as numbers known at compile time.
+//! `domain of T is lower to upper`: the bounds a type declares, as numbers known at compile time.
 //! The compiler has no `.min` or `.max` of its own; those are library code (`range_values.rs`).
 //! The queries `#size(x)` and `#index_bits(x)` parse but are not defined; `#target` is, and has
 //! its own tests (`target_facts.rs`).
@@ -16,7 +16,7 @@ const BYTE: &str = "#unrestricted\nByte is in 0 to 255\n";
 #[test]
 fn the_declared_bounds_are_numbers() {
     let source = format!(
-        "{BYTE}\ntop() in 255 to 255:\n    _lower to upper := domain of Byte\n    return upper\nbottom() in 0 to 0:\n    lower to _upper := domain of Byte\n    return lower\n"
+        "{BYTE}\ntop() in 255 to 255:\n    domain of Byte is _lower to upper\n    return upper\nbottom() in 0 to 0:\n    domain of Byte is lower to _upper\n    return lower\n"
     );
     let checked = check(&source);
     assert!(checked.is_ok(), "{:?}", checked.err());
@@ -26,7 +26,7 @@ fn the_declared_bounds_are_numbers() {
 #[test]
 fn a_bound_is_exact() {
     let source = format!(
-        "{BYTE}\ntop() in 0 to 254:\n    _lower to upper := domain of Byte\n    return upper\n"
+        "{BYTE}\ntop() in 0 to 254:\n    domain of Byte is _lower to upper\n    return upper\n"
     );
     assert!(check(&source).is_err());
 }
@@ -34,7 +34,7 @@ fn a_bound_is_exact() {
 #[test]
 fn a_bound_takes_part_in_arithmetic_and_folds() {
     let source = format!(
-        "{BYTE}\nbelow() in 254 to 254:\n    _lower to upper := domain of Byte\n    return upper - 1\n"
+        "{BYTE}\nbelow() in 254 to 254:\n    domain of Byte is _lower to upper\n    return upper - 1\n"
     );
     let module = check(&source).expect("checks");
     let file = module.checked();
@@ -51,7 +51,7 @@ fn a_bound_takes_part_in_arithmetic_and_folds() {
 
 #[test]
 fn a_plain_range_has_bounds_too() {
-    let source = "#unrestricted\nSmall is in -3 to 40\n\nhigh() in 40 to 40:\n    _lower to upper := domain of Small\n    return upper\nlow() in -3 to -3:\n    lower to _upper := domain of Small\n    return lower\n";
+    let source = "#unrestricted\nSmall is in -3 to 40\n\nhigh() in 40 to 40:\n    domain of Small is _lower to upper\n    return upper\nlow() in -3 to -3:\n    domain of Small is lower to _upper\n    return lower\n";
     let checked = check(source);
     assert!(checked.is_ok(), "{:?}", checked.err());
 }
@@ -67,7 +67,7 @@ fn the_compiler_has_no_min_or_max() {
 
 #[test]
 fn a_type_without_a_range_has_no_bounds() {
-    let source = "Pair has\n    a in 0 to 9\n\nbad() in 0 to 9:\n    _lower to upper := domain of Pair\n    return upper\n";
+    let source = "Pair has\n    a in 0 to 9\n\nbad() in 0 to 9:\n    domain of Pair is _lower to upper\n    return upper\n";
     assert!(check(source).is_err());
 }
 
@@ -87,7 +87,7 @@ fn the_bound_queries_are_gone() {
 #[test]
 fn an_end_is_discarded_with_an_underscore() {
     let source = format!(
-        "{BYTE}\ntop() in 255 to 255:\n    _ to upper := domain of Byte\n    return upper\n"
+        "{BYTE}\ntop() in 255 to 255:\n    domain of Byte is _ to upper\n    return upper\n"
     );
     let checked = check(&source);
     assert!(checked.is_ok(), "{:?}", checked.err());
@@ -95,7 +95,7 @@ fn an_end_is_discarded_with_an_underscore() {
 
 #[test]
 fn a_written_range_is_taken_apart_too() {
-    let source = "f() in 14 to 14:\n    lower to upper := 5 to 9\n    return lower + upper\n";
+    let source = "f() in 14 to 14:\n    5 to 9 is lower to upper\n    return lower + upper\n";
     let checked = check(source);
     assert!(checked.is_ok(), "{:?}", checked.err());
 }

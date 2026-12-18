@@ -1,5 +1,5 @@
-use app.arm64 CallerSaved, Nothing, One, Two, Word, branch_link, printf_two, sort_two, write_hello
-use app.modes Mode, callback
+app.arm64 use CallerSaved, Nothing, One, Two, Word, branch_link, printf_two, sort_two, write_hello
+app.modes use Mode, callback
 
 -- The C functions this library reaches, and the Gin function C calls back, each named once.
 #unrestricted

@@ -54,7 +54,7 @@ fn repeated_matches_on_a_scalar_alias_cannot_disagree() {
 #[test]
 fn numeric_outcomes_remain_correlated_through_an_imported_classifier() {
     let library = check("library.bits", CLASSIFIER, &[]).unwrap();
-    let client = "use library.bits Bit, classify
+    let client = "library.bits use Bit, classify
 identity(index in 0 to 1) in 0 to 1: return index
 observe(index in 0 to 1) in 0 to 1 and = index:
     saved: index
@@ -90,7 +90,7 @@ compare_one(second in 0 to 1) Relation:
 #[test]
 fn aliased_actual_arguments_must_satisfy_all_callee_guards_jointly() {
     let library = check("library.relation", RELATION, &[]).unwrap();
-    let client = "use library.relation Relation, compare
+    let client = "library.relation use Relation, compare
 same(index in 0 to 1) in 0 to 1:
     result: compare(index, index)
     return when result is
@@ -221,12 +221,12 @@ fn numeric_guards_survive_an_intermediate_checked_module() {
     let bits = check("library.bits", CLASSIFIER, &[]).unwrap();
     let bridge = check(
         "library.bridge",
-        "use library.bits Bit, classify\nforward(index in 0 to 1) Bit: return classify(index)\n",
+        "library.bits use Bit, classify\nforward(index in 0 to 1) Bit: return classify(index)\n",
         &[&bits],
     )
     .unwrap();
-    let client = "use library.bits Bit
-use library.bridge forward
+    let client = "library.bits use Bit
+library.bridge use forward
 observe(index in 0 to 1) in 0 to 1 and = index:
     return when forward(index) is
         .Zero then 0
@@ -240,17 +240,17 @@ fn guards_on_scalar_fields_remap_to_the_actual_callers_scalar_identity() {
     let bits = check("library.bits", CLASSIFIER, &[]).unwrap();
     let bridge = check(
         "library.wrapped",
-        "use library.bits Bit, classify
+        "library.bits use Bit, classify
 Wrapper has index in 0 to 1
 forward(wrapper Wrapper) Bit:
-    Wrapper(index) := wrapper
+    wrapper is Wrapper(index)
     return classify(index)
 ",
         &[&bits],
     )
     .unwrap();
-    let client = "use library.bits Bit
-use library.wrapped Wrapper, forward
+    let client = "library.bits use Bit
+library.wrapped use Wrapper, forward
 observe(index in 0 to 1) in 0 to 1 and = index:
     return when forward(Wrapper(index)) is
         .Zero then 0
@@ -275,9 +275,9 @@ identity(element Type, value element) element: return value
     let library = check("library.fields", source, &[]).unwrap();
     for value in ["zero", "wrap(0)", "identity(Wrapper, zero)"] {
         let client = format!(
-            "use library.fields Wrapper, zero, wrap, identity
+            "library.fields use Wrapper, zero, wrap, identity
 echo in 0 to 1 and = 0:
-    Wrapper(index) := {value}
+    {value} is Wrapper(index)
     return when index is
         0 then 0
         1 then 1

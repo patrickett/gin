@@ -10,8 +10,8 @@ fn import_cycle_fails_without_producing_an_artifact() {
     )
     .unwrap();
     for (module, source) in [
-        ("a", "use app.b two\none() in 0 to 1: return two()\n"),
-        ("b", "use app.a one\ntwo() in 0 to 1: return one()\n"),
+        ("a", "app.b use two\none() in 0 to 1: return two()\n"),
+        ("b", "app.a use one\ntwo() in 0 to 1: return one()\n"),
     ] {
         std::fs::create_dir(directory.path().join(module)).unwrap();
         std::fs::write(directory.path().join(module).join("main.gin"), source).unwrap();

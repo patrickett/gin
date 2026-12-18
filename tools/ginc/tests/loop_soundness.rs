@@ -40,7 +40,7 @@ fn a_possibly_skipped_loop_does_not_hide_a_linear_obligation() {
         ("n in 0 to 100", "for i in 1 to n do"),
     ] {
         let source = format!(
-            "Token has\nf({parameters}, t Token):\n    {head}\n        Token := t\n\
+            "Token has\nf({parameters}, t Token):\n    {head}\n        t is Token()\n\
              \x20       return\n    return\n"
         );
         let invalid = check(&source);
@@ -49,7 +49,7 @@ fn a_possibly_skipped_loop_does_not_hide_a_linear_obligation() {
             String::from_utf8_lossy(&invalid.stdout).contains("source-check-unconsumed"),
             "{invalid:?}"
         );
-        let valid = check(&source.replace("\n    return\n", "\n    Token := t\n    return\n"));
+        let valid = check(&source.replace("\n    return\n", "\n    t is Token()\n    return\n"));
         assert!(valid.status.success(), "{valid:?}");
     }
 }

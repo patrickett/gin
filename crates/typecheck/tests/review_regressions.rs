@@ -10,7 +10,7 @@ fn check(
         .enumerate()
         .map(|(index, text)| parser::parse_strict_file(text, index as u32).unwrap())
         .collect();
-    check_module_files_diagnostic(name, &files, dependencies, Limits::default())
+    check_module_files_diagnostic(name, &files, dependencies, &[], Limits::default())
 }
 
 #[test]
@@ -19,7 +19,7 @@ fn imported_empty_cases_accept_linear_type_arguments() {
     let body = "Payload has number in 0 to 16\nempty() Slot(Payload): .Empty\n";
     check("local", &[&format!("{union}{body}")], &[]).unwrap();
     let library = check("lib", &[union], &[]).unwrap();
-    check("app", &[&format!("use lib Slot\n{body}")], &[&library]).unwrap();
+    check("app", &[&format!("lib use Slot\n{body}")], &[&library]).unwrap();
 }
 
 #[test]
@@ -50,8 +50,8 @@ fn distinct_alias_imports_conflict_in_both_orders() {
     )
     .unwrap();
     for text in [
-        "use left Pointer\nuse right Pointer\n",
-        "use right Pointer\nuse left Pointer\n",
+        "left use Pointer\nright use Pointer\n",
+        "right use Pointer\nleft use Pointer\n",
     ] {
         assert_eq!(
             check("app", &[text], &[&left, &right]).unwrap_err().error,
@@ -68,8 +68,8 @@ fn repeated_imports_of_constants_and_aliases_are_idempotent() {
         &[],
     )
     .unwrap();
-    let first = "use lib answer, Pointer\na(p Pointer) Pointer: p\nx() in 5 to 5: answer\n";
-    let second = "use lib answer, Pointer\nb(p Pointer) Pointer: p\ny() in 5 to 5: answer\n";
+    let first = "lib use answer, Pointer\na(p Pointer) Pointer: p\nx() in 5 to 5: answer\n";
+    let second = "lib use answer, Pointer\nb(p Pointer) Pointer: p\ny() in 5 to 5: answer\n";
     check("app", &[first, second], &[&library]).unwrap();
 }
 
@@ -80,7 +80,7 @@ fn equal_constants_from_different_modules_still_conflict() {
     assert_eq!(
         check(
             "app",
-            &["use left answer\nuse right answer\n"],
+            &["left use answer\nright use answer\n"],
             &[&left, &right]
         )
         .unwrap_err()
@@ -92,14 +92,14 @@ fn equal_constants_from_different_modules_still_conflict() {
 #[test]
 fn dependency_imports_are_visible_only_in_the_importing_file() {
     let library = check("lib", &["five() in 0 to 16: 5\n"], &[]).unwrap();
-    let first = "use lib five\na() in 0 to 16: five()\n";
+    let first = "lib use five\na() in 0 to 16: five()\n";
     let second = "b() in 0 to 16: five()\n";
     let failure = check("app", &[first, second], &[&library]).unwrap_err();
     assert_eq!(failure.error, SourceCheckError::UnknownName);
     assert_eq!(failure.file, Some(1));
     check(
         "app",
-        &[first, &format!("use lib five\n{second}")],
+        &[first, &format!("lib use five\n{second}")],
         &[&library],
     )
     .unwrap();
@@ -111,7 +111,7 @@ fn shared_transitive_imports_retain_each_function_once() {
     for index in 0usize..24 {
         let mut source = String::new();
         for previous in index.saturating_sub(2)..index {
-            source.push_str(&format!("use m{previous} f{previous}\n"));
+            source.push_str(&format!("m{previous} use f{previous}\n"));
         }
         source.push_str(&format!("f{index}(x in 0 to 9) in 0 to 9: x\n"));
         let dependencies: Vec<_> = modules.iter().skip(index.saturating_sub(2)).collect();
@@ -126,16 +126,16 @@ fn shared_transitive_imports_retain_each_function_once() {
 fn independently_checked_modules_with_the_same_name_keep_distinct_functions() {
     let first = check("base", &["f() in 0 to 9: 1\n"], &[]).unwrap();
     let second = check("base", &["f() in 0 to 9: 2\n"], &[]).unwrap();
-    let left = check("left", &["use base f\nleft() in 0 to 9: f()\n"], &[&first]).unwrap();
+    let left = check("left", &["base use f\nwest() in 0 to 9: f()\n"], &[&first]).unwrap();
     let right = check(
         "right",
-        &["use base f\nright() in 0 to 9: f()\n"],
+        &["base use f\neast() in 0 to 9: f()\n"],
         &[&second],
     )
     .unwrap();
     let app = check(
         "app",
-        &["use left left\nuse right right\ntotal() in 3 to 3: left() + right()\n"],
+        &["left use west\nright use east\ntotal() in 3 to 3: west() + east()\n"],
         &[&left, &right],
     )
     .unwrap();
@@ -148,14 +148,14 @@ fn a_shared_function_keeps_its_body_when_also_imported_directly() {
     let base = check("base", &["identity(x in 0 to 8) in 0 to 8: x\nincrement(x in 0 to 8) in 1 to 9: identity(x) + 1\n"], &[]).unwrap();
     let left = check(
         "left",
-        &["use base increment\nidentity(x in 0 to 8) in 1 to 9: increment(x)\n"],
+        &["base use increment\nidentity(x in 0 to 8) in 1 to 9: increment(x)\n"],
         &[&base],
     )
     .unwrap();
     for dependencies in [[&left, &base], [&base, &left]] {
         let app = check(
             "app",
-            &["use left identity\nuse base increment\nanswer() in 1 to 9: increment(5)\n"],
+            &["left use identity\nbase use increment\nanswer() in 1 to 9: increment(5)\n"],
             &dependencies,
         )
         .unwrap();

@@ -1,4 +1,4 @@
-use core.ops Bounded
+core.ops use Bounded
 
 --- A number wide enough to name every byte the target can reach.
 #unrestricted

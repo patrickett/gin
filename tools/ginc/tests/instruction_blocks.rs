@@ -9,7 +9,7 @@ use std::process::{Command, Output};
 const TARGET: &str = include_str!("instruction_blocks/arm64.gin");
 const LIBC: &str = include_str!("instruction_blocks/libc.gin");
 const MODES: &str = include_str!("instruction_blocks/modes.gin");
-const IMPORTS: &str = "use app.libc hello, numbers, sorted, put, both\nuse app.modes Mode\n";
+const IMPORTS: &str = "app.libc use hello, numbers, sorted, put, both\napp.modes use Mode\n";
 
 /// The package every test builds: the target, the C library, a module of unions, and `main`.
 fn lay_out(root: &std::path::Path, main: &str, libc: &str) {

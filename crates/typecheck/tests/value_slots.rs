@@ -7,9 +7,9 @@ use typecheck::{
 
 const LIBRARY: &str = include_str!("../examples/value-slots.gin");
 const CLIENT: &str = include_str!("../examples/value-slots-client.gin");
-const IMPORTS: &str = "use example.slots EmptySlot, FullSlot, Extracted, SlotPair
-use example.slots empty_slot, fill_slot, take_slot, replace_slot
-use example.slots empty_pair, put_left, put_right, take_left, take_right, finish_empty_pair
+const IMPORTS: &str = "example.slots use EmptySlot, FullSlot, Extracted, SlotPair
+example.slots use empty_slot, fill_slot, take_slot, replace_slot
+example.slots use empty_pair, put_left, put_right, take_left, take_right, finish_empty_pair
 ";
 
 fn check(
@@ -85,7 +85,7 @@ fn a_slot_and_its_extracted_payload_cannot_be_owned_twice() {
     );
     rejects(
         "bad(element Type, slot FullSlot(element)) FullSlot(element):
-    Extracted(value, empty) := take_slot(element, slot)
+    take_slot(element, slot) is Extracted(value, empty)
     filled: fill_slot(element, empty, value)
     return fill_slot(element, empty_slot, value)
 ",
@@ -102,7 +102,7 @@ fn neither_an_occupied_slot_nor_an_extracted_value_can_be_abandoned() {
     );
     rejects(
         "bad(element Type, slot FullSlot(element)) EmptySlot:
-    Extracted(value, empty) := take_slot(element, slot)
+    take_slot(element, slot) is Extracted(value, empty)
     return empty
 ",
         SourceCheckError::Unconsumed,
@@ -119,7 +119,7 @@ Replaced(element) has
     next FullSlot(element)
 replace(element Type, previous element, next element) Replaced(element):
     slot: fill_slot(element, empty_slot, previous)
-    Extracted(old, updated) := replace_slot(element, slot, next)
+    replace_slot(element, slot, next) is Extracted(old, updated)
     return Replaced(previous: old, next: updated)
 "
     );
@@ -133,7 +133,7 @@ replace(element Type, previous element, next element) Replaced(element):
     assert_eq!(error, SourceCheckError::UseAfterMove);
     rejects(
         "bad(element Type, slot FullSlot(element), next element) FullSlot(element):
-    Extracted(old, updated) := replace_slot(element, slot, next)
+    replace_slot(element, slot, next) is Extracted(old, updated)
     return updated
 ",
         SourceCheckError::Unconsumed,
@@ -155,11 +155,11 @@ fn replacement_old_and_updated_outputs_preserve_their_distinct_identities() {
 Scalar has value in 0 to 16
 observe(previous in 0 to 16, next in 0 to 16) in 0 to 16 and = {expected}:
     slot: fill_slot(Scalar, empty_slot, Scalar(value: previous))
-    Extracted(old, updated) := replace_slot(Scalar, slot, Scalar(value: next))
-    Extracted(new, empty) := take_slot(Scalar, updated)
-    EmptySlot := empty
-    Scalar(old_number) := old
-    Scalar(new_number) := new
+    replace_slot(Scalar, slot, Scalar(value: next)) is Extracted(old, updated)
+    take_slot(Scalar, updated) is Extracted(new, empty)
+    empty is EmptySlot()
+    old is Scalar(old_number)
+    new is Scalar(new_number)
     return {returned}
 "
         );
@@ -211,9 +211,9 @@ Scalar has
     value in 0 to 16
 observe(value in 0 to 16) in 0 to 16 and = value:
     pair: cycle(Scalar, Scalar(value: value), Scalar(value: 0))
-    Values(first, second) := pair
-    Scalar(returned) := first
-    Scalar(other) := second
+    pair is Values(first, second)
+    first is Scalar(returned)
+    second is Scalar(other)
     return returned
 ";
 
@@ -235,14 +235,14 @@ fn zero_field_nominal_payloads_still_have_to_be_accounted_for() {
         "{CLIENT}
 Marker has
 finish:
-    Values(first, second) := cycle(Marker, Marker, Marker)
-    Marker := first
-    Marker := second
+    cycle(Marker, Marker, Marker) is Values(first, second)
+    first is Marker()
+    second is Marker()
     return
 "
     );
     check("example.client", &source, &[&library]).unwrap();
-    let changed = source.replace("    Marker := second\n", "");
+    let changed = source.replace("    second is Marker()\n", "");
     assert_ne!(changed, source);
     let error = check("example.client", &changed, &[&library]).unwrap_err();
     assert_eq!(error, SourceCheckError::Unconsumed);
@@ -312,12 +312,12 @@ fn cells_roundtrip(capacity: usize, mask: u8) -> String {
     let result = ty.replacen('(', "(\n        ", 1);
     let mut source = format!("roundtrip(element Type,\n          cells {ty}) {result}:\n");
     if capacity == 0 {
-        source.push_str("    Cells0 := cells\n    return Cells0\n");
+        source.push_str("    cells is Cells0()\n    return Cells0\n");
         return source;
     }
     let names: Vec<_> = (0..capacity).map(|i| format!("slot_{i}")).collect();
     source.push_str(&format!(
-        "    Cells{capacity}({}) := cells\n",
+        "    cells is Cells{capacity}({})\n",
         names.join(", ")
     ));
     let mut fields = Vec::new();
@@ -326,7 +326,7 @@ fn cells_roundtrip(capacity: usize, mask: u8) -> String {
             fields.push(format!("slot_{index}: slot_{index}"));
         } else {
             source.push_str(&format!(
-                "    Extracted(value_{index}, empty_{index}) := take_slot(element, slot_{index})\n"
+                "    take_slot(element, slot_{index}) is Extracted(value_{index}, empty_{index})\n"
             ));
             source.push_str(&format!(
                 "    restored_{index}: fill_slot(element, empty_{index}, value_{index})\n"

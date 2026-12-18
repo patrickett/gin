@@ -18,11 +18,11 @@ fn source(untouched: usize) -> String {
     text.push_str("        .Empty then .Empty\n");
     text.push_str("        .Full(value) then .Full(value)\n");
     text.push_str("forward(element Type, buffer Buffer(element)) Buffer(element):\n");
-    text.push_str("    Buffer(target");
+    text.push_str("    buffer is Buffer(target");
     for index in 0..untouched {
         write!(text, ", rest{index}").unwrap();
     }
-    text.push_str(") := buffer\n");
+    text.push_str(")\n");
     text.push_str("    return Buffer(target: rebuild(element, target)");
     for index in 0..untouched {
         write!(text, ", rest{index}").unwrap();
@@ -123,7 +123,7 @@ fn impossible_callee_outcomes_do_not_inspect_forwarded_slots() {
                 .replace("index in 0 to 1, slot", "index Index, slot")
                 .replace(
                     "    return when index is\n",
-                    "    Index(number) := index\n    return when number is\n",
+                    "    index is Index(number)\n    return when number is\n",
                 )
         );
         for text in [&direct, &nested] {
@@ -148,7 +148,7 @@ fn impossible_imported_outcomes_do_not_force_sibling_choices() {
             &text[conditional..],
         );
         let client = format!(
-            "use library.guards Slot, conditional\n{}{}",
+            "library.guards use Slot, conditional\n{}{}",
             &text[buffer..rebuild],
             &text[forward..conditional],
         );
@@ -159,7 +159,7 @@ fn impossible_imported_outcomes_do_not_force_sibling_choices() {
 }
 
 const OBSERVER: &str = "
-use library.slots Slot, Buffer, forward
+library.slots use Slot, Buffer, forward
 Scalar has number in 0 to 16
 filled(element Type, value element) Slot(element): return .Full(value)
 vacant(element Type) Slot(element): return .Empty
@@ -173,16 +173,16 @@ observe(selected in 0 to 16, untouched in 0 to 16) in 0 to 16 and = untouched:
         rest4: vacant(Scalar),
         rest5: vacant(Scalar)
     )
-    Buffer(target, rest0, rest1, rest2, rest3, rest4, rest5) := forward(Scalar, before)
-    .Full(selected_value) := target
-    .Full(untouched_value) := rest0
-    Scalar(selected_number) := selected_value
-    Scalar(untouched_number) := untouched_value
-    .Empty := rest1
-    .Empty := rest2
-    .Empty := rest3
-    .Empty := rest4
-    .Empty := rest5
+    forward(Scalar, before) is Buffer(target, rest0, rest1, rest2, rest3, rest4, rest5)
+    target is .Full(selected_value)
+    rest0 is .Full(untouched_value)
+    selected_value is Scalar(selected_number)
+    untouched_value is Scalar(untouched_number)
+    rest1 is .Empty
+    rest2 is .Empty
+    rest3 is .Empty
+    rest4 is .Empty
+    rest5 is .Empty
     return untouched_number
 ";
 

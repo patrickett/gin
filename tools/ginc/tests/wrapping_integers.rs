@@ -10,7 +10,7 @@ use typecheck::{
 };
 
 const BYTES: &str = "\
-use core.ops WrappingArithmetic, ArithmeticFailure
+core.ops use WrappingArithmetic, ArithmeticFailure
 
 #unrestricted, #wrap
 Byte is in 0 to 255

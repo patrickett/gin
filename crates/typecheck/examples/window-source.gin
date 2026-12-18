@@ -11,9 +11,9 @@ make_window(element Type, payload element,
     return Window(payload: payload, lower: lower, upper: upper)
 
 rebuild_window(element Type, window Window(element)) Window(element):
-    Window(payload, lower, upper) := window
+    window is Window(payload, lower, upper)
     return Window(payload: payload, lower: lower, upper: upper)
 
 take_window(element Type, window Window(element)) element:
-    Window(payload, lower, upper) := window
+    window is Window(payload, lower, upper)
     return payload

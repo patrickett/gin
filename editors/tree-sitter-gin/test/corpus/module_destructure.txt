@@ -1,0 +1,175 @@
+==================
+a module's names are taken with use
+==================
+
+core.memory.pointer use Address, Pointer
+core.memory.slot use Empty
+lib.util use fiver: five, Six
+run() in 0 to 9: app.math.double(lib.util.five())
+
+---
+
+(source_file
+  (use_statement
+    module: (member_expression
+      base: (member_expression
+        base: (identifier)
+        field: (identifier))
+      field: (identifier))
+    fields: (bare_binders
+      (field_binder
+        name: (type_identifier))
+      (field_binder
+        name: (type_identifier))))
+  (use_statement
+    module: (member_expression
+      base: (member_expression
+        base: (identifier)
+        field: (identifier))
+      field: (identifier))
+    fields: (bare_binders
+      (field_binder
+        name: (type_identifier))))
+  (use_statement
+    module: (member_expression
+      base: (identifier)
+      field: (identifier))
+    fields: (bare_binders
+      (field_binder
+        name: (identifier)
+        field: (identifier))
+      (field_binder
+        name: (type_identifier))))
+  (bind_statement
+    name: (identifier)
+    (parameters)
+    return_type: (in_range_type
+      (range_type
+        (number)
+        (number)))
+    value: (call_expression
+      function: (member_expression
+        base: (member_expression
+          base: (identifier)
+          field: (identifier))
+        field: (identifier))
+      arguments: (argument_list
+        (call_expression
+          function: (member_expression
+            base: (member_expression
+              base: (identifier)
+              field: (identifier))
+            field: (identifier))
+          arguments: (argument_list))))))
+
+==================
+a value is taken apart with is, by name or as its type
+==================
+
+f(p Pair) in 0 to 9:
+    p is (a, b)
+    p is (x)
+    p is Pair(left, right: r)
+    a
+
+---
+
+(source_file
+  (bind_statement
+    name: (identifier)
+    (parameters
+      (parameter
+        name: (identifier)
+        type: (tag
+          (type_identifier))))
+    return_type: (in_range_type
+      (range_type
+        (number)
+        (number)))
+    value: (block_body
+      (destructure_statement
+        value: (identifier)
+        fields: (field_binders
+          (field_binder
+            name: (identifier))
+          (field_binder
+            name: (identifier))))
+      (destructure_statement
+        value: (identifier)
+        fields: (field_binders
+          (field_binder
+            name: (identifier))))
+      (destructure_statement
+        value: (identifier)
+        type: (type_identifier)
+        fields: (argument_list
+          (identifier)
+          (named_argument
+            name: (identifier)
+            value: (identifier))))
+      (identifier))))
+
+==================
+a call's parenthesis stays on the line of its name
+==================
+
+x := f (1)
+y := g(
+    1,
+    2)
+
+---
+
+(source_file
+  (bind_statement
+    name: (identifier)
+    value: (call_expression
+      function: (identifier)
+      arguments: (argument_list
+        (literal
+          (number)))))
+  (bind_statement
+    name: (identifier)
+    value: (call_expression
+      function: (identifier)
+      arguments: (argument_list
+        (literal
+          (number))
+        (literal
+          (number))))))
+
+==================
+a case and the ends of a range are taken apart with is
+==================
+
+f(slot Slot) in 0 to 9:
+    slot is .Full(v)
+    domain of Byte is lower to _upper
+    lower
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (tag
+          (type_identifier))))
+    (in_range_type
+      (range_type
+        (number)
+        (number)))
+    (block_body
+      (destructure_statement
+        (identifier)
+        (case_name)
+        (argument_list
+          (identifier)))
+      (destructure_statement
+        (domain_expression
+          (type_identifier))
+        (identifier)
+        (identifier))
+      (identifier))))

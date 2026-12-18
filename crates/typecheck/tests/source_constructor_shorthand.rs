@@ -39,7 +39,7 @@ fn shorthand_matches_field_names_not_argument_positions() {
             "Pair has left in 0 to 16, right in 0 to 16
 read(left in 0 to 16, right in 0 to 16) in 0 to 16 and = left:
     pair: Pair({arguments})
-    Pair(first, second) := pair
+    pair is Pair(first, second)
     return first
 "
         );
@@ -185,7 +185,7 @@ make(element Type, value element) Secret(element): return Secret(value)
     let source = parser::parse_strict(text).unwrap();
     let library = check_module("library.secret", &source, &[], Limits::default()).unwrap();
     let client = parser::parse_strict(
-        "use library.secret Secret
+        "library.secret use Secret
 bad(element Type, value element) Secret(element): return Secret(value)
 ",
     )

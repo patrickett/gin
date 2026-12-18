@@ -159,7 +159,7 @@ fn numeric_cases_reuse_root_local_nested_and_then_block_continuations() {
         "        local := when other is\n",
         "            0 then Zero\n",
         "            1 then One\n",
-        "        Empty := slot\n",
+        "        slot is Empty()\n",
         "        return when other is\n",
         "            0 then Zero\n",
         "            1 then local\n",

@@ -20,7 +20,7 @@ seven() Digit: return 7
 ";
 
 const APP: &str = "\
-use lib Digit, Pair, double, pick, seven
+lib use Digit, Pair, double, pick, seven
 twice() in 0 to 18: return double(seven())
 same(d Digit) Digit: return pick(Digit, d)
 total(d Digit) in 0 to 18: return double(d)
@@ -107,7 +107,7 @@ fn element_borrows_and_their_result_abi_round_trip_through_artifacts() {
     let (library, main) = include_str!("mutable_element_borrow/main.gin")
         .split_once("set_first")
         .unwrap();
-    let app_text = format!("use lib Cell, first\n\nset_first{main}");
+    let app_text = format!("lib use Cell, first\n\nset_first{main}");
     let library = check("lib", library, &[]);
     let app = check("app", &app_text, &[&library]);
     let from_source = ginc::lower_capsules(&[&library, &app], 1).unwrap();

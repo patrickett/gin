@@ -38,7 +38,7 @@ fn scalar_record_construction_does_not_currently_require_a_memory_resource() {
 
     let descriptors = check("storage.boundary", DESCRIPTORS, &[]).unwrap();
     let without_acquisition = LIBRARY.replace(
-        "    Extent(base, size) := acquire(bytes)\n",
+        "    acquire(bytes) is Extent(base, size)\n",
         "    base: 0\n    size: bytes\n",
     );
     assert_ne!(without_acquisition, LIBRARY);
@@ -103,12 +103,12 @@ fn an_existing_nominal_child_can_be_packed_taken_and_repacked_across_calls() {
 fn packing_a_nominal_child_does_not_leave_another_owner_at_the_call_site() {
     let descriptors = check("storage.boundary", DESCRIPTORS, &[]).unwrap();
     let library = check("example.buffers", NOMINAL_LIBRARY, &[&descriptors]).unwrap();
-    let client = "use storage.boundary Extent, relinquish
-use example.buffers wrap, release
-duplicate(storage Extent):
-    buffer: wrap(storage)
+    let client = "storage.boundary use Extent, relinquish
+example.buffers use wrap, release
+duplicate(extent Extent):
+    buffer: wrap(extent)
     release(buffer)
-    relinquish(storage)
+    relinquish(extent)
     return
 ";
     let error = check("example.client", client, &[&descriptors, &library]).unwrap_err();
@@ -119,7 +119,7 @@ duplicate(storage Extent):
 fn a_taken_nominal_child_cannot_be_abandoned_as_a_temporary() {
     let descriptors = check("storage.boundary", DESCRIPTORS, &[]).unwrap();
     let library = check("example.buffers", NOMINAL_LIBRARY, &[&descriptors]).unwrap();
-    let client = "use example.buffers Buffer, take
+    let client = "example.buffers use Buffer, take
 abandon(buffer Buffer):
     take(buffer)
     return
@@ -132,8 +132,8 @@ abandon(buffer Buffer):
 fn putting_a_fabricated_descriptor_in_an_owned_field_does_not_prove_allocation() {
     let descriptors = check("storage.boundary", DESCRIPTORS, &[]).unwrap();
     let library = check("example.buffers", NOMINAL_LIBRARY, &[&descriptors]).unwrap();
-    let client = "use storage.boundary Extent
-use example.buffers wrap, release
+    let client = "storage.boundary use Extent
+example.buffers use wrap, release
 fabricate(base in 0 to 65535, bytes in 1 to 64):
     buffer: wrap(Extent(base: base, bytes: bytes))
     release(buffer)
@@ -147,12 +147,12 @@ fabricate(base in 0 to 65535, bytes in 1 to 64):
 #[test]
 fn structural_unpack_and_rebuild_prove_only_descriptor_accounting() {
     let descriptors = check("storage.boundary", DESCRIPTORS, &[]).unwrap();
-    let client = "use storage.boundary Extent
-strip(storage Extent):
-    Extent(base, bytes) := storage
+    let client = "storage.boundary use Extent
+strip(extent Extent):
+    extent is Extent(base, bytes)
     return
-rebuild(storage Extent) Extent:
-    Extent(base, bytes) := storage
+rebuild(extent Extent) Extent:
+    extent is Extent(base, bytes)
     return Extent(base: base, bytes: bytes)
 ";
     // Neither accepted body describes ending or reattaching physical backing.

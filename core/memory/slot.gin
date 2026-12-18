@@ -1,4 +1,4 @@
-use Address, Pointer
+core.memory.pointer use Address, Pointer
 
 --- Room for one `element` at an address, with nothing in it.
 Empty(element) has
@@ -18,7 +18,7 @@ Taken(element) has
 --- Stores `value` in the room.
 #unchecked
 fill(element Type, slot Empty(element), value element) Full(element):
-    Empty(address) := slot
+    slot is Empty(address)
     base: address
     region: base as mut [element; 1]
     region.[0] :: value
@@ -27,7 +27,7 @@ fill(element Type, slot Empty(element), value element) Full(element):
 --- Takes the stored value out, leaving the room empty.
 #unchecked
 take(element Type, slot Full(element)) Taken(element):
-    Full(address) := slot
+    slot is Full(address)
     base: address
     region: base as mut [element; 1]
     Taken(value: deref region.[0], slot: Empty(address: address))

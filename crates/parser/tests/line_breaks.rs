@@ -387,7 +387,7 @@ fn after_a_token_that_introduces_a_body_a_deeper_line_is_the_body() {
 }
 
 #[test]
-fn members_after_has_and_use_stay_members() {
+fn members_after_has_stay_members() {
     let file = parser::parse_strict("T has Copy\n    x Int\n    y Int\n").unwrap();
     let Item::Type(declaration) = &file.items[0].value else {
         panic!("type")
@@ -408,11 +408,6 @@ fn members_after_has_and_use_stay_members() {
         "T has Copy and\n    Numeric\n    x Int\n",
         "T has Copy and Numeric\n    x Int\n",
     );
-    same_as_one_line(
-        "use math\n    add\n    sub as subtract\n",
-        "use math\n    add\n    sub as subtract\n",
-    );
-    assert!(!parse("use math\n    add\n    sub as subtract\nvalue := 1\n").flawed);
 }
 
 #[test]

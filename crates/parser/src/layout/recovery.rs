@@ -119,7 +119,6 @@ impl<'tokens> RecoveryIndex<'tokens> {
         match self.tokens[index].value {
             Token::Return
             | Token::Private
-            | Token::Use
             | Token::If
             | Token::When
             | Token::While

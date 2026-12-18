@@ -28,7 +28,7 @@ fn workspace() -> tempfile::TempDir {
     write(
         root,
         "app/main.gin",
-        "use lib.util five\n#entry\nstart() in 0 to 255: return five()\n",
+        "lib.util use five\n#entry\nstart() in 0 to 255: return five()\n",
     );
     directory
 }

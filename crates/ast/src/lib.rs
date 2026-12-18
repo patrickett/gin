@@ -24,11 +24,11 @@ mod annotation;
 mod collection;
 mod domain;
 mod expr;
-mod import;
 mod item;
 mod query;
 mod symbols;
 mod type_prefix;
+mod visit;
 
 use std::sync::Arc;
 
@@ -40,12 +40,11 @@ pub use collection::{
 pub use domain::{DomainBase, Refinement, RefinementPredicate, TypeDomain};
 pub use expr::{
     Argument, AssignStatement, BinaryOperator, Block, ChainArm, ChainExpression, ClauseItem,
-    ConditionalExpression, Contract, DestructureStatement, ElseBranch, Expr, Expression, Guard,
-    IsTest, LiteralKind, MatchArm, MatchExpression, MatchPattern, PatternFields,
-    RangeDestructureStatement, ReturnStatement, Statement, Transition, UnaryOperator,
-    VariantPattern, WhenIsStatement, WhenStatement,
+    ConditionalExpression, Contract, DestructurePattern, DestructureStatement, ElseBranch, Expr,
+    Expression, Guard, IsTest, LiteralKind, MatchArm, MatchExpression, MatchPattern, PatternFields,
+    ReturnStatement, Statement, Transition, UnaryOperator, VariantPattern, WhenIsStatement,
+    WhenStatement,
 };
-pub use import::{Import, ImportEntry, ImportMember, ImportSource};
 pub use item::{
     Binding, BindingConvention, BindingOperator, BindingValue, Convention, ExtraResult,
     FieldAttribute, Item, Parameter, ResultAlternative, TypeBody, TypeDeclaration, TypeMember,
@@ -81,6 +80,10 @@ pub struct SourceFile {
     pub comments: Vec<Spanned<CommentKind>>,
     /// Every identifier's spelling, interned, reachable from its token's span.
     pub symbols: FileSymbols,
+    /// The file's name in its module's directory, without `.gin`: `pointer` for
+    /// `core/memory/pointer.gin`, which another file of the module names as `core.memory.pointer`.
+    /// `None` for text that was not read from a module's directory.
+    pub name: Option<String>,
 }
 
 /// Comment spelling comes from its span, including the comment introducer.

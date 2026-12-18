@@ -10,7 +10,7 @@ use ginfmt::{Options, format, print_unverified};
 /// Inputs that are valid but badly laid out, by hand.
 const MESSY: &[&str] = &[
     "run: -- trailing on a header\n    x: 1 -- after a binding\n    return x -- last\n",
-    "use  core.io   print_int,read_int\n\n\n\nrun:\n\tprint_int( 1 )   --tabs\n\treturn 0\n",
+    "core.io   use  (  print_int,read_int )\n\n\n\nrun:\n\tprint_int( 1 )   --tabs\n\treturn 0\n",
     "Box has\n  value element   -- field\n  count   Int\n  take(self) element: return self.value\n",
     "f(a Int,\n      b Int) Int:\n  -- why\n  return a+b -- sum\n",
 ];
@@ -183,14 +183,15 @@ fn b_control_a_printer_that_breaks_the_syntax_is_rejected() {
 #[test]
 fn c_comments_are_neither_lost_nor_reordered_nor_moved_among_the_code() {
     for input in corpus() {
-        check_comments(&input.text, &fmt(&input.text))
+        let ordered = ginfmt::with_ordered_imports(&input.text).unwrap();
+        check_comments(&ordered, &fmt(&input.text))
             .unwrap_or_else(|e| panic!("{}: {e}", input.name));
     }
 }
 
 const COMMENTED: &str = "\
 -- first
-use core.io print_int
+core.io use print_int
 
 run: -- trailing
     -- inside
@@ -361,9 +362,9 @@ fn long_variants() -> Vec<(&'static str, String)> {
             ),
         ),
         (
-            "use members",
+            "module members",
             format!(
-                "use core.slice {}\n",
+                "core.slice use ({})\n",
                 (0..9)
                     .map(|n| format!("Member{n}WithALongishName"))
                     .collect::<Vec<_>>()

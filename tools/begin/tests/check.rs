@@ -151,7 +151,7 @@ version: 1.0.0
     fs::write(dependency.join("lib.gin"), "five() in 0 to 9: return 5\n").unwrap();
     fs::write(
         package.join("main.gin"),
-        "use support five\nvalue() in 0 to 9: return five()\n",
+        "support use five\nvalue() in 0 to 9: return five()\n",
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_begin"))
@@ -284,7 +284,7 @@ version: 1.0.0
     .unwrap();
     fs::write(
         dir.path().join("main.gin"),
-        "use support Thing\nvalue: Thing.First\n",
+        "support use Thing\nvalue: Thing.First\n",
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_begin"))

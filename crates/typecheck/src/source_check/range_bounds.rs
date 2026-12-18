@@ -1,10 +1,10 @@
-//! Ranges as type arguments, and taking one apart: `lower to upper := range`.
+//! Ranges as type arguments, and taking one apart: `range is lower to upper`.
 //!
 //! The compiler knows no `.min` or `.max` of its own for a user type: `domain of T` and
 //! `a to b` are range values, a type argument takes one (`Range(domain of Byte)`), and the
-//! library writes `min` and `max` itself. The one primitive it offers for that is the pattern
-//! a range is written as: `lower to upper := domain of Byte` binds the integers the range
-//! starts and ends at, known at check time, like `#target.register_bits`.
+//! library writes `min` and `max` itself. The one primitive it offers for that is taking the
+//! range apart: `domain of Byte is lower to upper` binds the integers the range starts and ends
+//! at, known at check time.
 //!
 //! Inside a generic body `r` is not known, so each end is some value of `r` (it is in the
 //! range). A function whose whole body takes one end of a range parameter is marked, so a call
@@ -79,24 +79,30 @@ impl<'a> Checker<'a> {
         Ok(SourceType::Integer { lower, upper })
     }
 
-    /// `lower to upper := range`: the two ends of a range, each bound to its name. The range is
+    /// `range is lower to upper`: the two ends of a range, each bound to its name. The range is
     /// a type (`domain of Byte`, `1 to 9`, a type parameter), so both ends are known while
     /// compiling; of a type parameter each is some value of it.
     pub(super) fn range_ends(
         &mut self,
-        pattern: &'a RangeDestructureStatement,
+        pattern: &'a DestructureStatement,
         parent: SpanId,
     ) -> Result<()> {
-        self.child(parent, pattern.lower.span_id)?;
-        self.child(parent, pattern.to_keyword)?;
-        self.child(parent, pattern.upper.span_id)?;
-        self.child(parent, pattern.operator.span_id)?;
+        let (lower, upper) = pattern.ends().ok_or(SourceCheckError::Malformed)?;
+        if let Expr::Name(name) = &pattern.subject().value
+            && self.local_position(name)?.is_some()
+        {
+            let detail = format!(
+                "`{name} is lower to upper` takes apart a range, which is a type; a value is taken apart by its case or its fields, `{name} is (a, b)`"
+            );
+            return Err(self.explain(SourceCheckError::Unsupported, detail));
+        }
         self.child(parent, pattern.value.span_id)?;
-        self.token(pattern.to_keyword, "to")?;
-        self.token(pattern.operator.span_id, ":=")?;
+        self.child(parent, pattern.keyword)?;
+        self.child(parent, pattern.pattern.span_id)?;
+        self.token(pattern.keyword, "is")?;
         self.charge(4)?;
         let scope = self.generic_scope();
-        let ty = self.resolve_type(&pattern.value, &scope)?;
+        let ty = self.resolve_type(pattern.subject(), &scope)?;
         // A declared domain stands for the range it holds.
         let ty = match self.domain_bounds_of(ty) {
             Some((lower, upper)) => SourceType::Integer { lower, upper },
@@ -122,13 +128,13 @@ impl<'a> Checker<'a> {
             }
             other => {
                 let detail = format!(
-                    "`lower to upper :=` takes a range apart, but this is {}",
+                    "`lower to upper` takes a range apart, but this is {}",
                     self.type_phrase(other)
                 );
                 return Err(self.explain(SourceCheckError::Type, detail));
             }
         };
-        for (name, end) in [&pattern.lower, &pattern.upper].into_iter().zip(ends) {
+        for (name, end) in [lower, upper].into_iter().zip(ends) {
             let name = self.name(name)?;
             if name != "_" {
                 self.insert(name, end)?;
@@ -179,10 +185,11 @@ impl<'a> Checker<'a> {
     /// The end of a range parameter a function body answers with, when it does nothing else.
     pub(super) fn bound_query_of(&self, binding: &Binding) -> Option<BoundQuery> {
         let expression = &binding.value.as_ref()?.expression;
-        // `_lower to upper := r` then `upper`: one end of a range parameter, and nothing else.
+        // `r is _lower to upper` then `upper`: one end of a range parameter, and nothing else.
         if let Expr::Block(block) = &expression.value
             && let [taken, answered] = block.statements.as_slice()
-            && let Statement::RangeDestructure(pattern) = &taken.value
+            && let Statement::Destructure(pattern) = &taken.value
+            && let Some((lower, upper)) = pattern.ends()
         {
             let (Statement::Expression(answer)
             | Statement::Return(ReturnStatement {
@@ -195,8 +202,8 @@ impl<'a> Checker<'a> {
                 return None;
             };
             let upper = match answer {
-                name if *name == pattern.upper.value => true,
-                name if *name == pattern.lower.value => false,
+                name if *name == upper.value => true,
+                name if *name == lower.value => false,
                 _ => return None,
             };
             let Expr::Name(parameter) = &pattern.value.value else {
@@ -225,4 +232,15 @@ impl<'a> Checker<'a> {
         let bound = if query.upper { upper } else { lower };
         Some(Value::integer(bound, bound))
     }
+}
+
+/// `domain of Byte is lower to upper` or `1 to 9 is lower to upper`: the ends of what is written
+/// as a range. A type parameter, `r is lower to upper`, is a range too, known only once resolved.
+pub(super) fn range_shaped(statement: &DestructureStatement) -> bool {
+    statement.ends().is_some()
+        && match &statement.subject().value {
+            Expr::Unary { operator, .. } => operator.value == UnaryOperator::DomainOf,
+            Expr::Range { .. } => true,
+            _ => false,
+        }
 }

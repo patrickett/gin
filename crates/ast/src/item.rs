@@ -1,12 +1,13 @@
 use crate::{
-    Annotation, Contract, Expression, Import, Name, ParameterConvention, SpanId, Spanned,
-    TypeDomain,
+    Annotation, Contract, DestructureStatement, Expression, Name, ParameterConvention, SpanId,
+    Spanned, TypeDomain,
 };
 
 /// One top-level source occurrence. No item is merged or indexed by name here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
-    Import(Box<Import>),
+    /// `core.memory use Region, carve`: names taken from a module.
+    Destructure(Box<DestructureStatement>),
     Binding(Box<Binding>),
     Type(Box<TypeDeclaration>),
     Expression(Expression),

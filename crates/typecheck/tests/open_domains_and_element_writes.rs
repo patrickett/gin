@@ -61,7 +61,7 @@ fn a_linear_domain_keeps_its_number_private() {
 #[test]
 fn a_where_clause_reads_a_domain_field_as_its_number() {
     let record = format!(
-        "{OFF}Buf has\n    length Off\n\n    release(self):\n        Buf(length) := self\n        return\n\n"
+        "{OFF}Buf has\n    length Off\n\n    release(self):\n        self is Buf(length)\n        return\n\n"
     );
     let body = "        buffer.length :: buffer.length + 1\n        return\n";
     check(&format!(
@@ -159,7 +159,7 @@ fn the_array_must_be_held_exclusively() {
 
 #[test]
 fn a_linear_element_is_not_dropped_by_a_write() {
-    let linear = "Token has\n    number in 0 to 3\n\n    release(self):\n        Token(number) := self\n        return\n\n";
+    let linear = "Token has\n    number in 0 to 3\n\n    release(self):\n        self is Token(number)\n        return\n\n";
     assert_eq!(
         check(&format!(
             "{linear}put(a mut [Token; 4], i in 0 to 3, t Token):\n    a.[i] :: t\n    return\n"
@@ -171,7 +171,7 @@ fn a_linear_element_is_not_dropped_by_a_write() {
 #[test]
 fn a_write_through_a_mut_view_of_a_field_leaves_other_fields_alone() {
     let record = format!(
-        "{BYTES}#unrestricted\nOff is in 0 to 1024\n\nBuf has\n    bytes [Byte; 8]\n    length Off\n\n    release(self):\n        Buf(bytes, length) := self\n        return\n\n"
+        "{BYTES}#unrestricted\nOff is in 0 to 1024\n\nBuf has\n    bytes [Byte; 8]\n    length Off\n\n    release(self):\n        self is Buf(bytes, length)\n        return\n\n"
     );
     check(&format!(
         "{record}    put(buffer mut Self, value Byte):\n        storage: mut buffer.bytes\n        storage.[3] :: value\n        buffer.length :: 5\n        return\n"

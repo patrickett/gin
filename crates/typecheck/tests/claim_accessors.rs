@@ -129,7 +129,7 @@ Cell has
     #[test]
     fn an_accessor_is_exported_with_its_type() {
         let library = module("lib.cell", LIBRARY, &[]).unwrap();
-        let app = "use lib.cell Cell\nHolder has\n    cell Cell where cell.used_count = 1\nneed(c Cell where c.used_count = 3): return\nmain(): return\n";
+        let app = "lib.cell use Cell\nHolder has\n    cell Cell where cell.used_count = 1\nneed(c Cell where c.used_count = 3): return\nmain(): return\n";
         assert!(module("app", app, &[&library]).is_ok());
     }
 
@@ -137,13 +137,13 @@ Cell has
     fn across_modules_a_private_field_a_non_accessor_and_a_wrong_value_are_refused() {
         let library = module("lib.cell", LIBRARY, &[]).unwrap();
         let private =
-            "use lib.cell Cell\nHolder has\n    cell Cell where cell.used = 1\nmain(): return\n";
+            "lib.cell use Cell\nHolder has\n    cell Cell where cell.used = 1\nmain(): return\n";
         assert_eq!(
             module("app", private, &[&library]).map(|_| ()),
             Err(SourceCheckError::Privacy)
         );
         let method =
-            "use lib.cell Cell\nHolder has\n    cell Cell where cell.shifted = 1\nmain(): return\n";
+            "lib.cell use Cell\nHolder has\n    cell Cell where cell.shifted = 1\nmain(): return\n";
         assert_eq!(
             module("app", method, &[&library]).map(|_| ()),
             Err(SourceCheckError::Unsupported)

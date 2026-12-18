@@ -268,9 +268,12 @@ fn open_list(piece: &Piece, width: usize) -> Option<Vec<Piece>> {
         .collect();
     let all = pairs(&piece.cells);
     let depth = depths(&piece.cells);
+    // `core.memory use Region, carve`: the names a line takes from a module.
+    let taken = |open: usize| open > 0 && piece.cells[open - 1].kind == K::Use;
     let list_like = |open: usize| {
         piece.cells[open].kind == K::BracketOpen
             || (open > 0 && operand_end(piece.cells[open - 1].kind))
+            || taken(open)
     };
     // `#name(...)` takes its argument on the same line.
     let directive = |open: usize| open >= 2 && piece.cells[open - 2].kind == K::Pound;
@@ -413,20 +416,6 @@ fn split_after(piece: &Piece, commas: &[usize], levels: usize) -> Vec<Piece> {
     out
 }
 
-/// `use a X, Y, Z`: a member per line after the first.
-fn use_list(piece: &Piece) -> Option<Vec<Piece>> {
-    if piece.cells.first()?.kind != K::Use {
-        return None;
-    }
-    let depth = depths(&piece.cells);
-    let commas: Vec<usize> = (0..piece.cells.len().saturating_sub(1))
-        .filter(|&at| {
-            depth[at] == 0 && piece.cells[at].kind == K::Comma && !is_comment(&piece.cells[at + 1])
-        })
-        .collect();
-    (!commas.is_empty()).then(|| split_after(piece, &commas, 1))
-}
-
 /// `where a, b, c:` (the claims run to the `:` that opens the body): a claim per line after the
 /// first. `where (a, b) or`: the claims of a result variant inside the parentheses.
 // TODO(header-layout): after parser support lands, keep the complete header on one line when
@@ -492,7 +481,6 @@ fn step(piece: &Piece, width: usize) -> Option<Vec<Piece>> {
     };
     conditional(piece)
         .or_else(|| declaration(piece))
-        .or_else(|| use_list(piece))
         .or_else(|| if where_first { where_list(piece) } else { None })
         .or_else(|| open_list(piece, width))
         .or_else(|| where_list(piece))

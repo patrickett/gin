@@ -7,7 +7,7 @@ use typecheck::{Limits, SourceCheckError};
 
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
 const UTIL: &str = "five() in 0 to 16: return 5\n";
-const MAIN: &str = "use app.util five\nagain() in 0 to 16: return five()\n";
+const MAIN: &str = "app.util use five\nagain() in 0 to 16: return five()\n";
 
 fn package(files: &[(&str, &str)]) -> (tempfile::TempDir, Package) {
     let root = tempfile::tempdir().unwrap();
@@ -56,15 +56,15 @@ fn a_shared_dependency_is_loaded_once() {
     let (_root, package) = package(&[
         (
             "main.gin",
-            "use app.a one\nuse app.b two\nuse app.util five\n",
+            "app.a use one\napp.b use two\napp.util use five\n",
         ),
         (
             "a/a.gin",
-            "use app.util five\none() in 0 to 16: return five()\n",
+            "app.util use five\none() in 0 to 16: return five()\n",
         ),
         (
             "b/b.gin",
-            "use app.util five\ntwo() in 0 to 16: return five()\n",
+            "app.util use five\ntwo() in 0 to 16: return five()\n",
         ),
         ("util/five.gin", UTIL),
     ]);
@@ -87,9 +87,9 @@ fn a_missing_module_folder_is_a_load_error() {
 #[test]
 fn an_import_cycle_names_its_path() {
     let (_root, package) = package(&[
-        ("main.gin", "use app.a one\n"),
-        ("a/a.gin", "use app.b two\n"),
-        ("b/b.gin", "use app.a one\n"),
+        ("main.gin", "app.a use one\n"),
+        ("a/a.gin", "app.b use two\n"),
+        ("b/b.gin", "app.a use one\n"),
     ]);
     let Err(PackageError::Graph(GraphError::Cycle { path })) = check(&package) else {
         panic!("expected a cycle");
@@ -99,7 +99,7 @@ fn an_import_cycle_names_its_path() {
 
 #[test]
 fn a_module_importing_itself_is_a_cycle() {
-    let (_root, package) = package(&[("main.gin", "use app one\n")]);
+    let (_root, package) = package(&[("main.gin", "app use one\n")]);
     let Err(PackageError::Graph(GraphError::Cycle { path })) = check(&package) else {
         panic!("expected a cycle");
     };
@@ -108,7 +108,7 @@ fn a_module_importing_itself_is_a_cycle() {
 
 #[test]
 fn modules_outside_the_package_are_rejected() {
-    let (_root, package) = package(&[("main.gin", "use other.util five\n")]);
+    let (_root, package) = package(&[("main.gin", "other.util use five\n")]);
     assert!(matches!(
         check(&package),
         Err(PackageError::Graph(GraphError::ForeignModule { .. }))
@@ -118,7 +118,7 @@ fn modules_outside_the_package_are_rejected() {
 #[test]
 fn an_unknown_name_is_attributed_to_its_module_and_file() {
     let (_root, package) = package(&[
-        ("main.gin", "use app.util missing\n"),
+        ("main.gin", "app.util use missing\n"),
         ("util/five.gin", UTIL),
     ]);
     let Err(PackageError::Check {
@@ -137,7 +137,7 @@ fn an_unknown_name_is_attributed_to_its_module_and_file() {
 #[test]
 fn too_many_modules_fail_before_loading_them_all() {
     let (_root, package) = package(&[
-        ("main.gin", "use app.a one\nuse app.b two\n"),
+        ("main.gin", "app.a use one\napp.b use two\n"),
         ("a/a.gin", UTIL),
         ("b/b.gin", UTIL),
     ]);
@@ -169,7 +169,7 @@ fn the_root_module_owns_the_entry_and_dependencies_may_not() {
     let (_kept, opened) = package(&[
         (
             "main.gin",
-            "use app.util five\n#entry\nstart() in 0 to 16: return five()\n",
+            "app.util use five\n#entry\nstart() in 0 to 16: return five()\n",
         ),
         ("util/five.gin", UTIL),
     ]);
@@ -179,7 +179,7 @@ fn the_root_module_owns_the_entry_and_dependencies_may_not() {
     let (_kept, opened) = package(&[
         (
             "main.gin",
-            "use app.util five\nagain() in 0 to 16: return five()\n",
+            "app.util use five\nagain() in 0 to 16: return five()\n",
         ),
         ("util/five.gin", "#entry\nfive() in 0 to 16: return 5\n"),
     ]);

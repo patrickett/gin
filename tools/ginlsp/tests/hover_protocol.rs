@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
-const MAIN: &str = "use app.util five\nagain() in 0 to 16: return five()\n";
+const MAIN: &str = "app.util use five\nagain() in 0 to 16: return five()\n";
 const UTIL: &str = "five() in 0 to 16: return 5\n";
 
 fn temp_file(name: &str, text: &str) -> (tempfile::TempDir, String) {
@@ -363,7 +363,7 @@ fn imported_hover_and_local_values_follow_unsaved_dependency_edits() {
 
 #[test]
 fn sibling_and_dependency_constants_and_aliases_hover_without_leaking_names() {
-    let main_text = "use answer\nuse app.util Pointer, Byte\npick(p Pointer) Pointer: p\nvalue() in 0 to 9: answer\n";
+    let main_text = "app.answer use answer\napp.util use Pointer, Byte\npick(p Pointer) Pointer: p\nvalue() in 0 to 9: answer\n";
     let util_text = "#unrestricted\nByte is in 0 to 9\nPointer is [Byte; 2]\nsecret := 8\n";
     let dir = package(&[
         ("main.gin", main_text),
@@ -377,7 +377,7 @@ fn sibling_and_dependency_constants_and_aliases_hover_without_leaking_names() {
     client.open(&answer, "answer := 7\n");
     assert!(hover_text(&client.hover(&main, 3, 22)).contains("7"));
     assert!(hover_text(&client.hover(&main, 2, 9)).contains("Pointer"));
-    assert!(hover_text(&client.hover(&main, 1, 28)).contains("Byte"));
+    assert!(hover_text(&client.hover(&main, 1, 22)).contains("Byte"));
     let invalid = format!("{main_text}hidden() in 0 to 9: secret\n");
     client.change(&main, 2, &invalid);
     assert_eq!(client.hover(&main, 4, 21)["result"], Value::Null);

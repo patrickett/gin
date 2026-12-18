@@ -206,7 +206,7 @@ score(value Shape) in 0 to 1:
     Case {
         label: "library_arms",
         source: "\
-use lib.util Small, above, below, nonzero
+lib.util use Small, above, below, nonzero
 
 #unrestricted
 Command is .Read(at Small) or .Write(at Small) or .Seek(at Small) or .Close
@@ -241,7 +241,7 @@ nonzero(n Small) in 0 to 1: when n = 0 then 0 else 1
     Case {
         label: "library_twice",
         source: "\
-use lib.util Small, above, below, nonzero
+lib.util use Small, above, below, nonzero
 
 #unrestricted
 Command is .Read(at Small) or .Write(at Small) or .Seek(at Small) or .Close
@@ -276,7 +276,7 @@ nonzero(n Small) in 0 to 1: when n = 0 then 0 else 1
     Case {
         label: "library_chain",
         source: "\
-use lib.util Small, above, below, nonzero
+lib.util use Small, above, below, nonzero
 
 #unrestricted
 Command is .Read(at Small) or .Write(at Small) or .Seek(at Small) or .Close

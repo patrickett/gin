@@ -62,7 +62,7 @@ fn defining_reconstruction_and_existing_owned_transfers_are_supported() {
 fn foreign_fully_public_reconstruction_is_supported() {
     let library = library();
     let client = format!(
-        "use demo.representation Public\n{ADDRESS}{}",
+        "demo.representation use Public\n{ADDRESS}{}",
         read("read", "Public")
     );
     accepts("app.public", &client, &[&library]);
@@ -73,7 +73,7 @@ fn an_accepted_read_makes_a_value_of_a_type_with_private_fields() {
     let library = library();
     for target in ["Region", "Account"] {
         let client = format!(
-            "use demo.representation {target}\n{ADDRESS}{}",
+            "demo.representation use {target}\n{ADDRESS}{}",
             read("forge", target)
         );
         accepts("app.forge", &client, &[&library]);
@@ -85,7 +85,7 @@ fn private_construction_still_rejects_while_existing_values_can_be_wrapped() {
     let library = library();
     rejects(
         "app.construct",
-        "use demo.representation Address, Region\n\
+        "demo.representation use Address, Region\n\
          forge(address Address) Region: return Region(address: address)\n",
         &[&library],
         SourceCheckError::Privacy,
@@ -97,7 +97,7 @@ fn private_construction_still_rejects_while_existing_values_can_be_wrapped() {
 fn an_unused_type_argument_is_not_an_embedded_private_representation() {
     let library = library();
     let client = format!(
-        "use demo.representation Region\n{ADDRESS}\
+        "demo.representation use Region\n{ADDRESS}\
          Phantom(element) has stamp in 0 to 16\n{}",
         read("read", "Phantom(Region)")
     );
@@ -107,7 +107,7 @@ fn an_unused_type_argument_is_not_an_embedded_private_representation() {
 #[test]
 fn already_owned_private_children_still_move_exactly_once() {
     let library = library();
-    let declarations = "use demo.representation Region\n\
+    let declarations = "demo.representation use Region\n\
                         Outer has inner Region\n";
     let duplicate = format!(
         "{declarations}bad(region Region) (Outer, Outer):
@@ -138,7 +138,7 @@ fn display_names_and_type_renaming_do_not_grant_authority() {
     let library = accepts("other.library", &renamed, &[]);
     rejects(
         "app.renamed",
-        "use other.library Address, Parcel\n\
+        "other.library use Address, Parcel\n\
          forge(address Address) Parcel: return Parcel(address: address)\n",
         &[&library],
         SourceCheckError::Privacy,
@@ -154,14 +154,14 @@ fn private_values_cross_source_drop_reexport_and_diamond_compaction() {
     let library = library();
     let left = accepts(
         "graph.left",
-        "use demo.representation Region\n\
+        "demo.representation use Region\n\
          Left has child Region\n\
          forward(region Region) Region: return region\n",
         &[&library],
     );
     let right = accepts(
         "graph.right",
-        "use demo.representation Region\n\
+        "demo.representation use Region\n\
          Right has child Region\n\
          forward(region Region) Region: return region\n",
         &[&library],
@@ -169,10 +169,10 @@ fn private_values_cross_source_drop_reexport_and_diamond_compaction() {
     drop(library);
     accepts(
         "graph.valid",
-        "use graph.left Left, forward
-use graph.right Right
+        "graph.left use Left, forward
+graph.right use Right
 roundtrip(left Left) Right:
-    Left(child) := left
+    left is Left(child)
     return Right(child: forward(child))
 ",
         &[&left, &right],
@@ -331,7 +331,7 @@ make(key in 0 to 16) Secret: return Secret(key: key, stamp: 0)
     );
     rejects(
         "app.comment",
-        "use commented Secret\nforge() Secret: return Secret(key: 0, stamp: 0)\n",
+        "commented use Secret\nforge() Secret: return Secret(key: 0, stamp: 0)\n",
         &[&library],
         SourceCheckError::Privacy,
     );
@@ -341,7 +341,7 @@ make(key in 0 to 16) Secret: return Secret(key: key, stamp: 0)
 fn a_read_out_of_memory_needs_the_acceptance() {
     let library = library();
     let client = format!(
-        "use demo.representation Public\n{ADDRESS}\
+        "demo.representation use Public\n{ADDRESS}\
          read(address Address) Public:\n    region: address as mut [Public; 1]\n    return deref region.[0]\n"
     );
     rejects(

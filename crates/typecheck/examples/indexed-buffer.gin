@@ -1,5 +1,5 @@
 -- Two logical slots. No raw allocation, array layout, or extraction through mut.
-use example.slots Slot, take_slot
+example.slots use Slot, take_slot
 
 Buffer(element) has
     #private
@@ -30,7 +30,7 @@ take_at(element Type, buffer Buffer(element), index in 0 to 1) TakeResult(elemen
         1 then take_one(element, buffer)
 
 insert_zero(element Type, buffer Buffer(element), value element) InsertResult(element):
-    Buffer(zero, one) := buffer
+    buffer is Buffer(zero, one)
     attempt: take_slot(element, zero)
     return when attempt is
         .Empty then .Inserted(buffer: Buffer(zero: .Full(value), one))
@@ -38,7 +38,7 @@ insert_zero(element Type, buffer Buffer(element), value element) InsertResult(el
             buffer: Buffer(zero: .Full(previous), one), value)
 
 insert_one(element Type, buffer Buffer(element), value element) InsertResult(element):
-    Buffer(zero, one) := buffer
+    buffer is Buffer(zero, one)
     attempt: take_slot(element, one)
     return when attempt is
         .Empty then .Inserted(buffer: Buffer(zero, one: .Full(value)))
@@ -46,21 +46,21 @@ insert_one(element Type, buffer Buffer(element), value element) InsertResult(ele
             buffer: Buffer(zero, one: .Full(previous)), value)
 
 take_zero(element Type, buffer Buffer(element)) TakeResult(element):
-    Buffer(zero, one) := buffer
+    buffer is Buffer(zero, one)
     attempt: take_slot(element, zero)
     return when attempt is
         .Empty then .Vacant(buffer: Buffer(zero: .Empty, one))
         .Taken(value) then .Removed(buffer: Buffer(zero: .Empty, one), value)
 
 take_one(element Type, buffer Buffer(element)) TakeResult(element):
-    Buffer(zero, one) := buffer
+    buffer is Buffer(zero, one)
     attempt: take_slot(element, one)
     return when attempt is
         .Empty then .Vacant(buffer: Buffer(zero, one: .Empty))
         .Taken(value) then .Removed(buffer: Buffer(zero, one: .Empty), value)
 
 close_buffer(element Type, buffer Buffer(element)) CloseResult(element):
-    Buffer(zero, one) := buffer
+    buffer is Buffer(zero, one)
     attempt: take_slot(element, zero)
     return when attempt is
         .Empty then close_one(element, one)

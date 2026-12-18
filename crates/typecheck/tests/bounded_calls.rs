@@ -50,7 +50,7 @@ fn an_unbounded_parameter_has_no_methods() {
 #[test]
 fn a_type_declaration_bounds_its_parameter_for_its_methods() {
     check(&format!(
-        "{RELEASE}Wrapped(element has Release) has\n    value element\n\n    release(self):\n        Wrapped(value) := self\n        element.release(value)\n        return\n"
+        "{RELEASE}Wrapped(element has Release) has\n    value element\n\n    release(self):\n        self is Wrapped(value)\n        element.release(value)\n        return\n"
     ))
     .unwrap();
 }

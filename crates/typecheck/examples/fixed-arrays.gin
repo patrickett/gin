@@ -19,5 +19,5 @@ pack(element Type, values [element; 2]) Holder(element):
     return Holder(values)
 
 unpack(element Type, holder Holder(element)) [element; 2]:
-    Holder(values) := holder
+    holder is Holder(values)
     return values

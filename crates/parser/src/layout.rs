@@ -60,11 +60,11 @@ pub(crate) fn normalize(
     // TODO(header-layout): keep a function header open across a same-indent `where` and
     // terminating `:` line. Indented contract items are header continuations, not a body.
     // Emit body indentation only after `:`; malformed headers must not swallow the next declaration.
-    // A `use` line, or a line with a `where` clause, goes on after a trailing comma onto lines
-    // indented deeper than it: one claim or import member per line.
+    // A line with a `where` clause goes on after a trailing comma onto lines indented deeper
+    // than it: one claim per line.
     let mut list_head = false;
     let mut list_indent = 0;
-    // A `T has A and B` or `use path` line before its members: an indented member line is the
+    // A `T has A and B` line before its members: an indented member line is the
     // body, while an indented line that continues an expression still continues the line.
     let mut lists_members = false;
     for (index, token) in tokens.iter().enumerate() {
@@ -134,7 +134,7 @@ pub(crate) fn normalize(
                     || comma_continues
                     || joins;
                 if line_start && opens.is_empty() && !continues {
-                    list_head = token.value == Token::Use;
+                    list_head = false;
                     list_indent = line_indent;
                 }
                 if continues && line_start {
@@ -195,7 +195,7 @@ pub(crate) fn normalize(
             if token.value == Token::Has && opens.is_empty() && line_indent == 0 {
                 lists_traits = true;
             }
-            if matches!(token.value, Token::Has | Token::Use) && opens.is_empty() {
+            if token.value == Token::Has && opens.is_empty() {
                 lists_members = true;
             }
         }
@@ -261,7 +261,7 @@ fn introduces_body(token: Token) -> bool {
     )
 }
 
-/// Tokens that can only sit between two parts of one expression. No `has` or `use` member
+/// Tokens that can only sit between two parts of one expression. No `has` member
 /// begins with one, so under such a line an indented line beginning with one is never a member.
 fn continues_expression(token: Token) -> bool {
     matches!(
@@ -357,7 +357,7 @@ fn check_parentheses(
 mod tests {
     use super::*;
 
-    /// Every token a `has` or `use` member line can begin with. A new member form that begins
+    /// Every token a `has` member line can begin with. A new member form that begins
     /// with a token joining expressions would make an indented line read two ways.
     const MEMBER_STARTS: [Token; 9] = [
         Token::Id,

@@ -9,6 +9,7 @@ pub mod analysis;
 pub mod diagnostics;
 pub mod hover;
 pub mod navigate;
+pub mod paths;
 pub mod position;
 pub mod server;
 pub mod symbols;

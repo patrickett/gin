@@ -65,7 +65,7 @@ fn a_count_that_may_be_zero_cannot_be_relied_on_to_run() {
 Res has v in 0 to 9
 make() Res: return Res(v: 1)
 eat(r Res):
-  Res(v) := r
+  r is Res(v)
   return
 f(n in 0 to 5):
   r: make()

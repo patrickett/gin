@@ -1,5 +1,5 @@
-//! A line may end in a comma inside a `use` list or a `where` clause, and the next line, indented
-//! deeper than the line that began the list, continues it: one import member or claim per line.
+//! A line may end in a comma inside a `where` clause, and the next line, indented deeper than the
+//! line that began the list, continues it: one claim per line.
 
 use ast::{Item, TypeBody, TypeMember};
 
@@ -20,17 +20,27 @@ fn rejected(source: &str) {
 }
 
 #[test]
-fn use_members_continue_after_a_comma() {
-    one_line_and_broken("use core.x A, B, C\n", "use core.x A,\n    B,\n    C\n");
+fn module_names_break_inside_their_parentheses() {
+    one_line_and_broken("core.x use A, B, C\n", "core.x use (A,\n    B,\n    C)\n");
     one_line_and_broken(
-        "use core.x A, B\nuse core.y D\n",
-        "use core.x A,\n    B\nuse core.y D\n",
+        "core.x use A, B\ncore.y use D\n",
+        "core.x use (\n    A\n    B\n)\ncore.y use D\n",
     );
-    let file = parser::parse_strict("use core.x A,\n    B,\n\n    C\n").unwrap();
-    let Item::Import(import) = &file.items[0].value else {
-        panic!("import")
+    let file = parser::parse_strict("core.x use (A,\n    B,\n\n    C)\n").unwrap();
+    let Item::Destructure(destructure) = &file.items[0].value else {
+        panic!("destructure")
     };
-    assert_eq!(import.entries[0].value.members.len(), 3);
+    assert_eq!(
+        destructure
+            .pattern
+            .value
+            .fields()
+            .unwrap()
+            .binders
+            .value
+            .len(),
+        3
+    );
 }
 
 #[test]
@@ -92,7 +102,6 @@ fn transitions_and_result_variants_continue() {
 #[test]
 fn an_indented_line_starting_with_the_comma_continues_too() {
     // Outside delimiters, any line indented deeper than its statement continues it.
-    one_line_and_broken("use core.x A, B\n", "use core.x A\n    , B\n");
     one_line_and_broken(
         "clear(self mut) where self.length :: 0, self.start :: 0:\n    return\n",
         "clear(self mut) where self.length :: 0\n    , self.start :: 0:\n    return\n",
@@ -104,14 +113,11 @@ fn an_indented_line_starting_with_the_comma_continues_too() {
 #[test]
 fn a_line_that_would_start_a_new_statement_is_not_a_continuation() {
     // Same indentation as the line that began the list: the comma is dangling, as before.
-    rejected("use core.x A,\nrun: 1\n");
     rejected("clear(self mut) where self.length :: 0,\nrun: 1\n");
 }
 
 #[test]
 fn a_dangling_comma_is_still_a_flaw() {
-    rejected("use core.x A,\n");
-    rejected("use core.x A,\n\n");
     rejected("clear(self mut) where self.length :: 0,\n");
 }
 

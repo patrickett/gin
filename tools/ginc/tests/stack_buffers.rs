@@ -8,7 +8,7 @@ use std::process::Command;
 const TARGET: &str = include_str!("instruction_blocks/arm64.gin");
 
 const MAIN: &str = "\
-use app.arm64 Word, CallerSaved, branch_link
+app.arm64 use Word, CallerSaved, branch_link
 
 #unrestricted
 Byte is in 0 to 255
@@ -17,7 +17,7 @@ Table has
     cells [Byte; 4]
     third(self ref) Byte: deref self.cells.[2]
     end(self):
-        Table(_) := self
+        self is Table(_)
         return
 
 Fill has

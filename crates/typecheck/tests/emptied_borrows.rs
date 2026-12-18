@@ -6,7 +6,7 @@ const PRELUDE: &str = "\
 Token has
     n in 0 to 9
     end(self):
-        Token(n) := self
+        self is Token(n)
         return
 make() Token: Token(n: 1)
 peek(token ref Token) in 0 to 9: token.n
@@ -187,7 +187,7 @@ fn what_such_a_helper_stores_and_returns_is_accounted_for_by_its_caller() {
 
 #[test]
 fn a_field_taken_apart_and_stored_is_not_left_with_the_caller() {
-    let helper = "Pair has\n    a Token\n    b Token\nsplit(slot mut Token, pair Pair) Token:\n    Pair(a, b) := pair\n    old: slot\n    slot :: a\n    old.end\n    b\n";
+    let helper = "Pair has\n    a Token\n    b Token\nsplit(slot mut Token, pair Pair) Token:\n    pair is Pair(a, b)\n    old: slot\n    slot :: a\n    old.end\n    b\n";
     assert_eq!(check(helper), Ok(()));
     assert_eq!(
         check(&format!(

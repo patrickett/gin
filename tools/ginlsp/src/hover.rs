@@ -12,7 +12,7 @@ use ast::{
 };
 use ginterpreter::check::{Checked, HoleInfo, check_text};
 use ginterpreter::inspect::{inspect, value_of_function};
-use ginterpreter::source::{Decl, Member, ParamInfo, declarations};
+use ginterpreter::source::{Decl, LocalInfo, Member, ParamInfo, declarations};
 use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind};
 use serde_json::Value as Json;
 
@@ -365,6 +365,13 @@ pub fn hover(state: &HoverState, text: &str, index: &LineIndex, offset: usize) -
     {
         return Some(markup(body, range));
     }
+    // A package's name is no local's, so a path is read before any local could capture it.
+    if let Some(package) = &state.package
+        && let Some(path) = crate::paths::written_path(text, offset)
+        && let Some(card) = package.path_card(&path)
+    {
+        return Some(markup(card.markdown(), range));
+    }
     if let Some(body) = local_binding(state, written, offset) {
         return Some(markup(body, range));
     }
@@ -475,7 +482,8 @@ fn named(state: &HoverState, text: &str, word: &str, offset: usize) -> Option<Ca
         .or_else(|| declared(&state.written(text), word))
         .or_else(|| state.package.as_ref()?.declared(word))?;
     card.container = Some(state.home(card.container.take()));
-    card.docs = docs.or(card.docs.take());
+    let imported = || state.package.as_ref()?.declared(word)?.docs;
+    card.docs = docs.or(card.docs.take()).or_else(imported);
     Some(card)
 }
 
@@ -915,10 +923,11 @@ fn signature(
     out
 }
 
-/// A parameter, or a local whose statement ended before `offset`, as written.
-fn local_binding(state: &HoverState, word: &str, offset: usize) -> Option<String> {
-    let enclosing = state
-        .decls
+/// The innermost function or method around `offset`: its name, parameters and locals.
+pub(crate) type Scope<'a> = (&'a str, &'a [ParamInfo], &'a [(usize, LocalInfo)]);
+
+pub(crate) fn enclosing_scope(decls: &[Decl], offset: usize) -> Option<Scope<'_>> {
+    decls
         .iter()
         .flat_map(|d| {
             d.members
@@ -929,8 +938,26 @@ fn local_binding(state: &HoverState, word: &str, offset: usize) -> Option<String
                 )))
         })
         .filter(|(start, end, ..)| *start <= offset && offset <= *end)
-        .min_by_key(|(start, end, ..)| end - start);
-    let (_, _, owner, params, locals) = enclosing?;
+        .min_by_key(|(start, end, ..)| end - start)
+        .map(|(_, _, owner, params, locals)| (owner.as_str(), &params[..], &locals[..]))
+}
+
+/// The local named `word` that is bound before `offset`, the latest first.
+pub(crate) fn local_before<'a>(
+    locals: &'a [(usize, LocalInfo)],
+    word: &str,
+    offset: usize,
+) -> Option<&'a LocalInfo> {
+    locals
+        .iter()
+        .rev()
+        .find(|(end, l)| l.name == word && *end < offset)
+        .map(|(_, l)| l)
+}
+
+/// A parameter, or a local whose statement ended before `offset`, as written.
+fn local_binding(state: &HoverState, word: &str, offset: usize) -> Option<String> {
+    let (owner, params, locals) = enclosing_scope(&state.decls, offset)?;
     if let Some(p) = params.iter().find(|p| p.name == word) {
         let receiver = owner
             .rsplit_once('.')
@@ -941,17 +968,13 @@ fn local_binding(state: &HoverState, word: &str, offset: usize) -> Option<String
         }
         return Some(Card::new(written_param(p)).markdown());
     }
-    locals
-        .iter()
-        .rev()
-        .find(|(end, l)| l.name == word && *end < offset)
-        .map(|(_, l)| {
-            Card::new(
-                l.ty.as_ref()
-                    .map_or_else(|| l.name.clone(), |ty| format!("{} {ty}", l.name)),
-            )
-            .markdown()
-        })
+    local_before(locals, word, offset).map(|l| {
+        Card::new(
+            l.ty.as_ref()
+                .map_or_else(|| l.name.clone(), |ty| format!("{} {ty}", l.name)),
+        )
+        .markdown()
+    })
 }
 
 /// A top-level declaration, as written.

@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { before, after, test } = require('node:test');
 const { Query } = require('web-tree-sitter');
 const { loadGrammar } = require('./grammar.cjs');
@@ -210,17 +211,15 @@ test('unterminated format strings do not color the next line as string content',
 });
 
 test('operator grouping follows the handwritten Pratt parser', () => {
-  const tree = grammar.parser.parse('logical := a or b and c\nrange := a to b to c\naddress := @a + b\nnegative := -a + b');
+  const tree = grammar.parser.parse('logical := a or b and c\nrange := a to b to c\nnegative := -a + b');
   try {
     assert.equal(tree.rootNode.hasError, false, tree.rootNode.toString());
     const values = tree.rootNode.namedChildren.map(n => n.childForFieldName('value'));
     assert.equal(values[0].childForFieldName('operator').text, 'or');
     assert.equal(values[0].childForFieldName('right').childForFieldName('operator').text, 'and');
     assert.equal(values[1].childForFieldName('start').type, 'range_expression');
-    assert.equal(values[2].type, 'unary_expression');
-    assert.equal(values[2].childForFieldName('operand').type, 'binary_expression');
-    assert.equal(values[3].type, 'binary_expression');
-    assert.equal(values[3].childForFieldName('left').type, 'unary_expression');
+    assert.equal(values[2].type, 'binary_expression');
+    assert.equal(values[2].childForFieldName('left').type, 'unary_expression');
   } finally {
     tree.delete();
   }
@@ -242,39 +241,37 @@ test('shared query covers every reserved lexer keyword', () => {
   }
 });
 
-test('consecutive imports retain highlighting after editing selected exports', () => {
-  let source = "use '../primitive' Byte, SignedBigInt\nuse '../string' String\nuse core.io.platform as platform\n";
+test('module uses retain highlighting after editing the names they take', () => {
+  let source = "core.memory.pointer use Address, Pointer\ncore.memory.slot use Empty\nlib.util use fiver: five\n";
   let tree = grammar.parser.parse(source);
-  function assertImports() {
+  function assertImports(types) {
     assert.equal(tree.rootNode.hasError, false, tree.rootNode.toString());
     assert.deepEqual(tree.rootNode.namedChildren.map(node => node.type),
       ['use_statement', 'use_statement', 'use_statement']);
     const captures = grammar.query.captures(tree.rootNode);
-    for (const row of [0, 1, 2]) {
-      assert.ok(captures.some(c => c.name === 'keyword' && c.node.text === 'use'
-        && c.node.startPosition.row === row));
+    for (const name of types) {
+      assert.ok(captures.some(c => c.name === 'type' && c.node.text === name), name);
     }
-    assert.ok(captures.some(c => c.name === 'string' && c.node.text === "'../string'"));
-    assert.ok(captures.some(c => c.name === 'type' && c.node.text === 'String'));
-    assert.ok(captures.some(c => c.name === 'keyword' && c.node.text === 'as'));
+    assert.ok(captures.some(c => c.name === 'property' && c.node.text === 'five'
+      && c.node.startPosition.row === 2));
   }
   try {
-    assertImports();
-    const start = source.indexOf('Byte');
-    const replacement = 'Byte as Octet';
+    assertImports(['Address', 'Pointer', 'Empty']);
+    const start = source.indexOf('Empty') + 'Empty'.length;
+    const inserted = ', Full';
     tree.edit({
       startIndex: start,
-      oldEndIndex: start + 4,
-      newEndIndex: start + replacement.length,
-      startPosition: { row: 0, column: start },
-      oldEndPosition: { row: 0, column: start + 4 },
-      newEndPosition: { row: 0, column: start + replacement.length },
+      oldEndIndex: start,
+      newEndIndex: start + inserted.length,
+      startPosition: { row: 1, column: start - source.indexOf('(') },
+      oldEndPosition: { row: 1, column: start - source.indexOf('(') },
+      newEndPosition: { row: 1, column: start - source.indexOf('(') + inserted.length },
     });
-    source = source.slice(0, start) + replacement + source.slice(start + 4);
+    source = source.slice(0, start) + inserted + source.slice(start);
     const edited = grammar.parser.parse(source, tree);
     tree.delete();
     tree = edited;
-    assertImports();
+    assertImports(['Address', 'Pointer', 'Empty', 'Full']);
   } finally {
     tree.delete();
   }
@@ -295,7 +292,7 @@ test('record methods retain their declaration, bodies, and destructuring', () =>
       ['from_values', 'copy', 'merge', 'append']);
     assert.equal(methods[0].descendantsOfType('sequence_type')[0].text, '[in Byte; count]');
     assert.deepEqual(methods[2].descendantsOfType('destructure_statement').map(n => n.text),
-      ['Packet(values) := self', 'Packet(values: right) := other']);
+      ['self is Packet(values)', 'other is Packet(values: right)']);
     assert.equal(methods[2].descendantsOfType('attributes')[0].text, "#infix('+')");
   } finally {
     tree.delete();
@@ -338,8 +335,8 @@ test('record method highlights resolve to the intended token categories', () => 
     ['merge(self own', 'merge', 'method'],
     ['merge(self own', 'own', 'keyword'],
     ['other own Self', 'other', 'parameter'],
-    ['Packet(values) := self', 'values', 'variable'],
-    ['Packet(values) := self', ':=', 'operator'],
+    ['self is Packet(values)', 'values', 'variable'],
+    ['self is Packet(values)', 'is', 'keyword'],
     ['Packet(values: right)', 'values', 'property'],
     ['Packet(values: right)', 'right', 'variable'],
     ['values.append(right)', 'append', 'method'],

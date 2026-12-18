@@ -165,7 +165,7 @@ fn emit_obj_writes_one_object_per_module_and_links_nothing() {
     let directory = package(&[
         (
             "main.gin",
-            "use app.util five\n#entry\nstart():\n    return\n",
+            "app.util use five\n#entry\nstart():\n    return\n",
         ),
         ("util/util.gin", "five() in 0 to 16: return 5\n"),
     ]);

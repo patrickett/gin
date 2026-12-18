@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ast::{ImportSource, Item};
+use ast::{Expr, Expression, Item, SyntaxNodeKind};
 
 use crate::{DependencyRoot, LoadError, LoadedModule, Package, PackageLimits};
 
@@ -300,7 +300,14 @@ impl Package {
     ) -> Result<Frame, GraphError> {
         let module = package.load_module_collecting(segments, limits.module)?;
         let wanted = if module.syntax.is_empty() {
-            imported_modules(&module)
+            let mut wanted = imported_modules(&module);
+            for name in written_modules(&module, package) {
+                if !wanted.contains(&name) && name != module.name {
+                    wanted.push(name);
+                }
+            }
+            wanted.retain(|name| !names_own_file(&module, name));
+            wanted
         } else {
             Vec::new()
         };
@@ -403,23 +410,101 @@ fn cycle(stack: &[Frame], target: &str) -> GraphError {
     GraphError::Cycle { path }
 }
 
-/// Dotted module names written in `use` items, first-seen order, without duplicates.
+/// `core.memory.pointer` from `core.memory`: one of the module's own files, not a module.
+fn names_own_file(module: &LoadedModule, dotted: &str) -> bool {
+    let Some(stem) = dotted
+        .strip_prefix(module.name.as_str())
+        .and_then(|rest| rest.strip_prefix('.'))
+    else {
+        return false;
+    };
+    module
+        .files
+        .iter()
+        .any(|file| file.name.as_deref() == Some(stem))
+}
+
+/// Dotted module names taken at the top of a file, `core.memory use Region`, first-seen
+/// order, without duplicates.
 fn imported_modules(module: &LoadedModule) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for item in module.files.iter().flat_map(|file| &file.items) {
-        let Item::Import(import) = &item.value else {
+        let Item::Destructure(destructure) = &item.value else {
             continue;
         };
-        for entry in &import.entries {
-            let ImportSource::Module(path) = &entry.source.value else {
+        let Some(path) = destructure.path() else {
+            continue;
+        };
+        let dotted: Vec<&str> = path.iter().map(|name| name.value.as_str()).collect();
+        let dotted = dotted.join(".");
+        if !names.contains(&dotted) {
+            names.push(dotted);
+        }
+    }
+    names
+}
+
+/// Modules named in expressions, `core.memory.carve(region)` or `core.memory.Region`: a path
+/// that begins with this package's name or a dependency's, read up to its first capitalized
+/// name, without the last name when none is capitalized. First-seen order, without duplicates.
+fn written_modules(module: &LoadedModule, package: &Package) -> Vec<String> {
+    let rooted = |head: &str| head == package.name() || package.dependency(head).is_some();
+    let mut names: Vec<String> = Vec::new();
+    for file in &module.files {
+        // `core.memory use Region` names its module whole; `imported_modules` reads it.
+        let taken: Vec<&Expression> = file
+            .items
+            .iter()
+            .filter_map(|item| match &item.value {
+                Item::Destructure(destructure) => Some(&destructure.value),
+                _ => None,
+            })
+            .collect();
+        let nodes = file.syntax_nodes();
+        for (node, parent) in &nodes {
+            let SyntaxNodeKind::Expression(expression) = node.kind else {
                 continue;
             };
-            let dotted: Vec<&str> = path.iter().map(|name| name.value.as_str()).collect();
-            let dotted = dotted.join(".");
+            // Only the whole path: the base of a longer one is part of it.
+            let inner = parent.is_some_and(|parent| {
+                matches!(nodes[parent].0.kind, SyntaxNodeKind::Expression(outer)
+                    if matches!(&outer.value, Expr::Member { base, .. } if std::ptr::eq(&**base, expression)))
+            });
+            if inner || taken.iter().any(|value| std::ptr::eq(*value, expression)) {
+                continue;
+            }
+            let Some(path) = chain(expression) else {
+                continue;
+            };
+            if path.len() < 2 || !rooted(path[0]) {
+                continue;
+            }
+            let lower = path
+                .iter()
+                .take_while(|name| name.starts_with(|c: char| c.is_lowercase()))
+                .count();
+            let length = if lower == path.len() {
+                lower - 1
+            } else {
+                lower
+            };
+            let dotted = path[..length].join(".");
             if !names.contains(&dotted) {
                 names.push(dotted);
             }
         }
     }
     names
+}
+
+fn chain(expression: &Expression) -> Option<Vec<&str>> {
+    match &expression.value {
+        Expr::Name(name) => Some(vec![name.as_str()]),
+        Expr::Member { base, name } => {
+            let mut path = chain(base)?;
+            path.push(&name.value);
+            Some(path)
+        }
+        _ => None,
+    }
 }

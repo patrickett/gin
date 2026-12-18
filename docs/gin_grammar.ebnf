@@ -1,25 +1,20 @@
 (* Gin token-level EBNF (parser contract) *)
 
-Source                = { UseDecl } { TopLevelElement | PrivateDecl } EOF ;
-TopLevelElement       = Declaration | ExpressionStmt ;
+Source                = { TopLevelElement | PrivateDecl } EOF ;
+TopLevelElement       = ModuleDestructure | Declaration | ExpressionStmt ;
 ExpressionStmt        = Expression ;
 PrivateDecl           = Token::Private { TopLevelElement } ;
 
-(* Imports: `use` only *)
-UseDecl               = Token::Use ImportSource { Token::Comma ImportSource } ;
-ImportSource          = StringImport | PackageImport | CurrentModuleImport ;
-StringImport          = Token::String [ BundleMemberImport ] [ Alias ] ;
-BundleMemberImport    = Token::Dot BundleImport ;
-BundleImport          = Token::ParenOpen BundleMemberList Token::ParenClose ;
-BundleMemberList      = [ BundleMember { ItemSep BundleMember } ] ;
-BundleMember          = ImportName [ Alias ] ;
-PackageImport         = ImportRoot { Token::Dot ImportPathSegment } [ BundleMemberImport ] [ Alias ] ;
-ImportRoot            = Token::Id | Token::SelfInstance ;
-ImportPathSegment     = Token::Id | Token::Tag | Token::SelfInstance ;
-(* A lone Token::Id, with no members and no alias, is a CurrentModuleImport, not a PackageImport. *)
-CurrentModuleImport   = Token::Tag [ Alias ] | Token::Id ;
-ImportName            = Token::Id | Token::Tag ;
-Alias                 = Token::As Token::Id ;
+(* A module is taken apart as a record is: `(Region, text: Str) := core.memory`. The path is
+   rooted at the package's own name or a dependency the manifest names. Another file of the
+   module is named by the module's path and the file's name: `pointer.gin` of `core.memory` is
+   `core.memory.pointer`, and no file may share its name with a folder beside it. A
+   declaration may also be named by its whole path, `core.memory.carve(region)`, with nothing
+   taken apart, and from inside the module through its file, `core.memory.pointer.Address`. *)
+ModuleDestructure     = ( FieldsPattern | BareNames ) Token::ColonEq ModulePath ;
+ModulePath            = Token::Id { Token::Dot Token::Id } ;
+FieldsPattern         = Token::ParenOpen [ FieldBinder { ItemSep FieldBinder } ] Token::ParenClose ;
+FieldBinder           = ( Token::Id | Token::Tag ) [ Token::Colon ( Token::Id | Token::Tag ) ] ;
 
 (* Declarations *)
 Declaration           = BindDecl | TagDecl | MethodDecl ;
@@ -87,10 +82,13 @@ QualifiedCase         = Token::Tag [ TypeParams ] CaseName ;
 
 MethodDecl            = TypeExpr ( Token::Dot | Token::Colon Token::Colon ) BindDecl ;
 
-(* A range taken apart, written as a range is: each end is bound to its name, and `_` discards
-   one. The range is a type (`domain of Byte`, `1 to 9`, a type parameter), so the ends are
-   known while compiling. *)
-RangeDestructure      = Token::Id Token::To Token::Id Token::ColonEq Expression ;
+(* A record taken apart, `Region(address, length) := region`, or without naming its type,
+   `(address, length) := region`. Two or more names need no parentheses,
+   `address, length := region`; one name alone would be a binding. A range is taken apart the
+   same way, `lower, upper := domain of Byte`, binding its ends. *)
+Destructure           = ( CaseName | Token::Tag ) [ FieldsPattern ] Token::ColonEq Expression
+                      | ( FieldsPattern | BareNames ) Token::ColonEq Expression ;
+BareNames             = FieldBinder ItemSep FieldBinder { ItemSep FieldBinder } ;
 
 (* Expressions and precedence *)
 Expression            = OrExpr ;
@@ -201,7 +199,7 @@ Predicate             = (Token::Id | Token::Tag | Token::Int | Token::Float | To
 (* Layout separators
    Before parsing, layout joins a line indented deeper than the line that began its statement
    onto that statement (no Newline, Indent or Dedent between them), outside ( and [, unless the
-   line above ends in : := :: do then else is has when, or sits under a has/use line and neither
+   line above ends in : := :: do then else is has when, or sits under a has line and neither
    side of the break is a token that only joins expressions. Inside ( and [ a NewlineSep after a
    complete value ends it: it separates list and argument items, and is a flaw in a group unless
    ) follows. See docs/dev/line-breaks.md. *)

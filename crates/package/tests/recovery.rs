@@ -100,7 +100,7 @@ fn flawed_declarations_in_two_files_of_one_module_are_both_reported() {
 #[test]
 fn a_dependent_of_a_set_aside_declaration_gets_a_knock_on_flaw() {
     let (_root, package) = package(&[
-        ("main.gin", "use app.util six\nagain() in 0 to 9: 1\n"),
+        ("main.gin", "app.util use six\nagain() in 0 to 9: 1\n"),
         (
             "util/util.gin",
             "six(n in 0 to 9) in 0 to 9: n - 3\nfive() in 0 to 16: 5\n",
@@ -151,7 +151,7 @@ fn a_module_that_cannot_recover_is_skipped_and_its_dependents_say_why() {
         .map(|i| format!("f{i}(n in 0 to 9) in 0 to 9: n - 3\n"))
         .collect();
     let (_root, package) = package(&[
-        ("main.gin", "use app.lib f0\nagain() in 0 to 9: 1\n"),
+        ("main.gin", "app.lib use f0\nagain() in 0 to 9: 1\n"),
         ("lib/lib.gin", flawed.as_str()),
     ]);
     let report = collect_root(&package);

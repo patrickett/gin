@@ -139,10 +139,13 @@ fn annotation_phase_precedes_constraint_phase_in_diagnostic_mode_too() {
 fn import_failure_uses_the_import_not_a_preceding_declaration() {
     for (import, error) in [
         (
-            "use absent.module selected\n",
+            "absent.module use selected\n",
             SourceCheckError::UnknownName,
         ),
-        ("use absent.module\n", SourceCheckError::Unsupported),
+        (
+            "absent.module() use Region\n",
+            SourceCheckError::Unsupported,
+        ),
     ] {
         let (source, failure) = check(&format!("good(): return\n{import}"));
         assert_eq!(failure.error, error);

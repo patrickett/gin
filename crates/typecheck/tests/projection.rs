@@ -22,7 +22,7 @@ Outer has
 look(r ref Res): return
 poke(r mut Res): return
 eat(r Res):
-  Res(v) := r
+  r is Res(v)
   return
 ";
 
@@ -42,7 +42,7 @@ fn a_field_read_copies_the_field_and_leaves_the_record_whole() {
 fn reading_a_field_does_not_consume_an_owned_record() {
     let ended = with(
         POINT,
-        "f(p Point) in 0 to 9:\n  s: p.x\n  Point(x, y) := p\n  return s\n",
+        "f(p Point) in 0 to 9:\n  s: p.x\n  p is Point(x, y)\n  return s\n",
     );
     assert!(check(&ended).is_ok(), "{:?}", check(&ended));
     // The owner still has to end the record it only read.
@@ -72,7 +72,7 @@ get(o ref Outer) in 0 to 9: return o.a.v
 fn a_linear_field_cannot_be_moved_out_by_reading_it() {
     for body in [
         "take(o ref Outer) Res: return o.inner\n",
-        "take(o Outer) Res:\n  r: o.inner\n  eat(r)\n  Outer(i, n) := o\n  return\n",
+        "take(o Outer) Res:\n  r: o.inner\n  eat(r)\n  o is Outer(i, n)\n  return\n",
     ] {
         let source = with(RES, body);
         let result = check(&source);
@@ -105,7 +105,7 @@ fn shared_access_to_a_record_is_shared_access_to_its_fields() {
 fn lending_an_owned_records_field_leaves_the_record_to_be_ended() {
     let ended = with(
         RES,
-        "see(o Outer):\n  look(o.inner)\n  Outer(i, n) := o\n  eat(i)\n  return\n",
+        "see(o Outer):\n  look(o.inner)\n  o is Outer(i, n)\n  eat(i)\n  return\n",
     );
     assert!(check(&ended).is_ok(), "{:?}", check(&ended));
     let leaked = with(RES, "see(o Outer):\n  look(o.inner)\n  return\n");
@@ -117,7 +117,7 @@ fn a_field_and_its_record_cannot_be_borrowed_in_conflicting_ways_at_once() {
     let call = |header: &str, args: &str| {
         with(
             &format!("{RES}{header}"),
-            &format!("go(o Outer):\n  both({args})\n  Outer(i, n) := o\n  eat(i)\n  return\n"),
+            &format!("go(o Outer):\n  both({args})\n  o is Outer(i, n)\n  eat(i)\n  return\n"),
         )
     };
     for (header, args) in [
@@ -136,7 +136,7 @@ fn a_field_and_its_record_cannot_be_borrowed_in_conflicting_ways_at_once() {
     assert!(check(&ok).is_ok(), "{:?}", check(&ok));
     let disjoint = with(
         &format!("{RES}both(a mut Res, b mut Res): return\n"),
-        "go(o Outer, p Outer):\n  both(o.inner, p.inner)\n  Outer(i, n) := o\n  eat(i)\n  Outer(j, m) := p\n  eat(j)\n  return\n",
+        "go(o Outer, p Outer):\n  both(o.inner, p.inner)\n  o is Outer(i, n)\n  eat(i)\n  p is Outer(j, m)\n  eat(j)\n  return\n",
     );
     assert!(check(&disjoint).is_ok(), "{:?}", check(&disjoint));
 }
@@ -148,7 +148,7 @@ Res has
   v in 0 to 9
   peek(self ref): return
   eat(self):
-    Res(v) := self
+    self is Res(v)
     return
 Outer has
   inner Res

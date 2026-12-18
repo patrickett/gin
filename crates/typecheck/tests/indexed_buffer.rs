@@ -4,8 +4,8 @@ use typecheck::{CheckedSourceModule, Limits, SourceCheckError, SourceType, check
 const SLOTS: &str = include_str!("../examples/runtime-slots.gin");
 const BUFFER: &str = include_str!("../examples/indexed-buffer.gin");
 const CLIENT: &str = include_str!("../examples/indexed-buffer-client.gin");
-const IMPORTS: &str = "use example.buffers Buffer, InsertResult, TakeResult, CloseResult
-use example.buffers empty_buffer, insert_at, take_at, close_buffer
+const IMPORTS: &str = "example.buffers use Buffer, InsertResult, TakeResult, CloseResult
+example.buffers use empty_buffer, insert_at, take_at, close_buffer
 ";
 
 fn check(
@@ -70,11 +70,11 @@ const RECOVER_OCCUPIED: &str = "
 Values(element) has previous element, next element
 recover(element Type, previous element, next element) Values(element):
     buffer: empty_buffer(element)
-    .Inserted(before) := insert_at(element, buffer, 1, previous)
-    .Occupied(after_failure, returned_next) := insert_at(element, before, 1, next)
-    .Vacant(after_check) := take_at(element, after_failure, 0)
-    .Removed(after_take, returned_previous) := take_at(element, after_check, 1)
-    .Closed := close_buffer(element, after_take)
+    insert_at(element, buffer, 1, previous) is .Inserted(before)
+    insert_at(element, before, 1, next) is .Occupied(after_failure, returned_next)
+    take_at(element, after_failure, 0) is .Vacant(after_check)
+    take_at(element, after_check, 1) is .Removed(after_take, returned_previous)
+    close_buffer(element, after_take) is .Closed
     return Values(previous: returned_previous, next: returned_next)
 ";
 
@@ -96,10 +96,10 @@ fn failure_preserves_the_old_payload_and_returns_the_correct_proposal() {
             "{IMPORTS}{RECOVER_OCCUPIED}
 Scalar has number in 2 to 16
 observe(previous in 2 to 16, next in 2 to 16) in 2 to 16 and = {expected}:
-    Values(old, proposed) := recover(
-        Scalar, Scalar(number: previous), Scalar(number: next))
-    Scalar(old_number) := old
-    Scalar(new_number) := proposed
+    recover(
+        Scalar, Scalar(number: previous), Scalar(number: next)) is Values(old, proposed)
+    old is Scalar(old_number)
+    proposed is Scalar(new_number)
     return {returned}
 "
         );
@@ -129,10 +129,10 @@ fn repeated_runtime_index_aliases_and_identity_calls_stay_correlated() {
 identity_index(index in 0 to 1) in 0 to 1: return index
 roundtrip(element Type, value element, index in 0 to 1) element:
     buffer: empty_buffer(element)
-    .Inserted(after_insert) := insert_at(element, buffer, index, value)
+    insert_at(element, buffer, index, value) is .Inserted(after_insert)
     saved: index
-    .Removed(after_take, returned) := take_at(element, after_insert, identity_index(saved))
-    .Closed := close_buffer(element, after_take)
+    take_at(element, after_insert, identity_index(saved)) is .Removed(after_take, returned)
+    close_buffer(element, after_take) is .Closed
     return returned
 "
     );
@@ -146,9 +146,9 @@ fn two_independent_indices_are_not_assumed_equal() {
         "{IMPORTS}
 bad(element Type, value element, first in 0 to 1, second in 0 to 1) element:
     buffer: empty_buffer(element)
-    .Inserted(after_insert) := insert_at(element, buffer, first, value)
-    .Removed(after_take, returned) := take_at(element, after_insert, second)
-    .Closed := close_buffer(element, after_take)
+    insert_at(element, buffer, first, value) is .Inserted(after_insert)
+    take_at(element, after_insert, second) is .Removed(after_take, returned)
+    close_buffer(element, after_take) is .Closed
     return returned
 "
     );
@@ -179,10 +179,10 @@ fn a_nonempty_close_returns_the_owned_buffer_instead_of_ending_its_payload() {
         "{IMPORTS}
 recover(element Type, value element) element:
     buffer: empty_buffer(element)
-    .Inserted(before_close) := insert_at(element, buffer, 1, value)
-    .StillFull(after_close) := close_buffer(element, before_close)
-    .Removed(empty, returned) := take_at(element, after_close, 1)
-    .Closed := close_buffer(element, empty)
+    insert_at(element, buffer, 1, value) is .Inserted(before_close)
+    close_buffer(element, before_close) is .StillFull(after_close)
+    take_at(element, after_close, 1) is .Removed(empty, returned)
+    close_buffer(element, empty) is .Closed
     return returned
 "
     );
@@ -200,12 +200,12 @@ fn both_occupied_positions_survive_close_refusal_and_independent_extraction() {
 Values(element) has zero element, one element
 recover(element Type, zero element, one element) Values(element):
     buffer: empty_buffer(element)
-    .Inserted(first) := insert_at(element, buffer, 0, zero)
-    .Inserted(both) := insert_at(element, first, 1, one)
-    .StillFull(restored) := close_buffer(element, both)
-    .Removed(after_zero, returned_zero) := take_at(element, restored, 0)
-    .Removed(empty, returned_one) := take_at(element, after_zero, 1)
-    .Closed := close_buffer(element, empty)
+    insert_at(element, buffer, 0, zero) is .Inserted(first)
+    insert_at(element, first, 1, one) is .Inserted(both)
+    close_buffer(element, both) is .StillFull(restored)
+    take_at(element, restored, 0) is .Removed(after_zero, returned_zero)
+    take_at(element, after_zero, 1) is .Removed(empty, returned_one)
+    close_buffer(element, empty) is .Closed
     return Values(zero: returned_zero, one: returned_one)
 "
     );
@@ -239,12 +239,12 @@ fn zero_field_payloads_keep_their_obligation_after_indexed_extraction() {
 Marker has
 finish:
     returned: roundtrip(Marker, Marker)
-    Marker := returned
+    returned is Marker()
     return
 "
     );
     check("example.empty_payload", &source, &[&library]).unwrap();
-    let dropped = source.replace("    Marker := returned\n", "");
+    let dropped = source.replace("    returned is Marker()\n", "");
     assert_ne!(dropped, source);
     let error = check("example.empty_payload", &dropped, &[&library]).unwrap_err();
     assert_eq!(error, SourceCheckError::Unconsumed);

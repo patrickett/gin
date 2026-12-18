@@ -24,7 +24,7 @@ eat(register Reg) in 0 to 2:
         .B then 1
         .C then 2
         .Spare(pin) then
-            Pin(n) := pin
+            pin is Pin(n)
             return 2
 ";
 

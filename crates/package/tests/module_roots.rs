@@ -77,12 +77,12 @@ fn a_graph_can_begin_at_a_module_below_the_root() {
     let (_root, package) = package(&[
         (
             "main.gin",
-            "use lib.util one\nroot() in 0 to 1: return one()\n",
+            "lib.util use one\nroot() in 0 to 1: return one()\n",
         ),
         ("util/util.gin", ONE),
         (
             "app/app.gin",
-            "use lib.util one\nuse lib.deep one as deeper\nentry() in 0 to 1: return one()\n",
+            "lib.util use one\nlib.deep use deeper: one\nentry() in 0 to 1: return one()\n",
         ),
         ("deep/deep.gin", ONE),
     ]);
@@ -116,7 +116,7 @@ fn a_library_with_an_empty_root_is_checked_as_all_its_modules() {
     let (_root, package) = package(&[
         (
             "a/a.gin",
-            "use lib.b one\nfirst() in 0 to 1: return one()\n",
+            "lib.b use one\nfirst() in 0 to 1: return one()\n",
         ),
         ("b/b.gin", ONE),
         ("c/c.gin", ONE),

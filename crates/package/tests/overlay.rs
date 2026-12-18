@@ -13,7 +13,7 @@ fn root() -> tempfile::TempDir {
     fs::write(root.path().join("mod.flask"), MANIFEST).unwrap();
     fs::write(
         root.path().join("main.gin"),
-        "use app.util five\nagain() in 0 to 16: return five()\n",
+        "app.util use five\nagain() in 0 to 16: return five()\n",
     )
     .unwrap();
     fs::create_dir(root.path().join("util")).unwrap();

@@ -54,7 +54,7 @@ fn a_file_in_a_package_is_checked_with_its_package_imports_resolved() {
         ("util/util.gin", "one() in 0 to 1: return 1\n"),
         (
             "main.gin",
-            "use app.util one\ntwo() in 0 to 1: return one()\n",
+            "app.util use one\ntwo() in 0 to 1: return one()\n",
         ),
     ]);
     // Alone, the file could not see `app.util`; as a member of its package it can.
