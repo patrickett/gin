@@ -1,5 +1,7 @@
 //! A trait of another module: its default method is checked and lowered in the module whose
 //! type provides it. The exit status of `start()` is what the program observes.
+#[path = "support/package.rs"]
+mod support;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -29,8 +31,9 @@ fn two_packages(library: &str, app: &str) -> tempfile::TempDir {
     write(
         root,
         "app/mod.flask",
-        "#settings\nmodule: \"app\"\nversion: 0.1.0\n\n#dependencies\nlib: \"../lib\"\n",
+        &format!("{}lib: '../lib'\n", support::manifest("app")),
     );
+    support::link_libraries(&root.join("app"));
     write(root, "app/main.gin", app);
     directory
 }
@@ -46,7 +49,7 @@ const LIBRARY: &str = "Numeric has
 #[test]
 fn a_default_method_of_an_imported_trait_runs() {
     let app = "use lib.util Numeric\n\n#unrestricted\nCount is in 0 to 99\nCount has Numeric\n\n#entry\nstart() in 0 to 255:\n    a Count := 30\n    b Count := 12\n    sum in 0 to 198: a + b\n    return sum\n";
-    let directory = two_packages(LIBRARY, app);
+    let directory = two_packages(LIBRARY, &support::exiting(app));
     let root = directory.path().join("app");
     let program = directory.path().join("program");
     let built = ginc(

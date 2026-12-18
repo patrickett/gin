@@ -1,0 +1,16 @@
+use core.memory Address
+use os.arm64 Word
+use os.darwin exit
+
+--- The program while it runs, as the system started it: how many arguments it was given, where
+--- they are and where its environment is. A program has one, given to its `#entry`, and ends by
+--- ending it.
+Process has
+    count Word
+    arguments Address
+    environment Address
+
+    --- Ends the program with `status`.
+    exit(self, status Word):
+        Process(count, arguments, environment) := self
+        exit(status)

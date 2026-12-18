@@ -229,41 +229,6 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// The system calls the entry, not Gin: it takes numbers, in the registers the system
-    /// passes them in, and returns an exit status.
-    pub(super) fn entry_contract(
-        &mut self,
-        bindings: &[FunctionDeclaration<'a>],
-    ) -> DiagnosticResult<()> {
-        let Some(entry) = self.module.entry else {
-            return Ok(());
-        };
-        let span = bindings[entry].span;
-        let function = self
-            .function_interface(entry)
-            .map_err(|e| self.failure(e, span))?;
-        let signature = &function.signature;
-        let status = I256::from(u8::MAX);
-        let exit_status = match signature.result {
-            SourceType::Integer { lower, upper } => lower >= I256::ZERO && upper <= status,
-            _ => false,
-        };
-        let numbers = signature
-            .parameters
-            .iter()
-            .zip(&function.passing)
-            .all(|(ty, passing)| matches!(ty, SourceType::Integer { .. }) && !passing.borrows());
-        if signature.type_parameters.is_empty() && numbers && exit_status {
-            return Ok(());
-        }
-        let detail = format!(
-            "the system starts the program at `{}`, so it takes numbers and returns an exit status within `0 to 255`",
-            signature.name
-        );
-        let error = self.explain(SourceCheckError::Type, detail);
-        Err(self.failure(error, span))
-    }
-
     fn function_declaration(
         &mut self,
         item: &'a Spanned<Item>,

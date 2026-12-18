@@ -1,4 +1,6 @@
 //! A returned element borrow must retain the original array element's address.
+#[path = "support/package.rs"]
+mod support;
 use std::process::Command;
 
 const MAIN: &str = include_str!("mutable_element_borrow/main.gin");
@@ -28,12 +30,7 @@ fn runs_package(source: &str, library: Option<&str>, expected: i32) {
     for profile in ["debug", "release"] {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
-        std::fs::write(root.join("main.gin"), source).unwrap();
-        std::fs::write(
-            root.join("mod.flask"),
-            include_str!("mutable_element_borrow/mod.flask"),
-        )
-        .unwrap();
+        support::write_program(root, "app", source);
         if let Some(library) = library {
             std::fs::create_dir(root.join("cells")).unwrap();
             std::fs::write(root.join("cells/cells.gin"), library).unwrap();

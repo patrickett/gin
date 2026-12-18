@@ -2,7 +2,8 @@
 //! the 0 no pointer ever is.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
-use std::path::Path;
+#[path = "support/package.rs"]
+mod support;
 use std::process::Command;
 
 const MAIN: &str = "\
@@ -30,15 +31,8 @@ start() in 0 to 255: score(find(16)) * 10 + score(find(0))
 fn a_missing_pointer_is_the_zero_no_pointer_is() {
     for profile in ["debug", "release"] {
         let directory = tempfile::tempdir().unwrap();
-        let root: &Path = directory.path();
-        let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
-        std::os::unix::fs::symlink(core.canonicalize().unwrap(), root.join("core")).unwrap();
-        std::fs::write(root.join("main.gin"), MAIN).unwrap();
-        std::fs::write(
-            root.join("mod.flask"),
-            "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n\n#dependencies\ncore: \"./core\"\n",
-        )
-        .unwrap();
+        let root = directory.path();
+        support::write_program(root, "app", MAIN);
         let program = root.join("program");
         let output = Command::new(env!("CARGO_BIN_EXE_ginc"))
             .args(["--profile", profile, "--emit", "exe", "--output"])

@@ -5,6 +5,8 @@
 //! are lowered into a branch of an `scf.if`. The programs below put a trapping instruction in the
 //! arm that must not run: if it ran eagerly, the program would die instead of exiting with the
 //! value of the other arm.
+#[path = "support/package.rs"]
+mod support;
 use std::path::Path;
 use std::process::Command;
 
@@ -17,21 +19,8 @@ fn write(root: &Path, path: &str, text: &str) {
 /// `main` as the program of a package that has `core` and `os`.
 fn package(main: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
-    for package in ["core", "os"] {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(package);
-        std::os::unix::fs::symlink(
-            source.canonicalize().unwrap(),
-            directory.path().join(package),
-        )
-        .unwrap();
-    }
-    write(
-        directory.path(),
-        "mod.flask",
-        "#settings\nmodule: \"lazy\"\nversion: 0.1.0\n\n#dependencies\ncore: \"./core\"\nos: \"./os\"\n",
-    );
+    support::link_libraries(directory.path());
+    write(directory.path(), "mod.flask", &support::manifest("lazy"));
     write(directory.path(), "main.gin", main);
     directory
 }
@@ -58,7 +47,7 @@ fn mlir(main: &str) -> String {
 
 /// Build and run the program; its exit status is the value `start` returns.
 fn run(main: &str) -> Option<i32> {
-    let directory = package(main);
+    let directory = package(&support::exiting(main));
     let program = directory.path().join("program");
     let built = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "exe", "--output"])

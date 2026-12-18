@@ -419,7 +419,7 @@ fn entry_programs_agree_with_the_native_executable() {
         let directory = package(&case.source);
         let value =
             interpreted_entry(directory.path()).unwrap_or_else(|e| panic!("{}: {e}", case.name));
-        let compiled = compiled_entry(&ginc, directory.path());
+        let compiled = compiled_entry(&ginc, program(&case.source).path());
         assert_eq!(
             Some((value & 0xff) as i32),
             compiled,
@@ -480,7 +480,11 @@ fn generics_run_across_modules() {
         let root = directory.path().join("app");
         assert_eq!(interpreted_entry(&root).unwrap(), expected);
         if let Some(ginc) = &ginc {
-            assert_eq!(compiled_entry(ginc, &root), Some(expected as i32));
+            let native = two_packages(LIBRARY, &support::exiting(app));
+            assert_eq!(
+                compiled_entry(ginc, &native.path().join("app")),
+                Some(expected as i32)
+            );
         }
     }
 }

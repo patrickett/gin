@@ -1,4 +1,6 @@
 //! New-stack emission: parse -> check -> lower -> MLIR text, with no legacy path.
+#[path = "support/package.rs"]
+mod support;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -231,7 +233,12 @@ const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"li
 
 fn package(files: &[(&str, &str)]) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
-    std::fs::write(directory.path().join("mod.flask"), MANIFEST).unwrap();
+    std::fs::write(
+        directory.path().join("mod.flask"),
+        format!("{MANIFEST}\n{}", support::DEPENDENCIES),
+    )
+    .unwrap();
+    support::link_libraries(directory.path());
     for (path, text) in files {
         let path = directory.path().join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -320,13 +327,10 @@ const UTIL: &str = "five() in 0 to 16: return 5\nid(x in 0 to 16) in 0 to 16: re
 
 #[test]
 fn a_two_module_package_links_into_an_executable_with_the_entry_status() {
-    let directory = package(&[
-        (
-            "main.gin",
-            "use app.util id\nuse app.util five\n#entry\nstart() in 0 to 16: return id(five())\n",
-        ),
-        ("util/util.gin", UTIL),
-    ]);
+    let main = support::exiting(
+        "use app.util id\nuse app.util five\n#entry\nstart() in 0 to 16: return id(five())\n",
+    );
+    let directory = package(&[("main.gin", &main), ("util/util.gin", UTIL)]);
     let program = directory.path().join("program");
     let output = exe_command(directory.path(), &program).output().unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -338,7 +342,7 @@ fn a_two_module_package_links_into_an_executable_with_the_entry_status() {
 fn the_system_starts_the_entry_itself_with_the_arguments() {
     let directory = package(&[(
         "main.gin",
-        "#entry\nstart(count in 0 to 2147483647, words in 0 to 18446744073709551615, environment in 0 to 18446744073709551615) in 0 to 255:\n    when words = 0 or environment = 0 then 255 else count % 256\n",
+        "use os.process Process\n\n#entry\nstart(process Process):\n    count: process.count\n    words: process.arguments\n    environment: process.environment\n    status in 0 to 255: when words = 0 or environment = 0 then 255 else count % 256\n    process.exit(status)\n",
     )]);
     let program = directory.path().join("program");
     let output = exe_command(directory.path(), &program).output().unwrap();
@@ -374,7 +378,7 @@ fn byte_program(markers: &str, entry_body: &str) -> String {
 }
 
 fn exit_code(source: &str) -> Option<i32> {
-    let directory = package(&[("main.gin", source)]);
+    let directory = package(&[("main.gin", &support::exiting(source))]);
     let program = directory.path().join("program");
     let output = exe_command(directory.path(), &program).output().unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -471,7 +475,8 @@ fn an_entry_outside_the_root_module_is_rejected() {
 
 #[test]
 fn an_executable_goes_to_the_default_output_and_needs_a_package_directory() {
-    let directory = package(&[("main.gin", "#entry\nstart() in 0 to 255: 0\n")]);
+    let main = support::exiting("#entry\nstart() in 0 to 255: 0\n");
+    let directory = package(&[("main.gin", &main)]);
     let without_output = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "exe"])
         .arg(directory.path())
@@ -693,19 +698,13 @@ const KERNEL_PATTERN: &str = include_str!("fixtures/kernel_pattern.gin");
 /// A package whose program is `main`, with `core` and `os` beside it.
 fn package_with_os(main: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
-    for package in ["core", "os"] {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(package);
-        std::os::unix::fs::symlink(
-            source.canonicalize().unwrap(),
-            directory.path().join(package),
-        )
-        .unwrap();
-    }
+    support::link_libraries(directory.path());
     std::fs::write(
         directory.path().join("mod.flask"),
-        "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n\n#dependencies\ncore: \"./core\"\nos: \"./os\"\n",
+        format!(
+            "#settings\nmodule: 'app'\nversion: 0.1.0\ntarget: 'aarch64-apple-darwin'\n\n{}",
+            support::DEPENDENCIES
+        ),
     )
     .unwrap();
     std::fs::write(directory.path().join("main.gin"), main).unwrap();
@@ -735,7 +734,7 @@ fn a_target_chosen_domain_result_calls_the_code_of_its_target() {
 fn a_built_executable_reads_stdin_and_writes_it_back_through_the_wrappers() {
     // Run: a page is mapped, four bytes are read into it and written back, through a file
     // standing in for a pipe.
-    let reserve = "#unchecked\nreserve_darwin: import('app.reserve_darwin', 'mmap')\n    as (address Address, length Size, protection Size, flags Size, file Size, offset Size) Address\n";
+    let reserve = "#unchecked\nreserve_darwin: import('app.reserve_darwin', 'mmap', '-lSystem')\n    as (address Address, length Size, protection Size, flags Size, file Size, offset Size) Address\n";
     let source = format!(
         "{KERNEL_PATTERN}\n{reserve}\n#entry\nmain() in 0 to 255:\n    address: reserve_darwin(0, 64, 3, 4098, 18446744073709551615, 0)\n    got: receive(0, address, 16)\n    echoed: send(1, address, 4)\n    0\n"
     );
@@ -814,19 +813,11 @@ fn a_deref_that_would_move_a_linear_value_is_refused() {
 #[test]
 fn the_whole_core_package_lowers_and_links() {
     let directory = tempfile::tempdir().unwrap();
-    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
-    std::os::unix::fs::symlink(core.canonicalize().unwrap(), directory.path().join("core"))
-        .unwrap();
-    std::fs::write(
-        directory.path().join("mod.flask"),
-        "#settings\nmodule: \"probe\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n\n#dependencies\ncore: \"./core\"\n",
-    )
-    .unwrap();
-    std::fs::write(
-        directory.path().join("main.gin"),
+    support::write_program(
+        directory.path(),
+        "probe",
         "#entry\nstart() in 0 to 9:\n    return 4\n",
-    )
-    .unwrap();
+    );
     let program = directory.path().join("program");
     let output = exe_command(directory.path(), &program).output().unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -953,7 +944,7 @@ const SLOTTED_ARRAY: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    a
 const SLOTTED_RECORD: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    as_num(self) in 0 to 255: self\n#unrestricted\nWide has\n    a0 in 0 to 1000\n    a1 in 0 to 1000\n    a2 in 0 to 1000\n    a3 in 0 to 1000\n    a4 in 0 to 1000\n    a5 in 0 to 1000\n    a6 in 0 to 1000\n    a7 in 0 to 1000\n    a8 in 0 to 1000\n    a9 in 0 to 1000\n    a10 in 0 to 1000\n    a11 in 0 to 1000\n    a12 in 0 to 1000\n    a13 in 0 to 1000\n    a14 in 0 to 1000\n    a15 in 0 to 1000\n    a16 in 0 to 1000\n    a17 in 0 to 1000\n    a18 in 0 to 1000\n    a19 in 0 to 1000\n\nmake(x in 0 to 100) Wide: return Wide(a0: x + 0, a1: x + 1, a2: x + 2, a3: x + 3, a4: x + 4, a5: x + 5, a6: x + 6, a7: x + 7, a8: x + 8, a9: x + 9, a10: x + 10, a11: x + 11, a12: x + 12, a13: x + 13, a14: x + 14, a15: x + 15, a16: x + 16, a17: x + 17, a18: x + 18, a19: x + 19)\n\ntotal(w ref Wide) in 0 to 2000: return w.a0 + w.a19\n\nbump(w mut Wide):\n    w.a5 :: 7\n    return\n\n#entry\nmain in 0 to 255:\n    w: make(3)\n    bump(w)\n    return (total(w) + w.a5 + w.a6) % 256\n";
 
 fn run_status(source: &str) -> Option<i32> {
-    let directory = package(&[("main.gin", source)]);
+    let directory = package(&[("main.gin", &support::exiting(source))]);
     let program = directory.path().join("program");
     let output = exe_command(directory.path(), &program).output().unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -961,7 +952,7 @@ fn run_status(source: &str) -> Option<i32> {
 }
 
 fn refused_to_build(source: &str) {
-    let directory = package(&[("main.gin", source)]);
+    let directory = package(&[("main.gin", &support::exiting(source))]);
     let output = exe_command(directory.path(), &directory.path().join("program"))
         .output()
         .unwrap();

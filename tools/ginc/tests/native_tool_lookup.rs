@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "support/package.rs"]
+mod support;
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
@@ -7,11 +10,8 @@ use std::process::Command;
 fn write_package(root: &Path, modules: usize, functions_per_module: usize) {
     assert!(modules > 0);
     assert!(functions_per_module > 0);
-    std::fs::write(
-        root.join("mod.flask"),
-        "#settings\nmodule: \"app\"\nversion: 0.1.0\n",
-    )
-    .unwrap();
+    std::fs::write(root.join("mod.flask"), support::manifest("app")).unwrap();
+    support::link_libraries(root);
     let mut imports = String::new();
     let mut expression = "23".to_owned();
     for index in 1..modules {
@@ -29,7 +29,9 @@ fn write_package(root: &Path, modules: usize, functions_per_module: usize) {
     }
     std::fs::write(
         root.join("main.gin"),
-        format!("{imports}#entry\nmain() in 0 to 255: return {expression}\n"),
+        support::exiting(&format!(
+            "{imports}#entry\nmain() in 0 to 255: return {expression}\n"
+        )),
     )
     .unwrap();
 }

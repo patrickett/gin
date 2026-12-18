@@ -1,22 +1,30 @@
 Marks the function a program starts at.
 
 When the program runs, the system calls the function directly below `#entry` itself. A module
-has at most one, and nothing may come between the marker and the function.
+has at most one, and nothing may come between the marker and the function. It cannot be generic,
+since nothing gives it type arguments.
 
-The entry function takes numbers and returns a number within `0 to 255` that becomes the
-process's exit status. On macOS the system passes the argument count, the address of the
-arguments and the address of the environment, in that order; an entry takes as many as it needs.
+What it takes and how it ends are the program's to choose: the compiler only says where it starts.
+On macOS the system passes the argument count, the address of the arguments and the address of
+the environment, in that order, which is what `os.process` gives as a `Process`. A `Process` is
+linear, so a program that takes one must end it.
 
 # Examples
 
 ```gin
+use os.process Process
+
 #entry
-main() in 0 to 255: 0
+main(process Process): process.exit(0)
 ```
 
-An entry that answers how many arguments it was started with:
+A program that ends with how many arguments it was started with:
 
 ```gin
+use os.process Process
+
 #entry
-main(count in 0 to 2147483647) in 0 to 255: count % 256
+main(process Process):
+    count: process.count
+    process.exit(count % 256)
 ```

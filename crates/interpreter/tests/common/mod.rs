@@ -4,6 +4,8 @@
 
 #[path = "../../../../tools/ginc/tests/support/call_main.rs"]
 mod call_main;
+#[path = "../../../../tools/ginc/tests/support/package.rs"]
+pub mod support;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -74,9 +76,18 @@ pub fn two_packages(library: &str, app: &str) -> tempfile::TempDir {
     write(
         root,
         "app/mod.flask",
-        "#settings\nmodule: \"app\"\nversion: 0.1.0\n\n#dependencies\nlib: \"../lib\"\n",
+        &format!("{}lib: '../lib'\n", support::manifest("app")),
     );
     write(root, "app/main.gin", app);
+    support::link_libraries(&root.join("app"));
+    directory
+}
+
+/// `main` as the program of a package with `core` and `os`, whose entry exits with what the
+/// entry of `main` gives back.
+pub fn program(main: &str) -> tempfile::TempDir {
+    let directory = tempfile::tempdir().unwrap();
+    support::write_program(directory.path(), "diff", main);
     directory
 }
 

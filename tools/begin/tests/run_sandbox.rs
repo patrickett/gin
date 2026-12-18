@@ -1,3 +1,6 @@
+#[path = "../../ginc/tests/support/package.rs"]
+mod support;
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn run_compiles_into_package_target_and_executes_new_entry_in_sandbox() {
@@ -6,14 +9,16 @@ fn run_compiles_into_package_target_and_executes_new_entry_in_sandbox() {
     std::fs::write(
         source.path().join("mod.flask"),
         format!(
-            "#settings\nmodule: 'app'\nversion: 1.0.0\ntarget: '{}'\n",
-            test_fixtures::host_target_triple()
+            "#settings\nmodule: 'app'\nversion: 1.0.0\ntarget: '{}'\n\n{}",
+            test_fixtures::host_target_triple(),
+            support::DEPENDENCIES
         ),
     )
     .unwrap();
+    support::link_libraries(source.path());
     std::fs::write(
         source.path().join("application.gin"),
-        "#entry\nstart() in 0 to 255: return 17\n",
+        support::exiting("#entry\nstart() in 0 to 255: return 17\n"),
     )
     .unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_begin"))

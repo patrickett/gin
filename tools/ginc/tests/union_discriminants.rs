@@ -1,16 +1,11 @@
+#[path = "support/package.rs"]
+mod support;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn build(name: &str, source: &str) -> Result<(tempfile::TempDir, PathBuf), String> {
     let directory = tempfile::tempdir().unwrap();
-    std::fs::write(
-        directory.path().join("mod.flask"),
-        format!(
-            "#settings\nmodule: \"{name}\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n"
-        ),
-    )
-    .unwrap();
-    std::fs::write(directory.path().join("main.gin"), source).unwrap();
+    support::write_program(directory.path(), name, source);
     let program = directory.path().join("program");
     let built = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "exe", "--output"])

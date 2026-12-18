@@ -2,7 +2,8 @@
 //! ever held as a number.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
-use std::path::Path;
+#[path = "support/package.rs"]
+mod support;
 use std::process::Command;
 
 const MAIN: &str = "\
@@ -46,19 +47,8 @@ start() in 0 to 255:
 #[test]
 fn code_writes_through_a_borrowed_array_of_the_caller() {
     let directory = tempfile::tempdir().unwrap();
-    let root: &Path = directory.path();
-    for package in ["core", "os"] {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(package);
-        std::os::unix::fs::symlink(source.canonicalize().unwrap(), root.join(package)).unwrap();
-    }
-    std::fs::write(root.join("main.gin"), MAIN).unwrap();
-    std::fs::write(
-        root.join("mod.flask"),
-        "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n\n#dependencies\ncore: \"./core\"\nos: \"./os\"\n",
-    )
-    .unwrap();
+    let root = directory.path();
+    support::write_program(root, "app", MAIN);
     let program = root.join("program");
     let output = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "exe", "--output"])

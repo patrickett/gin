@@ -354,9 +354,9 @@ impl NativeCompiler {
     }
 
     /// Link several object files, one per source module, into an executable with the system
-    /// linker: no C compiler and no C runtime, only libSystem, which every Darwin program loads.
-    /// The program starts at `entry`, a symbol as Gin names it, or at the linker's own default,
-    /// `main`. What nothing calls is left out, such as the encoders machine code is worked out
+    /// linker: no C compiler and no C runtime. A library the program needs, such as libSystem,
+    /// which every Darwin program loads, is asked for by the objects that call into it. The program
+    /// starts at `entry`, a symbol as Gin names it, or at the linker's own default, `main`. What nothing calls is left out, such as the encoders machine code is worked out
     /// with. The linker reads the architecture and platform from the objects.
     pub fn link_executables(
         objects: &[&Path],
@@ -382,7 +382,7 @@ impl NativeCompiler {
             command.arg("-e").arg(format!("_{entry}"));
         }
         command
-            .args(["-dead_strip", "-lSystem", "-o"])
+            .args(["-dead_strip", "-o"])
             .arg(output)
             .args(objects);
         let linked = run_tool(

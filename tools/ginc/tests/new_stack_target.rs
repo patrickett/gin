@@ -1,5 +1,7 @@
 //! A program reads the target it is compiled for as `#target`: `--target`, else the package's
 //! `mod.flask` `target:`, else the host.
+#[path = "support/package.rs"]
+mod support;
 use std::process::{Command, Output};
 
 const PICK: &str = "\
@@ -147,13 +149,18 @@ fn a_single_file_check_honours_the_option_too() {
 /// linker reads the platform there.
 #[cfg(target_os = "macos")]
 #[test]
+#[cfg_attr(
+    target_arch = "aarch64",
+    ignore = "os.macho writes only arm64 objects, so os.darwin has no x86_64 exit to link"
+)]
 fn a_program_links_for_the_other_processor_of_this_system() {
     let (target, processor) = if cfg!(target_arch = "aarch64") {
         ("x86_64-apple-darwin", [0x07, 0x00, 0x00, 0x01])
     } else {
         ("aarch64-apple-darwin", [0x0C, 0x00, 0x00, 0x01])
     };
-    let directory = package("library");
+    let directory = tempfile::tempdir().unwrap();
+    support::write_program(directory.path(), "app", &format!("{PICK}{START}"));
     let executable = directory.path().join("program");
     let built = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "exe", "--target", target, "--output"])

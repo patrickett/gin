@@ -14,7 +14,7 @@ ErrorNumber is in 0 to 0xFFFFFFFF
 
 --- Ends the program with `status`.
 #unchecked
-exit: import('os.darwin.exit', 'exit') as (status Word)
+exit: import('os.darwin.exit', 'exit', '-lSystem') as (status Word)
 
 --- Writes `length` bytes from `address` to `file`: how many went.
 write(file Word, address Word, length Word) Answer: answer(libsystem_write(file, address, length))
@@ -46,28 +46,28 @@ answer(result Word) Answer:
 
 --- `write` of libSystem: how many bytes went, or -1.
 #unchecked
-libsystem_write: import('os.darwin.libsystem_write', 'write')
+libsystem_write: import('os.darwin.libsystem_write', 'write', '-lSystem')
     as (file Word, address Word, length Word) Word
 
 --- `read` of libSystem: how many bytes came, or -1.
 #unchecked
-libsystem_read: import('os.darwin.libsystem_read', 'read')
+libsystem_read: import('os.darwin.libsystem_read', 'read', '-lSystem')
     as (file Word, address Word, length Word) Word
 
 --- `lseek` of libSystem: where the file is now, or -1.
 #unchecked
-libsystem_seek: import('os.darwin.libsystem_seek', 'lseek')
+libsystem_seek: import('os.darwin.libsystem_seek', 'lseek', '-lSystem')
     as (file Word, offset Word, whence Word) Word
 
 --- `mmap` of libSystem: the address the bytes start at, or -1.
 #unchecked
-libsystem_map: import('os.darwin.libsystem_map', 'mmap')
+libsystem_map: import('os.darwin.libsystem_map', 'mmap', '-lSystem')
     as (address Word, length Word, protection Word, flags Word, file Word, offset Word) Word
 
 --- `munmap` of libSystem: 0, or -1 in the low 32 bits.
 #unchecked
-libsystem_unmap: import('os.darwin.libsystem_unmap', 'munmap') as (address Word, length Word) Word
+libsystem_unmap: import('os.darwin.libsystem_unmap', 'munmap', '-lSystem') as (address Word, length Word) Word
 
 --- `__error` of libSystem: where this thread's error number is.
 #unchecked
-libsystem_error_place: import('os.darwin.libsystem_error_place', '__error') as () Address
+libsystem_error_place: import('os.darwin.libsystem_error_place', '__error', '-lSystem') as () Address

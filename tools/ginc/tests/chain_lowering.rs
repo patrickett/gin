@@ -4,6 +4,8 @@
 //! so that an arm, and every later condition, runs only when the conditions before it failed.
 #[path = "support/call_main.rs"]
 mod call_main;
+#[path = "support/package.rs"]
+mod support;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -201,21 +203,8 @@ fn write(root: &Path, path: &str, text: &str) {
 /// `main` as the program of a package that has `core` and `os`.
 fn package(main: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
-    for package in ["core", "os"] {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(package);
-        std::os::unix::fs::symlink(
-            source.canonicalize().unwrap(),
-            directory.path().join(package),
-        )
-        .unwrap();
-    }
-    write(
-        directory.path(),
-        "mod.flask",
-        "#settings\nmodule: \"chain\"\nversion: 0.1.0\n\n#dependencies\ncore: \"./core\"\nos: \"./os\"\n",
-    );
+    support::link_libraries(directory.path());
+    write(directory.path(), "mod.flask", &support::manifest("chain"));
     write(directory.path(), "main.gin", main);
     directory
 }
@@ -242,7 +231,7 @@ fn mlir(main: &str) -> String {
 
 /// Build and run the program; its exit status is the value `start` returns.
 fn run(main: &str) -> Option<i32> {
-    let directory = package(main);
+    let directory = package(&support::exiting(main));
     let program = directory.path().join("program");
     let built = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "exe", "--output"])

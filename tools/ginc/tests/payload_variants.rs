@@ -1,5 +1,7 @@
 //! A sum whose members carry payloads travels as its tag then the widest payload, shorter
 //! members padded with zeros, and a payload field is read from the registers after the tag.
+#[path = "support/package.rs"]
+mod support;
 use std::path::Path;
 use std::process::Command;
 
@@ -33,7 +35,8 @@ fn mlir(main: &str) -> String {
 }
 
 fn run(main: &str) -> Option<i32> {
-    let directory = package(main);
+    let directory = tempfile::tempdir().unwrap();
+    support::write_program(directory.path(), "payloads", main);
     let program = directory.path().join("program");
     let built = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "exe", "--output"])

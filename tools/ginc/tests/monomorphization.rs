@@ -1,6 +1,8 @@
 //! Generic functions and methods of generic types are lowered by monomorphization: one machine
 //! function per concrete instantiation, found from the module that uses it. The exit status of
 //! `start()` is what each program observes.
+#[path = "support/package.rs"]
+mod support;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -56,7 +58,8 @@ fn build_and_run(directory: &Path, root: &Path) -> Option<i32> {
 }
 
 fn run(main: &str) -> Option<i32> {
-    let directory = package(main);
+    let directory = tempfile::tempdir().unwrap();
+    support::write_program(directory.path(), "mono", main);
     build_and_run(directory.path(), directory.path())
 }
 
@@ -152,7 +155,10 @@ fn a_type_that_does_not_provide_the_bound_is_refused_where_it_is_given() {
 #[test]
 fn a_generic_entry_is_refused() {
     let report = fails("#entry\nstart(element) in 0 to 255: return 1\n");
-    assert!(report.contains("source-check-type"), "{report}");
+    assert!(
+        report.contains("a generic function cannot be the `#entry`"),
+        "{report}"
+    );
 }
 
 #[test]
@@ -301,9 +307,10 @@ fn two_packages(library: &str, app: &str) -> tempfile::TempDir {
     write(
         root,
         "app/mod.flask",
-        "#settings\nmodule: \"app\"\nversion: 0.1.0\n\n#dependencies\nlib: \"../lib\"\n",
+        &format!("{}lib: '../lib'\n", support::manifest("app")),
     );
-    write(root, "app/main.gin", app);
+    write(root, "app/main.gin", &support::exiting(app));
+    support::link_libraries(&root.join("app"));
     directory
 }
 

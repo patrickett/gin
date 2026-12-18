@@ -9,10 +9,10 @@ Size is in 0 to 18446744073709551615
 Address is in 0 to 18446744073709551615
 
 #unchecked
-read_darwin: import('app.read_darwin', 'read') as (fd Result, pointer Address, size Size) Result
+read_darwin: import('app.read_darwin', 'read', '-lSystem') as (fd Result, pointer Address, size Size) Result
 
 #unchecked
-write_darwin: import('app.write_darwin', 'write') as (fd Result, pointer Address, size Size) Result
+write_darwin: import('app.write_darwin', 'write', '-lSystem') as (fd Result, pointer Address, size Size) Result
 
 #unchecked
 read_x86: [72, 199, 192, 0, 0, 0, 0, 15, 5, 195] as (fd Result, pointer Address, size Size) Result

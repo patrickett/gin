@@ -2,6 +2,8 @@
 //!
 //! `app` names `lib` in its manifest (`lib: "../lib"`); its import `use lib.util five` loads
 //! the module of that package, which is lowered to its own object and linked in.
+#[path = "support/package.rs"]
+mod support;
 use std::path::Path;
 use std::process::Command;
 
@@ -23,13 +25,14 @@ fn workspace() -> tempfile::TempDir {
     write(
         root,
         "app/mod.flask",
-        "#settings\nmodule: \"app\"\nversion: 0.1.0\n\n#dependencies\nlib: \"../lib\"\n",
+        &format!("{}lib: '../lib'\n", support::manifest("app")),
     );
     write(
         root,
         "app/main.gin",
-        "use lib.util five\n#entry\nstart() in 0 to 255: return five()\n",
+        &support::exiting("use lib.util five\n#entry\nstart() in 0 to 255: return five()\n"),
     );
+    support::link_libraries(&root.join("app"));
     directory
 }
 

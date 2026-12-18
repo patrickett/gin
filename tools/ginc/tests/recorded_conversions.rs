@@ -4,17 +4,14 @@
 //! holds, a binding `in domain of D`, a choice between members of a sum whose arms change a
 //! local, and a `mut` call on an owned record parameter. Each is built and run natively, with a
 //! case on either side of its choice.
+#[path = "support/package.rs"]
+mod support;
 use std::path::Path;
 use std::process::Command;
 
 fn package(main: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
-    std::fs::write(
-        directory.path().join("mod.flask"),
-        "#settings\nmodule: \"conversions\"\nversion: 0.1.0\n",
-    )
-    .unwrap();
-    std::fs::write(directory.path().join("main.gin"), main).unwrap();
+    support::write_program(directory.path(), "conversions", main);
     directory
 }
 

@@ -39,8 +39,11 @@ fn self_contained_main_links_and_runs() {
     let compiler = NativeCompiler::default();
     let (emitted, diagnostics) = compiler.native_from_mlir_text(
         r#"module {
+            llvm.linker_options ["-lSystem"]
+            func.func private @exit(i32)
             func.func @main() -> i32 {
                 %status = arith.constant 23 : i32
+                func.call @exit(%status) : (i32) -> ()
                 return %status : i32
             }
         }"#,

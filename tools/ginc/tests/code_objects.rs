@@ -1,4 +1,4 @@
-//! A code binding is an object file: `write: import('app.write', 'write') as (...) Word` is one
+//! A code binding is an object file: `write: import('app.write', 'write', '-lSystem') as (...) Word` is one
 //! that `os.macho` worked out while compiling. The compiler writes it beside the modules' objects,
 //! gives it to the linker, and calls the function by name; it knows nothing of Mach-O, arm64 or
 //! libSystem.
@@ -70,13 +70,13 @@ fn imports(program: &Path) -> String {
 fn program(file: u32, address: u64, length: u32, field: &str) -> String {
     format!(
         "\
-use os.darwin exit, write
+use os.darwin write
+use os.process Process
 
 #entry
-start() in 0 to 255:
+start(process Process):
     written: write({file}, {address}, {length})
-    exit(written.{field} % 256)
-    0
+    process.exit(written.{field} % 256)
 "
     )
 }
@@ -91,7 +91,7 @@ use os.macho import
 Byte is in 0 to 255
 
 #unchecked
-put: import('app.put', 'write') as (file Word, buffer ref [Byte; 6], length Word) Word
+put: import('app.put', 'write', '-lSystem') as (file Word, buffer ref [Byte; 6], length Word) Word
 
 #entry
 start() in 0 to 255:
@@ -118,19 +118,17 @@ fn instruction_words_are_a_function_through_an_object_that_gin_built() {
     let main = "\
 use os.arm64 Word, move_wide, return_to_caller, x0
 use os.macho function
+use os.process Process
 
 #unchecked
 seven: function('app.seven', [move_wide(x0, 7), return_to_caller()]) as () Word
 
 #entry
-start() in 0 to 255:
-    answer: seven()
-    when answer = 7 then return 7
-    1
+start(process Process): process.exit(seven())
 ";
     let (program, _directory) = built(main);
     assert_eq!(Command::new(&program).status().unwrap().code(), Some(7));
-    assert_eq!(imports(&program), "");
+    assert_eq!(imports(&program), "_exit\n");
 }
 
 #[test]
@@ -138,6 +136,7 @@ fn a_function_of_many_instructions_is_one_object() {
     let main = "\
 use os.arm64 Instruction, Word, move_wide, return_to_caller, x0
 use os.macho function
+use os.process Process
 
 body() [Instruction; 16384]:
     words: [move_wide(x0, 7); 16384]
@@ -148,10 +147,7 @@ body() [Instruction; 16384]:
 seven: function('app.seven', body()) as () Word
 
 #entry
-start() in 0 to 255:
-    answer: seven()
-    when answer = 7 then return 7
-    1
+start(process Process): process.exit(seven())
 ";
     let (program, _directory) = built(main);
     assert_eq!(Command::new(&program).status().unwrap().code(), Some(7));
@@ -195,7 +191,7 @@ use os.arm64 Word
 use os.macho import
 
 #unchecked
-put: import('app.put', 'write') as (file Word, length Word) Word
+put: import('app.put', 'write', '-lSystem') as (file Word, length Word) Word
 
 #entry
 start() in 0 to 255: put(1, 0) % 256
@@ -204,7 +200,7 @@ start() in 0 to 255: put(1, 0) % 256
     let output = emit(directory.path(), main, "obj", "objects");
     assert!(output.status.success(), "{output:?}");
     let object = directory.path().join("objects/app.put.code.o");
-    assert_eq!(std::fs::metadata(&object).unwrap().len(), 361 + 7 + 5);
+    assert_eq!(std::fs::metadata(&object).unwrap().len(), 633 + 7 + 5);
     let stripped = directory.path().join("stripped.o");
     let strip = Command::new("strip")
         .arg("-x")
@@ -225,6 +221,8 @@ start() in 0 to 255: put(1, 0) % 256
         .unwrap();
     let commands = String::from_utf8_lossy(&commands.stdout);
     assert!(commands.contains("minos 0.0"), "{commands}");
+    assert!(commands.contains("cmd LC_LINKER_OPTION"), "{commands}");
+    assert!(commands.contains("string #1 -lSystem"), "{commands}");
 }
 
 #[test]
@@ -248,21 +246,21 @@ fn only_the_code_a_program_calls_is_linked() {
 fn an_array_lent_mut_is_written_where_it_is() {
     let main = "\
 use os.arm64 Word
-use os.darwin exit
 use os.macho import
+use os.process Process
 
 #unrestricted
 Byte is in 0 to 255
 
 #unchecked
-read: import('app.read', 'read') as (file Word, buffer mut [Byte; 4], length Word) Word
+read: import('app.read', 'read', '-lSystem') as (file Word, buffer mut [Byte; 4], length Word) Word
 
 #entry
-start() in 0 to 255:
+start(process Process):
     buffer: [0 as Byte; 4]
     got: read(0, mut buffer, 4)
-    when buffer.[2] = 67 then exit(got) else exit(200)
-    0
+    status: when buffer.[2] = 67 then got else 200
+    process.exit(status)
 ";
     let (program, _directory) = built(main);
     let mut child = Command::new(&program)
@@ -280,7 +278,7 @@ use os.arm64 Word
 use os.macho import
 
 #unchecked
-bump: import('app.bump', 'read') as (file mut Word) Word
+bump: import('app.bump', 'read', '-lSystem') as (file mut Word) Word
 ";
     let directory = tempfile::tempdir().unwrap();
     let output = compile(directory.path(), main);
@@ -303,4 +301,34 @@ fn a_failure_answers_the_error_number_libsystem_left() {
     );
     let (output, _) = build(&program(1, 0, 0, "failed"));
     assert_eq!(output.status.code(), Some(0));
+}
+
+/// The process the system starts is linear: a program that takes it must end it, and ends with
+/// the status it gives.
+#[test]
+fn a_program_ends_the_process_it_is_given() {
+    let main = "\
+use os.process Process
+
+#entry
+start(process Process):
+    count: process.count
+    process.exit(count * 10)
+";
+    let (program, _directory) = built(main);
+    let status = Command::new(&program).args(["a", "b"]).status().unwrap();
+    assert_eq!(status.code(), Some(30));
+    let dropped = "\
+use os.process Process
+
+#entry
+start(process Process):
+    count: process.count
+    count
+";
+    let directory = tempfile::tempdir().unwrap();
+    let output = compile(directory.path(), dropped);
+    assert!(!output.status.success());
+    let messages = String::from_utf8_lossy(&output.stderr);
+    assert!(messages.contains("source-check-unconsumed"), "{messages}");
 }

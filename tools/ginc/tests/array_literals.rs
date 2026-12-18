@@ -1,18 +1,14 @@
 //! `[a, b, c]`: an array of written elements, each computed where it is written, held in memory
 //! and read back by index.
+#[path = "support/package.rs"]
+mod support;
 use std::process::Command;
 
 /// The exit status of the program built from `source`.
 fn status(source: &str) -> i32 {
     let directory = tempfile::tempdir().unwrap();
     let package = directory.path().join("app");
-    std::fs::create_dir(&package).unwrap();
-    std::fs::write(
-        package.join("mod.flask"),
-        "#settings\nmodule: 'app'\nversion: 0.0.0\n",
-    )
-    .unwrap();
-    std::fs::write(package.join("main.gin"), source).unwrap();
+    support::write_program(&package, "app", source);
     let program = directory.path().join("program");
     let built = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "exe", "--output"])

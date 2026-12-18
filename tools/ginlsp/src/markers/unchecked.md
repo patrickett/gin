@@ -59,5 +59,5 @@ use os.arm64 Word
 use os.macho import
 
 #unchecked
-exit: import('app.exit', 'exit') as (status Word)
+exit: import('app.exit', 'exit', '-lSystem') as (status Word)
 ```

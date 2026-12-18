@@ -211,7 +211,6 @@ fn check_files(
     let graph = checker.call_graph(&bindings)?;
     checker.check_bodies(&bindings, &graph, limits.parameters_max)?;
     checker.fold_constants(&bindings, dependencies)?;
-    checker.entry_contract(&bindings)?;
     checker.fold_codes(&bindings, dependencies)?;
     let traits = checker.exported_traits(files.len(), name)?;
     let mut module = checker.finish_module(name, bindings.len(), dependencies)?;

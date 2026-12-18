@@ -9,6 +9,8 @@ fn a_text_that_spells_the_passthrough_attribute_keeps_its_bytes() {
     let bytes: String = text.bytes().map(|byte| format!("\\{byte:02X}")).collect();
     let module = format!(
         "module {{
+  llvm.linker_options [\"-lSystem\"]
+  func.func private @exit(i32)
   llvm.mlir.global private constant @gin.text.0(\"{bytes}\") {{addr_space = 0 : i32}} : !llvm.array<{} x i8>
   func.func @pure(%a: i64) -> i64 attributes {{llvm.passthrough = [\"nounwind\"]}} {{
     return %a : i64
@@ -18,6 +20,7 @@ fn a_text_that_spells_the_passthrough_attribute_keeps_its_bytes() {
     %at = llvm.getelementptr %base[5] : (!llvm.ptr) -> !llvm.ptr, i8
     %byte = llvm.load %at : !llvm.ptr -> i8
     %status = arith.extui %byte : i8 to i32
+    func.call @exit(%status) : (i32) -> ()
     return %status : i32
   }}
 }}",

@@ -1,3 +1,5 @@
+#[path = "../../ginc/tests/support/package.rs"]
+mod support;
 use std::process::Command;
 
 #[test]
@@ -11,15 +13,16 @@ module: "fixture"
 version: 0.1.0
 target: "{}"
 
-#dependencies
-"#,
-            test_fixtures::host_target_triple()
+{}"#,
+            test_fixtures::host_target_triple(),
+            support::DEPENDENCIES
         ),
     )
     .unwrap();
+    support::link_libraries(dir.path());
     std::fs::write(
         dir.path().join("application.gin"),
-        "#entry\nstart() in 0 to 255: return 0\n",
+        support::exiting("#entry\nstart() in 0 to 255: return 0\n"),
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_begin"))
@@ -71,14 +74,16 @@ fn build_executes_new_entry_at_package_profile_output() {
     std::fs::write(
         dir.path().join("mod.flask"),
         format!(
-            "#settings\nmodule: 'app'\nversion: 1.0.0\ntarget: '{}'\n",
-            test_fixtures::host_target_triple()
+            "#settings\nmodule: 'app'\nversion: 1.0.0\ntarget: '{}'\n\n{}",
+            test_fixtures::host_target_triple(),
+            support::DEPENDENCIES
         ),
     )
     .unwrap();
+    support::link_libraries(dir.path());
     std::fs::write(
         dir.path().join("main.gin"),
-        "#entry\nstart() in 0 to 255: return 17\n",
+        support::exiting("#entry\nstart() in 0 to 255: return 17\n"),
     )
     .unwrap();
     for (flags, profile) in [(&[][..], "debug"), (&["--release"][..], "release")] {

@@ -1,9 +1,11 @@
 //! Native builds on the new stack: profiles, `--fast-llvm`, `--emit obj`, and where an
 //! artifact goes when `--output` is not given.
+#[path = "support/package.rs"]
+mod support;
 use std::process::{Command, Output};
 
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
-const PROGRAM: &str = "#entry\nstart() in 0 to 255: 0\n";
+const PROGRAM: &str = "use os.process Process\n\n#entry\nstart(process Process): process.exit(0)\n";
 
 fn ginc() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ginc"));
@@ -17,7 +19,12 @@ fn ginc() -> Command {
 
 fn package(files: &[(&str, &str)]) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
-    std::fs::write(directory.path().join("mod.flask"), MANIFEST).unwrap();
+    std::fs::write(
+        directory.path().join("mod.flask"),
+        format!("{MANIFEST}\n{}", support::DEPENDENCIES),
+    )
+    .unwrap();
+    support::link_libraries(directory.path());
     for (path, text) in files {
         let path = directory.path().join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

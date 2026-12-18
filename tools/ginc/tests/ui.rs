@@ -1,3 +1,5 @@
+#[path = "support/package.rs"]
+mod support;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -321,7 +323,12 @@ fn normalize_mlir(mlir: &str, fixture: &Path) -> String {
 }
 
 fn run_native(fixture: &Path, directives: &Directives) -> Output {
-    let temp = ui_package(fixture);
+    let temp = tempfile::tempdir().unwrap();
+    support::write_program(
+        temp.path(),
+        "ui_fixture",
+        &compiler_source(&fs::read_to_string(fixture).unwrap()),
+    );
     let package = temp.path();
     let mut command = Command::new(env!("CARGO_BIN_EXE_ginc"));
     command.arg(package);

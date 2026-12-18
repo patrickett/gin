@@ -3,6 +3,8 @@
 //! of the front of one.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
+#[path = "support/package.rs"]
+mod support;
 use std::process::Command;
 
 const MAIN: &str = include_str!("array_parameters/main.gin");
@@ -42,12 +44,7 @@ fn runs(main: &str, expected: i32) {
     for profile in ["debug", "release"] {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
-        std::fs::write(root.join("main.gin"), main).unwrap();
-        std::fs::write(
-            root.join("mod.flask"),
-            "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n",
-        )
-        .unwrap();
+        support::write_program(root, "app", main);
         let program = root.join("program");
         let output = Command::new(env!("CARGO_BIN_EXE_ginc"))
             .args(["--profile", profile, "--emit", "exe", "--output"])

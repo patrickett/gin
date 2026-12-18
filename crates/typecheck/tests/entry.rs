@@ -1,4 +1,4 @@
-//! `#entry` marks the program's start function and its contract is checked.
+//! `#entry` marks the function the program starts at; what it takes and returns is its author's.
 use typecheck::{Limits, SourceCheckError, check_file, check_module_files};
 
 fn check(text: &str) -> Result<typecheck::CheckedSourceFile, SourceCheckError> {
@@ -25,20 +25,14 @@ fn no_marker_means_no_entry() {
 }
 
 #[test]
-fn an_entry_takes_numbers_from_the_system() {
-    let text = "#entry\nmain(count in 0 to 2147483647, words in 0 to 18446744073709551615, environment in 0 to 18446744073709551615) in 0 to 255: count % 256\n";
-    assert_eq!(check(text).unwrap().entry, Some(0));
-}
-
-#[test]
-fn an_entry_without_an_exit_status_or_taking_a_record_is_a_type_error() {
+fn an_entry_takes_and_returns_what_its_author_chooses() {
     for text in [
+        "#entry\nmain(count in 0 to 2147483647, words in 0 to 18446744073709551615, environment in 0 to 18446744073709551615) in 0 to 255: count % 256\n",
         "#entry\nmain():\n    return\n",
-        "#entry\nmain() in 0 to 256: 0\n",
         "#entry\nmain() in 0 to 1000: 0\n",
         "#unrestricted\nPair has\n    left in 0 to 9\n    right in 0 to 9\n\n#entry\nmain(pair Pair) in 0 to 255: pair.left\n",
     ] {
-        assert_eq!(check(text).unwrap_err(), SourceCheckError::Type, "{text:?}");
+        assert_eq!(check(text).unwrap().entry, Some(0), "{text:?}");
     }
 }
 

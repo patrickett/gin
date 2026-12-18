@@ -1,5 +1,7 @@
 //! Recorded compile-time queries and exact arithmetic lower to real artifacts: the MLIR carries
 //! the number, and the native executable exits with it.
+#[path = "support/package.rs"]
+mod support;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -35,7 +37,8 @@ fn mlir(main: &str) -> String {
 }
 
 fn run(main: &str) -> Option<i32> {
-    let directory = package(main);
+    let directory = tempfile::tempdir().unwrap();
+    support::write_program(directory.path(), "consts", main);
     let program = directory.path().join("program");
     let built = ginc(
         &["--emit", "exe", "--output", program.to_str().unwrap()],

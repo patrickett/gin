@@ -1,9 +1,11 @@
 //! Build status lines, `--quiet` and timing reports through the ordinary compiler CLI.
+#[path = "support/package.rs"]
+mod support;
 use std::path::Path;
 use std::process::{Command, Output};
 
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
-const PROGRAM: &str = "#entry\nstart() in 0 to 255: 0\n";
+const PROGRAM: &str = "use os.process Process\n\n#entry\nstart(process Process): process.exit(0)\n";
 
 fn ginc() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ginc"));
@@ -17,7 +19,12 @@ fn ginc() -> Command {
 
 fn package(main: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
-    std::fs::write(directory.path().join("mod.flask"), MANIFEST).unwrap();
+    std::fs::write(
+        directory.path().join("mod.flask"),
+        format!("{MANIFEST}\n{}", support::DEPENDENCIES),
+    )
+    .unwrap();
+    support::link_libraries(directory.path());
     std::fs::write(directory.path().join("main.gin"), main).unwrap();
     directory
 }

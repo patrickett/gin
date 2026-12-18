@@ -3,6 +3,18 @@ use std::path::Path;
 use std::process::Command;
 
 fn main_module() -> &'static str {
+    "module {
+    llvm.linker_options [\"-lSystem\"]
+    func.func private @exit(i32)
+    func.func @main() -> i32 {
+        %status = arith.constant 23 : i32
+        func.call @exit(%status) : (i32) -> ()
+        return %status : i32
+    } }"
+}
+
+/// A `main` that only returns its status, asking for no library, so it compiles for any target.
+fn status_module() -> &'static str {
     "module { func.func @main() -> i32 {
         %status = arith.constant 23 : i32
         return %status : i32
@@ -37,13 +49,16 @@ fn modules_keep_private_symbols_and_cross_module_calls() {
         })
         .chain(std::iter::once(
             "module {
+            llvm.linker_options [\"-lSystem\"]
             func.func private @left() -> i64
             func.func private @right() -> i64
+            func.func private @exit(i32)
             func.func @main() -> i32 {
                 %left = func.call @left() : () -> i64
                 %right = func.call @right() : () -> i64
                 %sum = arith.addi %left, %right : i64
                 %status = arith.trunci %sum : i64 to i32
+                func.call @exit(%status) : (i32) -> ()
                 return %status : i32
             }
         }"
@@ -135,7 +150,7 @@ fn batch_objects_honor_the_target() {
     ];
     let compiler = NativeCompiler::default();
     let (emitted, diagnostics) = compiler.native_from_mlir_texts(
-        &[(main_module(), &paths[0]), (main_module(), &paths[1])],
+        &[(status_module(), &paths[0]), (status_module(), &paths[1])],
         Profile::Debug,
         false,
         Some("x86_64-unknown-linux-gnu"),

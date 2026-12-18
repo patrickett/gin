@@ -26,23 +26,33 @@ function(count in 1 to 262144, n in 1 to 255, name ref [Byte; n], words [Instruc
     spell(file, symbols + 18, name)
     file
 
---- An object file in which `name` is one branch to `outside`. `ld` aims the branch at the library
---- that has `outside`, and the system fills in its address when the program starts.
-import(n in 1 to 255, m in 1 to 255, name ref [Byte; n], outside ref [Byte; m]) [Byte; 361 + n + m]:
-    file: [0 as Byte; 361 + n + m]
-    header(file, 4, 280)
-    code_segment(file, 312, 4, 316, 1)
+--- An object file in which `name` is one branch to `outside`, asking `ld` for `library` as if it were
+--- one more of its arguments. `ld` aims the branch at the library that has `outside`, and the system
+--- fills in its address when the program starts.
+import(n in 1 to 255, m in 1 to 255, k in 1 to 255, name ref [Byte; n], outside ref [Byte; m], library ref [Byte; k]) [Byte; 633 + n + m]:
+    option := 272
+    file: [0 as Byte; 633 + n + m]
+    header(file, 5, 280 + option)
+    code_segment(file, 312 + option, 4, 316 + option, 1)
     platform(file)
-    symbol_tables(file, 324, 2, 356, n + m + 5)
-    put(file, 312, branch(0) as Word, 4)
-    put(file, 320, branch_fixup(1), 4)
-    symbol(file, 324, 1, 1)
-    symbol(file, 340, n + 3, 0)
-    put(file, 357, 95, 1)
-    spell(file, 358, name)
-    put(file, 359 + n, 95, 1)
-    spell(file, 360 + n, outside)
+    symbol_tables(file, 324 + option, 2, 356 + option, n + m + 5)
+    linker_option(file, 312, option, library)
+    put(file, 312 + option, branch(0) as Word, 4)
+    put(file, 320 + option, branch_fixup(1), 4)
+    symbol(file, 324 + option, 1, 1)
+    symbol(file, 340 + option, n + 3, 0)
+    put(file, 357 + option, 95, 1)
+    spell(file, 358 + option, name)
+    put(file, 359 + option + n, 95, 1)
+    spell(file, 360 + option + n, outside)
     file
+
+--- A load command of `size` bytes at `at` that gives `ld` `option` as one more of its arguments.
+linker_option(length in 336 to 1049162, file mut [Byte; length], at in 0 to 1049162, size Word, k in 1 to 255, option ref [Byte; k] where at + 12 + k <= length):
+    put(file, at, 0x2D, 4)
+    put(file, at + 4, size, 4)
+    put(file, at + 8, 1, 4)
+    spell(file, at + 12, option)
 
 --- The start of an object file for 64-bit Arm, followed by `commands` load commands that take
 --- `size` bytes, whose symbols the linker may keep or leave out one by one.
