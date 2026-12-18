@@ -29,8 +29,9 @@ impl Context<'_> {
                 CheckedSourceBodyKind::Parameter { index } => {
                     match self.register_width(&expr.ty)? {
                         0 => None,
-                        1 => Some(self.out_of_register(
+                        1 => Some(self.out_of_passed(
                             &format!("%arg{index}"),
+                            self.passed.borrow().get(*index as usize).copied().flatten(),
                             &expr.ty,
                             &format!("zp{id}"),
                             ops,
@@ -402,22 +403,31 @@ impl Context<'_> {
                         values[id] = None;
                         continue;
                     };
+                    let passed = match target.result_borrow {
+                        Some(_) => None,
+                        None => self.callee_passed(*callee, &target.result),
+                    };
                     match (returned, count) {
                         (0, _) => None,
                         _ if self.wide_number(&expr.ty) => {
                             let parts = [format!("{name}#0"), format!("{name}#1")];
                             Some(join_wide(&parts, id, ops))
                         }
-                        (_, 1) => {
-                            Some(self.out_of_register(&name, &expr.ty, &format!("zc{id}"), ops))
-                        }
+                        (_, 1) => Some(self.out_of_passed(
+                            &name,
+                            passed,
+                            &expr.ty,
+                            &format!("zc{id}"),
+                            ops,
+                        )),
                         (width, _) => {
                             let registers = (0..width)
                                 .map(|k| format!("{name}#{k}"))
                                 .collect::<Vec<_>>()
                                 .join(", ");
-                            Some(self.out_of_register(
+                            Some(self.out_of_passed(
                                 &registers,
+                                passed,
                                 &expr.ty,
                                 &format!("zc{id}"),
                                 ops,
@@ -471,7 +481,8 @@ impl Context<'_> {
                             .collect::<Vec<_>>()
                             .join(", ")
                     };
-                    Some(self.out_of_register(&registers, &expr.ty, &format!("zo{id}"), ops))
+                    let passed = self.callee_passed(*callee, lent);
+                    Some(self.out_of_passed(&registers, passed, &expr.ty, &format!("zo{id}"), ops))
                 }
                 // A domain is its integer: building one and reading it are the identity.
                 CheckedSourceBodyKind::Construct { fields, .. } if self.wide_number(&expr.ty) => {

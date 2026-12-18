@@ -47,7 +47,7 @@ negate(flag Bool) Bool: when flag is
 fn a_when_over_a_union_is_a_compare_and_a_branch() {
     let text = mlir(BOOL);
     assert!(
-        text.contains("func.func @to_number(%arg0: i64) -> i64"),
+        text.contains("func.func @to_number(%arg0: i64) -> (i8 {llvm.zeroext})"),
         "{text}"
     );
     assert!(text.contains("arith.cmpi eq, %arg0"), "{text}");
@@ -147,7 +147,10 @@ fn a_method_on_a_union_lowers() {
 #[test]
 fn a_text_local_that_nothing_reads_does_not_stop_lowering() {
     let text = mlir("f() in 0 to 5:\n    x := 'a'\n    return 3\n");
-    assert!(text.contains("func.func @f() -> i64"), "{text}");
+    assert!(
+        text.contains("func.func @f() -> (i8 {llvm.zeroext})"),
+        "{text}"
+    );
     assert!(text.contains("arith.constant 3"), "{text}");
 }
 
@@ -157,7 +160,7 @@ fn a_union_parameter_that_is_ignored_lowers() {
     let text =
         mlir("#unrestricted\nBool is .True or .False\nignore(flag Bool) in 0 to 0: return 0\n");
     assert!(
-        text.contains("func.func @ignore(%arg0: i64) -> i64"),
+        text.contains("func.func @ignore(%arg0: i64) -> (i8 {llvm.zeroext})"),
         "{text}"
     );
 }

@@ -133,6 +133,9 @@ struct Context<'a> {
     slots: std::cell::RefCell<Vec<String>>,
     /// The alias scopes of the function being lowered: what LLVM is told about its arrays.
     scopes: std::cell::RefCell<Scopes>,
+    /// How each parameter of the function being lowered is passed, as
+    /// [`Facts::passed_number`] says.
+    passed: std::cell::RefCell<Vec<Option<(u32, bool)>>>,
 }
 
 impl<'a> std::ops::Deref for Context<'a> {
@@ -148,9 +151,10 @@ struct Declaration {
     symbol: String,
     /// The attributes of its definition, which another module declares it with too.
     attributes: String,
-    parameters: usize,
-    /// How many numbers it gives back.
-    results: usize,
+    /// How each register it takes is passed, as [`Facts::passed_number`] says.
+    parameters: Vec<Option<(u32, bool)>>,
+    /// How each register it gives back is passed.
+    results: Vec<Option<(u32, bool)>>,
 }
 
 fn lower_checked(
@@ -251,6 +255,7 @@ fn lower_checked_tolerating(
         texts: std::cell::RefCell::new(Vec::new()),
         slots: std::cell::RefCell::new(Vec::new()),
         scopes: std::cell::RefCell::new(Scopes::default()),
+        passed: std::cell::RefCell::new(Vec::new()),
     };
     if let Some(entry) = file.entry
         && file

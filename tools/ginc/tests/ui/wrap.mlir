@@ -1,19 +1,13 @@
 module {
-  func.func @Level.add(%arg0: i64, %arg1: i64) -> i64 attributes {llvm.passthrough = ["nounwind", "no-builtins", ["memory", "0"], "willreturn"]} {
-    %zp0 = arith.trunci %arg0 : i64 to i8
-    %zp1 = arith.trunci %arg1 : i64 to i8
-    %t4 = arith.addi %zp0, %zp1 : i8
-    %zret = arith.extui %t4 : i8 to i64
-    return %zret : i64
+  func.func @Level.add(%arg0: i8 {llvm.zeroext}, %arg1: i8 {llvm.zeroext}) -> (i8 {llvm.zeroext}) attributes {llvm.passthrough = ["nounwind", "no-builtins", ["memory", "0"], "willreturn"]} {
+    %t4 = arith.addi %arg0, %arg1 : i8
+    return %t4 : i8
   }
   func.func @level() attributes {llvm.passthrough = ["nounwind", "no-builtins", ["memory", "0"], "willreturn"]} {
     %const0 = arith.constant 7 : i8
     %const1 = arith.constant 5 : i8
-    %za256 = arith.extui %const0 : i8 to i64
-    %za257 = arith.extui %const1 : i8 to i64
-    %call4 = func.call @Level.add(%za256, %za257) : (i64, i64) -> i64
-    %zc4 = arith.trunci %call4 : i64 to i8
-    %zw5 = arith.extui %zc4 : i8 to i64
+    %call4 = func.call @Level.add(%const0, %const1) : (i8, i8) -> i8
+    %zw5 = arith.extui %call4 : i8 to i64
     %w5_lo = arith.constant 0 : i64
     %w5_wd = arith.constant 10 : i64
     %w5_d = arith.subi %zw5, %w5_lo : i64

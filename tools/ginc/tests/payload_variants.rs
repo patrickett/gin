@@ -93,12 +93,12 @@ fn a_sum_with_payloads_is_its_tag_and_the_payload_registers() {
     let text = mlir(SAME_WIDTH);
     // Tag and one payload register in, one number out.
     assert!(
-        text.contains("@\"payloads.weigh\"(%arg0_0: i64, %arg0_1: i64) -> i64"),
+        text.contains("@\"payloads.weigh\"(%arg0_0: i64, %arg0_1: i64) -> (i8 {llvm.zeroext})"),
         "{text}"
     );
     // A member becomes the sum at the return of `pick`.
     assert!(
-        text.contains("@\"payloads.pick\"(%arg0: i64) -> (i64, i64)"),
+        text.contains("@\"payloads.pick\"(%arg0: i8 {llvm.zeroext}) -> (i64, i64)"),
         "{text}"
     );
 }
@@ -129,7 +129,7 @@ fn a_narrower_member_travels_beside_the_niche_of_the_wider() {
     let text = mlir(MIXED_WIDTH);
     // `first` never holds 101 and up: `Single` is one of those there, its value in `second`'s.
     assert!(
-        text.contains("@\"payloads.total\"(%arg0_0: i64, %arg0_1: i64) -> i64"),
+        text.contains("@\"payloads.total\"(%arg0_0: i64, %arg0_1: i64) -> (i8 {llvm.zeroext})"),
         "{text}"
     );
     assert!(text.contains("-> (i64, i64)"), "{text}");
@@ -139,7 +139,9 @@ fn a_narrower_member_travels_beside_the_niche_of_the_wider() {
 fn members_of_different_width_pad_to_the_widest() {
     let text = mlir(DENSE_MIXED_WIDTH);
     assert!(
-        text.contains("@\"payloads.total\"(%arg0_0: i64, %arg0_1: i64, %arg0_2: i64) -> i64"),
+        text.contains(
+            "@\"payloads.total\"(%arg0_0: i64, %arg0_1: i64, %arg0_2: i64) -> (i8 {llvm.zeroext})"
+        ),
         "{text}"
     );
     assert!(text.contains("-> (i64, i64, i64)"), "{text}");

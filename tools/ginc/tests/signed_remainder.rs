@@ -1,3 +1,5 @@
+#[path = "support/call_main.rs"]
+mod call_main;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -38,7 +40,9 @@ fn emit(divisors: &str, body: &str) -> String {
     text[text.find("module {").unwrap()..text.rfind("\n}").unwrap() + 2].to_owned()
 }
 
-fn main_function(divisors: &[i64]) -> String {
+fn main_function(module: &str, divisors: &[i64]) -> String {
+    let (parameters, (result, _)) = call_main::signature(module, "remainder");
+    let (dividend_bits, divisor_bits) = (parameters[0].0, parameters[1].0);
     let mut body = String::from(
         "module {\n  func.func @main() -> i32 attributes {llvm.passthrough = [\"nounwind\", \"no-builtins\"]} {\n",
     );
@@ -53,11 +57,11 @@ fn main_function(divisors: &[i64]) -> String {
                 i128::from(dividend) % i128::from(divisor)
             };
             body.push_str(&format!(
-                "    %n{index} = arith.constant {dividend} : i64\n\
-                 %d{index} = arith.constant {divisor} : i64\n\
-                 %r{index} = func.call @remainder(%n{index}, %d{index}) : (i64, i64) -> i64\n\
-                 %e{index} = arith.constant {expected} : i64\n\
-                 %bad{index} = arith.cmpi ne, %r{index}, %e{index} : i64\n\
+                "    %n{index} = arith.constant {dividend} : i{dividend_bits}\n\
+                 %d{index} = arith.constant {divisor} : i{divisor_bits}\n\
+                 %r{index} = func.call @remainder(%n{index}, %d{index}) : (i{dividend_bits}, i{divisor_bits}) -> i{result}\n\
+                 %e{index} = arith.constant {expected} : i{result}\n\
+                 %bad{index} = arith.cmpi ne, %r{index}, %e{index} : i{result}\n\
                  %err{index} = arith.extui %bad{index} : i1 to i32\n\
                  %sum{index} = arith.addi {previous}, %err{index} : i32\n"
             ));
@@ -70,7 +74,8 @@ fn main_function(divisors: &[i64]) -> String {
 }
 
 fn verify(divisors: &str, values: &[i64], body: &str) {
-    let mlir = emit(divisors, body).replacen("module {", &main_function(values), 1);
+    let mlir = emit(divisors, body);
+    let mlir = mlir.replacen("module {", &main_function(&mlir, values), 1);
     let lowered = pipe(
         "mlir-opt",
         &[

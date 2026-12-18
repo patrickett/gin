@@ -48,10 +48,10 @@ fn emits_verified_mlir_for_a_real_new_source_fixture() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("func.func @echo"), "{stdout}");
     assert!(
-        stdout.contains("%zp0 = arith.trunci %arg0 : i64 to i8"),
+        stdout.contains("@echo(%arg0: i8 {llvm.zeroext}) -> (i8 {llvm.zeroext})"),
         "{stdout}"
     );
-    assert!(stdout.contains("return %zret : i64"), "{stdout}");
+    assert!(stdout.contains("return %arg0 : i8"), "{stdout}");
     assert!(
         stdout.trim_start().starts_with("```mlir\nmodule {"),
         "{stdout}"
@@ -115,7 +115,10 @@ fn a_mut_number_is_handed_back_as_an_extra_result() {
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     // The callee returns its result and then the new value of `x`; the caller reads both.
-    assert!(stdout.contains("-> (i64, i64)"), "{stdout}");
+    assert!(
+        stdout.contains("-> (i8 {llvm.zeroext}, i8 {llvm.zeroext})"),
+        "{stdout}"
+    );
     assert!(stdout.contains("%call"), "{stdout}");
     assert!(stdout.contains("#0") && stdout.contains("#1"), "{stdout}");
 }
@@ -128,7 +131,7 @@ fn a_function_that_only_changes_a_number_returns_just_that_number() {
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
-        stdout.contains("func.func @reset(%arg0: i64) -> i64"),
+        stdout.contains("func.func @reset(%arg0: i8 {llvm.zeroext}) -> (i8 {llvm.zeroext})"),
         "{stdout}"
     );
 }
@@ -258,22 +261,24 @@ fn a_two_module_package_emits_one_mlir_module_per_gin_module() {
     assert!(util < app, "dependencies are emitted first: {stdout}");
     assert_eq!(stdout.matches("```mlir").count(), 2, "{stdout}");
     assert!(
-        stdout.contains("func.func @\"app.util.five\"() -> i64 attributes"),
+        stdout.contains("func.func @\"app.util.five\"() -> (i8 {llvm.zeroext}) attributes"),
         "{stdout}"
     );
     // `id` is small and pure: the app holds a copy for LLVM to inline, not emitted itself.
     assert!(
         stdout[app..].contains(
-            "func.func @\"app.util.id\"(%arg0: i64) -> i64 attributes {llvm.linkage = #llvm.linkage<available_externally>"
+            "func.func @\"app.util.id\"(%arg0: i8 {llvm.zeroext}) -> (i8 {llvm.zeroext}) attributes {llvm.linkage = #llvm.linkage<available_externally>"
         ),
         "{stdout}"
     );
     assert!(
-        stdout.contains("func.call @\"app.util.id\"(%za64)"),
+        stdout.contains("func.call @\"app.util.id\"(%arg0) : (i8) -> i8"),
         "{stdout}"
     );
     assert!(
-        stdout.contains("func.func @\"app.wrapped\"(%arg0: i64) -> i64 attributes"),
+        stdout.contains(
+            "func.func @\"app.wrapped\"(%arg0: i8 {llvm.zeroext}) -> (i8 {llvm.zeroext}) attributes"
+        ),
         "{stdout}"
     );
     assert_eq!(files(directory.path()), before);
@@ -515,9 +520,9 @@ fn arithmetic_on_unknown_values_lowers_to_machine_operations() {
          diff(a in 0 to 100, b in 0 to 100) in -100 to 100: return a - b\n\
          scaled(a in 0 to 10) in 0 to 30: return a * 3\n",
     );
-    assert!(mlir.contains("arith.addi %zp0, %zp1 : i8"), "{mlir}");
-    assert!(mlir.contains("arith.subi %zp0, %zp1 : i8"), "{mlir}");
-    assert!(mlir.contains("arith.muli %zp0, %const"), "{mlir}");
+    assert!(mlir.contains("arith.addi %arg0, %arg1 : i8"), "{mlir}");
+    assert!(mlir.contains("arith.subi %arg0, %arg1 : i8"), "{mlir}");
+    assert!(mlir.contains("arith.muli %arg0, %const"), "{mlir}");
 }
 
 #[test]
@@ -651,7 +656,10 @@ fn a_mut_call_into_another_module_declares_the_extra_result() {
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("func.func private"), "{stdout}");
-    assert!(stdout.contains("(i64) -> i64"), "{stdout}");
+    assert!(
+        stdout.contains("(i8 {llvm.zeroext}) -> (i8 {llvm.zeroext})"),
+        "{stdout}"
+    );
 }
 
 #[test]
@@ -661,15 +669,14 @@ fn a_read_and_a_write_through_an_address_lower_to_typed_llvm_memory_operations()
     let output = command(&path).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
-    // A byte is eight bits in memory, widened to the register on a read and narrowed on a write.
+    // A byte is eight bits in memory and in its register; an index is widened to the address's.
     for expected in [
-        "func.func @swap(%arg0: i64, %arg1: i64, %arg2: i64)",
+        "func.func @swap(%arg0: i64, %arg1: i8 {llvm.zeroext}, %arg2: i8 {llvm.zeroext})",
         "llvm.inttoptr %arg0 : i64 to !llvm.ptr",
         "-> !llvm.ptr, i8",
         "!llvm.ptr -> i8",
-        "arith.extui",
-        "arith.trunci",
-        " : i8, !llvm.ptr",
+        "arith.extui %arg1 : i8 to i64",
+        "llvm.store %load3, %addr6 : i8, !llvm.ptr",
     ] {
         assert!(stdout.contains(expected), "{expected}\n{stdout}");
     }
@@ -769,14 +776,13 @@ fn a_deref_of_a_ref_parameter_is_a_read_of_it() {
         "{COPYING}twice(x Small) Small: return x.copy_of\n"
     ));
     assert!(
-        mlir.contains("func.func @Small.copy_of(%arg0: i64) -> i64"),
+        mlir.contains("func.func @Small.copy_of(%arg0: i8 {llvm.zeroext}) -> (i8 {llvm.zeroext})"),
         "{mlir}"
     );
     assert!(
-        mlir.contains("%zp0 = arith.trunci %arg0 : i64 to i8"),
+        mlir.contains("func.call @Small.copy_of(%arg0) : (i8) -> i8"),
         "{mlir}"
     );
-    assert!(mlir.contains("return %zret : i64"), "{mlir}");
 }
 
 #[test]
@@ -847,7 +853,7 @@ fn an_element_of_a_borrowed_array_lowers_to_a_typed_load() {
         "{VIEW}first(b ref Bytes where b.len > 0) Byte: return b.at(0)\n"
     ));
     assert!(
-        mlir.contains("(%arg0_0: i64, %arg0_1: i64, %arg1: i64)"),
+        mlir.contains("(%arg0_0: i64, %arg0_1: i64, %arg1: i16 {llvm.zeroext})"),
         "{mlir}"
     );
     assert!(mlir.contains("llvm.getelementptr %base"), "{mlir}");
@@ -876,7 +882,7 @@ fn element_writes_store_values_and_mutable_element_results_return_addresses() {
     let writer = "#unrestricted\nByte is in 0 to 255\nBytes has\n    len in 0 to 1000\n    data mut [Byte; len]\n    put(self mut, index in 0 to 1000 where index < self.len, value Byte):\n        self.data.[index] :: value\n        return\n";
     let mlir = emitted(writer);
     assert!(
-        mlir.contains("llvm.store %zp1, %addr4 : i8, !llvm.ptr"),
+        mlir.contains("llvm.store %arg2, %addr4 : i8, !llvm.ptr"),
         "{mlir}"
     );
     assert!(mlir.contains("-> (i64, i64)"), "{mlir}");
@@ -1003,7 +1009,10 @@ fn a_record_wider_than_the_registers_round_trips_through_a_slot() {
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&mlir.stdout);
-    assert!(text.contains("total\"(%arg0: i64) -> i64"), "{text}");
+    assert!(
+        text.contains("total\"(%arg0: i64) -> (i16 {llvm.zeroext})"),
+        "{text}"
+    );
     assert!(text.contains("llvm.alloca"), "{text}");
     let small = "#unrestricted\nPair has\n    a in 0 to 9\n    b in 0 to 9\n\nsum(p Pair) in 0 to 18: return p.a + p.b\n\n#entry\nstart() in 0 to 255: return sum(Pair(a: 4, b: 5))\n";
     let directory = package(&[("main.gin", small)]);

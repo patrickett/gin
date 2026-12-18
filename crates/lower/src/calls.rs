@@ -18,8 +18,11 @@ impl Context<'_> {
             .flat_map(|operand| operand.split(", ").map(str::to_owned))
             .collect();
         let mut operands = operands;
-        let expected = self.callee_parameter_width(callee, target.parameters.iter().copied())?;
-        if expected != operands.len() {
+        let mut taken = Vec::new();
+        for ty in &target.parameters {
+            taken.extend(self.passed_registers(callee, ty)?);
+        }
+        if taken.len() != operands.len() {
             return None;
         }
         // A result holding owned arrays is given back in slots of this function's.
@@ -49,8 +52,22 @@ impl Context<'_> {
                 "    %rsa{n} = llvm.ptrtoint %rsp{n} : !llvm.ptr to i64"
             ));
             operands.push(format!("%rsa{n}"));
+            taken.push(None);
         }
         let operands = &operands[..];
+        let mut given_back = match target.result_borrow {
+            Some(_) => vec![None],
+            None => self.passed_registers(callee, &target.result)?,
+        };
+        if target.code.is_none() {
+            for &parameter in &target.mutated {
+                let ty = target.parameters.get(parameter as usize)?;
+                given_back.extend(self.passed_registers(callee, ty)?);
+            }
+        }
+        if given_back.len() != results.map_or(0, |(_, count)| count) {
+            return None;
+        }
         let foreign = target.code.is_some()
             || match callee {
                 CheckedSourceCallee::Dependency { .. } => true,
@@ -62,24 +79,45 @@ impl Context<'_> {
             declarations.push(Declaration {
                 symbol: symbol.clone(),
                 attributes: function_attributes(self.purity(callee)),
-                parameters: operands.len(),
-                results: results.map_or(0, |(_, count)| count),
+                parameters: taken.clone(),
+                results: given_back.clone(),
             });
         }
-        let types = vec!["i64"; operands.len()].join(", ");
+        let types = |passed: &[Option<(u32, bool)>]| {
+            passed
+                .iter()
+                .map(|passed| passed_type(*passed))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         let (prefix, result) = match results {
-            Some((name, 1)) => (format!("{name} = "), " -> i64".to_string()),
+            Some((name, 1)) => (format!("{name} = "), format!(" -> {}", types(&given_back))),
             Some((name, count)) => (
                 format!("{name}:{count} = "),
-                format!(" -> ({})", vec!["i64"; count].join(", ")),
+                format!(" -> ({})", types(&given_back)),
             ),
             None => (String::new(), " -> ()".to_string()),
         };
+        let types = types(&taken);
         ops.push(format!(
             "    {prefix}func.call {symbol}({}) : ({types}){result}",
             operands.join(", ")
         ));
         Some(())
+    }
+
+    /// How each register of a parameter or the result of `callee`, of type `ty`, is passed, as
+    /// [`Facts::passed_number`] says.
+    pub(crate) fn passed_registers(
+        &self,
+        callee: CheckedSourceCallee,
+        ty: &SourceType,
+    ) -> Option<Vec<Option<(u32, bool)>>> {
+        let width = self.callee_parameter_width(callee, std::iter::once(*ty))?;
+        Some(match self.callee_passed(callee, ty) {
+            Some(passed) => vec![Some(passed)],
+            None => vec![None; width],
+        })
     }
 
     pub(crate) fn callee(
@@ -118,9 +156,10 @@ impl Context<'_> {
         id: usize,
         ops: &mut Vec<String>,
     ) -> Option<String> {
+        let passed = self.callee_passed(callee, expected);
         let local = |ops: &mut Vec<String>| {
             let value = self.coerce(value, given, expected, id, ops)?;
-            Some(self.to_register(&value, expected, &format!("za{id}"), ops))
+            Some(self.to_passed(&value, expected, passed, &format!("za{id}"), ops))
         };
         let CheckedSourceCallee::Dependency { dependency, .. } = callee else {
             return local(ops);
@@ -130,7 +169,7 @@ impl Context<'_> {
         }
         if !matches!(expected, SourceType::Sum { .. }) {
             // Anything but a sum is passed in its registers as it is.
-            return Some(self.to_register(value, given, &format!("za{id}"), ops));
+            return Some(self.to_passed(value, given, passed, &format!("za{id}"), ops));
         }
         let there = self.dependency_context(dependency)?;
         if matches!(given, SourceType::Integer { .. }) {
@@ -254,6 +293,7 @@ impl Context<'_> {
             texts: std::cell::RefCell::new(Vec::new()),
             slots: std::cell::RefCell::new(Vec::new()),
             scopes: std::cell::RefCell::new(Scopes::default()),
+            passed: std::cell::RefCell::new(Vec::new()),
         };
         let signature = there.file.functions.get(function)?;
         let body = there.file.bodies.get(function)?.as_ref()?;
@@ -281,6 +321,7 @@ impl Context<'_> {
             texts: std::cell::RefCell::new(Vec::new()),
             slots: std::cell::RefCell::new(Vec::new()),
             scopes: std::cell::RefCell::new(Scopes::default()),
+            passed: std::cell::RefCell::new(Vec::new()),
         })
     }
 }

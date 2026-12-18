@@ -282,6 +282,56 @@ impl Facts<'_> {
         self.register_width(ty)
     }
 
+    /// The bits a number of `ty` is passed in, to a function or back from one, when it is
+    /// narrower than a register, and whether its range goes below zero: the bits it is held in.
+    /// Anything else is passed in `i64` registers.
+    pub fn passed_number(&self, ty: &SourceType) -> Option<(u32, bool)> {
+        if !matches!(
+            ty,
+            SourceType::Integer { .. } | SourceType::Aggregate { .. }
+        ) {
+            return None;
+        }
+        self.number_bits(ty).filter(|(bits, _)| *bits < 64)
+    }
+
+    /// Whether function `function` of this file passes numbers narrower than a register in
+    /// their own bits: all but the `#entry`, which the system starts as it starts any program,
+    /// and machine code, which reads whole registers.
+    pub fn passes_narrow(&self, function: usize) -> bool {
+        self.file.entry != Some(function as u32)
+            && self
+                .file
+                .functions
+                .get(function)
+                .is_some_and(|function| function.code.is_none())
+    }
+
+    /// [`Self::passed_number`] for a parameter or the result of `callee`, of type `ty`, read
+    /// in the arena it is written in, as [`Self::callee_parameter_width`] reads it.
+    pub fn callee_passed(
+        &self,
+        callee: CheckedSourceCallee,
+        ty: &SourceType,
+    ) -> Option<(u32, bool)> {
+        let (owner, function) = match callee {
+            CheckedSourceCallee::Local { function } => (*self, function),
+            CheckedSourceCallee::Dependency {
+                dependency,
+                function,
+            } => (self.dependency(dependency)?, function),
+        };
+        if !owner.passes_narrow(function as usize) {
+            return None;
+        }
+        match callee {
+            CheckedSourceCallee::Dependency { .. } if self.module_world_differs() => {
+                owner.passed_number(ty)
+            }
+            _ => self.passed_number(ty),
+        }
+    }
+
     pub fn is_domain(&self, schema: u32) -> bool {
         self.file
             .aggregates

@@ -2,6 +2,9 @@
 //! compiler (`ginc --emit`, then `lli` or a native executable) to compare.
 #![allow(dead_code)]
 
+#[path = "../../../../tools/ginc/tests/support/call_main.rs"]
+mod call_main;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -156,11 +159,7 @@ pub fn compiled_inputs(ginc: &Path, source: &str, function: &str) -> Vec<i32> {
     let text = String::from_utf8(output.stdout).unwrap();
     let start = text.find("module {").unwrap();
     let end = text.rfind("\n}").unwrap() + 2;
-    let wrapper = text[start..end].replacen(
-        "module {",
-        &format!("module {{\n  func.func @main(%argc: i32) -> i32 {{\n    %one = arith.constant 1 : i32\n    %count = arith.subi %argc, %one : i32\n    %n = arith.extsi %count : i32 to i64\n    %r = func.call @{function}(%n) : (i64) -> i64\n    %out = arith.trunci %r : i64 to i32\n    return %out : i32\n  }}"),
-        1,
-    );
+    let wrapper = call_main::with_main(&text[start..end], function);
     let lowered = pipe(
         "mlir-opt",
         &[

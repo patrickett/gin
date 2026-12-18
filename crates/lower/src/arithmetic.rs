@@ -67,6 +67,42 @@ impl Context<'_> {
         }
     }
 
+    /// `value`, a `from`, in the register it is passed in as `passed` says (see
+    /// [`Facts::passed_number`]): its own bits, or else `i64`. A 128-bit number, and anything
+    /// but a number, is left as it is.
+    pub(crate) fn to_passed(
+        &self,
+        value: &str,
+        from: &SourceType,
+        passed: Option<(u32, bool)>,
+        name: &str,
+        ops: &mut Vec<String>,
+    ) -> String {
+        match (self.held(from), passed) {
+            (Some(held @ (bits, _)), Some((to, _))) if bits <= 64 => {
+                convert(value, held, to, name, ops)
+            }
+            (None, Some((to, _))) => convert(value, (64, false), to, name, ops),
+            _ => self.to_register(value, from, name, ops),
+        }
+    }
+
+    /// The value of `ty` a register passed as `passed` holds, the reverse of `to_passed`.
+    pub(crate) fn out_of_passed(
+        &self,
+        value: &str,
+        passed: Option<(u32, bool)>,
+        ty: &SourceType,
+        name: &str,
+        ops: &mut Vec<String>,
+    ) -> String {
+        match (passed, self.held(ty)) {
+            (Some(from), Some((bits, _))) if bits <= 64 => convert(value, from, bits, name, ops),
+            (Some(from), None) => convert(value, from, 64, name, ops),
+            _ => self.out_of_register(value, ty, name, ops),
+        }
+    }
+
     /// `value`, a `from`, as a `to` is held: a number resized, a number going where no number
     /// is expected put in its register, and the reverse. A 128-bit number is left as it is.
     pub(crate) fn retype(

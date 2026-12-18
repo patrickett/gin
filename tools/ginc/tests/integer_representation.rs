@@ -1,4 +1,6 @@
 //! Integer machine representations must preserve exact Gin values at register boundaries.
+#[path = "support/call_main.rs"]
+mod call_main;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -37,9 +39,11 @@ fn pipe(program: &str, arguments: &[&str], input: &str) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn comparison_main(cases: &[(i64, u64, bool)]) -> String {
+fn comparison_main(module: &str, cases: &[(i64, u64, bool)]) -> String {
     assert!(!cases.is_empty());
     assert!(cases.len() <= 128);
+    let (parameters, (result, _)) = call_main::signature(module, "compare");
+    let (left_bits, right_bits) = (parameters[0].0, parameters[1].0);
     let mut main = String::from("module {\n  func.func @main() -> i32 {\n");
     main.push_str("    %zero = arith.constant 0 : i32\n");
     for (index, &(left, right, expected)) in cases.iter().enumerate() {
@@ -47,10 +51,26 @@ fn comparison_main(cases: &[(i64, u64, bool)]) -> String {
         let expected = u8::from(expected);
         main.push_str(&format!(
             "    %a{index} = arith.constant {left} : i64\n\
-             \x20   %b{index} = arith.constant {right} : i64\n\
-             \x20   %r{index} = func.call @compare(%a{index}, %b{index}) : (i64, i64) -> i64\n\
-             \x20   %e{index} = arith.constant {expected} : i64\n\
-             \x20   %bad{index} = arith.cmpi ne, %r{index}, %e{index} : i64\n\
+             \x20   %b{index} = arith.constant {right} : i64\n"
+        ));
+        let (ops, a) = call_main::resize(
+            &format!("%a{index}"),
+            (64, true),
+            left_bits,
+            &format!("an{index}"),
+        );
+        main.push_str(&ops);
+        let (ops, b) = call_main::resize(
+            &format!("%b{index}"),
+            (64, true),
+            right_bits,
+            &format!("bn{index}"),
+        );
+        main.push_str(&ops);
+        main.push_str(&format!(
+            "    %r{index} = func.call @compare({a}, {b}) : (i{left_bits}, i{right_bits}) -> i{result}\n\
+             \x20   %e{index} = arith.constant {expected} : i{result}\n\
+             \x20   %bad{index} = arith.cmpi ne, %r{index}, %e{index} : i{result}\n\
              \x20   %err{index} = arith.extui %bad{index} : i1 to i32\n"
         ));
         let previous = if index == 0 {
@@ -73,7 +93,8 @@ fn run_comparisons(source: &str, cases: &[(i64, u64, bool)]) {
     let text = String::from_utf8(output.stdout).unwrap();
     let start = text.find("module {").unwrap();
     let end = text.rfind("\n}").unwrap() + 2;
-    let module = text[start..end].replacen("module {", &comparison_main(cases), 1);
+    let module = &text[start..end];
+    let module = module.replacen("module {", &comparison_main(module, cases), 1);
     let lowered = pipe(
         "mlir-opt",
         &[

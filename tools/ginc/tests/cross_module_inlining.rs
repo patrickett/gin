@@ -69,11 +69,13 @@ fn ginc(arguments: &[&str], package: &Path) -> String {
 }
 
 fn copied(app: &str, symbol: &str) -> bool {
-    app.contains(&format!("func.func @\"{symbol}\"(%arg0: i64) -> i64 attributes {{llvm.linkage = #llvm.linkage<available_externally>"))
+    app.contains(&format!("func.func @\"{symbol}\"(%arg0: i8 {{llvm.zeroext}}) -> (i8 {{llvm.zeroext}}) attributes {{llvm.linkage = #llvm.linkage<available_externally>"))
 }
 
 fn declared(app: &str, symbol: &str) -> bool {
-    app.contains(&format!("func.func private @\"{symbol}\"(i64) -> i64"))
+    app.contains(&format!(
+        "func.func private @\"{symbol}\"(i8 {{llvm.zeroext}}) -> (i8 {{llvm.zeroext}})"
+    ))
 }
 
 #[test]

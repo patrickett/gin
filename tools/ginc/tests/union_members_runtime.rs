@@ -1,6 +1,8 @@
 //! `or` lists with `.Name` cases, flattened unions, widening and record members compute what
 //! the source says for every input under `lli`, the input being the number of arguments so
 //! nothing is known at compile time.
+#[path = "support/call_main.rs"]
+mod call_main;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -46,11 +48,7 @@ fn run_every_input(source: &str, function: &str, expected: impl Fn(i64) -> i64) 
     let text = mlir(source);
     let start = text.find("module {").unwrap();
     let end = text.rfind("\n}").unwrap() + 2;
-    let wrapper = text[start..end].replacen(
-        "module {",
-        &format!("module {{\n  func.func @main(%argc: i32) -> i32 {{\n    %one = arith.constant 1 : i32\n    %count = arith.subi %argc, %one : i32\n    %n = arith.extsi %count : i32 to i64\n    %r = func.call @{function}(%n) : (i64) -> i64\n    %out = arith.trunci %r : i64 to i32\n    return %out : i32\n  }}"),
-        1,
-    );
+    let wrapper = call_main::with_main(&text[start..end], function);
     let lowered = pipe(
         "mlir-opt",
         &[

@@ -5,6 +5,8 @@
 //! `when n < 2 then return 0` followed by the rest of the body is a choice between the two
 //! values, each arm in its own branch so that only the arm taken runs; the first test pins the
 //! shape, the second runs it.
+#[path = "support/call_main.rs"]
+mod call_main;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -80,11 +82,7 @@ fn run_every_input_with(
 ) {
     let (_directory, path) = fixture(source);
     let lowered_module = module(&emit(&path));
-    let wrapper = lowered_module.replacen(
-        "module {",
-        &format!("module {{\n  func.func @main(%argc: i32) -> i32 {{\n    %one = arith.constant 1 : i32\n    %count = arith.subi %argc, %one : i32\n    %n = arith.extsi %count : i32 to i64\n    %r = func.call @{function}(%n) : (i64) -> i64\n    %out = arith.trunci %r : i64 to i32\n    return %out : i32\n  }}"),
-        1,
-    );
+    let wrapper = call_main::with_main(&lowered_module, function);
     let mut arguments = pipeline.to_vec();
     if !arguments.contains(&"--reconcile-unrealized-casts") {
         arguments.push("--reconcile-unrealized-casts");
