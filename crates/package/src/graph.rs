@@ -250,8 +250,9 @@ impl Package {
     }
 
     /// Every folder module below the root that has `.gin` files, in sorted order, as folder
-    /// segments. Folders named `target` and hidden folders are not modules. At most `max`
-    /// are returned; more is an error.
+    /// segments. Folders named `target`, hidden folders and folders with a manifest of their
+    /// own, which are packages such as a dependency kept inside this one, are not modules. At
+    /// most `max` are returned; more is an error.
     pub fn module_segments(&self, max: u32) -> Result<Vec<Vec<String>>, GraphError> {
         let mut found: Vec<Vec<String>> = Vec::new();
         let mut pending: Vec<Vec<String>> = vec![Vec::new()];
@@ -277,7 +278,12 @@ impl Package {
             for entry in std::fs::read_dir(&directory).map_err(read)? {
                 let entry = entry.map_err(read)?;
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if entry.path().is_dir() && !name.starts_with('.') && name != "target" {
+                let path = entry.path();
+                if path.is_dir()
+                    && !name.starts_with('.')
+                    && name != "target"
+                    && !path.join(flask::MANIFEST_NAME).is_file()
+                {
                     children.push(name);
                 }
             }

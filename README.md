@@ -7,8 +7,8 @@ Gin is a systems programming language where every type is a user-defined algebra
 ## Example
 
 ```gin
-use core.Int
-use core.default.Default
+core use Int
+core.default use Default
 
 --- A tagged union with literal variants
 LogLevel is 'debug'

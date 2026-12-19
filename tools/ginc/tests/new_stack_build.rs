@@ -225,3 +225,30 @@ fn a_library_also_yields_objects() {
             .is_file()
     );
 }
+
+/// `core` and `os` linked inside the package are packages of their own, not modules of it.
+#[test]
+fn a_library_with_its_dependencies_inside_it_yields_only_its_own_objects() {
+    let library = tempfile::tempdir().unwrap();
+    std::fs::write(
+        library.path().join("mod.flask"),
+        format!("{MANIFEST}\n{}", support::DEPENDENCIES),
+    )
+    .unwrap();
+    support::link_libraries(library.path());
+    std::fs::create_dir(library.path().join("a")).unwrap();
+    std::fs::write(
+        library.path().join("a/a.gin"),
+        "core.target use register_bits\n\nwidth() in 0 to 64: register_bits\n",
+    )
+    .unwrap();
+    let output = ginc()
+        .args(["--emit", "obj"])
+        .arg(library.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    let objects = library.path().join("target/debug/library.objects");
+    assert!(objects.join("app.a.o").is_file());
+    assert!(!objects.join("app.core.memory.pointer.o").exists());
+}

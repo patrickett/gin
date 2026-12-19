@@ -38,7 +38,7 @@ fn segments(parts: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn modules_are_found_in_sorted_order_skipping_target_and_hidden_folders() {
+fn modules_are_found_in_sorted_order_skipping_target_hidden_and_package_folders() {
     let (_root, package) = package(&[
         ("b/x.gin", ONE),
         ("a/y.gin", ONE),
@@ -46,6 +46,12 @@ fn modules_are_found_in_sorted_order_skipping_target_and_hidden_folders() {
         ("target/debug/skip.gin", ONE),
         (".hidden/skip.gin", ONE),
         ("empty/readme.txt", "not source"),
+        (
+            "vendored/mod.flask",
+            "#settings\nmodule: 'vendored'\nversion: 0.1.0\n",
+        ),
+        ("vendored/skip.gin", ONE),
+        ("vendored/inner/skip.gin", ONE),
     ]);
     let found = package.module_segments(64).unwrap();
     assert_eq!(
