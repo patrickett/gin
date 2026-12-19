@@ -2201,6 +2201,17 @@ impl<'a> Checker<'a> {
                     self.charge(2)?;
                     values.push(self.borrow_handle(&prefixed.target, exclusive)?);
                 }
+                // `values.[n % 4]`: an index is any number, worked out before the element is read.
+                Expr::Select(select) if select.length.is_none() => {
+                    if visited {
+                        let index = values.pop().ok_or(SourceCheckError::Malformed)?;
+                        values.push(self.array_select(expression, select, index)?);
+                    } else {
+                        self.charge(2)?;
+                        pending.push(EvalTask::Expression(expression, expected, true));
+                        pending.push(EvalTask::Expression(&select.index, None, false));
+                    }
+                }
                 _ => values.push(self.expression(expression)?),
             }
         }

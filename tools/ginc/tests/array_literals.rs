@@ -48,6 +48,28 @@ fn each_element_is_stored_in_order() {
     }
 }
 
+/// An index is any number, worked out where it is written: arithmetic, or a call.
+#[test]
+fn an_index_is_worked_out_where_it_is_written() {
+    let source = "\
+wrapped(n in 0 to 9) in 0 to 3: n % 4
+
+#entry
+start(n in 0 to 9) in 0 to 255:
+    four := [10, 20, 30, 40]
+    four.[n % 4] + four.[3 - wrapped(n)] * 2
+";
+    let (_directory, program) = build(source);
+    for n in [0, 1, 5, 7] {
+        let four = [10, 20, 30, 40];
+        assert_eq!(
+            support::status(&program, n),
+            Some(four[n % 4] + four[3 - n % 4] * 2),
+            "{n}"
+        );
+    }
+}
+
 #[test]
 fn elements_of_a_record_type_keep_their_fields() {
     let source = "\

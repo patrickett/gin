@@ -270,7 +270,9 @@ fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
         // (3907, 30) -> (3759, 30), 2026-12-17: locals are found by name through an index, not by searching
         // them all (`state.rs`, `Names`).
         // (3759, 30) -> (3736, 30), 2026-12-19: merged with `lib.ops use Add`, names taken from a module.
-        ("origins", ORIGIN_CLIENT, &library, (3736, 30)),
+        // (3736, 30) -> (3732, 30), 2026-12-19: an index is worked out by the evaluator that works out
+        // every other value, not by the one for claims.
+        ("origins", ORIGIN_CLIENT, &library, (3732, 30)),
         // re-pinned 2026-11-04 ((7755, 58) -> (7765, 58)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // 2026-11-21: guards 7188 -> 7189: the library's generic union keeps its own cases.
         // (7223, 58) -> (7327, 58), 2026-11-28: a summary records the ranges of a record argument's numbers.
