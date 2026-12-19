@@ -11,7 +11,8 @@
 //!
 //! The scopes are declared at the top of the function, so that when LLVM copies the function
 //! into a caller, each copy gets scopes of its own: two copies with their arguments swapped are
-//! not taken to be apart from each other.
+//! not taken to be apart from each other. LLVM copies only a scope that is distinct: one named
+//! by a string is the same scope in every copy.
 //!
 //! TODO: only arrays passed as parameters are scopes. An array a record holds and lends (a
 //! `mut [Byte; len]` field, or `self.storage` in a method) is reached through the record's
@@ -24,8 +25,10 @@ use super::*;
 
 #[derive(Default)]
 pub(crate) struct Scopes {
-    /// The function, which names the scopes: its symbol is unique in the module.
+    /// The function's name, which describes the scopes.
     function: String,
+    /// The function's symbol, qualified by its module, which numbers its distinct scopes.
+    symbol: String,
     /// The array parameters, each a scope.
     parameters: Vec<u32>,
     /// For each node, the array parameter its address comes from, if one.
@@ -75,15 +78,20 @@ impl Scopes {
         }
         Self {
             function: function.name.replace(['"', '\\'], "_"),
+            symbol: format!("{}.{}", context.module, function.name),
             parameters,
             origin,
         }
     }
 
+    /// A distinct attribute is told apart in the module's text by a number, here a hash of
+    /// what it is the scope of.
     fn scope(&self, parameter: u32) -> String {
         format!(
-            "#llvm.alias_scope<id = \"{0}.{parameter}\", domain = #llvm.alias_scope_domain<id = \"{0}\">>",
-            self.function
+            "#llvm.alias_scope<id = distinct[{}]<>, domain = #llvm.alias_scope_domain<id = distinct[{}]<>, description = \"{2}\">, description = \"{2}.{parameter}\">",
+            fnv(&format!("{}.{parameter}", self.symbol)),
+            fnv(&self.symbol),
+            self.function,
         )
     }
 
@@ -118,4 +126,11 @@ impl Scopes {
             others.join(", ")
         )
     }
+}
+
+/// The 64-bit FNV-1a hash of `text`.
+fn fnv(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
 }

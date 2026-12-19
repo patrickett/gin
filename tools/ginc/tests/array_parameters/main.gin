@@ -33,26 +33,26 @@ same(seen Byte, wanted Byte) in 0 to 1: when seen = wanted
     then 1
     else 0
 
-held(crate mut Crate) in 0 to 2:
-    fill(crate.cells, 6)
-    same(deref crate.cells.[15], 6) + same(deref crate.cells.[0], 6)
+held(crate mut Crate, value Byte) in 0 to 2:
+    fill(crate.cells, value)
+    same(deref crate.cells.[15], value) + same(deref crate.cells.[0], value)
 
 #entry
-start() in 0 to 255:
+start(n in 0 to 9) in 0 to 255:
     table: [0 as Byte; 16]
     other: [0 as Byte; 16]
-    fill(table, 3)
+    fill(table, n + 3)
     spread(other, table)
-    table.[2] :: 4
+    table.[2] :: n + 4
     front(table)
-    a: same(deref other.[9], 3)
-    b: same(deref table.[2], 4)
+    a: same(deref other.[9], n + 3)
+    b: same(deref table.[2], n + 4)
     c: same(deref table.[1], 5)
     d: same(deref table.[1], 5)
-    onward(other, 8)
+    onward(other, n + 8)
     e: same(deref other.[0], 9)
-    f: same(deref other.[15], 8)
+    f: same(deref other.[15], n + 8)
     crate: Crate(cells: [0 as Byte; 16])
-    g: held(crate)
+    g: held(crate, n + 6)
     crate.end
     a + b + c + d + e + f + g

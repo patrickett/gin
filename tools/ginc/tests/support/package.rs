@@ -44,6 +44,15 @@ pub fn arguments(input: usize) -> Vec<&'static str> {
     vec!["x"; input]
 }
 
+/// The status the program at `program` exits with when its entry is given `input`.
+pub fn status(program: &Path, input: usize) -> Option<i32> {
+    std::process::Command::new(program)
+        .args(arguments(input))
+        .status()
+        .unwrap()
+        .code()
+}
+
 /// `source` whose `#entry` is an ordinary function, called by a new entry, `enter`, that begins the
 /// process and ends it with what that function gives back. An entry that takes one parameter is
 /// given `INPUT`.
