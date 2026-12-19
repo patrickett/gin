@@ -227,3 +227,178 @@ fn a_call_into_another_module_passes_numbers_as_the_callee_takes_them() {
     );
     run_every_input(app, &[util], "\"app.differ\"", |n| n * 56 / 3);
 }
+
+/// Records and sums hold each number in its own bits: `make(0)` is -128 and 255, the edges of
+/// their ranges in the same eight bits, `step` puts a signed and an unsigned byte in one place,
+/// and `read` keeps `Missing` in the one value of a signed byte `Reading`'s numbers never take.
+const AGGREGATES: &str = "
+#unrestricted
+Pair has low in -128 to 127, high in 0 to 255
+
+#unrestricted
+Framed has pair Pair, offset in -1000 to 1000
+
+#unrestricted
+Fall has depth in -128 to 127
+
+#unrestricted
+Rise has height in 0 to 255
+
+#unrestricted
+Step is .Down(Fall) or .Up(Rise)
+
+#unrestricted
+Reading is in -100 to 100 or .Missing
+
+make(n in 0 to 9) Pair: Pair(low: n * 28 - 128, high: 255 - n * 28)
+
+swap(pair Pair) Pair: Pair(low: pair.high - 128, high: pair.low + 128)
+
+spread(pair Pair) in -383 to 127: pair.low - pair.high
+
+paired(n in 0 to 9) in 0 to 255: (spread(swap(make(n))) + 383) / 3
+
+frame(n in 0 to 9) Framed: Framed(pair: make(n), offset: n * 200 - 1000)
+
+measure(framed Framed) in -1383 to 1127: framed.pair.low - framed.pair.high + framed.offset
+
+framed(n in 0 to 9) in 0 to 255: (measure(frame(n)) + 1383) / 16
+
+step(n in 0 to 9) Step:
+    when n < 5 then Step.Down(Fall(depth: n * 28 - 128)) else Step.Up(Rise(height: 395 - n * 28))
+
+size(step Step) in -128 to 255:
+    when step is
+        .Down(fall) then fall.depth
+        .Up(rise) then rise.height
+
+stepped(n in 0 to 9) in 0 to 255: (size(step(n)) + 128) / 2
+
+read(n in 0 to 9) Reading: when n = 0 then .Missing else n * 25 - 125
+
+value(reading Reading) in -100 to 101:
+    when reading is
+        k in -100 to 100 then k
+        .Missing then 101
+
+held(n in 0 to 9) in 0 to 255: value(read(n)) + 100
+";
+
+#[test]
+fn a_record_or_sum_is_passed_with_each_number_in_its_own_bits() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("aggregates.gin");
+    std::fs::write(&path, AGGREGATES).unwrap();
+    let text = emit(&path);
+    let module = module_in(&text);
+    for expected in [
+        "@make(%arg0: i8 {llvm.zeroext}) -> (i8 {llvm.signext}, i8 {llvm.zeroext})",
+        "@swap(%arg0_0: i8 {llvm.signext}, %arg0_1: i8 {llvm.zeroext}) -> (i8 {llvm.signext}, i8 {llvm.zeroext})",
+        "@spread(%arg0_0: i8 {llvm.signext}, %arg0_1: i8 {llvm.zeroext}) -> (i16 {llvm.signext})",
+        ": (i8, i8) -> (i8, i8)",
+        "@frame(%arg0: i8 {llvm.zeroext}) -> (i8 {llvm.signext}, i8 {llvm.zeroext}, i16 {llvm.signext})",
+        ": (i8, i8, i16) -> i16",
+        // The tag needs one byte; the payload is a signed byte for one member, unsigned for the
+        // other.
+        "@step(%arg0: i8 {llvm.zeroext}) -> (i8 {llvm.zeroext}, i8 {llvm.signext})",
+        "@size(%arg0_0: i8 {llvm.zeroext}, %arg0_1: i8 {llvm.signext}) -> (i16 {llvm.signext})",
+        "@read(%arg0: i8 {llvm.zeroext}) -> (i8 {llvm.signext})",
+        "arith.constant 101 : i8",
+    ] {
+        assert!(module.contains(expected), "{expected}\n{module}");
+    }
+    let paired = &module[module.find("@paired(").unwrap()..module.find("@frame(").unwrap()];
+    assert!(!paired.contains("i64"), "{paired}");
+    let size = &module[module.find("@size(").unwrap()..module.find("@stepped(").unwrap()];
+    assert!(size.contains("arith.extsi %arg0_1 : i8 to i16"), "{size}");
+    assert!(size.contains("arith.extui %arg0_1 : i8 to i16"), "{size}");
+    run_every_input(module, &[], "paired", |n| (510 - 56 * n) / 3);
+    run_every_input(module, &[], "framed", |n| 16 * n);
+    run_every_input(module, &[], "stepped", |n| {
+        if n < 5 { 14 * n } else { (523 - 28 * n) / 2 }
+    });
+    run_every_input(
+        module,
+        &[],
+        "held",
+        |n| if n == 0 { 201 } else { 25 * n - 25 },
+    );
+}
+
+/// A record and a niche-carrying sum passed into another module and back keep their numbers:
+/// both modules give them the same registers, extended alike.
+#[test]
+fn a_record_or_sum_passed_into_another_module_is_held_as_the_callee_holds_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(
+        root.join("mod.flask"),
+        "#settings\nmodule: \"app\"\nversion: 0.1.0\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("util")).unwrap();
+    std::fs::write(
+        root.join("util/util.gin"),
+        "#unrestricted\n\
+         Pair has low in -128 to 127, high in 0 to 255\n\
+         \n\
+         #unrestricted\n\
+         Reading is in -100 to 100 or .Missing\n\
+         \n\
+         swap(pair Pair) Pair:\n\
+         \x20   i in 0 to 10: 0\n\
+         \x20   while i < 3 do\n\
+         \x20       i :: i + 1\n\
+         \x20   when i = 3 then Pair(low: pair.high - 128, high: pair.low + 128) else pair\n\
+         \n\
+         flip(reading Reading) Reading:\n\
+         \x20   i in 0 to 10: 0\n\
+         \x20   while i < 3 do\n\
+         \x20       i :: i + 1\n\
+         \x20   when i < 3 then return reading\n\
+         \x20   when reading is\n\
+         \x20       k in -100 to 100 then 0 - k\n\
+         \x20       .Missing then .Missing\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("main.gin"),
+        "app.util use Pair, Reading, swap, flip\n\
+         \n\
+         paired(n in 0 to 9) in 0 to 255:\n\
+         \x20   pair := swap(Pair(low: n * 28 - 128, high: 255 - n * 28))\n\
+         \x20   (pair.low - pair.high + 383) / 3\n\
+         \n\
+         read(n in 0 to 9) Reading: when n = 0 then .Missing else n * 25 - 125\n\
+         \n\
+         held(n in 0 to 9) in 0 to 255:\n\
+         \x20   when flip(read(n)) is\n\
+         \x20       k in -100 to 100 then k + 100\n\
+         \x20       .Missing then 201\n",
+    )
+    .unwrap();
+    let text = emit(root);
+    let util = &text[text.find("// gin module: app.util").unwrap()..];
+    let util = module_in(&util[..util.find("// gin module: app\n").unwrap()]);
+    let app = module_in(&text[text.find("// gin module: app\n").unwrap()..]);
+    for (declared, defined) in [
+        (
+            "@\"app.util.swap\"(i8 {llvm.signext}, i8 {llvm.zeroext}) -> (i8 {llvm.signext}, i8 {llvm.zeroext})",
+            "@\"app.util.swap\"(%arg0_0: i8 {llvm.signext}, %arg0_1: i8 {llvm.zeroext}) -> (i8 {llvm.signext}, i8 {llvm.zeroext})",
+        ),
+        (
+            "@\"app.util.flip\"(i8 {llvm.signext}) -> (i8 {llvm.signext})",
+            "@\"app.util.flip\"(%arg0: i8 {llvm.signext}) -> (i8 {llvm.signext})",
+        ),
+    ] {
+        assert!(
+            app.contains(&format!("func.func private {declared}")),
+            "{declared}\n{app}"
+        );
+        assert!(util.contains(defined), "{defined}\n{util}");
+    }
+    run_every_input(app, &[util], "\"app.paired\"", |n| (510 - 56 * n) / 3);
+    run_every_input(app, &[util], "\"app.held\"", |n| {
+        if n == 0 { 201 } else { 225 - 25 * n }
+    });
+}

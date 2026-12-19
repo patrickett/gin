@@ -12,13 +12,15 @@ impl Context<'_> {
         name: &str,
         ops: &mut Vec<String>,
     ) -> Option<String> {
-        let parts: Vec<&str> = value.split(", ").collect();
+        let parts = registers(value);
+        let kinds = self.kinds(ty)?;
         match self.sum_form(ty) {
             SumForm::Tagged => {
-                let tag = self.tag_in(ty, case)?;
-                ops.push(format!("    %{name}t = arith.constant {tag} : i64"));
+                let (bits, _) = *kinds.first()?;
+                let tag = register_bits(i128::from(self.tag_in(ty, case)?), bits)?;
+                ops.push(format!("    %{name}t = arith.constant {tag} : i{bits}"));
                 ops.push(format!(
-                    "    %{name} = arith.cmpi eq, {}, %{name}t : i64",
+                    "    %{name} = arith.cmpi eq, {}, %{name}t : i{bits}",
                     parts.first()?
                 ));
             }
@@ -29,10 +31,13 @@ impl Context<'_> {
                 ..
             } => {
                 let held = parts.get(register)?;
+                let (bits, _) = *kinds.get(register)?;
+                let constant = |value: i64| register_bits(i128::from(value), bits);
                 if let Some((_, value)) = others.iter().find(|(other, _)| other == case) {
-                    ops.push(format!("    %{name}v = arith.constant {value} : i64"));
+                    let value = constant(*value)?;
+                    ops.push(format!("    %{name}v = arith.constant {value} : i{bits}"));
                     ops.push(format!(
-                        "    %{name} = arith.cmpi eq, {held}, %{name}v : i64"
+                        "    %{name} = arith.cmpi eq, {held}, %{name}v : i{bits}"
                     ));
                 } else if *case == carrier {
                     // The carrier is every value no other member is: outside each run of their
@@ -43,13 +48,18 @@ impl Context<'_> {
                         .into_iter()
                         .enumerate()
                     {
-                        ops.push(format!("    %{name}f{k} = arith.constant {first} : i64"));
-                        ops.push(format!("    %{name}c{k} = arith.constant {count} : i64"));
+                        let (first, count) = (constant(first)?, constant(count)?);
                         ops.push(format!(
-                            "    %{name}o{k} = arith.subi {held}, %{name}f{k} : i64"
+                            "    %{name}f{k} = arith.constant {first} : i{bits}"
                         ));
                         ops.push(format!(
-                            "    %{name}n{k} = arith.cmpi uge, %{name}o{k}, %{name}c{k} : i64"
+                            "    %{name}c{k} = arith.constant {count} : i{bits}"
+                        ));
+                        ops.push(format!(
+                            "    %{name}o{k} = arith.subi {held}, %{name}f{k} : i{bits}"
+                        ));
+                        ops.push(format!(
+                            "    %{name}n{k} = arith.cmpi uge, %{name}o{k}, %{name}c{k} : i{bits}"
                         ));
                         ops.push(format!(
                             "    %{name}a{k} = arith.andi {held_by_carrier}, %{name}n{k} : i1"
@@ -67,26 +77,37 @@ impl Context<'_> {
         Some(format!("%{name}"))
     }
 
-    /// The payload registers of member `case` in `value`, a `ty` known to be that member.
+    /// The payload registers of member `case` in `value`, a `ty` known to be that member, each
+    /// in the bits the member holds it in, and those bits.
     pub(crate) fn payload_of(
         &self,
         ty: &SourceType,
         value: &str,
         case: &SourceType,
-    ) -> Option<String> {
-        let parts: Vec<&str> = value.split(", ").filter(|part| !part.is_empty()).collect();
+        name: &str,
+        ops: &mut Vec<String>,
+    ) -> Option<(String, Vec<Held>)> {
+        let parts = registers(value);
+        let kinds = self.kinds(ty)?;
+        let schema = self.schema_of(case)?;
+        let arguments = self.member_arguments(ty, schema).unwrap_or_default();
+        let own = self.payload_kinds_of(schema, &arguments)?;
         let mut payload = Vec::new();
-        for k in self.payload_registers(ty, self.schema_of(case)?)? {
+        let mut held = Vec::new();
+        for k in self.payload_registers(ty, schema)? {
             payload.push(*parts.get(k)?);
+            held.push(*kinds.get(k)?);
         }
-        Some(payload.join(", "))
+        let payload = reshape(&payload.join(", "), &held, &own, name, ops)?;
+        Some((payload, own))
     }
 
-    /// Member `case`, whose payload registers are `payload`, as a value of the sum `to`. A number
-    /// case becomes `to`'s number case.
+    /// Member `case`, whose payload registers are `payload`, held as `held` says, as a value of
+    /// the sum `to`. A number case becomes `to`'s number case.
     pub(crate) fn encode_member(
         &self,
         payload: &str,
+        held: &[Held],
         case: &SourceType,
         to: &SourceType,
         id: usize,
@@ -94,26 +115,29 @@ impl Context<'_> {
     ) -> Option<String> {
         let case = &self.counterpart(case, to)?;
         let width = self.sum_width(to)?;
-        let payload: Vec<String> = payload
-            .split(", ")
-            .filter(|part| !part.is_empty())
-            .map(str::to_owned)
-            .collect();
-        let mut parts = Vec::with_capacity(width);
-        let zero = |parts: &mut Vec<String>, ops: &mut Vec<String>| {
-            let name = format!("%pad{id}_{}", parts.len());
-            ops.push(format!("    {name} = arith.constant 0 : i64"));
-            parts.push(name);
+        let kinds = self.kinds(to)?;
+        if kinds.len() != width {
+            return None;
+        }
+        let payload = registers(payload);
+        if payload.len() != held.len() {
+            return None;
+        }
+        let mut parts: Vec<Option<String>> = vec![None; width];
+        let constant = |value: i64, at: usize, name: String, ops: &mut Vec<String>| {
+            let bits = kinds.get(at)?.0;
+            let value = register_bits(i128::from(value), bits)?;
+            ops.push(format!("    {name} = arith.constant {value} : i{bits}"));
+            Some(name)
         };
         match self.sum_form(to) {
             SumForm::Tagged => {
-                let name = format!("%tag{id}");
-                ops.push(format!(
-                    "    {name} = arith.constant {} : i64",
-                    self.tag_in(to, case)?
-                ));
-                parts.push(name);
-                parts.extend(payload);
+                parts[0] = Some(constant(
+                    self.tag_in(to, case)?,
+                    0,
+                    format!("%tag{id}"),
+                    ops,
+                )?);
             }
             SumForm::Niche {
                 carrier,
@@ -121,32 +145,33 @@ impl Context<'_> {
                 others,
                 ..
             } => {
-                if *case == carrier {
-                    parts.extend(payload);
-                } else {
+                if *case != carrier {
                     let (_, value) = others.iter().find(|(other, _)| other == case)?;
-                    let name = format!("%niche{id}");
-                    ops.push(format!("    {name} = arith.constant {value} : i64"));
-                    let mut payload = payload.into_iter();
-                    for k in 0..width {
-                        if k == register {
-                            parts.push(name.clone());
-                        } else if let Some(part) = payload.next() {
-                            parts.push(part);
-                        } else {
-                            zero(&mut parts, ops);
-                        }
-                    }
-                    if payload.next().is_some() {
-                        return None;
-                    }
+                    *parts.get_mut(register)? =
+                        Some(constant(*value, register, format!("%niche{id}"), ops)?);
                 }
             }
         }
-        while parts.len() < width {
-            zero(&mut parts, ops);
+        let places = self.payload_registers(to, self.schema_of(case)?)?;
+        if payload.len() > places.len() {
+            return None;
         }
-        (parts.len() == width).then(|| parts.join(", "))
+        for (k, ((part, from), place)) in payload.iter().zip(held).zip(places).enumerate() {
+            let to = *kinds.get(place)?;
+            let slot = parts.get_mut(place)?;
+            if slot.is_some() {
+                return None;
+            }
+            *slot = Some(convert(part, *from, to.0, &format!("pay{id}_{k}"), ops));
+        }
+        let mut made = Vec::with_capacity(width);
+        for (k, part) in parts.into_iter().enumerate() {
+            made.push(match part {
+                Some(part) => part,
+                None => constant(0, k, format!("%pad{id}_{k}"), ops)?,
+            });
+        }
+        Some(made.join(", "))
     }
 
     /// `value`, a `from`, as a `to`, member by member: which member it is, then that member
@@ -189,8 +214,9 @@ impl Context<'_> {
             let Some(member) = target(case) else {
                 continue;
             };
-            let payload = self.payload_of(from, value, case)?;
-            let encoded = there.encode_member(&payload, &member, to, id * 64 + k, ops)?;
+            let (payload, held) =
+                self.payload_of(from, value, case, &format!("rp{id}_{k}"), ops)?;
+            let encoded = there.encode_member(&payload, &held, &member, to, id * 64 + k, ops)?;
             chosen = Some(match chosen {
                 None => encoded,
                 Some(rest) => {
@@ -251,22 +277,41 @@ impl Context<'_> {
             if !fits {
                 return None;
             }
-            let width = self.sum_width(to)?;
-            let parts: Vec<&str> = value.split(", ").filter(|part| !part.is_empty()).collect();
-            return (parts.len() >= width).then(|| parts[..width].join(", "));
+            let kinds = self.kinds(to)?;
+            let parts = registers(value);
+            if parts.len() < kinds.len() {
+                return None;
+            }
+            let kept = parts[..kinds.len()].join(", ");
+            let held = self.kinds(from)?;
+            return reshape(
+                &kept,
+                held.get(..kinds.len())?,
+                &kinds,
+                &format!("wsn{id}"),
+                ops,
+            );
         }
-        let width = self.sum_width(to)?;
-        let mut parts: Vec<String> = value
-            .split(", ")
-            .filter(|part| !part.is_empty())
-            .map(str::to_owned)
-            .collect();
-        if parts.len() != self.sum_width(from)? || parts.len() > width {
+        let kinds = self.kinds(to)?;
+        let held = self.kinds(from)?;
+        let parts = registers(value);
+        if parts.len() != held.len() || parts.len() > kinds.len() {
             return None;
         }
-        while parts.len() < width {
-            let name = format!("%widen{id}_{}", parts.len());
-            ops.push(format!("    {name} = arith.constant 0 : i64"));
+        let kept = reshape(
+            &parts.join(", "),
+            &held,
+            &kinds[..held.len()],
+            &format!("wsw{id}"),
+            ops,
+        )?;
+        let mut parts: Vec<String> = registers(&kept).into_iter().map(str::to_owned).collect();
+        while parts.len() < kinds.len() {
+            let name = format!("%wsp{id}_{}", parts.len());
+            ops.push(format!(
+                "    {name} = arith.constant 0 : i{}",
+                kinds[parts.len()].0
+            ));
             parts.push(name);
         }
         Some(parts.join(", "))
@@ -315,8 +360,8 @@ impl Context<'_> {
         if self.member_field_width(field, &arguments)? != 1 || is_wide(&held) {
             return None;
         }
-        let value = self.to_register(value, from, &format!("zn{id}"), ops);
-        self.encode_member(&value, &number_case, to, id, ops)
+        let value = self.retype(value, from, &held, &format!("zn{id}"), ops);
+        self.encode_member(&value, &self.kinds(&held)?, &number_case, to, id, ops)
     }
 
     /// `then_value` or `else_value`, values of `ty`, by `condition`, register by register.
@@ -330,22 +375,25 @@ impl Context<'_> {
     ) -> Option<String> {
         let then_parts: Vec<&str> = then_value.split(", ").collect();
         let else_parts: Vec<&str> = else_value.split(", ").collect();
-        if then_parts.len() != else_parts.len() {
+        let kinds = self.kinds(ty)?;
+        if then_parts.len() != else_parts.len() || then_parts.len() != kinds.len() {
             return None;
         }
         if then_parts.len() == 1 {
             let name = format!("%{id}");
             ops.push(format!(
-                "    {name} = arith.select {condition}, {then_value}, {else_value} : {}",
-                self.number_type(ty)
+                "    {name} = arith.select {condition}, {then_value}, {else_value} : i{}",
+                kinds[0].0
             ));
             return Some(name);
         }
         let mut names = Vec::new();
-        for (k, (then_part, else_part)) in then_parts.iter().zip(&else_parts).enumerate() {
+        for (k, ((then_part, else_part), (bits, _))) in
+            then_parts.iter().zip(&else_parts).zip(&kinds).enumerate()
+        {
             let name = format!("%{id}_{k}");
             ops.push(format!(
-                "    {name} = arith.select {condition}, {then_part}, {else_part} : i64"
+                "    {name} = arith.select {condition}, {then_part}, {else_part} : i{bits}"
             ));
             names.push(name);
         }

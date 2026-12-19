@@ -20,7 +20,7 @@ impl Context<'_> {
         let mut operands = operands;
         let mut taken = Vec::new();
         for ty in &target.parameters {
-            taken.extend(self.passed_registers(callee, ty)?);
+            taken.extend(self.callee_registers(callee, ty)?);
         }
         if taken.len() != operands.len() {
             return None;
@@ -57,12 +57,12 @@ impl Context<'_> {
         let operands = &operands[..];
         let mut given_back = match target.result_borrow {
             Some(_) => vec![None],
-            None => self.passed_registers(callee, &target.result)?,
+            None => self.callee_registers(callee, &target.result)?,
         };
         if target.code.is_none() {
             for &parameter in &target.mutated {
                 let ty = target.parameters.get(parameter as usize)?;
-                given_back.extend(self.passed_registers(callee, ty)?);
+                given_back.extend(self.callee_registers(callee, ty)?);
             }
         }
         if given_back.len() != results.map_or(0, |(_, count)| count) {
@@ -83,7 +83,7 @@ impl Context<'_> {
                 results: given_back.clone(),
             });
         }
-        let types = |passed: &[Option<(u32, bool)>]| {
+        let types = |passed: &[Option<Held>]| {
             passed
                 .iter()
                 .map(|passed| passed_type(*passed))
@@ -104,20 +104,6 @@ impl Context<'_> {
             operands.join(", ")
         ));
         Some(())
-    }
-
-    /// How each register of a parameter or the result of `callee`, of type `ty`, is passed, as
-    /// [`Facts::passed_number`] says.
-    pub(crate) fn passed_registers(
-        &self,
-        callee: CheckedSourceCallee,
-        ty: &SourceType,
-    ) -> Option<Vec<Option<(u32, bool)>>> {
-        let width = self.callee_parameter_width(callee, std::iter::once(*ty))?;
-        Some(match self.callee_passed(callee, ty) {
-            Some(passed) => vec![Some(passed)],
-            None => vec![None; width],
-        })
     }
 
     pub(crate) fn callee(
@@ -156,10 +142,10 @@ impl Context<'_> {
         id: usize,
         ops: &mut Vec<String>,
     ) -> Option<String> {
-        let passed = self.callee_passed(callee, expected);
+        let passed = self.callee_registers(callee, expected)?;
         let local = |ops: &mut Vec<String>| {
             let value = self.coerce(value, given, expected, id, ops)?;
-            Some(self.to_passed(&value, expected, passed, &format!("za{id}"), ops))
+            self.to_passed(&value, expected, &passed, &format!("za{id}"), ops)
         };
         let CheckedSourceCallee::Dependency { dependency, .. } = callee else {
             return local(ops);
@@ -169,9 +155,32 @@ impl Context<'_> {
         }
         if !matches!(expected, SourceType::Sum { .. }) {
             // Anything but a sum is passed in its registers as it is.
-            return Some(self.to_passed(value, given, passed, &format!("za{id}"), ops));
+            return self.to_passed(value, given, &passed, &format!("za{id}"), ops);
         }
         let there = self.dependency_context(dependency)?;
+        let value = self.coerce_there(value, given, &there, callee, expected, id, ops)?;
+        reshape(
+            &value,
+            &there.kinds(expected)?,
+            &passed_kinds(&passed),
+            &format!("za{id}"),
+            ops,
+        )
+    }
+
+    /// A sum, a member or a number of this module, `value`, as the sum `expected` of `there`,
+    /// the module `callee` is in, in the registers `there` holds it in.
+    #[allow(clippy::too_many_arguments)]
+    fn coerce_there(
+        &self,
+        value: &str,
+        given: &SourceType,
+        there: &Context<'_>,
+        callee: CheckedSourceCallee,
+        expected: &SourceType,
+        id: usize,
+        ops: &mut Vec<String>,
+    ) -> Option<String> {
         if matches!(given, SourceType::Integer { .. }) {
             return there.into_number_case(value, given, expected, id, ops);
         }
@@ -187,7 +196,7 @@ impl Context<'_> {
                     .find(|member| there.case_identity(member) == Some(tag))
                     .copied()
             };
-            return self.reencode_into(value, given, &there, expected, target, id, ops);
+            return self.reencode_into(value, given, there, expected, target, id, ops);
         }
         let local = self.schema_of(given)?;
         let member_name = &self.file.aggregates.get(local as usize)?.name;
@@ -234,7 +243,6 @@ impl Context<'_> {
         if !matches!(from, SourceType::Aggregate { .. }) {
             return Some(value.to_owned());
         }
-        let value = &self.to_register(value, from, &format!("zk{id}"), ops);
         let member = self.schema_of(from)?;
         let holds = self
             .sum_cases(to)?
@@ -244,8 +252,11 @@ impl Context<'_> {
             return None;
         }
         // A member with nothing in it is held as its tag alone, which `to` may not use.
-        let payload = if self.nullary(member) { "" } else { value };
-        self.encode_member(payload, from, to, id, ops)
+        let (payload, kinds) = match self.nullary(member) {
+            true => ("", Vec::new()),
+            false => (value, self.kinds(from)?),
+        };
+        self.encode_member(payload, &kinds, from, to, id, ops)
     }
 
     /// The registers a call gives back for the places it was lent `mut`.

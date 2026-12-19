@@ -27,21 +27,25 @@ impl Context<'_> {
                     Some(join_wide(&parts, id, ops))
                 }
                 CheckedSourceBodyKind::Parameter { index } => {
-                    match self.register_width(&expr.ty)? {
+                    let passed = self.passed.borrow().get(*index as usize)?.clone();
+                    match passed.len() {
                         0 => None,
-                        1 => Some(self.out_of_passed(
-                            &format!("%arg{index}"),
-                            self.passed.borrow().get(*index as usize).copied().flatten(),
-                            &expr.ty,
-                            &format!("zp{id}"),
-                            ops,
-                        )),
-                        width => Some(
-                            (0..width)
-                                .map(|k| format!("%arg{index}_{k}"))
-                                .collect::<Vec<_>>()
-                                .join(", "),
-                        ),
+                        width => {
+                            let registers = match width {
+                                1 => format!("%arg{index}"),
+                                _ => (0..width)
+                                    .map(|k| format!("%arg{index}_{k}"))
+                                    .collect::<Vec<_>>()
+                                    .join(", "),
+                            };
+                            Some(self.out_of_passed(
+                                &registers,
+                                &passed,
+                                &expr.ty,
+                                &format!("zp{id}"),
+                                ops,
+                            )?)
+                        }
                     }
                 }
                 CheckedSourceBodyKind::Load { pointer, index }
@@ -49,28 +53,36 @@ impl Context<'_> {
                     if self.memory_element(&expr.ty).is_none() =>
                 {
                     let (size, fields) = self.memory_record(&expr.ty)?;
+                    let kinds = self.kinds(&expr.ty)?;
+                    if kinds.len() != fields.len() {
+                        return None;
+                    }
                     let tags = self.scopes.borrow().tags(*pointer);
                     let (pointer, index) =
                         self.address_operands(body, (*pointer, *index), id, values, ops)?;
                     let base = self.record_address(id, &pointer, &index, size, ops);
                     let mut names = Vec::with_capacity(fields.len());
-                    for (k, (offset, bits, signed)) in fields.into_iter().enumerate() {
+                    for (k, ((offset, bits, signed), (held, _))) in
+                        fields.into_iter().zip(kinds).enumerate()
+                    {
                         let address = self.field_address(id, k, &base, offset, ops);
-                        let name = format!("%load{id}_{k}");
-                        if bits == 64 {
+                        if bits == held {
                             ops.push(format!(
-                                "    {name} = llvm.load {address}{tags} : !llvm.ptr -> i64"
+                                "    %load{id}_{k} = llvm.load {address}{tags} : !llvm.ptr -> i{bits}"
                             ));
+                            names.push(format!("%load{id}_{k}"));
                         } else {
                             ops.push(format!(
                                 "    %raw{id}_{k} = llvm.load {address}{tags} : !llvm.ptr -> i{bits}"
                             ));
-                            let extend = if signed { "arith.extsi" } else { "arith.extui" };
-                            ops.push(format!(
-                                "    {name} = {extend} %raw{id}_{k} : i{bits} to i64"
+                            names.push(convert(
+                                &format!("%raw{id}_{k}"),
+                                (bits, signed),
+                                held,
+                                &format!("load{id}_{k}"),
+                                ops,
                             ));
                         }
-                        names.push(name);
                     }
                     (!names.is_empty()).then(|| names.join(", "))
                 }
@@ -118,25 +130,18 @@ impl Context<'_> {
                         Some(stored) => stored.split(", ").map(str::to_owned).collect(),
                         None => Vec::new(),
                     };
-                    if stored.len() != fields.len() {
+                    let kinds = self.kinds(element)?;
+                    if stored.len() != fields.len() || kinds.len() != fields.len() {
                         return None;
                     }
-                    for (k, ((offset, bits, _), stored)) in
-                        fields.into_iter().zip(stored).enumerate()
+                    for (k, (((offset, bits, _), stored), held)) in
+                        fields.into_iter().zip(stored).zip(kinds).enumerate()
                     {
                         let address = self.field_address(id, k, &base, offset, ops);
-                        if bits == 64 {
-                            ops.push(format!(
-                                "    llvm.store {stored}, {address}{tags} : i64, !llvm.ptr"
-                            ));
-                        } else {
-                            ops.push(format!(
-                                "    %narrow{id}_{k} = arith.trunci {stored} : i64 to i{bits}"
-                            ));
-                            ops.push(format!(
-                                "    llvm.store %narrow{id}_{k}, {address}{tags} : i{bits}, !llvm.ptr"
-                            ));
-                        }
+                        let stored = convert(&stored, held, bits, &format!("narrow{id}_{k}"), ops);
+                        ops.push(format!(
+                            "    llvm.store {stored}, {address}{tags} : i{bits}, !llvm.ptr"
+                        ));
                     }
                     None
                 }
@@ -404,8 +409,8 @@ impl Context<'_> {
                         continue;
                     };
                     let passed = match target.result_borrow {
-                        Some(_) => None,
-                        None => self.callee_passed(*callee, &target.result),
+                        Some(_) => vec![None],
+                        None => self.callee_registers(*callee, &target.result)?,
                     };
                     match (returned, count) {
                         (0, _) => None,
@@ -415,11 +420,11 @@ impl Context<'_> {
                         }
                         (_, 1) => Some(self.out_of_passed(
                             &name,
-                            passed,
+                            &passed,
                             &expr.ty,
                             &format!("zc{id}"),
                             ops,
-                        )),
+                        )?),
                         (width, _) => {
                             let registers = (0..width)
                                 .map(|k| format!("{name}#{k}"))
@@ -427,11 +432,11 @@ impl Context<'_> {
                                 .join(", ");
                             Some(self.out_of_passed(
                                 &registers,
-                                passed,
+                                &passed,
                                 &expr.ty,
                                 &format!("zc{id}"),
                                 ops,
-                            ))
+                            )?)
                         }
                     }
                 }
@@ -481,8 +486,14 @@ impl Context<'_> {
                             .collect::<Vec<_>>()
                             .join(", ")
                     };
-                    let passed = self.callee_passed(*callee, lent);
-                    Some(self.out_of_passed(&registers, passed, &expr.ty, &format!("zo{id}"), ops))
+                    let passed = self.callee_registers(*callee, lent)?;
+                    Some(self.out_of_passed(
+                        &registers,
+                        &passed,
+                        &expr.ty,
+                        &format!("zo{id}"),
+                        ops,
+                    )?)
                 }
                 // A domain is its integer: building one and reading it are the identity.
                 CheckedSourceBodyKind::Construct { fields, .. } if self.wide_number(&expr.ty) => {
@@ -513,14 +524,21 @@ impl Context<'_> {
                             let value = values.get(*field as usize)?.clone()?;
                             let given = &body.expressions[*field as usize].ty;
                             let expected = &declared.get(position)?.ty;
-                            let value = self.field_registers(
+                            let (value, kinds) = self.field_registers(
                                 &value,
                                 given,
                                 expected,
                                 id * 64 + position,
                                 ops,
                             )?;
-                            names.extend(value.split(", ").map(str::to_owned));
+                            let value = reshape(
+                                &value,
+                                &kinds,
+                                &vec![WHOLE; kinds.len()],
+                                &format!("zr{}", id * 64 + position),
+                                ops,
+                            )?;
+                            names.extend(registers(&value).into_iter().map(str::to_owned));
                         }
                         if names.len() != width {
                             return None;
@@ -549,19 +567,28 @@ impl Context<'_> {
                         self.register_width(&expr.ty)?;
                         let declared = &self.file.aggregates.get(*schema as usize)?.fields;
                         let mut names = Vec::new();
+                        let mut held = Vec::new();
                         for (position, field) in fields.iter().enumerate() {
                             let value = values.get(*field as usize)?.clone()?;
                             let given = &body.expressions[*field as usize].ty;
                             let expected = &declared.get(position)?.ty;
-                            names.push(self.field_registers(
+                            let (value, kinds) = self.field_registers(
                                 &value,
                                 given,
                                 expected,
                                 id * 64 + position,
                                 ops,
-                            )?);
+                            )?;
+                            names.extend(registers(&value).into_iter().map(str::to_owned));
+                            held.extend(kinds);
                         }
-                        Some(names.join(", "))
+                        Some(reshape(
+                            &names.join(", "),
+                            &held,
+                            &self.kinds(&expr.ty)?,
+                            &format!("zrc{id}"),
+                            ops,
+                        )?)
                     } else if fields.len() != 1 {
                         return None;
                     } else {
@@ -572,18 +599,19 @@ impl Context<'_> {
                     }
                 }
                 // Never read: any registers of the right count.
-                CheckedSourceBodyKind::Undefined => match self.register_width(&expr.ty)? {
-                    0 => None,
-                    width => {
-                        let ty = if width == 1 {
-                            self.number_type(&expr.ty)
-                        } else {
-                            "i64".to_owned()
+                CheckedSourceBodyKind::Undefined => {
+                    let kinds = self.kinds(&expr.ty)?;
+                    let mut names = Vec::with_capacity(kinds.len());
+                    for (k, (bits, _)) in kinds.iter().enumerate() {
+                        let name = match kinds.len() {
+                            1 => format!("%undef{id}"),
+                            _ => format!("%undef{id}_{k}"),
                         };
-                        ops.push(format!("    %undef{id} = arith.constant 0 : {ty}"));
-                        Some(vec![format!("%undef{id}"); width].join(", "))
+                        ops.push(format!("    {name} = arith.constant 0 : i{bits}"));
+                        names.push(name);
                     }
-                },
+                    (!names.is_empty()).then(|| names.join(", "))
+                }
                 CheckedSourceBodyKind::Bundle { parts } => {
                     // A part may be a member where the bundle holds the sum (an exit returning
                     // one variant): it takes the sum's shape, as a branch of a choice does.
@@ -599,16 +627,14 @@ impl Context<'_> {
                     for (index, part) in parts.iter().enumerate() {
                         if let Some(value) = values.get(*part as usize)?.clone() {
                             let given = &body.expressions[*part as usize].ty;
-                            let (value, ty) =
+                            registers.push(
                                 match declared.as_ref().and_then(|types| types.get(index)) {
-                                    Some(want) if want != given => (
-                                        self.coerce(&value, given, want, id * 64 + index, ops)?,
-                                        want,
-                                    ),
-                                    _ => (value, given),
-                                };
-                            let name = format!("zu{}", id * 64 + index);
-                            registers.push(self.to_register(&value, ty, &name, ops));
+                                    Some(want) if want != given => {
+                                        self.coerce(&value, given, want, id * 64 + index, ops)?
+                                    }
+                                    _ => value,
+                                },
+                            );
                         }
                     }
                     (!registers.is_empty()).then(|| registers.join(", "))
@@ -628,7 +654,14 @@ impl Context<'_> {
                             return None;
                         }
                         let part = registers[start..end].join(", ");
-                        Some(self.out_of_register(&part, &expr.ty, &format!("zv{id}"), ops))
+                        let held = self.kinds(&body.expressions[*bundle as usize].ty)?;
+                        Some(reshape(
+                            &part,
+                            held.get(start..end)?,
+                            &self.kinds(&expr.ty)?,
+                            &format!("zv{id}"),
+                            ops,
+                        )?)
                     }
                 }
                 CheckedSourceBodyKind::Field { record, index: 0 }
@@ -654,15 +687,17 @@ impl Context<'_> {
                             ));
                             parts.push(format!("%fv{id}_{k}"));
                         }
-                        self.field_value(&expr.ty, parts, id, ops)
+                        self.field_value(&expr.ty, parts, &vec![WHOLE; width], id, ops)
                     } else if self.domain_of(record_ty).is_none() {
                         // A field of a record of numbers is its slice of the registers.
                         let (offset, width) = self.field_slot(record_ty, *index as usize)?;
                         let source = values.get(*record as usize)?.clone()?;
                         let parts: Vec<String> = source.split(", ").map(str::to_owned).collect();
+                        let held = self.kinds(record_ty)?;
                         self.field_value(
                             &expr.ty,
                             parts.get(offset..offset + width)?.to_vec(),
+                            held.get(offset..offset + width)?,
                             id,
                             ops,
                         )
@@ -694,11 +729,14 @@ impl Context<'_> {
                     let registers = self.payload_registers(subject_ty, *schema)?;
                     let source = values.get(*subject as usize)?.clone()?;
                     let parts: Vec<&str> = source.split(", ").collect();
+                    let kinds = self.kinds(subject_ty)?;
                     let mut field = Vec::with_capacity(width);
+                    let mut held = Vec::with_capacity(width);
                     for k in registers.get(offset..offset + width)? {
                         field.push((*parts.get(*k)?).to_owned());
+                        held.push(*kinds.get(*k)?);
                     }
-                    self.field_value(&expr.ty, field, id, ops)
+                    self.field_value(&expr.ty, field, &held, id, ops)
                 }
                 CheckedSourceBodyKind::Wrap { operand } => {
                     let SourceType::Integer { lower, upper } = expr.ty else {
@@ -1067,21 +1105,26 @@ impl Context<'_> {
                     let offset: usize = widths[..*index as usize].iter().sum();
                     let width = widths[*index as usize];
                     let part = |k: usize| format!("%loop{looped}#{k}");
+                    let placeholder = carried.get(*index as usize)?.placeholder;
+                    let held = self.register_kinds(&body.expressions[placeholder as usize].ty)?;
+                    let registers = if total == 1 {
+                        format!("%loop{looped}")
+                    } else {
+                        (offset..offset + width)
+                            .map(part)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
                     Some(if self.wide_number(&expr.ty) {
                         join_wide(&[part(offset), part(offset + 1)], format!("wr{id}"), ops)
-                    } else if total == 1 {
-                        self.out_of_register(
-                            &format!("%loop{looped}"),
-                            &expr.ty,
+                    } else {
+                        reshape(
+                            &registers,
+                            &held,
+                            &self.kinds(&expr.ty)?,
                             &format!("zl{id}"),
                             ops,
-                        )
-                    } else {
-                        let registers = (offset..offset + width)
-                            .map(|k| format!("%loop{looped}#{k}"))
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        self.out_of_register(&registers, &expr.ty, &format!("zl{id}"), ops)
+                        )?
                     })
                 }
                 // A block is its result: the effects before it are nodes of their own, which
@@ -1139,18 +1182,15 @@ impl Context<'_> {
                         "      %foff{id} = arith.muli %fix{id}, %fsz{id} : i64"
                     ));
                     ops.push(format!("      %fat{id} = llvm.getelementptr %slot{id}[%foff{id}] : (!llvm.ptr, i64) -> !llvm.ptr, i8"));
-                    let held = self.held(&element_ty).map_or(64, |(bits, _)| bits);
-                    for (k, ((offset, bits, signed), stored)) in
-                        fields.iter().zip(stored).enumerate()
+                    let kinds = self.kinds(&element_ty)?;
+                    if kinds.len() != fields.len() {
+                        return None;
+                    }
+                    for (k, (((offset, bits, _), stored), held)) in
+                        fields.iter().zip(stored).zip(kinds).enumerate()
                     {
                         let address = self.field_address(id, k, &format!("%fat{id}"), *offset, ops);
-                        let value = convert(
-                            stored,
-                            (held, *signed),
-                            *bits,
-                            &format!("fill{id}_{k}"),
-                            ops,
-                        );
+                        let value = convert(stored, held, *bits, &format!("fill{id}_{k}"), ops);
                         ops.push(format!(
                             "      llvm.store {value}, {address} : i{bits}, !llvm.ptr"
                         ));
@@ -1186,17 +1226,14 @@ impl Context<'_> {
                     for (index, element) in elements.iter().enumerate() {
                         let value = values.get(*element as usize)?.clone()?;
                         let given = &body.expressions[*element as usize].ty;
-                        let held = match self.memory_element(&element_ty) {
-                            Some(_) => self.held(given),
-                            None => None,
-                        };
+                        let kinds = self.kinds(given)?;
                         let stored: Vec<_> = value.split(", ").collect();
-                        if stored.len() != fields.len() {
+                        if stored.len() != fields.len() || kinds.len() != fields.len() {
                             return None;
                         }
                         let base = size.checked_mul(index as u64)?;
-                        for (k, ((offset, bits, signed), stored)) in
-                            fields.iter().zip(stored).enumerate()
+                        for (k, (((offset, bits, _), stored), held)) in
+                            fields.iter().zip(stored).zip(kinds).enumerate()
                         {
                             let place = index * fields.len() + k;
                             let address = self.field_address(
@@ -1206,13 +1243,8 @@ impl Context<'_> {
                                 base.checked_add(*offset)?,
                                 ops,
                             );
-                            let value = convert(
-                                stored,
-                                held.unwrap_or((64, *signed)),
-                                *bits,
-                                &format!("fill{id}_{place}"),
-                                ops,
-                            );
+                            let value =
+                                convert(stored, held, *bits, &format!("fill{id}_{place}"), ops);
                             ops.push(format!(
                                 "    llvm.store {value}, {address} : i{bits}, !llvm.ptr"
                             ));
@@ -1302,10 +1334,8 @@ impl Context<'_> {
         let width = if wide { 1 } else { width };
         let types = if wide {
             "i128".to_owned()
-        } else if width == 1 {
-            self.number_type(result_ty)
         } else {
-            vec!["i64"; width].join(", ")
+            self.register_types(result_ty)?
         };
         let results = if width > 1 {
             format!("%s{id}:{width}")

@@ -106,7 +106,7 @@ fn nested_loops_with_several_carried_values_lower_to_nested_regions() {
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(stdout.matches("scf.for").count(), 2, "{stdout}");
-    assert!(stdout.contains("-> (i64, i64)"), "{stdout}");
+    assert!(stdout.contains("-> (i16, i16)"), "{stdout}");
 }
 
 #[test]
@@ -594,17 +594,17 @@ fn a_record_of_numbers_travels_as_registers() {
     let output = command(&path).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
-    // One argument becomes two registers, and the result two.
+    // One argument becomes two registers, and the result two, each in its own byte.
     assert!(
-        stdout.contains("@swap(%arg0_0: i64, %arg0_1: i64) -> (i64, i64)"),
+        stdout.contains(
+            "@swap(%arg0_0: i8 {llvm.zeroext}, %arg0_1: i8 {llvm.zeroext}) -> (i8 {llvm.zeroext}, i8 {llvm.zeroext})"
+        ),
         "{stdout}"
     );
-    let swap = &stdout[stdout.find("@swap").unwrap()..];
-    let (x, y) = (
-        swap.find("arith.trunci %arg0_1").unwrap(),
-        swap.find("arith.trunci %arg0_0").unwrap(),
+    assert!(
+        stdout.contains("return %arg0_1, %arg0_0 : i8, i8"),
+        "{stdout}"
     );
-    assert!(x < y, "{stdout}");
 }
 
 /// A record of `count` fields, passed through `id`.
@@ -617,7 +617,7 @@ fn wide_record(count: usize) -> String {
 fn a_record_up_to_sixteen_registers_travels_in_them_and_one_over_goes_by_address() {
     // Sixteen registers stay flattened; wider records travel by stack-slot address.
     let text = emitted(&wide_record(16));
-    assert!(text.contains("%arg0_15: i64"), "{text}");
+    assert!(text.contains("%arg0_15: i8 {llvm.zeroext})"), "{text}");
     // Seventeen no longer fail: the record is held in a stack slot and passed by its address
     // (option B of Q7, built). The exact values are round-tripped by
     // `a_record_wider_than_the_registers_round_trips_through_a_slot`.
@@ -640,7 +640,9 @@ fn a_mut_record_is_handed_back_as_its_registers() {
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
-        stdout.contains("@shift(%arg0_0: i64, %arg0_1: i64) -> (i64, i64)"),
+        stdout.contains(
+            "@shift(%arg0_0: i8 {llvm.zeroext}, %arg0_1: i8 {llvm.zeroext}) -> (i8 {llvm.zeroext}, i8 {llvm.zeroext})"
+        ),
         "{stdout}"
     );
 }
@@ -844,7 +846,7 @@ fn an_element_of_a_borrowed_array_lowers_to_a_typed_load() {
         "{VIEW}first(b ref Bytes where b.len > 0) Byte: return b.at(0)\n"
     ));
     assert!(
-        mlir.contains("(%arg0_0: i64, %arg0_1: i64, %arg1: i16 {llvm.zeroext})"),
+        mlir.contains("(%arg0_0: i16 {llvm.zeroext}, %arg0_1: i64, %arg1: i16 {llvm.zeroext})"),
         "{mlir}"
     );
     assert!(mlir.contains("llvm.getelementptr %base"), "{mlir}");
@@ -876,7 +878,7 @@ fn element_writes_store_values_and_mutable_element_results_return_addresses() {
         mlir.contains("llvm.store %arg2, %addr4 : i8, !llvm.ptr"),
         "{mlir}"
     );
-    assert!(mlir.contains("-> (i64, i64)"), "{mlir}");
+    assert!(mlir.contains("-> (i16 {llvm.zeroext}, i64)"), "{mlir}");
     // Negative control: no bound, no store.
     let unbounded = writer.replace(" where index < self.len", "");
     let (_directory, path) = fixture(&unbounded);
@@ -885,7 +887,7 @@ fn element_writes_store_values_and_mutable_element_results_return_addresses() {
     // A `mut` borrow of an element hands out its address, followed by `self`'s registers.
     let borrow = "#unrestricted\nByte is in 0 to 255\nBytes has\n    len in 0 to 1000\n    data mut [Byte; len]\n    slot(self mut, index in 0 to 1000 where index < self.len) mut Byte:\n        return mut self.data.[index]\n";
     let mlir = emitted(borrow);
-    assert!(mlir.contains("-> (i64, i64, i64)"), "{mlir}");
+    assert!(mlir.contains("-> (i64, i16 {llvm.zeroext}, i64)"), "{mlir}");
     assert!(mlir.contains("llvm.ptrtoint"), "{mlir}");
     assert!(mlir.contains("return %sint"), "{mlir}");
 }
@@ -1014,7 +1016,8 @@ fn a_record_wider_than_the_registers_round_trips_through_a_slot() {
         .unwrap();
     let text = String::from_utf8_lossy(&mlir.stdout);
     assert!(
-        text.contains("sum\"(%arg0_0: i64, %arg0_1: i64)") && !text.contains("llvm.alloca"),
+        text.contains("sum\"(%arg0_0: i8 {llvm.zeroext}, %arg0_1: i8 {llvm.zeroext})")
+            && !text.contains("llvm.alloca"),
         "{text}"
     );
     assert_eq!(run_status(small), Some(9));

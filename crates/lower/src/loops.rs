@@ -44,6 +44,8 @@ impl Context<'_> {
             }
         }
         let total: usize = widths.iter().sum();
+        let kinds = self.carry_kinds(body, carried)?;
+        let types = kind_types(&kinds);
         let named = |prefix: &str, index: usize| -> Vec<String> {
             if widths[index] == 1 {
                 vec![format!("%{prefix}{id}_{index}")]
@@ -103,9 +105,8 @@ impl Context<'_> {
                 }
             }
             header.push_str(&format!(
-                " iter_args({}) -> ({})",
-                accumulators.join(", "),
-                vec!["i64"; total].join(", ")
+                " iter_args({}) -> ({types})",
+                accumulators.join(", ")
             ));
         }
         header.push_str(" {");
@@ -151,19 +152,28 @@ impl Context<'_> {
                 }
                 nexts.extend(parts);
             }
-            ops.push(format!(
-                "      scf.yield {} : {}",
-                nexts.join(", "),
-                vec!["i64"; total].join(", ")
-            ));
+            ops.push(format!("      scf.yield {} : {types}", nexts.join(", ")));
         }
         ops.push("    }".to_string());
         Some(())
     }
 
+    /// The kinds of the registers a loop carries its values in, one value after another.
+    pub(crate) fn carry_kinds(
+        &self,
+        body: &CheckedSourceBody,
+        carried: &[typecheck::CheckedSourceLoopCarry],
+    ) -> Option<Vec<Held>> {
+        let mut kinds = Vec::new();
+        for carry in carried {
+            kinds.extend(self.register_kinds(&body.expressions[carry.placeholder as usize].ty)?);
+        }
+        Some(kinds)
+    }
+
     /// A value a loop carries, the value of node `node`, as the registers it is carried in: a
-    /// 128-bit number is split into its low and high bits, any other number is put in its
-    /// register, and any other value is its registers already.
+    /// 128-bit number is split into its low and high bits, and any other value is held as the
+    /// carried value is.
     pub(crate) fn carried_registers(
         &self,
         body: &CheckedSourceBody,
@@ -172,10 +182,11 @@ impl Context<'_> {
         name: String,
         ops: &mut Vec<String>,
     ) -> String {
-        if self.wide_number(&body.expressions[carry.placeholder as usize].ty) {
+        let ty = &body.expressions[carry.placeholder as usize].ty;
+        if self.wide_number(ty) {
             split_wide(&value, name, ops)
         } else {
-            self.to_register(&value, &body.expressions[node as usize].ty, &name, ops)
+            self.retype(&value, &body.expressions[node as usize].ty, ty, &name, ops)
         }
     }
 
@@ -190,7 +201,7 @@ impl Context<'_> {
     ) -> Option<String> {
         let ty = &body.expressions[carry.placeholder as usize].ty;
         if !self.wide_number(ty) {
-            return Some(self.out_of_register(&registers.join(", "), ty, &name, ops));
+            return Some(registers.join(", "));
         }
         let [low, high] = <[String; 2]>::try_from(registers).ok()?;
         Some(join_wide(&[low, high], name, ops))
@@ -242,7 +253,8 @@ impl Context<'_> {
             }
         }
         let total: usize = widths.iter().sum();
-        let types = vec!["i64"; total].join(", ");
+        let kinds = self.carry_kinds(body, carried)?;
+        let types = kind_types(&kinds);
         // The registers of carry `index`, named `prefix{id}_{index}` (`_{r}` when several).
         let named = |prefix: &str, index: usize| -> Vec<String> {
             if widths[index] == 1 {
@@ -320,9 +332,11 @@ impl Context<'_> {
         // A `return` in the body sets the flag; the loop goes on only while it is still zero.
         let mut condition = format!("%wc{id}");
         if let Some(flag) = exit {
-            ops.push(format!("      %wz{id} = arith.constant 0 : i64"));
+            let offset: usize = widths.get(..flag as usize)?.iter().sum();
+            let (bits, _) = *kinds.get(offset)?;
+            ops.push(format!("      %wz{id} = arith.constant 0 : i{bits}"));
             ops.push(format!(
-                "      %wn{id} = arith.cmpi eq, {}, %wz{id} : i64",
+                "      %wn{id} = arith.cmpi eq, {}, %wz{id} : i{bits}",
                 named("acc", flag as usize).join(", ")
             ));
             ops.push(format!("      %wa{id} = arith.andi %wc{id}, %wn{id} : i1"));
@@ -342,7 +356,8 @@ impl Context<'_> {
         // The body, on the values the condition let through.
         let arguments = (0..count)
             .flat_map(|index| named("arg", index))
-            .map(|name| format!("{name}: i64"))
+            .zip(&kinds)
+            .map(|(name, (bits, _))| format!("{name}: i{bits}"))
             .collect::<Vec<_>>()
             .join(", ");
         ops.push("    } do {".to_string());

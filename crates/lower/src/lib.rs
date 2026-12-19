@@ -32,7 +32,7 @@ use analysis::branches::{branch_arms, holding_probability};
 use analysis::mono::{self, MonoLimits, Program};
 use analysis::purity::Purity;
 use analysis::registers::{
-    REGISTER_LIMIT, SumForm, fits_i64, fits_register, fits_u64, fits_wide, is_wide,
+    Held, REGISTER_LIMIT, SumForm, WHOLE, fits_i64, fits_register, fits_u64, fits_wide, is_wide,
 };
 use num_traits::ToPrimitive;
 use std::collections::BTreeSet;
@@ -133,9 +133,9 @@ struct Context<'a> {
     slots: std::cell::RefCell<Vec<String>>,
     /// The alias scopes of the function being lowered: what LLVM is told about its arrays.
     scopes: std::cell::RefCell<Scopes>,
-    /// How each parameter of the function being lowered is passed, as
-    /// [`Facts::passed_number`] says.
-    passed: std::cell::RefCell<Vec<Option<(u32, bool)>>>,
+    /// How each register of each parameter of the function being lowered is passed, as
+    /// [`Facts::passed_registers`] says.
+    passed: std::cell::RefCell<Vec<Vec<Option<Held>>>>,
 }
 
 impl<'a> std::ops::Deref for Context<'a> {
@@ -151,10 +151,10 @@ struct Declaration {
     symbol: String,
     /// The attributes of its definition, which another module declares it with too.
     attributes: String,
-    /// How each register it takes is passed, as [`Facts::passed_number`] says.
-    parameters: Vec<Option<(u32, bool)>>,
+    /// How each register it takes is passed, as [`Facts::passed_registers`] says.
+    parameters: Vec<Option<Held>>,
     /// How each register it gives back is passed.
-    results: Vec<Option<(u32, bool)>>,
+    results: Vec<Option<Held>>,
 }
 
 fn lower_checked(

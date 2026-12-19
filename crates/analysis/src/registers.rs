@@ -15,10 +15,35 @@ pub const REGISTER_LIMIT: usize = 16;
 /// The maximum flattened register width accepted for a value held in a stack slot.
 pub const SLOT_REGISTERS_MAX: usize = 512;
 
+/// How a register holds what it holds: its bits, and whether its number reads as signed.
+pub type Held = (u32, bool);
+
+/// A whole register: an address, a case's identity, either half of a 128-bit number.
+pub const WHOLE: Held = (64, false);
+
+/// The narrowest of 8, 16, 32 and 64 bits that holds every number from `lower` to `upper`,
+/// signed when `lower` is below zero.
+pub fn narrowest(lower: i128, upper: i128) -> Held {
+    let signed = lower < 0;
+    [8, 16, 32]
+        .into_iter()
+        .map(|bits| (bits, signed))
+        .find(|held| holds(*held, lower) && holds(*held, upper))
+        .unwrap_or((64, signed))
+}
+
+/// Whether `value` is one of the numbers a register held as `held` says can hold.
+pub fn holds((bits, signed): Held, value: i128) -> bool {
+    match signed {
+        true => (-(1i128 << (bits - 1))..1i128 << (bits - 1)).contains(&value),
+        false => (0..1i128 << bits).contains(&value),
+    }
+}
+
 /// How a sum travels in registers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SumForm {
-    /// Its member's 64-bit tag, then the widest payload.
+    /// Its member's tag, then the widest payload.
     Tagged,
     /// The registers of `carrier`. Every other member is one value of register `register` (the
     /// number at memory `offset`) that `carrier` never holds, its payload in the other registers.
@@ -282,17 +307,20 @@ impl Facts<'_> {
         self.register_width(ty)
     }
 
-    /// The bits a number of `ty` is passed in, to a function or back from one, when it is
-    /// narrower than a register, and whether its range goes below zero: the bits it is held in.
-    /// Anything else is passed in `i64` registers.
-    pub fn passed_number(&self, ty: &SourceType) -> Option<(u32, bool)> {
-        if !matches!(
-            ty,
-            SourceType::Integer { .. } | SourceType::Aggregate { .. }
-        ) {
-            return None;
+    /// How each register a value of `ty` is passed in, to a function or back from one, when
+    /// `narrow`: in its own bits (see [`Self::register_kinds`]) when they are fewer than a
+    /// register's, `None` for a whole `i64` register. When not `narrow`, every register is whole.
+    pub fn passed_registers(&self, ty: &SourceType, narrow: bool) -> Option<Vec<Option<Held>>> {
+        let width = self.passing_width(ty)?;
+        if !narrow || self.wide_number(ty) {
+            return Some(vec![None; width]);
         }
-        self.number_bits(ty).filter(|(bits, _)| *bits < 64)
+        Some(
+            self.register_kinds(ty)?
+                .into_iter()
+                .map(|kind| (kind.0 < 64).then_some(kind))
+                .collect(),
+        )
     }
 
     /// Whether function `function` of this file passes numbers narrower than a register in
@@ -307,13 +335,13 @@ impl Facts<'_> {
                 .is_some_and(|function| function.code.is_none())
     }
 
-    /// [`Self::passed_number`] for a parameter or the result of `callee`, of type `ty`, read
+    /// [`Self::passed_registers`] for a parameter or the result of `callee`, of type `ty`, read
     /// in the arena it is written in, as [`Self::callee_parameter_width`] reads it.
-    pub fn callee_passed(
+    pub fn callee_registers(
         &self,
         callee: CheckedSourceCallee,
         ty: &SourceType,
-    ) -> Option<(u32, bool)> {
+    ) -> Option<Vec<Option<Held>>> {
         let (owner, function) = match callee {
             CheckedSourceCallee::Local { function } => (*self, function),
             CheckedSourceCallee::Dependency {
@@ -321,15 +349,177 @@ impl Facts<'_> {
                 function,
             } => (self.dependency(dependency)?, function),
         };
-        if !owner.passes_narrow(function as usize) {
-            return None;
-        }
+        let narrow = owner.passes_narrow(function as usize);
         match callee {
             CheckedSourceCallee::Dependency { .. } if self.module_world_differs() => {
-                owner.passed_number(ty)
+                owner.passed_registers(ty, narrow)
             }
-            _ => self.passed_number(ty),
+            _ => self.passed_registers(ty, narrow),
         }
+    }
+
+    /// The bits each register of a value of `ty` is held in, and whether what it holds reads as
+    /// signed: a number its own ([`Self::number_bits`]), a record its fields' one after another,
+    /// and a sum its tag's then, at each place after it, the widest any member puts there (see
+    /// [`Self::sum_kinds`]). An address, a 128-bit number's halves and a case's identity take a
+    /// whole register. Both sides of a call read it from the type alone, so they agree.
+    pub fn register_kinds(&self, ty: &SourceType) -> Option<Vec<Held>> {
+        let width = self.register_width(ty)?;
+        Some(
+            self.kinds_of(ty, 0)
+                .filter(|kinds| kinds.len() == width)
+                .unwrap_or_else(|| vec![WHOLE; width]),
+        )
+    }
+
+    fn kinds_of(&self, ty: &SourceType, depth: usize) -> Option<Vec<Held>> {
+        if depth > 16 {
+            return None;
+        }
+        if matches!(ty, SourceType::Unit) {
+            return Some(Vec::new());
+        }
+        if self.wide_number(ty) {
+            return Some(vec![WHOLE; 2]);
+        }
+        if self.owned_array(ty).is_some() || matches!(ty, SourceType::Array { .. }) {
+            return Some(vec![WHOLE]);
+        }
+        if let SourceType::Sum { .. } = ty {
+            return self.sum_kinds(ty, depth);
+        }
+        if let SourceType::Integer { .. } = ty {
+            return Some(vec![self.number_bits(ty)?]);
+        }
+        if self.domain_of(ty).is_some() {
+            return Some(vec![self.number_bits(ty).unwrap_or(WHOLE)]);
+        }
+        if self.machine_type(ty).is_some() || self.slotted_record(ty).is_some() {
+            return Some(vec![WHOLE]);
+        }
+        if let SourceType::Sequence { id } = ty {
+            let mut kinds = Vec::new();
+            for part in &self.file.instances.get(*id as usize)?.arguments {
+                kinds.extend(self.kinds_of(part, depth + 1)?);
+            }
+            return Some(kinds);
+        }
+        self.spread_kinds(ty, depth)
+    }
+
+    /// [`Self::register_kinds`] of a record's fields laid out one after another, whatever its
+    /// class: those of a record held in a stack slot are what the slot holds.
+    pub fn spread_kinds(&self, ty: &SourceType, depth: usize) -> Option<Vec<Held>> {
+        let SourceType::Aggregate { id } = ty else {
+            return None;
+        };
+        let instance = self.file.instances.get(*id as usize)?;
+        let CheckedSourceInstanceHead::Nominal { schema } = instance.head else {
+            return None;
+        };
+        let aggregate = self.file.aggregates.get(schema as usize)?;
+        if aggregate.kind != AggregateKind::Record {
+            return None;
+        }
+        let mut kinds = Vec::new();
+        for field in &aggregate.fields {
+            kinds.extend(self.member_field_kinds(field, &instance.arguments, depth)?);
+        }
+        Some(kinds)
+    }
+
+    /// [`Self::member_field_width`] as kinds: a borrowed array is its address.
+    fn member_field_kinds(
+        &self,
+        field: &CheckedSourceField,
+        arguments: &[SourceType],
+        depth: usize,
+    ) -> Option<Vec<Held>> {
+        match field.ty {
+            SourceType::Generic { index } if field.borrow.is_none() => {
+                self.kinds_of(arguments.get(index as usize)?, depth + 1)
+            }
+            SourceType::Array { .. } if field.borrow.is_some() => Some(vec![WHOLE]),
+            other => self.kinds_of(&other, depth + 1),
+        }
+    }
+
+    /// The kinds of the payload registers of member `schema`, made with `arguments`, as
+    /// [`Self::payload_width_of`] counts them.
+    pub fn payload_kinds_of(&self, schema: u32, arguments: &[SourceType]) -> Option<Vec<Held>> {
+        self.payload_kinds_at(schema, arguments, 0)
+    }
+
+    fn payload_kinds_at(
+        &self,
+        schema: u32,
+        arguments: &[SourceType],
+        depth: usize,
+    ) -> Option<Vec<Held>> {
+        let aggregate = self.file.aggregates.get(schema as usize)?;
+        let made = !aggregate.parameters.is_empty() && aggregate.kind == AggregateKind::Record;
+        let arguments = if made { arguments } else { &[] };
+        let mut kinds = Vec::new();
+        for field in &aggregate.fields {
+            kinds.extend(self.member_field_kinds(field, arguments, depth)?);
+        }
+        Some(kinds)
+    }
+
+    /// The kinds of a sum's registers. A tag takes the narrowest bits that hold every member's
+    /// tag. Members share the registers after it, so each takes the most bits any member puts
+    /// there, signed if any member's number of those bits is, whatever order the members come
+    /// in; a member reads its own number back from the low bits. The register a niche is in
+    /// holds only the carrier's number and the other members' values, in the carrier's bits
+    /// when those values fit them, else a whole register.
+    pub fn sum_kinds(&self, ty: &SourceType, depth: usize) -> Option<Vec<Held>> {
+        let width = self.sum_width(ty)?;
+        let mut kinds: Vec<Option<Held>> = vec![None; width];
+        let form = self.sum_form(ty);
+        let cases = self.sum_cases(ty)?;
+        if form == SumForm::Tagged {
+            let mut tags = Vec::with_capacity(cases.len());
+            for case in &cases {
+                tags.push(i128::from(self.tag_in(ty, case)?));
+            }
+            let lower = tags.iter().copied().min()?;
+            let upper = tags.iter().copied().max()?;
+            kinds[0] = Some(narrowest(lower, upper));
+        }
+        for case in &cases {
+            let schema = self.schema_of(case)?;
+            let arguments = self.member_arguments(ty, schema).unwrap_or_default();
+            let payload = self.payload_kinds_at(schema, &arguments, depth + 1)?;
+            let registers = self.payload_registers(ty, schema)?;
+            if payload.len() != registers.len() {
+                return None;
+            }
+            for (kind, register) in payload.into_iter().zip(registers) {
+                let place = kinds.get_mut(register)?;
+                *place = Some(match *place {
+                    Some(held) if held.0 > kind.0 => held,
+                    Some(held) if held.0 == kind.0 => (held.0, held.1 || kind.1),
+                    _ => kind,
+                });
+            }
+        }
+        let mut kinds: Vec<Held> = kinds
+            .into_iter()
+            .map(|kind| kind.unwrap_or(WHOLE))
+            .collect();
+        if let SumForm::Niche {
+            register, others, ..
+        } = form
+        {
+            let held = *kinds.get(register)?;
+            if others
+                .iter()
+                .any(|(_, value)| !holds(held, i128::from(*value)))
+            {
+                kinds[register] = (64, held.1);
+            }
+        }
+        Some(kinds)
     }
 
     pub fn is_domain(&self, schema: u32) -> bool {

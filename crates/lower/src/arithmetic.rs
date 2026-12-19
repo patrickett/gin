@@ -15,12 +15,18 @@ impl Context<'_> {
         self.number_bits(ty)
     }
 
-    /// The MLIR type of a value of `ty` that is one register.
-    pub(crate) fn number_type(&self, ty: &SourceType) -> String {
-        match self.held(ty) {
-            Some((bits, _)) => format!("i{bits}"),
-            None => "i64".to_owned(),
+    /// The bits each register of a value of `ty` is held in inside a function (see
+    /// [`Facts::register_kinds`]): a 128-bit number is one `i128`.
+    pub(crate) fn kinds(&self, ty: &SourceType) -> Option<Vec<Held>> {
+        if self.wide_number(ty) {
+            return Some(vec![self.held(ty).unwrap_or((128, true))]);
         }
+        self.register_kinds(ty)
+    }
+
+    /// The MLIR types of the registers of a value of `ty`, joined as a list of them is.
+    pub(crate) fn register_types(&self, ty: &SourceType) -> Option<String> {
+        Some(kind_types(&self.kinds(ty)?))
     }
 
     /// `value`, a `from`, held in `bits`; a value of anything but a number is left as it is.
@@ -38,8 +44,8 @@ impl Context<'_> {
         }
     }
 
-    /// `value`, a `ty`, in the `i64` register it is passed and stored in. A 128-bit number, and
-    /// anything but a number, is left as it is.
+    /// `value`, a `ty`, in whole `i64` registers, as it is stored in a slot and passed to what
+    /// reads whole registers. A 128-bit number is left as it is.
     pub(crate) fn to_register(
         &self,
         value: &str,
@@ -47,13 +53,14 @@ impl Context<'_> {
         name: &str,
         ops: &mut Vec<String>,
     ) -> String {
-        match self.held(ty) {
-            Some(held @ (bits, _)) if bits <= 64 => convert(value, held, 64, name, ops),
-            _ => value.to_owned(),
+        match self.kinds(ty) {
+            Some(kinds) => reshape(value, &kinds, &vec![WHOLE; kinds.len()], name, ops)
+                .unwrap_or_else(|| value.to_owned()),
+            None => value.to_owned(),
         }
     }
 
-    /// The value of `ty` an `i64` register holds, the reverse of `to_register`.
+    /// The value of `ty` whole `i64` registers hold, the reverse of `to_register`.
     pub(crate) fn out_of_register(
         &self,
         value: &str,
@@ -61,50 +68,40 @@ impl Context<'_> {
         name: &str,
         ops: &mut Vec<String>,
     ) -> String {
-        match self.held(ty) {
-            Some((bits, _)) if bits <= 64 => convert(value, (64, false), bits, name, ops),
-            _ => value.to_owned(),
+        match self.kinds(ty) {
+            Some(kinds) => reshape(value, &vec![WHOLE; kinds.len()], &kinds, name, ops)
+                .unwrap_or_else(|| value.to_owned()),
+            None => value.to_owned(),
         }
     }
 
-    /// `value`, a `from`, in the register it is passed in as `passed` says (see
-    /// [`Facts::passed_number`]): its own bits, or else `i64`. A 128-bit number, and anything
-    /// but a number, is left as it is.
+    /// `value`, a `from`, in the registers it is passed in as `passed` says (see
+    /// [`Facts::passed_registers`]): each in its own bits, or a whole `i64`.
     pub(crate) fn to_passed(
         &self,
         value: &str,
         from: &SourceType,
-        passed: Option<(u32, bool)>,
+        passed: &[Option<Held>],
         name: &str,
         ops: &mut Vec<String>,
-    ) -> String {
-        match (self.held(from), passed) {
-            (Some(held @ (bits, _)), Some((to, _))) if bits <= 64 => {
-                convert(value, held, to, name, ops)
-            }
-            (None, Some((to, _))) => convert(value, (64, false), to, name, ops),
-            _ => self.to_register(value, from, name, ops),
-        }
+    ) -> Option<String> {
+        reshape(value, &self.kinds(from)?, &passed_kinds(passed), name, ops)
     }
 
-    /// The value of `ty` a register passed as `passed` holds, the reverse of `to_passed`.
+    /// The value of `ty` registers passed as `passed` hold, the reverse of `to_passed`.
     pub(crate) fn out_of_passed(
         &self,
         value: &str,
-        passed: Option<(u32, bool)>,
+        passed: &[Option<Held>],
         ty: &SourceType,
         name: &str,
         ops: &mut Vec<String>,
-    ) -> String {
-        match (passed, self.held(ty)) {
-            (Some(from), Some((bits, _))) if bits <= 64 => convert(value, from, bits, name, ops),
-            (Some(from), None) => convert(value, from, 64, name, ops),
-            _ => self.out_of_register(value, ty, name, ops),
-        }
+    ) -> Option<String> {
+        reshape(value, &passed_kinds(passed), &self.kinds(ty)?, name, ops)
     }
 
-    /// `value`, a `from`, as a `to` is held: a number resized, a number going where no number
-    /// is expected put in its register, and the reverse. A 128-bit number is left as it is.
+    /// `value`, a `from`, as a `to` is held: each register resized to the bits the other holds
+    /// it in. A 128-bit number, and a value of another count of registers, is left as it is.
     pub(crate) fn retype(
         &self,
         value: &str,
@@ -113,12 +110,10 @@ impl Context<'_> {
         name: &str,
         ops: &mut Vec<String>,
     ) -> String {
-        match (self.held(from), self.held(to)) {
-            (Some(held @ (bits, _)), Some((target, _))) if bits <= 64 && target <= 64 => {
-                convert(value, held, target, name, ops)
+        match (self.kinds(from), self.kinds(to)) {
+            (Some(from), Some(to)) => {
+                reshape(value, &from, &to, name, ops).unwrap_or_else(|| value.to_owned())
             }
-            (Some(_), None) => self.to_register(value, from, name, ops),
-            (None, Some(_)) => self.out_of_register(value, to, name, ops),
             _ => value.to_owned(),
         }
     }
@@ -331,6 +326,53 @@ pub(crate) fn remainder_divisor(
         "    {divisor} = arith.select %rem_negative{id}, %rem_one{id}, {value} : i{bits}"
     ));
     divisor
+}
+
+/// `value`, registers held as `from` says, held as `to` says, one by one, the `k`th named
+/// `%{name}_{k}` (`%{name}` when it is the only one). A register of 128 bits is left as it is.
+/// `None` when the two differ in count.
+pub(crate) fn reshape(
+    value: &str,
+    from: &[Held],
+    to: &[Held],
+    name: &str,
+    ops: &mut Vec<String>,
+) -> Option<String> {
+    let parts = registers(value);
+    if parts.len() != from.len() || from.len() != to.len() {
+        return None;
+    }
+    let mut made = Vec::with_capacity(parts.len());
+    for (k, (part, (from, to))) in parts.iter().zip(from.iter().zip(to)).enumerate() {
+        let named = match parts.len() {
+            1 => name.to_owned(),
+            _ => format!("{name}_{k}"),
+        };
+        made.push(match from.0 > 64 || to.0 > 64 {
+            true => (*part).to_owned(),
+            false => convert(part, *from, to.0, &named, ops),
+        });
+    }
+    Some(made.join(", "))
+}
+
+/// The registers of `value`, a list of them joined with `, `; none for an empty one.
+pub(crate) fn registers(value: &str) -> Vec<&str> {
+    value.split(", ").filter(|part| !part.is_empty()).collect()
+}
+
+/// The MLIR types of registers held as `kinds` says, joined as a list of them is.
+pub(crate) fn kind_types(kinds: &[Held]) -> String {
+    kinds
+        .iter()
+        .map(|(bits, _)| format!("i{bits}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// How registers passed as `passed` says are held: a whole one as `i64`.
+pub(crate) fn passed_kinds(passed: &[Option<Held>]) -> Vec<Held> {
+    passed.iter().map(|kind| kind.unwrap_or(WHOLE)).collect()
 }
 
 /// `value`, held in `from` bits and signed when `signed`, held in `to` bits as `%{name}`:

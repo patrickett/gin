@@ -44,15 +44,23 @@ impl Context<'_> {
             .iter()
             .position(|other| std::ptr::eq(other, function));
         let narrow = at.is_some_and(|index| self.passes_narrow(index));
-        let passed = |ty: &SourceType| narrow.then(|| self.passed_number(ty)).flatten();
+        let passed = |ty: &SourceType| self.passed_registers(ty, narrow).ok_or_else(unsupported);
         let mut parameters = Vec::new();
+        let mut taken = Vec::new();
         for (index, ty) in function.parameters.iter().enumerate() {
-            match self.passing_width(ty).ok_or_else(unsupported)? {
-                1 => parameters.push(format!("%arg{index}: {}", signature_type(passed(ty)))),
-                width => parameters.extend((0..width).map(|k| format!("%arg{index}_{k}: i64"))),
+            let registers = passed(ty)?;
+            match registers[..] {
+                [one] => parameters.push(format!("%arg{index}: {}", signature_type(one))),
+                _ => parameters.extend(
+                    registers
+                        .iter()
+                        .enumerate()
+                        .map(|(k, kind)| format!("%arg{index}_{k}: {}", signature_type(*kind))),
+                ),
             }
+            taken.push(registers);
         }
-        *self.passed.borrow_mut() = function.parameters.iter().map(passed).collect();
+        *self.passed.borrow_mut() = taken;
         // An owned array in the result is given back in a slot of the caller's, whose address
         // comes after the parameters: the function's own slot ends with it.
         let result_slots = if function.result_borrow.is_some() {
@@ -67,35 +75,21 @@ impl Context<'_> {
         // What a function gives back: its result, then the value each `mut` parameter holds
         // when it returns. Which class a value passes in is decided here, by its type alone,
         // so a caller and a callee always agree: numbers go by register.
-        let result_width = if function.result_borrow.is_some() {
-            1
-        } else {
-            self.passing_width(&function.result)
-                .ok_or_else(unsupported)?
-        };
         let returned_passed = match function.result_borrow {
-            Some(_) => None,
-            None => passed(&function.result),
+            Some(_) => vec![None],
+            None => passed(&function.result)?,
         };
-        let mut results = match returned_passed {
-            Some(_) => vec![returned_passed],
-            None => vec![None; result_width],
-        };
+        let result_width = returned_passed.len();
+        let mut results = returned_passed.clone();
         let mut outputs_passed = Vec::new();
         for &index in &function.mutated {
             let ty = function
                 .parameters
                 .get(index as usize)
                 .ok_or_else(unsupported)?;
-            let passed = passed(ty);
-            outputs_passed.push(passed);
-            match passed {
-                Some(_) => results.push(passed),
-                None => results.extend(std::iter::repeat_n(
-                    None,
-                    self.register_width(ty).ok_or_else(unsupported)?,
-                )),
-            }
+            let registers = passed(ty)?;
+            results.extend(registers.iter().copied());
+            outputs_passed.push(registers);
         }
         let result = signature_result(&results);
         let results: Vec<String> = results.iter().map(|passed| passed_type(*passed)).collect();
@@ -116,7 +110,8 @@ impl Context<'_> {
                 let value = self.as_wide(&value, given, "r", &mut ops);
                 split_wide(&value, body.expressions.len(), &mut ops)
             } else if self.held(given).is_some() && self.held(&function.result).is_some() {
-                self.to_passed(&value, given, returned_passed, "zret", &mut ops)
+                self.to_passed(&value, given, &returned_passed, "zret", &mut ops)
+                    .ok_or_else(unsupported)?
             } else {
                 let value = self
                     .coerce(
@@ -127,15 +122,19 @@ impl Context<'_> {
                         &mut ops,
                     )
                     .ok_or_else(unsupported)?;
-                self.to_passed(&value, &function.result, returned_passed, "zret", &mut ops)
+                self.to_passed(&value, &function.result, &returned_passed, "zret", &mut ops)
+                    .ok_or_else(unsupported)?
             };
             returning.push(value);
         }
         for (k, output) in body.outputs.iter().enumerate() {
             let value = values[*output as usize].clone().ok_or_else(unsupported)?;
             let ty = &body.expressions[*output as usize].ty;
-            let passed = outputs_passed.get(k).copied().flatten();
-            returning.push(self.to_passed(&value, ty, passed, &format!("zout{k}"), &mut ops));
+            let passed = outputs_passed.get(k).ok_or_else(unsupported)?;
+            returning.push(
+                self.to_passed(&value, ty, passed, &format!("zout{k}"), &mut ops)
+                    .ok_or_else(unsupported)?,
+            );
         }
         // A record is several registers: flatten them into the list.
         let returning: Vec<String> = returning
@@ -288,7 +287,7 @@ pub(crate) fn function_attributes(purity: Purity) -> String {
     format!("llvm.passthrough = [{}]", attributes.join(", "))
 }
 
-/// The MLIR type of a register passed as `passed` says (see [`Facts::passed_number`]).
+/// The MLIR type of a register passed as `passed` says (see [`Facts::passed_registers`]).
 pub(crate) fn passed_type(passed: Option<(u32, bool)>) -> String {
     match passed {
         Some((bits, _)) => format!("i{bits}"),

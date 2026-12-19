@@ -355,9 +355,67 @@ fn ginc(arguments: &[&str], package: &Path) -> std::process::Output {
         .expect("ginc runs")
 }
 
-/// The number of `i64`s in `text`, the result or parameter list of a signature.
-fn registers_in(text: &str) -> usize {
-    text.matches("i64").count()
+/// The registers of `text`, the result or parameter list of a signature, each as LLVM types it:
+/// `i8 zeroext` for a byte extended to a register by its bits.
+fn registers_in(text: &str) -> Vec<String> {
+    let text = text.split(" attributes").next().unwrap_or(text);
+    let inner = match (text.find('('), text.rfind(')')) {
+        (Some(start), Some(end)) if start < end => &text[start + 1..end],
+        _ => text.trim(),
+    };
+    inner
+        .split(", ")
+        .filter(|part| !part.trim().is_empty())
+        .map(|part| {
+            part.rsplit(": ")
+                .next()
+                .unwrap_or(part)
+                .trim()
+                .replace(" {llvm.zeroext}", " zeroext")
+                .replace(" {llvm.signext}", " signext")
+        })
+        .collect()
+}
+
+/// A register's LLVM type, without how it is extended.
+fn bare(register: &str) -> &str {
+    register.split(' ').next().unwrap_or(register)
+}
+
+/// What a driver calls `make` and `score` as: the registers `make` gives back, which `score`
+/// takes, and the one `score` gives back.
+struct Signatures {
+    made: Vec<String>,
+    scored: String,
+}
+
+impl Signatures {
+    /// The type `make` gives back: its one register, or a structure of them.
+    fn result(&self) -> String {
+        match &self.made[..] {
+            [one] => bare(one).to_owned(),
+            all => format!(
+                "{{ {} }}",
+                all.iter().map(|r| bare(r)).collect::<Vec<_>>().join(", ")
+            ),
+        }
+    }
+
+    /// `score`'s parameter list as a declaration gives it.
+    fn parameters(&self) -> String {
+        self.made.join(", ")
+    }
+
+    /// `score`'s result, then the operation that makes it `%scored`, an `i64`, from `%raw`.
+    fn scored(&self) -> (String, String) {
+        let bits = bare(&self.scored);
+        let widen = match (bits, self.scored.ends_with("signext")) {
+            ("i64", _) => "  %scored = add i64 %raw, 0\n".to_owned(),
+            (bits, true) => format!("  %scored = sext {bits} %raw to i64\n"),
+            (bits, false) => format!("  %scored = zext {bits} %raw to i64\n"),
+        };
+        (bits.to_owned(), widen)
+    }
 }
 
 /// `case` compiled by `ginc` (`profile`), linked with a driver that loops over it.
@@ -392,8 +450,14 @@ pub fn build(case: &Case, profile: &str) -> Built {
         let (parameters, result) = line.split_once("->").expect("a result");
         (registers_in(parameters), registers_in(result))
     };
-    let (_, returned) = signature("make");
-    let (taken, _) = signature("score");
+    let (_, made) = signature("make");
+    let (taken, scored) = signature("score");
+    assert_eq!(made, taken, "make returns what score takes");
+    let signatures = Signatures {
+        made,
+        scored: scored.first().cloned().expect("a scored register"),
+    };
+    let (returned, taken) = (signatures.made.len(), taken.len());
     let objects = root.join("objects");
     let built = ginc(
         &[
@@ -428,8 +492,8 @@ pub fn build(case: &Case, profile: &str) -> Built {
         assert!(linked.status.success(), "{}: {linked:?}", case.label);
         program
     };
-    let program = link("program", driver_ir(returned, taken));
-    let scattered = link("scattered", scattered_driver_ir(returned));
+    let program = link("program", driver_ir(&signatures));
+    let scattered = link("scattered", scattered_driver_ir(&signatures));
     Built {
         directory,
         returned,
@@ -454,32 +518,32 @@ pub fn run(program: &Path, count: u64) -> u64 {
 }
 
 /// `main(count)`: `total += score(make(k % 1e9))` for `k` below `count`, then print the total.
-fn driver_ir(returned: usize, taken: usize) -> String {
-    assert_eq!(returned, taken, "make returns what score takes");
-    let registers = (0..returned).map(|_| "i64").collect::<Vec<_>>().join(", ");
-    let result = if returned == 1 {
-        "i64".to_owned()
-    } else {
-        format!("{{ {registers} }}")
-    };
+fn driver_ir(signatures: &Signatures) -> String {
+    let returned = signatures.made.len();
+    let result = signatures.result();
+    let registers = signatures.parameters();
+    let (scored, widen) = signatures.scored();
     let parts: String = (0..returned)
         .map(|index| {
             if returned == 1 {
-                format!("  %part{index} = add i64 %made, 0\n")
+                format!("  %part{index} = add {result} %made, 0\n")
             } else {
                 format!("  %part{index} = extractvalue {result} %made, {index}\n")
             }
         })
         .collect();
-    let arguments = (0..returned)
-        .map(|index| format!("i64 %part{index}"))
+    let arguments = signatures
+        .made
+        .iter()
+        .enumerate()
+        .map(|(index, register)| format!("{register} %part{index}"))
         .collect::<Vec<_>>()
         .join(", ");
     format!(
         "\
 @format = private constant [6 x i8] c\"%lld\\0A\\00\"
 declare {result} @\"app.make\"(i64)
-declare i64 @\"app.score\"({registers})
+declare {scored} @\"app.score\"({registers})
 declare i64 @atol(ptr)
 declare i32 @printf(ptr, ...)
 
@@ -494,8 +558,8 @@ loop:
   %total = phi i64 [ 0, %entry ], [ %sum, %loop ]
   %n = srem i64 %k, 1000000000
   %made = call {result} @\"app.make\"(i64 %n)
-{parts}  %scored = call i64 @\"app.score\"({arguments})
-  %sum = add i64 %total, %scored
+{parts}  %raw = call {scored} @\"app.score\"({arguments})
+{widen}  %sum = add i64 %total, %scored
   %next = add i64 %k, 1
   %more = icmp slt i64 %next, %count
   br i1 %more, label %loop, label %done
@@ -510,17 +574,16 @@ done:
 /// `main(rounds)`: make value `i` from `scattered_input(i)` for each `i` below
 /// [`SCATTERED_VALUES`] and store its registers, then add up `score` of every stored value, in
 /// order, `rounds` times; print the total.
-fn scattered_driver_ir(registers: usize) -> String {
-    let all = (0..registers).map(|_| "i64").collect::<Vec<_>>().join(", ");
-    let result = if registers == 1 {
-        "i64".to_owned()
-    } else {
-        format!("{{ {all} }}")
-    };
+fn scattered_driver_ir(signatures: &Signatures) -> String {
+    let registers = signatures.made.len();
+    let all = signatures.parameters();
+    let result = signatures.result();
+    let (scored, widen) = signatures.scored();
     let slots = SCATTERED_VALUES as usize * registers;
     let mut store = String::new();
     let mut load = String::new();
-    for k in 0..registers {
+    for (k, register) in signatures.made.iter().enumerate() {
+        let bits = bare(register);
         let part = if registers == 1 {
             "%made".to_owned()
         } else {
@@ -528,14 +591,17 @@ fn scattered_driver_ir(registers: usize) -> String {
             format!("%part{k}")
         };
         store.push_str(&format!(
-            "  %at{k} = add i64 %base, {k}\n  %to{k} = getelementptr i64, ptr @values, i64 %at{k}\n  store i64 {part}, ptr %to{k}\n"
+            "  %at{k} = add i64 %base, {k}\n  %to{k} = getelementptr i64, ptr @values, i64 %at{k}\n  store {bits} {part}, ptr %to{k}\n"
         ));
         load.push_str(&format!(
-            "  %from_at{k} = add i64 %read, {k}\n  %from{k} = getelementptr i64, ptr @values, i64 %from_at{k}\n  %held{k} = load i64, ptr %from{k}\n"
+            "  %from_at{k} = add i64 %read, {k}\n  %from{k} = getelementptr i64, ptr @values, i64 %from_at{k}\n  %held{k} = load {bits}, ptr %from{k}\n"
         ));
     }
-    let arguments = (0..registers)
-        .map(|k| format!("i64 %held{k}"))
+    let arguments = signatures
+        .made
+        .iter()
+        .enumerate()
+        .map(|(k, register)| format!("{register} %held{k}"))
         .collect::<Vec<_>>()
         .join(", ");
     format!(
@@ -543,7 +609,7 @@ fn scattered_driver_ir(registers: usize) -> String {
 @format = private constant [6 x i8] c\"%lld\\0A\\00\"
 @values = global [{slots} x i64] zeroinitializer
 declare {result} @\"app.make\"(i64)
-declare i64 @\"app.score\"({all})
+declare {scored} @\"app.score\"({all})
 declare i64 @atol(ptr)
 declare i32 @printf(ptr, ...)
 
@@ -571,7 +637,8 @@ score:
   %j = phi i64 [ 0, %round ], [ %jnext, %score ]
   %total = phi i64 [ %before, %round ], [ %sum, %score ]
   %read = mul i64 %j, {registers}
-{load}  %scored = call i64 @\"app.score\"({arguments})
+{load}  %raw = call {scored} @\"app.score\"({arguments})
+{widen}
   %sum = add i64 %total, %scored
   %jnext = add i64 %j, 1
   %scoring = icmp ult i64 %jnext, {values}
