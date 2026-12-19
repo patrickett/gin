@@ -509,7 +509,11 @@ impl Context<'_> {
                         // A record with nothing in it is only which one it is: its tag.
                         let name = format!("%tag{id}");
                         let tag = self.case_identity(&expr.ty)?;
-                        ops.push(format!("    {name} = arith.constant {tag} : i64"));
+                        let [(bits, _)] = self.kinds(&expr.ty)?[..] else {
+                            return None;
+                        };
+                        let tag = register_bits(i128::from(tag), bits)?;
+                        ops.push(format!("    {name} = arith.constant {tag} : i{bits}"));
                         Some(name)
                     } else if !self.is_domain(*schema) && self.slotted_record(&expr.ty).is_some() {
                         // A record wider than the registers: its registers go in a slot, one after
@@ -517,9 +521,10 @@ impl Context<'_> {
                         if inside_loop(body, id) {
                             return None;
                         }
-                        let width = self.slotted_record(&expr.ty)?;
+                        let (places, bytes) = self.slot_places(&expr.ty)?;
                         let declared = &self.file.aggregates.get(*schema as usize)?.fields;
                         let mut names = Vec::new();
+                        let mut held = Vec::new();
                         for (position, field) in fields.iter().enumerate() {
                             let value = values.get(*field as usize)?.clone()?;
                             let given = &body.expressions[*field as usize].ty;
@@ -531,31 +536,28 @@ impl Context<'_> {
                                 id * 64 + position,
                                 ops,
                             )?;
-                            let value = reshape(
-                                &value,
-                                &kinds,
-                                &vec![WHOLE; kinds.len()],
-                                &format!("zr{}", id * 64 + position),
-                                ops,
-                            )?;
                             names.extend(registers(&value).into_iter().map(str::to_owned));
+                            held.extend(kinds);
                         }
-                        if names.len() != width {
+                        let placed: Vec<Held> = places.iter().map(|(_, kind)| *kind).collect();
+                        let value =
+                            reshape(&names.join(", "), &held, &placed, &format!("zr{id}"), ops)?;
+                        let names = registers(&value);
+                        if names.len() != places.len() {
                             return None;
                         }
                         let mut slots = self.slots.borrow_mut();
                         slots.push(format!(
-                            "    %recn{id} = llvm.mlir.constant({} : i64) : i64",
-                            8 * width
+                            "    %recn{id} = llvm.mlir.constant({bytes} : i64) : i64"
                         ));
                         slots.push(format!(
                             "    %rec{id} = llvm.alloca %recn{id} x i8 : (i64) -> !llvm.ptr"
                         ));
                         drop(slots);
-                        for (k, name) in names.iter().enumerate() {
-                            ops.push(format!("    %recp{id}_{k} = llvm.getelementptr %rec{id}[{k}] : (!llvm.ptr) -> !llvm.ptr, i64"));
+                        for (k, (name, (at, (bits, _)))) in names.iter().zip(&places).enumerate() {
+                            ops.push(format!("    %recp{id}_{k} = llvm.getelementptr %rec{id}[{at}] : (!llvm.ptr) -> !llvm.ptr, i8"));
                             ops.push(format!(
-                                "    llvm.store {name}, %recp{id}_{k} : i64, !llvm.ptr"
+                                "    llvm.store {name}, %recp{id}_{k} : i{bits}, !llvm.ptr"
                             ));
                         }
                         ops.push(format!(
@@ -674,20 +676,22 @@ impl Context<'_> {
                     if self.slotted_record(record_ty).is_some() {
                         // A field of a record in a slot is read from it.
                         let (offset, width) = self.field_slot(record_ty, *index as usize)?;
+                        let (places, _) = self.slot_places(record_ty)?;
+                        let places = places.get(offset..offset + width)?;
                         let source = values.get(*record as usize)?.clone()?;
                         ops.push(format!(
                             "    %fb{id} = llvm.inttoptr {source} : i64 to !llvm.ptr"
                         ));
                         let mut parts = Vec::new();
-                        for k in 0..width {
-                            let at = offset + k;
-                            ops.push(format!("    %fp{id}_{k} = llvm.getelementptr %fb{id}[{at}] : (!llvm.ptr) -> !llvm.ptr, i64"));
+                        for (k, (at, (bits, _))) in places.iter().enumerate() {
+                            ops.push(format!("    %fp{id}_{k} = llvm.getelementptr %fb{id}[{at}] : (!llvm.ptr) -> !llvm.ptr, i8"));
                             ops.push(format!(
-                                "    %fv{id}_{k} = llvm.load %fp{id}_{k} : !llvm.ptr -> i64"
+                                "    %fv{id}_{k} = llvm.load %fp{id}_{k} : !llvm.ptr -> i{bits}"
                             ));
                             parts.push(format!("%fv{id}_{k}"));
                         }
-                        self.field_value(&expr.ty, parts, &vec![WHOLE; width], id, ops)
+                        let held: Vec<Held> = places.iter().map(|(_, kind)| *kind).collect();
+                        self.field_value(&expr.ty, parts, &held, id, ops)
                     } else if self.domain_of(record_ty).is_none() {
                         // A field of a record of numbers is its slice of the registers.
                         let (offset, width) = self.field_slot(record_ty, *index as usize)?;

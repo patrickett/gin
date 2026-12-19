@@ -174,8 +174,8 @@ impl Facts<'_> {
             found.push((base, bytes.checked_mul(u64::from(extent))?));
             return Some(());
         }
-        if let Some(width) = self.slotted_record(ty) {
-            found.push((base, 8 * width as u64));
+        if self.slotted_record(ty).is_some() {
+            found.push((base, self.slot_places(ty)?.1));
             return Some(());
         }
         match ty {
@@ -307,12 +307,13 @@ impl Facts<'_> {
         self.register_width(ty)
     }
 
-    /// How each register a value of `ty` is passed in, to a function or back from one, when
-    /// `narrow`: in its own bits (see [`Self::register_kinds`]) when they are fewer than a
-    /// register's, `None` for a whole `i64` register. When not `narrow`, every register is whole.
-    pub fn passed_registers(&self, ty: &SourceType, narrow: bool) -> Option<Vec<Option<Held>>> {
+    /// How each register a value of `ty` is passed in, to a function or back from one: in its own
+    /// bits (see [`Self::register_kinds`]) when they are fewer than 64, `None` for a whole `i64`
+    /// register. The `#entry` and machine code take theirs as their types say, as any function
+    /// does: a `Word` is a whole register because its range is, not because of who takes it.
+    pub fn passed_registers(&self, ty: &SourceType) -> Option<Vec<Option<Held>>> {
         let width = self.passing_width(ty)?;
-        if !narrow || self.wide_number(ty) {
+        if self.wide_number(ty) {
             return Some(vec![None; width]);
         }
         Some(
@@ -323,18 +324,6 @@ impl Facts<'_> {
         )
     }
 
-    /// Whether function `function` of this file passes numbers narrower than a register in
-    /// their own bits: all but the `#entry`, which the system starts as it starts any program,
-    /// and machine code, which reads whole registers.
-    pub fn passes_narrow(&self, function: usize) -> bool {
-        self.file.entry != Some(function as u32)
-            && self
-                .file
-                .functions
-                .get(function)
-                .is_some_and(|function| function.code.is_none())
-    }
-
     /// [`Self::passed_registers`] for a parameter or the result of `callee`, of type `ty`, read
     /// in the arena it is written in, as [`Self::callee_parameter_width`] reads it.
     pub fn callee_registers(
@@ -342,19 +331,11 @@ impl Facts<'_> {
         callee: CheckedSourceCallee,
         ty: &SourceType,
     ) -> Option<Vec<Option<Held>>> {
-        let (owner, function) = match callee {
-            CheckedSourceCallee::Local { function } => (*self, function),
-            CheckedSourceCallee::Dependency {
-                dependency,
-                function,
-            } => (self.dependency(dependency)?, function),
-        };
-        let narrow = owner.passes_narrow(function as usize);
         match callee {
-            CheckedSourceCallee::Dependency { .. } if self.module_world_differs() => {
-                owner.passed_registers(ty, narrow)
+            CheckedSourceCallee::Dependency { dependency, .. } if self.module_world_differs() => {
+                self.dependency(dependency)?.passed_registers(ty)
             }
-            _ => self.passed_registers(ty, narrow),
+            _ => self.passed_registers(ty),
         }
     }
 
@@ -392,9 +373,15 @@ impl Facts<'_> {
             return Some(vec![self.number_bits(ty)?]);
         }
         if self.domain_of(ty).is_some() {
-            return Some(vec![self.number_bits(ty).unwrap_or(WHOLE)]);
+            return Some(vec![self.number_bits(ty)?]);
         }
-        if self.machine_type(ty).is_some() || self.slotted_record(ty).is_some() {
+        if let SourceType::Aggregate { .. } = ty
+            && self.tagged(ty)
+        {
+            let identity = i128::from(self.case_identity(ty)?);
+            return Some(vec![narrowest(identity, identity)]);
+        }
+        if self.slotted_record(ty).is_some() {
             return Some(vec![WHOLE]);
         }
         if let SourceType::Sequence { id } = ty {
@@ -674,6 +661,26 @@ impl Facts<'_> {
     pub fn slotted_record(&self, ty: &SourceType) -> Option<usize> {
         let width = self.spread_width(ty)?;
         (width > REGISTER_LIMIT && width <= SLOT_REGISTERS_MAX).then_some(width)
+    }
+
+    /// Where each register of a record held in a stack slot is in the slot: its byte and the bits
+    /// it is held in ([`Self::spread_kinds`]), one after another, each at a multiple of its own
+    /// bytes. Then the slot's bytes.
+    pub fn slot_places(&self, ty: &SourceType) -> Option<(Vec<(u64, Held)>, u64)> {
+        let width = self.slotted_record(ty)?;
+        let kinds = self.spread_kinds(ty, 0)?;
+        if kinds.len() != width {
+            return None;
+        }
+        let mut places = Vec::with_capacity(width);
+        let mut end = 0u64;
+        for kind in kinds {
+            let bytes = u64::from(kind.0 / 8);
+            let at = end.next_multiple_of(bytes);
+            places.push((at, kind));
+            end = at + bytes;
+        }
+        Some((places, end))
     }
 
     /// How the sum `ty` travels: a niche when its memory layout has one (see

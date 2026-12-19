@@ -4,6 +4,8 @@
 //! numbers of other widths.
 #[path = "support/call_main.rs"]
 mod call_main;
+#[path = "support/package.rs"]
+mod package;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -401,4 +403,94 @@ fn a_record_or_sum_passed_into_another_module_is_held_as_the_callee_holds_it() {
     run_every_input(app, &[util], "\"app.held\"", |n| {
         if n == 0 { 201 } else { 225 - 25 * n }
     });
+}
+
+/// `source` as the `main.gin` of a package `app` that has `core` and `os`, emitted as MLIR.
+fn emit_package(root: &std::path::Path, source: &str) -> String {
+    package::link_libraries(root);
+    std::fs::write(root.join("mod.flask"), package::manifest("app")).unwrap();
+    std::fs::write(root.join("main.gin"), source).unwrap();
+    emit(root)
+}
+
+/// The `#entry` takes and gives back numbers in their own bits, as any function does.
+#[test]
+fn the_entry_passes_numbers_in_their_own_bits() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("entry.gin");
+    std::fs::write(&path, "#entry\nstart(n in 0 to 9) in 0 to 255: n * 28\n").unwrap();
+    let text = emit(&path);
+    let module = module_in(&text);
+    assert!(
+        module.contains("@start(%arg0: i8 {llvm.zeroext}) -> (i8 {llvm.zeroext})"),
+        "{module}"
+    );
+    run_every_input(module, &[], "start", |n| n * 28);
+}
+
+/// Machine code takes its parameters as its type says: a byte in eight bits, a `Word` in a whole
+/// register because `os.arm64` declares it 64 bits wide.
+#[test]
+fn code_takes_numbers_in_their_own_bits_and_a_word_whole() {
+    let directory = tempfile::tempdir().unwrap();
+    let text = emit_package(
+        directory.path(),
+        "os.arm64 use Word, return_to_caller
+os.macho use function
+
+#unchecked
+same: function('app.same', [return_to_caller()]) as (n in 0 to 255) in 0 to 255
+
+#unchecked
+whole: function('app.whole', [return_to_caller()]) as (n Word) Word
+
+twice(n in 0 to 9) in 0 to 255: same(n * 28)
+
+word(n in 0 to 9) Word: whole(n)
+",
+    );
+    for expected in [
+        "func.func private @\"app.same\"(i8 {llvm.zeroext}) -> (i8 {llvm.zeroext})",
+        "func.func private @\"app.whole\"(i64) -> i64",
+    ] {
+        assert!(text.contains(expected), "{expected}\n{text}");
+    }
+}
+
+/// A record wider than the registers is held in a stack slot with each number in its own bits,
+/// one after another: eighteen bytes, a signed byte, then sixteen bits at the next even byte.
+#[test]
+fn a_record_in_a_stack_slot_holds_each_number_in_its_own_bits() {
+    let bytes: Vec<String> = (0..18).map(|k| format!("a{k} in 0 to 255")).collect();
+    let zeros: Vec<String> = (1..17).map(|k| format!("a{k}: 0")).collect();
+    let source = format!(
+        "#unrestricted
+Wide has {}, low in -128 to 127, high in 0 to 1000
+
+make(n in 0 to 9) Wide:
+    Wide(a0: n, {}, a17: 255 - n, low: n * 28 - 128, high: n * 100)
+
+measure(wide Wide) in -255 to 328: wide.a0 + wide.a17 - 255 + (wide.low + 128) / 4 + wide.high / 100
+
+slotted(n in 0 to 9) in 0 to 255: (measure(make(n)) + 255) / 3
+",
+        bytes.join(", "),
+        zeros.join(", ")
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("slot.gin");
+    std::fs::write(&path, source).unwrap();
+    let text = emit(&path);
+    let module = module_in(&text);
+    let make = &module[module.find("@make(").unwrap()..module.find("@measure(").unwrap()];
+    assert!(make.contains("llvm.mlir.constant(22 : i64)"), "{make}");
+    assert!(
+        make.contains("[20] : (!llvm.ptr) -> !llvm.ptr, i8"),
+        "{make}"
+    );
+    assert!(make.contains(": i16, !llvm.ptr"), "{make}");
+    let measure = &module[module.find("@measure(").unwrap()..module.find("@slotted(").unwrap()];
+    assert!(measure.contains("!llvm.ptr -> i8"), "{measure}");
+    assert!(!measure.contains("!llvm.ptr -> i64"), "{measure}");
+    run_every_input(module, &[], "slotted", |n| (8 * n + 255) / 3);
 }

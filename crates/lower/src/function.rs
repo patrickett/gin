@@ -43,8 +43,7 @@ impl Context<'_> {
             .functions
             .iter()
             .position(|other| std::ptr::eq(other, function));
-        let narrow = at.is_some_and(|index| self.passes_narrow(index));
-        let passed = |ty: &SourceType| self.passed_registers(ty, narrow).ok_or_else(unsupported);
+        let passed = |ty: &SourceType| self.passed_registers(ty).ok_or_else(unsupported);
         let mut parameters = Vec::new();
         let mut taken = Vec::new();
         for (index, ty) in function.parameters.iter().enumerate() {
