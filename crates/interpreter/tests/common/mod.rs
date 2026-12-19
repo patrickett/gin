@@ -114,19 +114,27 @@ pub fn interpreted_inputs(source: &str, function: &str) -> Vec<Result<i128, Erro
     })
 }
 
-/// The interpreter's integer result of the `#entry` of a package.
-pub fn interpreted_entry(root: &Path) -> Result<i128, Error> {
+/// What the interpreter says the root module's `function(n)` is, as an integer, for `n` in
+/// `0..=9`, in the package at `root`.
+pub fn interpreted_package_inputs(root: &Path, function: &str) -> Vec<Result<i128, Error>> {
     let root = root.to_owned();
+    let function = function.to_owned();
     with_big_stack(move || {
         let program = Program::from_package(&root).expect("the package checks");
-        let mut interpreter = Interpreter::new(&program);
-        interpreter.run_entry().map(|outcome| {
-            outcome
-                .value
-                .as_integer()
-                .expect("an integer result")
-                .as_i128()
-        })
+        (0..=9)
+            .map(|n| {
+                let mut interpreter = Interpreter::new(&program);
+                interpreter
+                    .call(&function, &[], &[Value::integer(n)])
+                    .map(|outcome| {
+                        outcome
+                            .value
+                            .as_integer()
+                            .expect("an integer result")
+                            .as_i128()
+                    })
+            })
+            .collect()
     })
 }
 
@@ -198,8 +206,9 @@ pub fn compiled_inputs(ginc: &Path, source: &str, function: &str) -> Vec<i32> {
         .collect()
 }
 
-/// The exit status of the executable `ginc --emit exe` builds for a package.
-pub fn compiled_entry(ginc: &Path, root: &Path) -> Option<i32> {
+/// The exit status of the executable `ginc --emit exe` builds for a package made by
+/// `support::exiting`, run so that its entry is given `n`, for `n` in `0..=9`.
+pub fn compiled_entry_inputs(ginc: &Path, root: &Path) -> Vec<Option<i32>> {
     let scratch = tempfile::tempdir().unwrap();
     let program = scratch.path().join("program");
     let built = Command::new(ginc)
@@ -209,5 +218,31 @@ pub fn compiled_entry(ginc: &Path, root: &Path) -> Option<i32> {
         .output()
         .unwrap();
     assert!(built.status.success(), "{built:?}");
-    Command::new(&program).status().unwrap().code()
+    (0..=9)
+        .map(|n| {
+            Command::new(&program)
+                .args(support::arguments(n))
+                .status()
+                .unwrap()
+                .code()
+        })
+        .collect()
+}
+
+/// Whether the lowered entry of the package at `root`, whose root module is `module`, still calls
+/// `module.function`: a call the checker worked out while compiling would leave only a constant.
+pub fn entry_calls(ginc: &Path, root: &Path, module: &str, function: &str) -> bool {
+    let output = Command::new(ginc)
+        .args(["--emit", "mlir"])
+        .arg(root)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let start = text
+        .find(&format!("func.func @\"{module}.enter\"("))
+        .unwrap_or_else(|| panic!("no entry in {text}"));
+    let entry = &text[start..];
+    let entry = &entry[..entry.find("\n  }\n").unwrap()];
+    entry.contains(&format!("call @\"{module}.{function}\"("))
 }

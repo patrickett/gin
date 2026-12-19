@@ -229,8 +229,9 @@ fn mlir(main: &str) -> String {
     rest[..rest.find("```").unwrap_or(rest.len())].to_owned()
 }
 
-/// Build and run the program; its exit status is the value `start` returns.
-fn run(main: &str) -> Option<i32> {
+/// Build the program and run it with each of `inputs`; its exit status is the value `start`
+/// returns.
+fn run(main: &str, inputs: &[usize]) -> Vec<Option<i32>> {
     let directory = package(&support::exiting(main));
     let program = directory.path().join("program");
     let built = Command::new(env!("CARGO_BIN_EXE_ginc"))
@@ -240,12 +241,21 @@ fn run(main: &str) -> Option<i32> {
         .output()
         .unwrap();
     assert!(built.status.success(), "{built:?}");
-    Command::new(&program).status().unwrap().code()
+    inputs
+        .iter()
+        .map(|input| {
+            Command::new(&program)
+                .args(support::arguments(*input))
+                .status()
+                .unwrap()
+                .code()
+        })
+        .collect()
 }
 
-fn chain_program(chain: &str, input: u32) -> String {
+fn chain_program(chain: &str) -> String {
     format!(
-        "{}choose(n in 0 to 9) in 0 to 9:\n    return when\n{chain}\n\n#entry\nstart() in 0 to 255: return choose({input})\n",
+        "{}choose(n in 0 to 9) in 0 to 9:\n    return when\n{chain}\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return choose(n)\n",
         prelude()
     )
 }
@@ -255,23 +265,19 @@ fn chain_program(chain: &str, input: u32) -> String {
 #[test]
 fn the_first_arm_runs_its_instruction_only_when_taken() {
     let chain = "        n < 5 then risky()\n        n < 8 then 1\n        else 3";
-    let text = mlir(&chain_program(chain, 9));
+    let text = mlir(&chain_program(chain));
     assert!(text.contains("scf.if"), "{text}");
     assert!(text.contains("call @\"chain.trap\""), "{text}");
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    assert_eq!(run(&chain_program(chain, 9)), Some(3));
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    assert_eq!(run(&chain_program(chain, 6)), Some(1));
+    assert_eq!(run(&chain_program(chain), &[9, 6]), [Some(3), Some(1)]);
 }
 
 #[test]
 fn a_middle_arm_runs_its_instruction_only_when_taken() {
     let chain = "        n < 3 then 1\n        n < 6 then risky()\n        else 3";
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    assert_eq!(run(&chain_program(chain, 1)), Some(1));
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    assert_eq!(run(&chain_program(chain, 8)), Some(3));
-    let text = mlir(&chain_program(chain, 1));
+    assert_eq!(run(&chain_program(chain), &[1, 8]), [Some(1), Some(3)]);
+    let text = mlir(&chain_program(chain));
     assert!(text.contains("scf.if"), "{text}");
 }
 
@@ -279,29 +285,22 @@ fn a_middle_arm_runs_its_instruction_only_when_taken() {
 fn the_else_runs_its_instruction_only_when_no_arm_holds() {
     let chain = "        n < 3 then 1\n        n < 6 then 2\n        else risky()";
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    assert_eq!(run(&chain_program(chain, 4)), Some(2));
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    assert_eq!(run(&chain_program(chain, 0)), Some(1));
-    let text = mlir(&chain_program(chain, 0));
+    assert_eq!(run(&chain_program(chain), &[4, 0]), [Some(2), Some(1)]);
+    let text = mlir(&chain_program(chain));
     assert!(text.contains("scf.if"), "{text}");
 }
 
 /// A chain of variant tests: the arm for a member runs only when the subject is that member.
 #[test]
 fn a_variant_arm_runs_its_instruction_only_for_its_member() {
-    let chain = |input: u32| {
-        format!(
-            "{}choose(n in 0 to 9) in 0 to 9:\n    return when\n        pick(n) is .Quiet then 1\n        pick(n) is .Loud then risky()\n        else 3\n\n#entry\nstart() in 0 to 255: return choose({input})\n",
-            prelude()
-        )
-    };
-    let text = mlir(&chain(1));
+    let program = format!(
+        "{}choose(n in 0 to 9) in 0 to 9:\n    return when\n        pick(n) is .Quiet then 1\n        pick(n) is .Loud then risky()\n        else 3\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return choose(n)\n",
+        prelude()
+    );
+    let text = mlir(&program);
     assert!(text.contains("call @\"chain.trap\""), "{text}");
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    {
-        assert_eq!(run(&chain(1)), Some(1));
-        assert_eq!(run(&chain(8)), Some(3));
-    }
+    assert_eq!(run(&program, &[1, 8]), [Some(1), Some(3)]);
 }
 
 /// A condition joining several tests (`a and b`) is one comparison of a count of the tests
@@ -309,13 +308,18 @@ fn a_variant_arm_runs_its_instruction_only_for_its_member() {
 #[test]
 fn a_joined_condition_is_one_comparison_and_lowers() {
     let chain = "        n < 3 and n > 0 then 1\n        else 3";
-    let program = chain_program(chain, 1);
+    let program = chain_program(chain);
     mlir(&program);
+    // Negative controls: either test failing takes `else`.
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    {
-        assert_eq!(run(&chain_program(chain, 1)), Some(1));
-        // Negative controls: either test failing takes `else`.
-        assert_eq!(run(&chain_program(chain, 0)), Some(3));
-        assert_eq!(run(&chain_program(chain, 5)), Some(3));
-    }
+    assert_eq!(run(&program, &[1, 0, 5]), [Some(1), Some(3), Some(3)]);
+}
+
+/// The trap runs at run time when its arm is taken: the input is the program's, so the checker
+/// cannot take the arm while compiling.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn a_taken_trap_arm_stops_the_program() {
+    let chain = "        n < 5 then risky()\n        n < 8 then 1\n        else 3";
+    assert_eq!(run(&chain_program(chain), &[2]), [None]);
 }

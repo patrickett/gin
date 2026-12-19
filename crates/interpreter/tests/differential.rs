@@ -309,11 +309,14 @@ fn the_interpreter_agrees_with_the_compiled_program_for_every_input() {
     }
 }
 
-/// An `#entry` program whose exit status is its result.
+/// What a function of one number must return for each.
+type Oracle = fn(i32) -> i32;
+
+/// An `#entry` program, `start(n in 0 to 9)`, whose exit status is its result.
 struct Entry {
     name: &'static str,
     source: String,
-    expected: i32,
+    oracle: Oracle,
 }
 
 const WORD: &str = "#unrestricted\nWord has value in 0 to 255\n\n";
@@ -336,97 +339,134 @@ weigh(element has Measure, item element) in 0 to 100:
 ";
 
 fn entry_cases() -> Vec<Entry> {
-    let case = |name, source: String, expected| Entry {
+    let case = |name, source: String, oracle| Entry {
         name,
         source,
-        expected,
+        oracle,
     };
     vec![
         case(
             "generic identity",
-            format!("{WORD}id(element, x element) element: return x\n\n#entry\nstart() in 0 to 255:\n    w := id(Word, Word(value: 7))\n    return w.value\n"),
-            7,
+            format!("{WORD}id(element, x element) element: return x\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    w := id(Word, Word(value: n))\n    return w.value\n"),
+            |n| n,
         ),
         case(
             "one instance serves every call",
-            format!("{WORD}id(element, x element) element: return x\n\n#entry\nstart() in 0 to 255:\n    a := id(Word, Word(value: 7))\n    b := id(Word, Word(value: 9))\n    return a.value + b.value\n"),
-            16,
+            format!("{WORD}id(element, x element) element: return x\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    a := id(Word, Word(value: n))\n    b := id(Word, Word(value: 9))\n    return a.value + b.value\n"),
+            |n| n + 9,
         ),
         case(
             "methods of a generic record",
-            format!("{WORD}#unrestricted\nByte has value in 0 to 15\n\nPair(element) has\n    left element\n    right element\n\n    swap(self) Pair(element):\n        self is Pair(left, right)\n        Pair(left: right, right: left)\n\n#entry\nstart() in 0 to 255:\n    p := Pair(left: Word(value: 3), right: Word(value: 9))\n    p.swap() is Pair(left, right)\n    q := Pair(left: Byte(value: 1), right: Byte(value: 2))\n    q.swap() is Pair(a, b)\n    return left.value * 10 + a.value\n"),
-            92,
+            format!("{WORD}#unrestricted\nByte has value in 0 to 15\n\nPair(element) has\n    left element\n    right element\n\n    swap(self) Pair(element):\n        self is Pair(left, right)\n        Pair(left: right, right: left)\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    p := Pair(left: Word(value: 3), right: Word(value: n))\n    p.swap() is Pair(left, right)\n    q := Pair(left: Byte(value: 1), right: Byte(value: n))\n    q.swap() is Pair(a, b)\n    return left.value * 10 + a.value\n"),
+            |n| n * 10 + n,
         ),
         case(
             "bounded call reaches the method of the type given",
-            format!("{MEASURE}#entry\nstart() in 0 to 255:\n    s Small := 4\n    b Big := 4\n    x in 0 to 100: weigh(Small, s)\n    y in 0 to 100: weigh(Big, b)\n    return x + y\n"),
-            55,
+            format!("{MEASURE}#entry\nstart(n in 0 to 9) in 0 to 255:\n    s Small := n\n    b Big := n\n    x in 0 to 100: weigh(Small, s)\n    y in 0 to 100: weigh(Big, b)\n    return x + y + n\n"),
+            |n| 55 + n,
         ),
         case(
             "generic union built and matched in generic functions",
-            format!("{MEASURE}Step(element) is .Yield(element) or .Done\n\nwrap(element, value element) Step(element): .Yield(value)\n\nrewrap(element, step Step(element)) Step(element):\n    return when step is\n        .Yield(value) then .Yield(value)\n        .Done then .Done\n\nmeasure_step(element has Measure, step Step(element)) in 0 to 100:\n    return when step is\n        .Yield(value) then element.measure(value)\n        .Done then 3\n\n#entry\nstart() in 0 to 255:\n    b Big := 4\n    s := wrap(Big, b)\n    t := rewrap(Big, s)\n    return measure_step(Big, t)\n"),
-            50,
+            format!("{MEASURE}Step(element) is .Yield(element) or .Done\n\nwrap(element, value element) Step(element): .Yield(value)\n\ndone(element) Step(element): .Done\n\nrewrap(element, step Step(element)) Step(element):\n    return when step is\n        .Yield(value) then .Yield(value)\n        .Done then .Done\n\nmeasure_step(element has Measure, step Step(element)) in 0 to 100:\n    return when step is\n        .Yield(value) then element.measure(value)\n        .Done then 3\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    b Big := n\n    s := when n < 5 then wrap(Big, b) else done(Big)\n    t := rewrap(Big, s)\n    return measure_step(Big, t)\n"),
+            |n| if n < 5 { 50 } else { 3 },
         ),
         case(
             "generic calling another with a different instantiation",
-            format!("{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\ninner(shape, p shape) shape: return p\n\nouter(element, a element, b element) Pair(element):\n    return inner(Pair(element), Pair(left: a, right: b))\n\n#entry\nstart() in 0 to 255:\n    r := outer(Word, Word(value: 4), Word(value: 6))\n    r is Pair(l, m)\n    return m.value\n"),
-            6,
+            format!("{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\ninner(shape, p shape) shape: return p\n\nouter(element, a element, b element) Pair(element):\n    return inner(Pair(element), Pair(left: a, right: b))\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    r := outer(Word, Word(value: 4), Word(value: n))\n    r is Pair(l, m)\n    return l.value * 10 + m.value\n"),
+            |n| 40 + n,
         ),
         case(
             "inferred free call",
-            format!("{WORD}id(element, x element) element: return x\n\n#entry\nstart() in 0 to 255:\n    a := id(Word(value: 7))\n    b := id(Word, Word(value: 9))\n    return a.value + b.value\n"),
-            16,
+            format!("{WORD}id(element, x element) element: return x\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    a := id(Word(value: n))\n    b := id(Word, Word(value: 9))\n    return a.value + b.value\n"),
+            |n| n + 9,
         ),
         case(
             "function of a generic type called through the type",
-            format!("{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\n    make(left element, right element) Pair(element): return Pair(left: left, right: right)\n\n#entry\nstart() in 0 to 255:\n    p := Pair.make(Word(value: 3), Word(value: 9))\n    q := Pair(Word).make(Word(value: 1), Word(value: 2))\n    p is Pair(a, b)\n    q is Pair(c, d)\n    return b.value * 10 + c.value\n"),
-            91,
+            format!("{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\n    make(left element, right element) Pair(element): return Pair(left: left, right: right)\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    p := Pair.make(Word(value: 3), Word(value: n))\n    q := Pair(Word).make(Word(value: 1), Word(value: 2))\n    p is Pair(a, b)\n    q is Pair(c, d)\n    return b.value * 10 + c.value\n"),
+            |n| n * 10 + 1,
         ),
         case(
             "Self inside a generic method",
-            format!("{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\n    flipped(self) Self:\n        self is Pair(left, right)\n        return Self(left: right, right: left)\n\n#entry\nstart() in 0 to 255:\n    p := Pair(left: Word(value: 3), right: Word(value: 9))\n    q := p.flipped()\n    return q.left.value\n"),
-            9,
+            format!("{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\n    flipped(self) Self:\n        self is Pair(left, right)\n        return Self(left: right, right: left)\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    p := Pair(left: Word(value: n), right: Word(value: 9))\n    q := p.flipped()\n    return q.left.value * 10 + q.right.value\n"),
+            |n| 90 + n,
         ),
         case(
             "sum with payloads, same width",
-            "#unrestricted\nAmount has value in 0 to 100\n#unrestricted\nNumber is .Small(Amount) or .Big(Amount)\n\nweigh(number Number) in 0 to 200:\n    return when number is\n        .Small(amount) then amount.value\n        .Big(amount) then amount.value + 100\n\npick(n in 0 to 100) Number:\n    return when n < 50 then .Small(Amount(value: n)) else .Big(Amount(value: n))\n\nrelay(number Number) Number:\n    return number\n\n#entry\nstart() in 0 to 255: return weigh(relay(pick(70)))\n".to_owned(),
-            170,
+            "#unrestricted\nAmount has value in 0 to 100\n#unrestricted\nNumber is .Small(Amount) or .Big(Amount)\n\nweigh(number Number) in 0 to 200:\n    return when number is\n        .Small(amount) then amount.value\n        .Big(amount) then amount.value + 100\n\npick(n in 0 to 100) Number:\n    return when n < 50 then .Small(Amount(value: n)) else .Big(Amount(value: n))\n\nrelay(number Number) Number:\n    return number\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return weigh(relay(pick(n * 10)))\n".to_owned(),
+            |n| if n < 5 { n * 10 } else { n * 10 + 100 },
         ),
         case(
             "sum with payloads, mixed width",
-            "#unrestricted\nAmount has value in 0 to 100\n#unrestricted\nShape is .Single(value Amount) or .Pair(first Amount, second Amount)\n\ntotal(shape Shape) in 0 to 200:\n    return when shape is\n        .Single(amount) then amount.value\n        .Pair(first, second) then first.value + second.value\n\nmake(n in 0 to 100) Shape:\n    return when n < 50 then .Single(Amount(value: n)) else .Pair(first: Amount(value: n), second: Amount(value: 3))\n\n#entry\nstart() in 0 to 255: return total(make(70))\n".to_owned(),
-            73,
+            "#unrestricted\nAmount has value in 0 to 100\n#unrestricted\nShape is .Single(value Amount) or .Pair(first Amount, second Amount)\n\ntotal(shape Shape) in 0 to 200:\n    return when shape is\n        .Single(amount) then amount.value\n        .Pair(first, second) then first.value + second.value\n\nmake(n in 0 to 100) Shape:\n    return when n < 50 then .Single(Amount(value: n)) else .Pair(first: Amount(value: n), second: Amount(value: 3))\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return total(make(n * 10))\n".to_owned(),
+            |n| if n < 5 { n * 10 } else { n * 10 + 3 },
         ),
     ]
 }
 
 #[test]
-fn entry_programs_agree_with_the_compiler_tests_expected_exit_status() {
+fn entry_programs_agree_with_their_oracles() {
     for case in entry_cases() {
         let directory = package(&case.source);
-        let value =
-            interpreted_entry(directory.path()).unwrap_or_else(|e| panic!("{}: {e}", case.name));
-        assert_eq!(value, i128::from(case.expected), "{}", case.name);
+        for (n, result) in interpreted_package_inputs(directory.path(), "start")
+            .into_iter()
+            .enumerate()
+        {
+            let value = result.unwrap_or_else(|e| panic!("{}: start({n}): {e}", case.name));
+            assert_eq!(
+                value,
+                i128::from((case.oracle)(n as i32)),
+                "{}: start({n})",
+                case.name
+            );
+        }
     }
 }
 
 #[test]
-fn entry_programs_agree_with_the_native_executable() {
+fn entry_programs_agree_with_the_native_executable_for_every_input() {
     let Some(ginc) = compiler_or_skip("entry differential") else {
         return;
     };
     for case in entry_cases() {
         let directory = package(&case.source);
-        let value =
-            interpreted_entry(directory.path()).unwrap_or_else(|e| panic!("{}: {e}", case.name));
-        let compiled = compiled_entry(&ginc, program(&case.source).path());
-        assert_eq!(
-            Some((value & 0xff) as i32),
-            compiled,
-            "{}: interpreted vs native",
+        let interpreted = interpreted_package_inputs(directory.path(), "start");
+        let native = program(&case.source);
+        let compiled = compiled_entry_inputs(&ginc, native.path());
+        for (n, (value, compiled)) in interpreted.into_iter().zip(compiled).enumerate() {
+            let value = value.unwrap_or_else(|e| panic!("{}: start({n}): {e}", case.name));
+            assert_eq!(
+                Some((value & 0xff) as i32),
+                compiled,
+                "{}: start({n}) interpreted vs native",
+                case.name
+            );
+        }
+    }
+}
+
+/// Negative control for the native comparison: were `start` worked out while compiling, the
+/// executable would only exit with a constant and the comparison would prove nothing about
+/// lowering.
+#[test]
+fn the_native_entry_calls_start_at_run_time() {
+    let Some(ginc) = compiler_or_skip("entry differential") else {
+        return;
+    };
+    for case in entry_cases() {
+        let native = program(&case.source);
+        assert!(
+            entry_calls(&ginc, native.path(), "diff", "start"),
+            "{}: the entry no longer calls start",
             case.name
         );
     }
+    let constant = program(&format!(
+        "{WORD}id(element, x element) element: return x\n\n#entry\nstart() in 0 to 255:\n    w := id(Word, Word(value: 7))\n    return w.value\n"
+    ));
+    assert!(
+        !entry_calls(&ginc, constant.path(), "diff", "start"),
+        "a start of constants is worked out while compiling"
+    );
 }
 
 const LIBRARY: &str = "id(element, x element) element: return x
@@ -460,31 +500,35 @@ local_tag() in 0 to 255:
 
 #[test]
 fn generics_run_across_modules() {
-    let cases = [
+    let cases: [(&str, Oracle); 3] = [
         (
-            "lib.util use id\nlib.util use Pair\n\n#unrestricted\nWord has value in 0 to 255\n\n#entry\nstart() in 0 to 255:\n    w := id(Word, Word(value: 7))\n    p := Pair(left: Word(value: 1), right: Word(value: 2))\n    p.swap() is Pair(l, r)\n    return w.value + l.value * 10\n",
-            27,
+            "lib.util use id\nlib.util use Pair\n\n#unrestricted\nWord has value in 0 to 255\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    w := id(Word, Word(value: n))\n    p := Pair(left: Word(value: 1), right: Word(value: n))\n    p.swap() is Pair(l, r)\n    return w.value + l.value * 10\n",
+            |n| n * 11,
         ),
         (
-            "lib.util use id\nlib.util use Item\nlib.util use Tag\nlib.util use weigh\nlib.util use local_tag\n\n#entry\nstart() in 0 to 255:\n    t := id(Tag, Tag(value: 7))\n    i Item := 1\n    k in 0 to 100: weigh(Item, i)\n    return t.value + k + local_tag()\n",
-            45,
+            "lib.util use id\nlib.util use Item\nlib.util use Tag\nlib.util use weigh\nlib.util use local_tag\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    t := id(Tag, Tag(value: n))\n    i Item := n\n    k in 0 to 100: weigh(Item, i)\n    return t.value + k + local_tag()\n",
+            |n| n + 38,
         ),
         (
-            "lib.util use id\nlib.util use Tag\nlib.util use local_tag\n\n#entry\nstart() in 0 to 255:\n    t := id(Tag, Tag(value: 7))\n    return t.value + local_tag()\n",
-            12,
+            "lib.util use id\nlib.util use Tag\nlib.util use local_tag\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    t := id(Tag, Tag(value: n))\n    return t.value + local_tag()\n",
+            |n| n + 5,
         ),
     ];
     let ginc = compiler_or_skip("cross-module differential");
-    for (app, expected) in cases {
+    for (app, oracle) in cases {
         let directory = two_packages(LIBRARY, app);
-        let root = directory.path().join("app");
-        assert_eq!(interpreted_entry(&root).unwrap(), expected);
+        let interpreted = interpreted_package_inputs(&directory.path().join("app"), "start");
+        for (n, value) in interpreted.iter().enumerate() {
+            assert_eq!(*value.as_ref().unwrap(), i128::from(oracle(n as i32)));
+        }
         if let Some(ginc) = &ginc {
             let native = two_packages(LIBRARY, &support::exiting(app));
-            assert_eq!(
-                compiled_entry(ginc, &native.path().join("app")),
-                Some(expected as i32)
-            );
+            let root = native.path().join("app");
+            assert!(entry_calls(ginc, &root, "app", "start"), "{app}");
+            let compiled = compiled_entry_inputs(ginc, &root);
+            for (n, compiled) in compiled.into_iter().enumerate() {
+                assert_eq!(compiled, Some(oracle(n as i32)), "{app}: start({n})");
+            }
         }
     }
 }

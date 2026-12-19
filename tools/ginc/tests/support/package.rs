@@ -33,26 +33,41 @@ pub fn write_program(root: &Path, module: &str, source: &str) {
     std::fs::write(root.join("main.gin"), exiting(source)).unwrap();
 }
 
+/// What a program `exiting` makes passes an entry that takes a number: how many arguments it was
+/// run with past its name, below 10. It is known only when the program runs, so the checker
+/// cannot work the entry's call out while compiling.
+pub const INPUT: &str = "(process.count + 9) % 10";
+
+/// The arguments that make a program `exiting` made pass its entry `input`.
+pub fn arguments(input: usize) -> Vec<&'static str> {
+    assert!(input < 10, "an input of {input} is past 9");
+    vec!["x"; input]
+}
+
 /// `source` whose `#entry` is an ordinary function, called by a new entry, `enter`, that begins the
-/// process and ends it with what that function gives back.
+/// process and ends it with what that function gives back. An entry that takes one parameter is
+/// given `INPUT`.
 pub fn exiting(source: &str) -> String {
     let (before, after) = source
         .split_once("#entry\n")
         .unwrap_or_else(|| panic!("no `#entry` in {source}"));
     let name_end = after.find(['(', ' ', ':']).unwrap();
     let name = &after[..name_end];
-    let call = match after[name_end..].strip_prefix("()") {
-        Some(_) => format!("{name}()"),
-        None => {
-            assert!(
-                !after[name_end..].starts_with('('),
-                "an entry with parameters: {source}"
-            );
-            name.to_owned()
-        }
+    let rest = &after[name_end..];
+    let (input, call) = if rest.starts_with("()") {
+        (String::new(), format!("{name}()"))
+    } else if rest.starts_with('(') {
+        let parameters = &rest[1..rest.find(')').unwrap()];
+        assert!(
+            !parameters.contains(','),
+            "an entry with more than one parameter: {source}"
+        );
+        (format!("    input := {INPUT}\n"), format!("{name}(input)"))
+    } else {
+        (String::new(), name.to_owned())
     };
     let newline = if after.ends_with('\n') { "" } else { "\n" };
     format!(
-        "os.darwin use Process\n{before}{after}{newline}\n#entry\nenter():\n    process := Process.begin()\n    process.exit({call})\n"
+        "os.darwin use Process\n{before}{after}{newline}\n#entry\nenter():\n    process := Process.begin()\n{input}    process.exit({call})\n"
     )
 }

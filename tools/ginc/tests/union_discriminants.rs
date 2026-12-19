@@ -20,8 +20,11 @@ fn build(name: &str, source: &str) -> Result<(tempfile::TempDir, PathBuf), Strin
     }
 }
 
-fn run(program: &Path) -> (String, Option<i32>) {
-    let done = Command::new(program).output().unwrap();
+fn run(program: &Path, input: usize) -> (String, Option<i32>) {
+    let done = Command::new(program)
+        .args(support::arguments(input))
+        .output()
+        .unwrap();
     (
         String::from_utf8_lossy(&done.stdout).into_owned(),
         done.status.code(),
@@ -45,23 +48,25 @@ status(code ExitCode) in 0 to 7: return code.value
 
 #[test]
 fn an_integer_value_is_the_exit_status() {
-    for (expression, expected) in [
-        ("ExitCode.Success", 0),
-        ("ExitCode.FirstFlaw", 1),
-        ("ExitCode.SecFlaw", 7),
-        ("next(ExitCode.Success)", 1),
-        ("next(next(ExitCode.Success))", 7),
-        ("next(ExitCode.SecFlaw)", 0),
-    ] {
-        let source =
-            format!("{EXIT}\n#entry\nmain in 0 to 255:\n    return status({expression})\n");
-        let (_directory, program) =
-            build("exit_code", &source).unwrap_or_else(|e| panic!("{expression}: {e}"));
-        assert_eq!(
-            run(&program),
-            (String::new(), Some(expected)),
-            "{expression}"
-        );
+    let source = format!(
+        "{EXIT}
+pick(k in 0 to 3) ExitCode:
+    return when
+        k = 0 then ExitCode.Success
+        k = 1 then ExitCode.FirstFlaw
+        else ExitCode.SecFlaw
+
+#entry
+main(n in 0 to 9) in 0 to 255:
+    return when
+        n < 3 then status(pick(n))
+        n < 6 then status(next(pick(n - 3)))
+        else status(next(next(pick(n - 6))))
+"
+    );
+    let (_directory, program) = build("exit_code", &source).unwrap_or_else(|e| panic!("{e}"));
+    for (n, expected) in [0, 1, 7, 1, 7, 0, 7, 0, 1, 1].into_iter().enumerate() {
+        assert_eq!(run(&program, n), (String::new(), Some(expected)), "{n}");
     }
 }
 
