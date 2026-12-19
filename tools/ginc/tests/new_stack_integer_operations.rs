@@ -426,6 +426,27 @@ quotient(n in 0 to 9) in 0 to 255:
     });
 }
 
+/// A remainder of a number past a register is worked in 128 bits as a division is: signed when
+/// both fit `i128`, unsigned when the product of two `U64`s reaches past it.
+#[test]
+fn a_remainder_of_a_wide_number_is_worked_in_128_bits() {
+    let source = "\
+past(n in 0 to 9) in 0 to 9:
+    a in 0 to 18446744073709551615: 18446744073709551615 - n
+    (a + 9) % 10
+product(n in 0 to 9) in 0 to 9:
+    a in 0 to 18446744073709551615: 18446744073709551615 - n
+    (a * a) % 10
+";
+    run_every_input(source, "past", |n| {
+        ((u128::from(u64::MAX - n as u64) + 9) % 10) as i64
+    });
+    run_every_input(source, "product", |n| {
+        let a = u128::from(u64::MAX - n as u64);
+        (a * a % 10) as i64
+    });
+}
+
 /// A choice between two values of a domain over more than 64 bits yields the one `i128` each
 /// value is held in, whether it is written `when … then … else` or `when … is`.
 #[test]

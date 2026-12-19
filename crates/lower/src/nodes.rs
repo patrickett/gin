@@ -244,6 +244,15 @@ impl Context<'_> {
                                     return None;
                                 }
                             }
+                            CheckedArithmetic::Remainder => {
+                                if operands.iter().all(|ty| fits_i128(ty)) {
+                                    "arith.remsi"
+                                } else if operands.iter().all(|ty| non_negative(ty)) {
+                                    "arith.remui"
+                                } else {
+                                    return None;
+                                }
+                            }
                             CheckedArithmetic::BitAnd => "arith.andi",
                             CheckedArithmetic::BitOr => "arith.ori",
                             CheckedArithmetic::BitXor => "arith.xori",
