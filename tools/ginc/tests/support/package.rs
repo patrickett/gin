@@ -30,13 +30,15 @@ pub fn write_program(root: &Path, module: &str, source: &str) {
     std::fs::create_dir_all(root).unwrap();
     link_libraries(root);
     std::fs::write(root.join("mod.flask"), manifest(module)).unwrap();
-    std::fs::write(root.join("main.gin"), exiting(module, source)).unwrap();
+    std::fs::write(root.join("main.gin"), exiting(source)).unwrap();
 }
 
-/// `source` of module `module` whose `#entry` is an ordinary function, called by `enter`, which is
-/// given the process and ends it with what that function gives back; see [`entered`].
-pub fn exiting(module: &str, source: &str) -> String {
-    let (before, after) = entry(source);
+/// `source` whose `#entry` is an ordinary function, called by a new entry, `enter`, that is given
+/// the process and ends it with what that function gives back.
+pub fn exiting(source: &str) -> String {
+    let (before, after) = source
+        .split_once("#entry\n")
+        .unwrap_or_else(|| panic!("no `#entry` in {source}"));
     let name_end = after.find(['(', ' ', ':']).unwrap();
     let name = &after[..name_end];
     let call = match after[name_end..].strip_prefix("()") {
@@ -50,43 +52,7 @@ pub fn exiting(module: &str, source: &str) -> String {
         }
     };
     let newline = if after.ends_with('\n') { "" } else { "\n" };
-    entered(
-        module,
-        &format!(
-            "os.process use Process\n{before}{after}{newline}\n#entry\nenter(process Process): process.exit({call})\n"
-        ),
-    )
-}
-
-/// `source` of module `module` whose `#entry` marks a function, entered by `startup`: the object
-/// of `os.macho`'s `start` that goes on to it, typed as the function is. A source with no
-/// `#entry` is left as it is.
-pub fn entered(module: &str, source: &str) -> String {
-    if !source.contains("#entry\n") {
-        return source.to_owned();
-    }
-    let (before, after) = entry(source);
-    let name_end = after.find(['(', ' ', ':']).unwrap();
-    let name = &after[..name_end];
-    let header = after[name_end..after.find(':').unwrap()].trim_end();
-    assert!(
-        header.starts_with('('),
-        "an entry with no parameter list: {source}"
-    );
     format!(
-        "os.macho use start\n{before}#entry\n#unchecked\nstartup: start('{module}.{name}') as {header}\n\n{after}"
+        "os.process use Process\n{before}{after}{newline}\n#entry\nenter(process Process): process.exit({call})\n"
     )
-}
-
-/// What comes before the `#entry` of `source`, and what comes after it, with an entry named
-/// `start` renamed `started`, as the name is `os.macho`'s.
-fn entry(source: &str) -> (&str, String) {
-    let (before, after) = source
-        .split_once("#entry\n")
-        .unwrap_or_else(|| panic!("no `#entry` in {source}"));
-    let after = match after.strip_prefix("start") {
-        Some(rest) if rest.starts_with(['(', ' ', ':']) => format!("started{rest}"),
-        _ => after.to_owned(),
-    };
-    (before, after)
 }

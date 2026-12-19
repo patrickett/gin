@@ -95,8 +95,7 @@ impl<'p> Interpreter<'p, Modules<'p>> {
     }
 
     /// Run the root module's `#entry` function. The numbers the system starts a program with
-    /// are not the interpreter's to give, so an entry that takes them is not run, and an entry
-    /// that is code, which only the machine runs, is refused as code.
+    /// are not the interpreter's to give, so an entry that takes them is not run.
     pub fn run_entry(&mut self) -> Result<Outcome, Error> {
         let (root, module) = self.source.root();
         let checked = module.checked();
@@ -104,7 +103,7 @@ impl<'p> Interpreter<'p, Modules<'p>> {
             return Err(Error::NoSuchFunction("#entry".to_owned()));
         };
         let function = &checked.functions[index as usize];
-        if !function.parameters.is_empty() && function.code.is_none() {
+        if !function.parameters.is_empty() {
             return Err(Error::Arity {
                 function: function.name.clone(),
                 expected: function.parameters.len(),

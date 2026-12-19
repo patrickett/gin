@@ -18,7 +18,7 @@ fn run_compiles_into_package_target_and_executes_new_entry_in_sandbox() {
     support::link_libraries(source.path());
     std::fs::write(
         source.path().join("application.gin"),
-        support::exiting("app", "#entry\nstart() in 0 to 255: return 17\n"),
+        support::exiting("#entry\nstart() in 0 to 255: return 17\n"),
     )
     .unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_begin"))

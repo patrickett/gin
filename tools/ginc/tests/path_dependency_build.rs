@@ -30,10 +30,7 @@ fn workspace() -> tempfile::TempDir {
     write(
         root,
         "app/main.gin",
-        &support::exiting(
-            "app",
-            "lib.util use five\n#entry\nstart() in 0 to 255: return five()\n",
-        ),
+        &support::exiting("lib.util use five\n#entry\nstart() in 0 to 255: return five()\n"),
     );
     support::link_libraries(&root.join("app"));
     directory

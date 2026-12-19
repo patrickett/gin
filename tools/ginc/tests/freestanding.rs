@@ -4,8 +4,6 @@
 //! its code was worked out with.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
-#[path = "support/package.rs"]
-mod support;
 use std::path::Path;
 use std::process::Command;
 
@@ -37,7 +35,7 @@ fn build(profile: &str) -> (tempfile::TempDir, std::process::Output) {
             .join(package);
         std::os::unix::fs::symlink(source.canonicalize().unwrap(), root.join(package)).unwrap();
     }
-    std::fs::write(root.join("main.gin"), support::entered("app", MAIN)).unwrap();
+    std::fs::write(root.join("main.gin"), MAIN).unwrap();
     std::fs::write(
         root.join("mod.flask"),
         "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n\n#dependencies\ncore: \"./core\"\nos: \"./os\"\n",

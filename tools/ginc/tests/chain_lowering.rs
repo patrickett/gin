@@ -231,7 +231,7 @@ fn mlir(main: &str) -> String {
 
 /// Build and run the program; its exit status is the value `start` returns.
 fn run(main: &str) -> Option<i32> {
-    let directory = package(&support::exiting("chain", main));
+    let directory = package(&support::exiting(main));
     let program = directory.path().join("program");
     let built = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "exe", "--output"])
