@@ -27,42 +27,45 @@ fn build(main: &str) -> (tempfile::TempDir, std::process::Output) {
     (directory, built)
 }
 
-fn run(main: &str) -> Option<i32> {
+/// What the program built from `main` exits with when its entry is given each of `inputs`.
+fn run(main: &str, inputs: impl IntoIterator<Item = usize>) -> Vec<Option<i32>> {
     let (directory, built) = build(main);
     assert!(
         built.status.success(),
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    Command::new(Path::new(directory.path()).join("program"))
-        .status()
-        .unwrap()
-        .code()
+    let program = Path::new(directory.path()).join("program");
+    inputs
+        .into_iter()
+        .map(|input| support::status(&program, input))
+        .collect()
 }
 
 /// `value is in domain of Size` over a signed word: the upper bound (2^64 - 1) is past every word, so
 /// only the lower bound is compared.
-fn membership(argument: &str) -> String {
-    format!(
-        "#unrestricted
+const MEMBERSHIP: &str = "#unrestricted
 Size is in 0 to 18446744073709551615
 
 fits(value in -9223372036854775808 to 9223372036854775807) in 0 to 1:
     return when value is in domain of Size then 1 else 0
 
+value(n in 0 to 9) in -9223372036854775808 to 9223372036854775807:
+    when
+        n = 0 then 5
+        n = 1 then 9223372036854775807
+        n = 2 then -1
+        else -9223372036854775808
+
 #entry
-main in 0 to 1:
-    return fits({argument})
-"
-    )
-}
+main(n in 0 to 9) in 0 to 1:
+    return fits(value(n))
+";
 
 #[test]
 fn a_membership_wider_than_the_word_compares_only_its_lower_bound() {
-    assert_eq!(run(&membership("5")), Some(1));
-    assert_eq!(run(&membership("9223372036854775807")), Some(1));
     // Negative control: below the lower bound is still outside.
-    assert_eq!(run(&membership("-1")), Some(0));
+    assert_eq!(run(MEMBERSHIP, 0..4), [Some(1), Some(1), Some(0), Some(0)]);
 }
 
 const OPEN_READ: &str = "#unrestricted
@@ -76,17 +79,16 @@ Holder has
         return self.code
 
 #entry
-main in 0 to 100:
-    holder: Holder(code: 42)
+main(n in 0 to 9) in 0 to 100:
+    holder: Holder(code: n * 10 - 50)
     value in domain of Code: holder.read
     return when value < 0 then 0 else value
 ";
 
 #[test]
 fn an_open_domain_is_returned_as_the_number_a_result_in_it_holds() {
-    assert_eq!(run(OPEN_READ), Some(42));
     // Negative control: a negative code takes the other arm.
-    assert_eq!(run(&OPEN_READ.replace("code: 42", "code: -7")), Some(0));
+    assert_eq!(run(OPEN_READ, [0, 5, 9]), [Some(0), Some(0), Some(40)]);
 }
 
 /// `x in domain of D: …` binds a number in `D`'s range, from a literal or from a `D` value.
@@ -99,15 +101,37 @@ widen(t Tiny) in 0 to 200:
     x + y
 
 #entry
-main in 0 to 200:
-    return widen(90)
+main(n in 0 to 9) in 0 to 200:
+    return widen(n * 10)
 ";
 
 #[test]
 fn a_binding_in_the_domain_of_a_type_lowers_and_runs() {
-    assert_eq!(run(DOMAIN_OF), Some(94));
-    // Negative control: a different value gives a different sum.
-    assert_eq!(run(&DOMAIN_OF.replace("widen(90)", "widen(1)")), Some(5));
+    assert_eq!(run(DOMAIN_OF, [9, 0]), [Some(94), Some(4)]);
+}
+
+/// `x in domain of D: self` in a method of `D` itself.
+const RECEIVER_DOMAIN: &str = "Grow has
+    grown(self) in 0 to 20
+
+#unrestricted
+Small is in 0 to 9
+Small has Grow
+    grown(self) in 0 to 20:
+        size in domain of Small: self
+        size + 5
+
+#entry
+main(n in 0 to 9) in 0 to 20:
+    s Small := n
+    s.grown
+";
+
+#[test]
+#[ignore = "the recorder declines `size in domain of Small: self` in a method of `Small` (a domain \
+            conversion the recorder does not reproduce), so the method has no body to lower"]
+fn a_binding_in_the_domain_of_the_receiver_lowers_and_runs() {
+    assert_eq!(run(RECEIVER_DOMAIN, [0, 9]), [Some(5), Some(14)]);
 }
 
 /// A domain named only inside a body, never in a signature, still lowers: here a loop carries
@@ -126,16 +150,16 @@ zeros(n in 1 to 255) in 0 to 64:
     when count > 64 then 64 else count
 
 #entry
-main in 0 to 64:
-    return zeros(N)
+main(n in 0 to 9) in 0 to 64:
+    return zeros(n * 16 + 16)
 ";
 
 #[test]
 fn a_domain_named_only_in_a_body_lowers_and_runs() {
-    for (n, zeros) in [(1, 0), (8, 3), (96, 5), (128, 7)] {
-        let source = BODY_ONLY.replace("zeros(N)", &format!("zeros({n})"));
-        assert_eq!(run(&source), Some(zeros), "zeros({n})");
-    }
+    let zeros: Vec<Option<i32>> = (0..10)
+        .map(|n: u32| Some((n * 16 + 16).trailing_zeros() as i32))
+        .collect();
+    assert_eq!(run(BODY_ONLY, 0..10), zeros);
 }
 
 /// A record named only inside a body, changed in a loop.
@@ -150,16 +174,14 @@ counted(n in 0 to 3) in 0 to 9:
     tally.count
 
 #entry
-main in 0 to 9:
-    return counted(N)
+main(n in 0 to 9) in 0 to 9:
+    return counted(n % 4)
 ";
 
 #[test]
 fn a_record_named_only_in_a_body_lowers_and_runs() {
-    for n in 0..=3 {
-        let source = BODY_ONLY_RECORD.replace("counted(N)", &format!("counted({n})"));
-        assert_eq!(run(&source), Some(n + 2), "counted({n})");
-    }
+    let counts: Vec<Option<i32>> = (0..10).map(|n| Some(n % 4 + 2)).collect();
+    assert_eq!(run(BODY_ONLY_RECORD, 0..10), counts);
 }
 
 const CHANGED_ARMS: &str = "#unrestricted
@@ -188,18 +210,19 @@ score(outcome Outcome) in 0 to 200: return when outcome is
     .Refused then 150
 
 #entry
-main in 0 to 200:
+main(n in 0 to 9) in 0 to 200:
     box: Box(counter: Counter(count: 3))
-    first: box.step(CODE)
+    first: box.step(n - 5)
     return score(first)
 ";
 
 #[test]
 fn a_choice_between_members_changes_a_local_in_its_arms() {
-    assert_eq!(run(&CHANGED_ARMS.replace("CODE", "1")), Some(4));
-    assert_eq!(run(&CHANGED_ARMS.replace("CODE", "2")), Some(14));
     // Negative control: the arm that changes nothing.
-    assert_eq!(run(&CHANGED_ARMS.replace("CODE", "-1")), Some(150));
+    assert_eq!(
+        run(CHANGED_ARMS, [6, 7, 4, 0]),
+        [Some(4), Some(14), Some(150), Some(150)]
+    );
 }
 
 const OWNED_MUT: &str = "#unrestricted
@@ -216,13 +239,12 @@ Pen has
         return pen.column
 
 #entry
-main in 0 to 50:
-    return Pen.finish(Pen(column: START))
+main(n in 0 to 9) in 0 to 50:
+    return Pen.finish(Pen(column: n * 5 + 5))
 ";
 
 #[test]
 fn a_mut_call_rebinds_an_owned_record_parameter() {
-    assert_eq!(run(&OWNED_MUT.replace("START", "3")), Some(5));
     // Negative control: at the edge the method leaves the column alone.
-    assert_eq!(run(&OWNED_MUT.replace("START", "50")), Some(50));
+    assert_eq!(run(OWNED_MUT, [0, 8, 9]), [Some(7), Some(47), Some(50)]);
 }

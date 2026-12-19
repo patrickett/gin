@@ -32,14 +32,14 @@ fill: function('app.fill', [
     return_to_caller()
 ]) as (buffer mut [Byte; 4], value Word)
 
-set(table mut Table):
-    fill(mut table.cells, 7)
+set(table mut Table, value Word):
+    fill(mut table.cells, value)
 
 #entry
-start() in 0 to 255:
+start(n in 0 to 9) in 0 to 255:
     table: Table(cells: [0 as Byte; 4])
-    set(table)
-    seen: when table.third = 7 then 7 else 1
+    set(table, n + 7)
+    seen in domain of Byte: table.third
     table.end
     seen
 ";
@@ -60,5 +60,7 @@ fn code_writes_through_a_borrowed_array_of_the_caller() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(Command::new(&program).status().unwrap().code(), Some(7));
+    for n in [0, 9] {
+        assert_eq!(support::status(&program, n), Some(n as i32 + 7), "{n}");
+    }
 }

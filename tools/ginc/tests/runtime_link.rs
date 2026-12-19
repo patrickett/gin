@@ -10,7 +10,7 @@ fn local_runtime_named_definition_builds_and_runs_without_runtime_injection() {
         directory.path(),
         "app",
         "runtime_print_int(value in 0 to 255) in 0 to 255: return value\n\
-         #entry\nmain() in 0 to 255: return runtime_print_int(23)\n",
+         #entry\nmain(n in 0 to 9) in 0 to 255: return runtime_print_int(n + 20)\n",
     );
     for profile in ["debug", "release"] {
         let executable = directory.path().join(format!("program-{profile}"));
@@ -23,7 +23,10 @@ fn local_runtime_named_definition_builds_and_runs_without_runtime_injection() {
             .output()
             .unwrap();
         assert!(compilation.status.success(), "{compilation:?}");
-        let process = Command::new(&executable).output().unwrap();
+        let process = Command::new(&executable)
+            .args(support::arguments(3))
+            .output()
+            .unwrap();
         assert_eq!(process.status.code(), Some(23), "{process:?}");
         assert!(process.stdout.is_empty(), "{process:?}");
     }

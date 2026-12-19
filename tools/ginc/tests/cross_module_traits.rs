@@ -1,5 +1,5 @@
 //! A trait of another module: its default method is checked and lowered in the module whose
-//! type provides it. The exit status of `start()` is what the program observes.
+//! type provides it. The exit status of `start(n)` is what the program observes.
 #[path = "support/package.rs"]
 mod support;
 use std::path::Path;
@@ -48,7 +48,7 @@ const LIBRARY: &str = "Numeric has
 
 #[test]
 fn a_default_method_of_an_imported_trait_runs() {
-    let app = "lib.util use Numeric\n\n#unrestricted\nCount is in 0 to 99\nCount has Numeric\n\n#entry\nstart() in 0 to 255:\n    a Count := 30\n    b Count := 12\n    sum in 0 to 198: a + b\n    return sum\n";
+    let app = "lib.util use Numeric\n\n#unrestricted\nCount is in 0 to 99\nCount has Numeric\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    a Count := 30 + n\n    b Count := 12\n    sum in 0 to 198: a + b\n    return sum\n";
     let directory = two_packages(LIBRARY, &support::exiting(app));
     let root = directory.path().join("app");
     let program = directory.path().join("program");
@@ -57,7 +57,9 @@ fn a_default_method_of_an_imported_trait_runs() {
         &root,
     );
     assert!(built.status.success(), "{built:?}");
-    assert_eq!(Command::new(&program).status().unwrap().code(), Some(42));
+    for n in [0, 5, 9] {
+        assert_eq!(support::status(&program, n), Some(42 + n as i32), "{n}");
+    }
 }
 
 #[test]

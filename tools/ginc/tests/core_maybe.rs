@@ -24,7 +24,7 @@ score(found Maybe(Pointer(Byte))) in 0 to 1:
         .None then 0
 
 #entry
-start() in 0 to 255: score(find(16)) * 10 + score(find(0))
+start(n in 0 to 9) in 0 to 255: score(find(n * 16)) * 10 + score(find(16 - n))
 ";
 
 #[test]
@@ -44,10 +44,12 @@ fn a_missing_pointer_is_the_zero_no_pointer_is() {
             .output()
             .unwrap();
         assert!(output.status.success(), "{profile}: {output:?}");
-        assert_eq!(
-            Command::new(&program).status().unwrap().code(),
-            Some(10),
-            "{profile}"
-        );
+        for (input, expected) in [(0, 1), (1, 11), (9, 11)] {
+            assert_eq!(
+                support::status(&program, input),
+                Some(expected),
+                "{profile}: {input}"
+            );
+        }
     }
 }

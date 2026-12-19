@@ -21,7 +21,11 @@ fn workspace() -> tempfile::TempDir {
         "lib/mod.flask",
         "#settings\nmodule: \"lib\"\nversion: 0.1.0\n",
     );
-    write(root, "lib/util/util.gin", "five() in 0 to 16: return 5\n");
+    write(
+        root,
+        "lib/util/util.gin",
+        "five() in 0 to 16: return 5\nadd(a in 0 to 16, b in 0 to 9) in 0 to 25: a + b\n",
+    );
     write(
         root,
         "app/mod.flask",
@@ -30,7 +34,9 @@ fn workspace() -> tempfile::TempDir {
     write(
         root,
         "app/main.gin",
-        &support::exiting("lib.util use five\n#entry\nstart() in 0 to 255: return five()\n"),
+        &support::exiting(
+            "lib.util use five, add\n#entry\nstart(n in 0 to 9) in 0 to 255: return add(five(), n)\n",
+        ),
     );
     support::link_libraries(&root.join("app"));
     directory
@@ -60,8 +66,8 @@ fn the_dependencys_module_is_lowered_and_linked() {
         &directory.path().join("app"),
     );
     assert!(output.status.success(), "{output:?}");
-    let status = Command::new(&program).status().unwrap();
-    assert_eq!(status.code(), Some(5));
+    assert_eq!(support::status(&program, 0), Some(5));
+    assert_eq!(support::status(&program, 9), Some(14));
 }
 
 #[test]
@@ -72,9 +78,11 @@ fn each_module_of_both_packages_is_its_own_mlir_module() {
     let text = String::from_utf8_lossy(&output.stdout);
     // The dependency's module is lowered under its qualified name...
     assert!(text.contains("func.func @\"lib.util.five\""), "{text}");
-    // ...and the call to it, whose arguments are all known, is already its value.
+    // ...and the call to it, whose arguments are all known, is already its value...
     assert!(!text.contains("func.call @\"lib.util.five\""), "{text}");
     assert!(text.contains("arith.constant 5"), "{text}");
+    // ...while one whose argument is known only when the program runs is a call.
+    assert!(text.contains("func.call @\"lib.util.add\""), "{text}");
 }
 
 #[test]

@@ -27,10 +27,20 @@ pub fn manifest(module: &str) -> String {
 
 /// Writes a package named `module` at `root` whose `main.gin` is `source` made `exiting`.
 pub fn write_program(root: &Path, module: &str, source: &str) {
+    write_main(root, module, &exiting(source));
+}
+
+/// Writes a package named `module` at `root` whose `main.gin` is `source` made
+/// `exiting_constant`.
+pub fn write_constant_program(root: &Path, module: &str, source: &str) {
+    write_main(root, module, &exiting_constant(source));
+}
+
+fn write_main(root: &Path, module: &str, main: &str) {
     std::fs::create_dir_all(root).unwrap();
     link_libraries(root);
     std::fs::write(root.join("mod.flask"), manifest(module)).unwrap();
-    std::fs::write(root.join("main.gin"), exiting(source)).unwrap();
+    std::fs::write(root.join("main.gin"), main).unwrap();
 }
 
 /// What a program `exiting` makes passes an entry that takes a number: how many arguments it was
@@ -53,10 +63,29 @@ pub fn status(program: &Path, input: usize) -> Option<i32> {
         .code()
 }
 
+/// `source` whose `#entry` takes one parameter, given `INPUT`, made `exiting_constant`. An entry
+/// that takes nothing is refused: the checker would work out its call while compiling, and the
+/// program built would exit with a constant, running none of the code the test is about.
+pub fn exiting(source: &str) -> String {
+    let (main, given) = entered(source);
+    assert!(
+        given,
+        "an entry that takes no input is worked out while compiling; give it one, or use \
+         `exiting_constant` for a program whose status does not matter: {source}"
+    );
+    main
+}
+
 /// `source` whose `#entry` is an ordinary function, called by a new entry, `enter`, that begins the
 /// process and ends it with what that function gives back. An entry that takes one parameter is
-/// given `INPUT`.
-pub fn exiting(source: &str) -> String {
+/// given `INPUT`; one that takes nothing may be worked out while compiling, so this is for a
+/// program built only to see that it builds, links or starts.
+pub fn exiting_constant(source: &str) -> String {
+    entered(source).0
+}
+
+/// `source` with the entry `enter`, and whether `enter` gives the entry of `source` `INPUT`.
+fn entered(source: &str) -> (String, bool) {
     let (before, after) = source
         .split_once("#entry\n")
         .unwrap_or_else(|| panic!("no `#entry` in {source}"));
@@ -76,7 +105,8 @@ pub fn exiting(source: &str) -> String {
         (String::new(), name.to_owned())
     };
     let newline = if after.ends_with('\n') { "" } else { "\n" };
-    format!(
+    let main = format!(
         "os.darwin use Process\n{before}{after}{newline}\n#entry\nenter():\n    process := Process.begin()\n{input}    process.exit({call})\n"
-    )
+    );
+    (main, !input.is_empty())
 }

@@ -460,7 +460,7 @@ fn the_native_entry_calls_start_at_run_time() {
             case.name
         );
     }
-    let constant = program(&format!(
+    let constant = constant_program(&format!(
         "{WORD}id(element, x element) element: return x\n\n#entry\nstart() in 0 to 255:\n    w := id(Word, Word(value: 7))\n    return w.value\n"
     ));
     assert!(

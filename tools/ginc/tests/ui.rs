@@ -324,7 +324,7 @@ fn normalize_mlir(mlir: &str, fixture: &Path) -> String {
 
 fn run_native(fixture: &Path, directives: &Directives) -> Output {
     let temp = tempfile::tempdir().unwrap();
-    support::write_program(
+    support::write_constant_program(
         temp.path(),
         "ui_fixture",
         &compiler_source(&fs::read_to_string(fixture).unwrap()),

@@ -72,6 +72,6 @@ main(n in 0 to 9) in 0 to 255:
 
 #[test]
 fn a_union_without_values_has_no_value_to_read() {
-    let source = "#unrestricted\nColor is .Red or .Blue\n\n#entry\nmain in 0 to 255:\n    c: Color.Red\n    return c.value\n";
+    let source = "#unrestricted\nColor is .Red or .Blue\n\n#entry\nmain(n in 0 to 9) in 0 to 255:\n    c: Color.Red\n    return c.value\n";
     assert!(build("no_value", source).is_err());
 }

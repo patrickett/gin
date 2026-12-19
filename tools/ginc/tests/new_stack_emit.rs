@@ -328,14 +328,14 @@ const UTIL: &str = "five() in 0 to 16: return 5\nid(x in 0 to 16) in 0 to 16: re
 #[test]
 fn a_two_module_package_links_into_an_executable_with_the_entry_status() {
     let main = support::exiting(
-        "app.util use id\napp.util use five\n#entry\nstart() in 0 to 16: return id(five())\n",
+        "app.util use id\napp.util use five\n#entry\nstart(n in 0 to 9) in 0 to 16: return id(five() + n)\n",
     );
     let directory = package(&[("main.gin", &main), ("util/util.gin", UTIL)]);
     let program = directory.path().join("program");
     let output = exe_command(directory.path(), &program).output().unwrap();
     assert!(output.status.success(), "{output:?}");
-    let status = Command::new(&program).status().unwrap();
-    assert_eq!(status.code(), Some(5));
+    assert_eq!(support::status(&program, 0), Some(5));
+    assert_eq!(support::status(&program, 9), Some(14));
 }
 
 #[test]
@@ -373,35 +373,33 @@ fn byte_program(markers: &str, entry_body: &str) -> String {
         ""
     };
     format!(
-        "{NUMERIC}{markers}\nByte is in 0 to 255\nByte has Numeric\n    value(self) in 0 to 255: self\n{inc}unwrap(x Byte) in 0 to 255: return x.value\n#entry\nstart() in 0 to 255: {entry_body}\n"
+        "{NUMERIC}{markers}\nByte is in 0 to 255\nByte has Numeric\n    value(self) in 0 to 255: self\n{inc}unwrap(x Byte) in 0 to 255: return x.value\n#entry\nstart(n in 0 to 9) in 0 to 255: {entry_body}\n"
     )
 }
 
-fn exit_code(source: &str) -> Option<i32> {
+/// What the program built from `source` exits with when its entry is given each of `inputs`.
+fn exit_codes(source: &str, inputs: impl IntoIterator<Item = usize>) -> Vec<Option<i32>> {
     let directory = package(&[("main.gin", &support::exiting(source))]);
     let program = directory.path().join("program");
     let output = exe_command(directory.path(), &program).output().unwrap();
     assert!(output.status.success(), "{output:?}");
-    Command::new(&program).status().unwrap().code()
+    inputs
+        .into_iter()
+        .map(|input| support::status(&program, input))
+        .collect()
 }
 
 #[test]
 fn a_domain_lowers_to_its_integer_and_runs() {
-    let source = byte_program("#unrestricted", "return unwrap(42)");
-    assert_eq!(exit_code(&source), Some(42));
+    let source = byte_program("#unrestricted", "return unwrap(42 + n)");
+    assert_eq!(exit_codes(&source, [0, 9]), [Some(42), Some(51)]);
 }
 
 #[test]
 fn a_wrapping_domain_reduces_modulo_its_width_at_run_time() {
-    let wrapping = |value: u32| {
-        byte_program(
-            "#unrestricted, #wrap",
-            &format!("return unwrap(inc({value}))"),
-        )
-    };
-    assert_eq!(exit_code(&wrapping(254)), Some(255));
-    assert_eq!(exit_code(&wrapping(255)), Some(0));
-    assert_eq!(exit_code(&wrapping(0)), Some(1));
+    let source = byte_program("#unrestricted, #wrap", "return unwrap(inc(n + 250))");
+    let expected: Vec<Option<i32>> = (0..10).map(|n| Some((n + 250 + 1) % 256)).collect();
+    assert_eq!(exit_codes(&source, 0..10), expected);
 }
 
 #[test]
@@ -475,7 +473,7 @@ fn an_entry_outside_the_root_module_is_rejected() {
 
 #[test]
 fn an_executable_goes_to_the_default_output_and_needs_a_package_directory() {
-    let main = support::exiting("#entry\nstart() in 0 to 255: 0\n");
+    let main = support::exiting_constant("#entry\nstart() in 0 to 255: 0\n");
     let directory = package(&[("main.gin", &main)]);
     let without_output = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "exe"])
@@ -789,18 +787,18 @@ fn a_deref_of_a_ref_parameter_is_a_read_of_it() {
 #[test]
 fn a_copy_call_runs_natively() {
     let source = format!(
-        "{COPYING}#entry\nstart() in 0 to 255:\n    a Small: 42\n    b: a.copy_of\n    return b.value\n"
+        "{COPYING}#entry\nstart(n in 0 to 9) in 0 to 255:\n    a Small: n + 40\n    b: a.copy_of\n    return b.value\n"
     );
-    assert_eq!(exit_code(&source), Some(42));
+    assert_eq!(exit_codes(&source, [2, 9]), [Some(42), Some(49)]);
 }
 
 #[test]
 fn a_call_for_its_effect_before_the_return_lowers() {
-    let source = "note(x in 0 to 9):\n    return\npick(a in 0 to 9, b in 0 to 9) in 0 to 9:\n    note(a)\n    return b\n#entry\nstart() in 0 to 9: return pick(1, 6)\n";
-    assert_eq!(exit_code(source), Some(6));
+    let source = "note(x in 0 to 9):\n    return\npick(a in 0 to 9, b in 0 to 9) in 0 to 9:\n    note(a)\n    return b\n#entry\nstart(n in 0 to 9) in 0 to 9: return pick(1, n)\n";
+    assert_eq!(exit_codes(source, [6, 0]), [Some(6), Some(0)]);
     // Control: a guard that returns early still picks the right result.
-    let early = "pick(a in 0 to 9) in 0 to 9:\n    when a < 5 then\n        return 1\n    return 2\n#entry\nstart() in 0 to 9: return pick(7)\n";
-    assert_eq!(exit_code(early), Some(2));
+    let early = "pick(a in 0 to 9) in 0 to 9:\n    when a < 5 then\n        return 1\n    return 2\n#entry\nstart(n in 0 to 9) in 0 to 9: return pick(n)\n";
+    assert_eq!(exit_codes(early, [7, 4, 5]), [Some(2), Some(1), Some(2)]);
 }
 
 #[test]
@@ -815,7 +813,7 @@ fn a_deref_that_would_move_a_linear_value_is_refused() {
 #[test]
 fn the_whole_core_package_lowers_and_links() {
     let directory = tempfile::tempdir().unwrap();
-    support::write_program(
+    support::write_constant_program(
         directory.path(),
         "probe",
         "#entry\nstart() in 0 to 9:\n    return 4\n",
@@ -917,14 +915,13 @@ fn a_while_loop_carries_a_record_as_its_registers() {
         "/tests/fixtures/record_loop.gin"
     ))
     .unwrap();
-    assert_eq!(exit_code(&source), Some(5));
     // Control: a loop that never runs leaves the record as it was.
-    let none = source.replace("Stack(n: 5, top: 2)", "Stack(n: 0, top: 2)");
-    assert_eq!(exit_code(&none), Some(0));
+    assert_eq!(exit_codes(&source, [5, 9, 0]), [Some(5), Some(9), Some(0)]);
 }
 
 /// A range `for` with an invariant carries a record through its passes, and the invariant gives
-/// the total effect: five pops of five leave nothing, four pops leave one.
+/// the total effect: five pops of five leave nothing, four pops leave one, and the program adds
+/// its input to what is left.
 #[test]
 fn a_for_loop_carries_a_record_and_its_invariant_gives_the_total_effect() {
     let source = std::fs::read_to_string(concat!(
@@ -932,26 +929,18 @@ fn a_for_loop_carries_a_record_and_its_invariant_gives_the_total_effect() {
         "/tests/fixtures/record_for_loop.gin"
     ))
     .unwrap();
-    assert_eq!(exit_code(&source), Some(0));
+    assert_eq!(exit_codes(&source, [0, 3, 9]), [Some(0), Some(3), Some(4)]);
     let four = source.replace("for i in 0 to 4 where", "for i in 0 to 3 where");
-    assert_eq!(exit_code(&four), Some(1));
+    assert_eq!(exit_codes(&four, [0, 3]), [Some(1), Some(4)]);
     // Negative control: a wrong invariant is refused at entry.
     let wrong = source.replace("rest.count + i = 5", "rest.count + i = 4");
     let (_directory, path) = fixture(&wrong);
     assert!(!command(&path).output().unwrap().status.success());
 }
 
-const SLOTTED_ARRAY: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    as_num(self) in 0 to 255: self\nBag has\n    storage [Byte; 8]\n\n    new() Self: return Self(storage: [0 as Byte; 8])\n\n    get(self ref, index in 0 to 7) Byte: return self.storage.[index]\n\n    put(self mut, index in 0 to 7, value Byte):\n        self.storage.[index] :: value\n        return\n\n    release(self):\n        self is Bag(storage)\n        return\n\n#entry\nstart() in 0 to 255:\n    b: Bag.new\n    b.put(3, 42 as Byte)\n    v: b.get(3)\n    b.release\n    return v.as_num\n";
+const SLOTTED_ARRAY: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    as_num(self) in 0 to 255: self\nBag has\n    storage [Byte; 8]\n\n    new() Self: return Self(storage: [0 as Byte; 8])\n\n    get(self ref, index in 0 to 7) Byte: return self.storage.[index]\n\n    put(self mut, index in 0 to 7, value Byte):\n        self.storage.[index] :: value\n        return\n\n    release(self):\n        self is Bag(storage)\n        return\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    b: Bag.new\n    at := n % 8\n    b.put(at, n + 40)\n    v: b.get(at)\n    b.release\n    return v.as_num\n";
 
-const SLOTTED_RECORD: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    as_num(self) in 0 to 255: self\n#unrestricted\nWide has\n    a0 in 0 to 1000\n    a1 in 0 to 1000\n    a2 in 0 to 1000\n    a3 in 0 to 1000\n    a4 in 0 to 1000\n    a5 in 0 to 1000\n    a6 in 0 to 1000\n    a7 in 0 to 1000\n    a8 in 0 to 1000\n    a9 in 0 to 1000\n    a10 in 0 to 1000\n    a11 in 0 to 1000\n    a12 in 0 to 1000\n    a13 in 0 to 1000\n    a14 in 0 to 1000\n    a15 in 0 to 1000\n    a16 in 0 to 1000\n    a17 in 0 to 1000\n    a18 in 0 to 1000\n    a19 in 0 to 1000\n\nmake(x in 0 to 100) Wide: return Wide(a0: x + 0, a1: x + 1, a2: x + 2, a3: x + 3, a4: x + 4, a5: x + 5, a6: x + 6, a7: x + 7, a8: x + 8, a9: x + 9, a10: x + 10, a11: x + 11, a12: x + 12, a13: x + 13, a14: x + 14, a15: x + 15, a16: x + 16, a17: x + 17, a18: x + 18, a19: x + 19)\n\ntotal(w ref Wide) in 0 to 2000: return w.a0 + w.a19\n\nbump(w mut Wide):\n    w.a5 :: 7\n    return\n\n#entry\nmain in 0 to 255:\n    w: make(3)\n    bump(w)\n    return (total(w) + w.a5 + w.a6) % 256\n";
-
-fn run_status(source: &str) -> Option<i32> {
-    let directory = package(&[("main.gin", &support::exiting(source))]);
-    let program = directory.path().join("program");
-    let output = exe_command(directory.path(), &program).output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    Command::new(&program).status().unwrap().code()
-}
+const SLOTTED_RECORD: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    as_num(self) in 0 to 255: self\n#unrestricted\nWide has\n    a0 in 0 to 1000\n    a1 in 0 to 1000\n    a2 in 0 to 1000\n    a3 in 0 to 1000\n    a4 in 0 to 1000\n    a5 in 0 to 1000\n    a6 in 0 to 1000\n    a7 in 0 to 1000\n    a8 in 0 to 1000\n    a9 in 0 to 1000\n    a10 in 0 to 1000\n    a11 in 0 to 1000\n    a12 in 0 to 1000\n    a13 in 0 to 1000\n    a14 in 0 to 1000\n    a15 in 0 to 1000\n    a16 in 0 to 1000\n    a17 in 0 to 1000\n    a18 in 0 to 1000\n    a19 in 0 to 1000\n\nmake(x in 0 to 100) Wide: return Wide(a0: x + 0, a1: x + 1, a2: x + 2, a3: x + 3, a4: x + 4, a5: x + 5, a6: x + 6, a7: x + 7, a8: x + 8, a9: x + 9, a10: x + 10, a11: x + 11, a12: x + 12, a13: x + 13, a14: x + 14, a15: x + 15, a16: x + 16, a17: x + 17, a18: x + 18, a19: x + 19)\n\ntotal(w ref Wide) in 0 to 2000: return w.a0 + w.a19\n\nbump(w mut Wide):\n    w.a5 :: 7\n    return\n\n#entry\nmain(n in 0 to 9) in 0 to 255:\n    w: make(n * 10)\n    bump(w)\n    return (total(w) + w.a5 + w.a6) % 256\n";
 
 fn refused_to_build(source: &str) {
     let directory = package(&[("main.gin", &support::exiting(source))]);
@@ -968,7 +957,7 @@ fn refused_to_build(source: &str) {
 /// unproved by the checker.
 #[test]
 fn an_owned_array_is_held_in_a_stack_slot_and_passed_by_its_address() {
-    assert_eq!(run_status(SLOTTED_ARRAY), Some(42));
+    assert_eq!(exit_codes(SLOTTED_ARRAY, [2, 9]), [Some(42), Some(49)]);
     let looped = SLOTTED_ARRAY.replace(
         "#entry\n",
         "churn(n in 0 to 5):\n    for i in 1 to n do\n        c: Bag.new\n        c.release\n    return\n\n#entry\n",
@@ -990,11 +979,12 @@ fn an_owned_array_is_held_in_a_stack_slot_and_passed_by_its_address() {
 
 /// A record of twenty numbers, wider than the sixteen registers: held in a slot, passed by address,
 /// a field written through `mut` (the callee's new record is copied back into the caller's slot),
-/// and every value read back exactly (3 + 22 + 7 + 9). A record of a few numbers still travels in
-/// registers.
+/// and every value read back exactly (x + (x + 19) + 7 + (x + 6)). A record of a few numbers still
+/// travels in registers.
 #[test]
 fn a_record_wider_than_the_registers_round_trips_through_a_slot() {
-    assert_eq!(run_status(SLOTTED_RECORD), Some(41));
+    let expected: Vec<Option<i32>> = (0..10).map(|n| Some((n * 30 + 32) % 256)).collect();
+    assert_eq!(exit_codes(SLOTTED_RECORD, 0..10), expected);
     let directory = package(&[("main.gin", SLOTTED_RECORD)]);
     let mlir = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "mlir"])
@@ -1007,7 +997,7 @@ fn a_record_wider_than_the_registers_round_trips_through_a_slot() {
         "{text}"
     );
     assert!(text.contains("llvm.alloca"), "{text}");
-    let small = "#unrestricted\nPair has\n    a in 0 to 9\n    b in 0 to 9\n\nsum(p Pair) in 0 to 18: return p.a + p.b\n\n#entry\nstart() in 0 to 255: return sum(Pair(a: 4, b: 5))\n";
+    let small = "#unrestricted\nPair has\n    a in 0 to 9\n    b in 0 to 9\n\nsum(p Pair) in 0 to 18: return p.a + p.b\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return sum(Pair(a: 4, b: n))\n";
     let directory = package(&[("main.gin", small)]);
     let mlir = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "mlir"])
@@ -1020,7 +1010,7 @@ fn a_record_wider_than_the_registers_round_trips_through_a_slot() {
             && !text.contains("llvm.alloca"),
         "{text}"
     );
-    assert_eq!(run_status(small), Some(9));
+    assert_eq!(exit_codes(small, [5, 9]), [Some(9), Some(13)]);
 }
 
 const SLOT_OWNER: &str = "#unrestricted\nByte is in 0 to 255\n#unrestricted\nAddress is in 0 to 18446744073709551615\nByte has\n    as_num(self) in 0 to 255: self\nBag has\n    storage [Byte; 8]\n\n    new() Self: return Self(storage: [0 as Byte; 8])\n\n    get(self ref, index in 0 to 7) Byte: return self.storage.[index]\n\n    put(self mut, index in 0 to 7, value Byte):\n        self.storage.[index] :: value\n        return\n\n    view(self ref) ref [Byte; 8]: return ref self.storage\n\n    release(self):\n        self is Bag(storage)\n        return\n\n";

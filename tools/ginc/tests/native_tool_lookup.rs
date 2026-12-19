@@ -29,7 +29,7 @@ fn write_package(root: &Path, modules: usize, functions_per_module: usize) {
     }
     std::fs::write(
         root.join("main.gin"),
-        support::exiting(&format!(
+        support::exiting_constant(&format!(
             "{imports}#entry\nmain() in 0 to 255: return {expression}\n"
         )),
     )

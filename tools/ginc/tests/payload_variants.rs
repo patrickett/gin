@@ -34,7 +34,8 @@ fn mlir(main: &str) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn run(main: &str) -> Option<i32> {
+/// What the program built from `main` exits with when its entry is given each input.
+fn run(main: &str, inputs: &[usize]) -> Vec<Option<i32>> {
     let directory = tempfile::tempdir().unwrap();
     support::write_program(directory.path(), "payloads", main);
     let program = directory.path().join("program");
@@ -45,7 +46,10 @@ fn run(main: &str) -> Option<i32> {
         .output()
         .unwrap();
     assert!(built.status.success(), "{built:?}");
-    Command::new(&program).status().unwrap().code()
+    inputs
+        .iter()
+        .map(|input| support::status(&program, *input))
+        .collect()
 }
 
 // An `or` name declares the union's own variant, so payload types are wrapped explicitly.
@@ -69,7 +73,7 @@ relay(number Number) Number:
     return number
 
 #entry
-start() in 0 to 255: return weigh(relay(pick(70)))
+start(n in 0 to 9) in 0 to 255: return weigh(relay(pick(n * 10)))
 ";
 
 const MIXED_WIDTH: &str = "#unrestricted
@@ -88,7 +92,7 @@ make(n in 0 to 100) Shape:
     return when n < 50 then Shape.Single(SingleValue(value: n)) else Shape.Pair(PairValue(first: n, second: 3))
 
 #entry
-start() in 0 to 255: return total(make(70))
+start(n in 0 to 9) in 0 to 255: return total(make(n * 10))
 ";
 
 #[test]
@@ -126,7 +130,7 @@ make(n in 0 to 100) Shape:
     return when n < 50 then Shape.Single(SingleValue(value: n)) else Shape.Pair(PairValue(first: n, second: 3))
 
 #entry
-start() in 0 to 255: return total(make(70))
+start(n in 0 to 9) in 0 to 255: return total(make(n * 10))
 ";
 
 #[test]
@@ -164,9 +168,19 @@ fn members_of_different_width_pad_to_the_widest() {
 
 #[test]
 fn the_payload_the_member_holds_is_read() {
-    assert_eq!(run(SAME_WIDTH), Some(170));
-    assert_eq!(run(MIXED_WIDTH), Some(73));
-    assert_eq!(run(DENSE_MIXED_WIDTH), Some(70));
+    let inputs = [0, 3, 5, 9];
+    assert_eq!(
+        run(SAME_WIDTH, &inputs),
+        [Some(0), Some(30), Some(150), Some(190)]
+    );
+    assert_eq!(
+        run(MIXED_WIDTH, &inputs),
+        [Some(0), Some(30), Some(53), Some(93)]
+    );
+    assert_eq!(
+        run(DENSE_MIXED_WIDTH, &inputs),
+        [Some(0), Some(30), Some(50), Some(90)]
+    );
 }
 
 const GENERIC_MAKER: &str = "#unrestricted
@@ -176,15 +190,15 @@ Maybe(x) is .Some(x) or .None
 wrap(x Type, value x) Maybe(x): Maybe.Some(value)
 
 #entry
-start() in 0 to 255:
-    when wrap(Small, Small(value: 3)) is
+start(n in 0 to 9) in 0 to 255:
+    when wrap(Small, Small(value: n)) is
         .Some(held) then held.value
         .None then 0
 ";
 
 #[test]
 fn a_generic_function_builds_a_variant_of_a_generic_union() {
-    assert_eq!(run(GENERIC_MAKER), Some(3));
+    assert_eq!(run(GENERIC_MAKER, &[3, 9]), [Some(3), Some(9)]);
 }
 
 // The sum can reach 2^64, one past the domain, until the field's claim proves it fits.
@@ -201,13 +215,17 @@ shorten(span Span) Span:
     when span.length >= 1 then Span(start: span.start + 1, length: span.length - 1) else span
 
 #entry
-start() in 0 to 255:
-    span: shorten(Span(start: 5, length: 7))
-    length: when span.length = 6 then 6 else 0
-    when span.start = 6 then length + 6 else 0
+start(n in 0 to 9) in 0 to 255:
+    span: shorten(Span(start: 5, length: n))
+    moved: when span.start = 6 then 10 else 0
+    kept: when span.length + 1 = n then 1 else 0
+    moved + kept
 ";
 
 #[test]
 fn a_sum_proved_to_fit_an_unsigned_register_is_kept_in_one() {
-    assert_eq!(run(FULL_WIDTH_SUM), Some(12));
+    assert_eq!(
+        run(FULL_WIDTH_SUM, &[0, 1, 7]),
+        [Some(0), Some(11), Some(11)]
+    );
 }

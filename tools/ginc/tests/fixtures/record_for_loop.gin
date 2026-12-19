@@ -10,8 +10,8 @@ drain(s Stack where s.count = 5, k in 0 to 4) in 0 to 100:
     rest: s
     for i in 0 to 4 where rest.count + i = 5 do
         got: rest.pop
-    return rest.count
+    return rest.count + k
 #entry
-start() in 0 to 100:
+start(n in 0 to 9) in 0 to 100:
     s: Stack(n: 5, top: 2)
-    return drain(s, 3)
+    return drain(s, n % 5)

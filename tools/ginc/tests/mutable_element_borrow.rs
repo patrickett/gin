@@ -21,12 +21,12 @@ fn records_and_emits_a_returned_mutable_element_borrow() {
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-fn runs(source: &str, expected: i32) {
+fn runs(source: &str, expected: &[(usize, i32)]) {
     runs_package(source, None, expected);
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-fn runs_package(source: &str, library: Option<&str>, expected: i32) {
+fn runs_package(source: &str, library: Option<&str>, expected: &[(usize, i32)]) {
     for profile in ["debug", "release"] {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
@@ -48,11 +48,13 @@ fn runs_package(source: &str, library: Option<&str>, expected: i32) {
                 .output()
                 .unwrap();
             assert!(output.status.success(), "{profile}: {output:?}");
-            assert_eq!(
-                Command::new(&program).status().unwrap().code(),
-                Some(expected),
-                "{profile}"
-            );
+            for &(input, status) in expected {
+                assert_eq!(
+                    support::status(&program, input),
+                    Some(status),
+                    "{profile}: {input}"
+                );
+            }
         }
     }
 }
@@ -60,7 +62,7 @@ fn runs_package(source: &str, library: Option<&str>, expected: i32) {
 #[test]
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn a_returned_borrow_mutates_the_original_array_element() {
-    runs(MAIN, 42);
+    runs(MAIN, &[(2, 42), (9, 49)]);
 }
 
 #[test]
@@ -68,7 +70,7 @@ fn a_returned_borrow_mutates_the_original_array_element() {
 fn a_returned_borrow_preserves_its_address_across_a_module_boundary() {
     let (library, main) = MAIN.split_once("set_first").unwrap();
     let main = format!("app.cells use Cell, first\n\nset_first{main}");
-    runs_package(&main, Some(library), 42);
+    runs_package(&main, Some(library), &[(2, 42), (9, 49)]);
 }
 
 #[test]
@@ -100,9 +102,9 @@ bump(cell mut Cell):
     cell.wide :: 513
     return
 
-update(cells mut [Cell; 3]):
+update(cells mut [Cell; 3], left in 0 to 255):
     cell: via(cells)
-    cell.inner.left :: 40
+    cell.inner.left :: left
     cell.inner.right :: 1
     bump(cell)
     copy: deref cell
@@ -113,17 +115,17 @@ same(seen in 0 to 65535, wanted in 0 to 65535) in 0 to 1:
     when seen = wanted then 1 else 0
 
 #entry
-start() in 0 to 255:
-    cells: [Cell(inner: Inner(left: 0, right: 0), wide: 0); 3]
-    update(cells)
+start(n in 0 to 9) in 0 to 255:
+    cells: [Cell(inner: Inner(left: n, right: 0), wide: 0); 3]
+    update(cells, n + 40)
     cell: deref peek(cells)
     before: deref cells.[0]
     after: deref cells.[2]
-    same(cell.inner.left, 40) + same(cell.inner.right, 2) +
-        same(cell.wide, 513) + same(before.inner.left, 0) +
+    same(cell.inner.left, n + 40) + same(cell.inner.right, 2) +
+        same(cell.wide, 513) + same(before.inner.left, n) +
         same(before.wide, 0) + same(after.inner.right, 0) + same(after.wide, 0)
 ",
-        7,
+        &[(0, 7), (9, 7)],
     );
 }
 
@@ -133,7 +135,7 @@ fn a_local_mutable_element_borrow_writes_through_to_the_array() {
     runs(
         MAIN.replace("cell: first(cells)", "cell: mut cells.[0]")
             .as_str(),
-        42,
+        &[(2, 42), (9, 49)],
     );
 }
 
@@ -146,14 +148,14 @@ fn an_ordinary_element_read_is_a_copy_not_a_mutable_borrow() {
 Cell has value in 0 to 255
 
 #entry
-start() in 0 to 255:
-    cells: [Cell(value: 0)]
+start(n in 0 to 9) in 0 to 255:
+    cells: [Cell(value: n)]
     copy: cells.[0]
     copy.value :: 42
     actual: deref cells.[0]
     actual.value
 ",
-        0,
+        &[(0, 0), (9, 9)],
     );
 }
 
@@ -177,13 +179,13 @@ update(cells mut [Cell; 3]):
     return
 
 #entry
-start() in 0 to 255:
-    cells: [Cell(left: 0, wide: 0, right: 0); 3]
+start(n in 0 to 9) in 0 to 255:
+    cells: [Cell(left: n, wide: 0, right: 0); 3]
     update(cells)
     next: deref cells.[1]
     next.left
 ",
-        0,
+        &[(0, 0), (9, 9)],
     );
 }
 

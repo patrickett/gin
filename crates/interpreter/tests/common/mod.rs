@@ -91,6 +91,13 @@ pub fn program(main: &str) -> tempfile::TempDir {
     directory
 }
 
+/// `program` for a `main` whose entry takes nothing, which the checker may work out.
+pub fn constant_program(main: &str) -> tempfile::TempDir {
+    let directory = tempfile::tempdir().unwrap();
+    support::write_constant_program(directory.path(), "diff", main);
+    directory
+}
+
 /// What the interpreter says `function(n)` is, as an integer, for `n` in `0..=9`.
 pub fn interpreted_inputs(source: &str, function: &str) -> Vec<Result<i128, Error>> {
     let source = source.to_owned();

@@ -17,6 +17,6 @@ drain(s Stack) in 0 to 100:
             total :: total + 1
     return total
 #entry
-start() in 0 to 100:
-    s: Stack(n: 5, top: 2)
+start(size in 0 to 9) in 0 to 100:
+    s: Stack(n: size, top: 2)
     return drain(s)

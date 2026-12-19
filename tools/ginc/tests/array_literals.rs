@@ -2,10 +2,11 @@
 //! and read back by index.
 #[path = "support/package.rs"]
 mod support;
+use std::path::PathBuf;
 use std::process::Command;
 
-/// The exit status of the program built from `source`.
-fn status(source: &str) -> i32 {
+/// The program built from `source`, in the directory that holds it.
+fn build(source: &str) -> (tempfile::TempDir, PathBuf) {
     let directory = tempfile::tempdir().unwrap();
     let package = directory.path().join("app");
     support::write_program(&package, "app", source);
@@ -17,7 +18,7 @@ fn status(source: &str) -> i32 {
         .output()
         .unwrap();
     assert!(built.status.success(), "{source}\n{built:?}");
-    Command::new(&program).status().unwrap().code().unwrap()
+    (directory, program)
 }
 
 const BYTES: &str = "\
@@ -32,11 +33,18 @@ bytes(word in 0 to 0xFFFFFFFF) [Byte; 4]:
 
 #[test]
 fn each_element_is_stored_in_order() {
-    for (index, expected) in [(0, 0x01), (1, 0x10), (2, 0x00), (3, 0xD4)] {
-        let source = format!(
-            "{BYTES}\n#entry\nstart() in 0 to 255:\n    four := bytes(0xD4001001)\n    four.[{index}]\n"
+    let source = format!(
+        "{BYTES}\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    four := bytes(0xD4001001 + n * 256)\n    at := n % 4\n    four.[at]\n"
+    );
+    let (_directory, program) = build(&source);
+    for n in 0..8 {
+        let word = 0xD4001001 + n * 256;
+        let expected = (word >> (8 * (n % 4))) & 0xFF;
+        assert_eq!(
+            support::status(&program, n),
+            Some(expected as i32),
+            "element {n}"
         );
-        assert_eq!(status(&source), expected, "element {index}");
     }
 }
 
@@ -48,12 +56,19 @@ Pair has
     low in 0 to 9
     high in 0 to 9
 
-pairs() [Pair; 2]: [Pair(low: 1, high: 2), Pair(low: 3, high: 4)]
+pairs(n in 0 to 9) [Pair; 2]: [Pair(low: n, high: 2), Pair(low: 3, high: 9 - n)]
 
 #entry
-start() in 0 to 255:
-    both := pairs()
+start(n in 0 to 9) in 0 to 255:
+    both := pairs(n)
     both.[1].high * 10 + both.[0].low
 ";
-    assert_eq!(status(source), 41);
+    let (_directory, program) = build(source);
+    for n in [0, 1, 4, 9] {
+        assert_eq!(
+            support::status(&program, n),
+            Some(((9 - n) * 10 + n) as i32),
+            "{n}"
+        );
+    }
 }
