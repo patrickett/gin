@@ -4142,9 +4142,12 @@ impl<'a> Checker<'a> {
                 self.store_guard(&assign.place, value)?;
                 self.assign(assign, value)?;
             }
-            EvalTask::Borrow(expression, exclusive) => {
-                values.push(self.borrow_place(expression, exclusive)?);
-            }
+            EvalTask::Borrow(expression, exclusive) => match &expression.value {
+                Expr::Select(select) if select.length.is_some() => {
+                    values.push(self.slice_handle(expression, select, exclusive)?);
+                }
+                _ => values.push(self.borrow_place(expression, exclusive)?),
+            },
             EvalTask::Handle(expression, exclusive) => {
                 values.push(self.field_handle(expression, exclusive)?);
             }

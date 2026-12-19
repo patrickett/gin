@@ -627,12 +627,14 @@ impl<'a> Checker<'a> {
             values.push(self.attach_result_loans(&interface, &expressions, &actual, value)?);
         } else {
             self.charge(expressions.len() + 1)?;
+            self.unmarked_arguments(&expressions)?;
             self.check_call_borrows(&expressions, &passing)?;
             pending.push(EvalTask::Expression(expression, None, true));
             for ((argument, template), passing) in expressions.into_iter().zip(passing).rev() {
                 let expected = self.substitute(template, &types)?;
-                // A borrowed local is lent, not moved; anything else is evaluated as a value.
-                let place = passing.borrows() && self.is_place(argument)?;
+                // A borrowed local, or a part of an array, is lent, not moved; anything else is
+                // evaluated as a value.
+                let place = passing.borrows() && self.is_lent_place(argument)?;
                 if place {
                     pending.push(EvalTask::Borrow(argument, passing == Passing::Mut));
                 } else {
@@ -641,6 +643,48 @@ impl<'a> Checker<'a> {
             }
         }
         Ok(())
+    }
+
+    /// A call lends each argument as its parameter is declared, so no argument is written as a
+    /// borrow: `bump(values)`, not `bump(mut values)`.
+    pub(super) fn unmarked_arguments(
+        &mut self,
+        expressions: &[(&'a Expression, SourceType)],
+    ) -> Result<()> {
+        for (argument, _) in expressions {
+            let mut written = *argument;
+            while let Expr::Group(inner) = &written.value {
+                written = inner;
+            }
+            let Expr::PrefixedType(prefixed) = &written.value else {
+                continue;
+            };
+            if !Self::is_borrow_prefix(prefixed) {
+                continue;
+            }
+            let word = if prefixed.keyword.value == TypePrefixKind::Mut {
+                "mut"
+            } else {
+                "ref"
+            };
+            let place = self.text_of(prefixed.target.span_id).unwrap_or_default();
+            let detail = format!(
+                "`{place}` is passed as its parameter is declared, which decides any loan: write `{place}`, not `{word} {place}`"
+            );
+            return Err(self.explain(SourceCheckError::Type, detail));
+        }
+        Ok(())
+    }
+
+    /// A place a borrowing parameter is lent: a local or a field path of one, or a part of an
+    /// array, `table.[start; count]`.
+    pub(super) fn is_lent_place(&mut self, argument: &'a Expression) -> Result<bool> {
+        if let Expr::Select(select) = &argument.value
+            && select.length.is_some()
+        {
+            return Ok(true);
+        }
+        self.is_place(argument)
     }
 
     /// Within one call a local may be lent shared to several parameters, but never lent

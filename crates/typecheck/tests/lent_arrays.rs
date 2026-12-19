@@ -1,6 +1,6 @@
 //! An array held in a local or lent as a parameter: its slots are read as often as wanted when
 //! the element is free to copy, and the whole array is lent on to another function.
-use typecheck::{Limits, SourceCheckError, check_file};
+use typecheck::{Limits, SourceCheckError, check_file, check_file_diagnostic};
 
 fn check(text: &str) -> Result<(), SourceCheckError> {
     let file = parser::parse_strict(text).expect("strict fixture");
@@ -122,41 +122,57 @@ fn part(header: &str, body: &str) -> Result<(), SourceCheckError> {
 fn a_view_goes_where_a_fixed_length_array_is_expected_when_its_length_is_proved() {
     let fixed = "f(table mut [Byte; 8]) Byte";
     for body in [
-        "    front(mut table.[4; 4])\n",
-        "    seen: peek(ref table.[0; 4])\n",
-        "    front(mut table.[0; 4])\n    seen: deref table.[1]\n",
+        "    front(table.[4; 4])\n",
+        "    seen: peek(table.[0; 4])\n",
+        "    front(table.[0; 4])\n    seen: deref table.[1]\n",
     ] {
         assert_eq!(part(fixed, body), Ok(()), "{body}");
     }
     let counted = "f(table mut [Byte; 8], n in 0 to 8) Byte";
-    let guarded = "    when n = 4 then front(mut table.[0; n])\n";
+    let guarded = "    when n = 4 then front(table.[0; n])\n";
     assert_eq!(part(counted, guarded), Ok(()));
 }
 
 #[test]
 fn a_view_of_another_or_an_unknown_length_is_not_that_array() {
     let fixed = "f(table mut [Byte; 8]) Byte";
-    for body in [
-        "    front(mut table.[0; 5])\n",
-        "    front(mut table.[0; 3])\n",
-    ] {
+    for body in ["    front(table.[0; 5])\n", "    front(table.[0; 3])\n"] {
         assert_eq!(part(fixed, body), Err(SourceCheckError::Type), "{body}");
     }
     let counted = "f(table mut [Byte; 8], n in 0 to 8) Byte";
     assert_eq!(
-        part(counted, "    front(mut table.[0; n])\n"),
+        part(counted, "    front(table.[0; n])\n"),
         Err(SourceCheckError::Type)
     );
 }
 
 #[test]
-fn a_ref_borrow_written_as_the_argument_is_not_lent_mut() {
+fn a_view_of_a_ref_parameter_is_not_lent_mut() {
+    assert_eq!(
+        part("f(table ref [Byte; 8]) Byte", "    front(table.[0; 4])\n"),
+        Err(SourceCheckError::BorrowConflict)
+    );
+}
+
+#[test]
+fn a_borrow_written_as_an_argument_is_refused_since_the_parameter_decides_the_loan() {
     for header in ["f(table mut [Byte; 8]) Byte", "f(table ref [Byte; 8]) Byte"] {
-        for body in ["    front(ref table.[0; 4])\n", "    write(ref table)\n"] {
-            assert_eq!(
-                part(header, body),
-                Err(SourceCheckError::BorrowConflict),
-                "{header}: {body}"
+        for (body, written) in [
+            ("    write(mut table)\n", "table"),
+            ("    write(ref table)\n", "table"),
+            ("    seen: read(ref table)\n", "table"),
+            ("    seen: read(mut table)\n", "table"),
+            ("    front(mut table.[0; 4])\n", "table.[0; 4]"),
+            ("    seen: peek(ref table.[0; 4])\n", "table.[0; 4]"),
+        ] {
+            let text = format!("{PRELUDE}{PARTS}{header}:\n{body}    return 1\n");
+            let file = parser::parse_strict(&text).expect("strict fixture");
+            let failure = check_file_diagnostic(&file, Limits::default()).expect_err(&text);
+            assert_eq!(failure.error, SourceCheckError::Type, "{text}");
+            let detail = failure.detail.unwrap_or_default();
+            assert!(
+                detail.contains(&format!("write `{written}`")),
+                "{text}: {detail}"
             );
         }
     }

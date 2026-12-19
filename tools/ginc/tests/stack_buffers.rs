@@ -33,7 +33,7 @@ fill: function('app.fill', [
 ]) as (buffer mut [Byte; 4], value Word)
 
 set(table mut Table, value Word):
-    fill(mut table.cells, value)
+    fill(table.cells, value)
 
 #entry
 start(n in 0 to 9) in 0 to 255:

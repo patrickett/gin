@@ -207,6 +207,7 @@ impl<'a> Checker<'a> {
             .collect();
         if !visited {
             self.charge(expressions.len() + 1)?;
+            self.unmarked_arguments(&expressions)?;
             self.check_call_borrows(&expressions, &passing)?;
             pending.push(EvalTask::Expression(expression, context, true));
             for ((argument, template), passing) in expressions.into_iter().zip(passing).rev() {
@@ -225,7 +226,7 @@ impl<'a> Checker<'a> {
                 } else {
                     None
                 };
-                let place = passing.borrows() && self.is_place(argument)?;
+                let place = passing.borrows() && self.is_lent_place(argument)?;
                 if place {
                     pending.push(EvalTask::Borrow(argument, passing == Passing::Mut));
                 } else {

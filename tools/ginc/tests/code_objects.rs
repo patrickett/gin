@@ -266,7 +266,7 @@ read: import('app.read', 'read', '-lSystem') as (file Word, buffer mut [Byte; 4]
 start():
     process := Process.begin()
     buffer: [0 as Byte; 4]
-    got: read(0, mut buffer, 4)
+    got: read(0, buffer, 4)
     status: when buffer.[2] = 67 then got else 200
     process.exit(status)
 ";

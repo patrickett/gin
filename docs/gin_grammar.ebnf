@@ -142,6 +142,7 @@ PostfixTail           = Token::Dot Token::Int
                         | Token::Dot (Token::Id | Token::Tag) [ Token::ColonColon | CompoundAssign ]
                         | Token::Dot (Token::Id | Token::Tag) ArgList
                         | Token::As TypeReference ;
+(* A call lends each argument as its parameter is declared: no argument is written `ref` or `mut`. *)
 ArgList               = Token::ParenOpen [ Expression { ItemSep Expression } ] Token::ParenClose ;
 
 (* Control flow *)

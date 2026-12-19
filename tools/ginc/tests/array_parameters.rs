@@ -23,17 +23,17 @@ same(seen Byte, wanted Byte) in 0 to 1: when seen = wanted then 1 else 0
 
 pick(table mut [Byte; 16], n in 0 to 9) in 0 to 1:
     when n = 4 then
-        front(mut table.[2; n])
+        front(table.[2; n])
         return 1
     0
 
 #entry
 start(n in 0 to 9) in 0 to 255:
     table: [0 as Byte; 16]
-    front(mut table.[8; 4])
+    front(table.[8; 4])
     a: same(deref table.[9], 5)
     b: same(deref table.[1], 0)
-    c: same(peek(ref table.[8; 4]), 5)
+    c: same(peek(table.[8; 4]), 5)
     d: pick(table, n)
     e: same(deref table.[3], 5)
     a + b + c + d + e
@@ -145,7 +145,7 @@ same(seen Byte, wanted Byte) in 0 to 1: when seen = wanted then 1 else 0
 #entry
 start(n in 0 to 9) in 0 to 255:
     values: [n as Byte, 4 as Byte, 250 as Byte]
-    bump(mut values, n % 3)
+    bump(values, n % 3)
     first in domain of Byte: deref values.[0]
     second in domain of Byte: deref values.[1]
     third in domain of Byte: deref values.[2]
