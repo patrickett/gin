@@ -32,7 +32,7 @@ fn a_text_that_spells_the_passthrough_attribute_keeps_its_bytes() {
     let (ok, diagnostics) = compiler.native_from_mlir_text(&module, &object, Profile::Debug, None);
     assert!(ok, "{diagnostics:?}");
     let program = directory.path().join("program");
-    let (linked, diagnostics) = NativeCompiler::link_executables(&[&object], &program, None, None);
+    let (linked, diagnostics) = NativeCompiler::link_executables(&[&object], &program, None);
     assert!(linked, "{diagnostics:?}");
     // Byte 5 of "llvm.passthrough = 1" is `p`; with the rename applied to the text it is `h`.
     assert_eq!(

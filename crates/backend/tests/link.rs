@@ -54,8 +54,7 @@ fn self_contained_main_links_and_runs() {
     assert!(emitted, "{diagnostics:?}");
     assert!(object.is_file());
 
-    let (linked, diagnostics) =
-        NativeCompiler::link_executables(&[&object], &executable, None, None);
+    let (linked, diagnostics) = NativeCompiler::link_executables(&[&object], &executable, None);
     assert!(linked, "{diagnostics:?}");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let result = std::process::Command::new(&executable).output().unwrap();

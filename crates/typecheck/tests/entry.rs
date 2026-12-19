@@ -87,3 +87,15 @@ fn the_entry_in_a_later_file_indexes_the_whole_module() {
     let module = check_module_files("app", &files, &[], Limits::default()).unwrap();
     assert_eq!(module.checked().entry, Some(1));
 }
+
+/// `#entry` on a code binding marks the function the code is, not the value it is worked out from.
+#[test]
+fn a_code_binding_can_be_the_entry() {
+    let checked = check(
+        "#unrestricted\nByte is in 0 to 255\n\nbytes() [Byte; 2]: [1 as Byte, 2 as Byte]\n\n#entry\n#unchecked\nmain: bytes() as ()\n",
+    )
+    .unwrap();
+    let entry = &checked.functions[checked.entry.unwrap() as usize];
+    assert_eq!(entry.name, "main");
+    assert!(entry.code.is_some());
+}

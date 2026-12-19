@@ -480,7 +480,7 @@ fn generics_run_across_modules() {
         let root = directory.path().join("app");
         assert_eq!(interpreted_entry(&root).unwrap(), expected);
         if let Some(ginc) = &ginc {
-            let native = two_packages(LIBRARY, &support::exiting(app));
+            let native = two_packages(LIBRARY, &support::exiting("app", app));
             assert_eq!(
                 compiled_entry(ginc, &native.path().join("app")),
                 Some(expected as i32)

@@ -328,6 +328,7 @@ const UTIL: &str = "five() in 0 to 16: return 5\nid(x in 0 to 16) in 0 to 16: re
 #[test]
 fn a_two_module_package_links_into_an_executable_with_the_entry_status() {
     let main = support::exiting(
+        "app",
         "app.util use id\napp.util use five\n#entry\nstart() in 0 to 16: return id(five())\n",
     );
     let directory = package(&[("main.gin", &main), ("util/util.gin", UTIL)]);
@@ -339,10 +340,10 @@ fn a_two_module_package_links_into_an_executable_with_the_entry_status() {
 }
 
 #[test]
-fn the_system_starts_the_entry_itself_with_the_arguments() {
+fn the_system_starts_the_program_with_the_arguments_through_its_entry() {
     let directory = package(&[(
         "main.gin",
-        "os.process use Process\n\n#entry\nstart(process Process):\n    count: process.count\n    words: process.arguments\n    environment: process.environment\n    status in 0 to 255: when words = 0 or environment = 0 then 255 else count % 256\n    process.exit(status)\n",
+        "os.macho use start\nos.process use Process\n\n#entry\n#unchecked\nmain: start('app.enter') as (process Process)\n\nenter(process Process):\n    count: process.count\n    words: process.arguments\n    environment: process.environment\n    status in 0 to 255: when words = 0 or environment = 0 then 255 else count % 256\n    process.exit(status)\n",
     )]);
     let program = directory.path().join("program");
     let output = exe_command(directory.path(), &program).output().unwrap();
@@ -351,8 +352,8 @@ fn the_system_starts_the_entry_itself_with_the_arguments() {
     assert_eq!(status.code(), Some(3));
     let symbols = Command::new("nm").arg(&program).output().unwrap();
     let symbols = String::from_utf8(symbols.stdout).unwrap();
-    assert!(symbols.contains(" _app.start\n"), "{symbols}");
-    assert!(!symbols.contains(" _main\n"), "{symbols}");
+    assert!(symbols.contains(" _app.enter\n"), "{symbols}");
+    assert!(symbols.contains(" T _main\n"), "{symbols}");
 }
 
 const NUMERIC: &str = "\
@@ -378,7 +379,7 @@ fn byte_program(markers: &str, entry_body: &str) -> String {
 }
 
 fn exit_code(source: &str) -> Option<i32> {
-    let directory = package(&[("main.gin", &support::exiting(source))]);
+    let directory = package(&[("main.gin", &support::exiting("app", source))]);
     let program = directory.path().join("program");
     let output = exe_command(directory.path(), &program).output().unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -475,7 +476,7 @@ fn an_entry_outside_the_root_module_is_rejected() {
 
 #[test]
 fn an_executable_goes_to_the_default_output_and_needs_a_package_directory() {
-    let main = support::exiting("#entry\nstart() in 0 to 255: 0\n");
+    let main = support::exiting("app", "#entry\nstart() in 0 to 255: 0\n");
     let directory = package(&[("main.gin", &main)]);
     let without_output = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "exe"])
@@ -709,7 +710,11 @@ fn package_with_os(main: &str) -> tempfile::TempDir {
         ),
     )
     .unwrap();
-    std::fs::write(directory.path().join("main.gin"), main).unwrap();
+    std::fs::write(
+        directory.path().join("main.gin"),
+        support::entered("app", main),
+    )
+    .unwrap();
     directory
 }
 
@@ -946,7 +951,7 @@ const SLOTTED_ARRAY: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    a
 const SLOTTED_RECORD: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    as_num(self) in 0 to 255: self\n#unrestricted\nWide has\n    a0 in 0 to 1000\n    a1 in 0 to 1000\n    a2 in 0 to 1000\n    a3 in 0 to 1000\n    a4 in 0 to 1000\n    a5 in 0 to 1000\n    a6 in 0 to 1000\n    a7 in 0 to 1000\n    a8 in 0 to 1000\n    a9 in 0 to 1000\n    a10 in 0 to 1000\n    a11 in 0 to 1000\n    a12 in 0 to 1000\n    a13 in 0 to 1000\n    a14 in 0 to 1000\n    a15 in 0 to 1000\n    a16 in 0 to 1000\n    a17 in 0 to 1000\n    a18 in 0 to 1000\n    a19 in 0 to 1000\n\nmake(x in 0 to 100) Wide: return Wide(a0: x + 0, a1: x + 1, a2: x + 2, a3: x + 3, a4: x + 4, a5: x + 5, a6: x + 6, a7: x + 7, a8: x + 8, a9: x + 9, a10: x + 10, a11: x + 11, a12: x + 12, a13: x + 13, a14: x + 14, a15: x + 15, a16: x + 16, a17: x + 17, a18: x + 18, a19: x + 19)\n\ntotal(w ref Wide) in 0 to 2000: return w.a0 + w.a19\n\nbump(w mut Wide):\n    w.a5 :: 7\n    return\n\n#entry\nmain in 0 to 255:\n    w: make(3)\n    bump(w)\n    return (total(w) + w.a5 + w.a6) % 256\n";
 
 fn run_status(source: &str) -> Option<i32> {
-    let directory = package(&[("main.gin", &support::exiting(source))]);
+    let directory = package(&[("main.gin", &support::exiting("app", source))]);
     let program = directory.path().join("program");
     let output = exe_command(directory.path(), &program).output().unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -954,7 +959,7 @@ fn run_status(source: &str) -> Option<i32> {
 }
 
 fn refused_to_build(source: &str) {
-    let directory = package(&[("main.gin", &support::exiting(source))]);
+    let directory = package(&[("main.gin", &support::exiting("app", source))]);
     let output = exe_command(directory.path(), &directory.path().join("program"))
         .output()
         .unwrap();

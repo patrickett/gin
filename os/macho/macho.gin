@@ -26,6 +26,29 @@ function(count in 1 to 262144, n in 1 to 255, name ref [Byte; n], words [Instruc
     spell(file, symbols + 18, name)
     file
 
+--- The object the system enters a program by: `main`, which goes on to `entry`, the symbol of a
+--- function that takes what the system gives a program, such as `os.process`'s `Process`. `#entry`
+--- marks the code binding it is.
+start(m in 1 to 255, entry ref [Byte; m]) [Byte; 365 + m]: jump('main', entry)
+
+--- An object file in which `name` is one branch to `outside`, a symbol another object defines.
+--- The registers are as they were: `outside` is entered as `name` was.
+jump(n in 1 to 255, m in 1 to 255, name ref [Byte; n], outside ref [Byte; m]) [Byte; 361 + n + m]:
+    file: [0 as Byte; 361 + n + m]
+    header(file, 4, 280)
+    code_segment(file, 312, 4, 316, 1)
+    platform(file)
+    symbol_tables(file, 324, 2, 356, n + m + 5)
+    put(file, 312, branch(0) as Word, 4)
+    put(file, 320, branch_fixup(1), 4)
+    symbol(file, 324, 1, 1)
+    symbol(file, 340, n + 3, 0)
+    put(file, 357, 95, 1)
+    spell(file, 358, name)
+    put(file, 359 + n, 95, 1)
+    spell(file, 360 + n, outside)
+    file
+
 --- An object file in which `name` is one branch to `outside`, asking `ld` for `library` as if it were
 --- one more of its arguments. `ld` aims the branch at the library that has `outside`, and the system
 --- fills in its address when the program starts.

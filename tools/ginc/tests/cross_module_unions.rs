@@ -2,6 +2,8 @@
 //! file, so a value one module builds must mean the same in the other. The program learns `n`
 //! only when it runs, from the size of what its input is, so nothing is folded at compile time.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[path = "support/package.rs"]
+mod support;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -57,7 +59,11 @@ fn run_with_libraries(libraries: &[(&str, &str)], app: &str) -> Vec<i64> {
         "app/mod.flask",
         &format!("#settings\nmodule: \"app\"\nversion: 0.1.0\n\n#dependencies\n{dependencies}"),
     );
-    write(root, "app/main.gin", &format!("{app}{DRIVER}"));
+    write(
+        root,
+        "app/main.gin",
+        &support::entered("app", &format!("{app}{DRIVER}")),
+    );
     let program = root.join("program");
     let built = Command::new(env!("CARGO_BIN_EXE_ginc"))
         .args(["--emit", "exe", "--output", program.to_str().unwrap()])

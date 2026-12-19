@@ -257,17 +257,6 @@ fn lower_checked_tolerating(
         scopes: std::cell::RefCell::new(Scopes::default()),
         passed: std::cell::RefCell::new(Vec::new()),
     };
-    if let Some(entry) = file.entry
-        && file
-            .functions
-            .get(entry as usize)
-            .is_some_and(|f| !f.type_parameters.is_empty())
-    {
-        return Err(LowerError::Generic(
-            "a generic function cannot be the `#entry`: it has no type arguments to be given"
-                .to_owned(),
-        ));
-    }
     // Say which instance does not fit before any function that merely calls it fails.
     if let Some(world) = world {
         for index in (0..file.functions.len()).filter(|index| world.is_instance(*index)) {

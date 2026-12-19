@@ -23,7 +23,7 @@ fn status_module() -> &'static str {
 
 fn assert_runs(objects: &[&Path], directory: &Path) {
     let executable = directory.join("program");
-    let (linked, diagnostics) = NativeCompiler::link_executables(objects, &executable, None, None);
+    let (linked, diagnostics) = NativeCompiler::link_executables(objects, &executable, None);
     assert!(linked, "{diagnostics:?}");
     assert_eq!(Command::new(executable).status().unwrap().code(), Some(23));
 }

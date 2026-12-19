@@ -204,7 +204,8 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// `#entry` must be followed directly by the function it marks, once per module.
+    /// `#entry` must be followed directly by the function or code binding it marks, once per
+    /// module.
     fn mark_entry(
         &mut self,
         item: &'a Spanned<Item>,
@@ -219,7 +220,11 @@ impl<'a> Checker<'a> {
             }
             Item::Unchecked => {}
             Item::Binding(_) if pending.take().is_some() => {
-                if self.module.entry.replace(bindings.len() - 1).is_some() {
+                let marked = bindings
+                    .iter()
+                    .rposition(|binding| !binding.code_part)
+                    .ok_or(SourceCheckError::Malformed)?;
+                if self.module.entry.replace(marked).is_some() {
                     return Err(SourceCheckError::Duplicate);
                 }
             }

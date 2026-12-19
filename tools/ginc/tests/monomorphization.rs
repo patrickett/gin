@@ -153,15 +153,6 @@ fn a_type_that_does_not_provide_the_bound_is_refused_where_it_is_given() {
 }
 
 #[test]
-fn a_generic_entry_is_refused() {
-    let report = fails("#entry\nstart(element) in 0 to 255: return 1\n");
-    assert!(
-        report.contains("a generic function cannot be the `#entry`"),
-        "{report}"
-    );
-}
-
-#[test]
 fn a_generic_union_is_built_and_matched_in_generic_functions() {
     let source = format!(
         "{MEASURE}Step(element) is .Yield(element) or .Done\n\nwrap(element, value element) Step(element): .Yield(value)\n\nrewrap(element, step Step(element)) Step(element):\n    return when step is\n        .Yield(value) then .Yield(value)\n        .Done then .Done\n\nmeasure_step(element has Measure, step Step(element)) in 0 to 100:\n    return when step is\n        .Yield(value) then element.measure(value)\n        .Done then 3\n\n#entry\nstart() in 0 to 255:\n    b Big := 4\n    s := wrap(Big, b)\n    t := rewrap(Big, s)\n    return measure_step(Big, t)\n"
@@ -309,7 +300,7 @@ fn two_packages(library: &str, app: &str) -> tempfile::TempDir {
         "app/mod.flask",
         &format!("{}lib: '../lib'\n", support::manifest("app")),
     );
-    write(root, "app/main.gin", &support::exiting(app));
+    write(root, "app/main.gin", &support::exiting("app", app));
     support::link_libraries(&root.join("app"));
     directory
 }

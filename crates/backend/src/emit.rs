@@ -350,18 +350,18 @@ impl NativeCompiler {
         output: &Path,
         target: Option<&str>,
     ) -> (bool, Vec<Diagnostic>) {
-        Self::link_executables(&[obj_path], output, None, target)
+        Self::link_executables(&[obj_path], output, target)
     }
 
     /// Link several object files, one per source module, into an executable with the system
     /// linker: no C compiler and no C runtime. A library the program needs, such as libSystem,
     /// which every Darwin program loads, is asked for by the objects that call into it. The program
-    /// starts at `entry`, a symbol as Gin names it, or at the linker's own default, `main`. What nothing calls is left out, such as the encoders machine code is worked out
-    /// with. The linker reads the architecture and platform from the objects.
+    /// starts at `main`, as the linker has it, which one of the objects defines. What nothing
+    /// calls is left out, such as the encoders machine code is worked out with. The linker reads
+    /// the architecture and platform from the objects.
     pub fn link_executables(
         objects: &[&Path],
         output: &Path,
-        entry: Option<&str>,
         target: Option<&str>,
     ) -> (bool, Vec<Diagnostic>) {
         assert!(!objects.is_empty(), "linking needs at least one object");
@@ -378,9 +378,6 @@ impl NativeCompiler {
         };
         let mut command = Command::new("ld");
         command.arg("-syslibroot").arg(sdk);
-        if let Some(entry) = entry {
-            command.arg("-e").arg(format!("_{entry}"));
-        }
         command
             .args(["-dead_strip", "-o"])
             .arg(output)

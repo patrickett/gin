@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
-const PROGRAM: &str = "os.process use Process\n\n#entry\nstart(process Process): process.exit(0)\n";
+const PROGRAM: &str = "os.macho use start\nos.process use Process\n\n#entry\n#unchecked\nmain: start('app.enter') as (process Process)\n\nenter(process Process): process.exit(0)\n";
 
 fn ginc() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ginc"));

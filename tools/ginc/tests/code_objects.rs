@@ -71,10 +71,14 @@ fn program(file: u32, address: u64, length: u32, field: &str) -> String {
     format!(
         "\
 os.darwin use write
+os.macho use start
 os.process use Process
 
 #entry
-start(process Process):
+#unchecked
+main: start('app.enter') as (process Process)
+
+enter(process Process):
     written: write({file}, {address}, {length})
     process.exit(written.{field} % 256)
 "
@@ -85,7 +89,7 @@ start(process Process):
 fn a_function_of_libsystem_is_called_through_an_object_that_gin_built() {
     let main = "\
 os.arm64 use Word
-os.macho use import
+os.macho use import, start
 
 #unrestricted
 Byte is in 0 to 255
@@ -94,7 +98,10 @@ Byte is in 0 to 255
 put: import('app.put', 'write', '-lSystem') as (file Word, buffer ref [Byte; 6], length Word) Word
 
 #entry
-start() in 0 to 255:
+#unchecked
+main: start('app.enter') as () in 0 to 255
+
+enter() in 0 to 255:
     text: [104 as Byte, 101 as Byte, 108 as Byte, 108 as Byte, 111 as Byte, 10 as Byte]
     written: put(1, text, 6)
     when written = 6 then return 0
@@ -117,14 +124,17 @@ start() in 0 to 255:
 fn instruction_words_are_a_function_through_an_object_that_gin_built() {
     let main = "\
 os.arm64 use Word, move_wide, return_to_caller, x0
-os.macho use function
+os.macho use function, start
 os.process use Process
 
 #unchecked
 seven: function('app.seven', [move_wide(x0, 7), return_to_caller()]) as () Word
 
 #entry
-start(process Process): process.exit(seven())
+#unchecked
+main: start('app.enter') as (process Process)
+
+enter(process Process): process.exit(seven())
 ";
     let (program, _directory) = built(main);
     assert_eq!(Command::new(&program).status().unwrap().code(), Some(7));
@@ -135,7 +145,7 @@ start(process Process): process.exit(seven())
 fn a_function_of_many_instructions_is_one_object() {
     let main = "\
 os.arm64 use Instruction, Word, move_wide, return_to_caller, x0
-os.macho use function
+os.macho use function, start
 os.process use Process
 
 body() [Instruction; 16384]:
@@ -147,7 +157,10 @@ body() [Instruction; 16384]:
 seven: function('app.seven', body()) as () Word
 
 #entry
-start(process Process): process.exit(seven())
+#unchecked
+main: start('app.enter') as (process Process)
+
+enter(process Process): process.exit(seven())
 ";
     let (program, _directory) = built(main);
     assert_eq!(Command::new(&program).status().unwrap().code(), Some(7));
@@ -246,7 +259,7 @@ fn only_the_code_a_program_calls_is_linked() {
 fn an_array_lent_mut_is_written_where_it_is() {
     let main = "\
 os.arm64 use Word
-os.macho use import
+os.macho use import, start
 os.process use Process
 
 #unrestricted
@@ -256,7 +269,10 @@ Byte is in 0 to 255
 read: import('app.read', 'read', '-lSystem') as (file Word, buffer mut [Byte; 4], length Word) Word
 
 #entry
-start(process Process):
+#unchecked
+main: start('app.enter') as (process Process)
+
+enter(process Process):
     buffer: [0 as Byte; 4]
     got: read(0, mut buffer, 4)
     status: when buffer.[2] = 67 then got else 200
@@ -308,10 +324,14 @@ fn a_failure_answers_the_error_number_libsystem_left() {
 #[test]
 fn a_program_ends_the_process_it_is_given() {
     let main = "\
+os.macho use start
 os.process use Process
 
 #entry
-start(process Process):
+#unchecked
+main: start('app.enter') as (process Process)
+
+enter(process Process):
     count: process.count
     process.exit(count * 10)
 ";
@@ -319,10 +339,14 @@ start(process Process):
     let status = Command::new(&program).args(["a", "b"]).status().unwrap();
     assert_eq!(status.code(), Some(30));
     let dropped = "\
+os.macho use start
 os.process use Process
 
 #entry
-start(process Process):
+#unchecked
+main: start('app.enter') as (process Process)
+
+enter(process Process):
     count: process.count
     count
 ";
@@ -331,4 +355,61 @@ start(process Process):
     assert!(!output.status.success());
     let messages = String::from_utf8_lossy(&output.stderr);
     assert!(messages.contains("source-check-unconsumed"), "{messages}");
+}
+
+/// The `#entry` is the object `os.macho` builds: `main`, one branch to the function it names. The
+/// linker is told no entry; it starts the program at `main`, as it starts any, and the function
+/// is given what the system gives `main`, untouched.
+#[test]
+fn the_system_enters_a_program_by_the_object_of_its_entry() {
+    let main = "\
+os.macho use start
+os.process use Process
+
+#entry
+#unchecked
+main: start('app.enter') as (process Process)
+
+enter(process Process):
+    count: process.count
+    process.exit(count * 10)
+";
+    let (program, directory) = built(main);
+    let status = Command::new(&program).args(["a", "b"]).status().unwrap();
+    assert_eq!(status.code(), Some(30));
+    let symbols = Command::new("nm").arg(&program).output().unwrap();
+    let symbols = String::from_utf8_lossy(&symbols.stdout);
+    let address = |symbol: &str| {
+        let line = symbols
+            .lines()
+            .find(|line| line.ends_with(&format!(" T {symbol}")))
+            .unwrap_or_else(|| panic!("no {symbol} in {symbols}"));
+        u64::from_str_radix(line.split(' ').next().unwrap(), 16).unwrap()
+    };
+    let commands = Command::new("otool")
+        .arg("-l")
+        .arg(&program)
+        .output()
+        .unwrap();
+    let commands = String::from_utf8_lossy(&commands.stdout);
+    let entry = commands[commands.find("cmd LC_MAIN").unwrap()..]
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("entryoff "))
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert_eq!(entry, address("_main") - address("__mh_execute_header"));
+    assert!(address("_app.enter") > 0);
+    let objects = directory.path().join("objects");
+    ginc(
+        directory.path(),
+        &["obj", "--output", objects.to_str().unwrap()],
+    );
+    let symbols = Command::new("nm")
+        .arg(objects.join("app.main.code.o"))
+        .output()
+        .unwrap();
+    let symbols = String::from_utf8_lossy(&symbols.stdout);
+    assert!(symbols.contains("T _main\n"), "{symbols}");
+    assert!(symbols.contains("U _app.enter\n"), "{symbols}");
 }

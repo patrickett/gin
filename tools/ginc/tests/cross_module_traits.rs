@@ -49,7 +49,7 @@ const LIBRARY: &str = "Numeric has
 #[test]
 fn a_default_method_of_an_imported_trait_runs() {
     let app = "lib.util use Numeric\n\n#unrestricted\nCount is in 0 to 99\nCount has Numeric\n\n#entry\nstart() in 0 to 255:\n    a Count := 30\n    b Count := 12\n    sum in 0 to 198: a + b\n    return sum\n";
-    let directory = two_packages(LIBRARY, &support::exiting(app));
+    let directory = two_packages(LIBRARY, &support::exiting("app", app));
     let root = directory.path().join("app");
     let program = directory.path().join("program");
     let built = ginc(

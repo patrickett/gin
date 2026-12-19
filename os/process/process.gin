@@ -3,8 +3,8 @@ os.arm64 use Word
 os.darwin use exit
 
 --- The program while it runs, as the system started it: how many arguments it was given, where
---- they are and where its environment is. A program has one, given to its `#entry`, and ends by
---- ending it.
+--- they are and where its environment is. A program has one, given to the function its `#entry`
+--- goes on to, and ends by ending it.
 Process has
     count Word
     arguments Address

@@ -22,7 +22,7 @@ target: "{}"
     support::link_libraries(dir.path());
     std::fs::write(
         dir.path().join("application.gin"),
-        support::exiting("#entry\nstart() in 0 to 255: return 0\n"),
+        support::exiting("fixture", "#entry\nstart() in 0 to 255: return 0\n"),
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_begin"))
@@ -83,7 +83,7 @@ fn build_executes_new_entry_at_package_profile_output() {
     support::link_libraries(dir.path());
     std::fs::write(
         dir.path().join("main.gin"),
-        support::exiting("#entry\nstart() in 0 to 255: return 17\n"),
+        support::exiting("app", "#entry\nstart() in 0 to 255: return 17\n"),
     )
     .unwrap();
     for (flags, profile) in [(&[][..], "debug"), (&["--release"][..], "release")] {

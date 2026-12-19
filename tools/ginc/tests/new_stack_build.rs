@@ -5,7 +5,7 @@ mod support;
 use std::process::{Command, Output};
 
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
-const PROGRAM: &str = "os.process use Process\n\n#entry\nstart(process Process): process.exit(0)\n";
+const PROGRAM: &str = "os.macho use start\nos.process use Process\n\n#entry\n#unchecked\nmain: start('app.enter') as (process Process)\n\nenter(process Process): process.exit(0)\n";
 
 fn ginc() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ginc"));
@@ -76,7 +76,8 @@ fn a_file_of_the_root_module_builds_the_package_at_the_same_default_output() {
 
 #[test]
 fn a_module_folder_with_an_entry_builds_under_its_own_name() {
-    let directory = package(&[("tool/tool.gin", PROGRAM)]);
+    let tool = PROGRAM.replace("'app.enter'", "'app.tool.enter'");
+    let directory = package(&[("tool/tool.gin", &tool)]);
     let output = ginc()
         .args(["--emit", "exe"])
         .arg(directory.path().join("tool"))
@@ -138,6 +139,24 @@ fn building_a_library_as_an_executable_says_there_is_no_entry() {
         stderr(&output)
     );
     assert!(!library.path().join("target/debug/app").exists());
+}
+
+/// The system enters a program by code: `#entry` on a function can be run by the interpreter but
+/// not built.
+#[test]
+fn building_a_program_whose_entry_is_a_function_says_it_is_not_code() {
+    let directory = package(&[("main.gin", "#entry\nstart() in 0 to 255: 0\n")]);
+    let output = ginc()
+        .args(["--emit", "exe"])
+        .arg(directory.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("the `#entry` `start` is a function"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]

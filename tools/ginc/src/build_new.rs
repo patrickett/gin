@@ -57,19 +57,26 @@ pub(crate) fn lower_capsules(
     Ok(texts)
 }
 
-/// The object file of each code binding some module of `texts` calls, as `(module.name, bytes)`:
-/// the memory image of the value it worked out while compiling, which the linker is given as it
-/// is.
+/// The object file of each code binding some module of `texts` calls, and of the root module's
+/// `#entry`, which the system enters the program by, as `(module.name, bytes)`: the memory image
+/// of the value it worked out while compiling, which the linker is given as it is.
 fn code_objects(checked: &CheckedPackage, texts: &[(String, String)]) -> Vec<(String, Vec<u8>)> {
+    let root = checked
+        .graph
+        .root
+        .and_then(|root| checked.capsules.get(root));
     let mut objects = Vec::new();
     for module in &checked.capsules {
-        for function in &module.checked().functions {
+        for (index, function) in module.checked().functions.iter().enumerate() {
             let Some(code) = &function.code else {
                 continue;
             };
             let name = format!("{}.{}", module.name(), function.name);
             let called = format!("@\"{name}\"(");
-            if !texts.iter().any(|(_, text)| text.contains(&called)) {
+            let entry = root.is_some_and(|root| {
+                std::ptr::eq(root, module) && root.checked().entry == Some(index as u32)
+            });
+            if !entry && !texts.iter().any(|(_, text)| text.contains(&called)) {
                 continue;
             }
             let unit = usize::from(code.unit);
@@ -84,14 +91,27 @@ fn code_objects(checked: &CheckedPackage, texts: &[(String, String)]) -> Vec<(St
     objects
 }
 
-/// The symbol of the root module's `#entry` function, where the system starts the program.
-fn entry_symbol(checked: &CheckedPackage) -> Option<String> {
-    let module = checked.capsules.get(checked.graph.root?)?;
-    let function = module
-        .checked()
-        .functions
-        .get(module.checked().entry? as usize)?;
-    Some(format!("{}.{}", module.name(), function.name))
+/// Why the root module's `#entry` cannot start a program, if it cannot: there is none, or it is
+/// a function, which an object of the program must enter in its own way.
+fn entry_refusal(checked: &CheckedPackage) -> Option<String> {
+    let module = checked
+        .graph
+        .root
+        .and_then(|root| checked.capsules.get(root));
+    let entry = module.and_then(|module| {
+        module
+            .checked()
+            .functions
+            .get(module.checked().entry? as usize)
+    });
+    match entry {
+        None => Some("the root module has no `#entry` to build".to_owned()),
+        Some(function) if function.code.is_none() => Some(format!(
+            "the `#entry` `{}` is a function: the system enters a program by code, so `#entry` marks the code binding it is entered by",
+            function.name
+        )),
+        Some(_) => None,
+    }
 }
 
 /// Write each code object into `directory` as `<module.name>.code.o`.
@@ -151,11 +171,9 @@ pub(crate) fn build_executable(
     options: &BuildOptions,
     timings: &mut CompilationTimings,
 ) -> Result<(), CompileFailure> {
-    let Some(entry) = entry_symbol(&checked) else {
-        return Err(CompileFailure::Package(
-            "the root module has no `#entry` function to build".to_owned(),
-        ));
-    };
+    if let Some(refusal) = entry_refusal(&checked) {
+        return Err(CompileFailure::Package(refusal));
+    }
     let texts = timings.run("lower", || lower_package(&checked))?;
     let codes = code_objects(&checked, &texts);
     drop(checked);
@@ -167,7 +185,7 @@ pub(crate) fn build_executable(
     objects.extend(write_code_objects(&codes, scratch.path())?);
     let paths: Vec<&Path> = objects.iter().map(|object| object.as_path()).collect();
     let (linked, diagnostics) = timings.run("link", || {
-        NativeCompiler::link_executables(&paths, output, Some(&entry), options.target.as_deref())
+        NativeCompiler::link_executables(&paths, output, options.target.as_deref())
     });
     match linked {
         true => Ok(()),
