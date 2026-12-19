@@ -10,7 +10,7 @@ const REGISTERS: &str = "Register has contents in 0 to 255
 ArmRegister is .X0(Register) or .X1(Register)
 
 take(register Register) in 0 to 255:
-    Register(contents) := register
+    register is Register(contents)
     return contents
 
 contents(arm ArmRegister) in 0 to 256:

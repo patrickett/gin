@@ -1,19 +1,19 @@
 -- Ordinary owned-field composition; no physical storage effect is implemented.
-use storage.boundary Extent, acquire, relinquish
+storage.boundary use Extent, acquire, relinquish
 
 Buffer has
     #private
-    storage Extent
+    extent Extent
 
 reserve(bytes in 1 to 64) Buffer:
-    return Buffer(storage: acquire(bytes))
+    return Buffer(extent: acquire(bytes))
 
-wrap(storage Extent) Buffer:
-    return Buffer(storage: storage)
+wrap(extent Extent) Buffer:
+    return Buffer(extent: extent)
 
 take(buffer Buffer) Extent:
-    Buffer(storage) := buffer
-    return storage
+    buffer is Buffer(extent)
+    return extent
 
 release(buffer Buffer):
     relinquish(take(buffer))

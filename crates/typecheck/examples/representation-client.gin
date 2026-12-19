@@ -1,4 +1,4 @@
-use demo.representation Address, Region, make_region, reconstruct_region
+demo.representation use Address, Region, make_region, reconstruct_region
 
 Outer has
     region Region
@@ -7,7 +7,7 @@ wrap(region Region) Outer:
     return Outer(region: region)
 
 unwrap(outer Outer) Region:
-    Outer(region) := outer
+    outer is Outer(region)
     return region
 
 roundtrip(address Address) Region:

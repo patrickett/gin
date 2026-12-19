@@ -101,21 +101,24 @@ pub fn check_module_files(
     dependencies: &[&CheckedSourceModule],
     limits: crate::Limits,
 ) -> Result<CheckedSourceModule> {
-    check_module_files_diagnostic(name, files, dependencies, limits)
+    check_module_files_diagnostic(name, files, dependencies, &[], limits)
         .map_err(|failure| failure.error)
 }
 
-/// [`check_module_files`] with the first failure located in its file.
+/// [`check_module_files`] with the first failure located in its file. `roots` are the names
+/// a path into a package begins with, the package's own and its dependencies': no name in
+/// the module may be one of them.
 pub fn check_module_files_diagnostic(
     name: &str,
     files: &[SourceFile],
     dependencies: &[&CheckedSourceModule],
+    roots: &[&str],
     limits: crate::Limits,
 ) -> DiagnosticResult<CheckedSourceModule> {
     if name.is_empty() {
         return Err(SourceCheckError::Malformed.into());
     }
-    check(name, files, dependencies, limits)
+    check(name, files, dependencies, roots, limits)
 }
 
 /// Verify a named snapshot with optional first-failure context in `source`.
@@ -132,7 +135,13 @@ pub fn check_module_diagnostic(
     if name.is_empty() {
         return Err(SourceCheckError::Malformed.into());
     }
-    check(name, std::slice::from_ref(source), dependencies, limits)
+    check(
+        name,
+        std::slice::from_ref(source),
+        dependencies,
+        &[],
+        limits,
+    )
 }
 
 /// Every top-level item of file `index` must carry ids that name file `index`.
@@ -148,9 +157,10 @@ pub(super) fn check(
     name: &str,
     files: &[SourceFile],
     dependencies: &[&CheckedSourceModule],
+    roots: &[&str],
     limits: crate::Limits,
 ) -> DiagnosticResult<CheckedSourceModule> {
-    check_files(name, files, dependencies, limits).map_err(|mut failure| {
+    check_files(name, files, dependencies, roots, limits).map_err(|mut failure| {
         // A failure inside an imported trait's extra file names no file of this module.
         if failure.file.is_some_and(|file| file >= files.len()) {
             failure.file = None;
@@ -164,6 +174,7 @@ fn check_files(
     name: &str,
     files: &[SourceFile],
     dependencies: &[&CheckedSourceModule],
+    roots: &[&str],
     limits: crate::Limits,
 ) -> DiagnosticResult<CheckedSourceModule> {
     if files.is_empty() || files.len() >= ast::SpanId::FILES_MAX as usize {
@@ -172,6 +183,9 @@ fn check_files(
     if !files_name_themselves(files) {
         return Err(SourceCheckError::Malformed.into());
     }
+    let modules: Vec<&str> = dependencies.iter().map(|d| d.name.as_str()).collect();
+    let qualified = module_imports::qualify(files, name, &modules);
+    let files: &[SourceFile] = qualified.files.as_deref().unwrap_or(files);
     let (extended, trait_work, imported) = imported_traits::extend(files, dependencies)?;
     let all: &[SourceFile] = extended.as_deref().unwrap_or(files);
     let mut checker = Checker::new_module(all, limits.clone());
@@ -184,7 +198,8 @@ fn check_files(
         return Err(SourceCheckError::Budget.into());
     }
     checker.file_syntax()?;
-    checker.file_visibility(files.len())?;
+    let roots: std::collections::HashSet<&str> = roots.iter().copied().collect();
+    checker.file_visibility(name, files.len(), &qualified.through_files, &roots)?;
     checker.collect()?;
     checker.prepare_layouts()?;
     let bindings = checker.function_declarations()?;
@@ -193,7 +208,8 @@ fn check_files(
     for (slot, dependency) in dependencies.iter().enumerate() {
         remaps.push(checker.import_interface(slot, dependency, &mut imported_functions)?);
     }
-    checker.import_names(dependencies, &remaps)?;
+    checker.import_names(name, files.len(), dependencies, &remaps, &qualified.used)?;
+    checker.name_through_files(&qualified.through_files)?;
     checker.import_trait_names(dependencies, &remaps)?;
     checker.sort_symbols()?;
     checker.index_symbols()?;
@@ -493,11 +509,13 @@ mod tests {
         checker.intern_files().unwrap();
         checker.module_names("app", &[]).unwrap();
         checker.file_syntax().unwrap();
-        checker.file_visibility(1).unwrap();
+        checker
+            .file_visibility("", 1, &[], &Default::default())
+            .unwrap();
         checker.collect().unwrap();
         checker.prepare_layouts().unwrap();
         let bindings = checker.function_declarations().unwrap();
-        checker.import_names(&[], &[]).unwrap();
+        checker.import_names("", 1, &[], &[], &[]).unwrap();
         checker.import_trait_names(&[], &[]).unwrap();
         checker.sort_symbols().unwrap();
         checker.index_symbols().unwrap();

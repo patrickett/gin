@@ -50,7 +50,7 @@ fn every_marker_example_checks() {
 /// `code` checked alone, or, when it imports, as the program of a package whose dependencies are
 /// this repository's `core` and `os`.
 fn check(file: &str, code: &str) -> Checked {
-    if !code.lines().any(|line| line.starts_with("use ")) {
+    if !code.lines().any(|line| line.contains(" use ")) {
         return check_text(file, code);
     }
     let directory = tempfile::tempdir().unwrap();

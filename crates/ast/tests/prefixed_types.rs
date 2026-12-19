@@ -129,6 +129,7 @@ fn parameter_file(
     };
     let item = at(&mut spans, Item::Binding(Box::new(binding)), 0..end);
     SourceFile {
+        name: None,
         symbols: Default::default(),
         text: text.into(),
         span_table: spans,
@@ -302,6 +303,7 @@ fn deep_prefix_queries_use_iterative_traversal_and_bounded_debug() {
     }
     let item = at(&mut spans, Item::Expression(expression), 0..text.len());
     let file = SourceFile {
+        name: None,
         symbols: Default::default(),
         text: text.into(),
         span_table: spans,
@@ -344,6 +346,7 @@ fn missing_targets_and_own_groups_are_retained_without_invented_syntax() {
         );
         let item = at(&mut spans, Item::Expression(expression), 0..text.len());
         let file = SourceFile {
+            name: None,
             symbols: Default::default(),
             text: text.into(),
             span_table: spans,

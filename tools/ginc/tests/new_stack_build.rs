@@ -5,7 +5,7 @@ mod support;
 use std::process::{Command, Output};
 
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
-const PROGRAM: &str = "use os.process Process\n\n#entry\nstart(process Process): process.exit(0)\n";
+const PROGRAM: &str = "os.process use Process\n\n#entry\nstart(process Process): process.exit(0)\n";
 
 fn ginc() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ginc"));
@@ -172,7 +172,7 @@ fn emit_obj_writes_one_object_per_module_and_links_nothing() {
     let directory = package(&[
         (
             "main.gin",
-            "use app.util five\n#entry\nstart() in 0 to 255: 0\n",
+            "app.util use five\n#entry\nstart() in 0 to 255: 0\n",
         ),
         ("util/util.gin", "five() in 0 to 16: return 5\n"),
     ]);
@@ -204,7 +204,14 @@ fn emit_obj_writes_one_object_per_module_and_links_nothing() {
 
 #[test]
 fn a_library_also_yields_objects() {
-    let library = package(&[("a/a.gin", "one() in 0 to 1: return 1\n")]);
+    let library = tempfile::tempdir().unwrap();
+    std::fs::write(library.path().join("mod.flask"), MANIFEST).unwrap();
+    std::fs::create_dir(library.path().join("a")).unwrap();
+    std::fs::write(
+        library.path().join("a/a.gin"),
+        "one() in 0 to 1: return 1\n",
+    )
+    .unwrap();
     let output = ginc()
         .args(["--emit", "obj"])
         .arg(library.path())

@@ -42,13 +42,13 @@ bytes_for(max in 0 to 4294967295) in 1 to 4:
     return when max <= 255 then 1 else when max <= 65535 then 2 else when max <= 16777215 then 3 else 4
 
 byte_width() in 1 to 4:
-    _lower to upper := domain of Byte
+    domain of Byte is _lower to upper
     return bytes_for(upper)
 short_width() in 1 to 4:
-    _lower to upper := domain of Short
+    domain of Short is _lower to upper
     return bytes_for(upper)
 word_width() in 1 to 4:
-    _lower to upper := domain of Word
+    domain of Word is _lower to upper
     return bytes_for(upper)
 
 register_bits(name Text) in 8 to 64:

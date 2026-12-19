@@ -52,7 +52,7 @@ fn a_dependency_call_names_the_dependency_slot_and_function() {
     let other = module("other", "zero() in 0 to 1: return 0\n", &[]);
     let app = module(
         "app",
-        "use lib id\nwrapped(x in 0 to 16) in 0 to 16: return id(x)\n",
+        "lib use id\nwrapped(x in 0 to 16) in 0 to 16: return id(x)\n",
         &[&other, &library],
     );
     let (callee, arguments, body) = returned_call(&app, 0);
@@ -75,7 +75,7 @@ fn arguments_may_be_parameters_and_nested_calls() {
     let library = module("lib", LIBRARY, &[]);
     let app = module(
         "app",
-        "use lib id\nuse lib five\nthrough(x in 0 to 16) in 0 to 16: return id(id(x))\n",
+        "lib use id\nlib use five\nthrough(x in 0 to 16) in 0 to 16: return id(id(x))\n",
         &[&library],
     );
     let (_, arguments, body) = returned_call(&app, 0);
@@ -87,11 +87,14 @@ fn arguments_may_be_parameters_and_nested_calls() {
 fn bodies_stay_aligned_with_functions_for_calls_across_files() {
     let files: Vec<_> = [
         "id(x in 0 to 16) in 0 to 16: return x\n",
-        "use id\n\nagain(x in 0 to 16) in 0 to 16: return id(x)\n",
+        "app.first use id\n\nagain(x in 0 to 16) in 0 to 16: return id(x)\n",
     ]
     .iter()
     .enumerate()
-    .map(|(index, text)| parser::parse_strict_file(text, index as u32).unwrap())
+    .map(|(index, text)| ast::SourceFile {
+        name: Some(["first", "second"][index].to_owned()),
+        ..parser::parse_strict_file(text, index as u32).unwrap()
+    })
     .collect();
     let module = check_module_files("app", &files, &[], Limits::default()).unwrap();
     assert!(module.checked().bodies.iter().all(Option::is_some));

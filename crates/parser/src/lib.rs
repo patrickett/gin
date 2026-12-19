@@ -7,7 +7,6 @@ mod domain;
 mod expr;
 mod file;
 mod group;
-mod import;
 mod layout;
 mod operators;
 mod options;
@@ -100,6 +99,7 @@ fn parse_with_spans(
             span_table: cursor.spans,
             items,
             comments: cursor.comments,
+            name: None,
         },
         diagnostics: cursor.diagnostics,
     })

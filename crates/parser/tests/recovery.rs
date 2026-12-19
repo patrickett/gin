@@ -4,7 +4,7 @@ use ast::{Argument, Expr, Item};
 fn failed_constructs_consume_their_unregistered_indentation_scope() {
     for rejected in [
         "Thing is\n    @bad\n    tail\n",
-        "use math\n    add as\n    tail\n",
+        "self use math\n    add as\n    tail\n",
         "Thing has read():\n    @bad\n",
     ] {
         let source = format!("{rejected}next := 2\n");

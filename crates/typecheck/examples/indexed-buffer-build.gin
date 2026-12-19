@@ -1,17 +1,17 @@
 -- The gate can fail only after the first insertion has succeeded.
 -- Failure returns the partial owner AND the still-uninserted proposal.
-use example.buffers Buffer, empty_buffer, insert_at
-use example.lifecycle Ended, Token, drain, end_token
+example.buffers use Buffer, empty_buffer, insert_at
+example.lifecycle use Ended, Token, drain, end_token
 
 BuildResult is .Built(buffer Buffer(Token)) or .Failed(buffer Buffer(Token), proposal Token)
 
 build(first Token, second Token, gate in 0 to 1) BuildResult:
     empty: empty_buffer(Token)
-    .Inserted(partial) := insert_at(Token, empty, 0, first)
+    insert_at(Token, empty, 0, first) is .Inserted(partial)
     return when gate is
         0 then .Failed(buffer: partial, proposal: second)
         1 then
-            .Inserted(complete) := insert_at(Token, partial, 1, second)
+            insert_at(Token, partial, 1, second) is .Inserted(complete)
             return .Built(buffer: complete)
 
 FinishResult is .Finished(ended Ended) or .Aborted(ended Ended, proposal_number in 1 to 16)

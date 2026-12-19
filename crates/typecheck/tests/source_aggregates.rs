@@ -167,7 +167,7 @@ fn an_aggregate_alias_transfers_instead_of_copying_the_owner() {
 fn two_owned_fields_can_be_unpacked_and_repacked_in_a_different_order() {
     let source = format!(
         "{PAIR}swap(element Type, pair Pair(element)) Pair(element):
-    Pair(left, right) := pair
+    pair is Pair(left, right)
     return Pair(left: right, right: left)
 "
     );
@@ -182,14 +182,14 @@ fn two_owned_fields_can_be_unpacked_and_repacked_in_a_different_order() {
 fn double_unpacking_and_returning_a_consumed_root_fail_at_the_use() {
     let source = format!(
         "{PAIR}bad(element Type, pair Pair(element)) Pair(element):
-    Pair(left, right) := pair
-    Pair(again_left, again_right) := pair
+    pair is Pair(left, right)
+    pair is Pair(again_left, again_right)
     return Pair(left: left, right: right)
 "
     );
     rejects(&source, "UseAfterMove");
     let invalid = source.replace(
-        "    Pair(again_left, again_right) := pair\n    return Pair(left: left, right: right)",
+        "    pair is Pair(again_left, again_right)\n    return Pair(left: left, right: right)",
         "    return pair",
     );
     rejects(&invalid, "UseAfterMove");
@@ -199,7 +199,7 @@ fn double_unpacking_and_returning_a_consumed_root_fail_at_the_use() {
 fn unpacked_children_keep_their_obligations() {
     let source = format!(
         "{PAIR}forget(element Type, pair Pair(element)):
-    Pair(left, right) := pair
+    pair is Pair(left, right)
     return
 "
     );
@@ -221,8 +221,8 @@ fn nested_aggregate_payloads_survive_sequential_unpack_and_rebuild() {
     let source = format!(
         "{WINDOW}
 nested(element Type, value Window(Window(element))) Window(Window(element)):
-    Window(inner, lower, upper) := value
-    Window(payload, inner_lower, inner_upper) := inner
+    value is Window(inner, lower, upper)
+    inner is Window(payload, inner_lower, inner_upper)
     inside: Window(payload: payload, lower: inner_lower, upper: inner_upper)
     return Window(payload: inside, lower: lower, upper: upper)
 "
@@ -235,8 +235,8 @@ fn same_named_fields_on_distinct_inputs_do_not_share_proof_identity() {
     let source = format!(
         "{WINDOW}
 cross(element Type, first Window(element), second Window(element)) Window(element):
-    Window(first_payload, first_lower, first_upper) := first
-    Window(second_payload, second_lower, second_upper) := second
+    first is Window(first_payload, first_lower, first_upper)
+    second is Window(second_payload, second_lower, second_upper)
     result: Window(payload: first_payload, lower: first_lower, upper: second_upper)
     return result
 "
@@ -247,7 +247,7 @@ cross(element Type, first Window(element), second Window(element)) Window(elemen
 #[test]
 fn empty_nominal_resources_are_not_discardable() {
     accepts("Marker has\nforward(marker Marker) Marker: return marker\n");
-    accepts("Marker has\nfinish(marker Marker):\n    Marker() := marker\n    return\n");
+    accepts("Marker has\nfinish(marker Marker):\n    marker is Marker()\n    return\n");
     rejects("Marker has\nforget(marker Marker): return\n", "Unconsumed");
     rejects(
         "Marker has\nforget():\n    local: Marker()\n    return\n",
@@ -258,7 +258,7 @@ fn empty_nominal_resources_are_not_discardable() {
         "Unconsumed",
     );
     rejects(
-        "Marker has\nforge(element Type, payload element):\n    Marker() := payload\n    return\n",
+        "Marker has\nforge(element Type, payload element):\n    payload is Marker()\n    return\n",
         "Type",
     );
 }
@@ -314,7 +314,7 @@ fn all_three_child_permutations_preserve_ownership_and_duplicates_reject() {
     second element
     third element
 permute(element Type, triple Triple(element)) Triple(element):
-    Triple(a, b, c) := triple
+    triple is Triple(a, b, c)
     return Triple(first: {}, second: {}, third: {})
 ",
                     names[first], names[second], names[third]
@@ -378,7 +378,7 @@ fn scalar_payloads_are_reusable_but_their_nominal_container_is_linear() {
         "Parcel(element) has payload element
 reuse() in 0 to 0:
     parcel: Parcel(payload: 0)
-    Parcel(value) := parcel
+    parcel is Parcel(value)
     alias: value
     return value
 ",

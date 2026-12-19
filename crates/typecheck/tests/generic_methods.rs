@@ -12,7 +12,7 @@ const PAIR: &str = "Pair(element) has
     right element
 
     swap(self) Pair(element):
-        Pair(left, right) := self
+        self is Pair(left, right)
         Pair(left: right, right: left)
 
 ";
@@ -54,7 +54,7 @@ fn a_body_error_inside_a_generic_method_is_found_where_it_is_written() {
     right element
 
     first(self) element:
-        Pair(left, right) := self
+        self is Pair(left, right)
         left
 ";
     assert_eq!(check(source), Err(SourceCheckError::Unconsumed));

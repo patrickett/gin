@@ -1,5 +1,5 @@
-use core.alloc Box, BoxResult, BoxFailure, GlobalAllocator, Allocator, Allocation, AllocError, AllocationResult, Count
-use core.slice Byte
+core.alloc use Box, BoxResult, BoxFailure, GlobalAllocator, Allocator, Allocation, AllocError, AllocationResult, Count
+core.slice use Byte
 Resource has
     value Byte
     release(self):
@@ -51,7 +51,7 @@ TrackingAllocator has Allocator
         pointer.[0]:: Byte.replace(pointer.[0], 1)
         return
     release(self):
-        TrackingAllocator(inner, reclaimed, released) := self
+        self is TrackingAllocator(inner, reclaimed, released)
         inner.release
         released.[0]:: Byte.replace(released.[0], 1)
         return

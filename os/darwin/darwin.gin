@@ -1,6 +1,6 @@
-use core.memory Address
-use os.arm64 Word
-use os.macho import
+core.memory use Address
+os.arm64 use Word
+os.macho use import
 
 --- What the system answers: its value, or with `failed` 1, the error number.
 #unrestricted

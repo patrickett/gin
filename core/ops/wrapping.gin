@@ -1,4 +1,4 @@
-use ArithmeticFailure
+core.ops.arithmetic use ArithmeticFailure
 
 --- `a + b` on a `#wrap` provider: the congruent value inside its range.
 WrappingAdd has

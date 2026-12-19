@@ -9,7 +9,7 @@ fn check(text: &str) -> Result<CheckedSourceFile, SourceCheckError> {
 }
 
 const TOKEN: &str =
-    "Token has\n    n in 0 to 9\n    end(self):\n        Token(n) := self\n        return\n";
+    "Token has\n    n in 0 to 9\n    end(self):\n        self is Token(n)\n        return\n";
 
 fn window(method: &str) -> String {
     format!(

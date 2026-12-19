@@ -69,7 +69,7 @@ fn a_package_imports_the_modules_of_its_dependency() {
         &[("lib", "\"../lib\"")],
         &[(
             "main.gin",
-            "use lib.util five\nagain() in 0 to 16: return five()\n",
+            "lib.util use five\nagain() in 0 to 16: return five()\n",
         )],
     );
     let package = workspace.open("app");
@@ -90,7 +90,7 @@ fn a_dependency_with_nothing_at_its_root_is_a_library_of_modules() {
             ("a/a.gin", FIVE),
             (
                 "b/b.gin",
-                "use lib.a five\nsix() in 0 to 16: return five() + 1\n",
+                "lib.a use five\nsix() in 0 to 16: return five() + 1\n",
             ),
         ],
     );
@@ -99,7 +99,7 @@ fn a_dependency_with_nothing_at_its_root_is_a_library_of_modules() {
         &[("lib", "\"../lib\"")],
         &[(
             "main.gin",
-            "use lib.b six\nseven() in 0 to 16: return six() + 1\n",
+            "lib.b use six\nseven() in 0 to 16: return six() + 1\n",
         )],
     );
     let package = workspace.open("app");
@@ -118,7 +118,7 @@ fn a_dependency_of_a_dependency_is_found_through_the_dependency() {
         &[("base", "\"../base\"")],
         &[(
             "mid/mid.gin",
-            "use base.util five\nsix() in 0 to 16: return five() + 1\n",
+            "base.util use five\nsix() in 0 to 16: return five() + 1\n",
         )],
     );
     workspace.package(
@@ -126,7 +126,7 @@ fn a_dependency_of_a_dependency_is_found_through_the_dependency() {
         &[("lib", "\"../lib\"")],
         &[(
             "main.gin",
-            "use lib.mid six\nagain() in 0 to 16: return six()\n",
+            "lib.mid use six\nagain() in 0 to 16: return six()\n",
         )],
     );
     let package = workspace.open("app");
@@ -145,7 +145,7 @@ fn a_dependency_is_not_visible_through_another_packages_manifest() {
         &[("lib", "\"../lib\"")],
         &[(
             "main.gin",
-            "use base.util five\nagain() in 0 to 16: return five()\n",
+            "base.util use five\nagain() in 0 to 16: return five()\n",
         )],
     );
     let error = workspace.open("app").load_graph(GraphLimits::default());
@@ -165,7 +165,7 @@ fn one_dependency_reached_along_two_paths_is_loaded_once() {
             &[("base", "\"../base\"")],
             &[(
                 "m/m.gin",
-                "use base.util five\nvalue() in 0 to 16: return five()\n",
+                "base.util use five\nvalue() in 0 to 16: return five()\n",
             )],
         );
     }
@@ -174,7 +174,7 @@ fn one_dependency_reached_along_two_paths_is_loaded_once() {
         &[("left", "\"../left\""), ("right", "\"../right\"")],
         &[(
             "main.gin",
-            "use left.m value\nuse right.m\nagain() in 0 to 16: return value()\n",
+            "left.m use value\nright.m use again_value: value\nagain() in 0 to 16: return value()\n",
         )],
     );
     let names = modules(&workspace.open("app"));
@@ -194,7 +194,7 @@ fn a_dependency_key_must_be_the_name_its_manifest_declares() {
         &[("other", "\"../lib\"")],
         &[(
             "main.gin",
-            "use other.util five\nagain() in 0 to 16: return five()\n",
+            "other.util use five\nagain() in 0 to 16: return five()\n",
         )],
     );
     let error = workspace.open("app").load_graph(GraphLimits::default());
@@ -216,7 +216,7 @@ fn two_paths_for_one_dependency_name_are_a_conflict() {
         &[("lib", "\"../elsewhere/lib\"")],
         &[(
             "m/m.gin",
-            "use lib.util five\nvalue() in 0 to 16: return five()\n",
+            "lib.util use five\nvalue() in 0 to 16: return five()\n",
         )],
     );
     workspace.package(
@@ -224,7 +224,7 @@ fn two_paths_for_one_dependency_name_are_a_conflict() {
         &[("lib", "\"../lib\""), ("mid", "\"../mid\"")],
         &[(
             "main.gin",
-            "use lib.util five\nuse mid.m value\nagain() in 0 to 16: return five()\n",
+            "lib.util use five\nmid.m use value\nagain() in 0 to 16: return five()\n",
         )],
     );
     let error = workspace.open("app").load_graph(GraphLimits::default());
@@ -242,7 +242,7 @@ fn a_registry_dependency_says_it_is_unsupported() {
         &[("lib", "1.2.0")],
         &[(
             "main.gin",
-            "use lib.util five\nagain() in 0 to 16: return five()\n",
+            "lib.util use five\nagain() in 0 to 16: return five()\n",
         )],
     );
     let error = workspace.open("app").load_graph(GraphLimits::default());
@@ -262,7 +262,7 @@ fn a_dependency_whose_directory_is_missing_is_a_load_error() {
         &[("lib", "\"../nowhere\"")],
         &[(
             "main.gin",
-            "use lib.util five\nagain() in 0 to 16: return five()\n",
+            "lib.util use five\nagain() in 0 to 16: return five()\n",
         )],
     );
     let error = workspace.open("app").load_graph(GraphLimits::default());
@@ -283,7 +283,7 @@ fn an_import_cycle_across_packages_is_found() {
         &[("app", "\"../app\"")],
         &[(
             "m/m.gin",
-            "use app.back thing\nvalue() in 0 to 16: return thing()\n",
+            "app.back use thing\nvalue() in 0 to 16: return thing()\n",
         )],
     );
     workspace.package(
@@ -292,11 +292,11 @@ fn an_import_cycle_across_packages_is_found() {
         &[
             (
                 "main.gin",
-                "use lib.m value\nagain() in 0 to 16: return value()\n",
+                "lib.m use value\nagain() in 0 to 16: return value()\n",
             ),
             (
                 "back/back.gin",
-                "use lib.m value\nthing() in 0 to 16: return value()\n",
+                "lib.m use value\nthing() in 0 to 16: return value()\n",
             ),
         ],
     );
@@ -315,7 +315,7 @@ fn only_the_root_package_may_mark_an_entry() {
     workspace.package(
         "app",
         &[("lib", "\"../lib\"")],
-        &[("main.gin", "use lib.util\n")],
+        &[("main.gin", "lib.util use main\n")],
     );
     let error = workspace
         .open("app")
@@ -334,7 +334,7 @@ fn importing_a_dependencys_empty_root_is_an_error() {
     workspace.package(
         "app",
         &[("lib", "\"../lib\"")],
-        &[("main.gin", "use lib five\nagain() in 0 to 16: return 1\n")],
+        &[("main.gin", "lib use five\nagain() in 0 to 16: return 1\n")],
     );
     let error = workspace.open("app").load_graph(GraphLimits::default());
     assert!(

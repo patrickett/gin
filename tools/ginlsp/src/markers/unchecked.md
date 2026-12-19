@@ -55,8 +55,8 @@ first(address Address) Byte:
 ```
 
 ```gin
-use os.arm64 Word
-use os.macho import
+os.arm64 use Word
+os.macho use import
 
 #unchecked
 exit: import('app.exit', 'exit', '-lSystem') as (status Word)

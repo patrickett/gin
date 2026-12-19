@@ -1,4 +1,4 @@
-use core.slice Byte
+core.slice use Byte
 BytePointer is Pointer(Byte)
 BytePointer has
     release(self):
@@ -23,7 +23,7 @@ MemoryInputs has
     pointer BytePointer
     size MemorySize
     release(self):
-        MemoryInputs(pointer, size) := self
+        self is MemoryInputs(pointer, size)
         pointer.release
         size.release
         return
@@ -41,7 +41,7 @@ MemoryAccess(inputs, p, l) has
     pointer Input(inputs, p)
     length Input(inputs, l)
     release(self):
-        MemoryAccess(pointer, length) := self
+        self is MemoryAccess(pointer, length)
         pointer.release
         length.release
         return

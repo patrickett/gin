@@ -36,17 +36,17 @@ identity(element Type, value element) element: return value
 pack(element Type, value element) Box(element):
     return Box(value: identity(element, value))
 unpack(element Type, boxed Box(element)) element:
-    Box(value) := boxed
+    boxed is Box(value)
     return identity(element, value)
 ";
 
 const CLIENT: &str = "\
-use dep.library Box, pack, unpack
+dep.library use Box, pack, unpack
 Scalar has value in 0 to 32
 pass(element Type, value element) element:
     return unpack(element, pack(element, value))
 observe(first in 0 to 32, second in 0 to 32) in 0 to 32 and = second:
-    Scalar(value) := pass(Scalar, Scalar(value: second))
+    pass(Scalar, Scalar(value: second)) is Scalar(value)
     return value
 ";
 
@@ -145,7 +145,8 @@ fn shared_work_and_flow_boundaries_are_characterized_before_state_moves() {
         // (2466, 19) -> (2386, 19), 2026-12-13: intervals and facts by identity (see "scalars").
         // (2386, 19) -> (2341, 19), 2026-12-17: shared scopes in the call graph (see "scalars").
         // (2341, 19) -> (2381, 19), 2026-12-17: locals by name (see "scalars").
-        ("imports", CLIENT, &[&dependency][..], (2381, 19)),
+        // (2381, 19) -> (2364, 19), 2026-12-19: merged with `lib.ops use Add`, names taken from a module.
+        ("imports", CLIENT, &[&dependency][..], (2364, 19)),
     ];
     for (name, text, dependencies, expected) in cases {
         let work = minimum(text, dependencies, false);

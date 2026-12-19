@@ -15,7 +15,7 @@ Point has
   x in 0 to 9
   y in 0 to 9
   sum(self) in 0 to 18:
-    Point(x, y) := self
+    self is Point(x, y)
     return x + y
 ";
 
@@ -81,7 +81,7 @@ fn every_parameterised_member_is_a_method_but_self_must_come_first() {
 #[test]
 fn self_in_a_body_requires_a_self_parameter() {
     let source =
-        "Point has\n  x in 0 to 9\n  helper(a in 0 to 1):\n    Point(x) := self\n    return\n";
+        "Point has\n  x in 0 to 9\n  helper(a in 0 to 1):\n    self is Point(x)\n    return\n";
     assert_eq!(check(source), Err(SourceCheckError::UnknownName));
 }
 
@@ -123,7 +123,7 @@ Point has
   x in 0 to 9
   y in 0 to 9
   sum(self) in 0 to 18:
-    Point(x, y) := self
+    self is Point(x, y)
     return x + y
 ";
 
@@ -162,7 +162,7 @@ Point has
   x in 0 to 9
   y in 0 to 9
   sum(self) in 0 to 18:
-    Point(x, y) := self
+    self is Point(x, y)
     return x + y
 twice(p Point) in 0 to 36:
   a: p.sum()
@@ -178,7 +178,7 @@ fn method_arguments_follow_the_receiver() {
 Point has
   x in 0 to 9
   scaled(self, k in 0 to 2) in 0 to 18:
-    Point(x) := self
+    self is Point(x)
     return x * k
 use_it(p Point) in 0 to 18: return p.scaled(2)
 ";
@@ -195,12 +195,12 @@ fn the_receiver_type_selects_between_same_named_methods() {
 A has
   x in 0 to 9
   tag(self) in 1 to 1:
-    A(x) := self
+    self is A(x)
     return 1
 B has
   y in 0 to 9
   tag(self) in 2 to 2:
-    B(y) := self
+    self is B(y)
     return 2
 from_a(a A) in 1 to 1: return a.tag()
 from_b(b B) in 2 to 2: return b.tag()
@@ -238,7 +238,7 @@ fn a_method_needing_arguments_cannot_drop_its_parentheses() {
 Point has
   x in 0 to 9
   scaled(self, k in 0 to 2) in 0 to 18:
-    Point(x) := self
+    self is Point(x)
     return x * k
 use_it(p Point) in 0 to 18: return p.scaled
 ";
@@ -253,7 +253,7 @@ Point has
   x in 0 to 9
   y in 0 to 9
   sum(self) in 0 to 18:
-    Point(x, y) := self
+    self is Point(x, y)
     return x + y
 first(p Point) in 0 to 9: return p.x
 ";
@@ -296,7 +296,7 @@ fn a_method_with_self_may_also_be_called_through_the_type() {
 #[test]
 fn a_receiver_cannot_call_a_method_that_lacks_self() {
     let source =
-        format!("{ORIGIN}go(p Point) in 0 to 0:\n  a: p.origin()\n  Point(x) := p\n  return a\n");
+        format!("{ORIGIN}go(p Point) in 0 to 0:\n  a: p.origin()\n  p is Point(x)\n  return a\n");
     assert_eq!(check(&source), Err(SourceCheckError::Type));
 }
 
@@ -354,7 +354,7 @@ fn associated_functions_and_extra_arguments_are_recorded_and_evaluated() {
 Point has
   x in 0 to 9
   scaled(self, k in 0 to 2) in 0 to 18:
-    Point(x) := self
+    self is Point(x)
     return x * k
 go(p Point, k in 0 to 2) in 0 to 18: return p.scaled(k)
 ";

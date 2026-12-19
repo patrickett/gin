@@ -31,7 +31,7 @@ counted(n Small) in 0 to 10: count(n)
 ";
 
 const APP: &str = "\
-use lib.util Small, cheap, calls, counted
+lib.util use Small, cheap, calls, counted
 
 twice(n Small) in 0 to 198: cheap(n) + cheap(n)
 

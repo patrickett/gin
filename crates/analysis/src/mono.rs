@@ -1229,11 +1229,11 @@ mod tests {
 
     // Recursion between functions is refused by the checker, so a program cannot ask for an
     // ever larger instance; the limits are exercised with small ones instead.
-    const NESTED: &str = "#unrestricted\nWord has value in 0 to 255\n\nPair(element) has\n    left element\n    right element\n\ninner(shape, p shape) shape: return p\n\nouter(element, a element, b element) Pair(element):\n    return inner(Pair(element), Pair(left: a, right: b))\n\n#entry\nstart() in 0 to 255:\n    r := outer(Word, Word(value: 4), Word(value: 6))\n    Pair(l, m) := r\n    return m.value\n";
+    const NESTED: &str = "#unrestricted\nWord has value in 0 to 255\n\nPair(element) has\n    left element\n    right element\n\ninner(shape, p shape) shape: return p\n\nouter(element, a element, b element) Pair(element):\n    return inner(Pair(element), Pair(left: a, right: b))\n\n#entry\nstart() in 0 to 255:\n    r := outer(Word, Word(value: 4), Word(value: 6))\n    r is Pair(l, m)\n    return m.value\n";
 
     fn build(limits: MonoLimits) -> Result<usize, String> {
         let source = parser::parse_strict(NESTED).expect("parses");
-        let module = check_module("m", &source, &[], Limits::default()).expect("checks");
+        let module = check_module("mono", &source, &[], Limits::default()).expect("checks");
         let program = Program::new([&module]);
         World::build(&program, &module, limits)
             .map(|world| world.file.functions.len())
@@ -1254,7 +1254,7 @@ mod tests {
         let error = build(limits).unwrap_err();
         assert!(error.contains("nesting depth"), "{error}");
         assert!(
-            error.contains("inner<m.Pair<m.Word>>") && error.contains("outer"),
+            error.contains("inner<mono.Pair<mono.Word>>") && error.contains("outer"),
             "{error}"
         );
     }

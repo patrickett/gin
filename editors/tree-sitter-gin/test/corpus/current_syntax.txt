@@ -529,40 +529,6 @@ Identity is self
     (self_expression)))
 
 ==================
-conditional branch imports
-==================
-
-main: when 1 = 1 then
-    use dev.tools as tools
-    tools.show_wireframe
-else 7
-
----
-
-(source_file
-  (bind_statement
-    (identifier)
-    (when_expression
-      (numeric_condition
-        (literal
-          (number))
-        (literal
-          (number)))
-      (block_body
-        (use_statement
-          (module_import
-            (path
-              (identifier)
-              (identifier))
-            (identifier)))
-        (member_expression
-          (identifier)
-          (identifier)))
-      (when_else_arm
-        (literal
-          (number))))))
-
-==================
 a field claim does not begin with and
 :error
 ==================

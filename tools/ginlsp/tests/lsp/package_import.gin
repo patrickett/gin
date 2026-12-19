@@ -1,6 +1,6 @@
-use app.util five
---           ^ hover: five() in 0 to 16
---           ^ def: util/five.gin 1:1
+app.util use five
+-- @14 hover: five() in 0 to 16
+-- @14 def: util/five.gin 1:1
 again() in 0 to 16: five()
 --                  ^ def: util/five.gin 1:1
 -- clean

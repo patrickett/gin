@@ -40,7 +40,7 @@ fn a_private_method_is_callable_inside_its_module() {
 
 #[test]
 fn a_public_method_is_callable_from_an_importer() {
-    let client = "use case.counters Counter\nread(c Counter) in 0 to 9: return c.public\n";
+    let client = "case.counters use Counter\nread(c Counter) in 0 to 9: return c.public\n";
     let checked = check("case.client", client, &[&library()]);
     assert!(checked.is_ok(), "{:?}", checked.err());
 }
@@ -49,7 +49,7 @@ fn a_public_method_is_callable_from_an_importer() {
 fn a_private_method_is_not_callable_from_an_importer() {
     for call in ["c.bumped", "c.bumped()", "Counter.bumped(c)"] {
         let client =
-            format!("use case.counters Counter\nread(c Counter) in 0 to 9: return {call}\n");
+            format!("case.counters use Counter\nread(c Counter) in 0 to 9: return {call}\n");
         assert!(
             check("case.client", &client, &[&library()]).is_err(),
             "{call}"

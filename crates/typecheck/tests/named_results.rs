@@ -12,7 +12,7 @@ const PAIR: &str = "Pair has
     right in 0 to 9
 
     split(self) first in 0 to 9, second in 0 to 9:
-        Pair(left, right) := self
+        self is Pair(left, right)
         return left, right
 
 ";

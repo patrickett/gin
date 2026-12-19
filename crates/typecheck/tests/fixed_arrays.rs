@@ -29,15 +29,15 @@ fn owned_arrays_construct_swap_and_unpack_through_checked_interfaces() {
     check("app.client", CLIENT, &[&library]).unwrap();
     for (returned, expected) in [("left_number", "second"), ("right_number", "first")] {
         let client = format!(
-            "use library.arrays Pair, from_values, swap, take_both, pack, unpack
+            "library.arrays use Pair, from_values, swap, take_both, pack, unpack
 Scalar has number in 0 to 16
 observe(first in 0 to 16, second in 0 to 16) in 0 to 16 and = {expected}:
     values: from_values(Scalar, Scalar(number: first), Scalar(number: second))
     held: pack(Scalar, values)
     exchanged: swap(Scalar, unpack(Scalar, held))
-    Pair(left, right) := take_both(Scalar, exchanged)
-    Scalar(left_number) := left
-    Scalar(right_number) := right
+    take_both(Scalar, exchanged) is Pair(left, right)
+    left is Scalar(left_number)
+    right is Scalar(right_number)
     return {returned}
 "
         );
@@ -77,13 +77,13 @@ fn an_ownership_conserving_wrong_permutation_fails_the_identity_observer() {
     assert_ne!(mutant, LIBRARY);
     let library = check("library.arrays", &mutant, &[]).unwrap();
     let client = "
-use library.arrays Pair, from_values, swap, take_both
+library.arrays use Pair, from_values, swap, take_both
 Scalar has number in 0 to 16
 observe(first in 0 to 16, second in 0 to 16) in 0 to 16 and = second:
     values: from_values(Scalar, Scalar(number: first), Scalar(number: second))
-    Pair(left, right) := take_both(Scalar, swap(Scalar, values))
-    Scalar(left_number) := left
-    Scalar(right_number) := right
+    take_both(Scalar, swap(Scalar, values)) is Pair(left, right)
+    left is Scalar(left_number)
+    right is Scalar(right_number)
     return left_number
 ";
     assert_eq!(
@@ -102,7 +102,7 @@ fn moved_slots_and_partial_whole_values_are_not_reusable() {
     ] {
         let text = format!("bad(element Type, values [element; 2]) [element; 2]:\n    {body}\n");
         assert_eq!(
-            check("bad.moves", &text, &[]).unwrap_err(),
+            check("refused.moves", &text, &[]).unwrap_err(),
             SourceCheckError::UseAfterMove,
             "{text}"
         );
@@ -121,7 +121,7 @@ fn extraction_does_not_forget_the_other_slot_or_an_extracted_owner() {
         ),
     ] {
         assert_eq!(
-            check("bad.drop", text, &[]).unwrap_err(),
+            check("refused.drop", text, &[]).unwrap_err(),
             SourceCheckError::Unconsumed
         );
     }
@@ -135,7 +135,7 @@ fn fixed_extents_and_known_index_bounds_are_checked() {
         "bad(element Type, value element) [element; 2]: return [value]\n",
     ] {
         assert_eq!(
-            check("bad.bounds", text, &[]).unwrap_err(),
+            check("refused.bounds", text, &[]).unwrap_err(),
             SourceCheckError::Type
         );
     }
@@ -162,7 +162,7 @@ bad(element Type, values [element; 2], index in 0 to 1) element:
     // an owned array by a computed index (it was `Unsupported` before the index of an owned array of a
     // known length could be computed; now the refusal names the reason).
     assert_eq!(
-        check("bad.unknown_index", text, &[]).unwrap_err(),
+        check("refused.unknown_index", text, &[]).unwrap_err(),
         SourceCheckError::MoveOutOfBorrow
     );
     // An unrestricted element is read at a proved index, and an unproved one is refused.
@@ -200,21 +200,21 @@ ordered(element Type, values [element; 2], index in 0 to 1) Pair(element):
     );
     let library = check("library.arrays", &ordered, &[]).unwrap();
     let client = "
-use library.arrays Pair, from_values, ordered
+library.arrays use Pair, from_values, ordered
 Scalar has number in 0 to 16
 observe(index in 0 to 1, first in 0 to 16, second in 0 to 16) out in 0 to 16 where out >= 0, out <= 16:
     return when index is
         0 then
             values: from_values(Scalar, Scalar(number: first), Scalar(number: second))
-            Pair(left, right) := ordered(Scalar, values, index)
-            Scalar(left_number) := left
-            Scalar(right_number) := right
+            ordered(Scalar, values, index) is Pair(left, right)
+            left is Scalar(left_number)
+            right is Scalar(right_number)
             return left_number
         1 then
             values: from_values(Scalar, Scalar(number: first), Scalar(number: second))
-            Pair(left, right) := ordered(Scalar, values, index)
-            Scalar(left_number) := left
-            Scalar(right_number) := right
+            ordered(Scalar, values, index) is Pair(left, right)
+            left is Scalar(left_number)
+            right is Scalar(right_number)
             return left_number
 ";
     check("app.ordered", client, &[&library]).unwrap();
@@ -229,7 +229,7 @@ fn a_cleanup_loop_over_an_array_is_accepted_when_it_ends_every_element() {
     let text = "
 Token has number in 0 to 16
 consume(value Token):
-    Token(number) := value
+    value is Token(number)
     return
 drain(values [Token; 2]):
     for value in values do
@@ -253,7 +253,7 @@ transpose(element Type, values [[element; 2]; 2]) [[element; 2]; 2]:
 #[test]
 fn nested_array_positions_keep_their_distinct_origins() {
     let client = "
-use library.matrix transpose
+library.matrix use transpose
 Scalar has number in 0 to 16
 observe(a in 0 to 16, b in 0 to 16, c in 0 to 16, d in 0 to 16) in 0 to 16 and = b:
     matrix: [[Scalar(number: a), Scalar(number: b)], [Scalar(number: c), Scalar(number: d)]]
@@ -264,10 +264,10 @@ observe(a in 0 to 16, b in 0 to 16, c in 0 to 16, d in 0 to 16) in 0 to 16 and =
     t01: first.[1]
     t10: second.[0]
     t11: second.[1]
-    Scalar(n00) := t00
-    Scalar(n01) := t01
-    Scalar(n10) := t10
-    Scalar(n11) := t11
+    t00 is Scalar(n00)
+    t01 is Scalar(n01)
+    t10 is Scalar(n10)
+    t11 is Scalar(n11)
     return n10
 ";
     let library = check("library.matrix", TRANSPOSE, &[]).unwrap();
@@ -290,7 +290,7 @@ fn selecting_a_sum_child_does_not_require_inspecting_its_sibling() {
     )
     .unwrap();
     let text = "
-use example.slots Slot, rebuild_slot
+example.slots use Slot, rebuild_slot
 rebuild_first(element Type, values [Slot(element); 2]) [Slot(element); 2]:
     first: values.[0]
     second: values.[1]
@@ -312,13 +312,13 @@ identity(element Type, value element) element: return value
 #[test]
 fn declared_element_coverage_survives_array_views_and_imported_summaries() {
     let library = check("library.views", ARRAY_VIEWS, &[]).unwrap();
-    let imports = "use library.views Big, Held, Box, make, widen, pack, identity\n";
+    let imports = "library.views use Big, Held, Box, make, widen, pack, identity\n";
     for binding in [
         "values: widen(make)",
         "values [Big; 1]: make",
-        "Held(values) := pack(make)",
+        "pack(make) is Held(values)",
         "values: identity([Big; 1], widen(make))",
-        "box: Box(value: widen(make))\n    Box(values) := box",
+        "box: Box(value: widen(make))\n    box is Box(values)",
     ] {
         let observer = format!(
             "observe Big:

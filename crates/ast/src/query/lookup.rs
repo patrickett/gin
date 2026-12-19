@@ -1,7 +1,6 @@
 mod annotations;
 mod collections;
 mod domains;
-mod imports;
 mod type_prefix;
 
 use crate::{
@@ -189,14 +188,6 @@ impl<'syntax> Lookup<'syntax> {
         match self.records[index].node.kind {
             Kind::File => self.file_children(index),
             Kind::Item(item) => self.item_children(index, item),
-            Kind::Import(import) => {
-                for entry in &import.entries {
-                    self.add(index, Kind::ImportEntry(entry), entry.span_id);
-                }
-            }
-            Kind::ImportEntry(entry) => self.import_entry_children(index, &entry.value),
-            Kind::ImportSource(source) => self.import_source_children(index, &source.value),
-            Kind::ImportMember(member) => self.import_member_children(index, &member.value),
             Kind::Binding(binding) => self.binding_children(index, binding),
             Kind::FieldAttribute(attribute) => match &attribute.value {
                 crate::FieldAttribute::Private {
@@ -226,26 +217,23 @@ impl<'syntax> Lookup<'syntax> {
                 }
             },
             Kind::Destructure(pattern) => {
-                self.add(
-                    index,
-                    Kind::VariantPattern(&pattern.pattern.value),
-                    pattern.pattern.span_id,
-                );
-                self.add(
-                    index,
-                    Kind::BindingOperator(&pattern.operator),
-                    pattern.operator.span_id,
-                );
-                self.expression(index, &pattern.value);
-            }
-            Kind::RangeDestructure(pattern) => {
-                self.name(index, &pattern.lower);
-                self.name(index, &pattern.upper);
-                self.add(
-                    index,
-                    Kind::BindingOperator(&pattern.operator),
-                    pattern.operator.span_id,
-                );
+                match &pattern.pattern.value {
+                    crate::DestructurePattern::Case(variant) => {
+                        self.add(
+                            index,
+                            Kind::VariantPattern(variant),
+                            pattern.pattern.span_id,
+                        );
+                    }
+                    crate::DestructurePattern::Fields(fields)
+                    | crate::DestructurePattern::Ends(fields) => {
+                        self.add(
+                            index,
+                            Kind::PatternBinderList(fields),
+                            fields.binders.span_id,
+                        );
+                    }
+                }
                 self.expression(index, &pattern.value);
             }
             Kind::MatchPattern(pattern) => match &pattern.value {
@@ -481,7 +469,7 @@ impl<'syntax> Lookup<'syntax> {
 
     fn item_children(&mut self, index: usize, item: &'syntax Spanned<Item>) {
         match &item.value {
-            Item::Import(import) => self.add(index, Kind::Import(import), item.span_id),
+            Item::Destructure(pattern) => self.add(index, Kind::Destructure(pattern), item.span_id),
             Item::Binding(binding) => self.add(index, Kind::Binding(binding), item.span_id),
             Item::Type(declaration) => {
                 self.add(index, Kind::TypeDeclaration(declaration), item.span_id);
@@ -679,9 +667,6 @@ impl<'syntax> Lookup<'syntax> {
         match &statement.value {
             Statement::Destructure(pattern) => {
                 self.add(index, Kind::Destructure(pattern), statement.span_id);
-            }
-            Statement::RangeDestructure(pattern) => {
-                self.add(index, Kind::RangeDestructure(pattern), statement.span_id);
             }
             Statement::Assign(assign) => {
                 self.add(index, Kind::Assign(assign), statement.span_id);

@@ -1172,9 +1172,9 @@ impl<'a> Checker<'a> {
                         pending.push(&body.expression);
                     }
                 }
-                Statement::Destructure(pattern) => pending.push(&pattern.value),
                 // A range is a type: nothing in it is evaluated.
-                Statement::RangeDestructure(_) => {}
+                Statement::Destructure(pattern) if range_bounds::range_shaped(pattern) => {}
+                Statement::Destructure(pattern) => pending.push(&pattern.value),
             }
         }
         Ok(())
@@ -1376,7 +1376,7 @@ mod tests {
     const TOKEN: &str = concat!(
         "Token has number in 0 to 16\n",
         "consume(value Token):\n",
-        "  Token(number) := value\n",
+        "  value is Token(number)\n",
         "  return\n",
     );
 
@@ -1401,14 +1401,14 @@ mod tests {
             summaries::Disposition::Unpacked
         );
         let source = parser::parse_strict(concat!(
-            "use loops Token, drain\n",
+            "loops use Token, drain\n",
             "client():\n",
             "  values: (Token(number: 1), Token(number: 2))\n",
             "  drain(values)\n",
             "  return\n",
         ))
         .unwrap();
-        assert!(check_module("client", &source, &[&module], crate::Limits::default()).is_ok());
+        assert!(check_module("consumer", &source, &[&module], crate::Limits::default()).is_ok());
     }
 
     #[test]
@@ -1543,14 +1543,14 @@ mod tests {
         assert_eq!(library.summaries("drain").len(), 2);
         drop(source);
         let source = parser::parse_strict(concat!(
-            "use library drain\n",
+            "library use drain\n",
             "observe(value in 0 to 1) in 0 to 1 and = value:\n",
             "  drain(value)\n",
             "  return value\n",
         ))
         .unwrap();
         let client =
-            check_module("client", &source, &[&library], crate::Limits::default()).unwrap();
+            check_module("consumer", &source, &[&library], crate::Limits::default()).unwrap();
         assert_eq!(client.summaries("observe").len(), 2);
     }
 

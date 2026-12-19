@@ -1,4 +1,5 @@
-use Address, Empty, Pointer
+core.memory.pointer use Address, Pointer
+core.memory.slot use Empty
 
 --- `length` bytes at `address` that the program owns, that nothing else uses and that hold
 --- no value.
@@ -37,7 +38,7 @@ Carved(element) is .Cut(Room(element)) or .Whole(Region)
 --- arithmetic stays in range, not that it is the right arithmetic.
 #unchecked
 carve(element Type, region Region) Carved(element):
-    Region(address, length) := region
+    region is Region(address, length)
     size: #size(element)
     when address > 0 and length >= size and address % #alignment(element) = 0
         then Carved.Cut(Room(
@@ -51,7 +52,7 @@ carve(element Type, region Region) Carved(element):
 --- Marked because the region it makes is trusted to be exactly the slot's room.
 #unchecked
 release(element Type, slot Empty(element)) Region:
-    Empty(address) := slot
+    slot is Empty(address)
     Region(address: address as Address, length: #size(element))
 
 --- Two regions that `join` could not make one: they are not next to each other.
@@ -70,7 +71,7 @@ Span has
 
 --- Gives the region up, for handing its memory back to whoever it came from.
 dissolve(region Region) Span:
-    Region(address, length) := region
+    region is Region(address, length)
     Span(address: address, length: length)
 
 --- Makes one region of two when the second begins where the first ends.

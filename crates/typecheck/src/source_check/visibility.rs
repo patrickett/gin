@@ -1,36 +1,59 @@
 //! The files of one module share a namespace for checking, but a file sees only what it
-//! declares and what it imports: a name declared in a sibling file is written down with
-//! `use Name` before it is used, so every name in a file can be traced to where it came from.
+//! declares and what it imports: a name declared in `pointer.gin` of `core.memory` is written
+//! down with `core.memory.pointer use Pointer` before it is used, so every name in a file can be
+//! traced to the file it came from.
 
 use ast::{
-    BinaryOperator, Expr, Expression, ImportSource, Item, SourceFile, SpanId, SyntaxNodeKind,
-    TypeBody, TypeMember,
+    BinaryOperator, Expr, Expression, Item, SourceFile, SpanId, SyntaxNodeKind, TypeBody,
+    TypeMember,
 };
+
+use std::collections::HashSet;
 
 use super::diagnostics::DiagnosticResult;
 use super::*;
+use module_imports::module_imports;
 
 mod locals;
 
 impl<'a> Checker<'a> {
     /// Only the first `count` files are the module's own; any after them are imported traits.
-    pub(super) fn file_visibility(&mut self, count: usize) -> DiagnosticResult<()> {
+    /// `through` lists the names written as `core.memory.pointer.Address`, each of which must
+    /// be declared in the file its path names.
+    pub(super) fn file_visibility(
+        &mut self,
+        module: &str,
+        count: usize,
+        through: &[module_imports::ThroughFile],
+        roots: &HashSet<&str>,
+    ) -> DiagnosticResult<()> {
         let files = &self.files[..count];
+        for file in files {
+            self.unshadowed_roots(file, roots)?;
+        }
         let declared: Vec<Vec<&'a str>> = files.iter().map(declared_names).collect();
-        let dependency_imports: Vec<Vec<&str>> = files.iter().map(dependency_imports).collect();
+        let dependency_imports: Vec<Vec<&str>> = files
+            .iter()
+            .map(|file| dependency_imports(file, module, files))
+            .collect();
+        let path = |file: &SourceFile| match &file.name {
+            Some(stem) => format!("{module}.{stem}"),
+            None => format!("{module}.<file>"),
+        };
         for (index, file) in files.iter().enumerate() {
-            let others = |name: &str| {
+            let declaring = |name: &str| {
                 declared
                     .iter()
                     .enumerate()
-                    .any(|(other, names)| other != index && names.contains(&name))
+                    .position(|(other, names)| other != index && names.contains(&name))
             };
             let mut imported = Vec::new();
-            for (name, span) in current_imports(file) {
+            for (name, span, from) in current_imports(file, module, files) {
                 self.charge(declared.len() + name.len())?;
-                if !others(name) {
+                if from == index || !declared[from].contains(&name) {
                     let detail = format!(
-                        "`use {name}` names nothing declared in another file of this module"
+                        "`{} use {name}` names nothing declared in that file",
+                        path(&files[from])
                     );
                     let error = self.explain(SourceCheckError::UnknownName, detail);
                     return Err(self.failure(error, span));
@@ -43,15 +66,27 @@ impl<'a> Checker<'a> {
             let references = references(file);
             self.charge(references.len())?;
             for (name, span) in references {
+                if let Some(written) = through
+                    .iter()
+                    .find(|written| written.file == index && written.span == span)
+                {
+                    if declared[written.from].contains(&written.name.as_str()) {
+                        continue;
+                    }
+                    let detail = format!("`{name}` names nothing declared in that file");
+                    let error = self.explain(SourceCheckError::UnknownName, detail);
+                    return Err(self.failure(error, span));
+                }
                 if declared[index].contains(&name)
                     || imported.contains(&name)
                     || dependency_imports[index].contains(&name)
                 {
                     continue;
                 }
-                let detail = if others(name) {
+                let detail = if let Some(other) = declaring(name) {
                     format!(
-                        "`{name}` is declared in another file of this module; add `use {name}` to this file"
+                        "`{name}` is declared in another file of this module; add `{} use {name}` to this file",
+                        path(&files[other])
                     )
                 } else if dependency_imports.iter().any(|names| names.contains(&name)) {
                     format!(
@@ -61,6 +96,48 @@ impl<'a> Checker<'a> {
                     continue;
                 };
                 let error = self.explain(SourceCheckError::UnknownName, detail);
+                return Err(self.failure(error, span));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Checker<'_> {
+    /// `lib` in `lib.util.five()` is always the package: no name in the module may be `lib`,
+    /// so a path never has to be told apart from a local's fields.
+    fn unshadowed_roots(
+        &mut self,
+        file: &SourceFile,
+        roots: &HashSet<&str>,
+    ) -> DiagnosticResult<()> {
+        if roots.is_empty() {
+            return Ok(());
+        }
+        let nodes = file.syntax_nodes();
+        let locals = locals::collect(file, &nodes);
+        let top = file.items.iter().filter_map(|item| match &item.value {
+            Item::Type(declaration) => {
+                Some((declaration.name.value.as_str(), declaration.name.span_id))
+            }
+            Item::Binding(binding) => Some((binding.name.value.as_str(), binding.name.span_id)),
+            _ => None,
+        });
+        let taken = module_imports(file)
+            .filter_map(|import| import.fields)
+            .flat_map(|fields| &fields.binders.value)
+            .map(|binder| (binder.value.as_str(), binder.span_id));
+        let binders: Vec<(&str, SpanId)> = top
+            .chain(taken)
+            .chain(locals.iter().map(|local| (local.name, local.binder)))
+            .collect();
+        self.charge(binders.len())?;
+        for (name, span) in binders {
+            if roots.contains(&name) {
+                let detail = format!(
+                    "`{name}` begins paths into a package, as in `{name}.module`; choose another name"
+                );
+                let error = self.explain(SourceCheckError::Duplicate, detail);
                 return Err(self.failure(error, span));
             }
         }
@@ -79,32 +156,33 @@ fn declared_names(file: &SourceFile) -> Vec<&str> {
         .collect()
 }
 
-fn current_imports(file: &SourceFile) -> Vec<(&str, SpanId)> {
-    let mut names = Vec::new();
-    for item in &file.items {
-        let Item::Import(import) = &item.value else {
-            continue;
-        };
-        for entry in &import.entries {
-            if let ImportSource::Current(name) = &entry.source.value {
-                names.push((name.value.as_str(), entry.span_id));
-            }
-        }
-    }
-    names
+/// Each name taken from another file of this module, with the index of the file it names.
+fn current_imports<'f>(
+    file: &'f SourceFile,
+    module: &str,
+    files: &[SourceFile],
+) -> Vec<(&'f str, SpanId, usize)> {
+    module_imports(file)
+        .filter_map(|import| Some((import.sibling(module, files)?, import.fields?)))
+        .flat_map(|(from, fields)| {
+            fields
+                .binders
+                .value
+                .iter()
+                .map(move |name| (name.value.as_str(), name.span_id, from))
+        })
+        .collect()
 }
 
-fn dependency_imports(file: &SourceFile) -> Vec<&str> {
-    file.items
-        .iter()
-        .filter_map(|item| match &item.value {
-            Item::Import(import) => Some(import),
-            _ => None,
-        })
-        .flat_map(|import| &import.entries)
-        .filter(|entry| matches!(entry.source.value, ImportSource::Module(_)))
-        .flat_map(|entry| &entry.members)
-        .filter_map(|member| member.alias.as_ref().or_else(|| member.path.last()))
+fn dependency_imports<'f>(
+    file: &'f SourceFile,
+    module: &str,
+    files: &[SourceFile],
+) -> Vec<&'f str> {
+    module_imports(file)
+        .filter(|import| import.sibling(module, files).is_none())
+        .filter_map(|import| import.fields)
+        .flat_map(|fields| &fields.binders.value)
         .map(|name| name.value.as_str())
         .collect()
 }
@@ -128,6 +206,10 @@ fn references(file: &SourceFile) -> Vec<(&str, SpanId)> {
             TypeBody::Domain(_) => {}
         }
     }
+    // The module path of `core.memory use Name` names a module, not a declaration.
+    let paths: Vec<SpanId> = module_imports(file)
+        .map(|import| import.statement.value.span_id)
+        .collect();
     let nodes = file.syntax_nodes();
     let locals = locals::collect(file, &nodes);
     for (node, parent) in &nodes {
@@ -138,6 +220,12 @@ fn references(file: &SourceFile) -> Vec<(&str, SpanId)> {
             continue;
         };
         if variants.contains(&(expression as *const Expression)) {
+            continue;
+        }
+        if paths
+            .iter()
+            .any(|path| file.span_table.get(*path).contains(node.span.start()))
+        {
             continue;
         }
         if parent.is_some_and(|parent| {

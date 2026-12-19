@@ -16,7 +16,7 @@ fn deeper_nesting_parses() {
 fn only_a_case_arm_nests() {
     // Negative controls: a destructure, a one-line test and a guard condition stay flat.
     assert!(
-        parser::parse_strict("f(r Result):\n    Flaw(OutOfMemory) := r\n    return\n").is_err()
+        parser::parse_strict("f(r Result):\n    r is Flaw(OutOfMemory)\n    return\n").is_err()
     );
     assert!(
         parser::parse_strict(
@@ -61,7 +61,7 @@ fn the_same_text_is_a_construction_outside_a_pattern() {
 #[test]
 fn flat_only_positions_say_that_nested_patterns_are_unsupported() {
     for source in [
-        "f(r Result):\n    Flaw(OutOfMemory) := r\n    return\n",
+        "f(r Result):\n    r is Flaw(OutOfMemory)\n    return\n",
         "f(r Result) in 0 to 1: return when r is Flaw(OutOfMemory) then 0 else 1\n",
     ] {
         let said = message(source);

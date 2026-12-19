@@ -162,7 +162,7 @@ register_bits := bits_of(#target)
 ";
 
 const LENGTHS: &str = "\
-use core.machine register_bits
+core.machine use register_bits
 max_length := (1 << register_bits) - 1
 #unrestricted
 Length is in 0 to max_length
@@ -192,7 +192,7 @@ fn an_imported_constant_bounds_a_domain() {
     )
     .expect("library checks");
     let client = "\
-use core.slice max_length
+core.slice use max_length
 #unrestricted
 Length is in 0 to max_length
 ok(x in 0 to max_length) in 0 to 4294967295: x
@@ -212,7 +212,7 @@ fn a_constant_worked_out_by_a_call_bounds_an_importers_domain() {
     )
     .expect("library checks");
     let client = "\
-use core.machine wide
+core.machine use wide
 #unrestricted
 Small is in 0 to wide
 f() Small: 128
@@ -261,7 +261,7 @@ fn an_integer_constant_chosen_by_a_text_bounds_an_importers_domain() {
         "machine := 'plain'\nsize := when machine is\n    'no-such-machine' then 1\n    else 5\n";
     let library = compile_with("core.sizes", library, &[], "").expect("library checks");
     let client =
-        "use core.sizes size\n#unrestricted\nLimited is in 0 to size\nf() Limited: return 5\n";
+        "core.sizes use size\n#unrestricted\nLimited is in 0 to size\nf() Limited: return 5\n";
     compile_with("app.client", client, &[&library], "").expect("client checks");
     // Negative control: 6 is out of range.
     let wrong = client.replace("return 5", "return 6");

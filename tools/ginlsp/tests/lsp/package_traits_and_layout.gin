@@ -11,11 +11,11 @@ Add(result) has
 #unrestricted
 Failure is .Overflow or .DivideByZero
 -- file: int/tiny.gin
-use lib.ops Add
---          ^ hover: Add(result) has
---          ^ hover: lib.ops
---          ^ hover: `a + b`.
-use Failure
+lib.ops use Add
+-- @13 hover: Add(result) has
+-- @13 hover: lib.ops
+-- @13 hover: `a + b`.
+lib.int.failure use Failure
 
 #unrestricted
 -- @1 hover-not: applies to `

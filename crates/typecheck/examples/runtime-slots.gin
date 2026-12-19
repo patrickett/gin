@@ -36,5 +36,5 @@ pack_slot(element Type, slot Slot(element)) Holder(element):
     return Holder(slot)
 
 unpack_slot(element Type, holder Holder(element)) Slot(element):
-    Holder(slot) := holder
+    holder is Holder(slot)
     return slot

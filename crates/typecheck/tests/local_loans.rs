@@ -12,7 +12,7 @@ P has x in 0 to 9
 look(p ref P): return
 poke(p mut P): return
 eat(p P):
-  P(x) := p
+  p is P(x)
   return
 ";
 
@@ -137,7 +137,7 @@ fn a_handle_to_a_field_keeps_the_whole_root_from_being_taken_apart() {
     // `v` still borrows `x.a` is not.
     let source = format!(
         "{BASE}Pair has\n  a P\n  b P\n\
-         go():\n  x: Pair(a: P(x: 1), b: P(x: 2))\n  v: mut x.a\n  look(x.b)\n  poke(v)\n  Pair(a, b) := x\n  eat(a)\n  eat(b)\n  return\n"
+         go():\n  x: Pair(a: P(x: 1), b: P(x: 2))\n  v: mut x.a\n  look(x.b)\n  poke(v)\n  x is Pair(a, b)\n  eat(a)\n  eat(b)\n  return\n"
     );
     assert_eq!(check(&source), Err(SourceCheckError::BorrowConflict));
 }

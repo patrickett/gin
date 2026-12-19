@@ -273,7 +273,11 @@ impl<'a> Checker<'a> {
             _ => {}
         }
         match &item.value {
-            Item::Entry | Item::Unchecked | Item::Wrap | Item::Unrestricted | Item::Import(_) => {}
+            Item::Entry
+            | Item::Unchecked
+            | Item::Wrap
+            | Item::Unrestricted
+            | Item::Destructure(_) => {}
             Item::Type(declaration) => {
                 let at = self.module.schema_cursor;
                 let schema = self

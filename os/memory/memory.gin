@@ -1,6 +1,6 @@
-use core.memory Address, Region, dissolve, region
-use os.arm64 Word
-use os.darwin Answer, map, unmap
+core.memory use Address, Region, dissolve, region
+os.arm64 use Word
+os.darwin use Answer, map, unmap
 
 --- The right to give back the `length` bytes at `address` that `reserve` took from the
 --- operating system.
@@ -33,7 +33,7 @@ Returned is .Done or .Kept(Reserved)
 --- Gives the memory back to the operating system when it is exactly what the lease was for.
 #unchecked
 give_back(lease Lease, memory Region) Returned:
-    Lease(address, length) := lease
+    lease is Lease(address, length)
     span: dissolve(memory)
     when span.address = address and span.length = length then
         unmapped: unmap(address as Word, length as Word)
@@ -46,5 +46,5 @@ give_back(lease Lease, memory Region) Returned:
 --- Gives up the right to give the memory back: the operating system keeps it reserved until the
 --- program ends.
 leak(lease Lease):
-    Lease(address, length) := lease
+    lease is Lease(address, length)
     return

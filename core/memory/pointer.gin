@@ -1,5 +1,5 @@
-use core.ops Bounded
-use core.target register_bits
+core.ops use Bounded
+core.target use register_bits
 
 address_max := (1 << register_bits) - 1
 

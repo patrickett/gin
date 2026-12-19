@@ -1,5 +1,5 @@
-use core.target triple
-use os.macho import
+core.target use triple
+os.macho use import
 
 #unrestricted
 Result is in -9223372036854775808 to 9223372036854775807

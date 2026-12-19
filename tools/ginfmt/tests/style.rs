@@ -56,8 +56,8 @@ fn compound_assignment_stays_one_operator() {
 #[test]
 fn blank_lines_collapse_to_one_and_the_edges_are_trimmed() {
     becomes(
-        "\n\n\nuse core.io print_int\n\n\n\nrun:\n    return 0\n\n\n",
-        "use core.io print_int\n\nrun:\n    return 0\n",
+        "\n\n\ncore.io use print_int\n\n\n\nrun:\n    return 0\n\n\n",
+        "core.io use print_int\n\nrun:\n    return 0\n",
     );
     becomes("a: 1\nb: 2\n", "a: 1\nb: 2\n");
     becomes("a: 1   \nb: 2\t\n", "a: 1\nb: 2\n");
@@ -301,7 +301,7 @@ run:
         "{text}"
     );
     let members = format!(
-        "use core.x {}\n",
+        "core.x use ({})\n",
         (0..9)
             .map(|n| format!("Member{n}WithALongName"))
             .collect::<Vec<_>>()
@@ -309,7 +309,7 @@ run:
     );
     let text = format(&members).unwrap();
     assert!(
-        text.starts_with("use core.x Member0WithALongName,\n    Member1WithALongName,\n"),
+        text.starts_with("core.x use (\n    Member0WithALongName\n    Member1WithALongName\n"),
         "{text}"
     );
     // Result-variant claims break inside their parentheses.
@@ -443,23 +443,30 @@ fn dotted_discriminants_line_up_as_bare_ones_do() {
 #[test]
 fn imports_are_ordered_and_adjacent_ones_of_a_module_become_one() {
     becomes(
-        "use core.ops Bounded\nuse core.memory Pointer, Address\nuse core.memory Empty\n",
-        "use core.memory Address, Empty, Pointer\nuse core.ops Bounded\n",
+        "core.ops use Bounded\ncore.memory use Pointer, Address\ncore.memory use Empty\n",
+        "core.memory use Address, Empty, Pointer\ncore.ops use Bounded\n",
     );
     becomes(
-        "use Pointer\nuse Empty, Address\n",
-        "use Address, Empty, Pointer\n",
+        "core.memory.pointer use Pointer\ncore.memory.pointer use Address\n",
+        "core.memory.pointer use Address, Pointer\n",
     );
-    becomes("use a Y as Z, X\n", "use a X, Y as Z\n");
-    becomes(
-        "use './b.gin' as b\nuse './a.gin' as a\n",
-        "use './a.gin' as a\nuse './b.gin' as b\n",
-    );
+    becomes("a use Z: Y, X\n", "a use X, Z: Y\n");
     // A blank line or a comment ends a group; a line with a comment stays where it is.
-    same("use b X\n\nuse a X\n");
-    same("use a Y\n\nuse a X\n");
-    same("use b X\n-- why\nuse a X\n");
-    same("use b X -- why\nuse a X\n");
+    same("b use X\n\na use X\n");
+    same("a use Y\n\na use X\n");
+    same("b use X\n-- why\na use X\n");
+    same("b use X -- why\na use X\n");
+}
+
+#[test]
+fn a_value_taken_apart_with_is_keeps_its_pattern() {
+    same(
+        "main:\n    p is (a, b)\n    p is Pair(a, b)\n    slot is .Full(v)\n    domain of Byte is lower to _upper\n    a\n",
+    );
+    becomes(
+        "main:\n    p  is  Pair( a,b )\n    a\n",
+        "main:\n    p is Pair(a, b)\n    a\n",
+    );
 }
 
 #[test]

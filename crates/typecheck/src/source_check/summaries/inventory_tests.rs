@@ -143,7 +143,7 @@ fn opaque_forwarding_preserves_fresh_empty_and_unmaterialized_records() {
     .unwrap();
     let library = check_module("library", &source, &[], crate::Limits::default()).unwrap();
     let source = parser::parse_strict(concat!(
-        "use library Pair, Address, make, lazy, identity\n",
+        "library use Pair, Address, make, lazy, identity\n",
         "made() Pair: return identity(Pair, make())\n",
         "rebuilt(address Address) Pair: return identity(Pair, lazy(address))\n",
     ))

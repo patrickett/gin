@@ -63,7 +63,7 @@ fn a_build_says_which_call_left_a_constant_without_a_value() {
     .unwrap();
     std::fs::write(
         root.join("main.gin"),
-        "use app.size width\n\ntop := width('x')\n\n#entry\nstart() in 0 to 255: top\n",
+        "app.size use width\n\ntop := width('x')\n\n#entry\nstart() in 0 to 255: top\n",
     )
     .unwrap();
     std::fs::write(
@@ -95,7 +95,7 @@ fn a_build_says_which_call_with_known_arguments_stops() {
     .unwrap();
     std::fs::write(
         root.join("main.gin"),
-        "use app.size width\n\nf(n in 0 to 9) in 0 to 99: n + width('x')\n",
+        "app.size use width\n\nf(n in 0 to 9) in 0 to 99: n + width('x')\n",
     )
     .unwrap();
     std::fs::write(

@@ -3,7 +3,7 @@ Token has number in 0 to 16
 Element is .Empty or .Token(Token)
 
 consume(value Token):
-    Token(number) := value
+    value is Token(number)
     return
 
 consume_element(value Element):

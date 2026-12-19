@@ -43,15 +43,15 @@ fn heterogeneous_sequences_keep_each_position_type_and_origin() {
     let library = library();
     for (returned, expected) in [("left_number", "second"), ("right_number", "first")] {
         let client = format!(
-            "use library.sequences swap_mixed
+            "library.sequences use swap_mixed
 Left has number in 0 to 16
 Right has number in 0 to 16
 observe(first in 0 to 16, second in 0 to 16) in 0 to 16 and = {expected}:
     pair: swap_mixed(Left, Right, (Left(number: first), Right(number: second)))
     left: pair.0
     right: pair.[1]
-    Right(left_number) := left
-    Left(right_number) := right
+    left is Right(left_number)
+    right is Left(right_number)
     return {returned}
 "
         );
@@ -119,7 +119,7 @@ fn sequence_metadata_is_structural_not_an_array_or_nominal_schema() {
 fn singleton_sequence_is_not_ordinary_parenthesis_grouping() {
     let library = library();
     let client = "
-use library.sequences singleton, take_one
+library.sequences use singleton, take_one
 Marker has
 roundtrip(value Marker) Marker:
     one: singleton(Marker, value)
@@ -131,7 +131,7 @@ roundtrip(value Marker) Marker:
         "bad(element Type, value element) element: return (value,)\n",
     ] {
         assert_eq!(
-            check("bad.group", text, &[]).unwrap_err(),
+            check("refused.group", text, &[]).unwrap_err(),
             SourceCheckError::Type
         );
     }
@@ -148,7 +148,7 @@ fn dot_and_bracket_access_cannot_consume_the_same_position_twice() {
 "
         );
         assert_eq!(
-            check("bad.repeat", &text, &[]).unwrap_err(),
+            check("refused.repeat", &text, &[]).unwrap_err(),
             SourceCheckError::UseAfterMove
         );
     }
@@ -162,12 +162,12 @@ bad(element Type, values (element, element)) (element, element):
     return values
 ";
     assert_eq!(
-        check("bad.partial", partial, &[]).unwrap_err(),
+        check("refused.partial", partial, &[]).unwrap_err(),
         SourceCheckError::UseAfterMove
     );
     let lost = "bad(element Type, values (element, element)) element: return values.[0]\n";
     assert_eq!(
-        check("bad.lost", lost, &[]).unwrap_err(),
+        check("refused.lost", lost, &[]).unwrap_err(),
         SourceCheckError::Unconsumed
     );
 }
@@ -179,19 +179,19 @@ fn positional_bounds_and_call_arity_are_not_inferred_by_flattening() {
         "bad(element Type, values (element, element)) element: return values.[2]\n",
     ] {
         assert_eq!(
-            check("bad.bounds", text, &[]).unwrap_err(),
+            check("refused.bounds", text, &[]).unwrap_err(),
             SourceCheckError::Type
         );
     }
     let library = library();
     let wrong_call = "
-use library.sequences swap
+library.sequences use swap
 Marker has
 bad(first Marker, second Marker) (Marker, Marker):
     return swap(Marker, first, second)
 ";
     assert_eq!(
-        check("bad.call", wrong_call, &[&library]).unwrap_err(),
+        check("refused.call", wrong_call, &[&library]).unwrap_err(),
         SourceCheckError::Type
     );
 }
@@ -208,7 +208,7 @@ run: return accept(())
         "bad (): return ((),)\n",
     ] {
         assert_eq!(
-            check("bad.unit", text, &[]).unwrap_err(),
+            check("refused.unit", text, &[]).unwrap_err(),
             SourceCheckError::Type
         );
     }
@@ -225,7 +225,7 @@ swap(element Type, values [element; 2]) [element; 2]:
     check("app.arrays", text, &[]).unwrap();
     let repeat = text.replace("values.[1]", "values.[0]");
     assert_eq!(
-        check("bad.arrays", &repeat, &[]).unwrap_err(),
+        check("refused.arrays", &repeat, &[]).unwrap_err(),
         SourceCheckError::UseAfterMove
     );
 }
@@ -246,7 +246,7 @@ bad(element Type, values ((element,),)) element:
     return values.0.0
 ";
     assert_eq!(
-        check("bad.nested_base", chain, &[]).unwrap_err(),
+        check("refused.nested_base", chain, &[]).unwrap_err(),
         SourceCheckError::Unsupported
     );
 }
@@ -258,7 +258,7 @@ bad(element Type, values (element, element), index in 0 to 1) element:
     return values.[index]
 ";
     assert_eq!(
-        check("bad.unknown", text, &[]).unwrap_err(),
+        check("refused.unknown", text, &[]).unwrap_err(),
         SourceCheckError::Unsupported
     );
 }
@@ -276,7 +276,7 @@ fn bracket_arrays_and_parenthesized_sequences_are_distinct_types() {
         ),
     ] {
         assert_eq!(
-            check("bad.distinct", text, &[]).unwrap_err(),
+            check("refused.distinct", text, &[]).unwrap_err(),
             SourceCheckError::Type
         );
     }
@@ -289,7 +289,7 @@ fn unit_does_not_dispose_of_owned_or_scalar_containers() {
         "bad:\n    pair: (1, 2)\n    first: pair.0\n    again: pair.[0]\n    return ()\n",
     ] {
         assert_eq!(
-            check("bad.ending", text, &[]).unwrap_err(),
+            check("refused.ending", text, &[]).unwrap_err(),
             SourceCheckError::Unconsumed
         );
     }
@@ -299,7 +299,7 @@ fn unit_does_not_dispose_of_owned_or_scalar_containers() {
 fn generic_unpacking_explicitly_consumes_the_whole_container() {
     let library = library();
     let text = "
-use library.sequences take_one
+library.sequences use take_one
 run: return take_one((), ((),))
 ";
     check("app.explicit_unpack", text, &[&library]).unwrap();
@@ -314,11 +314,11 @@ Secret(element) has
 make(element Type, first element, second element) Secret(element):
     return Secret(value: (first, second))
 take(element Type, secret Secret(element)) (element, element):
-    Secret(value) := secret
+    secret is Secret(value)
     return value
 ";
     let library = check("library.private_sequences", text, &[]).unwrap();
-    let imports = "use library.private_sequences Secret, make, take\nMarker has\n";
+    let imports = "library.private_sequences use Secret, make, take\nMarker has\n";
     let allowed = format!(
         "{imports}
 roundtrip(first Marker, second Marker) (Marker, Marker):
@@ -335,7 +335,7 @@ roundtrip(first Marker, second Marker) (Marker, Marker):
         concat!(
             "bad(first Marker, second Marker) (Marker, Marker):\n",
             "    secret: make(Marker, first, second)\n",
-            "    Secret(value) := secret\n",
+            "    secret is Secret(value)\n",
             "    return value\n",
         ),
     ] {

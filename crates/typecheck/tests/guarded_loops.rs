@@ -76,7 +76,7 @@ fn a_loop_that_may_not_run_is_still_a_world_without_it() {
 fn a_pass_that_moves_an_outer_owner_fails_when_a_second_pass_is_possible() {
     let source = |range: &str| {
         format!(
-            "Res has v in 0 to 9\nmake() Res: return Res(v: 1)\neat(r Res):\n  Res(v) := r\n  return\nf(n in {range}):\n  r: make()\n  for i in 0 to n do\n    eat(r)\n  return\n"
+            "Res has v in 0 to 9\nmake() Res: return Res(v: 1)\neat(r Res):\n  r is Res(v)\n  return\nf(n in {range}):\n  r: make()\n  for i in 0 to n do\n    eat(r)\n  return\n"
         )
     };
     // Up to two passes: the second would use `r` after it was moved.

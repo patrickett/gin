@@ -23,7 +23,7 @@ FreeView has
 look(c ref Cell): return
 poke(c mut Cell): return
 eat(c Cell):
-  Cell(x) := c
+  c is Cell(x)
   return
 ";
 
@@ -85,7 +85,7 @@ fn a_view_can_be_built_from_a_handle_held_in_a_local() {
 #[test]
 fn a_view_can_be_taken_apart_and_its_borrow_used() {
     accepts(&go(
-        "v: View(data: ref c, n: 1)\nView(d, n) := v\nlook(d)\nlook(c)\n",
+        "v: View(data: ref c, n: 1)\nv is View(d, n)\nlook(d)\nlook(c)\n",
     ));
 }
 
@@ -151,7 +151,7 @@ fn a_handle_moves_into_a_view() {
 #[test]
 fn a_live_view_keeps_its_source_borrowed() {
     rejects(
-        &go_held("v: View(data: ref c, n: 1)\neat(c)\nView(d, n) := v\n"),
+        &go_held("v: View(data: ref c, n: 1)\neat(c)\nv is View(d, n)\n"),
         SourceCheckError::BorrowConflict,
     );
     rejects(
@@ -195,7 +195,7 @@ fn dropping_the_view_ends_the_loan() {
         "{BASE}go(flag in 0 to 1):\n  c: Cell(x: 3)\n  poke(c)\n  when flag = 0 then\n    v: MutView(data: mut c)\n  poke(c)\n  eat(c)\n  return\n"
     ));
     // Moving the view into another block's name does not extend the loan past that name.
-    accepts(&go("v: View(data: ref c, n: 1)\nView(d, n) := v\n"));
+    accepts(&go("v: View(data: ref c, n: 1)\nv is View(d, n)\n"));
 }
 
 #[test]
@@ -248,7 +248,7 @@ fn a_borrowed_parameter_is_never_lent_to_a_view_field_implicitly() {
 #[test]
 fn a_view_cannot_be_stored_where_it_outlives_its_source() {
     let source = format!(
-        "{BASE}go(flag in 0 to 1):\n  a: Cell(x: 1)\n  outer: View(data: ref a, n: 0)\n  when flag = 0 then\n    inner: Cell(x: 2)\n    outer :: View(data: ref inner, n: 1)\n    eat(inner)\n  View(d, n) := outer\n  eat(a)\n  return\n"
+        "{BASE}go(flag in 0 to 1):\n  a: Cell(x: 1)\n  outer: View(data: ref a, n: 0)\n  when flag = 0 then\n    inner: Cell(x: 2)\n    outer :: View(data: ref inner, n: 1)\n    eat(inner)\n  outer is View(d, n)\n  eat(a)\n  return\n"
     );
     rejects(&source, SourceCheckError::BorrowEscape);
     let into_parameter = format!(
@@ -260,7 +260,7 @@ fn a_view_cannot_be_stored_where_it_outlives_its_source() {
 #[test]
 fn a_view_may_be_passed_to_a_function() {
     let source = format!(
-        "{BASE}use_view(v View):\n  View(d, n) := v\n  look(d)\n  return\n\
+        "{BASE}use_view(v View):\n  v is View(d, n)\n  look(d)\n  return\n\
          peek(v ref View): return\n\
          go(flag in 0 to 1):\n  c: Cell(x: 3)\n  poke(c)\n  when flag = 0 then\n    v: View(data: ref c, n: 1)\n    peek(v)\n    use_view(v)\n  eat(c)\n  return\n"
     );

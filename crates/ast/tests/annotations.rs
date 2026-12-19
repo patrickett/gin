@@ -106,6 +106,7 @@ fn file(kind: u8, parameter: bool) -> SourceFile {
     }
     let item = at(&mut spans, Item::Binding(Box::new(binding)), 0..text.len());
     SourceFile {
+        name: None,
         symbols: Default::default(),
         text: text.into(),
         span_table: spans,
@@ -223,6 +224,7 @@ fn duplicate_refinements_retain_occurrence_order() {
 #[test]
 fn duplicate_annotations_keep_distinct_source_occurrences() {
     let mut file = SourceFile {
+        name: None,
         symbols: Default::default(),
         text: "x Int\nx Int".into(),
         span_table: SpanTable::new(),

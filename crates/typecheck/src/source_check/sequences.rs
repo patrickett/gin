@@ -714,12 +714,12 @@ mod tests {
             check_module("library", &library_source, &[], crate::Limits::default()).unwrap();
         drop(library_source);
         let prefix = concat!(
-            "use library Big, Flag, Box, opaque, make\n",
+            "library use Big, Flag, Box, opaque, make\n",
             "observe() (Flag, [Big; 1], (Big,)):\n",
             "  wide: make()\n",
             "  carried: opaque((Big, [Big; 1], (Big,)), wide)\n",
             "  boxed: Box(value: carried)\n",
-            "  Box(values) := boxed\n",
+            "  boxed is Box(values)\n",
             "  value: values.0\n",
             "  array: values.[1]\n",
             "  nested: values.2\n",
@@ -765,10 +765,10 @@ mod tests {
             let bindings = concat!(
                 "  wide: make()\n",
                 "  boxed: Box(value: wide)\n",
-                "  Box(values) := boxed\n",
+                "  boxed is Box(values)\n",
             );
             let prefix = format!(
-                "use library Big, Flag, Box, make\nobserve() Flag:\n\
+                "library use Big, Flag, Box, make\nobserve() Flag:\n\
                  {bindings}{extraction}  seen Flag: when value is\n    .A then .Seen\n    .B then .Seen\n"
             );
             let source = parser::parse_strict(&format!("{prefix}  return seen\n")).unwrap();

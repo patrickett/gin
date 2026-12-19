@@ -5,9 +5,9 @@
 #include <tree_sitter/parser.h>
 
 enum TokenType {
-  NEWLINE, UNTERMINATED_STRING, ERROR_RECOVERY, IMPORT_NEWLINE, INDENT, DEDENT,
+  NEWLINE, UNTERMINATED_STRING, ERROR_RECOVERY, INDENT, DEDENT,
   PRIVATE_INDENT,
-  RETURN_END, WHEN_ARM_END, EMPTY_HAS_END,
+  RETURN_END, WHEN_ARM_END, EMPTY_HAS_END, CALL_OPEN,
 };
 
 enum { INDENT_DEPTH_MAX = 128 };
@@ -15,6 +15,8 @@ enum { INDENT_DEPTH_MAX = 128 };
 typedef struct {
   uint16_t indents[INDENT_DEPTH_MAX];
   uint16_t depth;
+  /* The column the current line's first token starts at, after a NEWLINE or an INDENT. */
+  uint32_t line_column;
 } Scanner;
 
 void *tree_sitter_gin_external_scanner_create() {
@@ -31,12 +33,12 @@ void tree_sitter_gin_external_scanner_destroy(void *payload) {
 unsigned tree_sitter_gin_external_scanner_serialize(void *payload,
                                                   char *buffer) {
   const Scanner *scanner = payload;
-  const unsigned size = sizeof(scanner->depth) +
-                        scanner->depth * sizeof(scanner->indents[0]);
+  const unsigned indents = scanner->depth * sizeof(scanner->indents[0]);
   memcpy(buffer, &scanner->depth, sizeof(scanner->depth));
-  memcpy(buffer + sizeof(scanner->depth), scanner->indents,
-         scanner->depth * sizeof(scanner->indents[0]));
-  return size;
+  memcpy(buffer + sizeof(scanner->depth), scanner->indents, indents);
+  memcpy(buffer + sizeof(scanner->depth) + indents, &scanner->line_column,
+         sizeof(scanner->line_column));
+  return sizeof(scanner->depth) + indents + sizeof(scanner->line_column);
 }
 
 void tree_sitter_gin_external_scanner_deserialize(void *payload,
@@ -49,12 +51,14 @@ void tree_sitter_gin_external_scanner_deserialize(void *payload,
     return;
   uint16_t depth;
   memcpy(&depth, buffer, sizeof(depth));
+  const unsigned indents = depth * sizeof(scanner->indents[0]);
   if (depth == 0 || depth > INDENT_DEPTH_MAX ||
-      length != sizeof(depth) + depth * sizeof(scanner->indents[0]))
+      length != sizeof(depth) + indents + sizeof(scanner->line_column))
     return;
   scanner->depth = depth;
-  memcpy(scanner->indents, buffer + sizeof(depth),
-         depth * sizeof(scanner->indents[0]));
+  memcpy(scanner->indents, buffer + sizeof(depth), indents);
+  memcpy(&scanner->line_column, buffer + sizeof(depth) + indents,
+         sizeof(scanner->line_column));
 }
 
 bool tree_sitter_gin_external_scanner_scan(void *payload, TSLexer *lexer,
@@ -62,6 +66,18 @@ bool tree_sitter_gin_external_scanner_scan(void *payload, TSLexer *lexer,
   Scanner *scanner = payload;
   if (scanner == NULL || valid_symbols[ERROR_RECOVERY])
     return false;
+
+  if (valid_symbols[CALL_OPEN]) {
+    while (lexer->lookahead == ' ' || lexer->lookahead == '\t')
+      lexer->advance(lexer, true);
+    if (lexer->lookahead == '(' &&
+        lexer->get_column(lexer) != scanner->line_column) {
+      lexer->advance(lexer, false);
+      lexer->mark_end(lexer);
+      lexer->result_symbol = CALL_OPEN;
+      return true;
+    }
+  }
 
   if (valid_symbols[UNTERMINATED_STRING] &&
       (lexer->lookahead == '\n' || lexer->eof(lexer))) {
@@ -116,6 +132,7 @@ bool tree_sitter_gin_external_scanner_scan(void *payload, TSLexer *lexer,
       !lexer->eof(lexer)) {
     scanner->indents[scanner->depth++] = column;
     lexer->mark_end(lexer);
+    scanner->line_column = lexer->get_column(lexer);
     lexer->result_symbol = valid_symbols[PRIVATE_INDENT] ? PRIVATE_INDENT : INDENT;
     return true;
   }
@@ -123,11 +140,8 @@ bool tree_sitter_gin_external_scanner_scan(void *payload, TSLexer *lexer,
   if (!newline)
     return false;
   lexer->mark_end(lexer);
-  if (valid_symbols[IMPORT_NEWLINE] && column > 0 && !lexer->eof(lexer)) {
-    lexer->result_symbol = IMPORT_NEWLINE;
-    return true;
-  }
   if (valid_symbols[NEWLINE]) {
+    scanner->line_column = lexer->get_column(lexer);
     lexer->result_symbol = NEWLINE;
     return true;
   }

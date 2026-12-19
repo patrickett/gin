@@ -22,7 +22,7 @@ Wrapped(element has Release) has
     value element
 
     release(self):
-        Wrapped(value) := self
+        self is Wrapped(value)
         element.release(value)
         return
 

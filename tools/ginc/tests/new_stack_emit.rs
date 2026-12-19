@@ -252,7 +252,7 @@ fn a_two_module_package_emits_one_mlir_module_per_gin_module() {
     let directory = package(&[
         (
             "main.gin",
-            "use app.util id\nwrapped(x in 0 to 16) in 0 to 16: return id(x)\n",
+            "app.util use id\nwrapped(x in 0 to 16) in 0 to 16: return id(x)\n",
         ),
         (
             "util/util.gin",
@@ -305,7 +305,7 @@ fn a_package_with_an_unlowerable_body_fails_closed() {
 
 #[test]
 fn package_emission_reports_check_failures_without_emitting() {
-    let directory = package(&[("main.gin", "use app.util missing\n")]);
+    let directory = package(&[("main.gin", "app.util use missing\n")]);
     let output = command(directory.path()).output().unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(!String::from_utf8_lossy(&output.stdout).contains("```mlir"));
@@ -328,7 +328,7 @@ const UTIL: &str = "five() in 0 to 16: return 5\nid(x in 0 to 16) in 0 to 16: re
 #[test]
 fn a_two_module_package_links_into_an_executable_with_the_entry_status() {
     let main = support::exiting(
-        "use app.util id\nuse app.util five\n#entry\nstart() in 0 to 16: return id(five())\n",
+        "app.util use id\napp.util use five\n#entry\nstart() in 0 to 16: return id(five())\n",
     );
     let directory = package(&[("main.gin", &main), ("util/util.gin", UTIL)]);
     let program = directory.path().join("program");
@@ -342,7 +342,7 @@ fn a_two_module_package_links_into_an_executable_with_the_entry_status() {
 fn the_system_starts_the_entry_itself_with_the_arguments() {
     let directory = package(&[(
         "main.gin",
-        "use os.process Process\n\n#entry\nstart(process Process):\n    count: process.count\n    words: process.arguments\n    environment: process.environment\n    status in 0 to 255: when words = 0 or environment = 0 then 255 else count % 256\n    process.exit(status)\n",
+        "os.process use Process\n\n#entry\nstart(process Process):\n    count: process.count\n    words: process.arguments\n    environment: process.environment\n    status in 0 to 255: when words = 0 or environment = 0 then 255 else count % 256\n    process.exit(status)\n",
     )]);
     let program = directory.path().join("program");
     let output = exe_command(directory.path(), &program).output().unwrap();
@@ -463,7 +463,7 @@ fn an_entry_outside_the_root_module_is_rejected() {
     let directory = package(&[
         (
             "main.gin",
-            "use app.util five\n#entry\nstart() in 0 to 16: return five()\n",
+            "app.util use five\n#entry\nstart() in 0 to 16: return five()\n",
         ),
         ("util/util.gin", "#entry\nfive() in 0 to 16: return 5\n"),
     ]);
@@ -567,7 +567,7 @@ fn a_call_into_another_module_with_known_arguments_leaves_no_call_or_declaration
     let directory = package(&[
         (
             "main.gin",
-            "use app.util id\nuse app.util five\n\
+            "app.util use id\napp.util use five\n\
              answer() in 0 to 16: return id(five())\n",
         ),
         ("util/util.gin", UTIL),
@@ -650,7 +650,7 @@ fn a_mut_call_into_another_module_declares_the_extra_result() {
     let directory = package(&[
         (
             "main.gin",
-            "use app.util reset\nf(a in 0 to 9) in 0 to 9:\n  n in 0 to 9: a\n  reset(n)\n  return n\n",
+            "app.util use reset\nf(a in 0 to 9) in 0 to 9:\n  n in 0 to 9: a\n  reset(n)\n  return n\n",
         ),
         (
             "util/util.gin",
@@ -939,7 +939,7 @@ fn a_for_loop_carries_a_record_and_its_invariant_gives_the_total_effect() {
     assert!(!command(&path).output().unwrap().status.success());
 }
 
-const SLOTTED_ARRAY: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    as_num(self) in 0 to 255: self\nBag has\n    storage [Byte; 8]\n\n    new() Self: return Self(storage: [0 as Byte; 8])\n\n    get(self ref, index in 0 to 7) Byte: return self.storage.[index]\n\n    put(self mut, index in 0 to 7, value Byte):\n        self.storage.[index] :: value\n        return\n\n    release(self):\n        Bag(storage) := self\n        return\n\n#entry\nstart() in 0 to 255:\n    b: Bag.new\n    b.put(3, 42 as Byte)\n    v: b.get(3)\n    b.release\n    return v.as_num\n";
+const SLOTTED_ARRAY: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    as_num(self) in 0 to 255: self\nBag has\n    storage [Byte; 8]\n\n    new() Self: return Self(storage: [0 as Byte; 8])\n\n    get(self ref, index in 0 to 7) Byte: return self.storage.[index]\n\n    put(self mut, index in 0 to 7, value Byte):\n        self.storage.[index] :: value\n        return\n\n    release(self):\n        self is Bag(storage)\n        return\n\n#entry\nstart() in 0 to 255:\n    b: Bag.new\n    b.put(3, 42 as Byte)\n    v: b.get(3)\n    b.release\n    return v.as_num\n";
 
 const SLOTTED_RECORD: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    as_num(self) in 0 to 255: self\n#unrestricted\nWide has\n    a0 in 0 to 1000\n    a1 in 0 to 1000\n    a2 in 0 to 1000\n    a3 in 0 to 1000\n    a4 in 0 to 1000\n    a5 in 0 to 1000\n    a6 in 0 to 1000\n    a7 in 0 to 1000\n    a8 in 0 to 1000\n    a9 in 0 to 1000\n    a10 in 0 to 1000\n    a11 in 0 to 1000\n    a12 in 0 to 1000\n    a13 in 0 to 1000\n    a14 in 0 to 1000\n    a15 in 0 to 1000\n    a16 in 0 to 1000\n    a17 in 0 to 1000\n    a18 in 0 to 1000\n    a19 in 0 to 1000\n\nmake(x in 0 to 100) Wide: return Wide(a0: x + 0, a1: x + 1, a2: x + 2, a3: x + 3, a4: x + 4, a5: x + 5, a6: x + 6, a7: x + 7, a8: x + 8, a9: x + 9, a10: x + 10, a11: x + 11, a12: x + 12, a13: x + 13, a14: x + 14, a15: x + 15, a16: x + 16, a17: x + 17, a18: x + 18, a19: x + 19)\n\ntotal(w ref Wide) in 0 to 2000: return w.a0 + w.a19\n\nbump(w mut Wide):\n    w.a5 :: 7\n    return\n\n#entry\nmain in 0 to 255:\n    w: make(3)\n    bump(w)\n    return (total(w) + w.a5 + w.a6) % 256\n";
 
@@ -1020,7 +1020,7 @@ fn a_record_wider_than_the_registers_round_trips_through_a_slot() {
     assert_eq!(run_status(small), Some(9));
 }
 
-const SLOT_OWNER: &str = "#unrestricted\nByte is in 0 to 255\n#unrestricted\nAddress is in 0 to 18446744073709551615\nByte has\n    as_num(self) in 0 to 255: self\nBag has\n    storage [Byte; 8]\n\n    new() Self: return Self(storage: [0 as Byte; 8])\n\n    get(self ref, index in 0 to 7) Byte: return self.storage.[index]\n\n    put(self mut, index in 0 to 7, value Byte):\n        self.storage.[index] :: value\n        return\n\n    view(self ref) ref [Byte; 8]: return ref self.storage\n\n    release(self):\n        Bag(storage) := self\n        return\n\n";
+const SLOT_OWNER: &str = "#unrestricted\nByte is in 0 to 255\n#unrestricted\nAddress is in 0 to 18446744073709551615\nByte has\n    as_num(self) in 0 to 255: self\nBag has\n    storage [Byte; 8]\n\n    new() Self: return Self(storage: [0 as Byte; 8])\n\n    get(self ref, index in 0 to 7) Byte: return self.storage.[index]\n\n    put(self mut, index in 0 to 7, value Byte):\n        self.storage.[index] :: value\n        return\n\n    view(self ref) ref [Byte; 8]: return ref self.storage\n\n    release(self):\n        self is Bag(storage)\n        return\n\n";
 
 /// The address of a slotted value is a loan on its owner: a view of the owned array cannot outlive
 /// it (used after the owner ends, or returned out of the function that owns it), and the owner

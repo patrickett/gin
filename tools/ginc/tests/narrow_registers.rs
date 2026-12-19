@@ -202,7 +202,7 @@ fn a_call_into_another_module_passes_numbers_as_the_callee_takes_them() {
     .unwrap();
     std::fs::write(
         root.join("main.gin"),
-        "use app.util difference\n\
+        "app.util use difference\n\
          differ(n in 0 to 9) in 0 to 255:\n\
          \x20   d := difference(n * 28 - 128, 255 - n * 28)\n\
          \x20   (d + 383) / 3\n",

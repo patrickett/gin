@@ -67,7 +67,7 @@ fn a_returned_borrow_mutates_the_original_array_element() {
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn a_returned_borrow_preserves_its_address_across_a_module_boundary() {
     let (library, main) = MAIN.split_once("set_first").unwrap();
-    let main = format!("use app.cells Cell, first\n\nset_first{main}");
+    let main = format!("app.cells use Cell, first\n\nset_first{main}");
     runs_package(&main, Some(library), 42);
 }
 

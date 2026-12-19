@@ -53,6 +53,6 @@ pub fn exiting(source: &str) -> String {
     };
     let newline = if after.ends_with('\n') { "" } else { "\n" };
     format!(
-        "use os.process Process\n{before}{after}{newline}\n#entry\nenter(process Process): process.exit({call})\n"
+        "os.process use Process\n{before}{after}{newline}\n#entry\nenter(process Process): process.exit({call})\n"
     )
 }

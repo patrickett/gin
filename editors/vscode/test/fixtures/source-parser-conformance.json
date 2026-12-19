@@ -10,8 +10,13 @@
     "accepted": true
   },
   {
-    "name": "source-first imports",
-    "source": "use core.string Text as Label, parse\nuse '../café' as module\nThing is Int\n",
+    "name": "a module's names taken with use",
+    "source": "core.string use Label: Text, parse\ncore.memory.pointer use Address, Pointer\nThing is Int\n",
+    "accepted": true
+  },
+  {
+    "name": "a value taken apart with is",
+    "source": "main:\n    p is (a, b)\n    p is Pair(left, right)\n    left\n",
     "accepted": true
   },
   {
@@ -20,8 +25,8 @@
     "accepted": true
   },
   {
-    "name": "incomplete import",
-    "source": "use\n",
+    "name": "use with no module",
+    "source": "use Text\n",
     "accepted": false
   },
   {

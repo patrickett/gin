@@ -68,10 +68,10 @@ fn a_field_of_a_ref_or_owned_record_cannot_be_assigned() {
 #[test]
 fn a_field_assignment_updates_what_is_known_of_that_field_only() {
     let source =
-        format!("{P}f() in 5 to 5:\n  p: P(x: 1, y: 2)\n  p.x :: 5\n  P(x, y) := p\n  return x\n");
+        format!("{P}f() in 5 to 5:\n  p: P(x: 1, y: 2)\n  p.x :: 5\n  p is P(x, y)\n  return x\n");
     assert!(check(&source).is_ok(), "{:?}", check(&source));
     let other =
-        format!("{P}f() in 2 to 2:\n  p: P(x: 1, y: 2)\n  p.x :: 5\n  P(x, y) := p\n  return y\n");
+        format!("{P}f() in 2 to 2:\n  p: P(x: 1, y: 2)\n  p.x :: 5\n  p is P(x, y)\n  return y\n");
     assert!(check(&other).is_ok(), "{:?}", check(&other));
 }
 
@@ -112,7 +112,7 @@ make() Res: return Res(v: 1)
 fn a_linear_value_cannot_be_overwritten() {
     let field = format!("{RES}f(o mut Outer):\n  o.inner :: make()\n  return\n");
     assert_eq!(check(&field), Err(SourceCheckError::OverwriteLinear));
-    let local = format!("{RES}f():\n  r: make()\n  r :: make()\n  Res(v) := r\n  return\n");
+    let local = format!("{RES}f():\n  r: make()\n  r :: make()\n  r is Res(v)\n  return\n");
     assert_eq!(check(&local), Err(SourceCheckError::OverwriteLinear));
     // The plain number beside the linear field is still assignable.
     let number = format!("{RES}f(o mut Outer):\n  o.n :: 3\n  return\n");
@@ -156,11 +156,11 @@ fn a_copy_of_an_unrestricted_record_is_not_changed_by_writing_to_the_original() 
 fn a_call_that_borrows_mut_makes_the_caller_forget_the_place() {
     let source = format!("{P}poke(p mut P):\n  p.x :: 3\n  return\n");
     let known = format!(
-        "{source}f() in 0 to 9:\n  p: P(x: 1, y: 2)\n  poke(p)\n  P(x, y) := p\n  return x\n"
+        "{source}f() in 0 to 9:\n  p: P(x: 1, y: 2)\n  poke(p)\n  p is P(x, y)\n  return x\n"
     );
     assert!(check(&known).is_ok(), "{:?}", check(&known));
     let assumed = format!(
-        "{source}f() in 1 to 1:\n  p: P(x: 1, y: 2)\n  poke(p)\n  P(x, y) := p\n  return x\n"
+        "{source}f() in 1 to 1:\n  p: P(x: 1, y: 2)\n  poke(p)\n  p is P(x, y)\n  return x\n"
     );
     assert!(check(&assumed).is_err(), "x may have changed");
 }
@@ -184,7 +184,7 @@ f() in 0 to 9:
 #[test]
 fn a_shared_borrow_does_not_make_the_caller_forget() {
     let source = format!(
-        "{P}look(p ref P): return\nf() in 1 to 1:\n  p: P(x: 1, y: 2)\n  look(p)\n  P(x, y) := p\n  return x\n"
+        "{P}look(p ref P): return\nf() in 1 to 1:\n  p: P(x: 1, y: 2)\n  look(p)\n  p is P(x, y)\n  return x\n"
     );
     assert!(check(&source).is_ok(), "{:?}", check(&source));
 }
@@ -198,7 +198,7 @@ C has
     self.n :: 7
     return
   eat(self):
-    C(n) := self
+    self is C(n)
     return
 ";
     let source = format!("{methods}go():\n  c: C(n: 1)\n  c.set\n  c.eat\n  return\n");

@@ -15,38 +15,23 @@
     "valid": false
   },
   {
-    "name": "imports",
-    "source": "use 'sample' Int, Byte\nuse self Bool\nuse Bool\n",
+    "name": "a module's names taken with use",
+    "source": "core.memory.pointer use Address, Pointer\ncore.memory.slot use Empty\nlib.util use fiver: five, Six\nmain: app.math.double(lib.util.five())\n",
     "valid": true
   },
   {
-    "name": "module namespace imports",
-    "source": "use package.math\nuse package.stats as stats\nmain: math.answer\n",
+    "name": "a value taken apart with is",
+    "source": "main:\n    p is (a, b)\n    p is Pair(left, right)\n    slot is .Full(v)\n    domain of Byte is lower to _upper\n    left\n",
     "valid": true
   },
   {
-    "name": "source first import selections",
-    "source": "use package.math add, sub as subtract\nuse '../math' add, sub\n",
+    "name": "a line taking a module's names follows a statement",
+    "source": "main: f\nm use x\n",
     "valid": true
   },
   {
-    "name": "indented import selections",
-    "source": "use package.math\n    add\n    sub as subtract\nmain: add\n",
-    "valid": true
-  },
-  {
-    "name": "obsolete parenthesized dependency imports",
-    "source": "use package.math.(add, sub)\n",
-    "valid": false
-  },
-  {
-    "name": "obsolete parenthesized local imports",
-    "source": "use '../math'.(add, sub)\n",
-    "valid": false
-  },
-  {
-    "name": "obsolete dotted local export imports",
-    "source": "use '../math'.add\n",
+    "name": "use follows the module it takes from",
+    "source": "use core.memory\n",
     "valid": false
   },
   {
@@ -57,11 +42,6 @@
   {
     "name": "bracket literals",
     "source": "empty := []\nelements := [1, 2, 3]\nrepeated := [0; 4]\n",
-    "valid": true
-  },
-  {
-    "name": "pointer annotations",
-    "source": "value Byte := 1\npointer @Byte := @value\nwrite(buf @Byte) Int: return 0\n",
     "valid": true
   },
   {
@@ -76,7 +56,7 @@
   },
   {
     "name": "compile-time queries",
-    "source": "f(value Int) Int: return value\narch := #target.arch\nsize := #size(@Byte)\nalign := #alignment(Byte)\nbits := #index_bits(Byte)\n",
+    "source": "f(value Int) Int: return value\narch := #target.arch\nsize := #size(Byte)\nalign := #alignment(Byte)\nbits := #index_bits(Byte)\n",
     "valid": true
   },
   {
@@ -158,7 +138,7 @@
   },
   {
     "name": "ordinary operator precedence",
-    "source": "result := a or b and c + d * e\nrange := a to b to c\naddress := @a + b\nnegative := -a + b\n",
+    "source": "result := a or b and c + d * e\nrange := a to b to c\nnegative := -a + b\n",
     "valid": true
   },
   {
@@ -187,12 +167,6 @@
     "valid": true
   },
   {
-    "name": "machine encoding declarations",
-    "source": "#machine(region)\nwrite(pointer @Byte, length Word)\n#machine(region)\nread(value Word) Word\n",
-    "valid": true,
-    "compiler": false
-  },
-  {
     "name": "removed assembly expression",
     "source": "write(): return #asm('spec')\n",
     "valid": false
@@ -205,7 +179,7 @@
   {
     "name": "record methods with range elements and destructuring",
     "valid": true,
-    "source": "Packet has Copy and Release\n    values Buffer(Byte)\n\n    --- Copies the input elements.\n    from_values(source [in Byte; count]) Self:\n        values: Buffer.with_capacity(Byte, count as Length)\n        for index in 0 to count\n            values.push(source.[index] as Byte)\n        return Self(values)\n\n    copy(self ref) Self: return Self(values: self.values.copy)\n\n    #infix('+')\n    merge(self own, other own Self) Self:\n        Packet(values) := self\n        Packet(values: right) := other\n        values.append(right)\n        return Self(values)\n\n    append(self mut, other own Self): return self.values.append(other.values)\n\nPrintable has render Packet\n"
+    "source": "Packet has Copy and Release\n    values Buffer(Byte)\n\n    --- Copies the input elements.\n    from_values(source [in Byte; count]) Self:\n        values: Buffer.with_capacity(Byte, count as Length)\n        for index in 0 to count\n            values.push(source.[index] as Byte)\n        return Self(values)\n\n    copy(self ref) Self: return Self(values: self.values.copy)\n\n    #infix('+')\n    merge(self own, other own Self) Self:\n        self is Packet(values)\n        other is Packet(values: right)\n        values.append(right)\n        return Self(values)\n\n    append(self mut, other own Self): return self.values.append(other.values)\n\nPrintable has render Packet\n"
   },
   {
     "name": "private blocks mix fields and methods",
@@ -345,16 +319,6 @@
   {
     "name": "unsupported double colon method definitions",
     "source": "Copy::release(self): return\n",
-    "valid": false
-  },
-  {
-    "name": "conditional branch imports",
-    "source": "main: when 1 = 1 then\n    use dev.tools as tools\n    tools.show_wireframe\nelse 7\n",
-    "valid": true
-  },
-  {
-    "name": "malformed conditional branch import",
-    "source": "main: when 0 = 1 then\n    use\nelse 7\n",
     "valid": false
   },
   {

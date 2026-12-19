@@ -1,8 +1,8 @@
 use ast::{
-    Annotation, Argument, Binding, Convention, DomainBase, Expr, Expression, GroupPath, Import,
-    ImportSource, Item, Parameter, Refinement, RefinementPredicate, ReturnStatement, SourceFile,
-    Span, SpanId, Spanned, Statement, TypeBody, TypeDeclaration, TypeDomain, TypeMember,
-    TypePrefixKind,
+    Annotation, Argument, Binding, Convention, DestructurePattern, DestructureStatement,
+    DomainBase, Expr, Expression, GroupPath, Item, Parameter, Refinement, RefinementPredicate,
+    ReturnStatement, SourceFile, Span, SpanId, Spanned, Statement, TypeBody, TypeDeclaration,
+    TypeDomain, TypeMember, TypePrefixKind,
 };
 
 enum Work<'a> {
@@ -113,8 +113,8 @@ fn private_fields_and_patterns_preserve_spans_through_edit_prefixes() {
         "    #private\n    item element\n",
         "    #private\n    #private\n    bound in 0 to 16\n",
         "take(value Parcel(element)) element:\n",
-        "    Parcel(item, bound) := value\n    return item\n",
-        "empty(value Marker):\n    Marker() := value\n    return\n",
+        "    value is Parcel(item, bound)\n    return item\n",
+        "empty(value Marker):\n    value is Marker()\n    return\n",
     );
     check_file(&parser::parse_strict(source).unwrap());
     for end in (0..=source.len()).filter(|end| source.is_char_boundary(*end)) {
@@ -229,11 +229,11 @@ fn header_claims_and_transitions_preserve_utf8_edit_prefixes_and_query_containme
 fn every_source_span_is_utf8_aligned_and_encloses_its_children() {
     let source = "\
 --| module
-use core.string.utf8 validate_utf8, folder.Name as renamed
-use '../café/文.gin' as module
-use Str as text, Str, Byte
-use self.primitive
-    Bool, Bool as Flag
+core.string.utf8 use validate_utf8, renamed: Name
+core.wen use module: cafe
+self use text: Str, Str, Byte
+self.primitive use (
+    Bool, Flag: Bool)
 Choice is Ready(Int) or Failed
 Box(element Type, count: 4) has value element, read(self) element: return self.value
 Box(element) has
@@ -266,7 +266,7 @@ fn recovered_nodes_and_insertion_points_stay_inside_their_parent_spans() {
         "value := (",
         "value :=\nnext := 2\n",
         "main:\n    when x is\n        Unsupported if guard then 1\n    return 2\n",
-        "use math\n    add as\nnext := 2\n",
+        "self use math\n    add as\nnext := 2\n",
         "Thing has\n    first Int\n    @bad\n    second Int\n",
         "Thing has\n    read(self):\n        value := receiver.\n        return value\n",
         "Alias is\nnext := 2\n",
@@ -280,9 +280,9 @@ fn recovered_nodes_and_insertion_points_stay_inside_their_parent_spans() {
 #[test]
 fn every_edit_prefix_keeps_navigable_utf8_aligned_syntax() {
     let source = "\
-use '../café/文.gin' as module
-use self.primitive Bool, folder.Name as renamed
-use Str as text, Byte
+core.wen use module: cafe
+self.primitive use Bool, renamed: Name
+self use text: Str, Byte
 Choice is Ready(Int) or Failed
 Box(element Type, count: 4) has value element, other Int
 Box(element) has
@@ -608,7 +608,7 @@ fn case_edit_prefixes_and_delimiter_mutations_remain_contained_and_queryable() {
         "    result := when slot is\n",
         "        Empty then None\n",
         "        .Full(value) then\n",
-        "            Empty := slot\n",
+        "            slot is Empty()\n",
         "            return when value is\n",
         "                Empty() then None\n",
         "                Full(inner) then Found(value: inner)\n",
@@ -791,7 +791,10 @@ fn check_file(file: &SourceFile) {
             }
             Item::Expression(expression) => work.push(Work::Expression(item.span_id, expression)),
             Item::Private => assert_eq!(check_span(file, item.span_id).extract(source), "private"),
-            Item::Import(import) => check_import(file, item.span_id, import),
+            Item::Destructure(destructure) => {
+                check_destructure(file, item.span_id, destructure);
+                work.push(Work::Expression(item.span_id, &destructure.value));
+            }
             Item::Type(declaration) => work.push(Work::Type(item.span_id, declaration)),
             Item::Entry => assert_eq!(check_span(file, item.span_id).extract(source), "#entry"),
             Item::Unchecked => {
@@ -834,27 +837,13 @@ fn check_file(file: &SourceFile) {
                 match &statement.value {
                     Statement::Destructure(pattern) => {
                         contained(file, statement.span_id, pattern.pattern.span_id);
-                        check_pattern(file, pattern.pattern.span_id, &pattern.pattern.value);
-                        contained(file, statement.span_id, pattern.operator.span_id);
-                        work.push(Work::Expression(statement.span_id, &pattern.value));
-                    }
-                    Statement::RangeDestructure(range) => {
-                        contained(file, statement.span_id, range.lower.span_id);
-                        contained(file, statement.span_id, range.to_keyword);
-                        contained(file, statement.span_id, range.upper.span_id);
-                        contained(file, statement.span_id, range.operator.span_id);
-                        assert_eq!(check_span(file, range.to_keyword).extract(&file.text), "to");
-                        ordered_ids(
+                        check_destructure_pattern(
                             file,
-                            &[
-                                range.lower.span_id,
-                                range.to_keyword,
-                                range.upper.span_id,
-                                range.operator.span_id,
-                                range.value.span_id,
-                            ],
+                            pattern.pattern.span_id,
+                            &pattern.pattern.value,
                         );
-                        work.push(Work::Expression(statement.span_id, &range.value));
+                        contained(file, statement.span_id, pattern.keyword);
+                        work.push(Work::Expression(statement.span_id, &pattern.value));
                     }
                     Statement::Assign(assign) => {
                         contained(file, statement.span_id, assign.place.span_id);
@@ -1289,48 +1278,38 @@ fn check_keyword(file: &SourceFile, parent: SpanId, keyword: SpanId, spelling: &
     assert_eq!(check_span(file, keyword).extract(&file.text), spelling);
 }
 
-fn check_import(file: &SourceFile, span: SpanId, import: &Import) {
-    ordered(file, &import.entries);
-    for entry in &import.entries {
-        contained(file, span, entry.span_id);
-        let value = &entry.value;
-        contained(file, entry.span_id, value.source.span_id);
-        match &value.source.value {
-            ImportSource::Path => {
-                let spelling = check_span(file, value.source.span_id).extract(&file.text);
-                assert!(spelling.starts_with('\''));
-                // Recovery can retain an unterminated quoted path at an edit prefix.
-            }
-            ImportSource::Module(path) => check_path(file, value.source.span_id, path),
-            ImportSource::Current(name) => check_name(file, value.source.span_id, name),
-        }
-        ordered(file, &value.members);
-        let mut previous = value.source.span_id;
-        for member in &value.members {
-            contained(file, entry.span_id, member.span_id);
-            ordered_ids(file, &[previous, member.span_id]);
-            previous = member.span_id;
-            check_path(file, member.span_id, &member.value.path);
-            if let Some(alias) = &member.value.alias {
-                check_name(file, member.span_id, alias);
-                ordered_ids(
-                    file,
-                    &[member.value.path.last().unwrap().span_id, alias.span_id],
-                );
-            }
-        }
-        if let Some(alias) = &value.alias {
-            check_name(file, entry.span_id, alias);
-            ordered_ids(file, &[previous, alias.span_id]);
-        }
-    }
+fn check_destructure(file: &SourceFile, span: SpanId, destructure: &DestructureStatement) {
+    contained(file, span, destructure.pattern.span_id);
+    contained(file, span, destructure.keyword);
+    contained(file, span, destructure.value.span_id);
+    ordered_ids(
+        file,
+        &[
+            destructure.value.span_id,
+            destructure.keyword,
+            destructure.pattern.span_id,
+        ],
+    );
+    check_destructure_pattern(
+        file,
+        destructure.pattern.span_id,
+        &destructure.pattern.value,
+    );
 }
 
-fn check_path(file: &SourceFile, parent: SpanId, path: &[ast::Name]) {
-    assert!(!path.is_empty());
-    ordered(file, path);
-    for name in path {
-        check_name(file, parent, name);
+fn check_destructure_pattern(file: &SourceFile, span: SpanId, pattern: &DestructurePattern) {
+    match pattern {
+        DestructurePattern::Case(pattern) => check_pattern(file, span, pattern),
+        DestructurePattern::Fields(fields) | DestructurePattern::Ends(fields) => {
+            contained(file, span, fields.binders.span_id);
+            for (binder, selector) in fields.binders.value.iter().zip(&fields.selectors) {
+                contained(file, fields.binders.span_id, binder.span_id);
+                if let Some(selector) = selector {
+                    contained(file, fields.binders.span_id, selector.span_id);
+                    ordered_ids(file, &[binder.span_id, selector.span_id]);
+                }
+            }
+        }
     }
 }
 

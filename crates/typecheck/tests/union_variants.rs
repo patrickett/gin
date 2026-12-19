@@ -273,7 +273,7 @@ fn a_qualified_variant_folds_at_compile_time() {
 fn an_imported_union_brings_its_variants() {
     let library = module(BOOL).unwrap();
     let client = "\
-use case.union Bool, to_number
+case.union use Bool, to_number
 
 yes() Bool: return Bool.True
 no() Bool: return .False
@@ -394,19 +394,19 @@ fn a_union_imported_along_two_paths_is_one_type() {
     };
     let left = check(
         "case.left",
-        "use case.union Mode, flip\nmake_loud() Mode: return Mode.Loud\n",
+        "case.union use Mode, flip\nmake_loud() Mode: return Mode.Loud\n",
         &[&base],
     )
     .unwrap();
     let right = check(
         "case.right",
-        "use case.union Mode, flip\nmake_quiet() Mode: return Mode.Quiet\n",
+        "case.union use Mode, flip\nmake_quiet() Mode: return Mode.Quiet\n",
         &[&base],
     )
     .unwrap();
     let joined = check(
         "case.joined",
-        "use case.union Mode, flip\nuse case.left make_loud\nuse case.right make_quiet\n\
+        "case.union use Mode, flip\ncase.left use make_loud\ncase.right use make_quiet\n\
          describe(mode Mode) in 0 to 1: when mode is\n    .Loud then 1\n    .Quiet then 0\n\
          answer() in 0 to 1: return describe(flip(make_loud())) + describe(make_quiet())\n",
         &[&base, &left, &right],

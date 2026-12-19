@@ -170,57 +170,224 @@ impl<'a> Checker<'a> {
 
     pub(super) fn import_names(
         &mut self,
+        module: &str,
+        count: usize,
         dependencies: &[&CheckedSourceModule],
         remaps: &[Dependency],
+        qualified: &[bool],
     ) -> DiagnosticResult<()> {
         let files = self.files;
-        for item in files.iter().flat_map(|file| &file.items) {
-            let Item::Import(import) = &item.value else {
+        for import in files.iter().flat_map(module_imports::module_imports) {
+            let span = import.span;
+            self.import_declaration(
+                &import,
+                &files[..count.min(files.len())],
+                module,
+                dependencies,
+                remaps,
+            )
+            .map_err(|error| self.failure(error, span))?;
+        }
+        for (slot, dependency) in dependencies.iter().enumerate() {
+            if !qualified[slot] {
                 continue;
-            };
-            self.import_declaration(item.span_id, import, dependencies, remaps)
-                .map_err(|error| self.failure(error, item.span_id))?;
+            }
+            self.import_qualified(dependency, &remaps[slot])
+                .map_err(SourceCheckFailure::from)?;
         }
         Ok(())
     }
 
+    /// Every declaration of a dependency by its full path, `core.memory.Region`, as a written
+    /// `core.memory.Region` reads it (see `module_imports::qualify`).
+    fn import_qualified(
+        &mut self,
+        dependency: &CheckedSourceModule,
+        remap: &Dependency,
+    ) -> Result<()> {
+        let module = &dependency.name;
+        for (name, export) in &dependency.exports {
+            self.charge_product(dependency.constants.len(), name.len() + 1)?;
+            if dependency.constants.iter().any(|(other, _)| other == name) {
+                continue;
+            }
+            let qualified = format!("{module}.{name}");
+            self.charge(qualified.len() + 1)?;
+            self.unique_symbol(&qualified)?;
+            match export {
+                Export::Type(index) => {
+                    self.module
+                        .type_names
+                        .push((qualified, remap.types[*index]));
+                }
+                Export::Function(index) => {
+                    self.import_unworked(&qualified, name, &dependency.unworked);
+                    self.module
+                        .function_names
+                        .push((qualified, remap.functions[*index]));
+                    // A method is found by its type's own name, `Pair.sum`, as the type's
+                    // values are what it is called on; one imported by name is there already.
+                    if name.contains('.')
+                        && !self
+                            .module
+                            .function_names
+                            .iter()
+                            .any(|(other, _)| other == name)
+                    {
+                        self.charge(name.len() + 1)?;
+                        self.unique_symbol(name)?;
+                        self.module
+                            .function_names
+                            .push((name.clone(), remap.functions[*index]));
+                    }
+                }
+            }
+        }
+        for (name, _) in &dependency.constants {
+            let qualified = format!("{module}.{name}");
+            self.charge(qualified.len() + 1)?;
+            self.import_constant(&qualified, name, &dependency.constants)?;
+        }
+        for (name, ty) in &dependency.aliases {
+            let qualified = format!("{module}.{name}");
+            self.charge(qualified.len() + 1)?;
+            self.reserve_name(&qualified)?;
+            self.module.aliases.push(aliases::Alias {
+                name: qualified,
+                expression: None,
+                ty: Some(remap_type(*ty, &remap.instances)),
+                active: false,
+                span: SpanId::INVALID,
+            });
+        }
+        Ok(())
+    }
+
+    /// `core.memory.pointer.Address` written in `core.memory`: the declaration `Address` known by
+    /// that name too, and its methods by `core.memory.pointer.Address.method`.
+    pub(super) fn name_through_files(
+        &mut self,
+        through: &[module_imports::ThroughFile],
+    ) -> DiagnosticResult<()> {
+        let mut done: Vec<&str> = Vec::new();
+        for written in through {
+            let (path, own) = (written.path.as_str(), written.name.as_str());
+            self.charge(done.len() + path.len() + 1)?;
+            if done.contains(&path) {
+                continue;
+            }
+            done.push(path);
+            let span = written.span;
+            self.reserve_name(path)
+                .map_err(|error| self.failure(error, span))?;
+            let method = format!("{own}.");
+            let types: Vec<usize> = self
+                .module
+                .type_names
+                .iter()
+                .filter(|(name, _)| name == own)
+                .map(|(_, id)| *id)
+                .collect();
+            let functions: Vec<(String, usize)> = self
+                .module
+                .function_names
+                .iter()
+                .filter_map(|(name, id)| {
+                    if name == own {
+                        Some((path.to_owned(), *id))
+                    } else {
+                        name.strip_prefix(&method)
+                            .map(|rest| (format!("{path}.{rest}"), *id))
+                    }
+                })
+                .collect();
+            let aliases: Vec<aliases::Alias<'a>> = self
+                .module
+                .aliases
+                .iter()
+                .filter(|alias| alias.name == own)
+                .map(|alias| aliases::Alias {
+                    name: path.to_owned(),
+                    expression: alias.expression,
+                    ty: alias.ty,
+                    active: false,
+                    span: alias.span,
+                })
+                .collect();
+            self.charge(
+                self.module.type_names.len()
+                    + self.module.function_names.len()
+                    + self.module.aliases.len(),
+            )?;
+            let constant = self.module.constants.name_through_file(path, own);
+            let found =
+                !types.is_empty() || !functions.is_empty() || !aliases.is_empty() || constant;
+            if !found {
+                let error = SourceCheckError::UnknownName;
+                return Err(self.failure(error, span));
+            }
+            self.module
+                .type_names
+                .extend(types.into_iter().map(|id| (path.to_owned(), id)));
+            self.module.function_names.extend(functions);
+            self.module.aliases.extend(aliases);
+        }
+        Ok(())
+    }
+
+    /// `core.memory use Region, carve`: names taken from a module's declarations.
+    /// `core.memory.pointer` from another file of `core.memory` is that file, whose names are
+    /// already shared; `visibility` checks that each was declared there.
     fn import_declaration(
         &mut self,
-        parent: SpanId,
-        import: &'a Import,
+        import: &module_imports::ModuleImport<'a>,
+        own: &[SourceFile],
+        module: &str,
         dependencies: &[&CheckedSourceModule],
         remaps: &[Dependency],
     ) -> Result<()> {
-        self.charge(import.entries.len())?;
-        for entry in &import.entries {
-            self.child(parent, entry.span_id)?;
-            self.child(entry.span_id, entry.source.span_id)?;
-            if matches!(entry.source.value, ImportSource::Current(_)) && entry.alias.is_none() {
-                continue;
-            }
-            if entry.alias.is_some() || entry.members.is_empty() {
-                return Err(SourceCheckError::Unsupported);
-            }
-            let ImportSource::Module(path) = &entry.source.value else {
-                return Err(SourceCheckError::Unsupported);
-            };
-            let module = self.module_path(path, entry.source.span_id)?;
-            self.charge_product(dependencies.len(), module.len() + 1)?;
-            let index = dependencies
-                .iter()
-                .position(|dependency| dependency.name == module)
-                .ok_or(SourceCheckError::UnknownName)?;
-            self.import_members(entry, index, dependencies[index], &remaps[index])?;
+        let statement = import.statement;
+        self.child(import.span, statement.pattern.span_id)?;
+        self.child(import.span, statement.value.span_id)?;
+        let (Some(path), Some(fields)) = (&import.path, import.fields) else {
+            let detail = "only a module path, like `core.memory`, comes before `use`".to_owned();
+            return Err(self.explain(SourceCheckError::Unsupported, detail));
+        };
+        self.charge(fields.binders.value.len())?;
+        if import.is_self() {
+            let detail = format!(
+                "a file of this module is named by its path, `{module}.file use Name`, not by `self`"
+            );
+            return Err(self.explain(SourceCheckError::Unsupported, detail));
         }
-        Ok(())
+        if import.sibling(module, own).is_some() {
+            if fields.selectors.iter().any(Option::is_some) {
+                let detail = "a name of this module is not renamed".to_owned();
+                return Err(self.explain(SourceCheckError::Unsupported, detail));
+            }
+            return Ok(());
+        }
+        let module = self.module_path(path, statement.value.span_id)?;
+        self.charge_product(dependencies.len(), module.len() + 1)?;
+        let index = dependencies
+            .iter()
+            .position(|dependency| dependency.name == module)
+            .ok_or(SourceCheckError::UnknownName)?;
+        self.import_members(
+            import.span,
+            fields,
+            index,
+            dependencies[index],
+            &remaps[index],
+        )
     }
 
-    fn module_path(&mut self, path: &'a [Name], parent: SpanId) -> Result<String> {
+    fn module_path(&mut self, path: &[Name], parent: SpanId) -> Result<String> {
         self.charge(path.len())?;
         let mut output = String::new();
         for component in path {
             self.child(parent, component.span_id)?;
-            let component = self.name(component)?;
+            let component = component.value.as_str();
             self.charge(component.len() + 1)?;
             if !output.is_empty() {
                 output.push('.');
@@ -233,22 +400,23 @@ impl<'a> Checker<'a> {
 
     fn import_members(
         &mut self,
-        entry: &'a Spanned<ImportEntry>,
+        parent: SpanId,
+        fields: &'a PatternFields,
         slot: usize,
         dependency: &CheckedSourceModule,
         remap: &Dependency,
     ) -> Result<()> {
-        self.charge(entry.members.len())?;
-        for member in &entry.members {
-            self.child(entry.span_id, member.span_id)?;
-            if member.alias.is_some() || member.path.len() != 1 {
-                return Err(SourceCheckError::Unsupported);
-            }
-            self.child(member.span_id, member.path[0].span_id)?;
-            let name = self.name(&member.path[0])?;
+        for (binder, field) in fields.named() {
+            self.child(parent, binder.span_id)?;
+            let name = self.name(binder)?;
+            let field = self.name(field)?;
             // A trait comes as its own declaration (see `imported_traits`), not as a symbol.
-            self.charge_product(dependency.traits.len(), name.len() + 1)?;
-            if dependency.traits.iter().any(|t| t.name == name) {
+            self.charge_product(dependency.traits.len(), field.len() + 1)?;
+            if dependency.traits.iter().any(|t| t.name == field) {
+                if name != field {
+                    let detail = format!("the trait `{field}` keeps its name");
+                    return Err(self.explain(SourceCheckError::Unsupported, detail));
+                }
                 continue;
             }
             let symbol = self.intern(name)?;
@@ -257,8 +425,8 @@ impl<'a> Checker<'a> {
             }
             self.unique_symbol(name)?;
             self.module.imported_names.insert(symbol, slot);
-            self.charge_product(dependency.aliases.len(), name.len() + 1)?;
-            if let Some((_, ty)) = dependency.aliases.iter().find(|(other, _)| other == name) {
+            self.charge_product(dependency.aliases.len(), field.len() + 1)?;
+            if let Some((_, ty)) = dependency.aliases.iter().find(|(other, _)| other == field) {
                 let ty = remap_type(*ty, &remap.instances);
                 self.reserve_name(name)?;
                 self.module.aliases.push(aliases::Alias {
@@ -266,24 +434,24 @@ impl<'a> Checker<'a> {
                     expression: None,
                     ty: Some(ty),
                     active: false,
-                    span: entry.span_id,
+                    span: parent,
                 });
                 continue;
             }
-            self.charge_product(dependency.constants.len(), name.len() + 1)?;
-            if dependency.constants.iter().any(|(other, _)| other == name) {
-                self.import_constant(name, &dependency.constants)?;
+            self.charge_product(dependency.constants.len(), field.len() + 1)?;
+            if dependency.constants.iter().any(|(other, _)| other == field) {
+                self.import_constant(name, field, &dependency.constants)?;
                 continue;
             }
-            self.charge_product(dependency.exports.len(), name.len() + 1)?;
+            self.charge_product(dependency.exports.len(), field.len() + 1)?;
             let Some(export) = dependency
                 .exports
                 .iter()
-                .find(|(other, _)| other == name)
+                .find(|(other, _)| other == field)
                 .map(|(_, export)| *export)
             else {
                 // Not a type or function: a constant of the dependency, as its number.
-                self.import_constant(name, &dependency.constants)?;
+                self.import_constant(name, field, &dependency.constants)?;
                 continue;
             };
             self.charge(name.len() + 1)?;
@@ -292,10 +460,10 @@ impl<'a> Checker<'a> {
                     self.module
                         .type_names
                         .push((name.to_owned(), remap.types[index]));
-                    self.import_methods(name, dependency, remap)?;
+                    self.import_methods(name, field, dependency, remap)?;
                 }
                 Export::Function(index) => {
-                    self.import_unworked(name, &dependency.unworked);
+                    self.import_unworked(name, field, &dependency.unworked);
                     self.module
                         .function_names
                         .push((name.to_owned(), remap.functions[index]));
@@ -313,6 +481,7 @@ impl<'a> Checker<'a> {
     fn import_methods(
         &mut self,
         name: &str,
+        field: &str,
         dependency: &CheckedSourceModule,
         remap: &Dependency,
     ) -> Result<()> {
@@ -320,17 +489,21 @@ impl<'a> Checker<'a> {
             let Export::Function(index) = export else {
                 continue;
             };
-            let method = qualified
-                .strip_prefix(name)
-                .and_then(|rest| rest.strip_prefix('.'));
-            if method.is_none_or(|method| method.is_empty() || method.contains('.')) {
+            let Some(method) = qualified
+                .strip_prefix(field)
+                .and_then(|rest| rest.strip_prefix('.'))
+            else {
+                continue;
+            };
+            if method.is_empty() || method.contains('.') {
                 continue;
             }
-            self.unique_symbol(qualified)?;
-            self.charge(qualified.len() + 2)?;
+            let local = format!("{name}.{method}");
+            self.unique_symbol(&local)?;
+            self.charge(local.len() + 2)?;
             self.module
                 .function_names
-                .push((qualified.clone(), remap.functions[*index]));
+                .push((local, remap.functions[*index]));
         }
         Ok(())
     }

@@ -41,6 +41,7 @@ mod linear;
 mod loans;
 mod loops;
 mod modular;
+mod module_imports;
 mod modules;
 mod numbers;
 mod open_numbers;

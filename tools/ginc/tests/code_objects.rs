@@ -70,8 +70,8 @@ fn imports(program: &Path) -> String {
 fn program(file: u32, address: u64, length: u32, field: &str) -> String {
     format!(
         "\
-use os.darwin write
-use os.process Process
+os.darwin use write
+os.process use Process
 
 #entry
 start(process Process):
@@ -84,8 +84,8 @@ start(process Process):
 #[test]
 fn a_function_of_libsystem_is_called_through_an_object_that_gin_built() {
     let main = "\
-use os.arm64 Word
-use os.macho import
+os.arm64 use Word
+os.macho use import
 
 #unrestricted
 Byte is in 0 to 255
@@ -116,9 +116,9 @@ start() in 0 to 255:
 #[test]
 fn instruction_words_are_a_function_through_an_object_that_gin_built() {
     let main = "\
-use os.arm64 Word, move_wide, return_to_caller, x0
-use os.macho function
-use os.process Process
+os.arm64 use Word, move_wide, return_to_caller, x0
+os.macho use function
+os.process use Process
 
 #unchecked
 seven: function('app.seven', [move_wide(x0, 7), return_to_caller()]) as () Word
@@ -134,9 +134,9 @@ start(process Process): process.exit(seven())
 #[test]
 fn a_function_of_many_instructions_is_one_object() {
     let main = "\
-use os.arm64 Instruction, Word, move_wide, return_to_caller, x0
-use os.macho function
-use os.process Process
+os.arm64 use Instruction, Word, move_wide, return_to_caller, x0
+os.macho use function
+os.process use Process
 
 body() [Instruction; 16384]:
     words: [move_wide(x0, 7); 16384]
@@ -156,8 +156,8 @@ start(process Process): process.exit(seven())
 #[test]
 fn code_that_cannot_be_worked_out_says_what_stopped_it() {
     let main = "\
-use os.arm64 Instruction, Word, return_to_caller
-use os.macho function
+os.arm64 use Instruction, Word, return_to_caller
+os.macho use function
 
 words(name Text) [Instruction; 1]:
     when name is
@@ -187,8 +187,8 @@ start() in 0 to 255: seven() % 256
 #[test]
 fn an_object_is_its_array_and_defines_its_binding() {
     let main = "\
-use os.arm64 Word
-use os.macho import
+os.arm64 use Word
+os.macho use import
 
 #unchecked
 put: import('app.put', 'write', '-lSystem') as (file Word, length Word) Word
@@ -245,9 +245,9 @@ fn only_the_code_a_program_calls_is_linked() {
 #[test]
 fn an_array_lent_mut_is_written_where_it_is() {
     let main = "\
-use os.arm64 Word
-use os.macho import
-use os.process Process
+os.arm64 use Word
+os.macho use import
+os.process use Process
 
 #unrestricted
 Byte is in 0 to 255
@@ -274,8 +274,8 @@ start(process Process):
 #[test]
 fn a_number_lent_mut_to_code_is_refused() {
     let main = "\
-use os.arm64 Word
-use os.macho import
+os.arm64 use Word
+os.macho use import
 
 #unchecked
 bump: import('app.bump', 'read', '-lSystem') as (file mut Word) Word
@@ -308,7 +308,7 @@ fn a_failure_answers_the_error_number_libsystem_left() {
 #[test]
 fn a_program_ends_the_process_it_is_given() {
     let main = "\
-use os.process Process
+os.process use Process
 
 #entry
 start(process Process):
@@ -319,7 +319,7 @@ start(process Process):
     let status = Command::new(&program).args(["a", "b"]).status().unwrap();
     assert_eq!(status.code(), Some(30));
     let dropped = "\
-use os.process Process
+os.process use Process
 
 #entry
 start(process Process):

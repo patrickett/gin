@@ -38,7 +38,7 @@ inspect_byte(a Attempt(Byte)) Status:
         Block(block) then check_byte(block)
 
 check_byte(b Block(Byte)) Status:
-    Block(value: value, count: count) := b
+    b is Block(value: value, count: count)
     bits is in Byte: value
     length is in Count(Byte): count
     return when bits = 7 and length = 4 then 0 else 1
@@ -49,7 +49,7 @@ inspect_word(a Attempt(Word)) Status:
         Block(block) then check_word(block)
 
 check_word(b Block(Word)) Status:
-    Block(value: value, count: count) := b
+    b is Block(value: value, count: count)
     bits is in Word: value
     length is in Count(Word): count
     return when bits = 513 and length = 2 then 0 else 1

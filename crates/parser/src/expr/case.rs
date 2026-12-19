@@ -2,8 +2,8 @@
 
 use ast::{
     AssignStatement, Binding, BindingOperator, BindingValue, Block, ChainArm, ChainExpression,
-    ConditionalExpression, DestructureStatement, ElseBranch, Guard, MatchArm, MatchExpression,
-    MatchPattern, Name, RangeDestructureStatement, ReturnStatement, Statement, VariantPattern,
+    ConditionalExpression, ElseBranch, Guard, MatchArm, MatchExpression, MatchPattern,
+    ReturnStatement, Statement,
 };
 
 use super::returns::PendingReturnValue;
@@ -75,9 +75,9 @@ pub(super) enum StatementHead {
         pending: PendingReturnValue,
     },
     Binding(Box<Binding>, Spanned<BindingOperator>),
-    Destructure(Spanned<VariantPattern>, Spanned<BindingOperator>),
-    RangeDestructure(Name, SpanId, Name, Spanned<BindingOperator>),
     Assign(Expression, Option<Spanned<BinaryOperator>>, SpanId),
+    /// `slot is Full(address)`: the value, up to the `is` and the pattern it is taken apart by.
+    Destructure,
 }
 
 impl Cursor<'_, '_> {
@@ -308,6 +308,9 @@ impl Cursor<'_, '_> {
         // block's statement continuation at the same unconsumed token.
         let boundary = matches!(self.current(), None | Some(Token::Newline | Token::Dedent))
             || closes_delimiter
+            || (matches!(frame.kind, FrameKind::StatementValue(StatementHead::Destructure))
+                && !frame.needs_operand()
+                && self.current() == Some(Token::Is))
             || frame.layout_end
             // In a header the conditional ends where the header does.
             || (matches!(end, ExpressionEnd::HeaderPostcondition)
@@ -825,6 +828,9 @@ impl Cursor<'_, '_> {
         let end = value.span_id;
         let (start, statement) = match head {
             StatementHead::Expression => (end, Statement::Expression(value)),
+            StatementHead::Destructure => {
+                return Ok((self.finish_destructure(value)?, depth));
+            }
             StatementHead::Return { start, mut pending } => {
                 pending.push(Value {
                     expression: value,
@@ -852,24 +858,6 @@ impl Cursor<'_, '_> {
                 Statement::Assign(AssignStatement {
                     place,
                     compound,
-                    operator,
-                    value,
-                }),
-            ),
-            StatementHead::Destructure(pattern, operator) => (
-                pattern.span_id,
-                Statement::Destructure(DestructureStatement {
-                    pattern,
-                    operator,
-                    value,
-                }),
-            ),
-            StatementHead::RangeDestructure(lower, to_keyword, upper, operator) => (
-                lower.span_id,
-                Statement::RangeDestructure(RangeDestructureStatement {
-                    lower,
-                    to_keyword,
-                    upper,
                     operator,
                     value,
                 }),
@@ -920,17 +908,12 @@ impl Cursor<'_, '_> {
                 start,
                 pending: PendingReturnValue::default(),
             }
+        } else if self.starts_is_destructure() {
+            StatementHead::Destructure
         } else if self.starts_assignment() {
             let place = self.parse_place()?;
             let (compound, operator) = self.parse_assignment_operator()?;
             StatementHead::Assign(place, compound, operator)
-        } else if self.starts_destructure() {
-            let pattern = self.parse_variant_pattern()?;
-            let operator = Spanned::new(BindingOperator::ColonEquals, self.advance()?.span_id);
-            StatementHead::Destructure(pattern, operator)
-        } else if self.starts_range_destructure() {
-            let (lower, to_keyword, upper, operator) = self.parse_range_pattern()?;
-            StatementHead::RangeDestructure(lower, to_keyword, upper, operator)
         } else if self.starts_binding() {
             let binding = self.parse_binding_header(BindingContext::Value)?;
             let operator = match self.current() {

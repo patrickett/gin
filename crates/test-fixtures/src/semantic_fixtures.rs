@@ -3,8 +3,8 @@
 //! Integration tests write these into temp packages to exercise parsing,
 //! resolution, hover, and LSP span mapping against a realistic core-library layout.
 
-pub const BOOL_GIN: &str = r#"use core Happy
-use core ToString
+pub const BOOL_GIN: &str = r#"core use Happy
+core use ToString
 
 --- `Bool` represents a value, which could only be either `True` or `False`.
 ---

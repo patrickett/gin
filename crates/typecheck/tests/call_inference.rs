@@ -81,14 +81,14 @@ fn the_claim_is_checked_against_the_inferred_number() {
 fn the_expected_type_fills_what_the_arguments_leave_open() {
     check(&with("make() Meter(16):\n    return Meter.start()")).unwrap();
     check(&with(
-        "make():\n    m Meter(16): Meter.start()\n    Meter(used) := m\n    return",
+        "make():\n    m Meter(16): Meter.start()\n    m is Meter(used)\n    return",
     ))
     .unwrap();
 }
 
 #[test]
 fn an_open_parameter_with_no_expected_type_is_named() {
-    let text = with("make():\n    m := Meter.start()\n    Meter(used) := m\n    return");
+    let text = with("make():\n    m := Meter.start()\n    m is Meter(used)\n    return");
     let message = detail(&text);
     assert!(message.contains("`capacity`"), "{message}");
 }
@@ -242,7 +242,7 @@ fn an_explicit_application_names_every_argument() {
     );
     // It also supplies what nothing else could.
     check(&with(
-        "make():\n    m := Meter(16).start()\n    Meter(used) := m\n    return",
+        "make():\n    m := Meter(16).start()\n    m is Meter(used)\n    return",
     ))
     .unwrap();
 }

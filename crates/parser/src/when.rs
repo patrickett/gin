@@ -110,8 +110,7 @@ impl Cursor<'_, '_> {
             let then_keyword = self.advance()?.span_id;
             let statement = matches!(self.current(), Some(Token::Newline | Token::Return))
                 || self.starts_assignment()
-                || self.starts_destructure()
-                || self.starts_range_destructure()
+                || self.starts_is_destructure()
                 || self.expression_statement_follows()?;
             if statement {
                 head = Some(WhenHead {

@@ -216,9 +216,9 @@ bad(element Type) Slot(element):
 #[test]
 fn imported_private_payloads_cannot_be_decomposed_by_case_patterns() {
     let library = library();
-    let source = "use example.slots Slot, Holder
+    let source = "example.slots use Slot, Holder
 bad(element Type, holder Holder(element)) Slot(element):
-    Holder(slot) := holder
+    holder is Holder(slot)
     return slot
 ";
     let error = check("example.client", source, &[&library]).unwrap_err();
@@ -281,7 +281,7 @@ Token has number in 0 to 16
 no_op:
     return
 finish_token(token Token):
-    Token(number) := token
+    token is Token(number)
     return
 finish_slot(slot Slot(Token)):
     when slot is
@@ -300,7 +300,7 @@ fn scalar_payload_identity_survives_imported_outcomes_and_consuming_cases() {
         "{CLIENT}
 Scalar has value in 0 to 16
 observe_taken(payload Scalar) in 0 to 16:
-    Scalar(number) := payload
+    payload is Scalar(number)
     return number
 observe(value in 0 to 16) in 0 to 16 and = value:
     full: fill_slot(Scalar, Scalar(value: value))
@@ -327,7 +327,7 @@ read(choice Choice) out in 0 to 16 where out >= 0:
     return when choice is
         .Empty then 0
         .Number(number) then
-            Number(value) := number
+            number is Number(value)
             return value
 ";
     check("example.claims", source, &[]).unwrap();
@@ -339,16 +339,16 @@ read(choice Choice) out in 0 to 16 where out >= 0:
     );
 }
 
-const REPLACEMENT_OBSERVER: &str = "use example.slots Slot, Swapped, TakeResult
-use example.slots empty_slot, fill_slot, take_slot, replace_slot
+const REPLACEMENT_OBSERVER: &str = "example.slots use Slot, Swapped, TakeResult
+example.slots use empty_slot, fill_slot, take_slot, replace_slot
 Scalar has number in 0 to 16
 no_op:
     return
 read_taken(value Scalar) in 0 to 16:
-    Scalar(number) := value
+    value is Scalar(number)
     return number
 finish_taken(value Scalar):
-    Scalar(number) := value
+    value is Scalar(number)
     return
 finish_slot(slot Slot(Scalar)):
     attempt: take_slot(Scalar, slot)
@@ -385,7 +385,7 @@ fn replacement_outcomes_distinguish_the_previous_and_new_payloads() {
             "{REPLACEMENT_OBSERVER}
 observe(previous in 0 to 16, next in 0 to 16) in 0 to 16 and = {expected}:
     before: fill_slot(Scalar, Scalar(number: previous))
-    Swapped(old, new_value) := replace_slot(Scalar, before, Scalar(number: next))
+    replace_slot(Scalar, before, Scalar(number: next)) is Swapped(old, new_value)
 {ending}"
         );
         check("example.observer", &source, &[&library]).unwrap();
@@ -514,12 +514,12 @@ fn changing_names_does_not_change_sum_or_case_capabilities() {
 #[test]
 fn sum_identity_and_payloads_survive_a_dependency_diamond() {
     let base = check("base.slots", LIBRARY, &[]).unwrap();
-    let left_source = "use base.slots Slot, Holder, pack_slot, unpack_slot
+    let left_source = "base.slots use Slot, Holder, pack_slot, unpack_slot
 Left(element) has holder Holder(element)
 left_make(element Type, slot Slot(element)) Left(element):
     return Left(holder: pack_slot(element, slot))
 left_take(element Type, left Left(element)) Slot(element):
-    Left(holder) := left
+    left is Left(holder)
     return unpack_slot(element, holder)
 ";
     let right_source = left_source
@@ -527,9 +527,9 @@ left_take(element Type, left Left(element)) Slot(element):
         .replace("left", "right");
     let left = check("bridge.left", left_source, &[&base]).unwrap();
     let right = check("bridge.right", &right_source, &[&base]).unwrap();
-    let client = "use base.slots Slot
-use bridge.left left_make, left_take
-use bridge.right right_make, right_take
+    let client = "base.slots use Slot
+bridge.left use left_make, left_take
+bridge.right use right_make, right_take
 roundtrip(element Type, slot Slot(element)) Slot(element):
     left: left_make(element, slot)
     right: right_make(element, left_take(element, left))

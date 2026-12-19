@@ -72,7 +72,7 @@ fn compiler_binary_checks_real_new_source_fixtures_without_artifacts() {
         include_str!("../../../crates/typecheck/examples/window-source.gin"),
         "Marker has
 finish(value Marker):
-    Marker := value
+    value is Marker()
     return
 drain(values (Marker, Marker)):
     for value in values do
@@ -307,7 +307,7 @@ fn a_package_directory_checks_across_its_folder_modules() {
     let directory = package(&[
         (
             "main.gin",
-            "use app.util five\nagain() in 0 to 16: return five()\n",
+            "app.util use five\nagain() in 0 to 16: return five()\n",
         ),
         ("util/five.gin", "five() in 0 to 16: return 5\n"),
     ]);
@@ -321,7 +321,7 @@ fn a_package_directory_checks_across_its_folder_modules() {
 #[test]
 fn a_package_failure_is_located_in_the_file_that_caused_it() {
     let directory = package(&[
-        ("main.gin", "use app.util missing\n"),
+        ("main.gin", "app.util use missing\n"),
         ("util/five.gin", "five() in 0 to 16: return 5\n"),
     ]);
     let output = command(directory.path()).output().unwrap();
@@ -342,8 +342,8 @@ fn package_syntax_errors_name_their_file_and_cycles_are_reported() {
         "{output:?}"
     );
     let cyclic = package(&[
-        ("main.gin", "use app.a one\n"),
-        ("a/a.gin", "use app.a one\n"),
+        ("main.gin", "app.a use one\n"),
+        ("a/a.gin", "app.a use one\n"),
     ]);
     let output = command(cyclic.path()).output().unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -379,7 +379,7 @@ fn a_redundant_terminal_is_a_located_warning_that_does_not_fail_the_check() {
 #[test]
 fn a_redundant_terminal_in_a_package_module_names_its_file() {
     let directory = package(&[
-        ("main.gin", "use app.util Byte\n"),
+        ("main.gin", "app.util use Byte\n"),
         ("util/byte.gin", REDUNDANT),
     ]);
     let output = command(directory.path()).output().unwrap();
@@ -483,7 +483,7 @@ fn errors_of_a_dependency_are_never_hidden() {
     std::fs::write(app.join("mod.flask"), "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n\n#dependencies\nlib: \"../lib\"\n").unwrap();
     std::fs::write(
         app.join("main.gin"),
-        "use lib bad\nagain() in 0 to 1: return 1\n",
+        "lib use bad\nagain() in 0 to 1: return 1\n",
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_ginc"))

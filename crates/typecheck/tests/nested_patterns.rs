@@ -82,14 +82,14 @@ Wrapped is .Inside(Held) or .Outside
 take(w Wrapped) in 0 to 3: return when w is
     .Outside then 0
     .Inside(.Some(token)) then
-        Token(n) := token
+        token is Token(n)
         return n
     .Inside(.None) then 1
 ";
     assert_eq!(run(source), Ok(()));
     // A linear payload bound by a nested pattern must still be consumed.
     let leaked = source.replace(
-        "        Token(n) := token\n        return n\n",
+        "        token is Token(n)\n        return n\n",
         "        return 2\n",
     );
     assert_eq!(run(&leaked), Err(SourceCheckError::Unconsumed));
@@ -104,7 +104,7 @@ fn a_nested_match_works_across_modules() {
     let library: CheckedSourceModule =
         check_module("lib.outcome", &library_file, &[], Limits::default())
             .unwrap_or_else(|e| panic!("{e:?}"));
-    let client = "use lib.outcome Outcome, classify\n\nrank(n in 0 to 9) in 0 to 3: return when classify(n) is\n    .Value(_) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(.Fragmented) then 2\n";
+    let client = "lib.outcome use Outcome, classify\n\nrank(n in 0 to 9) in 0 to 3: return when classify(n) is\n    .Value(_) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(.Fragmented) then 2\n";
     let file = parser::parse_strict(client).unwrap();
     check_module("app.client", &file, &[&library], Limits::default())
         .unwrap_or_else(|e| panic!("{e:?}"));
@@ -154,8 +154,8 @@ Wrapped is .Inside(Held) or .Outside
 take(w Wrapped) in 0 to 3: return when w is
     .Outside then 0
     .Inside(.Some(token)) then
-        Token(n) := token
-        Token(m) := token
+        token is Token(n)
+        token is Token(m)
         return n
     .Inside(.None) then 1
 ";
@@ -382,12 +382,12 @@ take(o Outer) in 0 to 3: return when o is
     .Boxed(.Outside) then 1
     .Boxed(.Inside(.None)) then 2
     .Boxed(.Inside(.Some(token))) then
-        Token(n) := token
+        token is Token(n)
         return n
 ";
     assert_eq!(run(source), Ok(()));
     let leaked = source.replace(
-        "        Token(n) := token\n        return n\n",
+        "        token is Token(n)\n        return n\n",
         "        return 3\n",
     );
     assert_eq!(run(&leaked), Err(SourceCheckError::Unconsumed));

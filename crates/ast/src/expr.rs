@@ -1,6 +1,5 @@
 use crate::{
-    Annotation, Binding, BindingOperator, Name, Parameter, PrefixedType, RefinementPredicate,
-    SpanId, Spanned,
+    Annotation, Binding, Name, Parameter, PrefixedType, RefinementPredicate, SpanId, Spanned,
 };
 
 /// An expression and the span of the complete source expression.
@@ -350,6 +349,8 @@ pub struct VariantPattern {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PatternFields {
+    /// Zero-width, as `close` is, when the names are written without parentheses:
+    /// `core.memory use Region, carve`.
     pub open: SpanId,
     /// Includes parentheses; empty and duplicate binders remain written syntax.
     pub binders: Spanned<Vec<Name>>,
@@ -363,24 +364,100 @@ pub struct PatternFields {
     pub close: SpanId,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DestructureStatement {
-    pub pattern: Spanned<VariantPattern>,
-    /// Only `:=` is accepted by this source slice.
-    pub operator: Spanned<BindingOperator>,
-    pub value: Expression,
+impl PatternFields {
+    /// Each binder beside the field it takes: the field named after its colon, or its own name.
+    pub fn named(&self) -> impl Iterator<Item = (&Name, &Name)> {
+        self.binders
+            .value
+            .iter()
+            .zip(&self.selectors)
+            .map(|(binder, selector)| (binder, selector.as_ref().unwrap_or(binder)))
+    }
 }
 
-/// `lower to upper := range`: the two ends of a range, each bound to a name. The pattern is
-/// written as a range is; `_` discards an end.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RangeDestructureStatement {
-    pub lower: Name,
-    pub to_keyword: SpanId,
-    pub upper: Name,
-    /// Only `:=` is accepted: the ends of a range are known while compiling.
-    pub operator: Spanned<BindingOperator>,
+pub struct DestructureStatement {
     pub value: Expression,
+    /// `use` after a module, `core.memory use Region`; `is` after a value, `region is
+    /// Region(address, length)`.
+    pub keyword: SpanId,
+    pub pattern: Spanned<DestructurePattern>,
+}
+
+impl DestructureStatement {
+    /// The value taken apart, inside any parentheses written around it:
+    /// `domain of Byte` in `domain of Byte is lower to upper`.
+    #[must_use]
+    pub fn subject(&self) -> &Expression {
+        let mut value = &self.value;
+        while let Expr::Group(inner) = &value.value {
+            value = inner;
+        }
+        value
+    }
+
+    /// `domain of Byte is lower to upper`: the two ends of a range.
+    #[must_use]
+    pub fn ends(&self) -> Option<(&Name, &Name)> {
+        let DestructurePattern::Ends(fields) = &self.pattern.value else {
+            return None;
+        };
+        let [lower, upper] = fields.binders.value.as_slice() else {
+            return None;
+        };
+        Some((lower, upper))
+    }
+
+    /// The components of a value written as a dotted path of names, `core.memory` or `self`;
+    /// `None` for any other value.
+    #[must_use]
+    pub fn path(&self) -> Option<Vec<Name>> {
+        fn walk(expression: &Expression, path: &mut Vec<Name>) -> bool {
+            match &expression.value {
+                Expr::Name(name) => {
+                    path.push(Spanned::new(name.clone(), expression.span_id));
+                    true
+                }
+                Expr::Member { base, name } => {
+                    let found = walk(base, path);
+                    path.push(name.clone());
+                    found
+                }
+                _ => false,
+            }
+        }
+        let mut path = Vec::new();
+        walk(&self.value, &mut path).then_some(path)
+    }
+}
+
+/// What a destructure takes: the fields with the case or record they belong to written first,
+/// the fields alone, taken from the value's own type, or the two ends of a range, `lower to
+/// upper`, held as two plain binders.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DestructurePattern {
+    Case(VariantPattern),
+    Fields(PatternFields),
+    Ends(PatternFields),
+}
+
+impl DestructurePattern {
+    /// The case or record named before the fields, when one is.
+    #[must_use]
+    pub fn case(&self) -> Option<&VariantPattern> {
+        match self {
+            Self::Case(pattern) => Some(pattern),
+            Self::Fields(_) | Self::Ends(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn fields(&self) -> Option<&PatternFields> {
+        match self {
+            Self::Case(pattern) => pattern.fields.as_ref(),
+            Self::Fields(fields) | Self::Ends(fields) => Some(fields),
+        }
+    }
 }
 
 /// `place :: value`: the place holds the value afterwards. The place is a local or a field
@@ -404,8 +481,6 @@ pub enum Statement {
     Assign(AssignStatement),
     /// Flat consuming-pattern syntax, without inferred ownership transfers.
     Destructure(DestructureStatement),
-    /// `lower to upper := range`: a range taken apart into its two ends.
-    RangeDestructure(RangeDestructureStatement),
     Expression(Expression),
     /// The statement span includes `return`; no value is a bare return.
     Return(ReturnStatement),

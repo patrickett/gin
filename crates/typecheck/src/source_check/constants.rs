@@ -37,7 +37,30 @@ pub(super) struct Constants<'a> {
     imported: Vec<(String, I256)>,
     /// Why constants another module could not work out stopped, by the name they are imported as.
     imported_unworked: Vec<(String, String)>,
+    /// `app.math.limit` beside `limit`: a constant of this module named through its file.
+    paths: Vec<(String, String)>,
     depth: usize,
+}
+
+impl Constants<'_> {
+    fn own_name<'n>(&'n self, name: &'n str) -> &'n str {
+        self.paths
+            .iter()
+            .find(|(path, _)| path == name)
+            .map_or(name, |(_, own)| own.as_str())
+    }
+
+    /// Whether `own` is a constant of this module, which `path` now also names.
+    pub(super) fn name_through_file(&mut self, path: &str, own: &str) -> bool {
+        let found = self
+            .local
+            .iter()
+            .any(|declared| declared.binding.name.value == own);
+        if found {
+            self.paths.push((path.to_owned(), own.to_owned()));
+        }
+        found
+    }
 }
 
 /// Whether an item is a constant: a bare `name := expression`.
@@ -175,9 +198,15 @@ impl<'a> Checker<'a> {
         self.module.constants.unworked.clone()
     }
 
-    /// Note why the constant `name` of a dependency has no value, if it published a reason.
-    pub(super) fn import_unworked(&mut self, name: &str, dependency: &[(String, String)]) {
-        if let Some((_, reason)) = dependency.iter().find(|(other, _)| other == name) {
+    /// Note why the dependency's constant `field`, named `name` here, has no value, if it
+    /// published a reason.
+    pub(super) fn import_unworked(
+        &mut self,
+        name: &str,
+        field: &str,
+        dependency: &[(String, String)],
+    ) {
+        if let Some((_, reason)) = dependency.iter().find(|(other, _)| other == field) {
             self.module
                 .constants
                 .imported_unworked
@@ -186,14 +215,16 @@ impl<'a> Checker<'a> {
     }
 
     /// Bring a dependency's constant into scope.
+    /// The dependency's constant `field`, named `name` here.
     pub(super) fn import_constant(
         &mut self,
         name: &str,
+        field: &str,
         dependency: &[(String, I256)],
     ) -> Result<()> {
         let value = dependency
             .iter()
-            .find(|(other, _)| other == name)
+            .find(|(other, _)| other == field)
             .map(|(_, value)| *value)
             .ok_or(SourceCheckError::UnknownName)?;
         self.reserve_name(name)?;
@@ -217,6 +248,7 @@ impl<'a> Checker<'a> {
 
     pub(super) fn constant_exists(&mut self, name: &str) -> Result<bool> {
         let constants = &self.module.constants;
+        let name = constants.own_name(name);
         if constants.local.is_empty() && constants.imported.is_empty() {
             return Ok(false);
         }
@@ -239,6 +271,7 @@ impl<'a> Checker<'a> {
         }
         self.charge_product(count + 1, name.len() + 1)?;
         let constants = &self.module.constants;
+        let name = constants.own_name(name);
         if let Some(index) = constants
             .local
             .iter()
@@ -264,6 +297,7 @@ impl<'a> Checker<'a> {
     /// The value of an already evaluated constant, without any work.
     pub(super) fn known_constant(&self, name: &str) -> Option<I256> {
         let constants = &self.module.constants;
+        let name = constants.own_name(name);
         constants
             .local
             .iter()

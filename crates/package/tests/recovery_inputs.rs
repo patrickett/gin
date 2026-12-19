@@ -28,9 +28,17 @@ fn deeply_grouped_file() -> ast::SourceFile {
 #[test]
 fn recovery_checks_the_supplied_ast_without_reapplying_default_parser_limits() {
     let files = vec![deeply_grouped_file()];
-    let direct = check_module_files_diagnostic("app", &files, &[], Limits::default()).unwrap();
+    let direct = check_module_files_diagnostic("app", &files, &[], &[], Limits::default()).unwrap();
     for removals_max in [0, 32] {
-        let recovery = check_recovering("app", &files, &[], Limits::default(), removals_max, &[]);
+        let recovery = check_recovering(
+            "app",
+            &files,
+            &[],
+            &[],
+            Limits::default(),
+            removals_max,
+            &[],
+        );
         assert!(recovery.failures.is_empty());
         assert!(recovery.removed.is_empty());
         assert_eq!(recovery.checked.unwrap().checked(), direct.checked());
@@ -41,7 +49,7 @@ fn recovery_checks_the_supplied_ast_without_reapplying_default_parser_limits() {
 fn recovering_one_file_preserves_other_files_parsed_with_custom_limits() {
     let bad = parser::parse_strict_file("bad() in 0 to 9: missing\n", 1).unwrap();
     let files = vec![deeply_grouped_file(), bad];
-    let recovery = check_recovering("app", &files, &[], Limits::default(), 1, &[]);
+    let recovery = check_recovering("app", &files, &[], &[], Limits::default(), 1, &[]);
     assert_eq!(recovery.failures.len(), 1);
     assert_eq!(recovery.failures[0].file, Some(1));
     assert_eq!(

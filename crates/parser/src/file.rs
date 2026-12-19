@@ -90,11 +90,15 @@ impl Cursor<'_, '_> {
             Some(Token::Dedent) => {
                 self.close_file_body(items, bodies)?;
             }
-            Some(Token::Use) if bodies.is_empty() => {
-                let import = self.parse_import()?;
+            _ if bodies.is_empty() && self.starts_use() => {
+                let Spanned { value, span_id } = self.parse_destructure()?;
+                self.require_line_end()?;
+                let Statement::Destructure(destructure) = value else {
+                    unreachable!("a destructure parses to a destructure statement");
+                };
                 items.push(Spanned::new(
-                    Item::Import(Box::new(import.value)),
-                    import.span_id,
+                    Item::Destructure(Box::new(destructure)),
+                    span_id,
                 ));
             }
             Some(Token::Pound) if bodies.is_empty() && self.peek_spelling(1) != Some("todo") => {
@@ -143,13 +147,9 @@ impl Cursor<'_, '_> {
                 self.require_line_end()?;
                 append_statement(items, bodies, statement);
             }
-            _ if in_statements(bodies) && self.starts_destructure() => {
+            _ if in_statements(bodies) && self.starts_use() => return Err(self.body_use()),
+            _ if in_statements(bodies) && self.starts_is_destructure() => {
                 let statement = self.parse_destructure()?;
-                self.require_line_end()?;
-                append_statement(items, bodies, statement);
-            }
-            _ if in_statements(bodies) && self.starts_range_destructure() => {
-                let statement = self.parse_range_destructure()?;
                 self.require_line_end()?;
                 append_statement(items, bodies, statement);
             }
@@ -218,10 +218,10 @@ impl Cursor<'_, '_> {
             self.parse_return()?
         } else if self.starts_assignment() {
             self.parse_assignment()?
-        } else if self.starts_destructure() {
+        } else if self.starts_is_destructure() {
             self.parse_destructure()?
-        } else if self.starts_range_destructure() {
-            self.parse_range_destructure()?
+        } else if self.starts_use() {
+            return Err(self.body_use());
         } else {
             let expression = self.parse_expression()?;
             let span = expression.span_id;

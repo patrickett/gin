@@ -310,7 +310,7 @@ fn adapter_diagnostics_preserve_raw_crlf_offsets() {
 #[test]
 fn strict_adapter_rejects_recovered_or_unsupported_source() {
     for source in [
-        "use core.\n",
+        "core. use x\n",
         "Thing is in 0 to 255 to 256\n",
         "x := [1, 2; 3]\n",
         "x := +1\n",
@@ -318,7 +318,7 @@ fn strict_adapter_rejects_recovered_or_unsupported_source() {
         "x := f(value:)\n",
         "x := f(1 +)\n",
         "x := (1\n",
-        "x := 1\nuse core as\n",
+        "x := 1\ncore use as\n",
         "x := 1 as\n",
         "x := 1 == 1\n",
         "x := 1 /= 2\n",

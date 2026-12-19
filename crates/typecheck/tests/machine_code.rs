@@ -78,7 +78,7 @@ fn a_union_case_is_the_same_one_in_every_module_the_code_runs_in() {
     };
     let last = module("app.last", "same(n in 0 to 9) in 0 to 9: n\n", &[]);
     let shape = "\
-use app.last same
+app.last use same
 #unrestricted
 Shape is .Round or .Square or .Flat
 #unrestricted
@@ -94,8 +94,8 @@ code(shape Shape) [Byte; 2]: [same(number(shape)), 7]
     for (case, number) in [("Round", 1), ("Square", 2), ("Flat", 3)] {
         let text = format!(
             "\
-use app.last same
-use app.shape Shape, code
+app.last use same
+app.shape use Shape, code
 #unrestricted
 Own has
     left in 0 to 9

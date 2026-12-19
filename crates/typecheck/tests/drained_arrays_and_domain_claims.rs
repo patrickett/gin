@@ -26,7 +26,7 @@ Token has Release
     number in 0 to 3
 
     release(self):
-        Token(number) := self
+        self is Token(number)
         return
 
 ";
@@ -34,7 +34,7 @@ Token has Release
 #[test]
 fn a_loop_over_an_owned_array_ends_every_element() {
     check(&format!(
-        "{DRAIN}Store(element has Release, count in 1 to 100) has\n    items [element; count]\n\n    release(self):\n        Store(items) := self\n        for item in items do\n            item.release\n        return\n"
+        "{DRAIN}Store(element has Release, count in 1 to 100) has\n    items [element; count]\n\n    release(self):\n        self is Store(items)\n        for item in items do\n            item.release\n        return\n"
     ))
     .unwrap();
 }
@@ -43,7 +43,7 @@ fn a_loop_over_an_owned_array_ends_every_element() {
 fn the_body_must_end_the_element_it_is_given() {
     assert_eq!(
         check(&format!(
-            "{DRAIN}Store(element has Release, count in 1 to 100) has\n    items [element; count]\n\n    release(self):\n        Store(items) := self\n        for item in items do\n            ()\n        return\n"
+            "{DRAIN}Store(element has Release, count in 1 to 100) has\n    items [element; count]\n\n    release(self):\n        self is Store(items)\n        for item in items do\n            ()\n        return\n"
         )),
         Err(SourceCheckError::Unconsumed)
     );
@@ -63,13 +63,13 @@ fn a_borrowed_array_cannot_be_drained() {
 fn a_bound_names_a_type_declared_in_the_same_module() {
     // `Outer.held` names `Byte` before any layout is compiled, and `Byte` provides `Release`.
     check(&format!(
-        "{DRAIN}Holder(element has Release) has\n    first element\n\n    release(self):\n        Holder(first) := self\n        element.release(first)\n        return\n\nOuter has\n    held Holder(Byte)\n\n    release(self):\n        Outer(held) := self\n        held.release\n        return\n"
+        "{DRAIN}Holder(element has Release) has\n    first element\n\n    release(self):\n        self is Holder(first)\n        element.release(first)\n        return\n\nOuter has\n    held Holder(Byte)\n\n    release(self):\n        self is Outer(held)\n        held.release\n        return\n"
     ))
     .unwrap();
     // A type that does not provide it is still refused.
     assert_eq!(
         check(&format!(
-            "{DRAIN}#unrestricted\nPlain is in 0 to 3\n\nHolder(element has Release) has\n    first element\n\n    release(self):\n        Holder(first) := self\n        element.release(first)\n        return\n\nOuter has\n    held Holder(Plain)\n\n    release(self):\n        Outer(held) := self\n        held.release\n        return\n"
+            "{DRAIN}#unrestricted\nPlain is in 0 to 3\n\nHolder(element has Release) has\n    first element\n\n    release(self):\n        self is Holder(first)\n        element.release(first)\n        return\n\nOuter has\n    held Holder(Plain)\n\n    release(self):\n        self is Outer(held)\n        held.release\n        return\n"
         )),
         Err(SourceCheckError::Type)
     );
@@ -158,7 +158,7 @@ fn a_where_claim_reads_a_field_of_the_named_result() {
 
 #[test]
 fn a_claim_may_be_about_a_field_of_a_parameter() {
-    let head = "cap := 1024\n#unrestricted\nOff is in 0 to cap\n\nOff has\n    advance(self Self where self < cap) Off:\n        return ((next in domain of Self: self) + 1) as Self\n\nBuf has\n    length Off\n\n    release(self):\n        Buf(length) := self\n        return\n\n";
+    let head = "cap := 1024\n#unrestricted\nOff is in 0 to cap\n\nOff has\n    advance(self Self where self < cap) Off:\n        return ((next in domain of Self: self) + 1) as Self\n\nBuf has\n    length Off\n\n    release(self):\n        self is Buf(length)\n        return\n\n";
     // The claim is assumed inside the method and shown at each call.
     check(&format!(
         "{head}    grow(buffer mut Self where buffer.length < cap):\n        buffer.length :: Off.advance(buffer.length)\n        return\n"

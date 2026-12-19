@@ -1157,7 +1157,7 @@ impl<'a> Checker<'a> {
                 }
                 Statement::Destructure(pattern) => {
                     pending.push((&pattern.value, scope));
-                    if let Some(fields) = &pattern.pattern.fields {
+                    if let Some(fields) = pattern.pattern.value.fields() {
                         self.charge(fields.binders.value.len())?;
                         scope = scopes.bind_all(
                             scope,
@@ -1168,13 +1168,6 @@ impl<'a> Checker<'a> {
                                 .map(|binder| binder.value.as_str()),
                         );
                     }
-                }
-                Statement::RangeDestructure(pattern) => {
-                    self.charge(2)?;
-                    scope = scopes.bind_all(
-                        scope,
-                        [pattern.lower.value.as_str(), pattern.upper.value.as_str()],
-                    );
                 }
                 Statement::Return(ret) => {
                     self.charge(1)?;

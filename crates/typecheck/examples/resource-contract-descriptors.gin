@@ -7,5 +7,5 @@ acquire(bytes in 1 to 64) Extent:
     return Extent(base: 0, bytes: bytes)
 
 relinquish(extent Extent):
-    Extent(base, bytes) := extent
+    extent is Extent(base, bytes)
     return

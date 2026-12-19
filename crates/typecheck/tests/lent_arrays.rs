@@ -13,7 +13,7 @@ Byte is in 0 to 255
 Token has
     n in 0 to 9
     end(self):
-        Token(n) := self
+        self is Token(n)
         return
 write(target mut [Byte; 8]):
     target.[0] :: 1
@@ -169,12 +169,12 @@ fn an_array_of_plain_elements_taken_out_of_a_record_needs_no_ending() {
             "{PRELUDE}Bag has\n    storage [Byte; 8]\n    release(self):\n{body}        return\n"
         ))
     };
-    assert_eq!(bag("        Bag(storage) := self\n"), Ok(()));
-    assert_eq!(bag("        Bag(_) := self\n"), Ok(()));
+    assert_eq!(bag("        self is Bag(storage)\n"), Ok(()));
+    assert_eq!(bag("        self is Bag(_)\n"), Ok(()));
     // The record itself is still linear, and an array of linear elements is still owed.
     assert_eq!(bag(""), Err(SourceCheckError::Unconsumed));
     let tokens = format!(
-        "{PRELUDE}Pair has\n    held [Token; 2]\n    release(self):\n        Pair(_) := self\n        return\n"
+        "{PRELUDE}Pair has\n    held [Token; 2]\n    release(self):\n        self is Pair(_)\n        return\n"
     );
     assert_eq!(check(&tokens), Err(SourceCheckError::Unconsumed));
     // An array passed to an owner is moved there, not copied.

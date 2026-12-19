@@ -14,7 +14,7 @@ fn no_list_definitions_bare_calls_and_bare_empty_patterns_work_together() {
     let source = "Token has
 make_token Token: return Token
 finish_token(token Token):
-    Token := token
+    token is Token()
     return
 run:
     finish_token(make_token)

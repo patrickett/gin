@@ -29,7 +29,7 @@ fn check(calls: usize) -> Result<(), typecheck::SourceCheckFailure> {
         work_max: u32::MAX / 2,
         ..Limits::default()
     };
-    check_module_files_diagnostic("case.fixture", &files, &[], limits).map(|_| ())
+    check_module_files_diagnostic("case.fixture", &files, &[], &[], limits).map(|_| ())
 }
 
 #[test]

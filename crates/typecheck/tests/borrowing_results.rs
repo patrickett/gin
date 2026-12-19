@@ -55,8 +55,8 @@ Holder has
 peek(c ref Cell): return
 bump(h mut Holder): return
 eat(h Holder):
-  Holder(cell) := h
-  Cell(x) := cell
+  h is Holder(cell)
+  cell is Cell(x)
   return
 ";
 
@@ -145,8 +145,8 @@ Owner has
 peek(c ref Cell): return
 bump(o mut Owner): return
 eat(o Owner):
-  Owner(cell) := o
-  Cell(x) := cell
+  o is Owner(cell)
+  cell is Cell(x)
   return
 ";
 
@@ -187,8 +187,8 @@ cell_of: [0, 0, 64, 249, 192, 3, 95, 214] as (h ref Holder) ref Cell
 peek(c ref Cell): return
 bump(h mut Holder): return
 eat(h Holder):
-  Holder(cell) := h
-  Cell(x) := cell
+  h is Holder(cell)
+  cell is Cell(x)
   return
 ";
 
@@ -222,7 +222,7 @@ fn module(
 fn an_imported_function_keeps_its_result_sources() {
     let library = module(
         "lib.cells",
-        "Cell has x in 0 to 9\nHolder has\n  cell Cell\n  look(self ref) ref Cell: return ref self.cell\npeek(c ref Cell): return\nbump(h mut Holder): return\neat(h Holder):\n  Holder(cell) := h\n  Cell(x) := cell\n  return\n",
+        "Cell has x in 0 to 9\nHolder has\n  cell Cell\n  look(self ref) ref Cell: return ref self.cell\npeek(c ref Cell): return\nbump(h mut Holder): return\neat(h Holder):\n  h is Holder(cell)\n  cell is Cell(x)\n  return\n",
         &[],
     )
     .unwrap();
@@ -230,7 +230,7 @@ fn an_imported_function_keeps_its_result_sources() {
         let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
         module(
             "client",
-            &format!("use lib.cells Cell, Holder, peek, bump, eat\ngo(flag in 0 to 1):\n  h: Holder(cell: Cell(x: 3))\n  when flag = 0 then\n{inner}  eat(h)\n  return\n"),
+            &format!("lib.cells use Cell, Holder, peek, bump, eat\ngo(flag in 0 to 1):\n  h: Holder(cell: Cell(x: 3))\n  when flag = 0 then\n{inner}  eat(h)\n  return\n"),
             &[&library],
         )
         .map(|_| ())

@@ -2638,16 +2638,87 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Type);
         };
         if value.ty != case {
-            return Err(SourceCheckError::Type);
+            let detail = format!(
+                "the value may not be `{}` here: a case that may not hold is taken apart in a `when … is` arm",
+                pattern.constructor.value
+            );
+            return Err(self.explain(SourceCheckError::Type, detail));
         }
         let schema = self.module.instances[id as usize].schema();
         // A bare member name on a member with fields narrows the subject, which stays itself.
         if self.narrows(pattern, schema) {
             return Ok(());
         }
+        match &pattern.fields {
+            Some(fields) => self.bind_record_fields(value, id, fields),
+            None => {
+                self.materialize_children(value)?;
+                self.release(value)
+            }
+        }
+    }
+
+    /// `value is (a, b)`: the fields of the value's own record. A union's value names the case
+    /// it is taken apart as.
+    pub(super) fn bind_destructure(
+        &mut self,
+        pattern: &'a DestructurePattern,
+        span: SpanId,
+        value: Value,
+    ) -> Result<()> {
+        let fields = match pattern {
+            DestructurePattern::Case(pattern) => {
+                self.bind_pattern(pattern, span, value)?;
+                return self.fields_named(pattern, value);
+            }
+            DestructurePattern::Fields(fields) => fields,
+            // `lower to upper` takes a range apart (`range_ends`), never a value.
+            DestructurePattern::Ends(_) => return Err(SourceCheckError::Malformed),
+        };
+        let value = self.inspect_value(value)?;
+        self.apply_claims(value)?;
+        let SourceType::Aggregate { id } = value.ty else {
+            return Err(SourceCheckError::Type);
+        };
+        if value.sum.is_some() {
+            return Err(SourceCheckError::Type);
+        }
+        self.bind_record_fields(value, id, fields)
+    }
+
+    /// `t is Token` takes `t` apart only when `Token` has no fields: a statement has no arm for
+    /// the name to narrow, so fields it does not name would be left behind.
+    // TODO: let `t is Token` check the case and keep `t` whole, narrowed to `Token`, so it can
+    // be passed on to a function that takes it apart, as a bare case name does in a `when` arm.
+    fn fields_named(&mut self, pattern: &VariantPattern, value: Value) -> Result<()> {
+        let SourceType::Aggregate { id } = value.ty else {
+            return Ok(());
+        };
+        let schema = self.module.instances[id as usize].schema();
+        let fields = &self.module.layouts[schema].schema.fields;
+        if pattern.fields.is_some() || fields.is_empty() {
+            return Ok(());
+        }
+        let names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
+        let case = &pattern.constructor.value;
+        let detail = format!(
+            "`{case}` has fields: name them, `{case}({})`, or drop them, `{case}({})`",
+            names.join(", "),
+            vec!["_"; names.len()].join(", ")
+        );
+        Err(self.explain(SourceCheckError::Unconsumed, detail))
+    }
+
+    /// Each binder of `fields` to the field of the record `value` it takes.
+    fn bind_record_fields(
+        &mut self,
+        value: Value,
+        id: u32,
+        fields: &'a PatternFields,
+    ) -> Result<()> {
         self.materialize_children(value)?;
         self.release(value)?;
-        if let Some(fields) = &pattern.fields {
+        {
             let owner = value.owner.ok_or(SourceCheckError::Type)?;
             if fields.binders.value.len() != self.proof.owners[owner].children.len() {
                 return Err(SourceCheckError::Type);
@@ -2683,7 +2754,7 @@ impl<'a> Checker<'a> {
     /// names a field; otherwise a binder names its field (`binder: field`, or a bare `field`)
     /// and every field is named exactly once.
     pub(super) fn pattern_order(
-        &self,
+        &mut self,
         schema: usize,
         fields: &PatternFields,
     ) -> Result<Vec<usize>> {
@@ -2698,10 +2769,29 @@ impl<'a> Checker<'a> {
         let mut order = Vec::with_capacity(count);
         for (binder, selector) in fields.binders.value.iter().zip(&fields.selectors) {
             let name = selector.as_ref().unwrap_or(binder).value.as_str();
-            let index = declared
-                .iter()
-                .position(|field| field.name == name)
-                .ok_or(SourceCheckError::Type)?;
+            let Some(index) = declared.iter().position(|field| field.name == name) else {
+                let schema = &self.module.layouts[schema].schema;
+                let fields = schema.fields.iter().map(|field| field.name.as_str());
+                let fields = fields.collect::<Vec<_>>().join(", ");
+                let binder = binder.value.as_str();
+                let reversed = schema.fields.iter().any(|field| field.name == binder);
+                let detail = match selector {
+                    // `left: a`: the field written where the new local goes.
+                    Some(_) if reversed => format!(
+                        "the new name comes first and the field it takes second, as in a binding `a: 1`: `{name}: {binder}`"
+                    ),
+                    Some(_) => format!(
+                        "`{name}` is no field of `{}`, which has {fields}",
+                        schema.name
+                    ),
+                    // Once one part is labelled, a bare part names the field it takes.
+                    None => format!(
+                        "`{name}` is no field of `{}`, which has {fields}: once a part is labelled, a bare part names its field, so label it, `{name}: field`, or label none and take the fields in order",
+                        schema.name
+                    ),
+                };
+                return Err(self.explain(SourceCheckError::Type, detail));
+            };
             if order.contains(&index) {
                 return Err(SourceCheckError::Duplicate);
             }
@@ -2795,7 +2885,14 @@ impl<'a> Checker<'a> {
         // `Vacant` with no parentheses binds nothing: it narrows the subject to the member,
         // whatever fields the member has. With parentheses every field is named.
         if pattern.fields.is_some() && binders != self.module.layouts[schema].schema.fields.len() {
-            return Err(SourceCheckError::Type);
+            let schema = &self.module.layouts[schema].schema;
+            let fields = schema.fields.iter().map(|field| field.name.as_str());
+            let fields = fields.collect::<Vec<_>>().join(", ");
+            let detail = format!(
+                "`{}` has {fields}: a pattern names every field, or drops one with `_`",
+                schema.name
+            );
+            return Err(self.explain(SourceCheckError::Type, detail));
         }
         Ok(schema)
     }
@@ -3730,11 +3827,11 @@ impl<'a> Checker<'a> {
                 Statement::Binding(local) => {
                     pending.push(EvalTask::Local(local, statement.span_id))
                 }
+                Statement::Destructure(pattern) if pattern.ends().is_some() => {
+                    pending.push(EvalTask::RangeEnds(pattern, statement.span_id));
+                }
                 Statement::Destructure(pattern) => {
                     self.destructure_tasks(pattern, statement.span_id, pending)?;
-                }
-                Statement::RangeDestructure(pattern) => {
-                    pending.push(EvalTask::RangeEnds(pattern, statement.span_id));
                 }
                 Statement::Assign(assign) => {
                     self.child(statement.span_id, assign.place.span_id)?;
@@ -4119,9 +4216,24 @@ impl<'a> Checker<'a> {
                 values.push(value);
             }
             EvalTask::RangeEnds(pattern, parent) => self.range_ends(pattern, parent)?,
-            EvalTask::Destructure(pattern) => {
+            EvalTask::Destructure(pattern, source) => {
                 let value = values.pop().ok_or(SourceCheckError::Malformed)?;
-                self.bind_pattern(&pattern.value, pattern.span_id, value)?;
+                self.bind_destructure(&pattern.value, pattern.span_id, value)?;
+                // The parts of a value keep the mutability of the binding it was taken from:
+                // `p: Pair(…)` gives rebindable `x` and `y` in `p is Pair(x, y)`; `p := Pair(…)`,
+                // a plain parameter or a call's result gives fixed ones. Every part could be
+                // rebindable instead: taking `p` apart consumes it, so each part is a fresh owned
+                // local that nothing else sees. That is not chosen yet only because it would turn
+                // a `:=` value into rebindable pieces without saying so; to choose it, drop the
+                // `source` test below.
+                let rebindable = source.is_some_and(|name| self.proof.assignable.contains(&name));
+                if rebindable && let Some(fields) = pattern.value.fields() {
+                    for binder in &fields.binders.value {
+                        if binder.value != "_" {
+                            self.mark_assignable(&binder.value);
+                        }
+                    }
+                }
             }
             EvalTask::Arm(arm, subject, expected) if arm.guard.is_some() => {
                 self.guarded_arm(arm, subject, expected, None, pending)?;

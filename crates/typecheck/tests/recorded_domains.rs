@@ -174,7 +174,7 @@ fn a_known_value_outside_a_wrapping_domain_folds_to_its_residue() {
 #[test]
 fn a_wrapped_register_addition_evaluates_modulo_the_word() {
     let source = format!(
-        "{NUMERIC}#unrestricted, #wrap\nWord is in 0 to 18446744073709551615\nWord has Numeric\nRegister has contents Word\nadd(left Register, right Register) Register:\n    Register(a) := left\n    Register(b) := right\n    return Register(contents: a + b)\n"
+        "{NUMERIC}#unrestricted, #wrap\nWord is in 0 to 18446744073709551615\nWord has Numeric\nRegister has contents Word\nadd(left Register, right Register) Register:\n    left is Register(a)\n    right is Register(b)\n    return Register(contents: a + b)\n"
     );
     let checked = check(&source).unwrap();
     let register = |n: u128| Evaluated::Record {
@@ -206,7 +206,7 @@ fn an_annotated_local_converts_when_recorded() {
 #[test]
 fn a_body_that_converts_nothing_still_records() {
     let source = format!(
-        "{}Pair has\n    first Byte\n    second Byte\nswap(p Pair) Pair:\n    Pair(first, second) := p\n    return Pair(first: second, second: first)\n",
+        "{}Pair has\n    first Byte\n    second Byte\nswap(p Pair) Pair:\n    p is Pair(first, second)\n    return Pair(first: second, second: first)\n",
         byte("")
     );
     let checked = check(&source).unwrap();

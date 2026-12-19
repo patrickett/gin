@@ -23,7 +23,7 @@ pack(element Type, value (element, element)) Holder(element):
     return Holder(value)
 
 unpack(element Type, holder Holder(element)) (element, element):
-    Holder(value) := holder
+    holder is Holder(value)
     return value
 
 singleton(element Type, value element) (element,):

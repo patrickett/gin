@@ -16,8 +16,8 @@ Money has
   cents in 0 to 99
   #infix('+')
   add(self, rhs Self) in 0 to 198:
-    Money(a) := self
-    Money(b) := rhs
+    self is Money(a)
+    rhs is Money(b)
     return a + b
 ";
 
@@ -76,7 +76,7 @@ Money has
   cents in 0 to 99
   #infix('*')
   scale(self, by in 0 to 3) in 0 to 297:
-    Money(a) := self
+    self is Money(a)
     return a * by
 double(a Money) in 0 to 297: return a * 2
 ";

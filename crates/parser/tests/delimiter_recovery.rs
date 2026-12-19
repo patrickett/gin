@@ -198,7 +198,7 @@ fn many_unclosed_calls_and_colon_headers_do_not_accumulate_nesting_depth() {
 
 #[test]
 fn a_stray_close_after_a_hard_boundary_cannot_hide_an_earlier_declaration() {
-    for hard_start in ["last := 2", "Last is Ready", "use core"] {
+    for hard_start in ["last := 2", "Last is Ready"] {
         let source = format!("value := f(\nnext: 1\n{hard_start}\n)\nafter := 3\n");
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors());

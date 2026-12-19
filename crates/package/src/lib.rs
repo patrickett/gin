@@ -78,6 +78,13 @@ pub enum LoadError {
     },
     #[error("package limits are invalid: {message}")]
     LimitsInvalid { message: &'static str },
+    /// `core/memory.gin` beside `core/memory/`: both would be `core.memory`.
+    #[error("`{module}` names both the file {file} and the folder {folder}")]
+    FileAndFolder {
+        module: String,
+        file: PathBuf,
+        folder: PathBuf,
+    },
 }
 
 /// Where a dependency named in a manifest lives, as far as this loader can follow it.
@@ -111,6 +118,9 @@ pub struct LoadedModule {
     pub paths: Vec<PathBuf>,
     pub files: Vec<SourceFile>,
     pub syntax: Vec<SyntaxFailure>,
+    /// The names a path into a package may begin with: the package's own name and each
+    /// dependency key its manifest lists. No name in the module may be one of them.
+    pub roots: Vec<String>,
 }
 
 /// A file of a module that does not parse, with its text and what the parser said.
@@ -237,8 +247,11 @@ impl Package {
         for (index, path) in paths.iter().enumerate() {
             assert!(index < limits.files_max as usize);
             let text = self.read_source(path, limits)?;
+            let stem = path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned());
             match parser::parse_strict_file(&text, index as u32) {
-                Ok(file) => files.push(file),
+                Ok(file) => files.push(SourceFile { name: stem, ..file }),
                 Err(diagnostics) => {
                     syntax.push(SyntaxFailure {
                         file: index,
@@ -246,19 +259,27 @@ impl Package {
                         text,
                         diagnostics,
                     });
-                    files.push(
-                        parser::parse_strict_file("", index as u32).expect("an empty file parses"),
-                    );
+                    let empty =
+                        parser::parse_strict_file("", index as u32).expect("an empty file parses");
+                    files.push(SourceFile {
+                        name: stem,
+                        ..empty
+                    });
                 }
             }
         }
         assert_eq!(files.len(), paths.len());
+        let roots = std::iter::once(&self.name)
+            .chain(self.dependencies.iter().map(|(name, _)| name))
+            .cloned()
+            .collect();
         Ok(LoadedModule {
             name,
             directory,
             paths,
             files,
             syntax,
+            roots,
         })
     }
 
@@ -336,8 +357,13 @@ fn source_paths(
         message: error.to_string(),
     };
     let mut paths = Vec::new();
+    let mut folders = Vec::new();
     for entry in fs::read_dir(directory).map_err(read)? {
         let path = entry.map_err(read)?.path();
+        if path.is_dir() {
+            folders.push(path);
+            continue;
+        }
         let is_source = path.extension().is_some_and(|ext| ext == SOURCE_EXTENSION);
         if is_source && path.is_file() {
             paths.push(path);
@@ -356,5 +382,16 @@ fn source_paths(
         });
     }
     paths.sort();
+    for file in &paths {
+        let stem = file.file_stem();
+        if let Some(folder) = folders.iter().find(|folder| folder.file_name() == stem) {
+            let stem = stem.expect("a source file has a name").to_string_lossy();
+            return Err(LoadError::FileAndFolder {
+                module: format!("{module}.{stem}"),
+                file: file.clone(),
+                folder: folder.clone(),
+            });
+        }
+    }
     Ok(paths)
 }

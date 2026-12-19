@@ -1,7 +1,7 @@
-use core.collection List
-use core.alloc max_count
-use core.string String
-use core.slice Byte, Length, SliceView
+core.collection use List
+core.alloc use max_count
+core.string use String
+core.slice use Byte, Length, SliceView
 byte_at(view ref SliceView(Byte), index Length) Byte:
     length is in Length: view.length
     position is in Length: index

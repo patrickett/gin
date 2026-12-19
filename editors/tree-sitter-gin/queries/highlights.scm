@@ -36,6 +36,10 @@
 (record_field
   name: (identifier) @property)
 
+; `value is (binder: field)`: the field a destructure takes.
+(field_binder
+  field: (identifier) @property)
+
 
 
 ; Function calls

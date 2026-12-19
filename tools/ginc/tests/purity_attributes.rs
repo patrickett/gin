@@ -120,7 +120,7 @@ fn a_function_of_another_module_is_declared_as_it_is_defined() {
     write(
         root,
         "app/main.gin",
-        "use lib.util Small, cheap, counted\n\ntwice(n Small) in 0 to 198: cheap(n) + cheap(n)\n\nlooped(n Small) in 0 to 10: counted(n)\n",
+        "lib.util use Small, cheap, counted\n\ntwice(n Small) in 0 to 198: cheap(n) + cheap(n)\n\nlooped(n Small) in 0 to 10: counted(n)\n",
     );
     let text = mlir(&root.join("app"));
     // The app holds a copy of `cheap`, and declares `counted`, which may call a loop forever.

@@ -52,7 +52,7 @@ Res has v in 0 to 9
 look(r ref Res): return
 poke(r mut Res): return
 eat(r Res):
-  Res(v) := r
+  r is Res(v)
   return
 make() Res: return Res(v: 1)
 ";
@@ -186,7 +186,7 @@ fn a_loop_over_a_fixed_sequence_still_consumes_it() {
 Token has number in 0 to 16
 Element is .Empty or .Token(Token)
 finish(token Token):
-    Token(number) := token
+    token is Token(number)
     return
 consume(value Element):
     return when value is
@@ -277,14 +277,14 @@ Token has number in 0 to 9
 f(n in 0 to 100) in 0 to 9:
   token := Token(number: 1)
   for i in 1 to n do
-    Token(number) := token
+    token is Token(number)
     return number
   return 0
 ";
     assert_eq!(check(source).unwrap_err(), SourceCheckError::Unconsumed);
     let cleanup = source.replace(
         "  return 0\n",
-        "  Token(number) := token\n  return number\n",
+        "  token is Token(number)\n  return number\n",
     );
     assert!(check(&cleanup).is_ok(), "{:?}", check(&cleanup));
     let entered = source.replace("n in 0 to 100", "n in 1 to 100");

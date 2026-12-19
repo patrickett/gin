@@ -102,7 +102,7 @@ pub fn check_file_diagnostic(
     source: &SourceFile,
     limits: crate::Limits,
 ) -> DiagnosticResult<CheckedSourceFile> {
-    Ok(modules::check("", std::slice::from_ref(source), &[], limits)?.checked)
+    Ok(modules::check("", std::slice::from_ref(source), &[], &[], limits)?.checked)
 }
 
 /// Carries the original enclosing item without a second source traversal.

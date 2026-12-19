@@ -63,29 +63,83 @@ fn find_in_module(
     None
 }
 
-/// The directory of the module a dotted `use` path names, from the package `from` is in.
-fn module_dir(from: &Path, module: &[String]) -> Option<PathBuf> {
+/// The folder a package's name stands for, from the package `from` is in: its own root, or
+/// a dependency's.
+fn package_dir(from: &Path, head: &str) -> Option<PathBuf> {
     let root = package_root(&canonical(from))?;
     let package = package::Package::open(&root).ok()?;
+    if head == package.name() {
+        return Some(package.root().to_owned());
+    }
+    match package.dependency(head)? {
+        package::DependencyRoot::Path(path) => Some(path.clone()),
+        package::DependencyRoot::Unsupported(_) => None,
+    }
+}
+
+/// The directory of the module a dotted path names, from the package `from` is in.
+fn module_dir<S: AsRef<str>>(from: &Path, module: &[S]) -> Option<PathBuf> {
     let (head, rest) = module.split_first()?;
-    let base = if head == package.name() {
-        package.root().to_owned()
-    } else {
-        match package.dependency(head)? {
-            package::DependencyRoot::Path(path) => path.clone(),
-            package::DependencyRoot::Unsupported(_) => return None,
-        }
-    };
-    let dir = rest.iter().fold(base, |dir, segment| dir.join(segment));
+    let base = package_dir(from, head.as_ref())?;
+    let dir = rest
+        .iter()
+        .fold(base, |dir, segment| dir.join(segment.as_ref()));
     dir.is_dir().then_some(dir)
 }
 
+/// Where the path into a package at `offset` leads, `lib.util.five` or `app.math`: the
+/// declaration it names, a file of this module, or the first file of a module.
+fn path_definition(path: &Path, text: &str, offset: usize, read: Read<'_>) -> Option<Location> {
+    let names = crate::paths::written_path(text, offset)?;
+    let (head, rest) = names.split_first()?;
+    let mut dir = package_dir(path, head)?;
+    let mut taken = 0;
+    while let Some(segment) = rest.get(taken)
+        && dir.join(segment).is_dir()
+    {
+        dir = dir.join(segment);
+        taken += 1;
+    }
+    let own = path
+        .parent()
+        .is_some_and(|parent| canonical(parent) == canonical(&dir));
+    let start_of = |file: &Path| location_in(file, &read(file)?, 0, 0);
+    match rest[taken..] {
+        [] => start_of(module_files(&dir).first()?),
+        [name] => match find_in_module(&dir, name, read, None) {
+            Some((found, found_text, s, e)) => location_in(&found, &found_text, s, e),
+            None if own => start_of(&dir.join(format!("{name}.gin"))),
+            None => None,
+        },
+        [stem, name] if own => {
+            let file = dir.join(format!("{stem}.gin"));
+            let found_text = read(&file)?;
+            let d = declared(&parse(&found_text)?)
+                .into_iter()
+                .find(|d| d.name == name)?;
+            location_in(&file, &found_text, d.name_start, d.name_end)
+        }
+        _ => None,
+    }
+}
+
 /// The declaration of the name at `offset` in `path`'s text: in the same file, in the other files
-/// of its module, or through a `use` of it.
+/// of its module, through a `use` of its module, or by its path; a parameter or local first.
 pub fn definition(path: &Path, text: &str, offset: usize, read: Read<'_>) -> Option<Location> {
+    if let Some(found) = path_definition(path, text, offset, read) {
+        return Some(found);
+    }
     let (start, end) = crate::hover::word_at(text, offset)?;
     let word = &text[start..end];
     let file = parse(text)?;
+    let decls = ginterpreter::source::declarations(&file);
+    if let Some((_, params, locals)) = crate::hover::enclosing_scope(&decls, offset) {
+        let local = crate::hover::local_before(locals, word, offset).map(|l| l.at);
+        if let Some((s, e)) = local.or_else(|| params.iter().find(|p| p.name == word).map(|p| p.at))
+        {
+            return location_in(path, text, s, e);
+        }
+    }
     if let Some(d) = declared(&file).into_iter().find(|d| d.name == word) {
         return location_in(path, text, d.name_start, d.name_end);
     }

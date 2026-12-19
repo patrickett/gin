@@ -354,7 +354,7 @@ fn entry_cases() -> Vec<Entry> {
         ),
         case(
             "methods of a generic record",
-            format!("{WORD}#unrestricted\nByte has value in 0 to 15\n\nPair(element) has\n    left element\n    right element\n\n    swap(self) Pair(element):\n        Pair(left, right) := self\n        Pair(left: right, right: left)\n\n#entry\nstart() in 0 to 255:\n    p := Pair(left: Word(value: 3), right: Word(value: 9))\n    Pair(left, right) := p.swap()\n    q := Pair(left: Byte(value: 1), right: Byte(value: 2))\n    Pair(a, b) := q.swap()\n    return left.value * 10 + a.value\n"),
+            format!("{WORD}#unrestricted\nByte has value in 0 to 15\n\nPair(element) has\n    left element\n    right element\n\n    swap(self) Pair(element):\n        self is Pair(left, right)\n        Pair(left: right, right: left)\n\n#entry\nstart() in 0 to 255:\n    p := Pair(left: Word(value: 3), right: Word(value: 9))\n    p.swap() is Pair(left, right)\n    q := Pair(left: Byte(value: 1), right: Byte(value: 2))\n    q.swap() is Pair(a, b)\n    return left.value * 10 + a.value\n"),
             92,
         ),
         case(
@@ -369,7 +369,7 @@ fn entry_cases() -> Vec<Entry> {
         ),
         case(
             "generic calling another with a different instantiation",
-            format!("{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\ninner(shape, p shape) shape: return p\n\nouter(element, a element, b element) Pair(element):\n    return inner(Pair(element), Pair(left: a, right: b))\n\n#entry\nstart() in 0 to 255:\n    r := outer(Word, Word(value: 4), Word(value: 6))\n    Pair(l, m) := r\n    return m.value\n"),
+            format!("{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\ninner(shape, p shape) shape: return p\n\nouter(element, a element, b element) Pair(element):\n    return inner(Pair(element), Pair(left: a, right: b))\n\n#entry\nstart() in 0 to 255:\n    r := outer(Word, Word(value: 4), Word(value: 6))\n    r is Pair(l, m)\n    return m.value\n"),
             6,
         ),
         case(
@@ -379,12 +379,12 @@ fn entry_cases() -> Vec<Entry> {
         ),
         case(
             "function of a generic type called through the type",
-            format!("{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\n    make(left element, right element) Pair(element): return Pair(left: left, right: right)\n\n#entry\nstart() in 0 to 255:\n    p := Pair.make(Word(value: 3), Word(value: 9))\n    q := Pair(Word).make(Word(value: 1), Word(value: 2))\n    Pair(a, b) := p\n    Pair(c, d) := q\n    return b.value * 10 + c.value\n"),
+            format!("{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\n    make(left element, right element) Pair(element): return Pair(left: left, right: right)\n\n#entry\nstart() in 0 to 255:\n    p := Pair.make(Word(value: 3), Word(value: 9))\n    q := Pair(Word).make(Word(value: 1), Word(value: 2))\n    p is Pair(a, b)\n    q is Pair(c, d)\n    return b.value * 10 + c.value\n"),
             91,
         ),
         case(
             "Self inside a generic method",
-            format!("{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\n    flipped(self) Self:\n        Pair(left, right) := self\n        return Self(left: right, right: left)\n\n#entry\nstart() in 0 to 255:\n    p := Pair(left: Word(value: 3), right: Word(value: 9))\n    q := p.flipped()\n    return q.left.value\n"),
+            format!("{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\n    flipped(self) Self:\n        self is Pair(left, right)\n        return Self(left: right, right: left)\n\n#entry\nstart() in 0 to 255:\n    p := Pair(left: Word(value: 3), right: Word(value: 9))\n    q := p.flipped()\n    return q.left.value\n"),
             9,
         ),
         case(
@@ -436,7 +436,7 @@ Pair(element) has
     right element
 
     swap(self) Pair(element):
-        Pair(left, right) := self
+        self is Pair(left, right)
         Pair(left: right, right: left)
 
 Measure has
@@ -462,15 +462,15 @@ local_tag() in 0 to 255:
 fn generics_run_across_modules() {
     let cases = [
         (
-            "use lib.util id\nuse lib.util Pair\n\n#unrestricted\nWord has value in 0 to 255\n\n#entry\nstart() in 0 to 255:\n    w := id(Word, Word(value: 7))\n    p := Pair(left: Word(value: 1), right: Word(value: 2))\n    Pair(l, r) := p.swap()\n    return w.value + l.value * 10\n",
+            "lib.util use id\nlib.util use Pair\n\n#unrestricted\nWord has value in 0 to 255\n\n#entry\nstart() in 0 to 255:\n    w := id(Word, Word(value: 7))\n    p := Pair(left: Word(value: 1), right: Word(value: 2))\n    p.swap() is Pair(l, r)\n    return w.value + l.value * 10\n",
             27,
         ),
         (
-            "use lib.util id\nuse lib.util Item\nuse lib.util Tag\nuse lib.util weigh\nuse lib.util local_tag\n\n#entry\nstart() in 0 to 255:\n    t := id(Tag, Tag(value: 7))\n    i Item := 1\n    k in 0 to 100: weigh(Item, i)\n    return t.value + k + local_tag()\n",
+            "lib.util use id\nlib.util use Item\nlib.util use Tag\nlib.util use weigh\nlib.util use local_tag\n\n#entry\nstart() in 0 to 255:\n    t := id(Tag, Tag(value: 7))\n    i Item := 1\n    k in 0 to 100: weigh(Item, i)\n    return t.value + k + local_tag()\n",
             45,
         ),
         (
-            "use lib.util id\nuse lib.util Tag\nuse lib.util local_tag\n\n#entry\nstart() in 0 to 255:\n    t := id(Tag, Tag(value: 7))\n    return t.value + local_tag()\n",
+            "lib.util use id\nlib.util use Tag\nlib.util use local_tag\n\n#entry\nstart() in 0 to 255:\n    t := id(Tag, Tag(value: 7))\n    return t.value + local_tag()\n",
             12,
         ),
     ];

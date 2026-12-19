@@ -26,7 +26,11 @@ pub fn unavailable(kind: &str, detail: impl Into<String>) -> Json {
 pub struct QueryScope<'a> {
     pub module: &'a str,
     pub files: &'a [&'a str],
+    /// Each file's name in the module's directory, as `SourceFile::name` gives it.
+    pub names: &'a [Option<String>],
     pub dependencies: &'a [&'a CheckedSourceModule],
+    /// The names no name in the module may take, as `LoadedModule::roots` gives them.
+    pub roots: &'a [&'a str],
     pub limits: typecheck::Limits,
 }
 
@@ -52,15 +56,19 @@ fn check_query(ctx: &Ctx<'_>, extra: &str) -> Result<CheckedSourceModule, String
             text
         };
         let file = u32::try_from(index).map_err(|_| "the module has too many files".to_owned())?;
-        parsed.push(
-            parser::parse_strict_file(text, file)
-                .map_err(|_| "the query does not parse".to_owned())?,
-        );
+        let parsed_file = parser::parse_strict_file(text, file)
+            .map_err(|_| "the query does not parse".to_owned())?;
+        let name = scope.names.get(index).cloned().flatten();
+        parsed.push(ast::SourceFile {
+            name,
+            ..parsed_file
+        });
     }
     typecheck::check_module_files_diagnostic(
         scope.module,
         &parsed,
         scope.dependencies,
+        scope.roots,
         scope.limits.clone(),
     )
     .map_err(|failure| {
@@ -134,6 +142,8 @@ pub fn inspect(checked: &Checked, name: &str) -> Json {
     let scope = QueryScope {
         module: module.name(),
         files: &files,
+        names: &[],
+        roots: &[],
         dependencies: &[],
         limits: typecheck::Limits {
             target: package::host_target(),

@@ -1,4 +1,4 @@
-use library.loops Element, Token, drain, drain_nested
+library.loops use Element, Token, drain, drain_nested
 
 empty_positions:
     drain((.Empty, .Empty))

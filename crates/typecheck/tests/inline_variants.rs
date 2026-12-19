@@ -146,7 +146,7 @@ wrap(element, value element) .Made(element) or .Empty:
 fn an_importer_matches_the_variants_of_an_imported_inline_result() {
     let library = module("demo.checks", LIBRARY, &[]).expect("library");
     let client = "\
-use demo.checks check
+demo.checks use check
 
 rank(n in 0 to 9) in 0 to 1: when check(n) is
     .Fine then 0
@@ -155,7 +155,7 @@ rank(n in 0 to 9) in 0 to 1: when check(n) is
     module("app.client", client, &[&library]).unwrap_or_else(|e| panic!("{e:?}"));
     // Negative control: a variant the function does not declare.
     let wrong = "\
-use demo.checks check
+demo.checks use check
 
 rank(n in 0 to 9) in 0 to 1: when check(n) is
     .Fine then 0
@@ -164,7 +164,7 @@ rank(n in 0 to 9) in 0 to 1: when check(n) is
     assert!(module("app.wrong", wrong, &[&library]).is_err());
     // A guard on the imported result, then use of the rest.
     let guard = "\
-use demo.checks check
+demo.checks use check
 
 rank(n in 0 to 9) in 0 to 1:
     got: check(n)
@@ -179,7 +179,7 @@ rank(n in 0 to 9) in 0 to 1:
 fn an_imported_generic_inline_result_is_instantiated_by_the_importer() {
     let library = module("demo.checks", LIBRARY, &[]).expect("library");
     let client = "\
-use demo.checks wrap
+demo.checks use wrap
 
 #unrestricted
 Cell has
@@ -265,7 +265,7 @@ fn a_claim_over_a_named_payload_is_proved_and_assumed_per_variant() {
     assert!(run(&wrong).is_err(), "span.length = 0 does not hold");
     // An importer assumes the claim of the variant it matched.
     let client = "\
-use demo.spans make
+demo.spans use make
 
 length_of(n in 0 to 3) in 0 to 3: when make(n) is
     .Made(found) then found.length
@@ -498,7 +498,7 @@ fn a_provider_in_another_module_matches_the_traits_variants() {
     )
     .expect("library");
     let client = "\
-use demo.maker Maker, Code, rank
+demo.maker use Maker, Code, rank
 
 #unrestricted
 Plain has Maker

@@ -7,8 +7,8 @@ mod support;
 use std::process::Command;
 
 const MAIN: &str = "\
-use os.arm64 Instruction, return_to_caller
-use os.macho function
+os.arm64 use Instruction, return_to_caller
+os.macho use function
 
 #unrestricted
 Byte is in 0 to 255
@@ -20,7 +20,7 @@ Table has
     cells [Byte; 4]
     third(self ref) Byte: deref self.cells.[2]
     end(self):
-        Table(_) := self
+        self is Table(_)
         return
 
 #unchecked

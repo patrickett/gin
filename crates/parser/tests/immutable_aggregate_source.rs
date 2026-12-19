@@ -19,11 +19,11 @@ const WINDOW: &str = concat!(
     "    return Window(payload: payload, lower: lower, upper: upper)\n",
     "\n",
     "rebuild_window(element Type, window Window(element)) Window(element):\n",
-    "    Window(payload, lower, upper) := window\n",
+    "    window is Window(payload, lower, upper)\n",
     "    return Window(payload: payload, lower: lower, upper: upper)\n",
     "\n",
     "take_window(element Type, window Window(element)) element:\n",
-    "    Window(payload, lower, upper) := window\n",
+    "    window is Window(payload, lower, upper)\n",
     "    return payload\n",
 );
 
@@ -101,7 +101,14 @@ fn actual_window_and_unrelated_names_retain_raw_source_roles() {
             let Statement::Destructure(pattern) = &body.statements[0].value else {
                 panic!("explicit pattern, not a call");
             };
-            let fields = pattern.pattern.value.fields.as_ref().unwrap();
+            let fields = pattern
+                .pattern
+                .value
+                .case()
+                .unwrap()
+                .fields
+                .as_ref()
+                .unwrap();
             assert_eq!(fields.binders.value.len(), 3);
             for binder in &fields.binders.value {
                 let span = file.span_table.get(binder.span_id);
@@ -121,10 +128,7 @@ fn actual_window_and_unrelated_names_retain_raw_source_roles() {
                 assert!(matches!(hit.node.kind, SyntaxNodeKind::PatternDelimiter(_)));
                 assert_eq!(hit.node.span, span);
             }
-            let operator_span = file.span_table.get(pattern.operator.span_id);
-            assert_eq!(operator_span.extract(&source), ":=");
-            let hit = file.node_at_offset(operator_span.start()).unwrap();
-            assert!(matches!(hit.node.kind, SyntaxNodeKind::BindingOperator(_)));
+            assert_eq!(file.span_table.get(pattern.keyword).extract(&source), "is");
             let rhs_span = file.span_table.get(pattern.value.span_id);
             let hit = file.node_at_offset(rhs_span.start()).unwrap();
             assert!(matches!(hit.node.kind, SyntaxNodeKind::Name(_)));
@@ -189,10 +193,10 @@ fn sequential_patterns_in_nested_bodies_keep_local_ancestry_and_source_order() {
     let source = concat!(
         "outer():\n",
         "    inner(value Parcel):\n",
-        "        Parcel(child, limit) := value\n",
-        "        Envelope(payload) := child\n",
+        "        value is Parcel(child, limit)\n",
+        "        child is Envelope(payload)\n",
         "        return payload\n",
-        "    Marker() := marker\n",
+        "    marker is Marker()\n",
         "    return\n",
         "later := 1\n",
     );

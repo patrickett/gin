@@ -8,6 +8,7 @@ use ast::{
 
 fn file(text: &str) -> SourceFile {
     SourceFile {
+        name: None,
         symbols: Default::default(),
         text: text.into(),
         span_table: Default::default(),

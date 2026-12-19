@@ -6,7 +6,8 @@
 
 
 
-(use_statement) @item
+(use_statement
+  module: (_) @name) @item
 
 (unassigned_binding
   name: (identifier) @name

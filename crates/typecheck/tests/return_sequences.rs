@@ -31,14 +31,14 @@ choose(element Type, first element, second element, choice Choice) (element, ele
 }
 
 const CLIENT: &str = "
-use library.returns Choice, choose
+library.returns use Choice, choose
 Scalar has number in 0 to 16
 observe(first in 0 to 16, second in 0 to 16) in 0 to 16 and = first:
     pair: choose(Scalar, Scalar(number: first), Scalar(number: second), .A)
     left: pair.0
     right: pair.[1]
-    Scalar(left_number) := left
-    Scalar(right_number) := right
+    left is Scalar(left_number)
+    right is Scalar(right_number)
     return left_number
 ";
 

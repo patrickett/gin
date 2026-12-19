@@ -3282,7 +3282,7 @@ impl<'a> Checker<'a> {
         ))
     }
 
-    /// `Name(a, b) := value`: bind each binder to the matching field of the record.
+    /// `value is Name(a, b)`: bind each binder to the matching field of the record.
     fn record_destructure(
         &mut self,
         statement: &'a DestructureStatement,
@@ -3291,10 +3291,21 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
     ) -> Option<()> {
-        let pattern = &statement.pattern.value;
         let record =
             self.record_expr(&statement.value, parameter_count, depth + 1, arena, scope)?;
-        // A variant of the value's sum (`Value(n) := got`) first, else a record of that name.
+        let pattern = match &statement.pattern.value {
+            DestructurePattern::Case(pattern) => pattern,
+            DestructurePattern::Ends(_) => return None,
+            // `value is (a, b)`: the fields of the value's own record.
+            DestructurePattern::Fields(fields) => {
+                let SourceType::Aggregate { id } = arena[record as usize].ty else {
+                    return None;
+                };
+                let schema = self.module.instances[id as usize].schema();
+                return self.bind_fields(record, schema, Some(fields), arena, scope);
+            }
+        };
+        // A variant of the value's sum (`got is Value(n)`) first, else a record of that name.
         let held = match arena[record as usize].ty {
             SourceType::Sum { .. } => {
                 self.recorded_pattern(arena[record as usize].ty, &pattern.constructor.value)
@@ -4500,11 +4511,9 @@ impl<'a> Checker<'a> {
                         statements,
                     )?;
                 }
-                Statement::Destructure(pattern) => {
-                    self.record_destructure(pattern, parameter_count, depth, arena, scope)?;
-                }
                 // The ends of a named domain's range are the numbers it declares.
-                Statement::RangeDestructure(pattern) => {
+                Statement::Destructure(pattern) if range_bounds::range_shaped(pattern) => {
+                    let (lower_name, upper_name) = pattern.ends()?;
                     let Expr::Unary { operator, operand } = &pattern.value.value else {
                         return None;
                     };
@@ -4523,12 +4532,15 @@ impl<'a> Checker<'a> {
                     if schema.kind != AggregateKind::Domain {
                         return None;
                     }
-                    for (name, end) in [(&pattern.lower, lower), (&pattern.upper, upper)] {
+                    for (name, end) in [(lower_name, lower), (upper_name, upper)] {
                         if name.value != "_" {
                             let node = push_integer(arena, name.span_id, end);
                             scope.push((name.value.as_str(), node));
                         }
                     }
+                }
+                Statement::Destructure(pattern) => {
+                    self.record_destructure(pattern, parameter_count, depth, arena, scope)?;
                 }
                 Statement::Binding(local) => {
                     // A plain `name: value`; anything written beyond that is not recorded.

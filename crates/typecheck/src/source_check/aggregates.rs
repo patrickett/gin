@@ -72,9 +72,10 @@ pub(super) enum EvalTask<'a> {
     Bind(&'a Binding, Option<SourceType>),
     /// `(name in Domain: value)`: the value, viewed in the domain; the name is not kept.
     BindView(&'a Binding, Option<SourceType>),
-    Destructure(&'a Spanned<VariantPattern>),
-    /// `lower to upper := range`: bind the two ends of the range.
-    RangeEnds(&'a RangeDestructureStatement, SpanId),
+    /// The pattern, and the local taken apart when the value is one.
+    Destructure(&'a Spanned<DestructurePattern>, Option<&'a str>),
+    /// `range is lower to upper`: bind the two ends of the range.
+    RangeEnds(&'a DestructureStatement, SpanId),
     Scope(state::Names<'a>, Vec<&'a str>),
     Arm(&'a MatchArm, Value, Option<SourceType>),
     /// A detached check of an arm no world selects: the arm, the variant its pattern names, the
@@ -1576,14 +1577,26 @@ impl<'a> Checker<'a> {
         parent: SpanId,
         pending: &mut Vec<EvalTask<'a>>,
     ) -> Result<()> {
-        self.child(parent, pattern.pattern.span_id)?;
-        self.child(parent, pattern.operator.span_id)?;
-        self.token(pattern.operator.span_id, ":=")?;
-        if pattern.operator.value != BindingOperator::ColonEquals {
-            return Err(SourceCheckError::Malformed);
-        }
         self.child(parent, pattern.value.span_id)?;
-        pending.push(EvalTask::Destructure(&pattern.pattern));
+        self.child(parent, pattern.keyword)?;
+        self.token(pattern.keyword, "is")?;
+        self.child(parent, pattern.pattern.span_id)?;
+        let range = match &pattern.subject().value {
+            Expr::Unary { operator, .. } => operator.value == UnaryOperator::DomainOf,
+            Expr::Range { .. } => true,
+            // `r` of `Range(r)`: a type parameter, never a value.
+            Expr::Name(name) => self.proof.generics.contains(&name.as_str()),
+            _ => false,
+        };
+        if range {
+            let detail = "a range is taken apart by its two ends, `lower to upper`; a case or fields, `(a, b)`, take apart a value".to_owned();
+            return Err(self.explain(SourceCheckError::Unsupported, detail));
+        }
+        let source = match &pattern.subject().value {
+            Expr::Name(name) => Some(name.as_str()),
+            _ => None,
+        };
+        pending.push(EvalTask::Destructure(&pattern.pattern, source));
         pending.push(EvalTask::Expression(&pattern.value, None, false));
         Ok(())
     }

@@ -3,7 +3,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { before, after, test } = require('node:test');
 const { loadGrammar } = require('./grammar.cjs');
-const cases = require('./fixtures/parser-conformance.json');
+const cases = require('./fixtures/source-parser-conformance.json');
 const root = path.resolve(__dirname, '../../..');
 let grammar;
 let results;

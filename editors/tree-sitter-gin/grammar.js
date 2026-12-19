@@ -17,7 +17,7 @@ module.exports = grammar({
     $._newline,
   ],
 
-  externals: ($) => [$._newline, $.unterminated_string, $._error_recovery, $._import_newline, $._indent, $._dedent, $._private_indent, $._return_end, $._when_arm_end, $._empty_has_end],
+  externals: ($) => [$._newline, $.unterminated_string, $._error_recovery, $._indent, $._dedent, $._private_indent, $._return_end, $._when_arm_end, $._empty_has_end, $._call_open],
 
   word: ($) => $.identifier,
 
@@ -30,6 +30,8 @@ module.exports = grammar({
   },
 
   conflicts: ($) => [
+    [$._proof_term, $.destructure_statement],
+    [$._proof_term, $.field_binder],
     [$._proof_term, $.self_expression],
     [$.proposition_condition, $._expression],
     [$._proof_term, $._expression_binding],
@@ -79,7 +81,6 @@ module.exports = grammar({
   rules: {
     source_file: ($) =>
       seq(
-        repeat($.use_statement),
         repeat($._top_level_item),
         optional($.private_section),
       ),
@@ -90,38 +91,12 @@ module.exports = grammar({
 
     private_section: ($) => seq("private", repeat($._top_level_item)),
 
-    use_statement: ($) => seq("use", sep1(",", $.module_import)),
-
-    import_symbol: ($) =>
-      seq(
-        choice($.identifier, $.type_identifier),
-        repeat(seq(".", choice($.identifier, $.type_identifier))),
-        optional(seq("as", choice($.identifier, $.type_identifier))),
-      ),
-
-    module_import: ($) =>
-      seq(
-        choice($.path, $.string, $.type_identifier, "self"),
-        optional(
-          choice(
-            prec.right(20, seq(
-              choice(token.immediate(/[ \t]+/), $._import_newline),
-              choice(
-                seq("as", $.identifier),
-                seq($.import_symbol,
-                  repeat(seq(choice(",", $._import_newline), $.import_symbol))),
-              ),
-            )),
-          ),
-        ),
-      ),
-
     _top_level_item: ($) =>
       choice(
         $.declare_statement,
         $.method_bind_statement,
         $.bind_statement,
-        $.destructure_statement,
+        $.use_statement,
         $.unassigned_binding,
         $._expression,
       ),
@@ -151,10 +126,10 @@ module.exports = grammar({
         ),
       ),
 
-    empty_member_list: (_) => seq("(", ")"),
+    empty_member_list: ($) => seq(open($), ")"),
 
     declaration_parameters: ($) => seq(
-      "(", optional(nlist($, choice($.range_parameter, alias($.identifier, $.type_variable), $.declaration_parameter))), ")",
+      call_open($), optional(nlist($, choice($.range_parameter, alias($.identifier, $.type_variable), $.declaration_parameter))), ")",
     ),
 
     range_parameter: ($) => seq(field("start", $.identifier), "to", field("end", $.identifier)),
@@ -292,7 +267,7 @@ module.exports = grammar({
         2,
         seq(
           choice($.type_identifier, $.self_type),
-          "(",
+          call_open($),
           nlist($, choice($.tag, alias($.identifier, $.type_variable), $.literal, $.binary_expression, $.compile_time_query, $.call_expression, $.unary_expression, $.domain_expression, $.range_expression, $.named_argument, $.unit_type, $.sequence_type, $.type_union, $.member_expression)),
           ")",
         ),
@@ -381,7 +356,7 @@ module.exports = grammar({
 
     _type_hint: ($) => choice($.proposition_type, $.integer_domain_type, $.in_range_type, $.type_union, $.proof_result_type, $.unit_type, $.tag, $.sequence_type, alias($.identifier, $.type_variable)),
 
-    unit_type: ($) => seq("(", ")"),
+    unit_type: ($) => seq(open($), ")"),
 
     type_union: ($) => prec.left(seq(
       choice($.tag, $._case_member, alias($.identifier, $.type_variable), $.proof_result_type, $.named_result),
@@ -396,7 +371,7 @@ module.exports = grammar({
       prec.left(2, seq($.proof_proposition, "and", $.proof_proposition)),
       prec.left(1, seq($.proof_proposition, "or", $.proof_proposition)),
       prec.right(3, seq("not", $.proof_proposition)),
-      seq("(", $.proof_proposition, ")"),
+      seq(open($), $.proof_proposition, ")"),
     ),
     proof_relation: ($) => choice(
       seq($._proof_term, choice("=", "==", "/=", "<", "<=", ">", ">="), $._proof_term),
@@ -405,8 +380,8 @@ module.exports = grammar({
     _proof_term: ($) => choice(
       $.identifier, $.type_identifier, $.number, "self", $.compile_time_query,
       $.proof_member,
-      $.proof_arithmetic, seq("(", $._proof_term, ")"),
-      seq(alias("PowerOfTwo", $.type_identifier), "(", $._proof_term, ")"),
+      $.proof_arithmetic, seq(open($), $._proof_term, ")"),
+      seq(alias("PowerOfTwo", $.type_identifier), call_open($), $._proof_term, ")"),
     ),
     proof_member: ($) => prec(1, seq(choice($.identifier, "self"), repeat1(seq(".", $.identifier)))),
     proof_arithmetic: ($) => choice(
@@ -429,7 +404,7 @@ module.exports = grammar({
 
     named_argument: ($) => seq(field("name", $.identifier), ":", field("value", $._expression)),
 
-    parameters: ($) => prec(3, prec.dynamic(1, seq("(", optional(nlist($, $.parameter)), ")"))),
+    parameters: ($) => prec(3, prec.dynamic(1, seq(call_open($), optional(nlist($, $.parameter)), ")"))),
 
     parameter: ($) =>
       choice(
@@ -464,13 +439,39 @@ module.exports = grammar({
       seq(field("name", choice($.identifier, alias("private", $.identifier), alias("target", $.identifier))), field("arguments", $.argument_list))),
 
     _statement: ($) =>
-      choice($.use_statement, $.bind_statement, $.destructure_statement, $.unassigned_binding, $.aggregate_set, $.buf_set, $.record_set, $.return_statement, $._expression),
+      choice($.bind_statement, $.destructure_statement, $.unassigned_binding, $.aggregate_set, $.buf_set, $.record_set, $.return_statement, $._expression),
 
+    // `core.memory use Address, Pointer`: names taken from a module.
+    use_statement: ($) => seq(
+      field("module", $._expression),
+      "use",
+      choice(field("fields", $.field_binders), field("fields", $.bare_binders)),
+    ),
+
+    // `region is Region(address, length)`, `slot is .Full(address)`, `pair is (left, right)`,
+    // `domain of Byte is lower to upper`: a value taken apart.
     destructure_statement: ($) => seq(
-      field("type", choice($.type_identifier, $.self_type, $.case_name)),
-      field("fields", $.argument_list),
-      ":=",
-      field("value", $._expression),
+      // A name alone is written out, so `slot is` stays open to both this and a binding's type.
+      field("value", choice($.identifier, $._expression)),
+      "is",
+      choice(
+        prec.dynamic(1, prec.right(seq(
+          field("type", choice($.type_identifier, $.self_type, $.case_name)),
+          optional(field("fields", $.argument_list)),
+        ))),
+        field("fields", $.field_binders),
+        seq(field("lower", $.identifier), "to", field("upper", $.identifier)),
+      ),
+    ),
+
+    field_binders: ($) => seq(open($), optional(nlist($, $.field_binder)), ")"),
+
+    bare_binders: ($) => seq($.field_binder, repeat(seq(",", $.field_binder))),
+
+    // `name`, or `binder: field` to bind the field `field` as `binder`.
+    field_binder: ($) => seq(
+      field("name", choice($.identifier, $.type_identifier)),
+      optional(seq(":", field("field", choice($.identifier, $.type_identifier)))),
     ),
 
     _condition: ($) => choice(
@@ -491,7 +492,7 @@ module.exports = grammar({
       prec.left(1, seq($._condition, "or", $._condition)),
     ),
     negated_condition: ($) => prec.right(3, seq("not", $._condition)),
-    parenthesized_condition: ($) => seq("(", $._condition, ")"),
+    parenthesized_condition: ($) => seq(open($), $._condition, ")"),
 
     when_expression: ($) => prec.right(choice(
       seq("when", $._condition, "and", $.when_is_block),
@@ -536,7 +537,7 @@ module.exports = grammar({
         $._dedent,
       ),
 
-    pattern: ($) => choice($.identifier, seq("(", $.identifier, ")")),
+    pattern: ($) => choice($.identifier, seq(open($), $.identifier, ")")),
 
     is_pattern: ($) =>
       choice($.tag, $.case_pattern, $.identifier, $.literal, $.in_range_type, prec(1, $.list_pattern), $.unit_type),
@@ -706,7 +707,13 @@ module.exports = grammar({
         ),
       ),
 
-    argument_list: ($) => seq("(", optional(nlist($, choice($.named_argument, $._expression))), ")"),
+    // Its parenthesis is on the line of what it follows: a line that begins with `(` begins a
+    // statement, `(Empty) := core.memory.slot`, and continues no call.
+    argument_list: ($) => seq(
+      call_open($),
+      optional(nlist($, choice($.named_argument, $._expression))),
+      ")",
+    ),
 
     self_type: ($) => "Self",
 
@@ -729,11 +736,11 @@ module.exports = grammar({
     compile_time_query: ($) => seq("#", choice(
       "todo",
       seq("target", optional(seq(".", field("field", $.identifier)))),
-      seq(choice("size", "alignment", "index_bits"), "(", $._type_hint, ")"),
-      seq("emit", "(", field("code", $._expression), ",", field("arguments", $._expression), ")"),
+      seq(choice("size", "alignment", "index_bits"), call_open($), $._type_hint, ")"),
+      seq("emit", call_open($), field("code", $._expression), ",", field("arguments", $._expression), ")"),
     )),
 
-    parenthesized_expression: ($) => seq("(", choice(
+    parenthesized_expression: ($) => seq(open($), choice(
       $._expression,
       alias($._expression_binding, $.bind_statement),
     ), ")"),
@@ -776,6 +783,18 @@ function nlist($, rule) {
     repeat(seq(choice(",", $._newline), rule)),
     optional(choice(",", $._newline)),
   );
+}
+
+// The parenthesis after a name, `f(x)` or `Pair(Int)`: the scanner gives it only on the line
+// of the name, so a line that begins with `(` begins something new.
+function call_open($) {
+  return alias($._call_open, "(");
+}
+
+// A parenthesis that opens something of its own, `(a + b)` or `(Empty) := core.memory.slot`:
+// the scanner gives `_call_open` wherever a call could also go on.
+function open($) {
+  return choice("(", call_open($));
 }
 
 function sep1(sep, rule) {

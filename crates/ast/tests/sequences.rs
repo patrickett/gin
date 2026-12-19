@@ -27,6 +27,7 @@ fn bare_return_sequence_queries_keep_commas_without_synthetic_delimiters() {
     );
     let item = Spanned::with_range(&mut spans, Item::Expression(expression), 0..text.len());
     let file = SourceFile {
+        name: None,
         symbols: Default::default(),
         text: text.into(),
         span_table: spans,
@@ -78,6 +79,7 @@ fn raw_sequence_and_numeric_select_views_borrow_nodes_without_brackets() {
     );
     let item = Spanned::with_range(&mut spans, Item::Expression(expression), 0..text.len());
     let file = SourceFile {
+        name: None,
         symbols: Default::default(),
         text: text.into(),
         span_table: spans,

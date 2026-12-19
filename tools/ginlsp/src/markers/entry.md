@@ -12,7 +12,7 @@ linear, so a program that takes one must end it.
 # Examples
 
 ```gin
-use os.process Process
+os.process use Process
 
 #entry
 main(process Process): process.exit(0)
@@ -21,7 +21,7 @@ main(process Process): process.exit(0)
 A program that ends with how many arguments it was started with:
 
 ```gin
-use os.process Process
+os.process use Process
 
 #entry
 main(process Process):

@@ -26,7 +26,7 @@ fn package(main: &str) -> tempfile::TempDir {
 }
 
 fn prelude() -> String {
-    "use os.arm64 breakpoint\nuse os.macho function\n\n#unchecked\ntrap: function('lazy.trap', [breakpoint(0)]) as ()\n\n".to_owned()
+    "os.arm64 use breakpoint\nos.macho use function\n\n#unchecked\ntrap: function('lazy.trap', [breakpoint(0)]) as ()\n\n".to_owned()
 }
 
 /// The MLIR of the program's own module.

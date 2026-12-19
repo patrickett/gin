@@ -10,8 +10,8 @@ use crate::{BindingConvention, GroupPath, ParameterConvention, TypePrefixKind};
 
 use crate::{
     Argument, BinaryOperator, Binding, BindingOperator, ClauseItem, Contract, Convention,
-    Expression, Import, ImportEntry, ImportMember, ImportSource, Item, Name, Parameter,
-    ResultAlternative, Span, Spanned, Statement, TypeBody, TypeDeclaration, TypeMember,
+    Expression, Item, Name, Parameter, ResultAlternative, Span, Spanned, Statement, TypeBody,
+    TypeDeclaration, TypeMember,
 };
 
 pub use outline::{Declaration, DeclarationKind};
@@ -71,10 +71,6 @@ pub struct SyntaxNode<'syntax> {
 pub enum SyntaxNodeKind<'syntax> {
     File,
     Item(&'syntax Spanned<Item>),
-    Import(&'syntax Import),
-    ImportEntry(&'syntax Spanned<ImportEntry>),
-    ImportSource(&'syntax Spanned<ImportSource>),
-    ImportMember(&'syntax Spanned<ImportMember>),
     Binding(&'syntax Binding),
     FieldAttribute(&'syntax Spanned<crate::FieldAttribute>),
     AttributeHash,
@@ -84,7 +80,6 @@ pub enum SyntaxNodeKind<'syntax> {
     UncheckedKeyword,
     InfixOperator,
     Destructure(&'syntax crate::DestructureStatement),
-    RangeDestructure(&'syntax crate::RangeDestructureStatement),
     MatchPattern(&'syntax Spanned<crate::MatchPattern>),
     /// The containing `SyntaxNode` supplies the span for this borrowed source variant.
     VariantPattern(&'syntax crate::VariantPattern),
@@ -157,10 +152,6 @@ impl fmt::Debug for SyntaxNodeKind<'_> {
         let label = match self {
             Self::File => "File",
             Self::Item(_) => "Item",
-            Self::Import(_) => "Import",
-            Self::ImportEntry(_) => "ImportEntry",
-            Self::ImportSource(_) => "ImportSource",
-            Self::ImportMember(_) => "ImportMember",
             Self::Binding(_) => "Binding",
             Self::FieldAttribute(_) => "FieldAttribute",
             Self::AttributeHash => "AttributeHash",
@@ -170,7 +161,6 @@ impl fmt::Debug for SyntaxNodeKind<'_> {
             Self::UncheckedKeyword => "UncheckedKeyword",
             Self::InfixOperator => "InfixOperator",
             Self::Destructure(_) => "Destructure",
-            Self::RangeDestructure(_) => "RangeDestructure",
             Self::MatchPattern(_) => "MatchPattern",
             Self::VariantPattern(_) => "VariantPattern",
             Self::PatternBinderList(_) => "PatternBinderList",

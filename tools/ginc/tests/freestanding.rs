@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 const MAIN: &str = "\
-use os.darwin exit
+os.darwin use exit
 
 #unrestricted
 Byte is in 0 to 255

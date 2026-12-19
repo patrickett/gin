@@ -24,52 +24,37 @@ pub(super) struct TraitSource {
 }
 
 /// The module's files followed by one parsed file per imported trait, and the work it took.
-/// `None` when no `use` line names a trait, so the common module copies nothing.
+/// `None` when no module import names a trait, so the common module copies nothing.
 pub(super) fn extend(
     files: &[SourceFile],
     dependencies: &[&modules::CheckedSourceModule],
 ) -> Result<(Option<Vec<SourceFile>>, usize, Vec<String>)> {
     let mut work = 0usize;
     let mut pulled: Vec<(usize, &TraitSource)> = Vec::new();
-    for file in files {
-        for item in &file.items {
-            let Item::Import(import) = &item.value else {
+    for import in files.iter().flat_map(module_imports::module_imports) {
+        let (Some(module), Some(fields)) = (import.dotted(), import.fields) else {
+            continue;
+        };
+        work += module.len() + dependencies.len() + 1;
+        let Some(index) = dependencies.iter().position(|d| d.name == module) else {
+            continue;
+        };
+        for (_, name) in fields.named() {
+            let traits = &dependencies[index].traits;
+            work += traits.len() + 1;
+            let Some(found) = traits.iter().find(|t| t.name == name.value) else {
                 continue;
             };
-            for entry in &import.entries {
-                let ImportSource::Module(path) = &entry.source.value else {
-                    continue;
-                };
-                work += path.len() + dependencies.len() + 1;
-                let module = path
-                    .iter()
-                    .map(|name| name.value.as_str())
-                    .collect::<Vec<_>>()
-                    .join(".");
-                let Some(index) = dependencies.iter().position(|d| d.name == module) else {
-                    continue;
-                };
-                for member in &entry.members {
-                    let [name] = &member.path[..] else {
-                        continue;
-                    };
-                    let traits = &dependencies[index].traits;
-                    work += traits.len() + 1;
-                    let Some(found) = traits.iter().find(|t| t.name == name.value) else {
-                        continue;
-                    };
-                    if !pulled
-                        .iter()
-                        .any(|(d, t)| *d == index && t.name == found.name)
-                    {
-                        pulled.push((index, found));
-                    }
-                }
+            if !pulled
+                .iter()
+                .any(|(d, t)| *d == index && t.name == found.name)
+            {
+                pulled.push((index, found));
             }
         }
     }
     // A composed trait carries the declarations it composes with. Pull that closure from the
-    // same capsule so callers need not enumerate implementation details in their use list.
+    // same capsule so callers need not enumerate implementation details in their imports.
     let mut cursor = 0;
     while cursor < pulled.len() {
         let (dependency, source) = pulled[cursor];

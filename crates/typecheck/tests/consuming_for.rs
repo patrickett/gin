@@ -38,7 +38,7 @@ bad(values (Token, Token)):
 "
         );
         assert_eq!(
-            check("bad.drop", &text, &[]).unwrap_err(),
+            check("refused.drop", &text, &[]).unwrap_err(),
             SourceCheckError::Unconsumed,
             "{text}"
         );
@@ -57,7 +57,7 @@ bad(values (Token, Token)):
 "
     );
     assert_eq!(
-        check("bad.double", &text, &[]).unwrap_err(),
+        check("refused.double", &text, &[]).unwrap_err(),
         SourceCheckError::UseAfterMove
     );
 }
@@ -79,7 +79,7 @@ fn the_original_collection_is_unavailable_during_and_after_consuming_iteration()
     ] {
         let text = format!("{LIBRARY}\nbad(values (Token, Token)) (Token, Token):\n{body}");
         assert_eq!(
-            check("bad.collection", &text, &[]).unwrap_err(),
+            check("refused.collection", &text, &[]).unwrap_err(),
             SourceCheckError::UseAfterMove
         );
     }
@@ -97,7 +97,7 @@ bad(outer Token, values (Token, Token)):
 "
     );
     assert_eq!(
-        check("bad.capture", &text, &[]).unwrap_err(),
+        check("refused.capture", &text, &[]).unwrap_err(),
         SourceCheckError::UseAfterMove
     );
 }
@@ -143,7 +143,7 @@ bad(values (Token, Token)):
 "
     );
     assert_eq!(
-        check("bad.early", &text, &[]).unwrap_err(),
+        check("refused.early", &text, &[]).unwrap_err(),
         SourceCheckError::Unsupported
     );
 }
@@ -164,7 +164,7 @@ once(outer Token, values (Token,)):
     let end = text.rfind("    return\n").unwrap();
     let reused = format!("{}    consume(outer)\n    return\n", &text[..end]);
     assert_eq!(
-        check("bad.once", &reused, &[]).unwrap_err(),
+        check("refused.once", &reused, &[]).unwrap_err(),
         SourceCheckError::UseAfterMove
     );
 }
@@ -187,7 +187,7 @@ empty:
 "
     );
     assert_eq!(
-        check("bad.empty_body", &unsupported, &[]).unwrap_err(),
+        check("refused.empty_body", &unsupported, &[]).unwrap_err(),
         SourceCheckError::Unsupported
     );
 }

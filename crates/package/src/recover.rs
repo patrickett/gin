@@ -61,6 +61,7 @@ pub fn check_recovering(
     name: &str,
     files: &[SourceFile],
     dependencies: &[&CheckedSourceModule],
+    roots: &[&str],
     limits: Limits,
     removals_max: usize,
     base: &[Removal],
@@ -71,7 +72,8 @@ pub fn check_recovering(
     let mut failures: Vec<Recovered> = Vec::new();
     loop {
         let failure =
-            match check_module_files_diagnostic(name, &parsed, dependencies, limits.clone()) {
+            match check_module_files_diagnostic(name, &parsed, dependencies, roots, limits.clone())
+            {
                 Ok(checked) => {
                     return ModuleRecovery {
                         checked: Some(checked),
@@ -108,7 +110,10 @@ pub fn check_recovering(
         assert!(removed.len() <= removals_max);
         let text = blank_source_range(&parsed[file].text, decl.start, decl.end);
         match parser::parse_strict_file(&text, file as u32) {
-            Ok(reparsed) => parsed.to_mut()[file] = reparsed,
+            Ok(reparsed) => {
+                let name = parsed[file].name.clone();
+                parsed.to_mut()[file] = SourceFile { name, ..reparsed };
+            }
             Err(_) => {
                 return stopped(
                     failures,
@@ -154,7 +159,9 @@ pub fn declaration_ranges(file: &SourceFile) -> Vec<DeclRange> {
             }
             Item::Binding(binding) => binding.name.value.clone(),
             Item::Type(declaration) => declaration.name.value.clone(),
-            Item::Import(_) => format!("import {}", file.text.get(start..end).unwrap_or("").trim()),
+            Item::Destructure(_) => {
+                format!("import {}", file.text.get(start..end).unwrap_or("").trim())
+            }
             Item::Expression(_) | Item::Error => {
                 marker = None;
                 continue;

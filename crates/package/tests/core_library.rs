@@ -42,10 +42,10 @@ fn core_int_imports_the_shared_arithmetic_failure() {
     copy(&core(), copied.path());
     let ints = copied.path().join("int/int.gin");
     let text = fs::read_to_string(&ints).unwrap();
-    assert!(text.contains("use core.ops Arithmetic, ArithmeticFailure"));
+    assert!(text.contains("core.ops use Arithmetic, ArithmeticFailure, Bounded"));
     let without = text.replace(
-        "use core.ops Arithmetic, ArithmeticFailure",
-        "use core.ops Arithmetic",
+        "core.ops use Arithmetic, ArithmeticFailure, Bounded",
+        "core.ops use Arithmetic, Bounded",
     );
     fs::write(&ints, without).unwrap();
     let Err(PackageError::Check {

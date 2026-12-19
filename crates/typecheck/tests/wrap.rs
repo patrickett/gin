@@ -27,8 +27,8 @@ fn program(domains: &str, tail: &str) -> String {
 }
 
 const ADD: &str = "add(left Register, right Register) Register:
-    Register(a) := left
-    Register(b) := right
+    left is Register(a)
+    right is Register(b)
     return Register(contents: a + b)
 ";
 
@@ -151,7 +151,7 @@ fn wrap_on_anything_but_an_integer_domain_is_a_wrap_target_flaw() {
         "#wrap\nEmpty has\nFull has v in 0 to 1\n",
         "Empty has\nFull has v in 0 to 1\n#wrap\nSlot is Empty or Full\n",
         "#wrap\nf() in 0 to 1: return 0\n",
-        "#wrap\nuse other.module Thing\n",
+        "#wrap\nother.module use Thing\n",
         "#wrap\n",
         "Byte is in 0 to 255\n#wrap\n",
     ] {

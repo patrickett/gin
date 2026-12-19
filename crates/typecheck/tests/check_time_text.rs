@@ -40,7 +40,7 @@ fn module(
 fn admits(library: &str, target: &str, value: u32) -> bool {
     let library = module("case.library", library, &[], target).expect("library checks");
     let client = format!(
-        "use case.library bits\n#unrestricted\nSmall is in 0 to bits\nf() Small: {value}\n"
+        "case.library use bits\n#unrestricted\nSmall is in 0 to bits\nf() Small: {value}\n"
     );
     module("case.client", &client, &[&library], "").is_ok()
 }
@@ -177,7 +177,7 @@ fn a_constant_that_reaches_a_todo_has_no_number() {
         "#unrestricted\nPair has\n    left in 0 to bits\n",
         "top := bits - 1\n",
     ] {
-        let client = format!("use case.library bits\n{TYPES}{use_as_number}");
+        let client = format!("case.library use bits\n{TYPES}{use_as_number}");
         let (detail, at) = refusal(&client, &[&library]);
         assert_eq!(
             detail, "`bits` has no number while compiling: `bits_of('unknown')` reached a `#todo`",
@@ -186,14 +186,14 @@ fn a_constant_that_reaches_a_todo_has_no_number() {
         assert_eq!(at, "bits", "{use_as_number}");
     }
     // A hole fails where it is reached, so reading the constant is still a program.
-    let read = "use case.library bits\nf() in 0 to 64: bits\n";
+    let read = "case.library use bits\nf() in 0 to 64: bits\n";
     assert!(module("case.client", read, &[&library], "").is_ok());
 }
 
 /// The reason is the one the constant's own run stopped for, or none is given.
 #[test]
 fn a_constant_without_a_number_says_what_stopped_it() {
-    let client = "use case.library bits\nf(n in 0 to bits) in 0 to 9: 1\n";
+    let client = "case.library use bits\nf(n in 0 to bits) in 0 to 9: 1\n";
     let refused = |library: &str, dependencies: &[&CheckedSourceModule]| {
         let library = module("case.library", library, dependencies, "").expect("library checks");
         refusal(client, &[&library]).0
@@ -238,7 +238,7 @@ bits := find(3)
     let base = module("case.base", UNFINISHED, &[], "").expect("base checks");
     assert_eq!(
         refused(
-            "use case.base bits_of\nbits := bits_of('unknown')\n",
+            "case.base use bits_of\nbits := bits_of('unknown')\n",
             &[&base]
         ),
         "`bits` has no number while compiling: `bits_of('unknown')` reached a `#todo`"
@@ -246,13 +246,13 @@ bits := find(3)
     // Nor does the library see the module its own dependency works it out with.
     let middle = module(
         "case.middle",
-        "use case.base bits_of\nhalf(n in 0 to 9) in 0 to 99: n + bits_of('unknown')\n",
+        "case.base use bits_of\nhalf(n in 0 to 9) in 0 to 99: n + bits_of('unknown')\n",
         &[&base],
         "",
     )
     .expect("middle checks");
     assert_eq!(
-        refused("use case.middle half\nbits := half(6)\n", &[&middle]),
+        refused("case.middle use half\nbits := half(6)\n", &[&middle]),
         "`bits` has no number while compiling: its own module could not work it out"
     );
 }
@@ -268,7 +268,7 @@ fn a_name_that_is_no_number_says_what_it_is() {
             "`double` is a function, not a number",
         ),
         (
-            "use case.library mode\nf(n in 0 to mode) in 0 to 9: 1\n",
+            "case.library use mode\nf(n in 0 to mode) in 0 to 9: 1\n",
             "mode",
             "`mode` is text, not a number",
         ),
@@ -283,7 +283,7 @@ fn a_name_that_is_no_number_says_what_it_is() {
             "`one` is not a constant: a number here must be known while compiling",
         ),
         (
-            "use case.library four\nf(n in 0 to four) in 0 to 9: 1\n",
+            "case.library use four\nf(n in 0 to four) in 0 to 9: 1\n",
             "four",
             "`four` is not a constant: a number here must be known while compiling",
         ),
@@ -325,7 +325,7 @@ f(n in 0 to 9) in 0 to 1:
 fn picked(pick: &str, target: &str) -> Result<CheckedSourceModule, SourceCheckError> {
     let library = format!("{FIND}mode := #target\n");
     let library = module("case.library", &library, &[], target).expect("library checks");
-    let client = format!("use case.library mode\n#unrestricted\nSmall is in 0 to 10\n{pick}");
+    let client = format!("case.library use mode\n#unrestricted\nSmall is in 0 to 10\n{pick}");
     module("case.client", &client, &[&library], "")
 }
 

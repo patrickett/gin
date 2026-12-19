@@ -22,10 +22,11 @@ fn main() {
     for (index, module) in graph.modules.iter().enumerate() {
         let deps: Vec<&CheckedSourceModule> =
             graph.imports[index].iter().map(|&d| &capsules[d]).collect();
+        let roots: Vec<&str> = module.roots.iter().map(String::as_str).collect();
         let ndeps_fns: usize = deps.iter().map(|d| d.checked().functions.len()).sum();
         let t = Instant::now();
         let checked =
-            check_module_files_diagnostic(&module.name, &module.files, &deps, full.clone());
+            check_module_files_diagnostic(&module.name, &module.files, &deps, &roots, full.clone());
         let secs = t.elapsed().as_secs_f64();
         let checked = match checked {
             Ok(c) => c,
@@ -40,8 +41,13 @@ fn main() {
             let (mut lo, mut hi) = (0u32, 1u32 << 31);
             while hi - lo > 1000 {
                 let mid = lo + (hi - lo) / 2;
-                match check_module_files_diagnostic(&module.name, &module.files, &deps, limits(mid))
-                {
+                match check_module_files_diagnostic(
+                    &module.name,
+                    &module.files,
+                    &deps,
+                    &roots,
+                    limits(mid),
+                ) {
                     Ok(_) => hi = mid,
                     Err(e) if e.error == SourceCheckError::Budget => lo = mid,
                     Err(e) => {
@@ -65,9 +71,13 @@ fn main() {
                 let mut last_b = 0u32;
                 for s in 1..=steps {
                     let b = (hi as u64 * s as u64 / steps as u64) as u32;
-                    if let Err(e) =
-                        check_module_files_diagnostic(&module.name, &module.files, &deps, limits(b))
-                    {
+                    if let Err(e) = check_module_files_diagnostic(
+                        &module.name,
+                        &module.files,
+                        &deps,
+                        &roots,
+                        limits(b),
+                    ) {
                         let label = match (e.file, e.span) {
                             (Some(f), Some(sp)) => {
                                 let text = &module.files[f].text;

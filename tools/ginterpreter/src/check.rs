@@ -147,6 +147,7 @@ pub fn check_text(file: &str, text: &str) -> Checked {
         "main",
         std::slice::from_ref(&parsed),
         &[],
+        &[],
         limits(package::host_target()),
         package::REMOVALS_MODULE_MAX,
         &[],

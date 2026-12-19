@@ -105,7 +105,7 @@ fn transitions_reach_a_caller_in_another_module() {
     let library: CheckedSourceModule =
         check_module("lib.counter", &library_file, &[], Limits::default())
             .unwrap_or_else(|e| panic!("{e:?}"));
-    let client = format!("use lib.counter Counter, bump\n\n{CALLER}");
+    let client = format!("lib.counter use Counter, bump\n\n{CALLER}");
     let file = parser::parse_strict(&client).unwrap();
     check_module("app.client", &file, &[&library], Limits::default())
         .unwrap_or_else(|e| panic!("{e:?}"));

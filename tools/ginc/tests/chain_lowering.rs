@@ -210,7 +210,7 @@ fn package(main: &str) -> tempfile::TempDir {
 }
 
 fn prelude() -> String {
-    "use os.arm64 breakpoint\nuse os.macho function\n\n#unchecked\ntrap: function('chain.trap', [breakpoint(0)]) as ()\n\n#unrestricted\nMode is .Quiet or .Loud or .Off\n\npick(n in 0 to 9) Mode:\n    when n < 3 then return Mode.Quiet\n    when n < 6 then return Mode.Loud\n    return Mode.Off\n\nrisky() in 0 to 9:\n    trap()\n    return 2\n\n".to_owned()
+    "os.arm64 use breakpoint\nos.macho use function\n\n#unchecked\ntrap: function('chain.trap', [breakpoint(0)]) as ()\n\n#unrestricted\nMode is .Quiet or .Loud or .Off\n\npick(n in 0 to 9) Mode:\n    when n < 3 then return Mode.Quiet\n    when n < 6 then return Mode.Loud\n    return Mode.Off\n\nrisky() in 0 to 9:\n    trap()\n    return 2\n\n".to_owned()
 }
 
 /// The MLIR of the program's own module.

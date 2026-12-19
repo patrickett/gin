@@ -28,7 +28,7 @@ Pair(element) has
     right element
 
     swap(self) Pair(element):
-        Pair(left, right) := self
+        self is Pair(left, right)
         Pair(left: right, right: left)
 
 Step(element) is .Yield(element) or .Done
