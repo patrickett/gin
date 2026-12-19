@@ -11,6 +11,6 @@ Process has
     environment Address
 
     --- Ends the program with `status`.
-    exit(self, status Word):
+    exit(self end, status Word):
         self is Process(count, arguments, environment)
         exit(status)
