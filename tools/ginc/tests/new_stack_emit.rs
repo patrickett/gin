@@ -342,7 +342,7 @@ fn a_two_module_package_links_into_an_executable_with_the_entry_status() {
 fn the_system_starts_the_entry_itself_with_the_arguments() {
     let directory = package(&[(
         "main.gin",
-        "os.process use Process\n\n#entry\nstart(process Process):\n    count: process.count\n    words: process.arguments\n    environment: process.environment\n    status in 0 to 255: when words = 0 or environment = 0 then 255 else count % 256\n    process.exit(status)\n",
+        "os.darwin use Process\n\n#entry\nstart():\n    process := Process.begin()\n    count: process.count\n    words: process.arguments\n    environment: process.environment\n    status in 0 to 255: when words = 0 or environment = 0 then 255 else count % 256\n    process.exit(status)\n",
     )]);
     let program = directory.path().join("program");
     let output = exe_command(directory.path(), &program).output().unwrap();

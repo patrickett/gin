@@ -1,6 +1,6 @@
 //! A test program as a package that has this repository's `core` and `os`, and that ends through
-//! its process, as `os.process` gives it: an executable links libSystem only when one of its objects
-//! asks for it.
+//! its process, as `os.darwin` begins it: an executable links libSystem only when one of its
+//! objects asks for it.
 
 #![allow(dead_code)]
 
@@ -33,8 +33,8 @@ pub fn write_program(root: &Path, module: &str, source: &str) {
     std::fs::write(root.join("main.gin"), exiting(source)).unwrap();
 }
 
-/// `source` whose `#entry` is an ordinary function, called by a new entry, `enter`, that is given
-/// the process and ends it with what that function gives back.
+/// `source` whose `#entry` is an ordinary function, called by a new entry, `enter`, that begins the
+/// process and ends it with what that function gives back.
 pub fn exiting(source: &str) -> String {
     let (before, after) = source
         .split_once("#entry\n")
@@ -53,6 +53,6 @@ pub fn exiting(source: &str) -> String {
     };
     let newline = if after.ends_with('\n') { "" } else { "\n" };
     format!(
-        "os.process use Process\n{before}{after}{newline}\n#entry\nenter(process Process): process.exit({call})\n"
+        "os.darwin use Process\n{before}{after}{newline}\n#entry\nenter():\n    process := Process.begin()\n    process.exit({call})\n"
     )
 }

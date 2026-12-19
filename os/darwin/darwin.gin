@@ -12,9 +12,53 @@ Answer has
 #unrestricted
 ErrorNumber is in 0 to 0xFFFFFFFF
 
+--- How many arguments a program was given, as the system keeps the number.
+#unrestricted
+ArgumentCount is in 0 to 0x7FFFFFFF
+
+--- The program while it runs: how many arguments it was given, where they are and where its
+--- environment is. A program begins one and ends by ending it.
+Process has
+    count Word
+    arguments Address
+    environment Address
+
+    --- The program as the system started it.
+    #unchecked
+    begin() Process:
+        count_place: libsystem_argument_count_place()
+        arguments_place: libsystem_arguments_place()
+        environment_place: libsystem_environment_place()
+        counts: count_place as ref [ArgumentCount; 1]
+        argument_places: arguments_place as ref [Address; 1]
+        environment_places: environment_place as ref [Address; 1]
+        count in domain of ArgumentCount: deref counts.[0]
+        Process(
+            count: count as Word,
+            arguments: deref argument_places.[0],
+            environment: deref environment_places.[0],
+        )
+
+    --- Ends the program with `status`.
+    exit(self end, status Word):
+        self is Process(count, arguments, environment)
+        exit(status)
+
 --- Ends the program with `status`.
 #unchecked
 exit: import('os.darwin.exit', 'exit', '-lSystem') as (status Word)
+
+--- `_NSGetArgc` of libSystem: where the program's argument count is.
+#unchecked
+libsystem_argument_count_place: import('os.darwin.libsystem_argument_count_place', '_NSGetArgc', '-lSystem') as () Address
+
+--- `_NSGetArgv` of libSystem: where the address of the program's arguments is.
+#unchecked
+libsystem_arguments_place: import('os.darwin.libsystem_arguments_place', '_NSGetArgv', '-lSystem') as () Address
+
+--- `_NSGetEnviron` of libSystem: where the address of the program's environment is.
+#unchecked
+libsystem_environment_place: import('os.darwin.libsystem_environment_place', '_NSGetEnviron', '-lSystem') as () Address
 
 --- Writes `length` bytes from `address` to `file`: how many went.
 write(file Word, address Word, length Word) Answer: answer(libsystem_write(file, address, length))

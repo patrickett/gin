@@ -70,11 +70,11 @@ fn imports(program: &Path) -> String {
 fn program(file: u32, address: u64, length: u32, field: &str) -> String {
     format!(
         "\
-os.darwin use write
-os.process use Process
+os.darwin use Process, write
 
 #entry
-start(process Process):
+start():
+    process := Process.begin()
     written: write({file}, {address}, {length})
     process.exit(written.{field} % 256)
 "
@@ -118,17 +118,22 @@ fn instruction_words_are_a_function_through_an_object_that_gin_built() {
     let main = "\
 os.arm64 use Word, move_wide, return_to_caller, x0
 os.macho use function
-os.process use Process
+os.darwin use Process
 
 #unchecked
 seven: function('app.seven', [move_wide(x0, 7), return_to_caller()]) as () Word
 
 #entry
-start(process Process): process.exit(seven())
+start():
+    process := Process.begin()
+    process.exit(seven())
 ";
     let (program, _directory) = built(main);
     assert_eq!(Command::new(&program).status().unwrap().code(), Some(7));
-    assert_eq!(imports(&program), "_exit\n");
+    assert_eq!(
+        imports(&program),
+        "__NSGetArgc\n__NSGetArgv\n__NSGetEnviron\n_exit\n"
+    );
 }
 
 #[test]
@@ -136,7 +141,7 @@ fn a_function_of_many_instructions_is_one_object() {
     let main = "\
 os.arm64 use Instruction, Word, move_wide, return_to_caller, x0
 os.macho use function
-os.process use Process
+os.darwin use Process
 
 body() [Instruction; 16384]:
     words: [move_wide(x0, 7); 16384]
@@ -147,7 +152,9 @@ body() [Instruction; 16384]:
 seven: function('app.seven', body()) as () Word
 
 #entry
-start(process Process): process.exit(seven())
+start():
+    process := Process.begin()
+    process.exit(seven())
 ";
     let (program, _directory) = built(main);
     assert_eq!(Command::new(&program).status().unwrap().code(), Some(7));
@@ -247,7 +254,7 @@ fn an_array_lent_mut_is_written_where_it_is() {
     let main = "\
 os.arm64 use Word
 os.macho use import
-os.process use Process
+os.darwin use Process
 
 #unrestricted
 Byte is in 0 to 255
@@ -256,7 +263,8 @@ Byte is in 0 to 255
 read: import('app.read', 'read', '-lSystem') as (file Word, buffer mut [Byte; 4], length Word) Word
 
 #entry
-start(process Process):
+start():
+    process := Process.begin()
     buffer: [0 as Byte; 4]
     got: read(0, mut buffer, 4)
     status: when buffer.[2] = 67 then got else 200
@@ -303,15 +311,16 @@ fn a_failure_answers_the_error_number_libsystem_left() {
     assert_eq!(output.status.code(), Some(0));
 }
 
-/// The process the system starts is linear: a program that takes it must end it, and ends with
-/// the status it gives.
+/// The process a program begins is linear: the program must end it, and ends with the status it
+/// gives.
 #[test]
-fn a_program_ends_the_process_it_is_given() {
+fn a_program_ends_the_process_it_begins() {
     let main = "\
-os.process use Process
+os.darwin use Process
 
 #entry
-start(process Process):
+start():
+    process := Process.begin()
     count: process.count
     process.exit(count * 10)
 ";
@@ -319,10 +328,11 @@ start(process Process):
     let status = Command::new(&program).args(["a", "b"]).status().unwrap();
     assert_eq!(status.code(), Some(30));
     let dropped = "\
-os.process use Process
+os.darwin use Process
 
 #entry
-start(process Process):
+start():
+    process := Process.begin()
     count: process.count
     count
 ";

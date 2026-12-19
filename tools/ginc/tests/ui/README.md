@@ -28,7 +28,7 @@ value() in 0 to 9:
 - `compile-fail`: exit 1 with an error diagnostic. A panic, signal, malformed JSON protocol,
   missing completion record, or other abnormal status is always a test failure.
 - `run-pass exit-code=5 stdout=""`: native build and run, in a package with `core` and `os`
-  whose entry ends its `os.process` process with what the fixture's entry gives back; defaults are
+  whose entry begins an `os.darwin` process and ends it with what the fixture's entry gives back; defaults are
   exit 0 and empty stdout. Quoted text supports `\n`, `\\`, and `\"`.
 - `snapshot=mlir`: additionally snapshot the recorded checked bodies (`.body`) and lowered
   MLIR (`.mlir`), the input and output of lowering. These are not snapshots of every LLVM
