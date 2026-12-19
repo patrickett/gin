@@ -1362,7 +1362,7 @@ impl<'a> Checker<'a> {
                         self.bundle_lead_as(then_branch, ty, arena)?;
                     }
                     if let Some((Some(to), _, _)) = joined {
-                        then_branch = self.coerce(then_branch, to, span, arena)?;
+                        then_branch = self.arm_as(then_branch, to, span, arena)?;
                     }
                     let else_start = arena.len() as u32;
                     let mut inside = scope.clone();
@@ -1403,7 +1403,7 @@ impl<'a> Checker<'a> {
                         self.bundle_lead_as(else_branch, ty, arena)?;
                     }
                     if let Some((_, Some(to), _)) = joined {
-                        else_branch = self.coerce(else_branch, to, span, arena)?;
+                        else_branch = self.arm_as(else_branch, to, span, arena)?;
                     }
                     if found != changed {
                         if pass == 1 {
@@ -2388,15 +2388,7 @@ impl<'a> Checker<'a> {
             let calls::Parameter::Value(expected) = parameter else {
                 return None;
             };
-            // A domain value given where its number is taken (`self in Self`) is read, not
-            // converted: the checker counts no conversion for it, as for a binding `in D`.
-            let before = self.conversions_recorded;
-            let reads_number = matches!(expected, SourceType::Integer { .. })
-                && self.domain_bounds_of(arena[*id as usize].ty).is_some();
             *id = self.coerce(*id, *expected, expression.span_id, arena)?;
-            if reads_number {
-                self.conversions_recorded = before;
-            }
         }
         if mutated.is_empty()
             && let (Some(value), _) = self.fold_call(function, &interface, &ids, arena)
@@ -4558,27 +4550,14 @@ impl<'a> Checker<'a> {
                     )?;
                     if let Some(annotation) = &local.annotation {
                         if is_integer_range(annotation) {
-                            // The checker proved the value fits; an `#unrestricted` domain is
-                            // read as its number, which the checker counts as no conversion.
-                            node = self.read_number(node, value.expression.span_id, arena)?;
+                            // The checker proved the value fits.
+                            node = self.recorded_number(node, value.expression.span_id, arena)?;
                             if !matches!(arena[node as usize].ty, SourceType::Integer { .. }) {
                                 return None;
                             }
                         } else {
                             let declared = self.recorded_annotation(annotation)?;
-                            // `in D` over a domain value reads its number; the checker counts no
-                            // conversion for that, so the recording counts none.
-                            let is_self = matches!(&annotation.value, Annotation::Domain { domain, .. }
-                                if matches!(&domain.base.value, DomainBase::Expression(e)
-                                    if domain_of(e).is_some_and(|name| name == "Self")));
-                            let reads_number = !is_self
-                                && matches!(declared, SourceType::Integer { .. })
-                                && matches!(arena[node as usize].ty, SourceType::Aggregate { .. });
-                            let before = self.conversions_recorded;
                             node = self.coerce(node, declared, value.expression.span_id, arena)?;
-                            if reads_number {
-                                self.conversions_recorded = before;
-                            }
                         }
                     }
                     // A local that can change holds its declared range, not just what it was
@@ -4985,15 +4964,27 @@ impl<'a> Checker<'a> {
         span: SpanId,
         arena: &mut Vec<CheckedSourceBodyExpr>,
     ) -> Option<u32> {
+        let before = self.conversions_recorded;
+        let number = self.recorded_number(node, span, arena)?;
+        self.conversions_recorded = before;
+        Some(number)
+    }
+
+    /// A domain value given where a number is wanted, converted as the checker's `view_as`
+    /// converts it: counted inside the domain's own methods, not for an `#unrestricted` domain
+    /// read elsewhere. Any other value unchanged.
+    fn recorded_number(
+        &mut self,
+        node: u32,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
         let ty = arena[node as usize].ty;
         if !matches!(ty, SourceType::Aggregate { .. }) {
             return Some(node);
         }
         let (lower, upper) = self.domain_bounds_of(ty)?;
-        let before = self.conversions_recorded;
-        let number = self.coerce(node, SourceType::Integer { lower, upper }, span, arena)?;
-        self.conversions_recorded = before;
-        Some(number)
+        self.coerce(node, SourceType::Integer { lower, upper }, span, arena)
     }
 
     /// Whether a test is decided by its recorded operand ranges. Infeasible arms must not
@@ -5064,6 +5055,25 @@ impl<'a> Checker<'a> {
         )
     }
 
+    /// An arm of a choice converted to the type the choice gives. A world takes one arm, and the
+    /// checker converts its value where the choice's value is used, not where the arms meet: a
+    /// number beside a domain value made that domain's is not counted, as a domain value beside a
+    /// number read as its number is not (`number_arms`, `close_guards`).
+    fn arm_as(
+        &mut self,
+        arm: u32,
+        to: SourceType,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        let before = self.conversions_recorded;
+        let converted = self.coerce(arm, to, span, arena)?;
+        if self.domain_bounds_of(to).is_some() {
+            self.conversions_recorded = before;
+        }
+        Some(converted)
+    }
+
     /// The type a choice between `then` and `other` gives, and each arm converted to it: a number
     /// beside a domain value as that domain's (when `coerce`), a number in a union that holds
     /// numbers as its number case. A conversion is a node after both arms.
@@ -5075,7 +5085,7 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
         coerce: bool,
     ) -> Option<JoinedArms> {
-        // A number beside a domain value is that domain's: the checker viewed it as such.
+        // A number beside a domain value is that domain's.
         let (mut then, mut other) = (then, other);
         let (mut then_to, mut other_to) = (None, None);
         let (then_ty, other_ty) = (arena[then as usize].ty, arena[other as usize].ty);
@@ -5084,13 +5094,13 @@ impl<'a> Checker<'a> {
                 && matches!(other_ty, SourceType::Integer { .. })
                 && self.domain_bounds_of(then_ty).is_some()
             {
-                other = self.coerce(other, then_ty, span, arena)?;
+                other = self.arm_as(other, then_ty, span, arena)?;
                 other_to = Some(then_ty);
             } else if matches!(other_ty, SourceType::Aggregate { .. })
                 && matches!(then_ty, SourceType::Integer { .. })
                 && self.domain_bounds_of(other_ty).is_some()
             {
-                then = self.coerce(then, other_ty, span, arena)?;
+                then = self.arm_as(then, other_ty, span, arena)?;
                 then_to = Some(other_ty);
             }
         }

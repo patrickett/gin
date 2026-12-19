@@ -1,8 +1,9 @@
 //! Shapes the recorder reproduces so that a program lowers as the checker proved it: a
 //! membership test whose upper bound the operand's interval already meets (a domain wider than
 //! the machine word), an `#unrestricted` domain read as the number a result `in domain of D`
-//! holds, a binding `in domain of D`, a choice between members of a sum whose arms change a
-//! local, and a `mut` call on an owned record parameter. Each is built and run natively, with a
+//! holds, a binding `in domain of D`, a domain's own method reading a value of the domain as a
+//! number, a choice between a domain value and a number, a choice between members of a sum whose
+//! arms change a local, and a `mut` call on an owned record parameter. Each is built and run natively, with a
 //! case on either side of its choice.
 #[path = "support/package.rs"]
 mod support;
@@ -128,10 +129,71 @@ main(n in 0 to 9) in 0 to 20:
 ";
 
 #[test]
-#[ignore = "the recorder declines `size in domain of Small: self` in a method of `Small` (a domain \
-            conversion the recorder does not reproduce), so the method has no body to lower"]
 fn a_binding_in_the_domain_of_the_receiver_lowers_and_runs() {
     assert_eq!(run(RECEIVER_DOMAIN, [0, 9]), [Some(5), Some(14)]);
+}
+
+/// A domain's own method reads a value of the domain as its number however the number is
+/// wanted: a binding in a written range, a binding in the domain of another parameter of the
+/// domain's type, and an argument to a function that takes a number.
+const RECEIVER_READS: &str = "plus(x in 0 to 9) in 0 to 20: x + 5
+
+#unrestricted
+Small is in 0 to 9
+Small has
+    ranged(self) in 0 to 20:
+        size in 0 to 9: self
+        size + 5
+    other(self, given Small) in 0 to 20:
+        size in domain of Small: given
+        size + 5
+    given(self) in 0 to 20:
+        plus(self)
+
+#entry
+main(n in 0 to 9) in 0 to 99:
+    s Small := n
+    t Small := 9 - n
+    s.ranged + t.other(s) + s.given
+";
+
+#[test]
+fn a_domain_method_reads_a_value_of_its_domain_as_a_number() {
+    assert_eq!(run(RECEIVER_READS, [0, 9]), [Some(15), Some(42)]);
+}
+
+/// A choice between a domain value and a number, used as a number: in a domain's own method,
+/// bound in a range, bound with nothing written, and as an operand.
+const CHOICE_READ: &str = "#unrestricted
+Small is in 0 to 9
+Small has
+    ranged(self, k in 0 to 1) in 0 to 9:
+        size in 0 to 9: when k = 0 then self else 3
+        size
+    bare(self, k in 0 to 1) in 0 to 9:
+        size := when k = 0 then self else 3
+        size
+
+operand(s Small, k in 0 to 1) in 0 to 20:
+    (when k = 0 then s else 3) + 5
+
+#entry
+main(n in 0 to 9) in 0 to 99:
+    s Small := n
+    k := n % 2
+    s.ranged(k) + s.bare(k) * 2 + operand(s, k) * 3
+";
+
+#[test]
+fn a_choice_between_a_domain_value_and_a_number_is_read_as_a_number() {
+    let expected = |n: i32| {
+        let chosen = if n % 2 == 0 { n } else { 3 };
+        chosen * 3 + (chosen + 5) * 3
+    };
+    assert_eq!(
+        run(CHOICE_READ, [0, 4, 9]),
+        [Some(expected(0)), Some(expected(4)), Some(expected(9))]
+    );
 }
 
 /// A domain named only inside a body, never in a signature, still lowers: here a loop carries
