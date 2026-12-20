@@ -979,6 +979,12 @@ impl<'a> Checker<'a> {
                 Expr::Literal(LiteralKind::Integer) | Expr::Unary { .. } => {
                     values.push(self.number_argument(expression)?);
                 }
+                // TODO(array-of-loans): `xs [mut T; n]: [y, ...]` lends each element's place as
+                // the declared element type says, as a field or a binding declared `mut T` does,
+                // and a borrow type is then a type argument like any other.
+                Expr::PrefixedType(prefix) if Self::is_borrow_prefix(prefix) => {
+                    return Err(self.bracketed_borrow(prefix, scope));
+                }
                 _ => return Err(SourceCheckError::Unsupported),
             }
         }
@@ -1821,6 +1827,12 @@ impl<'a> Checker<'a> {
             };
             self.span(expression.span_id)?;
             self.culprit = Some(expression.span_id);
+            if let Expr::PrefixedType(prefix) = &expression.value
+                && Self::is_borrow_prefix(prefix)
+            {
+                let scope = self.generic_scope();
+                return Err(self.bracketed_borrow(prefix, &scope));
+            }
             if !visited
                 && let Some(exclusive) = self.lent_leaf(expression.span_id)?
                 && self.lend_leaf(expression, exclusive, &mut pending, &mut values)?

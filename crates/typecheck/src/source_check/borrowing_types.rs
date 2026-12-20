@@ -18,6 +18,37 @@ impl<'a> Checker<'a> {
         ) && prefix.group.is_none()
     }
 
+    /// `ref` / `mut` written inside `[ ]` or `.[ ]`, which the parser reads as a borrow type
+    /// since a type and a value look alike there. Before a type it is an array of loans, not
+    /// supported yet; before a value it is a value written as a borrow, which is refused.
+    pub(super) fn bracketed_borrow(
+        &mut self,
+        prefix: &'a PrefixedType,
+        scope: &[(&'a str, SourceType)],
+    ) -> SourceCheckError {
+        let word = if prefix.keyword.value == TypePrefixKind::Mut {
+            "mut"
+        } else {
+            "ref"
+        };
+        let value = match &prefix.target.value {
+            Expr::Name(name) => self.local_position(name).ok().flatten().is_some(),
+            Expr::Literal(_) | Expr::Unary { .. } => true,
+            _ => false,
+        };
+        let names_type = !value && self.resolve_type(&prefix.target, scope).is_ok();
+        if names_type {
+            let detail = format!(
+                "an array of loans is not supported yet: a `{word}` loan is held by a parameter, a result, a field or a binding"
+            );
+            return self.explain(SourceCheckError::Unsupported, detail);
+        }
+        let detail = format!(
+            "a value is not written as a borrow: the type it is given to decides the loan, so write `{word}` in that parameter, result, field or binding type, not before the value"
+        );
+        self.explain(SourceCheckError::Type, detail)
+    }
+
     /// The keyword and operand of a `ref T` / `mut T` field type, with their spans in place.
     pub(super) fn borrow_prefix_syntax(
         &mut self,
