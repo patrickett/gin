@@ -637,20 +637,6 @@
     "type": "bind_statement",
     "named": true,
     "fields": {
-      "binding_modifier": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "mut",
-            "named": false
-          },
-          {
-            "type": "ref",
-            "named": false
-          }
-        ]
-      },
       "name": {
         "multiple": false,
         "required": true,
@@ -6573,23 +6559,11 @@
         "required": true,
         "types": [
           {
-            "type": "*",
-            "named": false
-          },
-          {
             "type": "-",
             "named": false
           },
           {
             "type": "deref",
-            "named": false
-          },
-          {
-            "type": "mut",
-            "named": false
-          },
-          {
-            "type": "ref",
             "named": false
           }
         ]

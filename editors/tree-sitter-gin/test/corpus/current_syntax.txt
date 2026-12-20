@@ -277,8 +277,8 @@ run:
 slice borrows
 ==================
 
-borrow(source, start, count): return ref source.[start; count]
-borrow_mut(source, count): return mut source.[0; count]
+borrow(source, start, count): return source.[start; count]
+borrow_mut(source, count): return source.[0; count]
 
 ---
 
@@ -293,11 +293,10 @@ borrow_mut(source, count): return mut source.[0; count]
       (parameter
         (identifier)))
     (return_statement
-      (unary_expression
-        (index_expression
-          (identifier)
-          (identifier)
-          (identifier)))))
+      (index_expression
+        (identifier)
+        (identifier)
+        (identifier))))
   (bind_statement
     (identifier)
     (parameters
@@ -306,12 +305,11 @@ borrow_mut(source, count): return mut source.[0; count]
       (parameter
         (identifier)))
     (return_statement
-      (unary_expression
-        (index_expression
-          (identifier)
-          (literal
-            (number))
-          (identifier))))))
+      (index_expression
+        (identifier)
+        (literal
+          (number))
+        (identifier)))))
 
 ==================
 standalone method definitions

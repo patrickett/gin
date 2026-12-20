@@ -300,7 +300,6 @@ module.exports = grammar({
         1,
         seq(
           optional($.attributes),
-          optional(field("binding_modifier", choice("ref", "mut"))),
           field("name", $.identifier),
           optional($.parameters),
           optional(field("return_type", choice($._type_hint, $.named_results))),
@@ -684,7 +683,7 @@ module.exports = grammar({
     unary_expression: ($) => choice(
       prec.right(6, seq(field("operator", "-"), field("operand", $._expression))),
       prec.right(0, seq(
-        field("operator", choice("*", "ref", "mut", "deref")),
+        field("operator", "deref"),
         field("operand", $._expression),
       )),
     ),

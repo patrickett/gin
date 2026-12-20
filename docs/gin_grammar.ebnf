@@ -1,213 +1,211 @@
-(* Gin token-level EBNF (parser contract) *)
+(* Gin token-level EBNF (parser contract): what crates/parser accepts.
+   Token::X names a lexer TokenKind; "word" is a Token::Id spelled word. Token::Newline, Token::Indent
+   and Token::Dedent are the layout tokens described at the end. Token::String is '...' or "...". *)
 
-Source                = { TopLevelElement | PrivateDecl } EOF ;
-TopLevelElement       = ModuleDestructure | Declaration | ExpressionStmt ;
-ExpressionStmt        = Expression ;
-PrivateDecl           = Token::Private { TopLevelElement } ;
+Source                = { TopLevelItem LineEnd } EOF ;
+LineEnd               = Token::Newline { Token::Newline } | EOF ;
+TopLevelItem          = Import
+                      | Directives
+                      | Token::Private                  (* the declarations after it are private *)
+                      | TypeDecl
+                      | Binding
+                      | Expression ;
 
-(* A module is taken apart as a record is: `(Region, text: Str) := core.memory`. The path is
-   rooted at the package's own name or a dependency the manifest names. Another file of the
-   module is named by the module's path and the file's name: `pointer.gin` of `core.memory` is
-   `core.memory.pointer`, and no file may share its name with a folder beside it. A
-   declaration may also be named by its whole path, `core.memory.carve(region)`, with nothing
-   taken apart, and from inside the module through its file, `core.memory.pointer.Address`. *)
-ModuleDestructure     = ( FieldsPattern | BareNames ) Token::ColonEq ModulePath ;
-ModulePath            = Token::Id { Token::Dot Token::Id } ;
-FieldsPattern         = Token::ParenOpen [ FieldBinder { ItemSep FieldBinder } ] Token::ParenClose ;
-FieldBinder           = ( Token::Id | Token::Tag ) [ Token::Colon ( Token::Id | Token::Tag ) ] ;
+(* Imports: only at the top of a file. The names are the module's declarations; `New: Old`
+   takes `Old` under the name `New`. *)
+Import                = ModulePath Token::Use ( UseNames | Token::ParenOpen [ UseNames [ ItemSep ] ] Token::ParenClose ) ;
+ModulePath            = Token::Id { Token::Dot Token::Id } ;       (* parsed as an expression *)
+UseNames              = UseName { ItemSep UseName } ;               (* bare names: commas only *)
+UseName               = Name [ Token::Colon Name ] ;
+Name                  = Token::Id | Token::Tag ;
 
-(* Declarations *)
-Declaration           = BindDecl | TagDecl | MethodDecl ;
+(* Directives mark what follows: the entry point, unchecked code, wrapping arithmetic, values
+   that need no ending. Any other `#name` here is an unknown compiler query. *)
+Directives            = Directive { Token::Comma Directive } ;
+Directive             = Token::Pound ( "entry" | "unchecked" | "wrap" | "unrestricted" ) ;
 
-BindDecl              = [ Token::Ref | Token::Mut ]
-                        Token::Id
-                        [ Params ]
-                        [ TypeConstraint ]
-                        [ ReturnSignature ]
-                        BindOperator
-                        BindValue ;
-Params                = Token::ParenOpen [ Param { ItemSep Param } ] Token::ParenClose ;
-Param                 = [ ParamConvention ]
-                        ( Token::Id | Token::Tag | Token::SelfInstance )
-                        [ Token::Is PredTypeExpr
-                        | Token::Colon [ TypeExpr | Expression | Token::Int | Token::Float | Token::Tag | Token::SelfTag | Token::String ]
-                        | Token::And PredTypeExpr ] ;
-ParamConvention       = Token::Eat | Token::Ref | Token::Mut | Token::CurlyOpen Token::Id { Token::Dot Token::Id } Token::CurlyClose ;
-ReturnSignature       = Token::Is ReturnTypeExpr
-                        [ Token::And ReturnTypeExpr ]
-                        [ (Token::Or | Token::Thus) AltResult ] ;
-AltResult             = Token::Tag [ Token::Thus PredTypeExpr ] ;
-TypeConstraint        = Token::Is (Token::Tag | TypeExpr) [ { Token::And (Token::Tag | TypeExpr) } ] ;
-ReturnTypeExpr        = Predicate | TagSpec | TypeExpr ;
-TagSpec               = Token::Tag | Token::SelfTag ;
-PredTypeExpr          = (Token::Tag | TypeExpr) ;
+(* Types *)
+TypeDecl              = Token::Tag [ Params ] ( Token::Is TypeBody | Token::Has HasBody ) ;
+TypeBody              = Token::In Domain                            (* Byte is in 0 to 255 *)
+                      | Expression Token::To Expression { Token::And Predicate }
+                      | Expression ;                                (* .Some(element) or .None *)
+HasBody               = Token::ParenOpen Token::ParenClose          (* a type with no members *)
+                      | Traits [ MemberBlock ]
+                      | Member { Token::Comma Member }
+                      | [ MemberBlock ] ;
+Traits                = Token::Tag [ Arguments ] { Token::And Token::Tag [ Arguments ] } ;
+MemberBlock           = Token::Newline Token::Indent MemberLine { Token::Newline MemberLine } Token::Dedent ;
+MemberLine            = { Attribute ( Token::Comma | Token::Newline ) } Member { Token::Comma Member } ;
+Attribute             = Token::Pound ( Token::Private | "inline" | "unchecked"
+                                     | "infix" Token::ParenOpen Token::String Token::ParenClose ) ;
+Member                = Binding ;                                   (* a field, or a method with Params *)
 
-BindOperator          = Token::ColonEq | Token::Colon | Token::ColonColon | CompoundAssign ;
-CompoundAssign        = (Token::Plus | Token::Minus | Token::Star | Token::Slash | Token::Percent
-                       | Token::Ampersand | Token::Pipe | Token::Caret
-                       | Token::ShiftLeft | Token::ShiftRight) Token::Colon ;
-BindValue             = Token::Extern
-                       | ReturnStmt
-                       | Expression ;
-ReturnStmt            = Token::Return [ Expression ]
-                       | Token::Indent BodyExprs Token::Dedent Token::Return [ Expression ]
-                       | BodyExprs Token::Return [ Expression ] ;
-BodyExprs             = Expression { ItemSep Expression } ;
+(* Bindings: a value, a function (Params written against the name), a field or a local. *)
+Binding               = Token::Id [ Params ] Header [ BindOperator BindValue ] ;
+BindOperator          = Token::Colon | Token::ColonEq ;
+BindValue             = Expression
+                      | Return
+                      | Token::Newline Token::Indent Block Token::Dedent ;
+Header                = [ BindingConvention ] [ Token::Id (* the result's name *) ] [ Annotation ]
+                        { Token::Comma Token::Id Annotation }       (* further named results *)
+                        [ Contract ]
+                        { Token::Or [ Token::Newline ] Annotation [ Contract ] } ;  (* result variants *)
+(* The convention, the result's name, further results, the contract and result variants are
+   written only on a function or a value binding, not on a field. A function's result takes
+   `own`, a value binding `own` or `end`. *)
+BindingConvention     = Token::Own | "end" ;
 
-TagDecl               = Token::Tag TagId [ TypeParams ]
-                        ( Token::Is TagExpr
-                        | Token::Has ( TagMembers | Token::ParenOpen Token::ParenClose ) )
-                        [ Token::Extern ] ;
-TypeParams            = Token::ParenOpen [ TypeApplyArg { ItemSep TypeApplyArg } ] Token::ParenClose ;
-TagId                 = Token::Tag ;
-TagExpr               = TypeExpr | UnionExpr | TagMembersExpr ;
-UnionExpr             = UnionVariant { Token::Or UnionVariant } ;
-UnionVariant          = CaseName [ ArgList ] | TypeExpr [ PredExpr ] | RecordPatternTuple ;
-(* `.Name` declares a case owned by the union or function it is written in. A bare name is a type
-   in scope, a member: a union flattens in with its own cases, a range joins the union's numbers,
-   and a type parameter is what the instance is made with. `in 0 to 3` is a range member. *)
-CaseName              = Token::Dot Token::Tag ;
-RecordPatternTuple    = Token::ParenOpen Pattern { ItemSep Pattern } Token::ParenClose ;
-TagMembersExpr        = { HasMember } ;
-HasMember             = (Token::Id | Token::Tag)
-                        [ TypeParams ]
-                        [ TypeConstraint ]
-                        [ Token::Colon | Token::ColonEq | Token::ColonColon | CompoundAssign ] ;
-Pattern               = TypeExpr | Predicate | Token::Int | Token::Float | Token::String | Token::Tag | CaseName
-                        | QualifiedCase | Token::SelfTag ;
-(* `Maybe(Point).None`: the case of one instance of a union, each part written against the next. A
-   union made of an instance of itself holds two instances of one case (`Maybe(Maybe(Point))` holds
-   its own `.None` and `Maybe(Point).None`); unqualified, `.None` is the union's own. *)
-QualifiedCase         = Token::Tag [ TypeParams ] CaseName ;
+Params                = Token::ParenOpen [ Param { ItemSep Param } [ ItemSep ] ] Token::ParenClose ;
+Param                 = ( Token::Id | Token::SelfInstance ) [ Convention ] [ Annotation ]
+                      | Token::Id Token::Colon Expression ;          (* a default *)
+(* How the argument is given: lent, lent to change, owned, or ended by the call. *)
+Convention            = ( Token::Ref | Token::Mut ) [ GroupPath ] | Token::Own | "end" ;
+GroupPath             = Token::CurlyOpen Token::Id { Token::Dot Name } Token::CurlyClose ;
 
-MethodDecl            = TypeExpr ( Token::Dot | Token::Colon Token::Colon ) BindDecl ;
+Annotation            = Token::Is Predicate { Token::And Predicate }   (* n is > 0 and < 10 *)
+                      | Token::In Domain                               (* k in 0 to 9 *)
+                      | Token::Has Expression                          (* t has Show *)
+                      | TypeExpr [ Refinements ]
+                      | Refinements ;
+(* On a field or a parameter the first claim begins with `where`; on a result or a value
+   `where` begins the contract, and claims on the type begin with `and`. *)
+Refinements           = ( Token::Where | Token::And ) Predicate { Token::And Predicate } ;
+Domain                = Expression [ Token::To Expression ] { Token::And Predicate } ;
+Predicate             = Token::In Expression [ Token::To Expression ]
+                      | CompareOp Expression                           (* the subject left out *)
+                      | Expression ;
 
-(* A record taken apart, `Region(address, length) := region`, or without naming its type,
-   `(address, length) := region`. Two or more names need no parentheses,
-   `address, length := region`; one name alone would be a binding. A range is taken apart the
-   same way, `lower, upper := domain of Byte`, binding its ends. *)
-Destructure           = ( CaseName | Token::Tag ) [ FieldsPattern ] Token::ColonEq Expression
-                      | ( FieldsPattern | BareNames ) Token::ColonEq Expression ;
-BareNames             = FieldBinder ItemSep FieldBinder { ItemSep FieldBinder } ;
+(* What holds when the call returns: claims, and `place :: value` transitions. A result
+   variant that another follows writes its claims in parentheses. *)
+Contract              = Token::Where ( ContractItem { Token::Comma ContractItem }
+                                     | Token::ParenOpen ContractItem { ( Token::Comma | Token::And ) ContractItem } Token::ParenClose ) ;
+ContractItem          = Place Token::ColonColon Expression
+                      | CompareOp Expression
+                      | Expression ;
 
-(* Expressions and precedence *)
-Expression            = OrExpr ;
-OrExpr                = AndExpr { Token::Or AndExpr } ;
-AndExpr               = CompareExpr { Token::And CompareExpr } ;
-CompareExpr           = RangeExpr { CompareOp RangeExpr } ;
-CompareOp             = Token::Eq | Token::Less | Token::LessEq | Token::Greater | Token::GreaterEq
-                        | Token::Ampersand | Token::Pipe | Token::Caret
-                        | Token::ShiftLeft | Token::ShiftRight ;
-RangeExpr             = AddExpr { Token::Infer AddExpr } ;
-AddExpr               = MulExpr { (Token::Plus | Token::Minus) MulExpr } ;
-MulExpr               = PrefixExpr { (Token::Star | Token::Slash | Token::Percent) PrefixExpr } ;
-PrefixExpr            = Token::Minus PrefixExpr | ControlExpr | AtomExpr ;
-AtomExpr              = (PathExpr | TagExprAtom | CaseExprAtom | Literal | ListExpr | TupleExpr | GroupExpr | RecordExpr | FormatStringExpr | PrefixAtom) ;
+(* Types are expressions read where a type is expected; there `ref`, `mut` and `own` are
+   prefixes. A value is never written `ref` or `mut`. *)
+TypeExpr              = { TypePrefix } Expression ;
+TypePrefix            = ( Token::Ref | Token::Mut ) [ GroupPath ] | Token::Own ;
+FunctionType          = Params [ Annotation ] ;                        (* (file Word) Word, after `as` *)
 
-(* A value is never written `ref` or `mut`: the type it is given to (a parameter, a result, a
-   field or a binding) decides the loan. *)
-PrefixAtom            = Token::Pound
-                      | Token::Star PrefixExpr
-                      | Token::Eat PrefixExpr
-                      | Token::SelfInstance
-                      | Token::SelfTag
-                      | Token::Tag ;
+(* Statements: the lines of a body *)
+Block                 = Statement { Token::Newline Statement } ;
+Statement             = Return
+                      | WhenStatement
+                      | Assignment
+                      | Destructure
+                      | Binding
+                      | Expression ;
+Return                = Token::Return [ Expression { Token::Comma Expression } ] ;
+Assignment            = Place ( Token::ColonColon | CompoundOp Token::Colon ) Expression ;
+Place                 = ( Token::Id | Token::SelfInstance )
+                        { Token::Dot Token::Id | Token::Dot Token::BracketOpen Expression Token::BracketClose } ;
+CompoundOp            = Token::Plus | Token::Minus | Token::Star | Token::Slash | Token::Percent
+                      | Token::Ampersand | Token::Pipe | Token::Caret | Token::ShiftLeft | Token::ShiftRight ;
+(* A value taken apart, alone on its line: `p is Pair(a, b)`, `p is (a, b)`, `r is lower to upper`. *)
+Destructure           = Expression Token::Is ( VariantPattern | PatternFields | Token::Id Token::To Token::Id ) ;
+(* `when` with a statement after `then`: a block, `return`, an assignment, a destructure, or an
+   expression that no `else` follows. Otherwise `when` is an expression. *)
+WhenStatement         = Token::When Condition Token::Then StatementBlock
+                        [ { Token::Newline } Token::Else StatementBlock ] ;
+StatementBlock        = Token::Newline Token::Indent Block Token::Dedent
+                      | Return | Assignment | Destructure | Expression ;
 
-PathExpr              = Path [ ArgList ] ;
-Path                  = Token::Id { Token::Dot Token::Id } ;
-TagExprAtom           = Token::Tag [ Token::Dot (Token::Tag | Token::Id) ] [ ArgList ] ;
-(* A case of the expected type, or of the subject of a `when`; never a name in scope. *)
-CaseExprAtom          = CaseName [ ArgList ] ;
-GroupExpr             = Token::ParenOpen Expression Token::ParenClose ;
-ListExpr              = Token::BracketOpen [ Expression { ItemSep Expression } ] Token::BracketClose ;
-
-(* Tuple / record grammar in parenthesized form *)
-TupleExpr             = Token::ParenOpen
-                        ( Token::ParenClose
-                        | RecordOrTupleTail ) ;
-RecordOrTupleTail     = RecordExpr | TupleTail ;
-TupleTail             = Expression [ Token::ColonSemi Expression ]
-                        { ItemSep Expression } Token::ParenClose ;
-RecordExpr            = ( RecordField { ItemSep RecordField } ) Token::ParenClose ;
-RecordField           = Token::Id Token::Colon Expression ;
-
-FormatStringExpr      = Token::FormatStringDelim { FormatPart } Token::FormatStringDelim ;
-FormatPart            = Token::FormatStringText
-                        | Token::FormatInterpStart Expression Token::FormatInterpEnd ;
-Literal               = Token::Int | Token::Float | Token::String | Token::Tag | Token::SelfTag ;
-
-PostfixExpr           = AtomExpr { PostfixTail } ;
-PostfixTail           = Token::Dot Token::Int
-                        | Token::Dot Token::ParenOpen Expression Token::ParenClose
-                        | Token::Dot (Token::Id | Token::Tag) [ Token::ColonColon | CompoundAssign ]
-                        | Token::Dot (Token::Id | Token::Tag) ArgList
-                        | Token::As TypeReference ;
+(* Expressions, loosest first. Comparisons do not chain. *)
+Expression            = Disjunction ;
+Condition             = Expression ;
+Disjunction           = Conjunction { Token::Or Conjunction } ;
+Conjunction           = Negation { ( Token::And | Token::To ) Negation } ;   (* `to` makes a range *)
+Negation              = Token::Not Negation | Comparison ;
+Comparison            = BitOr [ CompareOp BitOr | Token::Is MatchPattern ] ;
+CompareOp             = Token::Eq | Token::Less | Token::LessEq | Token::Greater | Token::GreaterEq ;
+BitOr                 = BitXor { Token::Pipe BitXor } ;
+BitXor                = BitAnd { Token::Caret BitAnd } ;
+BitAnd                = Shift { Token::Ampersand Shift } ;
+Shift                 = Sum { ( Token::ShiftLeft | Token::ShiftRight ) Sum } ;
+Sum                   = Product { ( Token::Plus | Token::Minus ) Product } ;
+Product               = Cast { ( Token::Star | Token::Slash | Token::Percent ) Cast } ;
+Cast                  = Prefixed { Token::As ( FunctionType | Prefixed ) } ;
+Prefixed              = { Token::Minus | Token::Deref | Token::Domain Token::Of | TypePrefix } Postfix ;
+Postfix               = Atom { Token::Dot Name                                  (* member *)
+                             | Token::Dot ( Token::Int | Token::Float )         (* field by position: .0, .0.1 *)
+                             | Token::Dot Token::BracketOpen Expression [ Token::ColonSemi Expression ] Token::BracketClose
+                             | Arguments } ;
+Arguments             = Token::ParenOpen [ Argument { ItemSep Argument } [ ItemSep ] ] Token::ParenClose ;
 (* A call lends each argument as its parameter is declared: no argument is written `ref` or `mut`. *)
-ArgList               = Token::ParenOpen [ Expression { ItemSep Expression } ] Token::ParenClose ;
+Argument              = Token::Id Token::Colon Expression                   (* named *)
+                      | Token::Id [ Token::In ] TypeExpr                     (* a field declared in place: .Pair(left Int) *)
+                      | Expression ;
 
-(* Control flow *)
-ControlExpr           = IfExpr | WhenExpr | LoopExpr ;
-IfExpr                = Token::If Condition [ Token::Indent ] BodyExprs [ Token::Dedent ] Token::Return [ Expression ] ;
-WhenExpr              = Token::When ( WhenConditionForm | WhenSubjectForm | WhenChainForm ) ;
-(* `when` alone on its line: guarded arms tried in order, then a required `else`. The `else` may
-   start its own line level with the arms, or sit deeper (under the last arm's `then`), where
-   layout joins it onto that arm. *)
-WhenChainForm         = Token::Newline Token::Indent ChainArm { Token::Newline ChainArm }
-                        ( Token::Newline Token::Else Expression | Token::Else Expression )
-                        Token::Dedent ;
-ChainArm              = Condition [ Token::Is Pattern ] Token::Then Expression ;
-WhenConditionForm     = Token::Not Condition Token::Then Expression [ Token::Else Expression ]
-                      | Condition Token::Then Expression [ Token::Else Expression ]
-                      | Condition (Token::Then Expression | Token::Else Expression)
-                      ;
-WhenSubjectForm       = Expression Token::Is PatternMatchSuite ;
-PatternMatchSuite     = Pattern { Token::Or Pattern }
-                        ( Token::Then Expression
-                        | Token::Colon Expression
-                        | IndentedWhenSuite ) ;
-IndentedWhenSuite     = Token::Indent WhenArm { WhenArm } Token::Dedent ;
-WhenArm               = Token::Is PatternWithThen
-                      | Token::Else Expression
-                      | Token::Or PatternWithThen ;
-PatternWithThen       = Pattern { Token::Or Pattern } (Token::Then Expression) ;
+Atom                  = Token::Id | Token::Tag | Token::SelfInstance | Token::SelfTag
+                      | Token::Int | Token::Float | Token::String
+                      | Token::Pound "todo"                                  (* a hole *)
+                      | Token::Pound Name                                    (* a compiler query: #target, #size *)
+                      | Token::Dot Token::Tag                                (* a case of the expected type *)
+                      | Token::In Expression                                 (* a range member, after `or` or `is` *)
+                      | Parenthesized
+                      | Array
+                      | When
+                      | Loop ;
+Parenthesized         = Token::ParenOpen
+                        ( Token::ParenClose                                  (* () *)
+                        | [ Token::Id Token::In Domain Token::Colon ] Expression Token::ParenClose
+                        | Expression Token::ColonSemi Expression Token::ParenClose        (* (value; count) *)
+                        | Expression Token::Comma [ Expression { Token::Comma Expression } [ Token::Comma ] ] Token::ParenClose ) ;
+Array                 = Token::BracketOpen
+                        ( [ ArrayElement { ItemSep ArrayElement } [ ItemSep ] ]
+                        | ArrayElement Token::ColonSemi Expression )          (* [value; count], [T; n] *)
+                        Token::BracketClose ;
+ArrayElement          = [ Token::Id Token::Colon ] Expression ;
 
-LoopExpr              = Token::For ForPattern Token::In Expression [Token::Indent] BodyExprs [Token::Dedent] Token::Loop
-                      | Token::While Condition [Token::Indent] BodyExprs [Token::Dedent] Token::Loop ;
-ForPattern            = Token::Id | (Token::ParenOpen [ Pattern { ItemSep Pattern } ] Token::ParenClose) ;
-Condition             = ConditionAnd { Token::Or ConditionAnd } ;
-ConditionAnd          = ConditionAtom { Token::And ConditionAtom } ;
-ConditionAtom         = Token::Not ConditionAtom
-                      | Token::ParenOpen Condition Token::ParenClose
-                      | Expression Token::Is Pattern ;
+When                  = Token::When Condition Token::Then Expression Token::Else Expression
+                      | Token::When Expression Token::Is MatchPattern { ( Token::And | Token::Or ) Negation }
+                        Token::Then Expression Token::Else Expression
+                      | Token::When Expression Token::Is Token::Newline Token::Indent
+                        CaseArm { Token::Newline CaseArm } Token::Dedent
+                      | Token::When Token::Newline Token::Indent
+                        { ChainArm Token::Newline } Token::Else ArmValue Token::Dedent ;
+CaseArm               = NestedPattern [ Token::And Condition ] Token::Then ArmValue   (* the guard after a case only *)
+                      | Token::Else ArmValue ;
+ChainArm              = Condition Token::Then ArmValue ;
+ArmValue              = Expression
+                      | Return
+                      | Token::Newline Token::Indent Block Token::Dedent ;
 
-TypeExpr              = Token::In TypeRange
-                      | TypeRef
-                      | Token::ParenOpen Token::ParenClose
-                      | TypeName [ TypeApply ] ;
-TypeRef               = (Token::Ref | Token::Mut)
-                        [ Token::CurlyOpen Token::Id { Token::Dot Token::Id } Token::CurlyClose ]
-                        TypeExpr ;
-TypeRange             = (Token::Int | Token::Float | Token::Tag | Token::SelfTag | TypeName) Token::Infer
-                        (Token::Int | Token::Float | Token::Tag | Token::SelfTag | TypeName) ;
-TypeApply             = Token::ParenOpen [ TypeApplyArg { ItemSep TypeApplyArg } ] Token::ParenClose ;
-TypeApplyArg          = TypeExpr | Expression ;
-TypeName              = Token::Tag | Token::SelfTag | Token::Id ;
-TypeReference         = Token::ParenOpen Token::ParenClose
-                      | (Token::Id | Token::Tag) [ TypeApply ] ;
-Predicate             = (Token::Id | Token::Tag | Token::Int | Token::Float | Token::String | TypeExpr)
-                        { Token::And (Token::Id | Token::Tag | Token::Int | Token::Float | Token::String | TypeExpr) } ;
+Loop                  = ( Token::For Token::Id Token::In Expression | Token::While Condition )
+                        [ Token::Where Condition ] Token::Do
+                        Token::Newline Token::Indent Block Token::Dedent ;
 
-(* Layout separators
+(* Patterns *)
+MatchPattern          = [ Token::Id ] Token::In Expression                   (* x is in Byte; n in 0 to 9 binds n *)
+                      | VariantPattern
+                      | Token::String
+                      | [ Token::Minus ] Token::Int ;
+NestedPattern         = MatchPattern ;                                       (* its fields may hold patterns *)
+(* `Maybe(Point).None`: the case of one instance of a union, each part written against the next. *)
+VariantPattern        = [ Token::Tag [ Token::ParenOpen Expression { Token::Comma Expression } Token::ParenClose ] ]
+                        [ Token::Dot ] Token::Tag [ PatternFields ] ;
+PatternFields         = Token::ParenOpen [ PatternField { ItemSep PatternField } [ ItemSep ] ] Token::ParenClose ;
+PatternField          = Token::Id [ Token::Colon Token::Id ]                 (* binder: field *)
+                      | VariantPattern [ Token::Colon Token::Id ] ;          (* in a case arm only *)
+
+(* Layout
    Before parsing, layout joins a line indented deeper than the line that began its statement
    onto that statement (no Newline, Indent or Dedent between them), outside ( and [, unless the
    line above ends in : := :: do then else is has when, or sits under a has line and neither
-   side of the break is a token that only joins expressions. Inside ( and [ a NewlineSep after a
-   complete value ends it: it separates list and argument items, and is a flaw in a group unless
-   ) follows. See docs/dev/line-breaks.md. *)
+   side of the break is a token that only joins expressions. A `then` or `else` indented deeper
+   continues the `when` above it; lines starting with `or` continue a union or a result.
+   Inside ( and [ a NewlineSep after a complete value ends it: it separates list and argument
+   items, and is a flaw in a group unless ) follows. *)
 ItemSep               = Token::Comma | NewlineSep ;
-NewlineSep            = Token::Newline { Token::Newline | Token::Indent | Token::Dedent } ;
+NewlineSep            = Token::Newline { Token::Newline } ;
 
-(* Parser boundary notes:
-   - Token::EqEq and Token::NotEq are tokenized but rejected by parser in infix position.
-   - `try`, `catch`, and other unsupported keywords are lexed as identifiers (Id) and are not control tokens.
-*)
+(* Not accepted by the parser:
+   - `ref x` and `mut x` as a value: a parse error that points to the parameter, result, field
+     or binding type.
+   - `use` in a body: values are taken apart with `is`.
+   - `return value thus claim`: claims belong in the header's `where`.
+   - Token::EqEq, Token::NotEq, Token::Infer (...), Token::Question, Token::ArrowLeft and
+     Token::SlashOr are lexed but begin or join nothing.
+   - extern, continue, break, loop, if and thus are keywords that no production uses. *)

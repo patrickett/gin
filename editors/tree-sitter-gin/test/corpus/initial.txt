@@ -558,11 +558,11 @@ get(i Int) Byte: return buf.[i]
         (identifier)))))
 
 ================================================================================
-grouped references and prefix local bindings
+grouped references and borrowing local bindings
 ================================================================================
 
 borrow(value ref{r} Entity) ref{r} Entity: return value
-mut current Entity: place
+current mut Entity: place
 
 ---
 
@@ -589,7 +589,9 @@ mut current Entity: place
   (bind_statement
     name: (identifier)
     return_type: (tag
-      (type_identifier))
+      (reference_type
+        type: (tag
+          (type_identifier))))
     value: (identifier)))
 
 ================================================================================
