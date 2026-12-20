@@ -623,6 +623,10 @@ impl<'a> Checker<'a> {
     }
 
     fn field_loan(&mut self, expression: &'a Expression, exclusive: bool) -> Result<Value> {
+        if exclusive {
+            self.lent_writable(expression)?;
+            self.lendable_mut(expression)?;
+        }
         let value = self.borrow_handle(expression, exclusive)?;
         if value.borrow.is_none() {
             // A bare number has no owner to lend.

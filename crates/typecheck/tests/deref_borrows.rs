@@ -67,7 +67,7 @@ Tally has
     count Count
 
 count_of(value ref Tally) Count:
-    seen ref Count: value.count
+    seen ref Count := value.count
     deref seen
 ";
     assert!(check(source).is_ok(), "{:?}", check(source).err());

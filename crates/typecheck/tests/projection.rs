@@ -117,7 +117,9 @@ fn a_field_and_its_record_cannot_be_borrowed_in_conflicting_ways_at_once() {
     let call = |header: &str, args: &str| {
         with(
             &format!("{RES}{header}"),
-            &format!("go(o Outer):\n  both({args})\n  o is Outer(i, n)\n  eat(i)\n  return\n"),
+            &format!(
+                "go(given Outer):\n  o: given\n  both({args})\n  o is Outer(i, n)\n  eat(i)\n  return\n"
+            ),
         )
     };
     for (header, args) in [
@@ -136,7 +138,7 @@ fn a_field_and_its_record_cannot_be_borrowed_in_conflicting_ways_at_once() {
     assert!(check(&ok).is_ok(), "{:?}", check(&ok));
     let disjoint = with(
         &format!("{RES}both(a mut Res, b mut Res): return\n"),
-        "go(o Outer, p Outer):\n  both(o.inner, p.inner)\n  o is Outer(i, n)\n  eat(i)\n  p is Outer(j, m)\n  eat(j)\n  return\n",
+        "go(given Outer, other Outer):\n  o: given\n  p: other\n  both(o.inner, p.inner)\n  o is Outer(i, n)\n  eat(i)\n  p is Outer(j, m)\n  eat(j)\n  return\n",
     );
     assert!(check(&disjoint).is_ok(), "{:?}", check(&disjoint));
 }

@@ -768,6 +768,15 @@ fn lent_place(written: &Expression, node: u32, arena: &mut [CheckedSourceBodyExp
     held.then_some(node)
 }
 
+/// A local or a field path of one, as written where a borrow is declared.
+fn named_place(written: &Expression) -> Option<&Expression> {
+    match &written.value {
+        Expr::Group(inner) => named_place(inner),
+        Expr::Name(_) | Expr::Member { .. } => assign::split_place(written).map(|_| written),
+        _ => None,
+    }
+}
+
 /// A type written `ref [element; n]` / `mut [element; n]`: an array, lent as its address.
 fn is_array_borrow(annotation: &Spanned<Annotation>) -> bool {
     matches!(
@@ -872,6 +881,7 @@ impl<'a> Checker<'a> {
         self.recording_decline = None;
         self.recording_at = None;
         self.recording_folds.clear();
+        self.recording_aliases.clear();
         self.recording_mutated.clear();
         self.recording_output_types.clear();
         self.recording_outputs = None;
@@ -1193,6 +1203,9 @@ impl<'a> Checker<'a> {
             // `.Name`: recorded as the case name the checker resolved.
             Expr::Case { name, .. } => self.record_expr(name, parameter_count, depth, arena, scope),
             Expr::Name(name) => {
+                if let Some(place) = self.recorded_alias(name, scope) {
+                    return self.record_expr(place, parameter_count, depth, arena, scope);
+                }
                 // A function with no parameters, named alone, is called (`print_newline`).
                 if let Some(target) = self.bare_callee(name, parameter_count, scope) {
                     return self.record_invocation(
@@ -2605,7 +2618,7 @@ impl<'a> Checker<'a> {
                 self.record_element_handed_back(value, span, call, index, ty, arena)?;
                 continue;
             }
-            let (root, path) = assign::split_place(value)?;
+            let (root, path) = self.aliased_place(value, scope)?;
             let position = scope.iter().rposition(|(local, _)| *local == root)?;
             let declared = arena[scope[position].1 as usize].ty;
             // A sum narrowed to a member is not a plain record: its registers differ.
@@ -4715,6 +4728,14 @@ impl<'a> Checker<'a> {
                     let lent = local.annotation.as_ref().is_some_and(|annotation| {
                         is_borrow_annotation(annotation) && !is_array_borrow(annotation)
                     });
+                    if lent && let Some(place) = named_place(&value.expression) {
+                        let node =
+                            self.record_expr(place, parameter_count, depth + 1, arena, scope)?;
+                        let name = local.name.value.as_str();
+                        scope.push((name, node));
+                        self.recording_aliases.push((name, node, place));
+                        continue;
+                    }
                     let mut node = if lent {
                         self.record_lent(
                             &value.expression,
@@ -6910,7 +6931,7 @@ impl<'a> Checker<'a> {
             );
             return Some(());
         }
-        let (root, path) = assign::split_place(&assign.place)?;
+        let (root, path) = self.aliased_place(&assign.place, scope)?;
         // A `mut` parameter is a borrow of the caller's value: no recorded form yet.
         let position = scope.iter().rposition(|(local, _)| *local == root)?;
         let node = match &assign.compound {
@@ -6957,6 +6978,35 @@ impl<'a> Checker<'a> {
         };
         self.record_rebind(position, new, assign.place.span_id, arena, scope);
         Some(())
+    }
+
+    /// The local a borrow declared of a named place stands for: the place, when `name` is one.
+    fn recorded_alias(&self, name: &str, scope: &Scope<'a>) -> Option<&'a Expression> {
+        let (_, node) = scope.iter().rev().find(|(local, _)| *local == name)?;
+        self.recording_aliases
+            .iter()
+            .rev()
+            .find(|(alias, at, _)| *alias == name && at == node)
+            .map(|(_, _, place)| *place)
+    }
+
+    /// A place written or lent `mut` as its root local and field path, with each borrow of a
+    /// named place it is reached through followed to that place.
+    fn aliased_place(
+        &self,
+        place: &'a Expression,
+        scope: &Scope<'a>,
+    ) -> Option<(&'a str, Vec<&'a Name>)> {
+        let (mut root, mut path) = assign::split_place(place)?;
+        for _ in 0..=self.recording_aliases.len() {
+            let Some(aliased) = self.recorded_alias(root, scope) else {
+                return Some((root, path));
+            };
+            let (next, mut prefix) = assign::split_place(aliased)?;
+            prefix.extend(path);
+            (root, path) = (next, prefix);
+        }
+        None
     }
 
     /// Assigning to a borrowed local writes its source place; an owned local is SSA rebinding.

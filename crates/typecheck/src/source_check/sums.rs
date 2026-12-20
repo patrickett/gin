@@ -4142,12 +4142,18 @@ impl<'a> Checker<'a> {
                 self.store_guard(&assign.place, value)?;
                 self.assign(assign, value)?;
             }
-            EvalTask::Borrow(expression, exclusive) => match &expression.value {
-                Expr::Select(select) if select.length.is_some() => {
-                    values.push(self.slice_handle(expression, select, exclusive)?);
+            EvalTask::Borrow(expression, exclusive) => {
+                if exclusive {
+                    self.lent_writable(expression)?;
+                    self.lendable_mut(expression)?;
                 }
-                _ => values.push(self.borrow_place(expression, exclusive)?),
-            },
+                match &expression.value {
+                    Expr::Select(select) if select.length.is_some() => {
+                        values.push(self.slice_handle(expression, select, exclusive)?);
+                    }
+                    _ => values.push(self.borrow_place(expression, exclusive)?),
+                }
+            }
             EvalTask::Handle(expression, exclusive) => {
                 values.push(self.field_handle(expression, exclusive)?);
             }
@@ -4200,6 +4206,13 @@ impl<'a> Checker<'a> {
                     value = self.view_as(value, expected)?;
                     self.refinements(local.annotation.as_ref().unwrap(), value)?;
                     self.local_length_agrees(local, value)?;
+                }
+                if local.annotation.is_none()
+                    && let Some(bound) = &local.value
+                    && let Some(kind) = self.given_borrow(&bound.expression, value)?
+                {
+                    let (name, operator) = (&local.name.value, bound.operator.value);
+                    self.bound_as_borrow(name, kind, operator, None, bound.expression.span_id)?;
                 }
                 let name = self.name(&local.name)?;
                 self.insert(name, value)?;

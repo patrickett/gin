@@ -64,7 +64,7 @@ fn a_local_array_of_plain_elements_needs_no_ending_and_is_not_used_after_one() {
     // A view of the array lives to the end of the function, so the array cannot be ended first.
     assert_eq!(
         check(&local(&format!(
-            "    view ref [Byte; 4]: table.[0; 4]\n{DRAIN}    return deref view.[0]\n"
+            "    view ref [Byte; 4] := table.[0; 4]\n{DRAIN}    return deref view.[0]\n"
         ))),
         Err(SourceCheckError::BorrowConflict)
     );

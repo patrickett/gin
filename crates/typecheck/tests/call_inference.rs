@@ -32,7 +32,7 @@ View(element, capacity Length) has
     storage ref [element; len]
 
     new(storage ref [element; capacity], len Length where len <= capacity) Self:
-        region ref [element; len]: storage.[0; len]
+        region ref [element; len] := storage.[0; len]
         return Self(len: len, storage: region)
 
 ";

@@ -50,7 +50,7 @@ Byte is in 0 to 255
 
 #unchecked
 first(address Address) Byte:
-    region: address as ref [Byte; 1]
+    region := address as ref [Byte; 1]
     deref region.[0]
 ```
 

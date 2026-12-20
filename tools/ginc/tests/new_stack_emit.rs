@@ -1022,15 +1022,15 @@ const SLOT_OWNER: &str = "#unrestricted\nByte is in 0 to 255\n#unrestricted\nAdd
 fn a_view_of_a_slotted_array_cannot_outlive_or_move_its_owner() {
     let cases = [
         (
-            "#entry\nmain in 0 to 255:\n    b: Bag.new\n    v: b.view\n    b.release\n    x: v.[2]\n    return 0\n",
+            "#entry\nmain in 0 to 255:\n    b: Bag.new\n    v := b.view\n    b.release\n    x: v.[2]\n    return 0\n",
             "borrow-conflict",
         ),
         (
-            "leak() ref [Byte; 8]:\n    b: Bag.new\n    v: b.view\n    b.release\n    return v\n\n#entry\nmain in 0 to 255:\n    return 0\n",
+            "leak() ref [Byte; 8]:\n    b: Bag.new\n    v := b.view\n    b.release\n    return v\n\n#entry\nmain in 0 to 255:\n    return 0\n",
             "borrow-conflict",
         ),
         (
-            "consume(b Bag):\n    b.release\n    return\n\n#entry\nmain in 0 to 255:\n    b: Bag.new\n    v: b.view\n    consume(b)\n    x: v.[2]\n    return 0\n",
+            "consume(b Bag):\n    b.release\n    return\n\n#entry\nmain in 0 to 255:\n    b: Bag.new\n    v := b.view\n    consume(b)\n    x: v.[2]\n    return 0\n",
             "source-check-",
         ),
         (

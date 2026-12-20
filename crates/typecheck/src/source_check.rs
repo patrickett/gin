@@ -593,6 +593,9 @@ struct Checker<'a> {
     /// The values a choice may end in where a borrow is declared: each is lent, recorded as
     /// the address of the place it names (`record_lent`).
     recording_lent: Vec<SpanId>,
+    /// The locals declared a borrow of a local or a field path of one, by name and the node
+    /// they were bound to: each is that place, read where it is and written there.
+    recording_aliases: Vec<(&'a str, u32, &'a Expression)>,
     recording_outputs_differ: bool,
     /// The declared type of each `mut` parameter, in `recording_mutated` order.
     recording_output_types: Vec<SourceType>,
@@ -724,6 +727,7 @@ impl<'a> Checker<'a> {
             recording_unit_tail: false,
             recording_tail_blocks: Vec::new(),
             recording_lent: Vec::new(),
+            recording_aliases: Vec::new(),
             recording_outputs_differ: false,
             recording_output_types: Vec::new(),
             detail: None,
@@ -1738,6 +1742,13 @@ impl<'a> Checker<'a> {
             return Ok((None, None));
         };
         if let Some((ty, kind)) = self.borrow_annotation(annotation, true)? {
+            self.bound_as_borrow(
+                &local.name.value,
+                kind,
+                body.operator.value,
+                Some(annotation.span_id),
+                body.expression.span_id,
+            )?;
             return Ok((Some(ty), Some(kind)));
         }
         Ok((Some(self.annotation_type(annotation)?), None))
@@ -1867,6 +1878,9 @@ impl<'a> Checker<'a> {
         let value = self.proof.names[index].1;
         self.array_complete(value)?;
         if value.borrow.is_some() {
+            if let Some(taken) = self.empty_handle(name, index)? {
+                return self.scalar_facts(taken);
+            }
             // A handle is a borrow: reading it copies what it may copy and moves nothing.
             let copy = self.handle_read(value)?;
             return self.scalar_facts(copy);

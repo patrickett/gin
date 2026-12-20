@@ -331,6 +331,8 @@ pub(super) struct ProofState<'a> {
     pub(super) lent_leaves: Vec<(SpanId, bool)>,
     /// The calls among those values whose result is a borrow the declaration may hand on.
     pub(super) lent_calls: Vec<SpanId>,
+    /// The calls whose result is a borrow, and its kind: a binding given one holds it.
+    pub(super) borrowed_results: Vec<(SpanId, BorrowKind)>,
 }
 
 impl ProofState<'_> {
@@ -372,6 +374,7 @@ impl ProofState<'_> {
         self.result_sources.clear();
         self.lent_leaves.clear();
         self.lent_calls.clear();
+        self.borrowed_results.clear();
         self.next_identity = 0;
     }
 

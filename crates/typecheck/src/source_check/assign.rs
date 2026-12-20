@@ -5,6 +5,7 @@
 //! copy-on-write: the owner on the path is cloned first and only the writer's name sees the
 //! change. A linear record has exactly one holder and is changed in place. A linear value is
 //! never overwritten, since that would drop it; only unrestricted places can be assigned.
+use super::loans::{Loan, LoanRef};
 use super::*;
 
 /// A place `a.b.c` taken apart: its root local and the fields below it.
@@ -169,6 +170,13 @@ impl<'a> Checker<'a> {
                 stored.integer_domain = current.integer_domain;
             }
             stored.available = true;
+            if let Some(handle) = current.borrow
+                && emptied
+            {
+                stored = self.refill_lent(handle, stored)?;
+                self.proof.names[index].1 = stored;
+                return Ok(());
+            }
             // A value put back into an exclusive borrow belongs to the lender again.
             if let (Some(place), Some(filled)) = (current.owner, stored.owner)
                 && emptied
@@ -186,6 +194,116 @@ impl<'a> Checker<'a> {
             holder = self.writable_child(holder, field)?;
         }
         self.store_field(holder, last, value)
+    }
+
+    /// A linear value moved out of a `:` local declared a `mut` borrow (`h mut T: x`): the place
+    /// it is lent from is emptied with it, as a `mut` parameter is, and is owed a new value
+    /// through the borrow (`refill_lent`) before it is used or the function leaves.
+    pub(super) fn empty_handle(&mut self, name: &str, index: usize) -> Result<Option<Value>> {
+        let value = self.proof.names[index].1;
+        let (Some(handle), Some(owner)) = (value.borrow, value.owner) else {
+            return Ok(None);
+        };
+        self.charge(self.proof.assignable.len())?;
+        let Some(loan) = self.loan_of(handle).cloned() else {
+            return Ok(None);
+        };
+        if !loan.exclusive
+            || loan.raw
+            || self.proof.owners[owner].unrestricted
+            || !self.proof.assignable.contains(&name)
+            || self.proof.names.get(loan.depth).map(|(source, _)| *source)
+                != Some(loan.source.as_str())
+            || self.lent_type(&loan)? != value.ty
+        {
+            return Ok(None);
+        }
+        if !value.available {
+            return Err(SourceCheckError::UseAfterMove);
+        }
+        self.proof.names[index].1.available = false;
+        self.proof.names[loan.depth].1.available = false;
+        self.proof.owners[owner].live = false;
+        let taken = self.clone_owner(owner)?;
+        self.proof.owners[taken].passing = calls::Passing::Owner;
+        if matches!(value.ty, SourceType::Generic { .. }) {
+            self.proof.owners[taken].drained = true;
+        }
+        Ok(Some(Value {
+            owner: Some(taken),
+            borrow: None,
+            ..value
+        }))
+    }
+
+    /// The type of the place a loan is on: a handle of that type is a handle of that place.
+    fn lent_type(&mut self, loan: &Loan) -> Result<SourceType> {
+        let mut ty = self.proof.names[loan.depth].1.ty;
+        for field in &loan.path {
+            let SourceType::Aggregate { id } = ty else {
+                return Ok(SourceType::Unit);
+            };
+            let index = self.field_index(id, field)?;
+            ty = self.instance_fields(id)?[index];
+        }
+        Ok(ty)
+    }
+
+    /// `h :: value` where `h` was emptied (`empty_handle`): the value fills the place `h` is
+    /// lent from, which holds it again, and `h` holds the same borrow of it.
+    fn refill_lent(&mut self, handle: LoanRef, stored: Value) -> Result<Value> {
+        let loan = self
+            .loan_of(handle)
+            .cloned()
+            .ok_or(SourceCheckError::Malformed)?;
+        let root = self.proof.names[loan.depth].1;
+        let placed = Value {
+            borrow: None,
+            ..stored
+        };
+        match loan.path.split_last() {
+            None => {
+                if let (Some(place), Some(filled)) = (root.owner, stored.owner)
+                    && self.proof.owners[place].passing == calls::Passing::Mut
+                    && !self.proof.owners[filled].unrestricted
+                {
+                    self.proof.owners[filled].passing = calls::Passing::Mut;
+                    self.proof.owners[filled].live = false;
+                    self.proof.owners[filled].stored = true;
+                }
+                self.proof.names[loan.depth].1 = placed;
+            }
+            Some((last, parents)) => {
+                self.proof.names[loan.depth].1.available = true;
+                let mut holder = self.writable_root(loan.depth)?;
+                for field in parents {
+                    holder = self.writable_child_by(holder, field)?;
+                }
+                let SourceType::Aggregate { id } = holder.ty else {
+                    return Err(SourceCheckError::Type);
+                };
+                let at = self.field_index(id, last)?;
+                let owner = holder.owner.ok_or(SourceCheckError::Type)?;
+                if self.holds_linear(self.proof.owners[owner].children[at]) {
+                    if let Some(filled) = stored.owner {
+                        self.proof.owners[filled].live = false;
+                        if root.owner.is_some_and(|place| {
+                            self.proof.owners[place].passing == calls::Passing::Mut
+                        }) {
+                            self.proof.owners[filled].passing = calls::Passing::Mut;
+                            self.proof.owners[filled].stored = true;
+                        }
+                    }
+                    self.proof.owners[owner].children[at] = placed;
+                } else {
+                    self.store_field_by(holder, last, placed)?;
+                }
+            }
+        }
+        Ok(Value {
+            borrow: Some(handle),
+            ..stored
+        })
     }
 
     /// The root local as a record whose owner may be changed without anyone else seeing it.

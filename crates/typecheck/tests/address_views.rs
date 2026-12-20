@@ -33,7 +33,7 @@ fn holder(methods: &str) -> String {
     )
 }
 
-const PEEK: &str = "    #unchecked\n    peek(self ref) data Win where data.len = self.length:\n        region: self.base as ref [Byte; self.count]\n        return Win(len: self.count, data: region)\n    #unchecked\n    poke(self mut) data WinMut where data.len = self.length:\n        region: self.base as mut [Byte; self.count]\n        return WinMut(len: self.count, data: region)\n";
+const PEEK: &str = "    #unchecked\n    peek(self ref) data Win where data.len = self.length:\n        region := self.base as ref [Byte; self.count]\n        return Win(len: self.count, data: region)\n    #unchecked\n    poke(self mut) data WinMut where data.len = self.length:\n        region: self.base as mut [Byte; self.count]\n        return WinMut(len: self.count, data: region)\n";
 
 fn client(body: &str) -> String {
     format!(
@@ -123,9 +123,12 @@ fn views(header: &str, body: &str) -> Result<CheckedSourceFile, SourceCheckError
 #[test]
 fn two_views_of_one_address_are_held_together_only_when_both_read() {
     let one = "both(address Address)";
-    for (first, second) in [("mut", "mut"), ("mut", "ref"), ("ref", "mut")] {
+    for (first, second) in [(": ", ": "), (": ", " := "), (" := ", ": ")] {
+        let kind = |operator: &str| if operator == ": " { "mut" } else { "ref" };
         let body = format!(
-            "    first: address as {first} [Cell; 1]\n    second: address as {second} [Cell; 1]\n"
+            "    first{first}address as {} [Cell; 1]\n    second{second}address as {} [Cell; 1]\n",
+            kind(first),
+            kind(second)
         );
         assert_eq!(
             views(one, &body).err(),
@@ -133,7 +136,7 @@ fn two_views_of_one_address_are_held_together_only_when_both_read() {
             "{body}"
         );
     }
-    let shared = "    first: address as ref [Cell; 1]\n    second: address as ref [Cell; 1]\n";
+    let shared = "    first := address as ref [Cell; 1]\n    second := address as ref [Cell; 1]\n";
     assert!(views(one, shared).is_ok(), "{:?}", views(one, shared));
 }
 

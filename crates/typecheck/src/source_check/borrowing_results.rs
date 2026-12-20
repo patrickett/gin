@@ -219,6 +219,7 @@ impl<'a> Checker<'a> {
         if place {
             if exclusive {
                 self.lent_writable(expression)?;
+                self.lendable_mut(expression)?;
             }
             values.push(self.borrow_handle(expression, exclusive)?);
             return Ok(true);
@@ -234,7 +235,7 @@ impl<'a> Checker<'a> {
 
     /// A place lent where `mut` is declared must be writable: not reached through a `ref`
     /// parameter or a `ref` borrow held in a local, whatever its type.
-    fn lent_writable(&mut self, place: &'a Expression) -> Result<()> {
+    pub(super) fn lent_writable(&mut self, place: &'a Expression) -> Result<()> {
         let mut root = place;
         loop {
             self.charge(1)?;
@@ -270,6 +271,150 @@ impl<'a> Checker<'a> {
             return Err(self.explain(SourceCheckError::BorrowConflict, detail));
         }
         Ok(())
+    }
+
+    /// A place lent where `mut` is declared must be one `::` could assign: its root is a `:`
+    /// local or a `mut` parameter (`require_assignable`).
+    pub(super) fn lendable_mut(&mut self, place: &'a Expression) -> Result<()> {
+        let mut root = place;
+        loop {
+            self.charge(1)?;
+            match &root.value {
+                Expr::Member { base, .. } => root = base,
+                Expr::Select(select) => root = &select.base,
+                Expr::Group(inner) => root = inner,
+                _ => break,
+            }
+        }
+        let Expr::Name(name) = &root.value else {
+            return Ok(());
+        };
+        let Some(index) = self.local_position(name)? else {
+            return Ok(());
+        };
+        self.charge(self.proof.assignable.len())?;
+        if self.proof.assignable.contains(&name.as_str()) {
+            return Ok(());
+        }
+        let parameters = self
+            .proof
+            .parameter_roles
+            .iter()
+            .filter(|role| matches!(role, calls::Parameter::Value(_)))
+            .count();
+        let held = if index < parameters {
+            format!("`{name}` is a parameter that is not `mut`")
+        } else {
+            format!("`{name}` is bound with `:=`")
+        };
+        let written = self.text_of(place.span_id).unwrap_or_default();
+        let detail = if written == name.as_str() {
+            format!("{held}, so it cannot be lent where `mut` is declared")
+        } else {
+            format!(
+                "`{written}` is part of `{name}`, and {held}, so it cannot be lent where `mut` is declared"
+            )
+        };
+        let detail = if index < parameters {
+            detail
+        } else {
+            format!("{detail}: bind `{name}` with `:`")
+        };
+        self.culprit = Some(place.span_id);
+        Err(self.explain(SourceCheckError::Immutable, detail))
+    }
+
+    /// A call whose result is a borrow is remembered, so a binding given it holds that borrow.
+    pub(super) fn note_borrowed_result(
+        &mut self,
+        span: SpanId,
+        result_borrow: Option<BorrowKind>,
+    ) -> Result<()> {
+        let Some(kind) = result_borrow else {
+            return Ok(());
+        };
+        self.charge(self.proof.borrowed_results.len())?;
+        if !self.proof.borrowed_results.contains(&(span, kind)) {
+            self.proof.borrowed_results.push((span, kind));
+        }
+        Ok(())
+    }
+
+    /// The borrow a binding with no written type holds, from the value it is given: a handle
+    /// the value carries, or the result of a call that is a borrow.
+    pub(super) fn given_borrow(
+        &mut self,
+        given: &'a Expression,
+        value: Value,
+    ) -> Result<Option<BorrowKind>> {
+        if let Some(loan) = value.borrow.and_then(|handle| self.loan_of(handle)) {
+            return Ok(Some(if loan.exclusive {
+                BorrowKind::Exclusive
+            } else {
+                BorrowKind::Shared
+            }));
+        }
+        let mut given = given;
+        while let Expr::Group(inner) = &given.value {
+            given = inner;
+        }
+        self.charge(self.proof.borrowed_results.len())?;
+        Ok(self
+            .proof
+            .borrowed_results
+            .iter()
+            .find(|(at, _)| *at == given.span_id)
+            .map(|(_, kind)| *kind))
+    }
+
+    /// A binding that holds a borrow is bound as its kind says. A loan is a value moved into the
+    /// name, and a `mut` one is given back to the place it is lent from when the name ends: a
+    /// `ref` one is bound with `:=`, since a `:` name whose changes are not given back is a copy
+    /// (`h: deref x`); a `mut` one with `:`, since given back unchanged it is a `ref` that also
+    /// keeps others from reading. `written` is the type written for the binding, if any.
+    pub(super) fn bound_as_borrow(
+        &mut self,
+        name: &str,
+        kind: BorrowKind,
+        operator: BindingOperator,
+        written: Option<SpanId>,
+        given: SpanId,
+    ) -> Result<()> {
+        let value = self.text_of(given).unwrap_or_default();
+        let ty = written.and_then(|span| self.text_of(span));
+        let detail = match (kind, operator) {
+            (BorrowKind::Shared, BindingOperator::Colon) => {
+                let (held, loan) = match &ty {
+                    Some(ty) => (
+                        format!("`{name}` is a `ref` borrow"),
+                        format!("{name} {ty} := {value}"),
+                    ),
+                    None => (
+                        format!("`{name}` is given a `ref` borrow by `{value}`"),
+                        format!("{name} := {value}"),
+                    ),
+                };
+                format!(
+                    "{held}, whose changes would not be given back, so a `:` binding of it is a copy of its own: write `{loan}` for the loan, or `{name}: deref {value}` for a copy"
+                )
+            }
+            (BorrowKind::Exclusive, BindingOperator::ColonEquals) => {
+                let held = match &ty {
+                    Some(_) => format!("`{name}` is a `mut` borrow"),
+                    None => format!("`{name}` is given a `mut` borrow by `{value}`"),
+                };
+                let shared = ty
+                    .as_ref()
+                    .and_then(|ty| ty.strip_prefix("mut"))
+                    .map(|target| format!(", or write `{name} ref{target} := {value}`"))
+                    .unwrap_or_default();
+                format!(
+                    "{held}, given back to the place it is lent from when `{name}` ends; given back unchanged it is a `ref` that also keeps others from reading: bind it with `:`{shared}"
+                )
+            }
+            _ => return Ok(()),
+        };
+        Err(self.explain(SourceCheckError::Type, detail))
     }
 
     /// A call reached where a borrow is declared hands its result on when the result is a

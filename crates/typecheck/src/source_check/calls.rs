@@ -487,6 +487,7 @@ impl<'a> Checker<'a> {
         let interface = self.function_interface(function)?;
         if !visited {
             self.note_lent_call(expression.span_id, interface.result_borrow)?;
+            self.note_borrowed_result(expression.span_id, interface.result_borrow)?;
         }
         let written = arguments.map_or(0, |arguments| arguments.value.len());
         let context = self.proof.call_expected.take();

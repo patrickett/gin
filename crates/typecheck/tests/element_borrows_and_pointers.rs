@@ -59,7 +59,7 @@ fn accepted_error(methods: &str) -> Option<SourceCheckError> {
 
 // `#unchecked`: a function whose body the checker stops proving says so at its declaration.
 
-const VIEW: &str = "    region: address as ref [Length; 1]\n";
+const VIEW: &str = "    region := address as ref [Length; 1]\n";
 
 #[test]
 fn a_view_of_an_address_in_an_unmarked_method_is_missing_acceptance() {
@@ -92,8 +92,8 @@ fn a_fully_checked_method_may_be_marked() {
 fn the_marker_is_not_an_expression() {
     for methods in [
         "  f(n in 0 to 100) Length: return #unchecked(n as Length)\n",
-        "  first(self ref, address Address) Length:\n    region: #unchecked(address as ref [Length; 1])\n    return deref region.[0]\n",
-        "  #unchecked\n  first(self ref, address Address) Length:\n    region: #unchecked(address as ref [Length; 1])\n    return deref region.[0]\n",
+        "  first(self ref, address Address) Length:\n    region := #unchecked(address as ref [Length; 1])\n    return deref region.[0]\n",
+        "  #unchecked\n  first(self ref, address Address) Length:\n    region := #unchecked(address as ref [Length; 1])\n    return deref region.[0]\n",
         "  f(n in 0 to 100) Length: return #unchecked()\n",
         "  f(n in 0 to 100) Length: return #unchecked(n, n)\n",
     ] {

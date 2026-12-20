@@ -44,21 +44,21 @@ fn disjoint_fields_can_be_borrowed_exclusively_at_once() {
 
 #[test]
 fn a_shared_and_an_exclusive_loan_on_different_fields_coexist() {
-    accepts("h mut Cell: p.a\nk ref Cell: p.b\npoke(h)\nlook(k)\n");
-    accepts("h ref Cell: p.a\nk mut Cell: p.b\nlook(h)\npoke(k)\n");
+    accepts("h mut Cell: p.a\nk ref Cell := p.b\npoke(h)\nlook(k)\n");
+    accepts("h ref Cell := p.a\nk mut Cell: p.b\nlook(h)\npoke(k)\n");
 }
 
 #[test]
 fn a_call_can_lend_one_field_while_another_is_borrowed() {
     accepts("h mut Cell: p.a\nlook(p.b)\npoke(h)\n");
-    accepts("h ref Cell: p.a\npoke(p.b)\nlook(h)\n");
+    accepts("h ref Cell := p.a\npoke(p.b)\nlook(h)\n");
 }
 
 #[test]
 fn overlapping_places_still_conflict() {
     // The same field.
     rejects(
-        "h mut Cell: p.a\nk ref Cell: p.a\npoke(h)\nlook(k)\n",
+        "h mut Cell: p.a\nk ref Cell := p.a\npoke(h)\nlook(k)\n",
         SourceCheckError::BorrowConflict,
     );
     rejects(
@@ -66,7 +66,7 @@ fn overlapping_places_still_conflict() {
         SourceCheckError::BorrowConflict,
     );
     rejects(
-        "h ref Cell: p.a\nk mut Cell: p.a\nlook(h)\npoke(k)\n",
+        "h ref Cell := p.a\nk mut Cell: p.a\nlook(h)\npoke(k)\n",
         SourceCheckError::BorrowConflict,
     );
 }
@@ -75,17 +75,17 @@ fn overlapping_places_still_conflict() {
 fn a_field_overlaps_the_whole_and_the_parts_inside_it() {
     // The whole against a part, either way round.
     rejects(
-        "h mut Pair: p\nk ref Cell: p.b\npoke(h)\nlook(k)\n",
+        "h mut Pair: p\nk ref Cell := p.b\npoke(h)\nlook(k)\n",
         SourceCheckError::BorrowConflict,
     );
     rejects(
-        "h mut Cell: p.b\nk ref Pair: p\npoke(h)\nlook(k)\n",
+        "h mut Cell: p.b\nk ref Pair := p\npoke(h)\nlook(k)\n",
         SourceCheckError::BorrowConflict,
     );
     // A part inside a field.
     for body in [
-        "h mut Cell: p.a\nk ref Count: p.a.n\npoke(h)\nlook_count(k)\n",
-        "h mut Count: p.a.n\nk ref Cell: p.a\nlook_count(h)\nlook(k)\n",
+        "h mut Cell: p.a\nk ref Count := p.a.n\npoke(h)\nlook_count(k)\n",
+        "h mut Count: p.a.n\nk ref Cell := p.a\nlook_count(h)\nlook(k)\n",
     ] {
         let source = go(body)
             .replacen("Cell has n in 0 to 9\n", COUNTED, 1)
@@ -107,7 +107,7 @@ const COUNTED: &str = "#unrestricted\nCount is in 0 to 9\nCell has n Count\n";
 #[test]
 fn a_field_loan_still_forbids_moving_the_whole() {
     rejects(
-        "h ref Cell: p.a\np is Pair(a, b)\nlook(h)\n",
+        "h ref Cell := p.a\np is Pair(a, b)\nlook(h)\n",
         SourceCheckError::BorrowConflict,
     );
     rejects(
@@ -118,9 +118,9 @@ fn a_field_loan_still_forbids_moving_the_whole() {
 
 #[test]
 fn a_write_to_a_field_is_blocked_only_by_a_loan_that_overlaps_it() {
-    accepts("h ref Cell: p.a\np.b.n :: 4\nlook(h)\n");
+    accepts("h ref Cell := p.a\np.b.n :: 4\nlook(h)\n");
     rejects(
-        "h ref Cell: p.a\np.a.n :: 4\nlook(h)\n",
+        "h ref Cell := p.a\np.a.n :: 4\nlook(h)\n",
         SourceCheckError::BorrowConflict,
     );
 }

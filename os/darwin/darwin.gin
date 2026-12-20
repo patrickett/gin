@@ -29,9 +29,9 @@ Process has
         count_place: libsystem_argument_count_place()
         arguments_place: libsystem_arguments_place()
         environment_place: libsystem_environment_place()
-        counts: count_place as ref [ArgumentCount; 1]
-        argument_places: arguments_place as ref [Address; 1]
-        environment_places: environment_place as ref [Address; 1]
+        counts := count_place as ref [ArgumentCount; 1]
+        argument_places := arguments_place as ref [Address; 1]
+        environment_places := environment_place as ref [Address; 1]
         count in domain of ArgumentCount: deref counts.[0]
         Process(
             count: count as Word,
@@ -83,7 +83,7 @@ unmap(address Word, length Word) Answer:
 answer(result Word) Answer:
     when result = 18446744073709551615 then
         place: libsystem_error_place()
-        numbers: place as ref [ErrorNumber; 1]
+        numbers := place as ref [ErrorNumber; 1]
         number in domain of ErrorNumber: deref numbers.[0]
         return Answer(value: number as Word, failed: 1)
     Answer(value: result, failed: 0)

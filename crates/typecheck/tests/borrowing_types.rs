@@ -78,7 +78,7 @@ fn a_view_is_built_from_a_place_and_dropped_without_release() {
 
 #[test]
 fn a_view_can_be_built_from_a_handle_held_in_a_local() {
-    accepts(&go("h ref Cell: c\nv: View(data: h, n: 2)\nlook(c)\n"));
+    accepts(&go("h ref Cell := c\nv: View(data: h, n: 2)\nlook(c)\n"));
     accepts(&go("h mut Cell: c\nv: MutView(data: h)\n"));
 }
 
@@ -129,7 +129,7 @@ fn a_borrow_field_cannot_be_given_a_value() {
 #[test]
 fn a_mut_field_needs_a_mut_borrow() {
     rejects(
-        &go("h ref Cell: c\nv: MutView(data: h)\n"),
+        &go("h ref Cell := c\nv: MutView(data: h)\n"),
         SourceCheckError::Type,
     );
     // A mut borrow may be used as shared by a `ref` field.
@@ -234,7 +234,7 @@ fn a_view_of_a_borrowed_parameter_can_be_returned() {
     let shared = format!("{BASE}view(c ref Cell) View:\n  return View(data: c, n: 1)\n");
     accepts(&shared);
     let lent =
-        format!("{BASE}view(c ref Cell) View:\n  h ref Cell: c\n  return View(data: h, n: 1)\n");
+        format!("{BASE}view(c ref Cell) View:\n  h ref Cell := c\n  return View(data: h, n: 1)\n");
     accepts(&lent);
     let exclusive = format!("{BASE}view(c mut Cell) MutView:\n  return MutView(data: c)\n");
     accepts(&exclusive);

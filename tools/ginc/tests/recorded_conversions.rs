@@ -3,7 +3,7 @@
 //! the machine word), an `#unrestricted` domain read as the number a result `in domain of D`
 //! holds, a binding `in domain of D`, a domain's own method reading a value of the domain as a
 //! number, a choice between a domain value and a number, a choice between members of a sum whose
-//! arms change a local, and a `mut` call on an owned record parameter. Each is built and run natively, with a
+//! arms change a local, and a `mut` call on a `:` record local given an owned parameter. Each is built and run natively, with a
 //! case on either side of its choice.
 #[path = "support/package.rs"]
 mod support;
@@ -295,7 +295,8 @@ Pen has
         self.column :: when self.column < 50 then self.column + 1 else self.column
         return
 
-    finish(pen Pen) in 0 to 50:
+    finish(given Pen) in 0 to 50:
+        pen: given
         pen.right
         pen.right
         return pen.column
@@ -306,7 +307,7 @@ main(n in 0 to 9) in 0 to 50:
 ";
 
 #[test]
-fn a_mut_call_rebinds_an_owned_record_parameter() {
+fn a_mut_call_rebinds_a_record_local_given_an_owned_parameter() {
     // Negative control: at the edge the method leaves the column alone.
     assert_eq!(run(OWNED_MUT, [0, 8, 9]), [Some(7), Some(47), Some(50)]);
 }

@@ -102,7 +102,7 @@ fn what_is_read_out_is_owed_an_ending_and_what_is_written_is_consumed() {
 fn a_shared_view_is_not_written_through() {
     assert_eq!(
         check(&marked(
-            "put(address Address, value Token):\n    region: address as ref [Token; 1]\n    region.[0] :: value\n    return\n"
+            "put(address Address, value Token):\n    region := address as ref [Token; 1]\n    region.[0] :: value\n    return\n"
         )),
         Err(SourceCheckError::Immutable)
     );
@@ -112,13 +112,13 @@ fn a_shared_view_is_not_written_through() {
 fn a_linear_value_is_not_taken_out_of_a_shared_view() {
     assert_eq!(
         check(&marked(
-            "get(address Address) Token:\n    region: address as ref [Token; 1]\n    deref region.[0]\n"
+            "get(address Address) Token:\n    region := address as ref [Token; 1]\n    deref region.[0]\n"
         )),
         Err(SourceCheckError::Immutable)
     );
     assert_eq!(
         check(&marked(
-            "get(address Address) Byte:\n    region: address as ref [Byte; 1]\n    deref region.[0]\n"
+            "get(address Address) Byte:\n    region := address as ref [Byte; 1]\n    deref region.[0]\n"
         )),
         Ok(())
     );
@@ -126,7 +126,7 @@ fn a_linear_value_is_not_taken_out_of_a_shared_view() {
 
 #[test]
 fn an_ordinary_array_is_never_waived() {
-    let view = "    region: address as ref [Byte; 1]\n";
+    let view = "    region := address as ref [Byte; 1]\n";
     assert_eq!(
         check(&marked(&format!(
             "put(address Address, tokens mut [Token; 4], value Token):\n{view}    tokens.[0] :: value\n    return\n"
@@ -161,7 +161,7 @@ Cell has
     address Address
     #unchecked
     first(self ref) Byte:
-        region: self.address as ref [Byte; 1]
+        region := self.address as ref [Byte; 1]
         deref region.[0]
 read(cell ref Cell) Byte: cell.first
 ";

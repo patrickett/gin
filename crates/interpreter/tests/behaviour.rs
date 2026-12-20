@@ -256,7 +256,7 @@ fn raw_memory_is_refused_by_name_until_memory_is_byte_addressed() {
     );
     assert_eq!(call(&source, "peek", &[int(8), int(3)]), Ok(int(1)));
     let source = format!(
-        "{MEMORY}#unchecked\npoke(address Address) Byte:\n    region: address as ref [Byte; 1]\n    return deref region.[0]\n"
+        "{MEMORY}#unchecked\npoke(address Address) Byte:\n    region := address as ref [Byte; 1]\n    return deref region.[0]\n"
     );
     match call(&source, "poke", &[int(0)]) {
         Err(Error::Unsupported { what, .. }) => assert!(what.contains("raw memory"), "{what}"),

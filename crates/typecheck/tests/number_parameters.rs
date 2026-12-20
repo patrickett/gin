@@ -148,7 +148,7 @@ View(element, capacity Length) has
 fn an_array_of_capacity_elements_bounds_a_slice_of_it() {
     // `len <= capacity` is what lets `storage.[0; len]` be proved inside the array.
     check(&format!(
-        "{VIEW}    new(storage ref [element; capacity], len in 0 to 1000 where len <= capacity) Self:\n        region ref [element; len]: storage.[0; len]\n        return Self(len: len, storage: region)\n"
+        "{VIEW}    new(storage ref [element; capacity], len in 0 to 1000 where len <= capacity) Self:\n        region ref [element; len] := storage.[0; len]\n        return Self(len: len, storage: region)\n"
     ))
     .unwrap();
 }
@@ -157,14 +157,14 @@ fn an_array_of_capacity_elements_bounds_a_slice_of_it() {
 fn without_the_claim_the_slice_is_not_proved() {
     assert_eq!(
         check(&format!(
-            "{VIEW}    new(storage ref [element; capacity], len in 0 to 1000) Self:\n        region ref [element; len]: storage.[0; len]\n        return Self(len: len, storage: region)\n"
+            "{VIEW}    new(storage ref [element; capacity], len in 0 to 1000) Self:\n        region ref [element; len] := storage.[0; len]\n        return Self(len: len, storage: region)\n"
         )),
         Err(SourceCheckError::Unproved)
     );
     // A claim that is too weak does not prove it either.
     assert_eq!(
         check(&format!(
-            "{VIEW}    new(storage ref [element; capacity], len in 0 to 1000 where len <= 1000) Self:\n        region ref [element; len]: storage.[0; len]\n        return Self(len: len, storage: region)\n"
+            "{VIEW}    new(storage ref [element; capacity], len in 0 to 1000 where len <= 1000) Self:\n        region ref [element; len] := storage.[0; len]\n        return Self(len: len, storage: region)\n"
         )),
         Err(SourceCheckError::Unproved)
     );
@@ -173,7 +173,7 @@ fn without_the_claim_the_slice_is_not_proved() {
 #[test]
 fn an_unnamed_number_is_not_a_parameter() {
     assert!(check(&format!(
-        "{VIEW}    new(storage ref [element; other], len in 0 to 1000) Self:\n        region ref [element; len]: storage.[0; len]\n        return Self(len: len, storage: region)\n"
+        "{VIEW}    new(storage ref [element; other], len in 0 to 1000) Self:\n        region ref [element; len] := storage.[0; len]\n        return Self(len: len, storage: region)\n"
     ))
     .is_err());
 }
@@ -223,7 +223,7 @@ View(element, capacity Length) has
     storage ref [element; len]
 
     new(storage ref [element; capacity], len Length where len <= capacity) Self:
-        region ref [element; len]: storage.[0; len]
+        region ref [element; len] := storage.[0; len]
         return Self(len: len, storage: region)
 
     narrow(self ref) View(element, capacity):
@@ -248,7 +248,7 @@ View(element, capacity Length) has
     storage ref [element; len]
 
     new(storage ref [element; capacity], len in 0 to 1000 where len <= capacity) Self:
-        region ref [element; len]: storage.[0; len]
+        region ref [element; len] := storage.[0; len]
         return Self(len: len, storage: region)
 
 ";

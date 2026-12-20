@@ -429,7 +429,7 @@ fn unreachable_code_is_a_located_warning_that_does_not_fail_the_check() {
 fn an_unchecked_cast_is_located_at_the_operation_and_accepted_in_a_marked_function() {
     let prelude = "#unrestricted\nByte is in 0 to 255\n#unrestricted\nAddress is in 0 to 18446744073709551615\n";
     let missing = format!(
-        "{prelude}first(address Address) Byte:\n    region: address as ref [Byte; 1]\n    return deref region.[0]\n"
+        "{prelude}first(address Address) Byte:\n    region := address as ref [Byte; 1]\n    return deref region.[0]\n"
     );
     let (_directory, path) = fixture(&missing);
     let output = command(&path).output().unwrap();
@@ -445,7 +445,7 @@ fn an_unchecked_cast_is_located_at_the_operation_and_accepted_in_a_marked_functi
     );
 
     let accepted = format!(
-        "{prelude}#unchecked\nfirst(address Address) Byte:\n    region: address as ref [Byte; 1]\n    return deref region.[0]\n"
+        "{prelude}#unchecked\nfirst(address Address) Byte:\n    region := address as ref [Byte; 1]\n    return deref region.[0]\n"
     );
     let (_directory, path) = fixture(&accepted);
     let output = command(&path).output().unwrap();
