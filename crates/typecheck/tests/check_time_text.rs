@@ -107,6 +107,23 @@ lent() in 0 to 64:
 }
 
 #[test]
+fn an_element_lent_to_a_mut_parameter_keeps_what_the_callee_wrote() {
+    let set = "\
+#unrestricted
+Count is in 0 to 64
+set(cell mut Count):
+    cell :: 31
+
+lent(at in 0 to 1) in 0 to 64:
+    values: [2 as Count, 30 as Count]
+    set(values.[at])
+    deref values.[1]
+";
+    assert_eq!(bound(&format!("{set}bits := lent(1)\n"), ""), 31);
+    assert_eq!(bound(&format!("{set}bits := lent(0)\n"), ""), 30);
+}
+
+#[test]
 fn the_target_is_the_text_the_compiler_is_given() {
     let library = format!("{FIND}bits := width(#target)\n");
     assert_eq!(bound(&library, "wide"), 64);

@@ -164,3 +164,77 @@ fn an_array_listed_element_by_element_is_built_at_run_time() {
         .collect();
     runs(LISTED, &cases);
 }
+
+const ELEMENTS: &str = "\
+#unrestricted
+Count is in 0 to 64
+
+#unrestricted
+Pair has
+    left Count
+    right Count
+
+Window has
+    data [Count; 4]
+    poke(self mut, at in 0 to 3):
+        set(self.data.[at])
+        return
+    end(self):
+        self is Window(_)
+        return
+
+set(cell mut Count):
+    cell :: 31
+    return
+
+bump(cell mut Count, by in 0 to 9):
+    cell :: (deref cell + by) % 64
+    return
+
+look(cell ref Count) Count: deref cell
+
+swap(a mut Count, b mut Count):
+    held := deref a
+    a :: deref b
+    b :: held
+    return
+
+widen(pair mut Pair):
+    pair.right :: 9
+    return
+
+through(values mut [Count; 4], n in 0 to 9):
+    bump(values.[n % 4], n)
+    return
+
+same(seen Count, wanted Count) in 0 to 1: when seen = wanted then 1 else 0
+
+#entry
+start(n in 0 to 9) in 0 to 64:
+    values: [2 as Count, 30 as Count, 5 as Count, 7 as Count]
+    set(values.[1])
+    a := same(deref values.[1], 31)
+    bump(values.[n % 2], n)
+    b := same(deref values.[0], (2 + n * (1 - n % 2)) as Count)
+    swap(values.[2], values.[3])
+    c := same(deref values.[2], 7) + same(deref values.[3], 5)
+    d := same(look(values.[3]), 5)
+    table: [0 as Count; 4]
+    through(table, n)
+    e := same(deref table.[n % 4], n as Count)
+    pairs: [Pair(left: 1, right: 2), Pair(left: 3, right: 4)]
+    widen(pairs.[n % 2])
+    f := same(deref pairs.[n % 2].right, 9)
+    window: Window(data: [0 as Count; 4])
+    window.poke(n % 4)
+    g := same(deref window.data.[n % 4], 31)
+    window.end()
+    a + b + c + d + e + f + g
+";
+
+// An element lent to a `mut` parameter is written where it lives, whether the array is a
+// local, a parameter or a field, and whatever the index; one lent `ref` is read there.
+#[test]
+fn an_element_lent_to_a_parameter_is_written_and_read_where_it_lives() {
+    runs(ELEMENTS, &[(0, 8), (1, 8), (6, 8), (9, 8)]);
+}

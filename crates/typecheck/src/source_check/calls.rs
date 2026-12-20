@@ -17,6 +17,10 @@ fn place_path(expression: &Expression) -> Option<Vec<&str>> {
     }
 }
 
+/// The place an argument lends, and the elements of it the argument covers, from the first up
+/// to before the second, when they are written as numbers.
+type LentPart<'a> = (Vec<&'a str>, Option<(I256, I256)>);
+
 /// How a value parameter takes its argument. An owner is the default; `end` is an owner
 /// that must also be ended here; `ref` and `mut` borrow and never take ownership.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -700,16 +704,23 @@ impl<'a> Checker<'a> {
         }
         self.charge_product(expressions.len(), expressions.len())?;
         for (index, (first, _)) in expressions.iter().enumerate() {
-            let Some(path) = place_path(first) else {
+            let Some((path, elements)) = self.lent_part(first)? else {
                 continue;
             };
             for (other, (second, _)) in expressions.iter().enumerate().skip(index + 1) {
-                // Two paths overlap when one is the other or lies inside it.
-                let Some(second_path) = place_path(second) else {
+                // Two paths overlap when one is the other or lies inside it, unless both are
+                // parts of the same array that are written apart.
+                let Some((second_path, second_elements)) = self.lent_part(second)? else {
                     continue;
                 };
                 let overlap = path.starts_with(&second_path) || second_path.starts_with(&path);
-                if !overlap {
+                let apart = path == second_path
+                    && matches!(
+                        (elements, second_elements),
+                        (Some((start, end)), Some((second_start, second_end)))
+                            if end <= second_start || second_end <= start
+                    );
+                if !overlap || apart {
                     continue;
                 }
                 let (left, right) = (passing[index], passing[other]);
@@ -722,6 +733,35 @@ impl<'a> Checker<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The place an argument names, and for a part of an array, `table.[1]` or
+    /// `table.[2; 4]`, the elements it covers when they are written as numbers.
+    fn lent_part(&mut self, argument: &'a Expression) -> Result<Option<LentPart<'a>>> {
+        let Expr::Select(select) = &argument.value else {
+            return Ok(place_path(argument).map(|path| (path, None)));
+        };
+        let Some(path) = place_path(&select.base) else {
+            return Ok(None);
+        };
+        let start = self.written_number(&select.index)?;
+        let count = match &select.length {
+            None => Some(I256::ONE),
+            Some(length) => self.written_number(&length.value)?,
+        };
+        let elements = start
+            .zip(count)
+            .and_then(|(start, count)| Some((start, start.checked_add(count)?)));
+        Ok(Some((path, elements)))
+    }
+
+    /// The number an integer literal is written as.
+    fn written_number(&mut self, expression: &'a Expression) -> Result<Option<I256>> {
+        if !matches!(expression.value, Expr::Literal(LiteralKind::Integer)) {
+            return Ok(None);
+        }
+        let text = self.span(expression.span_id)?;
+        self.integer(text, false).map(Some)
     }
 
     fn call_arguments(

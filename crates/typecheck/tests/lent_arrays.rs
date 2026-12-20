@@ -178,6 +178,87 @@ fn a_borrow_written_as_an_argument_is_refused_since_the_parameter_decides_the_lo
     }
 }
 
+const ELEMENTS: &str = "\
+set(cell mut Byte):
+    cell :: 31
+    return
+keep(cell mut Byte):
+    return
+look(cell ref Byte) Byte: deref cell
+swap(a mut Byte, b mut Byte):
+    return
+two(a mut [Byte; 4], b mut [Byte; 4]):
+    return
+";
+
+fn element(header: &str, body: &str) -> Result<(), SourceCheckError> {
+    check(&format!("{PRELUDE}{ELEMENTS}{header}:\n{body}"))
+}
+
+#[test]
+fn an_element_lent_to_a_mut_parameter_is_no_longer_known_to_hold_what_it_held() {
+    let lent = "    values: [2 as Byte, 30 as Byte]\n    set(values.[1])\n    deref values.[1]\n";
+    assert_eq!(element("f() in 0 to 30", lent), Err(SourceCheckError::Type));
+    assert_eq!(element("f() in 0 to 255", lent), Ok(()));
+    let kept = "    values: [2 as Byte, 30 as Byte]\n    keep(values.[1])\n    deref values.[1]\n";
+    assert_eq!(element("f() in 0 to 30", kept), Ok(()));
+    let parameter = "    set(values.[n % 2])\n    deref values.[1]\n";
+    assert_eq!(
+        element("f(values mut [Byte; 2], n in 0 to 9) Byte", parameter),
+        Ok(())
+    );
+}
+
+#[test]
+fn an_element_is_lent_mut_only_from_an_array_that_may_be_written() {
+    assert_eq!(
+        element(
+            "f(values ref [Byte; 2]) Byte",
+            "    set(values.[1])\n    1\n"
+        ),
+        Err(SourceCheckError::BorrowConflict)
+    );
+    assert_eq!(
+        element(
+            "f() Byte",
+            "    values := [2 as Byte, 30 as Byte]\n    set(values.[1])\n    1\n"
+        ),
+        Err(SourceCheckError::Immutable)
+    );
+    assert_eq!(
+        element("f(values ref [Byte; 2]) Byte", "    look(values.[1])\n"),
+        Ok(())
+    );
+    let tokens = format!(
+        "{PRELUDE}bump(token mut Token):\n    return\nf(a Token, b Token):\n    held: [a, b]\n    bump(held.[0])\n    held.[0].end()\n    held.[1].end()\n"
+    );
+    assert_eq!(check(&tokens), Err(SourceCheckError::Unsupported));
+}
+
+#[test]
+fn one_call_lends_two_parts_of_an_array_only_when_they_are_written_apart() {
+    let header = "f(t mut [Byte; 8]) Byte";
+    for body in [
+        "    swap(t.[1], t.[2])\n    1\n",
+        "    two(t.[0; 4], t.[4; 4])\n    1\n",
+    ] {
+        assert_eq!(element(header, body), Ok(()), "{body}");
+    }
+    for body in [
+        "    swap(t.[1], t.[1])\n    1\n",
+        "    swap(t.[1], t.[n])\n    1\n",
+        "    two(t.[0; 4], t.[3; 4])\n    1\n",
+        "    two(t.[0; 4], t.[0; 4])\n    1\n",
+    ] {
+        let header = "f(t mut [Byte; 8], n in 0 to 7) Byte";
+        assert_eq!(
+            element(header, body),
+            Err(SourceCheckError::BorrowConflict),
+            "{body}"
+        );
+    }
+}
+
 #[test]
 fn an_array_of_plain_elements_taken_out_of_a_record_needs_no_ending() {
     let bag = |body: &str| {

@@ -653,6 +653,77 @@ impl<'a> Checker<'a> {
         passing: &[calls::Passing],
         actual: &[Value],
     ) -> Result<()> {
+        self.apply_place_effects(effects, arguments, passing, actual)?;
+        self.lent_elements_written(effects, arguments, passing, actual)
+    }
+
+    /// `values.[i]` lent `mut`: the element is read for the call, and what the call hands
+    /// back is written in its place. Which element that is is not tracked, so what was known of
+    /// the array's elements is forgotten, unless the callee is known to leave it as it was.
+    fn lent_elements_written(
+        &mut self,
+        effects: Option<&[Effect]>,
+        arguments: &[(&'a Expression, SourceType)],
+        passing: &[calls::Passing],
+        actual: &[Value],
+    ) -> Result<()> {
+        for (position, ((argument, _), passing)) in arguments.iter().zip(passing).enumerate() {
+            let Expr::Select(select) = &argument.value else {
+                continue;
+            };
+            if *passing != calls::Passing::Mut || select.length.is_some() {
+                continue;
+            }
+            let (root, fields) =
+                element_writes::indexed_root(argument).ok_or(SourceCheckError::Malformed)?;
+            let index = self
+                .local_position(root)?
+                .ok_or(SourceCheckError::UnknownName)?;
+            let held = self.proof.names[index].1;
+            let lent = held.owner.map(|owner| self.proof.owners[owner].passing);
+            if lent == Some(calls::Passing::Ref) {
+                let detail =
+                    format!("`{root}` is lent `ref`, so no element of it can be lent `mut`");
+                return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+            }
+            if !self.proof.assignable.contains(&root) && lent != Some(calls::Passing::Mut) {
+                let detail = format!(
+                    "`{root}` is fixed once bound, so no element of it can be lent `mut`; bind it with `:`"
+                );
+                return Err(self.explain(SourceCheckError::Immutable, detail));
+            }
+            let element = *actual.get(position).ok_or(SourceCheckError::Malformed)?;
+            if self.holds_linear(element) {
+                let detail = "an element that must be ended is not lent `mut`; take it out of \
+                              the array and put it back"
+                    .to_owned();
+                return Err(self.explain(SourceCheckError::Unsupported, detail));
+            }
+            let kept = effects.is_some_and(|effects| {
+                effects.iter().all(|effect| {
+                    let (Effect::Set(path, _) | Effect::Forgotten(path)) = effect;
+                    path.parameter as usize != position
+                })
+            });
+            if kept {
+                continue;
+            }
+            self.record_write(root, fields)?;
+            let array = self.project_place(&select.base)?;
+            if let Some(owner) = array.owner {
+                self.forget_contents(owner);
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_place_effects(
+        &mut self,
+        effects: Option<&[Effect]>,
+        arguments: &[(&'a Expression, SourceType)],
+        passing: &[calls::Passing],
+        actual: &[Value],
+    ) -> Result<()> {
         let Some(effects) = effects else {
             for ((argument, _), passing) in arguments.iter().zip(passing) {
                 if *passing == calls::Passing::Mut && self.is_place(argument)? {

@@ -2473,6 +2473,12 @@ impl<'a> Checker<'a> {
             if matches!(ty, SourceType::Array { .. }) && assign::split_place(value).is_none() {
                 continue;
             }
+            if let Expr::Select(select) = &value.value
+                && select.length.is_none()
+            {
+                self.record_element_handed_back(value, span, call, index, ty, arena)?;
+                continue;
+            }
             let (root, path) = assign::split_place(value)?;
             let position = scope.iter().rposition(|(local, _)| *local == root)?;
             let declared = arena[scope[position].1 as usize].ty;
@@ -2506,6 +2512,48 @@ impl<'a> Checker<'a> {
             };
             self.record_rebind(position, new, span, arena, scope);
         }
+        Some(())
+    }
+
+    /// `values.[i]` lent `mut`: the element was read for the call, and what the call hands
+    /// back is stored where it was read from.
+    fn record_element_handed_back(
+        &mut self,
+        place: &'a Expression,
+        span: SpanId,
+        call: u32,
+        index: usize,
+        ty: SourceType,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<()> {
+        let read = arena.iter().rposition(|node| {
+            node.span == place.span_id && matches!(node.kind, CheckedSourceBodyKind::Load { .. })
+        })?;
+        let CheckedSourceBodyKind::Load { pointer, index: at } = arena[read].kind else {
+            return None;
+        };
+        let element = arena[read].ty;
+        let out = push(
+            arena,
+            span,
+            ty,
+            CheckedSourceBodyKind::CallOut {
+                call,
+                index: u32::try_from(index).ok()?,
+            },
+        );
+        let value = self.coerce(out, element, span, arena)?;
+        self.recording_effects = true;
+        push(
+            arena,
+            span,
+            SourceType::Unit,
+            CheckedSourceBodyKind::Store {
+                pointer,
+                index: at,
+                value,
+            },
+        );
         Some(())
     }
 
