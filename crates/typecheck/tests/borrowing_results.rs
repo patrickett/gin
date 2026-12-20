@@ -241,3 +241,161 @@ fn an_imported_function_keeps_its_result_sources() {
         Err(SourceCheckError::BorrowConflict)
     );
 }
+
+const PAIR: &str = "\
+#unrestricted
+Byte is in 0 to 255
+#unrestricted
+Side is .Left or .Right
+Cell has x in 0 to 9
+Pair has
+  a Cell
+  b Cell
+first_of(p ref Pair) ref Cell: p.a
+written_of(p mut Pair) mut Cell: p.a
+make() Cell: Cell(x: 1)
+peek(c ref Cell): return
+bump(p mut Pair): return
+drop(c Cell):
+  c is Cell(x)
+  return
+eat(p Pair):
+  p is Pair(a, b)
+  drop(a)
+  drop(b)
+  return
+";
+
+fn chooser(pick: &str, body: &str) -> String {
+    let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
+    format!(
+        "{PAIR}{pick}go(flag in 0 to 1, other in 0 to 1):\n  p: Pair(a: Cell(x: 3), b: Cell(x: 4))\n  when flag = 0 then\n{inner}  eat(p)\n  return\n"
+    )
+}
+
+fn detail(source: &str, error: SourceCheckError) -> String {
+    let file = parser::parse_strict(source).expect("strict fixture");
+    let failure = typecheck::check_file_diagnostic(&file, Limits::default()).expect_err(source);
+    assert_eq!(failure.error, error, "{source}");
+    failure.detail.unwrap_or_default()
+}
+
+const CHOICES: [&str; 6] = [
+    "pick(p ref Pair, first in 0 to 1, side Side) ref Cell: when first = 1 then p.a else p.b\n",
+    "pick(p ref Pair, first in 0 to 1, side Side) ref Cell:\n  when first = 1 then p.a else (when side is .Left then p.b else p.a)\n",
+    "pick(p ref Pair, first in 0 to 1, side Side) ref Cell: when side is\n  .Left then p.a\n  .Right then p.b\n",
+    "pick(p ref Pair, first in 0 to 1, side Side) ref Cell:\n  when first = 1 then return when side is .Left then p.a else p.b\n  p.b\n",
+    "pick(p ref Pair, first in 0 to 1, side Side) ref Cell:\n  when\n    first = 1 then p.a\n    side is .Left then p.b\n    else first_of(p)\n",
+    "pick(p ref Pair, first in 0 to 1, side Side) ref Cell: return when first = 1 then p.a else first_of(p)\n",
+];
+
+// A result declared `ref` lends the place each arm of a choice names, so the caller's source
+// stays borrowed while the result is live: the choice is never a copy.
+#[test]
+fn a_borrowing_result_that_chooses_between_places_lends_the_chosen_place() {
+    for pick in CHOICES {
+        accepts(&chooser(pick, "c: pick(p, 1, Side.Left)\npeek(c)"));
+        rejects(
+            &chooser(pick, "c: pick(p, 1, Side.Left)\nbump(p)\npeek(c)"),
+            SourceCheckError::BorrowConflict,
+        );
+    }
+}
+
+#[test]
+fn a_mut_result_lends_each_arm_mut_so_a_shared_place_is_refused() {
+    accepts(&chooser(
+        "pick(p mut Pair, first in 0 to 1) mut Cell: when first = 1 then p.a else written_of(p)\n",
+        "c: pick(p, 1)\npeek(c)",
+    ));
+    for pick in [
+        "pick(p ref Pair, first in 0 to 1) mut Cell: when first = 1 then p.a else p.b\n",
+        "pick(p mut Pair, q ref Pair, first in 0 to 1) mut Cell: when first = 1 then p.a else q.b\n",
+        "pick(p ref Pair, first in 0 to 1) mut Cell: when first = 1 then first_of(p) else first_of(p)\n",
+        "pick(b ref Byte) mut Byte: b\n",
+        "pick(b ref Byte, c mut Byte, first in 0 to 1) mut Byte: when first = 1 then c else b\n",
+        "pick(p ref Pair) mut Cell:\n  c ref Cell: p.a\n  c\n",
+    ] {
+        rejects(
+            &chooser(pick, "peek(p.a)"),
+            SourceCheckError::BorrowConflict,
+        );
+    }
+    accepts(&chooser(
+        "pick(b mut Byte, c mut Byte, first in 0 to 1) mut Byte: when first = 1 then c else b\n",
+        "peek(p.a)",
+    ));
+}
+
+#[test]
+fn an_arm_of_a_borrowing_result_that_is_not_a_place_has_nothing_to_lend() {
+    for pick in [
+        "pick(p ref Pair) ref Cell: Cell(x: 1)\n",
+        "pick(p ref Pair) ref Cell: make()\n",
+        "pick(p ref Pair, first in 0 to 1) ref Cell: when first = 1 then p.a else Cell(x: 1)\n",
+        "pick(p ref Pair, first in 0 to 1) ref Cell: when first = 1 then make() else p.b\n",
+        "pick(p ref Pair, first in 0 to 1) ref Byte: when first = 1 then 3 else 4\n",
+    ] {
+        let message = detail(&chooser(pick, "peek(p.a)"), SourceCheckError::Type);
+        assert!(message.contains("nothing to lend"), "{pick}: {message}");
+    }
+}
+
+#[test]
+fn an_arm_of_a_borrowing_result_may_not_lend_what_does_not_outlive_the_call() {
+    for pick in [
+        "pick(p ref Pair, q Pair, first in 0 to 1) ref Cell: when first = 1 then q.b else q.a\n",
+        "pick(p ref Pair, first in 0 to 1) ref Cell:\n  mine: Pair(a: Cell(x: 1), b: Cell(x: 2))\n  when first = 1 then mine.a else mine.b\n",
+        "pick(b ref Byte, first in 0 to 1) ref Byte:\n  mine: 3 as Byte\n  when first = 1 then b else mine\n",
+        "pick(b Byte) ref Byte: b\n",
+    ] {
+        rejects(&chooser(pick, "peek(p.a)"), SourceCheckError::BorrowEscape);
+    }
+}
+
+// A binding declared as a borrow lends each arm of a choice too; a binding or a field refuses a
+// value.
+#[test]
+fn a_binding_or_field_declared_a_borrow_lends_each_arm_or_refuses_a_value() {
+    let holder = "Holder has\n  cell ref Cell\n";
+    accepts(&chooser(
+        holder,
+        "c ref Cell: when other = 0 then p.a else p.b\npeek(c)",
+    ));
+    rejects(
+        &chooser(
+            holder,
+            "c ref Cell: when other = 0 then p.a else p.b\nbump(p)\npeek(c)",
+        ),
+        SourceCheckError::BorrowConflict,
+    );
+    for body in [
+        "c ref Cell: Cell(x: 1)\npeek(c)",
+        "c ref Cell: when other = 0 then p.a else make()\npeek(c)",
+    ] {
+        let message = detail(&chooser(holder, body), SourceCheckError::Type);
+        assert!(message.contains("nothing to lend"), "{body}: {message}");
+    }
+    // A field takes a place or a borrow held in a local, never a value nor a choice.
+    for body in [
+        "h: Holder(cell: make())\npeek(h.cell)",
+        "h: Holder(cell: when other = 0 then p.a else p.b)\npeek(h.cell)",
+    ] {
+        let message = detail(&chooser(holder, body), SourceCheckError::Type);
+        assert!(
+            message.contains("holds a borrow, not a value"),
+            "{body}: {message}"
+        );
+    }
+}
+
+// What a `ref` parameter reaches is never lent `mut`, even when its type may be copied.
+#[test]
+fn a_ref_parameter_of_a_copyable_type_is_not_lent_to_a_mut_parameter() {
+    for text in [
+        "#unrestricted\nByte is in 0 to 255\nset(c mut Byte):\n  c :: 3\n  return\nf(b ref Byte):\n  set(b)\n  return\n",
+        "#unrestricted\nByte is in 0 to 255\n#unrestricted\nCell has x Byte\nset(c mut Cell):\n  c.x :: 3\n  return\nf(b ref Cell):\n  set(b)\n  return\n",
+    ] {
+        rejects(text, SourceCheckError::BorrowConflict);
+    }
+}

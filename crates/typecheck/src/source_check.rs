@@ -590,6 +590,9 @@ struct Checker<'a> {
     /// The arm blocks of a `when` that is a function's returned value: a `return` ending one is
     /// that arm's value, not an early exit.
     recording_tail_blocks: Vec<SpanId>,
+    /// The values a choice may end in where a borrow is declared: each is lent, recorded as
+    /// the address of the place it names (`record_lent`).
+    recording_lent: Vec<SpanId>,
     recording_outputs_differ: bool,
     /// The declared type of each `mut` parameter, in `recording_mutated` order.
     recording_output_types: Vec<SourceType>,
@@ -720,6 +723,7 @@ impl<'a> Checker<'a> {
             recording_bundle: false,
             recording_unit_tail: false,
             recording_tail_blocks: Vec::new(),
+            recording_lent: Vec::new(),
             recording_outputs_differ: false,
             recording_output_types: Vec::new(),
             detail: None,

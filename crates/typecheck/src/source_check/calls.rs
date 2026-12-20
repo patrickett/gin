@@ -485,6 +485,9 @@ impl<'a> Checker<'a> {
         values: &mut Vec<Value>,
     ) -> Result<()> {
         let interface = self.function_interface(function)?;
+        if !visited {
+            self.note_lent_call(expression.span_id, interface.result_borrow)?;
+        }
         let written = arguments.map_or(0, |arguments| arguments.value.len());
         let context = self.proof.call_expected.take();
         if let Some(omitted) = self.inference_plan(&interface, receiver, written) {

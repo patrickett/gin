@@ -326,6 +326,11 @@ pub(super) struct ProofState<'a> {
     pub(super) result_borrow: Option<BorrowKind>,
     /// The parameters a returned value borrows from, gathered at each `return`.
     pub(super) result_sources: Vec<borrowing_results::ResultSource>,
+    /// The values a declared borrow lends (a result, a binding or a field): each value the
+    /// expression given may end in, and whether the borrow is `mut`.
+    pub(super) lent_leaves: Vec<(SpanId, bool)>,
+    /// The calls among those values whose result is a borrow the declaration may hand on.
+    pub(super) lent_calls: Vec<SpanId>,
 }
 
 impl ProofState<'_> {
@@ -365,6 +370,8 @@ impl ProofState<'_> {
         self.result_expected = None;
         self.result_borrow = None;
         self.result_sources.clear();
+        self.lent_leaves.clear();
+        self.lent_calls.clear();
         self.next_identity = 0;
     }
 

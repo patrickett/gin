@@ -114,6 +114,55 @@ fn a_binding_declared_a_borrow_writes_the_array_where_it_lives() {
     runs(DECLARED, &[(0, 4), (5, 9), (9, 13)]);
 }
 
+const CHOSEN: &str = "\
+#unrestricted
+Byte is in 0 to 255
+
+pick(table mut [Byte; 4], n in 0 to 9) mut Byte:
+    when n < 5 then table.[1] else table.[2]
+
+nearest(table mut [Byte; 4], n in 0 to 9) mut Byte:
+    when n = 0 then return table.[3]
+    when
+        n < 3 then table.[0]
+        n < 7 then pick(table, n)
+        else table.[3]
+
+write(table mut [Byte; 4], n in 0 to 9):
+    cell: pick(table, n)
+    cell :: 7
+    other mut Byte: when n < 5 then table.[2] else table.[1]
+    other :: 9
+    last: nearest(table, n)
+    last :: 3
+
+same(seen Byte, wanted Byte) in 0 to 1: when seen = wanted then 1 else 0
+
+#entry
+start(n in 0 to 9) in 0 to 255:
+    table: [0 as Byte; 4]
+    write(table, n)
+    same(deref table.[0], 3) + 2 * same(deref table.[1], 7) + 4 * same(deref table.[1], 9) +
+        8 * same(deref table.[2], 7) + 16 * same(deref table.[2], 9) + 32 * same(deref table.[3], 3) +
+        64 * same(deref table.[1], 3) + 128 * same(deref table.[2], 3)
+";
+
+// A borrow declared as a result or a binding, given a choice of places, lends the place chosen
+// while the program runs: a write through it lands there and nowhere else.
+#[test]
+fn a_borrow_of_a_chosen_place_writes_the_place_chosen() {
+    runs(
+        CHOSEN,
+        &[
+            (0, 2 + 16 + 32),
+            (1, 1 + 2 + 16),
+            (4, 64 + 16),
+            (5, 128 + 4),
+            (9, 4 + 8 + 32),
+        ],
+    );
+}
+
 const SWAPPED: &str = "\
 #unrestricted
 Byte is in 0 to 255

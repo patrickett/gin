@@ -768,6 +768,48 @@ fn lent_place(written: &Expression, node: u32, arena: &mut [CheckedSourceBodyExp
     held.then_some(node)
 }
 
+/// A type written `ref [element; n]` / `mut [element; n]`: an array, lent as its address.
+fn is_array_borrow(annotation: &Spanned<Annotation>) -> bool {
+    matches!(
+        &annotation.value,
+        Annotation::Expression(expression)
+            if matches!(&expression.value, Expr::PrefixedType(prefix) if matches!(prefix.target.value, Expr::Array(_)))
+    )
+}
+
+/// The values `written` may end in when it is a choice: the arms of a `when`, the last line or
+/// `return` of an arm's block. Empty when `written` is one value.
+fn chosen_values(written: &Expression) -> Vec<SpanId> {
+    let mut found = Vec::new();
+    let mut choice = false;
+    let mut stack = vec![written];
+    while let Some(next) = stack.pop() {
+        match &next.value {
+            Expr::Group(inner) => stack.push(inner),
+            Expr::Conditional(case) => {
+                choice = true;
+                stack.extend([&case.then_branch, &case.else_branch]);
+            }
+            Expr::Match(case) => {
+                choice = true;
+                stack.extend(case.arms.value.iter().map(|arm| &arm.value.body));
+            }
+            Expr::Chain(chain) => {
+                choice = true;
+                stack.extend(chain.arms.iter().map(|arm| &arm.value.value));
+                stack.push(&chain.otherwise);
+            }
+            Expr::Block(block) => match block.statements.last().map(|last| &last.value) {
+                Some(Statement::Expression(tail)) => stack.push(tail),
+                Some(Statement::Return(ReturnStatement { value: Some(tail) })) => stack.push(tail),
+                _ => {}
+            },
+            _ => found.push(next.span_id),
+        }
+    }
+    if choice { found } else { Vec::new() }
+}
+
 fn is_integer_range(annotation: &Spanned<Annotation>) -> bool {
     matches!(
         &annotation.value,
@@ -890,7 +932,16 @@ impl<'a> Checker<'a> {
             self.recording_mutated.push(name);
             self.recording_output_types.push(ty);
         }
-        let root = self.record_expr(written, parameter_count, 0, &mut expressions, &mut scope)?;
+        let root = match self.recording_result {
+            Some(result)
+                if self.proof.result_borrow.is_some()
+                    && !matches!(result, SourceType::Array { .. })
+                    && !matches!(written.value, Expr::Block(_)) =>
+            {
+                self.record_lent(written, parameter_count, 0, &mut expressions, &mut scope)?
+            }
+            _ => self.record_expr(written, parameter_count, 0, &mut expressions, &mut scope)?,
+        };
         // A value written straight as the body is returned, so it converts like a return.
         let root = match (&written.value, self.recording_result) {
             (Expr::Block(_), _) | (_, None) => root,
@@ -926,6 +977,16 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
     ) -> Option<u32> {
+        if let Some(at) = self
+            .recording_lent
+            .iter()
+            .position(|lent| *lent == expression.span_id)
+        {
+            self.recording_lent.swap_remove(at);
+            let recorded = self.record_expr(expression, parameter_count, depth, arena, scope);
+            self.recording_lent.push(expression.span_id);
+            return self.lent_address(expression, recorded?, arena);
+        }
         let recorded = self.record_expr_inner(expression, parameter_count, depth, arena, scope);
         if recorded.is_none() && self.recording_decline.is_none() {
             let (kind, construct) = describe_construct(expression);
@@ -1111,9 +1172,12 @@ impl<'a> Checker<'a> {
             }
             Expr::Bind(binding) => {
                 let value = binding.value.as_ref()?;
-                let mut node =
-                    self.record_expr(&value.expression, parameter_count, depth + 1, arena, scope)?;
                 let annotation = binding.annotation.as_ref()?;
+                let mut node = if is_borrow_annotation(annotation) && !is_array_borrow(annotation) {
+                    self.record_lent(&value.expression, parameter_count, depth + 1, arena, scope)?
+                } else {
+                    self.record_expr(&value.expression, parameter_count, depth + 1, arena, scope)?
+                };
                 if is_borrow_annotation(annotation) {
                     node = lent_place(&value.expression, node, arena)?;
                 } else if is_integer_range(annotation) {
@@ -1666,6 +1730,71 @@ impl<'a> Checker<'a> {
             }
             _ => None,
         }
+    }
+
+    /// `written` where a borrow of one `T` is declared (a result or a binding): when it is a
+    /// choice, each value it may end in is lent as the address of its place, and the choice is
+    /// the place at the address chosen. A choice of arrays chooses their addresses as written.
+    fn record_lent(
+        &mut self,
+        written: &'a Expression,
+        parameter_count: usize,
+        depth: usize,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &mut Scope<'a>,
+    ) -> Option<u32> {
+        let chosen = chosen_values(written);
+        if chosen.is_empty() {
+            return self.record_expr(written, parameter_count, depth, arena, scope);
+        }
+        let kept = self.recording_lent.len();
+        self.recording_lent.extend(chosen);
+        let recorded = self.record_expr(written, parameter_count, depth, arena, scope);
+        self.recording_lent.truncate(kept);
+        let node = recorded?;
+        let SourceType::Array { id } = arena[node as usize].ty else {
+            return None;
+        };
+        let instance = self.module.instances.get(id as usize)?;
+        if instance.head != CheckedSourceInstanceHead::Slice {
+            return None;
+        }
+        let element = *instance.arguments.first()?;
+        let index = push_integer(arena, written.span_id, I256::ZERO);
+        Some(push(
+            arena,
+            written.span_id,
+            element,
+            CheckedSourceBodyKind::ElementBorrow {
+                pointer: node,
+                index,
+            },
+        ))
+    }
+
+    /// One value a choice may end in where a borrow is declared: the address of the element it
+    /// lends, or of the place a borrowing call handed back. Any other value has no place.
+    fn lent_address(
+        &mut self,
+        written: &Expression,
+        node: u32,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        let node = lent_element(written, node, arena);
+        let CheckedSourceBodyKind::ElementBorrow { pointer, index } = arena[node as usize].kind
+        else {
+            return None;
+        };
+        let ty = self.slice_type(arena[node as usize].ty).ok()?;
+        Some(push(
+            arena,
+            written.span_id,
+            ty,
+            CheckedSourceBodyKind::SubArray {
+                base: pointer,
+                start: index,
+            },
+        ))
     }
 
     /// A borrowing exit gives back the place's address. Internally a slice of the result
@@ -4424,7 +4553,15 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                let node = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
+                let node = match self.recording_result {
+                    Some(result)
+                        if self.proof.result_borrow.is_some()
+                            && !matches!(result, SourceType::Array { .. }) =>
+                    {
+                        self.record_lent(value, parameter_count, depth + 1, arena, scope)?
+                    }
+                    _ => self.record_expr(value, parameter_count, depth + 1, arena, scope)?,
+                };
                 match self.recording_result {
                     Some(result) => {
                         let node = self.record_result(value, node, result, arena)?;
@@ -4575,13 +4712,26 @@ impl<'a> Checker<'a> {
                         && local.result_binder.is_none()
                         && local.attributes.is_empty();
                     let value = local.value.as_ref().filter(|_| plain)?;
-                    let mut node = self.record_expr(
-                        &value.expression,
-                        parameter_count,
-                        depth + 1,
-                        arena,
-                        scope,
-                    )?;
+                    let lent = local.annotation.as_ref().is_some_and(|annotation| {
+                        is_borrow_annotation(annotation) && !is_array_borrow(annotation)
+                    });
+                    let mut node = if lent {
+                        self.record_lent(
+                            &value.expression,
+                            parameter_count,
+                            depth + 1,
+                            arena,
+                            scope,
+                        )?
+                    } else {
+                        self.record_expr(
+                            &value.expression,
+                            parameter_count,
+                            depth + 1,
+                            arena,
+                            scope,
+                        )?
+                    };
                     if let Some(annotation) = &local.annotation {
                         if is_borrow_annotation(annotation) {
                             node = lent_place(&value.expression, node, arena)?;

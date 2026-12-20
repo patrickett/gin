@@ -96,6 +96,9 @@ pub(super) enum EvalTask<'a> {
     Handle(&'a Expression, bool),
     /// A value given where a `ref` (false) or `mut` (true) result or binding is declared.
     Lend(&'a Expression, Option<SourceType>, bool),
+    /// A value lent where a `ref` (false) or `mut` (true) borrow is declared that is not a place
+    /// has been evaluated: it must have been a call whose result is a borrow.
+    LentCall(&'a Expression, bool),
     /// `when c then <block ending in return>` at the start of a function's body: the statement,
     /// its span, the declared result, the length `pending` had when the body began, and whether
     /// which comparison of the condition is next and whether its operands are evaluated.
@@ -1818,6 +1821,12 @@ impl<'a> Checker<'a> {
             };
             self.span(expression.span_id)?;
             self.culprit = Some(expression.span_id);
+            if !visited
+                && let Some(exclusive) = self.lent_leaf(expression.span_id)?
+                && self.lend_leaf(expression, exclusive, &mut pending, &mut values)?
+            {
+                continue;
+            }
             match &expression.value {
                 // `#todo`: a value of whatever type the context expects, about which nothing is
                 // known. Accepted with a note; running it is the consumer's error.
@@ -1961,6 +1970,8 @@ impl<'a> Checker<'a> {
                                     }
                                 }
                             }
+                            let borrow = self.function_interface(function)?.result_borrow;
+                            self.note_lent_call(expression.span_id, borrow)?;
                             values.push(self.apply_call(function, vec![left_value, right_value])?);
                             if let Some((_, passing)) = &plan {
                                 for (operand, passing) in [(left, passing[0]), (right, passing[1])]

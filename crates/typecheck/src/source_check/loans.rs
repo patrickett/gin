@@ -405,6 +405,10 @@ impl<'a> Checker<'a> {
             // A field that is itself a handle (a view's own borrow): lend through it.
             return Ok(lent);
         }
+        // A borrowed parameter's place stays the caller's when a `mut` loan forgets what it held.
+        let parameter = before
+            .owner
+            .is_some_and(|owner| self.proof.owners[owner].passing.borrows());
         if exclusive {
             // A linear record is shared with its handle, so writes through the handle land in
             // the source. A number, or a record that is copied on write, is not: forget what
@@ -428,7 +432,7 @@ impl<'a> Checker<'a> {
         } else {
             self.project_place(expression)?
         };
-        let origin = if self.proof.owners[owner].passing.borrows() {
+        let origin = if parameter || self.proof.owners[owner].passing.borrows() {
             LoanOrigin::Param
         } else {
             LoanOrigin::Local
@@ -495,8 +499,11 @@ impl<'a> Checker<'a> {
 
     /// A value leaves the function: it may not hold a loan on something the function owns.
     pub(super) fn return_guard(&mut self, value: Value) -> Result<()> {
-        // A number read through a handle is a copy of the number.
-        if !self.proof.loaned || matches!(value.ty, SourceType::Integer { .. }) {
+        // A number read through a handle is a copy of the number, unless the result lends it.
+        if !self.proof.loaned
+            || (matches!(value.ty, SourceType::Integer { .. })
+                && self.proof.result_borrow.is_none())
+        {
             return Ok(());
         }
         for handle in self.handles_in(value)? {

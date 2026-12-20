@@ -4046,7 +4046,7 @@ impl<'a> Checker<'a> {
         if let Some(owner) = root_value.owner {
             // Shared access cannot be lent out as exclusive access, whole or in part.
             let held = &self.proof.owners[owner];
-            if exclusive && held.passing == calls::Passing::Ref && !held.unrestricted {
+            if exclusive && held.passing == calls::Passing::Ref {
                 return Err(SourceCheckError::BorrowConflict);
             }
         }
@@ -4152,8 +4152,9 @@ impl<'a> Checker<'a> {
                 values.push(self.field_handle(expression, exclusive)?);
             }
             EvalTask::Lend(expression, expected, exclusive) => {
-                self.lend(expression, expected, exclusive, pending, values)?;
+                self.lend(expression, expected, exclusive, pending)?;
             }
+            EvalTask::LentCall(expression, exclusive) => self.lent_call(expression, exclusive)?,
             EvalTask::Unit => values.push(Value::unit()),
             EvalTask::Returned => {
                 if let Some(value) = values.last() {

@@ -147,29 +147,173 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Where a borrow is declared, a place, a part of an array or one element of it is lent;
-    /// anything else (a call whose result borrows, a value) is evaluated as it is written.
+    /// Where a borrow is declared, each value the expression may end in is lent: the expression
+    /// itself, the arms of a choice, the last line of a block. Each is marked here and lent where
+    /// it is reached (`lend_leaf`).
     pub(super) fn lend(
         &mut self,
         expression: &'a Expression,
         expected: Option<SourceType>,
         exclusive: bool,
         pending: &mut Vec<aggregates::EvalTask<'a>>,
-        values: &mut Vec<Value>,
     ) -> Result<()> {
+        let mut stack = vec![expression];
+        while let Some(next) = stack.pop() {
+            self.charge(1)?;
+            match &next.value {
+                Expr::Group(inner) => stack.push(inner),
+                Expr::Conditional(case) => stack.extend([&case.then_branch, &case.else_branch]),
+                Expr::Match(case) => {
+                    stack.extend(case.arms.value.iter().map(|arm| &arm.value.body))
+                }
+                Expr::Chain(chain) => {
+                    stack.extend(chain.arms.iter().map(|arm| &arm.value.value));
+                    stack.push(&chain.otherwise);
+                }
+                Expr::Block(block) => {
+                    if let Some(Statement::Expression(tail)) =
+                        block.statements.last().map(|last| &last.value)
+                    {
+                        stack.push(tail);
+                    }
+                }
+                _ => {
+                    self.charge(self.proof.lent_leaves.len())?;
+                    if !self.proof.lent_leaves.contains(&(next.span_id, exclusive)) {
+                        self.proof.lent_leaves.push((next.span_id, exclusive));
+                    }
+                }
+            }
+        }
+        pending.push(aggregates::EvalTask::Expression(
+            expression, expected, false,
+        ));
+        Ok(())
+    }
+
+    /// Whether `expression` is one of the values a declared borrow lends, and of which kind.
+    pub(super) fn lent_leaf(&mut self, span: SpanId) -> Result<Option<bool>> {
+        self.charge(self.proof.lent_leaves.len())?;
+        Ok(self
+            .proof
+            .lent_leaves
+            .iter()
+            .find(|(at, _)| *at == span)
+            .map(|(_, exclusive)| *exclusive))
+    }
+
+    /// A value a declared borrow lends, reached: a place, a part of an array or one element of
+    /// it is lent (`true`); anything else is evaluated as it is written and must be a call
+    /// whose result is a borrow (`LentCall`).
+    pub(super) fn lend_leaf(
+        &mut self,
+        expression: &'a Expression,
+        exclusive: bool,
+        pending: &mut Vec<aggregates::EvalTask<'a>>,
+        values: &mut Vec<Value>,
+    ) -> Result<bool> {
         let place = match &expression.value {
-            Expr::Group(_) => false,
             Expr::Select(select) => self.is_place(&select.base)?,
             _ => self.is_place(expression)?,
         };
         if place {
+            if exclusive {
+                self.lent_writable(expression)?;
+            }
             values.push(self.borrow_handle(expression, exclusive)?);
-        } else {
-            pending.push(aggregates::EvalTask::Expression(
-                expression, expected, false,
-            ));
+            return Ok(true);
+        }
+        if !matches!(
+            expression.value,
+            Expr::Hole | Expr::Missing | Expr::Loop(_) | Expr::Block(_)
+        ) {
+            pending.push(aggregates::EvalTask::LentCall(expression, exclusive));
+        }
+        Ok(false)
+    }
+
+    /// A place lent where `mut` is declared must be writable: not reached through a `ref`
+    /// parameter or a `ref` borrow held in a local, whatever its type.
+    fn lent_writable(&mut self, place: &'a Expression) -> Result<()> {
+        let mut root = place;
+        loop {
+            self.charge(1)?;
+            match &root.value {
+                Expr::Member { base, .. } => root = base,
+                Expr::Select(select) => root = &select.base,
+                Expr::Group(inner) => root = inner,
+                _ => break,
+            }
+        }
+        let Expr::Name(name) = &root.value else {
+            return Ok(());
+        };
+        let Some(index) = self.local_position(name)? else {
+            return Ok(());
+        };
+        let held = self.proof.names[index].1;
+        let shared = match held.borrow {
+            Some(handle) => self.loan_of(handle).is_some_and(|loan| !loan.exclusive),
+            None => held
+                .owner
+                .is_some_and(|owner| self.proof.owners[owner].passing == calls::Passing::Ref),
+        };
+        if shared {
+            let written = self.text_of(place.span_id).unwrap_or_default();
+            let detail = if written == name.as_str() {
+                format!("`{name}` is lent `ref`: it cannot be lent where `mut` is declared")
+            } else {
+                format!(
+                    "`{written}` is reached through `{name}`, which is lent `ref`: it cannot be lent where `mut` is declared"
+                )
+            };
+            return Err(self.explain(SourceCheckError::BorrowConflict, detail));
         }
         Ok(())
+    }
+
+    /// A call reached where a borrow is declared hands its result on when the result is a
+    /// borrow: a `mut` one wherever a borrow is declared, a `ref` one where `ref` is.
+    pub(super) fn note_lent_call(
+        &mut self,
+        span: SpanId,
+        result_borrow: Option<BorrowKind>,
+    ) -> Result<()> {
+        let Some(exclusive) = self.lent_leaf(span)? else {
+            return Ok(());
+        };
+        match result_borrow {
+            None => Ok(()),
+            Some(BorrowKind::Shared) if exclusive => {
+                let detail = format!(
+                    "`{}` returns a `ref` borrow, which cannot be lent where `mut` is declared",
+                    self.text_of(span).unwrap_or_default()
+                );
+                Err(self.explain(SourceCheckError::BorrowConflict, detail))
+            }
+            Some(_) => {
+                self.charge(self.proof.lent_calls.len())?;
+                if !self.proof.lent_calls.contains(&span) {
+                    self.proof.lent_calls.push(span);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// After a value reached where a borrow is declared that is not a place: it is lent only
+    /// when it is a call whose result is a borrow. A value made here has no place to lend.
+    pub(super) fn lent_call(&mut self, expression: &'a Expression, exclusive: bool) -> Result<()> {
+        self.charge(self.proof.lent_calls.len())?;
+        if self.proof.lent_calls.contains(&expression.span_id) {
+            return Ok(());
+        }
+        let detail = format!(
+            "`{}` is a value, not a place, so a `{}` borrow has nothing to lend: give a place, or a call whose result is a borrow",
+            self.text_of(expression.span_id).unwrap_or_default(),
+            if exclusive { "mut" } else { "ref" }
+        );
+        Err(self.explain(SourceCheckError::Type, detail))
     }
 
     /// `base.[index]` lent where a borrow is declared: a borrow of one element of a borrowed or
