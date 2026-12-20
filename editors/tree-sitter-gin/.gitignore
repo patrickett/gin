@@ -9,3 +9,4 @@ build
 tree-sitter-gin.wasm
 
 !test/compiler/Cargo.lock
+*.dylib
