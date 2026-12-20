@@ -732,7 +732,7 @@ impl<'a> Checker<'a> {
             }
             return Ok(());
         };
-        // A view made for the call (`mut table.[0; 4]`) is no place to store into: what it
+        // A view made for the call (`table.[0; 4]`) is no place to store into: what it
         // was made from was already forgotten when it was lent.
         let mut kept = Vec::new();
         for effect in effects {

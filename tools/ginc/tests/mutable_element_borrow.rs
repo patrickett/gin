@@ -89,13 +89,13 @@ Cell has
     wide in 0 to 65535
 
 element(cells mut [Cell; 3]) mut Cell:
-    return mut cells.[1]
+    cells.[1]
 
 via(cells mut [Cell; 3]) mut Cell:
     return element(cells)
 
 peek(cells ref [Cell; 3]) ref Cell:
-    return ref cells.[1]
+    cells.[1]
 
 bump(cell mut Cell):
     cell.inner.right :: 2
@@ -133,7 +133,7 @@ start(n in 0 to 9) in 0 to 255:
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn a_local_mutable_element_borrow_writes_through_to_the_array() {
     runs(
-        MAIN.replace("cell: first(cells)", "cell: mut cells.[0]")
+        MAIN.replace("cell: first(cells)", "cell mut Cell: cells.[0]")
             .as_str(),
         &[(2, 42), (9, 49)],
     );
@@ -171,7 +171,7 @@ Cell has
     right in 0 to 255
 
 first(cells mut [Cell; 3]) mut Cell:
-    mut cells.[0]
+    cells.[0]
 
 update(cells mut [Cell; 3]):
     cell: first(cells)
@@ -197,7 +197,7 @@ fn generic_borrowing_calls_fail_closed_until_their_address_abi_is_recorded() {
 Cell has value in 0 to 255
 
 peek(unused Type, cells ref [Cell; 1]) ref Cell:
-    ref cells.[0]
+    cells.[0]
 
 read(cells ref [Cell; 1]) in 0 to 255:
     cell: deref peek(Cell, cells)
@@ -218,10 +218,10 @@ Holder has
     cells ref [Cell; 1]
     #infix('+')
     pick(self ref, index in 0 to 0) ref Cell:
-        ref self.cells.[index]
+        self.cells.[index]
 
 read(cells ref [Cell; 1]) in 0 to 255:
-    holder: Holder(cells: ref cells)
+    holder: Holder(cells: cells)
     cell: deref (holder + 0)
     cell.value
 ",

@@ -486,8 +486,8 @@ struct Value {
     /// `(base, offset)`: this number is the value `base` (an input's identity) held, plus
     /// `offset`. It is what lets a contract say `x :: x + 1` and have it proved exactly.
     affine: Option<(u32, I256)>,
-    /// When this value is a handle (`ref place` / `mut place` in value position), the loan it
-    /// holds on the borrowed place. See `loans.rs`.
+    /// When this value is a handle (a place given where a `ref` / `mut` borrow is declared), the
+    /// loan it holds on the borrowed place. See `loans.rs`.
     borrow: Option<loans::LoanRef>,
 }
 
@@ -1695,7 +1695,8 @@ impl<'a> Checker<'a> {
         expression: &'a Expression,
         expected: Option<SourceType>,
     ) -> Result<Option<Value>> {
-        let value = self.evaluate(expression, expected)?;
+        let root = Self::lend_task(expression, expected, self.proof.result_borrow);
+        let value = self.evaluate_from(root, expected)?;
         if value.ty == SourceType::Unit {
             Ok(None)
         } else {
@@ -1703,7 +1704,13 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn local_type(&mut self, local: &'a Binding, parent: SpanId) -> Result<Option<SourceType>> {
+    /// A local's declared type, and the borrow it holds when its type is written `ref T` /
+    /// `mut T`.
+    fn local_type(
+        &mut self,
+        local: &'a Binding,
+        parent: SpanId,
+    ) -> Result<(Option<SourceType>, Option<BorrowKind>)> {
         self.plain(local)?;
         if local.parameters.is_some() || local.contract.is_some() {
             return Err(SourceCheckError::Unsupported);
@@ -1723,11 +1730,13 @@ impl<'a> Checker<'a> {
                 BindingOperator::ColonEquals => ":=",
             },
         )?;
-        local
-            .annotation
-            .as_ref()
-            .map(|annotation| self.annotation_type(annotation))
-            .transpose()
+        let Some(annotation) = &local.annotation else {
+            return Ok((None, None));
+        };
+        if let Some((ty, kind)) = self.borrow_annotation(annotation, true)? {
+            return Ok((Some(ty), Some(kind)));
+        }
+        Ok((Some(self.annotation_type(annotation)?), None))
     }
 
     fn expression(&mut self, root: &'a Expression) -> Result<Value> {

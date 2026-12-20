@@ -104,10 +104,10 @@ MulExpr               = PrefixExpr { (Token::Star | Token::Slash | Token::Percen
 PrefixExpr            = Token::Minus PrefixExpr | ControlExpr | AtomExpr ;
 AtomExpr              = (PathExpr | TagExprAtom | CaseExprAtom | Literal | ListExpr | TupleExpr | GroupExpr | RecordExpr | FormatStringExpr | PrefixAtom) ;
 
+(* A value is never written `ref` or `mut`: the type it is given to (a parameter, a result, a
+   field or a binding) decides the loan. *)
 PrefixAtom            = Token::Pound
                       | Token::Star PrefixExpr
-                      | Token::Ref PrefixExpr
-                      | Token::Mut PrefixExpr
                       | Token::Eat PrefixExpr
                       | Token::SelfInstance
                       | Token::SelfTag

@@ -80,6 +80,40 @@ fn a_part_of_an_array_is_lent_as_an_array_of_its_length() {
     runs(PARTS, &[(4, 5), (0, 3), (7, 3)]);
 }
 
+const DECLARED: &str = "\
+#unrestricted
+Byte is in 0 to 255
+
+fill(view mut [Byte; 4], value Byte):
+    for i in 0 to 3 do
+        view.[i] :: value
+
+part(table mut [Byte; 16], n in 0 to 9):
+    region mut [Byte; 4]: table.[n; 4]
+    fill(region, n + 7)
+
+one(table mut [Byte; 16], n in 0 to 9):
+    cell mut Byte: table.[n + 4]
+    cell :: 3
+
+same(seen Byte, wanted Byte) in 0 to 1: when seen = wanted then 1 else 0
+
+#entry
+start(n in 0 to 9) in 0 to 255:
+    table: [0 as Byte; 16]
+    part(table, n)
+    one(table, n)
+    n + same(deref table.[n], n + 7) + same(deref table.[n + 3], n + 7) +
+        same(deref table.[n + 4], 3) + same(deref table.[n + 5], 0)
+";
+
+// A binding declared as a borrow of a part of an array, or of one element, is that place:
+// written through, it writes the array where it lives.
+#[test]
+fn a_binding_declared_a_borrow_writes_the_array_where_it_lives() {
+    runs(DECLARED, &[(0, 4), (5, 9), (9, 13)]);
+}
+
 const SWAPPED: &str = "\
 #unrestricted
 Byte is in 0 to 255

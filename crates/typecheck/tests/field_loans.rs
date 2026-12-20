@@ -39,34 +39,34 @@ fn rejects(body: &str, error: SourceCheckError) {
 
 #[test]
 fn disjoint_fields_can_be_borrowed_exclusively_at_once() {
-    accepts("h: mut p.a\nk: mut p.b\npoke(h)\npoke(k)\n");
+    accepts("h mut Cell: p.a\nk mut Cell: p.b\npoke(h)\npoke(k)\n");
 }
 
 #[test]
 fn a_shared_and_an_exclusive_loan_on_different_fields_coexist() {
-    accepts("h: mut p.a\nk: ref p.b\npoke(h)\nlook(k)\n");
-    accepts("h: ref p.a\nk: mut p.b\nlook(h)\npoke(k)\n");
+    accepts("h mut Cell: p.a\nk ref Cell: p.b\npoke(h)\nlook(k)\n");
+    accepts("h ref Cell: p.a\nk mut Cell: p.b\nlook(h)\npoke(k)\n");
 }
 
 #[test]
 fn a_call_can_lend_one_field_while_another_is_borrowed() {
-    accepts("h: mut p.a\nlook(p.b)\npoke(h)\n");
-    accepts("h: ref p.a\npoke(p.b)\nlook(h)\n");
+    accepts("h mut Cell: p.a\nlook(p.b)\npoke(h)\n");
+    accepts("h ref Cell: p.a\npoke(p.b)\nlook(h)\n");
 }
 
 #[test]
 fn overlapping_places_still_conflict() {
     // The same field.
     rejects(
-        "h: mut p.a\nk: ref p.a\npoke(h)\nlook(k)\n",
+        "h mut Cell: p.a\nk ref Cell: p.a\npoke(h)\nlook(k)\n",
         SourceCheckError::BorrowConflict,
     );
     rejects(
-        "h: mut p.a\nk: mut p.a\npoke(h)\npoke(k)\n",
+        "h mut Cell: p.a\nk mut Cell: p.a\npoke(h)\npoke(k)\n",
         SourceCheckError::BorrowConflict,
     );
     rejects(
-        "h: ref p.a\nk: mut p.a\nlook(h)\npoke(k)\n",
+        "h ref Cell: p.a\nk mut Cell: p.a\nlook(h)\npoke(k)\n",
         SourceCheckError::BorrowConflict,
     );
 }
@@ -75,50 +75,61 @@ fn overlapping_places_still_conflict() {
 fn a_field_overlaps_the_whole_and_the_parts_inside_it() {
     // The whole against a part, either way round.
     rejects(
-        "h: mut p\nk: ref p.b\npoke(h)\nlook(k)\n",
+        "h mut Pair: p\nk ref Cell: p.b\npoke(h)\nlook(k)\n",
         SourceCheckError::BorrowConflict,
     );
     rejects(
-        "h: mut p.b\nk: ref p\npoke(h)\nlook(k)\n",
+        "h mut Cell: p.b\nk ref Pair: p\npoke(h)\nlook(k)\n",
         SourceCheckError::BorrowConflict,
     );
     // A part inside a field.
-    rejects(
-        "h: mut p.a\nk: ref p.a.n\npoke(h)\nlook(k)\n",
-        SourceCheckError::BorrowConflict,
-    );
-    rejects(
-        "h: mut p.a.n\nk: ref p.a\npoke(h)\nlook(k)\n",
-        SourceCheckError::BorrowConflict,
-    );
+    for body in [
+        "h mut Cell: p.a\nk ref Count: p.a.n\npoke(h)\nlook_count(k)\n",
+        "h mut Count: p.a.n\nk ref Cell: p.a\nlook_count(h)\nlook(k)\n",
+    ] {
+        let source = go(body)
+            .replacen("Cell has n in 0 to 9\n", COUNTED, 1)
+            .replace(
+                "look(c ref Cell): return\n",
+                "look(c ref Cell): return\nlook_count(c ref Count): return\n",
+            );
+        assert_eq!(
+            check(&source),
+            Err(SourceCheckError::BorrowConflict),
+            "{body}"
+        );
+    }
 }
+
+/// A cell whose number is a domain, so a binding can be declared to borrow it.
+const COUNTED: &str = "#unrestricted\nCount is in 0 to 9\nCell has n Count\n";
 
 #[test]
 fn a_field_loan_still_forbids_moving_the_whole() {
     rejects(
-        "h: ref p.a\np is Pair(a, b)\nlook(h)\n",
+        "h ref Cell: p.a\np is Pair(a, b)\nlook(h)\n",
         SourceCheckError::BorrowConflict,
     );
     rejects(
-        "h: mut p.a\np is Pair(a, b)\npoke(h)\n",
+        "h mut Cell: p.a\np is Pair(a, b)\npoke(h)\n",
         SourceCheckError::BorrowConflict,
     );
 }
 
 #[test]
 fn a_write_to_a_field_is_blocked_only_by_a_loan_that_overlaps_it() {
-    accepts("h: ref p.a\np.b.n :: 4\nlook(h)\n");
+    accepts("h ref Cell: p.a\np.b.n :: 4\nlook(h)\n");
     rejects(
-        "h: ref p.a\np.a.n :: 4\nlook(h)\n",
+        "h ref Cell: p.a\np.a.n :: 4\nlook(h)\n",
         SourceCheckError::BorrowConflict,
     );
 }
 
 #[test]
 fn reading_a_field_is_blocked_only_by_an_exclusive_loan_that_overlaps_it() {
-    accepts("h: mut p.a\nlook(p.b)\npoke(h)\n");
+    accepts("h mut Cell: p.a\nlook(p.b)\npoke(h)\n");
     rejects(
-        "h: mut p.a\nlook(p.a)\npoke(h)\n",
+        "h mut Cell: p.a\nlook(p.a)\npoke(h)\n",
         SourceCheckError::BorrowConflict,
     );
 }
@@ -126,7 +137,7 @@ fn reading_a_field_is_blocked_only_by_an_exclusive_loan_that_overlaps_it() {
 #[test]
 fn a_loan_ends_when_its_handle_is_gone() {
     // No later use of `h`, and it is out of scope with the block: the field is free again.
-    accepts("h: mut p.a\npoke(h)\n");
+    accepts("h mut Cell: p.a\npoke(h)\n");
     accepts("poke(p.a)\npoke(p.a)\n");
 }
 
@@ -157,32 +168,27 @@ fn views(body: &str) -> String {
 #[test]
 fn views_over_different_fields_coexist() {
     let source =
-        views("v: MutView(data: mut p.a)\nw: MutView(data: mut p.b)\npoke(v.data)\npoke(w.data)\n");
+        views("v: MutView(data: p.a)\nw: MutView(data: p.b)\npoke(v.data)\npoke(w.data)\n");
     assert!(check(&source).is_ok(), "{:?}", check(&source));
 }
 
 #[test]
 fn views_over_the_same_field_conflict() {
-    let source = views(
-        "v: MutView(data: mut p.a)\nw: View(data: ref p.a, k: 1)\npoke(v.data)\nlook(w.data)\n",
-    );
+    let source =
+        views("v: MutView(data: p.a)\nw: View(data: p.a, k: 1)\npoke(v.data)\nlook(w.data)\n");
     assert_eq!(check(&source), Err(SourceCheckError::BorrowConflict));
 }
 
 #[test]
-fn a_borrow_field_takes_an_explicit_borrow_even_of_a_borrowed_parameter() {
-    let base = format!("{VIEWS}");
-    // Written: accepted.
-    let written = format!("{base}view(c ref Cell) View:\n  return View(data: ref c, k: 1)\n");
-    assert!(check(&written).is_ok(), "{:?}", check(&written));
-    // Left implicit: refused, for a `ref` and for a `mut` parameter alike.
-    let implicit = format!("{base}view(c ref Cell) View:\n  return View(data: c, k: 1)\n");
-    assert_eq!(check(&implicit), Err(SourceCheckError::Type));
-    let implicit = format!("{base}view(c mut Cell) MutView:\n  return MutView(data: c)\n");
-    assert_eq!(check(&implicit), Err(SourceCheckError::Type));
-    // Neither does a value (not a borrowed parameter) become a borrow without being written.
-    let value = format!("{base}view(c Cell) View:\n  return View(data: c, k: 1)\n");
-    assert_eq!(check(&value), Err(SourceCheckError::Type));
+fn a_borrow_field_lends_a_place_as_the_field_is_declared() {
+    // A borrowed parameter is lent on, for a `ref` and for a `mut` field alike.
+    let shared = format!("{VIEWS}view(c ref Cell) View:\n  return View(data: c, k: 1)\n");
+    assert!(check(&shared).is_ok(), "{:?}", check(&shared));
+    let exclusive = format!("{VIEWS}view(c mut Cell) MutView:\n  return MutView(data: c)\n");
+    assert!(check(&exclusive).is_ok(), "{:?}", check(&exclusive));
+    // A parameter taken by value is lent too, so the view cannot leave with it.
+    let value = format!("{VIEWS}view(c Cell) View:\n  return View(data: c, k: 1)\n");
+    assert_eq!(check(&value), Err(SourceCheckError::BorrowEscape));
 }
 
 #[test]

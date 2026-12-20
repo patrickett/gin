@@ -229,7 +229,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether `length` is known to be exactly `extent`.
-    fn proves_equal(&mut self, length: Value, extent: Extent) -> Result<bool> {
+    pub(super) fn proves_equal(&mut self, length: Value, extent: Extent) -> Result<bool> {
         let length = self.scalar_facts(length)?;
         match extent {
             Extent::Const(count) => {
@@ -273,8 +273,8 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// `ref base.[0; n]` / `mut base.[0; n]`: borrow the array `base` and view its first `n`
-    /// elements. The loan is on the whole of `base`'s root.
+    /// `base.[0; n]` lent where a borrow is declared: borrow the array `base` and view its first
+    /// `n` elements. The loan is on the whole of `base`'s root.
     pub(super) fn slice_handle(
         &mut self,
         expression: &'a Expression,

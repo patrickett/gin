@@ -34,8 +34,7 @@ replace_index(previous ValidatedIndex, next ValidatedIndex) ValidatedIndex:
     return next
 
 read_prepared(index ref ValidatedIndex, values ref View(Byte, 65535)) Byte:
-    data: ref values.storage.[0; index.extent.as_num as Count]
-    view View(Byte, 65535): View(storage: data, length: index.extent.as_num as Count)
+    view View(Byte, 65535): View(storage: values.storage.[0; index.extent.as_num as Count], length: index.extent.as_num as Count)
     when view.length.as_num = index.extent.as_num then
         value: proven_at(index, view)
         view.release
@@ -44,8 +43,7 @@ read_prepared(index ref ValidatedIndex, values ref View(Byte, 65535)) Byte:
     return 0
 
 read_witness(index ref RawIndex, values ref View(Byte, 65535)) Byte:
-    data: ref values.storage.[0; index.extent.as_num as Count]
-    view View(Byte, 65535): View(storage: data, length: index.extent.as_num as Count)
+    view View(Byte, 65535): View(storage: values.storage.[0; index.extent.as_num as Count], length: index.extent.as_num as Count)
     value: checked_at(view, index.position.as_num as Count)
     view.release
     return value

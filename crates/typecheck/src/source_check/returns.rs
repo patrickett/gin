@@ -12,7 +12,7 @@ impl<'a> Checker<'a> {
     ) -> Result<()> {
         self.return_syntax(returned, parent)?;
         if let Some(value) = &returned.value {
-            pending.push(EvalTask::Expression(value, expected, false));
+            pending.push(Self::lend_task(value, expected, self.proof.result_borrow));
         } else {
             pending.push(EvalTask::Unit);
         }

@@ -174,7 +174,7 @@ fn a_write_through_a_mut_view_of_a_field_leaves_other_fields_alone() {
         "{BYTES}#unrestricted\nOff is in 0 to 1024\n\nBuf has\n    bytes [Byte; 8]\n    length Off\n\n    release(self):\n        self is Buf(bytes, length)\n        return\n\n"
     );
     check(&format!(
-        "{record}    put(buffer mut Self, value Byte):\n        storage: mut buffer.bytes\n        storage.[3] :: value\n        buffer.length :: 5\n        return\n"
+        "{record}    put(buffer mut Self, value Byte):\n        storage mut [Byte; 8]: buffer.bytes\n        storage.[3] :: value\n        buffer.length :: 5\n        return\n"
     ))
     .unwrap();
 }

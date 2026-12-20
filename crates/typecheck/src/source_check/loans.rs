@@ -1,4 +1,4 @@
-//! Loans: what `v: ref x` / `v: mut x` mean while the handle `v` is reachable.
+//! Loans: what `v ref T: x` / `v mut T: x` mean while the handle `v` is reachable.
 //!
 //! A handle is a `Value` whose `borrow` names a `Loan` stored on the owner it borrows
 //! (`Owner::lent`, so every snapshot of owners carries its loans). A loan has no end event: it
@@ -362,8 +362,8 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// `ref place` / `mut place` in a value position: lend the place and keep the loan in the
-    /// handle. Integer roots have no owner to lend and stay call-scoped copies.
+    /// A place given where its declared type is a borrow: lend the place and keep the loan in
+    /// the handle. Integer roots have no owner to lend and stay call-scoped copies.
     pub(super) fn borrow_handle(
         &mut self,
         expression: &'a Expression,
@@ -563,10 +563,10 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The handle a `ref` (`exclusive` false) or `mut` field of a borrowing record is given:
-    /// `ref place` / `mut place`, a handle already held in a local (moved in; a `mut` handle's
-    /// name is gone afterwards), or a place of a borrowed parameter (lent implicitly). Anything
-    /// else holds a value, not a borrow.
+    /// The handle a `ref` (`exclusive` false) or `mut` field of a borrowing record is given: a
+    /// handle already held in a local (moved in; a `mut` handle's name is gone afterwards), or a
+    /// loan of a place, a part of an array or one element of it. Anything else holds a value,
+    /// not a borrow.
     pub(super) fn field_handle(
         &mut self,
         expression: &'a Expression,
@@ -580,64 +580,34 @@ impl<'a> Checker<'a> {
                 self.group_syntax(expression, inner)?;
                 self.field_handle(inner, exclusive)
             }
-            Expr::PrefixedType(prefixed) if Self::is_borrow_prefix(prefixed) => {
-                let given = prefixed.keyword.value == TypePrefixKind::Mut;
-                if exclusive && !given {
-                    let detail = format!("a {kind} field needs a `mut` borrow, not a `ref` one");
-                    return Err(self.explain(SourceCheckError::Type, detail));
-                }
-                self.keyword(prefixed.keyword.span_id, if given { "mut" } else { "ref" })?;
-                self.child(expression.span_id, prefixed.keyword.span_id)?;
-                self.child(expression.span_id, prefixed.target.span_id)?;
-                let value = self.borrow_handle(&prefixed.target, given)?;
-                let Some(handle) = value.borrow else {
-                    // A bare number has no owner to lend.
-                    return Err(SourceCheckError::Unsupported);
-                };
-                // A `mut` borrow given to a `ref` field is used as shared.
-                if given && !exclusive {
-                    self.downgrade(handle);
-                }
-                Ok(value)
-            }
             Expr::Name(name) => {
                 self.token(expression.span_id, name)?;
                 let index = self
                     .local_position(name)?
                     .ok_or(SourceCheckError::UnknownName)?;
                 let value = self.proof.names[index].1;
-                if let Some(handle) = value.borrow {
-                    if !value.available {
-                        return Err(SourceCheckError::UseAfterMove);
-                    }
-                    let held = self.loan_of(handle).is_some_and(|loan| loan.exclusive);
-                    if exclusive && !held {
-                        let detail = format!(
-                            "`{name}` is a shared borrow; a {kind} field needs a `mut` one"
-                        );
-                        return Err(self.explain(SourceCheckError::Type, detail));
-                    }
-                    if held {
-                        // An exclusive handle moves; it is not copied.
-                        self.proof.names[index].1.available = false;
-                        if !exclusive {
-                            self.downgrade(handle);
-                        }
-                    }
-                    return Ok(value);
-                }
-                self.field_place(expression, name, exclusive)
-            }
-            Expr::Member { .. } => {
-                let mut root = expression;
-                while let Expr::Member { base, .. } = &root.value {
-                    root = base;
-                }
-                let Expr::Name(name) = &root.value else {
-                    return Err(SourceCheckError::Type);
+                let Some(handle) = value.borrow else {
+                    return self.field_loan(expression, exclusive);
                 };
-                self.field_place(expression, name, exclusive)
+                if !value.available {
+                    return Err(SourceCheckError::UseAfterMove);
+                }
+                let held = self.loan_of(handle).is_some_and(|loan| loan.exclusive);
+                if exclusive && !held {
+                    let detail =
+                        format!("`{name}` is a shared borrow; a {kind} field needs a `mut` one");
+                    return Err(self.explain(SourceCheckError::Type, detail));
+                }
+                if held {
+                    // An exclusive handle moves; it is not copied.
+                    self.proof.names[index].1.available = false;
+                    if !exclusive {
+                        self.downgrade(handle);
+                    }
+                }
+                Ok(value)
             }
+            Expr::Member { .. } | Expr::Select(_) => self.field_loan(expression, exclusive),
             _ => {
                 let detail = format!("a {kind} field holds a borrow, not a value");
                 Err(self.explain(SourceCheckError::Type, detail))
@@ -645,32 +615,13 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// A place of a borrowed parameter (or of a handle) given to a borrow field: lent for it.
-    fn field_place(
-        &mut self,
-        _expression: &'a Expression,
-        root: &str,
-        exclusive: bool,
-    ) -> Result<Value> {
-        let index = self
-            .local_position(root)?
-            .ok_or(SourceCheckError::UnknownName)?;
-        let value = self.proof.names[index].1;
-        let borrowed = value.borrow.is_some()
-            || value
-                .owner
-                .is_some_and(|owner| self.proof.owners[owner].passing.borrows());
-        // A borrow is always written: a place is never lent to a field implicitly, not even a
-        // borrowed parameter's.
-        let word = if exclusive { "mut" } else { "ref" };
-        let detail = if borrowed {
-            format!(
-                "`{root}` is already borrowed, but the field takes a new borrow: write `{word} {root}`"
-            )
-        } else {
-            format!("`{root}` is a value, but the field holds a borrow: write `{word} {root}`")
-        };
-        Err(self.explain(SourceCheckError::Type, detail))
+    fn field_loan(&mut self, expression: &'a Expression, exclusive: bool) -> Result<Value> {
+        let value = self.borrow_handle(expression, exclusive)?;
+        if value.borrow.is_none() {
+            // A bare number has no owner to lend.
+            return Err(SourceCheckError::Unsupported);
+        }
+        Ok(value)
     }
 
     fn downgrade(&mut self, handle: LoanRef) {

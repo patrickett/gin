@@ -48,13 +48,11 @@ Buffer has
     length Offset
     append(buffer mut Self where buffer.length < 16, value Byte):
         position is in Offset: buffer.length
-        storage: mut buffer.storage
-        storage.[position]:: replace_byte(storage.[position], value)
+        buffer.storage.[position]:: replace_byte(buffer.storage.[position], value)
         buffer.length:: next_offset(buffer.length)
         return thus buffer.length = position + 1
     patch(buffer mut Self, position Offset where position < buffer.length, value Byte):
-        storage: mut buffer.storage
-        storage.[position]:: replace_byte(storage.[position], value)
+        buffer.storage.[position]:: replace_byte(buffer.storage.[position], value)
         return
 replace_byte(old Byte, next Byte) Byte: return next
 next_offset(old Offset where old < 16) Offset:

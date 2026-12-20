@@ -20,19 +20,18 @@ fn window(method: &str) -> String {
 #[test]
 fn a_borrow_of_an_element_below_the_length_is_accepted() {
     let source = window(
-        "peek(self ref, index in 0 to 100 where index < self.len) ref element:\n        return ref self.data.[index]",
+        "peek(self ref, index in 0 to 100 where index < self.len) ref element:\n        self.data.[index]",
     );
     assert!(check(&source).is_ok(), "{:?}", check(&source));
 }
 
 #[test]
 fn an_index_not_below_the_length_is_unproved() {
-    let source = window(
-        "peek(self ref, index in 0 to 100) ref element:\n        return ref self.data.[index]",
-    );
+    let source =
+        window("peek(self ref, index in 0 to 100) ref element:\n        self.data.[index]");
     assert_eq!(check(&source), Err(SourceCheckError::Unproved));
     let at_length = window(
-        "peek(self ref, index in 0 to 100 where index <= self.len) ref element:\n        return ref self.data.[index]",
+        "peek(self ref, index in 0 to 100 where index <= self.len) ref element:\n        self.data.[index]",
     );
     assert_eq!(check(&at_length), Err(SourceCheckError::Unproved));
 }

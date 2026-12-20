@@ -96,48 +96,46 @@ fn a_guard_on_a_different_length_proves_nothing() {
 #[test]
 fn a_view_is_built_from_a_slice_proved_to_fit() {
     accepts(
-        "make(storage ref [Byte; 16], n in 0 to 16) View:\n  return View(len: n, data: ref storage.[0; n])\n",
+        "make(storage ref [Byte; 16], n in 0 to 16) View:\n  return View(len: n, data: storage.[0; n])\n",
     );
     accepts(
-        "make(storage mut [Byte; 16], n in 0 to 16) MutView:\n  return MutView(len: n, data: mut storage.[0; n])\n",
+        "make(storage mut [Byte; 16], n in 0 to 16) MutView:\n  return MutView(len: n, data: storage.[0; n])\n",
     );
 }
 
 #[test]
 fn a_slice_longer_than_its_source_is_unproved() {
     rejects(
-        "make(storage ref [Byte; 8], n in 0 to 16) View:\n  return View(len: n, data: ref storage.[0; n])\n",
+        "make(storage ref [Byte; 8], n in 0 to 16) View:\n  return View(len: n, data: storage.[0; n])\n",
         SourceCheckError::Unproved,
     );
     // A guard that brings the length within the array is enough.
     accepts(
-        "make(storage ref [Byte; 8], n in 0 to 16) View:\n  when n > 8 then\n    return View(len: 0, data: ref storage.[0; 0])\n  return View(len: n, data: ref storage.[0; n])\n",
+        "make(storage ref [Byte; 8], n in 0 to 16) View:\n  when n > 8 then\n    return View(len: 0, data: storage.[0; 0])\n  return View(len: n, data: storage.[0; n])\n",
     );
 }
 
 #[test]
 fn the_slice_length_must_equal_the_length_field() {
     rejects(
-        "make(storage ref [Byte; 16], n in 0 to 16, m in 0 to 16) View:\n  return View(len: m, data: ref storage.[0; n])\n",
+        "make(storage ref [Byte; 16], n in 0 to 16, m in 0 to 16) View:\n  return View(len: m, data: storage.[0; n])\n",
         SourceCheckError::Type,
     );
     rejects(
-        "make(storage ref [Byte; 16], n in 0 to 16) View:\n  return View(len: 3, data: ref storage.[0; n])\n",
+        "make(storage ref [Byte; 16], n in 0 to 16) View:\n  return View(len: 3, data: storage.[0; n])\n",
         SourceCheckError::Type,
     );
-    accepts(
-        "make(storage ref [Byte; 16]) View:\n  return View(len: 3, data: ref storage.[0; 3])\n",
-    );
+    accepts("make(storage ref [Byte; 16]) View:\n  return View(len: 3, data: storage.[0; 3])\n");
     // Equal by a fact the guard teaches.
     accepts(
-        "make(storage ref [Byte; 16], n in 0 to 16, m in 0 to 16) View:\n  when m = n then\n    return View(len: m, data: ref storage.[0; n])\n  return View(len: 0, data: ref storage.[0; 0])\n",
+        "make(storage ref [Byte; 16], n in 0 to 16, m in 0 to 16) View:\n  when m = n then\n    return View(len: m, data: storage.[0; n])\n  return View(len: 0, data: storage.[0; 0])\n",
     );
 }
 
 #[test]
 fn the_length_field_is_fixed_once_the_view_is_built() {
     rejects(
-        "grow(storage ref [Byte; 16]) View:\n  v: View(len: 3, data: ref storage.[0; 3])\n  v.len :: 4\n  return v\n",
+        "grow(storage ref [Byte; 16]) View:\n  v: View(len: 3, data: storage.[0; 3])\n  v.len :: 4\n  return v\n",
         SourceCheckError::Immutable,
     );
 }
@@ -175,7 +173,7 @@ fn reading_the_same_element_twice_is_fine() {
 #[test]
 fn a_slice_borrows_its_source() {
     rejects(
-        "both(storage mut [Byte; 16], n in 0 to 16):\n  v: View(len: n, data: ref storage.[0; n])\n  w: View(len: n, data: mut storage.[0; n])\n  return\n",
+        "both(storage mut [Byte; 16], n in 0 to 16):\n  v: View(len: n, data: storage.[0; n])\n  w: MutView(len: n, data: storage.[0; n])\n  return\n",
         SourceCheckError::BorrowConflict,
     );
 }
@@ -183,7 +181,7 @@ fn a_slice_borrows_its_source() {
 #[test]
 fn a_view_of_a_local_array_cannot_be_returned() {
     rejects(
-        "bad() View:\n  storage [Byte; 2]: [1, 2]\n  return View(len: 2, data: ref storage.[0; 2])\n",
+        "bad() View:\n  storage [Byte; 2]: [1, 2]\n  return View(len: 2, data: storage.[0; 2])\n",
         SourceCheckError::BorrowEscape,
     );
 }

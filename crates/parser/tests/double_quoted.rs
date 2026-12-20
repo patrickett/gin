@@ -89,8 +89,8 @@ fn call_arguments_may_be_separated_by_newlines() {
     }
 }
 
-// Borrow expressions and `deref`: `ref place` and `mut place` create a borrow in a value
-// position, and `deref value` copies the value a borrow refers to.
+// `deref value` copies the value a borrow refers to. No value is written as a borrow: `ref` and
+// `mut` before a value are refused, and the value is read without them.
 
 fn first_value(source: &str) -> ast::Expression {
     let file = parser::parse_strict(source).expect(source);
@@ -98,27 +98,28 @@ fn first_value(source: &str) -> ast::Expression {
 }
 
 #[test]
-fn ref_and_mut_create_borrows_in_value_positions() {
+fn ref_and_mut_are_refused_in_value_positions() {
     for source in [
         "x: Region(data: ref self.address.[0; len])\n",
         "x: Region(region: mut storage.[0; len], storage: mut buffer.storage)\n",
         "x: ref y\n",
     ] {
-        first_value(source);
+        assert!(parser::parse_strict(source).is_err(), "{source}");
     }
-    let cast = first_value("pointer: mut reserve_bytes(1) as Byte\n");
-    // The borrow binds tighter than the cast: `(mut reserve_bytes(1)) as Byte`.
-    let Expr::Cast { value, .. } = &cast.value else {
-        panic!("cast: {cast:?}")
+    let output = parser::parse("pointer: mut reserve_bytes(1) as Byte\n").unwrap();
+    assert!(output.has_errors());
+    // Recovered without the marker: `reserve_bytes(1) as Byte`.
+    let Expr::Cast { value: cast, .. } = &value(&output.file).value else {
+        panic!("cast")
     };
-    assert!(matches!(value.value, Expr::PrefixedType(_)), "{value:?}");
+    assert!(matches!(cast.value, Expr::Call { .. }), "{cast:?}");
 }
 
 #[test]
 fn deref_is_a_prefix_operator() {
     for (source, operand_is_group) in [
         ("x: deref value\n", false),
-        ("x: deref(ref stats)\n", true),
+        ("x: deref(stats)\n", true),
         ("x: Copied(value: deref self)\n", false),
     ] {
         let expression = first_value(source);

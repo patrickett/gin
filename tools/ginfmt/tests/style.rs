@@ -43,8 +43,8 @@ fn spacing_inside_a_line_is_normalised() {
         "x: -1\ny: a - -1\nz: a - b\n",
     );
     becomes(
-        "x: #size( a )\ny: ref  count\n",
-        "x: #size(a)\ny: ref count\n",
+        "x: #size( a )\ny ref  Count: count\n",
+        "x: #size(a)\ny ref Count: count\n",
     );
 }
 

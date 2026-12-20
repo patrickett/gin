@@ -835,7 +835,7 @@ Bytes has
     at(self ref, index in 0 to 1000 where index < self.len) Byte:
         return deref self.data.[index]
     peek(self ref, index in 0 to 1000 where index < self.len) ref Byte:
-        return ref self.data.[index]
+        self.data.[index]
 ";
 
 #[test]
@@ -883,7 +883,7 @@ fn element_writes_store_values_and_mutable_element_results_return_addresses() {
     let output = command(&path).output().unwrap();
     assert!(!output.status.success(), "{output:?}");
     // A `mut` borrow of an element hands out its address, followed by `self`'s registers.
-    let borrow = "#unrestricted\nByte is in 0 to 255\nBytes has\n    len in 0 to 1000\n    data mut [Byte; len]\n    slot(self mut, index in 0 to 1000 where index < self.len) mut Byte:\n        return mut self.data.[index]\n";
+    let borrow = "#unrestricted\nByte is in 0 to 255\nBytes has\n    len in 0 to 1000\n    data mut [Byte; len]\n    slot(self mut, index in 0 to 1000 where index < self.len) mut Byte:\n        self.data.[index]\n";
     let mlir = emitted(borrow);
     assert!(mlir.contains("-> (i64, i16 {llvm.zeroext}, i64)"), "{mlir}");
     assert!(mlir.contains("llvm.ptrtoint"), "{mlir}");
@@ -1013,7 +1013,7 @@ fn a_record_wider_than_the_registers_round_trips_through_a_slot() {
     assert_eq!(exit_codes(small, [5, 9]), [Some(9), Some(13)]);
 }
 
-const SLOT_OWNER: &str = "#unrestricted\nByte is in 0 to 255\n#unrestricted\nAddress is in 0 to 18446744073709551615\nByte has\n    as_num(self) in 0 to 255: self\nBag has\n    storage [Byte; 8]\n\n    new() Self: return Self(storage: [0 as Byte; 8])\n\n    get(self ref, index in 0 to 7) Byte: return self.storage.[index]\n\n    put(self mut, index in 0 to 7, value Byte):\n        self.storage.[index] :: value\n        return\n\n    view(self ref) ref [Byte; 8]: return ref self.storage\n\n    release(self):\n        self is Bag(storage)\n        return\n\n";
+const SLOT_OWNER: &str = "#unrestricted\nByte is in 0 to 255\n#unrestricted\nAddress is in 0 to 18446744073709551615\nByte has\n    as_num(self) in 0 to 255: self\nBag has\n    storage [Byte; 8]\n\n    new() Self: return Self(storage: [0 as Byte; 8])\n\n    get(self ref, index in 0 to 7) Byte: return self.storage.[index]\n\n    put(self mut, index in 0 to 7, value Byte):\n        self.storage.[index] :: value\n        return\n\n    view(self ref) ref [Byte; 8]: self.storage\n\n    release(self):\n        self is Bag(storage)\n        return\n\n";
 
 /// The address of a slotted value is a loan on its owner: a view of the owned array cannot outlive
 /// it (used after the owner ends, or returned out of the function that owns it), and the owner

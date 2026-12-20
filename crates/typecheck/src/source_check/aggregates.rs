@@ -94,6 +94,8 @@ pub(super) enum EvalTask<'a> {
     Borrow(&'a Expression, bool),
     /// The handle given to a `ref` (false) or `mut` (true) field of a borrowing record.
     Handle(&'a Expression, bool),
+    /// A value given where a `ref` (false) or `mut` (true) result or binding is declared.
+    Lend(&'a Expression, Option<SourceType>, bool),
     /// `when c then <block ending in return>` at the start of a function's body: the statement,
     /// its span, the declared result, the length `pending` had when the body began, and whether
     /// which comparison of the condition is next and whether its operands are evaluated.
@@ -1764,8 +1766,17 @@ impl<'a> Checker<'a> {
         root: &'a Expression,
         expected: Option<SourceType>,
     ) -> Result<Value> {
+        self.evaluate_from(EvalTask::Expression(root, expected, false), expected)
+    }
+
+    /// The value `root` leaves once it and everything it schedules have run.
+    pub(super) fn evaluate_from(
+        &mut self,
+        root: EvalTask<'a>,
+        expected: Option<SourceType>,
+    ) -> Result<Value> {
         self.charge(1)?;
-        let mut pending = vec![EvalTask::Expression(root, expected, false)];
+        let mut pending = vec![root];
         let mut values = Vec::new();
         while let Some(task) = pending.pop() {
             self.charge(1)?;
@@ -2071,7 +2082,7 @@ impl<'a> Checker<'a> {
                     pending.push(EvalTask::Expression(child, expected, false));
                 }
                 Expr::Bind(binding) => {
-                    let declared = self.local_type(binding, expression.span_id)?;
+                    let (declared, loan) = self.local_type(binding, expression.span_id)?;
                     self.charge(1)?;
                     let value = &binding
                         .value
@@ -2079,7 +2090,7 @@ impl<'a> Checker<'a> {
                         .ok_or(SourceCheckError::MissingBody)?
                         .expression;
                     pending.push(EvalTask::BindView(binding, declared));
-                    pending.push(EvalTask::Expression(value, declared, false));
+                    pending.push(Self::lend_task(value, declared, loan));
                 }
                 // `level.value` on a union whose variants have values: derived, see `sums.rs`.
                 Expr::Member { base, name }
@@ -2183,23 +2194,6 @@ impl<'a> Checker<'a> {
                         pending.push(EvalTask::Expression(expression, expected, true));
                         pending.push(EvalTask::Expression(operand, None, false));
                     }
-                }
-                // `ref place` and `mut place` in a value position create a borrow of the place.
-                Expr::PrefixedType(prefixed)
-                    if matches!(
-                        prefixed.keyword.value,
-                        TypePrefixKind::Ref | TypePrefixKind::Mut
-                    ) && prefixed.group.is_none() =>
-                {
-                    let exclusive = prefixed.keyword.value == TypePrefixKind::Mut;
-                    self.keyword(
-                        prefixed.keyword.span_id,
-                        if exclusive { "mut" } else { "ref" },
-                    )?;
-                    self.child(expression.span_id, prefixed.keyword.span_id)?;
-                    self.child(expression.span_id, prefixed.target.span_id)?;
-                    self.charge(2)?;
-                    values.push(self.borrow_handle(&prefixed.target, exclusive)?);
                 }
                 // `values.[n % 4]`: an index is any number, worked out before the element is read.
                 Expr::Select(select) if select.length.is_none() => {

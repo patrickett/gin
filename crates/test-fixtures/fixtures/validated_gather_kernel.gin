@@ -41,8 +41,7 @@ export_prepare(length Count, first Count, second Count, third Count, fourth Coun
     return selection.unpack
 
 run_prepared(values ref [Byte; 1024], length Count, first Count, second Count, third Count, fourth Count) Score:
-    data: ref values.[0; length.as_num as Count]
-    view: View(storage: data, length: length)
+    view: View(storage: values.[0; length.as_num as Count], length: length)
     selection: prepare(view.length.as_num as Count, first, second, third, fourth)
     when selection is Ready(plan) then
         when view.length.as_num = plan.length.as_num then

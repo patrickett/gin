@@ -21,44 +21,158 @@ impl<'a> Checker<'a> {
         &mut self,
         annotation: &'a Spanned<Annotation>,
     ) -> Result<SourceType> {
-        if let Annotation::Expression(expression) = &annotation.value
-            && let Expr::PrefixedType(prefix) = &expression.value
-            && Self::is_borrow_prefix(prefix)
-        {
-            self.span(annotation.span_id)?;
-            self.child(annotation.span_id, expression.span_id)?;
-            self.borrow_prefix_syntax(expression, prefix)?;
-            self.proof.result_borrow = Some(if prefix.keyword.value == TypePrefixKind::Mut {
-                BorrowKind::Exclusive
-            } else {
-                BorrowKind::Shared
-            });
-            self.charge(self.proof.generics.len())?;
-            let scope: Vec<_> = self
-                .proof
-                .generics
-                .iter()
-                .enumerate()
-                .map(|(index, name)| {
-                    (
-                        *name,
-                        SourceType::Generic {
-                            index: index as u32,
-                        },
-                    )
-                })
-                .collect();
-            return self
-                .resolve_type(&prefix.target, &scope)
-                .map_err(|error| match error {
-                    SourceCheckError::UnknownName => SourceCheckError::Unsupported,
-                    other => other,
-                });
+        if let Some((ty, kind)) = self.borrow_annotation(annotation, false)? {
+            self.proof.result_borrow = Some(kind);
+            return Ok(ty);
         }
         self.annotation_type(annotation)
     }
 
-    /// `ref base.[index]` / `mut base.[index]`: a borrow of one element of a borrowed or
+    /// A type written `ref T` / `mut T` for a result or a binding: `T` and the borrow, or `None`
+    /// for any other type. A binding's (`local`) array may be as long as a number in scope,
+    /// `region ref [Byte; len]`, which the value it is given is proved to be (`local_length`).
+    pub(super) fn borrow_annotation(
+        &mut self,
+        annotation: &'a Spanned<Annotation>,
+        local: bool,
+    ) -> Result<Option<(SourceType, BorrowKind)>> {
+        let Annotation::Expression(expression) = &annotation.value else {
+            return Ok(None);
+        };
+        let Expr::PrefixedType(prefix) = &expression.value else {
+            return Ok(None);
+        };
+        if !Self::is_borrow_prefix(prefix) {
+            return Ok(None);
+        }
+        self.span(annotation.span_id)?;
+        self.child(annotation.span_id, expression.span_id)?;
+        self.borrow_prefix_syntax(expression, prefix)?;
+        let kind = if prefix.keyword.value == TypePrefixKind::Mut {
+            BorrowKind::Exclusive
+        } else {
+            BorrowKind::Shared
+        };
+        self.charge(self.proof.generics.len())?;
+        let scope: Vec<_> = self
+            .proof
+            .generics
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                (
+                    *name,
+                    SourceType::Generic {
+                        index: index as u32,
+                    },
+                )
+            })
+            .collect();
+        if local && let Some((array, _)) = self.local_length(annotation)? {
+            self.array_syntax(&prefix.target, array)?;
+            if array.elements.len() != 1 {
+                return Err(SourceCheckError::Type);
+            }
+            let element = self.resolve_type(&array.elements[0], &scope)?;
+            return Ok(Some((self.slice_type(element)?, kind)));
+        }
+        let ty = self
+            .resolve_type(&prefix.target, &scope)
+            .map_err(|error| match error {
+                SourceCheckError::UnknownName => SourceCheckError::Unsupported,
+                other => other,
+            })?;
+        Ok(Some((ty, kind)))
+    }
+
+    /// `ref [element; len]` / `mut [element; len]` with `len` a local: the array and the length.
+    pub(super) fn local_length(
+        &mut self,
+        annotation: &'a Spanned<Annotation>,
+    ) -> Result<Option<(&'a ArrayExpression, &'a Expression)>> {
+        let Annotation::Expression(expression) = &annotation.value else {
+            return Ok(None);
+        };
+        let Expr::PrefixedType(prefix) = &expression.value else {
+            return Ok(None);
+        };
+        let Expr::Array(array) = &prefix.target.value else {
+            return Ok(None);
+        };
+        let Some(length) = &array.length else {
+            return Ok(None);
+        };
+        let Expr::Name(name) = &length.value.value else {
+            return Ok(None);
+        };
+        Ok(self
+            .local_position(name)?
+            .map(|_| (&**array, &length.value)))
+    }
+
+    /// A binding declared `ref [element; len]` is given an array proved to be `len` long.
+    pub(super) fn local_length_agrees(&mut self, local: &'a Binding, value: Value) -> Result<()> {
+        let Some(annotation) = &local.annotation else {
+            return Ok(());
+        };
+        let Some((_, length)) = self.local_length(annotation)? else {
+            return Ok(());
+        };
+        let extent = self.extent_of(value)?;
+        let held = self.expression(length)?;
+        let held = self.domain_number(held)?;
+        if !self.proves_equal(held, extent)? {
+            let detail = format!(
+                "`{}` is not proved to have length `{}`",
+                local.name.value,
+                self.text_of(length.span_id).unwrap_or_default()
+            );
+            return Err(self.explain(SourceCheckError::Type, detail));
+        }
+        Ok(())
+    }
+
+    /// The task that evaluates `expression` where its declared type is a borrow of `kind` (a
+    /// result or a binding), or as it is written where none is declared.
+    pub(super) fn lend_task(
+        expression: &'a Expression,
+        expected: Option<SourceType>,
+        kind: Option<BorrowKind>,
+    ) -> aggregates::EvalTask<'a> {
+        match kind {
+            Some(kind) => {
+                aggregates::EvalTask::Lend(expression, expected, kind == BorrowKind::Exclusive)
+            }
+            None => aggregates::EvalTask::Expression(expression, expected, false),
+        }
+    }
+
+    /// Where a borrow is declared, a place, a part of an array or one element of it is lent;
+    /// anything else (a call whose result borrows, a value) is evaluated as it is written.
+    pub(super) fn lend(
+        &mut self,
+        expression: &'a Expression,
+        expected: Option<SourceType>,
+        exclusive: bool,
+        pending: &mut Vec<aggregates::EvalTask<'a>>,
+        values: &mut Vec<Value>,
+    ) -> Result<()> {
+        let place = match &expression.value {
+            Expr::Group(_) => false,
+            Expr::Select(select) => self.is_place(&select.base)?,
+            _ => self.is_place(expression)?,
+        };
+        if place {
+            values.push(self.borrow_handle(expression, exclusive)?);
+        } else {
+            pending.push(aggregates::EvalTask::Expression(
+                expression, expected, false,
+            ));
+        }
+        Ok(())
+    }
+
+    /// `base.[index]` lent where a borrow is declared: a borrow of one element of a borrowed or
     /// sliced array, accepted when `0 <= index < extent` is proved. The loan is on the root
     /// place of `base`; the element itself is a fresh value that owns nothing.
     pub(super) fn element_handle(

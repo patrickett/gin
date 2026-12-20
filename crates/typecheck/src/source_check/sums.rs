@@ -3856,7 +3856,7 @@ impl<'a> Checker<'a> {
                 {
                     // The last expression of a function's body is its result.
                     self.child(statement.span_id, value.span_id)?;
-                    pending.push(EvalTask::Expression(value, expected, false));
+                    pending.push(Self::lend_task(value, expected, self.proof.result_borrow));
                 }
                 Statement::Expression(value) => {
                     self.child(statement.span_id, value.span_id)?;
@@ -4151,6 +4151,9 @@ impl<'a> Checker<'a> {
             EvalTask::Handle(expression, exclusive) => {
                 values.push(self.field_handle(expression, exclusive)?);
             }
+            EvalTask::Lend(expression, expected, exclusive) => {
+                self.lend(expression, expected, exclusive, pending, values)?;
+            }
             EvalTask::Unit => values.push(Value::unit()),
             EvalTask::Returned => {
                 if let Some(value) = values.last() {
@@ -4181,23 +4184,21 @@ impl<'a> Checker<'a> {
                 self.guard_tasks(when, span, expected, base, stage, pending, values)?;
             }
             EvalTask::Local(local, parent) => {
-                let expected = self.local_type(local, parent)?;
+                let (expected, loan) = self.local_type(local, parent)?;
                 pending.push(EvalTask::Bind(local, expected));
-                pending.push(EvalTask::Expression(
-                    &local
-                        .value
-                        .as_ref()
-                        .ok_or(SourceCheckError::MissingBody)?
-                        .expression,
-                    expected,
-                    false,
-                ));
+                let value = &local
+                    .value
+                    .as_ref()
+                    .ok_or(SourceCheckError::MissingBody)?
+                    .expression;
+                pending.push(Self::lend_task(value, expected, loan));
             }
             EvalTask::Bind(local, expected) => {
                 let mut value = values.pop().ok_or(SourceCheckError::Malformed)?;
                 if let Some(expected) = expected {
                     value = self.view_as(value, expected)?;
                     self.refinements(local.annotation.as_ref().unwrap(), value)?;
+                    self.local_length_agrees(local, value)?;
                 }
                 let name = self.name(&local.name)?;
                 self.insert(name, value)?;
@@ -4215,6 +4216,7 @@ impl<'a> Checker<'a> {
                 if let Some(expected) = expected {
                     value = self.view_as(value, expected)?;
                     self.refinements(local.annotation.as_ref().unwrap(), value)?;
+                    self.local_length_agrees(local, value)?;
                 }
                 values.push(value);
             }

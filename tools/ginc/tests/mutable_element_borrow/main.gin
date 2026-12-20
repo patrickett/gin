@@ -2,7 +2,7 @@
 Cell has value in 0 to 255
 
 first(cells mut [Cell; 1]) mut Cell:
-    mut cells.[0]
+    cells.[0]
 
 set_first(cells mut [Cell; 1], value in 0 to 255):
     cell: first(cells)

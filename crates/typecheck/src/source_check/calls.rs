@@ -530,8 +530,7 @@ impl<'a> Checker<'a> {
                 let expected = self.substitute(*template, &types)?;
                 *value = self.argument_as(*value, expected, *passing)?;
             }
-            // What is lent `mut` must be writable: a `ref` borrow written out as the argument
-            // is not.
+            // What is lent `mut` must be writable: a `ref` handle given as the argument is not.
             for (value, passing) in actual.iter().zip(&passing) {
                 let shared = value
                     .borrow
@@ -631,7 +630,6 @@ impl<'a> Checker<'a> {
             values.push(self.attach_result_loans(&interface, &expressions, &actual, value)?);
         } else {
             self.charge(expressions.len() + 1)?;
-            self.unmarked_arguments(&expressions)?;
             self.check_call_borrows(&expressions, &passing)?;
             pending.push(EvalTask::Expression(expression, None, true));
             for ((argument, template), passing) in expressions.into_iter().zip(passing).rev() {
@@ -645,37 +643,6 @@ impl<'a> Checker<'a> {
                     pending.push(EvalTask::Expression(argument, Some(expected), false));
                 }
             }
-        }
-        Ok(())
-    }
-
-    /// A call lends each argument as its parameter is declared, so no argument is written as a
-    /// borrow: `bump(values)`, not `bump(mut values)`.
-    pub(super) fn unmarked_arguments(
-        &mut self,
-        expressions: &[(&'a Expression, SourceType)],
-    ) -> Result<()> {
-        for (argument, _) in expressions {
-            let mut written = *argument;
-            while let Expr::Group(inner) = &written.value {
-                written = inner;
-            }
-            let Expr::PrefixedType(prefixed) = &written.value else {
-                continue;
-            };
-            if !Self::is_borrow_prefix(prefixed) {
-                continue;
-            }
-            let word = if prefixed.keyword.value == TypePrefixKind::Mut {
-                "mut"
-            } else {
-                "ref"
-            };
-            let place = self.text_of(prefixed.target.span_id).unwrap_or_default();
-            let detail = format!(
-                "`{place}` is passed as its parameter is declared, which decides any loan: write `{place}`, not `{word} {place}`"
-            );
-            return Err(self.explain(SourceCheckError::Type, detail));
         }
         Ok(())
     }

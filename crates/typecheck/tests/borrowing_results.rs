@@ -24,7 +24,7 @@ Cell has x in 0 to 9
 #[test]
 fn a_ref_result_is_a_borrow_of_a_parameter() {
     accepts(&format!(
-        "{BASE}first(c ref Cell) ref Cell: return ref c\nmain(): return\n"
+        "{BASE}first(c ref Cell) ref Cell: c\nmain(): return\n"
     ));
 }
 
@@ -36,7 +36,7 @@ View(element) has
   data ref [element; len]
 
   borrow(self ref, index Length where index < self.len) ref element:
-    return ref self.data.[index]
+    self.data.[index]
 ";
 
 #[test]
@@ -48,10 +48,10 @@ const HOLDER: &str = "\
 Cell has x in 0 to 9
 Holder has
   cell Cell
-  look(self ref) ref Cell: return ref self.cell
-  poke(self mut) ref Cell: return ref self.cell
-  first(self ref, other ref Holder) ref Cell: return ref self.cell
-  second(self ref, other ref Holder) ref Cell: return ref other.cell
+  look(self ref) ref Cell: self.cell
+  poke(self mut) ref Cell: self.cell
+  first(self ref, other ref Holder) ref Cell: self.cell
+  second(self ref, other ref Holder) ref Cell: other.cell
 peek(c ref Cell): return
 bump(h mut Holder): return
 eat(h Holder):
@@ -119,11 +119,11 @@ fn a_live_result_blocks_a_mutable_borrow_of_its_source() {
 #[test]
 fn a_result_that_borrows_an_owned_parameter_escapes() {
     rejects(
-        &format!("{HOLDER}stolen(h Holder) ref Cell: return ref h.cell\n"),
+        &format!("{HOLDER}stolen(h Holder) ref Cell: h.cell\n"),
         SourceCheckError::BorrowEscape,
     );
     rejects(
-        &format!("{HOLDER}local() ref Cell:\n  h: Holder(cell: Cell(x: 1))\n  return ref h.cell\n"),
+        &format!("{HOLDER}local() ref Cell:\n  h: Holder(cell: Cell(x: 1))\n  h.cell\n"),
         SourceCheckError::BorrowEscape,
     );
 }
@@ -138,10 +138,10 @@ const VIEWS: &str = "\
 Cell has x in 0 to 9
 View has
   data ref Cell
-  look(self ref) ref Cell: return ref self.data
+  look(self ref) ref Cell: self.data
 Owner has
   cell Cell
-  view(self ref) View: return View(data: ref self.cell)
+  view(self ref) View: return View(data: self.cell)
 peek(c ref Cell): return
 bump(o mut Owner): return
 eat(o Owner):
@@ -222,7 +222,7 @@ fn module(
 fn an_imported_function_keeps_its_result_sources() {
     let library = module(
         "lib.cells",
-        "Cell has x in 0 to 9\nHolder has\n  cell Cell\n  look(self ref) ref Cell: return ref self.cell\npeek(c ref Cell): return\nbump(h mut Holder): return\neat(h Holder):\n  h is Holder(cell)\n  cell is Cell(x)\n  return\n",
+        "Cell has x in 0 to 9\nHolder has\n  cell Cell\n  look(self ref) ref Cell: self.cell\npeek(c ref Cell): return\nbump(h mut Holder): return\neat(h Holder):\n  h is Holder(cell)\n  cell is Cell(x)\n  return\n",
         &[],
     )
     .unwrap();

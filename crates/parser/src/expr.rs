@@ -66,8 +66,8 @@ impl ExpressionEnd {
         matches!(self, Self::TypeValue | Self::HeaderBase)
     }
 
-    /// A value or a condition, where `not` and `is` are operators and a borrow is an expression:
-    /// not a type, a domain or a refinement.
+    /// A value or a condition, where `not` and `is` are operators: not a type, a domain or a
+    /// refinement.
     fn is_value(self) -> bool {
         matches!(
             self,
@@ -516,9 +516,7 @@ impl Cursor<'_, '_> {
             }
             _ if frame.needs_operand() => {
                 let type_prefixes = end.allows_type_prefixes() || frame.allows_type_prefixes();
-                // A borrow is a value: not in a type, a domain or a refinement.
-                let borrows = end.is_value();
-                self.parse_operand(frame, type_prefixes, borrows)?;
+                self.parse_operand(frame, type_prefixes, end.is_value())?;
             }
             Some(Token::Dot) if self.peek(1) == Some(Token::BracketOpen) => {
                 self.open_selection(frames)?;
@@ -642,7 +640,7 @@ impl Cursor<'_, '_> {
         &mut self,
         frame: &mut Frame,
         type_prefixes: bool,
-        borrows: bool,
+        values: bool,
     ) -> ParseResult<()> {
         assert!(frame.needs_operand());
         if self.begin_named_argument(frame, type_prefixes)? {
@@ -656,9 +654,17 @@ impl Cursor<'_, '_> {
         if type_prefixes && matches!(self.current(), Some(Token::Ref | Token::Mut | Token::Own)) {
             return self.parse_type_prefix(frame);
         }
-        // In a value position `ref place` and `mut place` create a borrow of the place.
-        if borrows && matches!(self.current(), Some(Token::Ref | Token::Mut)) {
-            return self.parse_type_prefix(frame);
+        if values && matches!(self.current(), Some(Token::Ref | Token::Mut)) {
+            let word = if self.current() == Some(Token::Mut) {
+                "mut"
+            } else {
+                "ref"
+            };
+            self.report(&format!(
+                "a value is not written as a borrow: the type it is given to decides the loan, so write `{word}` in that parameter, result, field or binding type, not before the value"
+            ))?;
+            self.advance()?;
+            return self.parse_operand(frame, type_prefixes, values);
         }
         let value = self.parse_atom()?;
         frame.values.push(value);

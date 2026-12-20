@@ -1,4 +1,4 @@
-//! `deref value` copies what a borrow refers to; `ref place` and `mut place` create borrows.
+//! `deref value` copies what a borrow refers to; a binding declared `ref T` or `mut T` borrows.
 use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_module};
 
 fn check(text: &str) -> Result<CheckedSourceModule, SourceCheckError> {
@@ -58,9 +58,17 @@ fn deref_of_a_plain_number_is_that_number() {
 
 /// Borrowing a field of a record and copying it out.
 #[test]
-fn a_borrow_expression_creates_a_borrow_of_a_place() {
-    let source = format!(
-        "{STATS}\ncount_of(value ref Stats) in 0 to 9:\n    seen: ref value.count\n    return deref seen\n"
-    );
-    assert!(check(&source).is_ok(), "{:?}", check(&source).err());
+fn a_binding_declared_ref_borrows_a_place() {
+    let source = "\
+#unrestricted
+Count is in 0 to 9
+#unrestricted
+Tally has
+    count Count
+
+count_of(value ref Tally) Count:
+    seen ref Count: value.count
+    deref seen
+";
+    assert!(check(source).is_ok(), "{:?}", check(source).err());
 }

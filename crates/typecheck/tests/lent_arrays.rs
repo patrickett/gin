@@ -1,6 +1,6 @@
 //! An array held in a local or lent as a parameter: its slots are read as often as wanted when
 //! the element is free to copy, and the whole array is lent on to another function.
-use typecheck::{Limits, SourceCheckError, check_file, check_file_diagnostic};
+use typecheck::{Limits, SourceCheckError, check_file};
 
 fn check(text: &str) -> Result<(), SourceCheckError> {
     let file = parser::parse_strict(text).expect("strict fixture");
@@ -64,7 +64,7 @@ fn a_local_array_of_plain_elements_needs_no_ending_and_is_not_used_after_one() {
     // A view of the array lives to the end of the function, so the array cannot be ended first.
     assert_eq!(
         check(&local(&format!(
-            "    view: ref table.[0; 4]\n{DRAIN}    return deref view.[0]\n"
+            "    view ref [Byte; 4]: table.[0; 4]\n{DRAIN}    return deref view.[0]\n"
         ))),
         Err(SourceCheckError::BorrowConflict)
     );
@@ -157,22 +157,21 @@ fn a_view_of_a_ref_parameter_is_not_lent_mut() {
 #[test]
 fn a_borrow_written_as_an_argument_is_refused_since_the_parameter_decides_the_loan() {
     for header in ["f(table mut [Byte; 8]) Byte", "f(table ref [Byte; 8]) Byte"] {
-        for (body, written) in [
-            ("    write(mut table)\n", "table"),
-            ("    write(ref table)\n", "table"),
-            ("    seen: read(ref table)\n", "table"),
-            ("    seen: read(mut table)\n", "table"),
-            ("    front(mut table.[0; 4])\n", "table.[0; 4]"),
-            ("    seen: peek(ref table.[0; 4])\n", "table.[0; 4]"),
+        for body in [
+            "    write(mut table)\n",
+            "    write(ref table)\n",
+            "    seen: read(ref table)\n",
+            "    seen: read(mut table)\n",
+            "    front(mut table.[0; 4])\n",
+            "    seen: peek(ref table.[0; 4])\n",
         ] {
             let text = format!("{PRELUDE}{PARTS}{header}:\n{body}    return 1\n");
-            let file = parser::parse_strict(&text).expect("strict fixture");
-            let failure = check_file_diagnostic(&file, Limits::default()).expect_err(&text);
-            assert_eq!(failure.error, SourceCheckError::Type, "{text}");
-            let detail = failure.detail.unwrap_or_default();
+            let flaws = parser::parse_strict(&text).expect_err(&text);
             assert!(
-                detail.contains(&format!("write `{written}`")),
-                "{text}: {detail}"
+                flaws.iter().any(|flaw| flaw
+                    .message
+                    .contains("the type it is given to decides the loan")),
+                "{text}: {flaws:?}"
             );
         }
     }

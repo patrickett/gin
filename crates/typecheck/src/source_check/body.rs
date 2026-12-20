@@ -382,8 +382,9 @@ pub enum CheckedSourceBodyKind {
     },
     /// A read of memory: the element at `index` from the address `pointer`, typed as this node.
     Load { pointer: u32, index: u32 },
-    /// An explicit element borrow. Its value is read like a Load, but a local bound to it
-    /// retains the place for write-through and a borrowing exit returns the place's address.
+    /// An element lent where a borrow is declared. Its value is read like a Load, but a local
+    /// bound to it retains the place for write-through and a borrowing exit returns the place's
+    /// address.
     ElementBorrow { pointer: u32, index: u32 },
     /// A write of memory: `value` as the element at `index` from the address `pointer`.
     Store {
@@ -431,8 +432,8 @@ pub enum CheckedSourceBodyKind {
     /// The value `mut` parameter `index` (into the callee's `mutated`) holds after the
     /// call `call` returns.
     CallOut { call: u32, index: u32 },
-    /// `ref base.[start; n]` (or `mut`): the part of the borrowed array `base` that begins `start`
-    /// elements in. The array is its address, so this is that address moved on `start` elements;
+    /// `base.[start; n]` lent: the part of the borrowed array `base` that begins `start` elements
+    /// in. The array is its address, so this is that address moved on `start` elements;
     /// the length `n` is the view's sibling field and the bound is the checker's claim.
     SubArray { base: u32, start: u32 },
     /// `[element; count]`: an owned array of `count` copies of `element`, held at an address (a
@@ -732,6 +733,41 @@ fn record_arithmetic(
 }
 
 /// `in lower to upper`: an annotation naming an integer range.
+/// A type written `ref T` / `mut T`.
+fn is_borrow_annotation(annotation: &Spanned<Annotation>) -> bool {
+    matches!(
+        &annotation.value,
+        Annotation::Expression(expression)
+            if matches!(&expression.value, Expr::PrefixedType(prefix) if Checker::is_borrow_prefix(prefix))
+    )
+}
+
+/// `base.[index]` recorded where a borrow is declared (a result or a binding): the element is
+/// lent where it lives, so reads load it, assignments store through it, and a borrowing return
+/// hands back its address.
+fn lent_element(written: &Expression, node: u32, arena: &mut [CheckedSourceBodyExpr]) -> u32 {
+    if let Expr::Select(select) = &written.value
+        && select.length.is_none()
+        && let CheckedSourceBodyKind::Load { pointer, index } = arena[node as usize].kind
+    {
+        arena[node as usize].kind = CheckedSourceBodyKind::ElementBorrow { pointer, index };
+    }
+    node
+}
+
+/// What a binding or a field declared `ref T` / `mut T` holds: one element where it lives, an
+/// array or a part of one at its address, or a borrow a call handed back. Any other place would
+/// be a copy that writes through it never reach.
+fn lent_place(written: &Expression, node: u32, arena: &mut [CheckedSourceBodyExpr]) -> Option<u32> {
+    let node = lent_element(written, node, arena);
+    let held = matches!(
+        arena[node as usize].kind,
+        CheckedSourceBodyKind::ElementBorrow { .. }
+    ) || matches!(arena[node as usize].ty, SourceType::Array { .. })
+        || !matches!(written.value, Expr::Name(_) | Expr::Member { .. });
+    held.then_some(node)
+}
+
 fn is_integer_range(annotation: &Spanned<Annotation>) -> bool {
     matches!(
         &annotation.value,
@@ -858,9 +894,7 @@ impl<'a> Checker<'a> {
         // A value written straight as the body is returned, so it converts like a return.
         let root = match (&written.value, self.recording_result) {
             (Expr::Block(_), _) | (_, None) => root,
-            (_, Some(result)) => {
-                self.record_result(root, result, written.span_id, &mut expressions)?
-            }
+            (_, Some(result)) => self.record_result(written, root, result, &mut expressions)?,
         };
         let outputs = match self.recording_outputs.take() {
             Some(outputs) => outputs,
@@ -1046,17 +1080,7 @@ impl<'a> Checker<'a> {
                     },
                 ))
             }
-            // `ref a.[start; n]` / `mut a.[start; n]`, or `a.[start; n]` lent to a call: a part
-            // of an array.
-            Expr::PrefixedType(prefixed)
-                if matches!(
-                    prefixed.keyword.value,
-                    TypePrefixKind::Ref | TypePrefixKind::Mut
-                ) && prefixed.group.is_none()
-                    && matches!(&prefixed.target.value, Expr::Select(select) if select.length.is_some()) =>
-            {
-                self.record_expr(&prefixed.target, parameter_count, depth + 1, arena, scope)
-            }
+            // `a.[start; n]`: a part of an array, lent to a call or where a borrow is declared.
             Expr::Select(select) if select.length.is_some() => {
                 let base =
                     self.record_expr(&select.base, parameter_count, depth + 1, arena, scope)?;
@@ -1085,43 +1109,14 @@ impl<'a> Checker<'a> {
                     CheckedSourceBodyKind::SubArray { base, start },
                 ))
             }
-            // `ref place` / `mut place` of a whole array: an array is its address, so the borrow is
-            // the array's own node.
-            Expr::PrefixedType(prefixed)
-                if matches!(
-                    prefixed.keyword.value,
-                    TypePrefixKind::Ref | TypePrefixKind::Mut
-                ) && prefixed.group.is_none()
-                    && !matches!(prefixed.target.value, Expr::Select(_)) =>
-            {
-                let place =
-                    self.record_expr(&prefixed.target, parameter_count, depth + 1, arena, scope)?;
-                matches!(arena[place as usize].ty, SourceType::Array { .. }).then_some(place)
-            }
-            // An explicit element borrow retains its place. Reads load it, assignments store
-            // through it, and a borrowing return hands back its address.
-            Expr::PrefixedType(prefixed)
-                if matches!(
-                    prefixed.keyword.value,
-                    TypePrefixKind::Ref | TypePrefixKind::Mut
-                ) && prefixed.group.is_none()
-                    && matches!(prefixed.target.value, Expr::Select(_)) =>
-            {
-                let node =
-                    self.record_expr(&prefixed.target, parameter_count, depth + 1, arena, scope)?;
-                let CheckedSourceBodyKind::Load { pointer, index } = arena[node as usize].kind
-                else {
-                    return None;
-                };
-                arena[node as usize].kind = CheckedSourceBodyKind::ElementBorrow { pointer, index };
-                Some(node)
-            }
             Expr::Bind(binding) => {
                 let value = binding.value.as_ref()?;
                 let mut node =
                     self.record_expr(&value.expression, parameter_count, depth + 1, arena, scope)?;
                 let annotation = binding.annotation.as_ref()?;
-                if is_integer_range(annotation) {
+                if is_borrow_annotation(annotation) {
+                    node = lent_place(&value.expression, node, arena)?;
+                } else if is_integer_range(annotation) {
                     if !matches!(arena[node as usize].ty, SourceType::Integer { .. }) {
                         return None;
                     }
@@ -1677,14 +1672,16 @@ impl<'a> Checker<'a> {
     /// type represents that address, reusing the same typed element arithmetic as array views.
     fn record_result(
         &mut self,
+        written: &Expression,
         node: u32,
         expected: SourceType,
-        span: SpanId,
         arena: &mut Vec<CheckedSourceBodyExpr>,
     ) -> Option<u32> {
+        let span = written.span_id;
         if self.proof.result_borrow.is_none() {
             return self.coerce(node, expected, span, arena);
         }
+        let node = lent_element(written, node, arena);
         if matches!(expected, SourceType::Array { .. }) {
             return Some(node);
         }
@@ -3289,8 +3286,12 @@ impl<'a> Checker<'a> {
             };
             let index = names.iter().position(|candidate| candidate == field)?;
             let id = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
-            let declared = self.module.layouts[schema].schema.fields[index].ty;
-            let id = self.coerce(id, declared, value.span_id, arena)?;
+            let field = &self.module.layouts[schema].schema.fields[index];
+            let (declared, borrow) = (field.ty, field.borrow);
+            let id = match borrow {
+                Some(_) => lent_place(value, id, arena)?,
+                None => self.coerce(id, declared, value.span_id, arena)?,
+            };
             if fields[index].replace(id).is_some() {
                 return None;
             }
@@ -4426,7 +4427,7 @@ impl<'a> Checker<'a> {
                 let node = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
                 match self.recording_result {
                     Some(result) => {
-                        let node = self.record_result(node, result, value.span_id, arena)?;
+                        let node = self.record_result(value, node, result, arena)?;
                         // A number the checker proved to fit the result, computed in a
                         // wider range (a chain whose arms reach past 64 bits): it takes
                         // the result's range, which lowering cuts back to a register.
@@ -4582,7 +4583,9 @@ impl<'a> Checker<'a> {
                         scope,
                     )?;
                     if let Some(annotation) = &local.annotation {
-                        if is_integer_range(annotation) {
+                        if is_borrow_annotation(annotation) {
+                            node = lent_place(&value.expression, node, arena)?;
+                        } else if is_integer_range(annotation) {
                             // The checker proved the value fits.
                             node = self.recorded_number(node, value.expression.span_id, arena)?;
                             if !matches!(arena[node as usize].ty, SourceType::Integer { .. }) {
@@ -7645,12 +7648,6 @@ fn describe_construct(expression: &Expression) -> (DeclineKind, String) {
         Expr::Range { .. } => (Form, "a range".to_owned()),
         Expr::Cast { .. } => (Form, "a cast".to_owned()),
         Expr::Unary { .. } => (Form, "a unary operator".to_owned()),
-        Expr::PrefixedType(prefixed)
-            if prefixed.keyword.value == TypePrefixKind::Mut
-                && matches!(prefixed.target.value, Expr::Select(_)) =>
-        {
-            (Form, "a `mut` borrow of an element".to_owned())
-        }
         Expr::Call { .. } => (Form, "a call".to_owned()),
         Expr::Member { .. } => (Form, "a member access".to_owned()),
         Expr::Match(_) | Expr::Conditional(_) | Expr::Chain(_) | Expr::IsTest(_) => {

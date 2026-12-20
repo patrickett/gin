@@ -66,8 +66,8 @@ fn convention_and_type_groups_remain_distinct_written_roles() {
 #[test]
 fn borrowed_prefixes_do_not_expand_value_predicate_or_numeric_domain_grammar() {
     for rejected in [
-        // `ref place` and `mut place` are value expressions (they create a borrow), so
-        // `value := ref Item` is not rejected; the predicate and domain grammars still are.
+        // A value is never written as a borrow (`a_value_is_never_written_as_a_borrow`); nor
+        // does a borrowed type widen the predicate and domain grammars.
         "value Int and ref Item: 1",
         "value is ref Item: 1",
         "value in ref Item: 1",
@@ -290,4 +290,28 @@ fn reserved_group_words_are_retained_as_invalid_components_not_reinterpreted() {
     let output = parser::parse("f(x ref{g.if}) Item: return x\n").unwrap();
     assert!(output.has_errors());
     assert!(matches!(output.file.items[0].value, Item::Binding(_)));
+}
+
+#[test]
+fn a_value_is_never_written_as_a_borrow() {
+    for (source, word) in [
+        ("first(c ref Cell) ref Cell: ref c\n", "ref"),
+        ("first(c mut Cell) mut Cell:\n    return mut c\n", "mut"),
+        ("go(c mut Cell):\n    h: mut c\n    poke(h)\n", "mut"),
+        ("go(c ref Cell):\n    look(ref c)\n", "ref"),
+        (
+            "go(table mut [Byte; 8]) Window: Window(len: 4, data: mut table.[0; 4])\n",
+            "mut",
+        ),
+        ("go(values mut [Byte; 4]) mut Byte: mut values.[1]\n", "mut"),
+    ] {
+        let flaws = parser::parse_strict(source).unwrap_err();
+        let expected = format!(
+            "the type it is given to decides the loan, so write `{word}` in that parameter, result, field or binding type"
+        );
+        assert!(
+            flaws.iter().any(|flaw| flaw.message.contains(&expected)),
+            "{source}: {flaws:?}"
+        );
+    }
 }

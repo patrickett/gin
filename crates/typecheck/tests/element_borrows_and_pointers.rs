@@ -29,18 +29,18 @@ fn rejects(methods: &str, error: SourceCheckError) {
 #[test]
 fn an_element_is_borrowed_when_the_index_is_proved_in_range() {
     accepts(
-        "  borrow(self ref, index Length where index < self.len) ref element:\n    return ref self.data.[index]\n",
+        "  borrow(self ref, index Length where index < self.len) ref element:\n    self.data.[index]\n",
     );
 }
 
 #[test]
 fn an_element_borrow_without_a_bounds_proof_is_unproved() {
     rejects(
-        "  borrow(self ref, index Length) ref element:\n    return ref self.data.[index]\n",
+        "  borrow(self ref, index Length) ref element:\n    self.data.[index]\n",
         SourceCheckError::Unproved,
     );
     rejects(
-        "  borrow(self ref, index Length where index <= self.len) ref element:\n    return ref self.data.[index]\n",
+        "  borrow(self ref, index Length where index <= self.len) ref element:\n    self.data.[index]\n",
         SourceCheckError::Unproved,
     );
 }
@@ -48,7 +48,7 @@ fn an_element_borrow_without_a_bounds_proof_is_unproved() {
 #[test]
 fn an_element_of_an_owned_parameter_cannot_be_returned_borrowed() {
     rejects(
-        "  take(self, index Length where index < self.len) ref element:\n    return ref self.data.[index]\n",
+        "  take(self, index Length where index < self.len) ref element:\n    self.data.[index]\n",
         SourceCheckError::BorrowEscape,
     );
 }
