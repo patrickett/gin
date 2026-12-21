@@ -85,7 +85,7 @@
 
 ; Attributes
 (attributes (identifier) @keyword.modifier)
-(private_member_block (identifier) @keyword.modifier)
+(directives (identifier) @keyword.modifier)
 (attribute_call name: (identifier) @keyword.modifier)
 (compile_time_query ["size" "alignment" "index_bits" "target" "emit" "todo"] @keyword.modifier)
 ; Keywords
@@ -133,7 +133,6 @@
 "^" @operator
 "<<" @operator
 ">>" @operator
-"..." @operator
 ":=" @operator
 ":" @operator
 "::" @operator
@@ -156,9 +155,6 @@
 
 "#" @keyword.modifier
 ";" @punctuation.delimiter
-"?" @operator
-
-(interpolation "\\(" @punctuation.special ")" @punctuation.special)
 
 ["extern" "continue" "break" "loop" "if" "thus"] @keyword
 "where" @keyword

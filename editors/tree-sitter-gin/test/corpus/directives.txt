@@ -1,0 +1,120 @@
+==================
+directives on lines of their own
+==================
+
+#entry
+#unrestricted, #wrap
+main: 0
+
+---
+
+(source_file
+  (directives
+    (identifier))
+  (directives
+    (identifier)
+    (identifier))
+  (bind_statement
+    (identifier)
+    (literal
+      (number))))
+
+==================
+member attributes
+==================
+
+Number has
+    #inline
+    double(self) Self: self + self
+    #unchecked, #inline
+    raw(self) Word: self
+    #infix('+')
+    add(self, other Self) Self: other
+    #private
+    secret Word
+
+---
+
+(source_file
+  (declare_statement
+    (type_identifier)
+    (decl_member_list
+      (record_signature
+        (attributes
+          (identifier))
+        (identifier)
+        (parameters
+          (parameter
+            (self_parameter)))
+        (tag
+          (self_type))
+        (member_default
+          (binary_expression
+            (self_expression)
+            (self_expression))))
+      (record_signature
+        (attributes
+          (identifier)
+          (identifier))
+        (identifier)
+        (parameters
+          (parameter
+            (self_parameter)))
+        (tag
+          (type_identifier))
+        (member_default
+          (self_expression)))
+      (record_signature
+        (attributes
+          (attribute_call
+            (identifier)
+            (string)))
+        (identifier)
+        (parameters
+          (parameter
+            (self_parameter))
+          (parameter
+            (identifier)
+            (tag
+              (self_type))))
+        (tag
+          (self_type))
+        (member_default
+          (identifier)))
+      (record_field
+        (attributes
+          (identifier))
+        (identifier)
+        (tag
+          (type_identifier))))))
+
+==================
+a query is not a directive
+:error
+==================
+
+#size(Byte)
+
+---
+
+==================
+an attribute marks a has member
+:error
+==================
+
+#inline
+f(x Int) Int: x
+
+---
+
+==================
+#infix names its operator in a string
+:error
+==================
+
+Number has
+    #infix(plus)
+    add(self, other Self) Self: other
+
+---
+

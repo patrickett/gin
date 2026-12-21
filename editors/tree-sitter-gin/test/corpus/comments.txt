@@ -1,0 +1,167 @@
+==================
+a comment line at the margin inside a block
+==================
+
+run() Int:
+    total := 3
+--  ^ a note at the margin
+    total
+-- the last line
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (parameters)
+    (tag
+      (type_identifier))
+    (block_body
+      (bind_statement
+        (identifier)
+        (literal
+          (number)))
+      (line_comment)
+      (identifier)))
+  (line_comment))
+
+==================
+a doc comment at the margin and a comment deeper than the body it precedes
+==================
+
+Small has
+--- Doubles it.
+    twice(self) Self:
+            -- deeper than the body
+        self + self
+
+---
+
+(source_file
+  (declare_statement
+    (type_identifier)
+    (decl_member_list
+      (doc_comment)
+      (record_signature
+        (identifier)
+        (parameters
+          (parameter
+            (self_parameter)))
+        (tag
+          (self_type))
+        (member_default
+          (block_body
+            (line_comment)
+            (binary_expression
+              (self_expression)
+              (self_expression))))))))
+
+==================
+comment lines between union variants and between case arms
+==================
+
+Event is .Up
+-- between the variants
+    or .Down
+
+key(e Event) Int: when e is
+    .Up then 0
+-- between the arms
+    .Down then 1
+
+---
+
+(source_file
+  (declare_statement
+    (type_identifier)
+    (union_type
+      (variant
+        (case_name))
+      (line_comment)
+      (variant
+        (case_name))))
+  (bind_statement
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (tag
+          (type_identifier))))
+    (tag
+      (type_identifier))
+    (when_expression
+      (identifier)
+      (when_pattern_arm
+        (is_pattern
+          (case_pattern
+            (case_name)))
+        (literal
+          (number)))
+      (line_comment)
+      (when_pattern_arm
+        (is_pattern
+          (case_pattern
+            (case_name)))
+        (literal
+          (number))))))
+
+==================
+a comment line before an indented body that starts with a minus
+==================
+
+flip(x Int) Int:
+-- the value
+    -x
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (tag
+          (type_identifier))))
+    (tag
+      (type_identifier))
+    (block_body
+      (line_comment)
+      (unary_expression
+        (identifier)))))
+
+==================
+a comment line where two bodies close
+==================
+
+outer() Int:
+    inner() Int:
+        1
+-- closes both bodies
+next() Int: 2
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (parameters)
+    (tag
+      (type_identifier))
+    (block_body
+      (bind_statement
+        (identifier)
+        (parameters)
+        (tag
+          (type_identifier))
+        (block_body
+          (literal
+            (number))))))
+  (line_comment)
+  (bind_statement
+    (identifier)
+    (parameters)
+    (tag
+      (type_identifier))
+    (literal
+      (number))))

@@ -60,16 +60,14 @@
     "valid": true
   },
   {
-    "name": "format interpolation",
+    "name": "format strings have no interpolation yet",
     "source": "msg := \"🫖 \\(outer(inner(1), 'text)')) done\"",
-    "valid": true,
-    "compiler": false
+    "valid": false
   },
   {
-    "name": "multiline interpolation",
+    "name": "format strings have no multiline interpolation yet",
     "source": "msg := \"value \\(f(\n    1\n)) done\"\n",
-    "valid": true,
-    "compiler": false
+    "valid": false
   },
   {
     "name": "format text and escapes",
@@ -93,13 +91,18 @@
   },
   {
     "name": "named results",
-    "source": "pair() left Int, right Int:\n    return left: 1, right: 2\n",
+    "source": "pair() left Int, right Int:\n    return 1, 2\n",
     "valid": true
   },
   {
-    "name": "removed positional products",
-    "source": "pair := (1, 2)\n",
+    "name": "results are not returned by name",
+    "source": "pair() left Int, right Int:\n    return left: 1, right: 2\n",
     "valid": false
+  },
+  {
+    "name": "a sequence in parentheses",
+    "source": "pair := (1, 2)\n",
+    "valid": true
   },
   {
     "name": "unsupported equality",
@@ -112,9 +115,14 @@
     "valid": false
   },
   {
-    "name": "indented loop and if conditions",
-    "source": "run: while x is True do\n    consume(x)\ncheck: when x is True then\n    consume(x)\n    return\n",
+    "name": "indented loop conditions",
+    "source": "run: while x is True do\n    consume(x)\n",
     "valid": true
+  },
+  {
+    "name": "a conditional value needs else",
+    "source": "check: when x is True then\n    consume(x)\n    return\n",
+    "valid": false
   },
   {
     "name": "composed conditions",
@@ -153,13 +161,23 @@
   },
   {
     "name": "constrained and defaulted type parameters",
-    "source": "Box(t has Copy) has value t\nDefault(t: Int) has value t\nHidden(t, count Int: ?) has value t\n",
+    "source": "Box(t has Copy) has value t\nDefault(t: Int) has value t\n",
     "valid": true
   },
   {
-    "name": "generic reference and variant result types",
-    "source": "copy(value ref t) t: return deref value\nChoice is Ready -> Int or Missing -> Int\n",
+    "name": "a typed parameter has no default",
+    "source": "Hidden(t, count Int: ?) has value t\n",
+    "valid": false
+  },
+  {
+    "name": "generic reference results",
+    "source": "copy(value ref t) t: return deref value\n",
     "valid": true
+  },
+  {
+    "name": "a case's payload is not written with ->",
+    "source": "Choice is Ready -> Int or Missing -> Int\n",
+    "valid": false
   },
   {
     "name": "a claim is not written with thus, == or /=",
@@ -182,19 +200,24 @@
     "source": "Packet has Copy and Release\n    values Buffer(Byte)\n\n    --- Copies the input elements.\n    from_values(source [Byte; count]) Self:\n        values: Buffer.with_capacity(Byte, count as Length)\n        for index in 0 to count do\n            values.push(source.[index] as Byte)\n        return Self(values)\n\n    copy(self ref) Self: return Self(values: self.values.copy)\n\n    #infix('+')\n    merge(self own, other own Self) Self:\n        self is Packet(values)\n        other is Packet(values: right)\n        values.append(right)\n        return Self(values)\n\n    append(self mut, other own Self): return self.values.append(other.values)\n\nPrintable has render Packet\n"
   },
   {
-    "name": "private blocks mix fields and methods",
+    "name": "#private does not open a block",
     "source": "Record has\n    visible Word\n    #private\n        secret Word\n        hidden(self ref) Word:\n            return self.secret\n    read(self ref) Word: return self.secret\nOther has value Word\n",
-    "valid": true
+    "valid": false
   },
   {
-    "name": "private blocks with module grants",
+    "name": "#private takes no module grants",
     "source": "Record has\n    #private(client, other.module)\n        secret Word\n        hidden(self ref) Word: return self.secret\n",
+    "valid": false
+  },
+  {
+    "name": "#private marks the member on the next line",
+    "source": "Record has\n    #private\n    first Word\n    middle Word\n    #private\n    second(self ref) Word: return self.first\n    last Word\n",
     "valid": true
   },
   {
-    "name": "multiple private blocks and public members",
+    "name": "#private blocks and grants mixed with public members",
     "source": "Record has\n    #private\n        first Word\n    middle Word\n    #private(client)\n        second Word\n    last Word\n",
-    "valid": true
+    "valid": false
   },
   {
     "name": "indented function and conditional returns",
@@ -227,9 +250,9 @@
     "source": "result: when target is\n    Some(value)\n        and value > 0\n    then value\n    None then 0\n    else -1\n"
   },
   {
-    "name": "shared comparison cases",
-    "valid": true,
-    "source": "result: when value\n    < 0 then -1\n    = 0 then 0\n    else 1\n"
+    "name": "comparison arms are not cases",
+    "source": "result: when value\n    < 0 then -1\n    = 0 then 0\n    else 1\n",
+    "valid": false
   },
   {
     "name": "removed if conditional",
@@ -322,9 +345,9 @@
     "valid": false
   },
   {
-    "name": "nested is blocks with guards and outer fallthrough",
-    "valid": true,
-    "source": "result: when input is\n    Some(x) and x is\n        Left(y) and y > 0 then\n            adjusted: y + 1\n            adjusted\n        Right(y) then y\n    Some(_) then 0\n    None then -1\n"
+    "name": "a case's guard does not open another is block",
+    "source": "result: when input is\n    Some(x) and x is\n        Left(y) and y > 0 then\n            adjusted: y + 1\n            adjusted\n        Right(y) then y\n    Some(_) then 0\n    None then -1\n",
+    "valid": false
   },
   {
     "name": "nested constructors with guards",

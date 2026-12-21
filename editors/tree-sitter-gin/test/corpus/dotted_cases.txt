@@ -110,3 +110,47 @@ f(m Maybe(Maybe(Point))) Small:
               (case_name)))
           body: (literal
             (number)))))))
+
+==================
+a case's payload may leave its fields unnamed
+==================
+
+Key is .ByteKey(Byte) or .WordKey(Word)
+
+---
+
+(source_file
+  (declare_statement
+    (type_identifier)
+    (union_type
+      (variant
+        (case_name)
+        (parameters
+          (parameter
+            (tag
+              (type_identifier)))))
+      (variant
+        (case_name)
+        (parameters
+          (parameter
+            (tag
+              (type_identifier))))))))
+
+==================
+a case is not numbered
+:error
+==================
+
+Code is Foo := 3 or Bar := 2
+
+---
+
+==================
+a case's payload is not written with ->
+:error
+==================
+
+Choice is Ready -> Int or Missing -> Int
+
+---
+

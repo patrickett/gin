@@ -67,23 +67,24 @@ test('editing a bare return preserves indentation and the next declaration', () 
   }
 });
 
-test('private blocks highlight their marker, grants, fields and methods', () => {
+test('private members highlight their marker, fields and methods', () => {
   const source = `Record has
-    #private(client)
-        secret Word
-        hidden(self ref) Word: return self.secret
+    #private
+    secret Word
+    #private
+    hidden(self ref) Word: return self.secret
     visible Word
 `;
   const { hasError, tree, tokens } = highlight(source);
   assert.equal(hasError, false, tree);
-  assert.match(tree, /private_member_block/);
+  assert.equal(highlight(source.replace('#private', '#private(client)')).hasError, true);
   const lines = source.split('\n');
   for (const [row, text, expected] of [
     [1, '#private', 'keyword'],
-    [1, 'client', 'variable'],
     [2, 'secret', 'property'],
-    [3, 'hidden', 'method'],
-    [4, 'visible', 'property'],
+    [3, '#private', 'keyword'],
+    [4, 'hidden', 'method'],
+    [5, 'visible', 'property'],
   ]) {
     const token = tokens.find(token => token.row === row && token.start === lines[row].indexOf(text));
     assert.ok(token, text);
@@ -92,7 +93,7 @@ test('private blocks highlight their marker, grants, fields and methods', () => 
 });
 
 test('semantic tokens are sorted, non-overlapping, and inside UTF-16 line bounds', () => {
-  const source = String.raw`msg := "🫖 hello \(outer(inner(1))) done"` + '\r\nnext := 2';
+  const source = String.raw`msg := outer("🫖 hello", inner(1))` + '\r\nnext := 2';
   const { tokens } = highlight(source);
   const lines = source.split(/\r?\n/);
   let previous;
@@ -109,14 +110,14 @@ test('semantic tokens are sorted, non-overlapping, and inside UTF-16 line bounds
 });
 
 test('bindings and functions retain their scopes alongside keyword attributes and queries', () => {
-  const source = '#inline\nf(value own T) T: value\nconstant := f(x)\nsize := #size(T)';
+  const source = '#entry\nf(value own T) T: value\nconstant := f(x)\nsize := #size(T)';
   const { tokens, hasError, tree } = highlight(source);
   assert.equal(hasError, false, tree);
   function token(row, text) {
     const start = source.split('\n')[row].indexOf(text);
     return tokens.find(t => t.row === row && t.start === start);
   }
-  assert.equal(TOKEN_TYPES[token(0, '#inline').type], 'keyword');
+  assert.equal(TOKEN_TYPES[token(0, '#entry').type], 'keyword');
   assert.equal(TOKEN_TYPES[token(1, 'f').type], 'function');
   assert.equal(TOKEN_TYPES[token(1, 'value').type], 'parameter');
   assert.equal(TOKEN_TYPES[token(1, 'own').type], 'keyword');
@@ -138,7 +139,7 @@ test('consecutive private member attributes retain the same highlighting', () =>
     decoder Decoder
     #private
     active in 0 to 1
-    #private(alloc)
+    #private
     inspect(self ref): return self.input
 `;
   const { tokens, hasError, tree } = highlight(source);
@@ -157,8 +158,8 @@ test('attributes and compiler queries share the has keyword scope', () => {
   const source = `Marker has
     #private
     value T
-#inline
-f(value T) T: return value
+    #inline
+    f(value T) T: return value
 size := #size(T)
 alignment := #alignment(T)
 bits := #index_bits(T)
@@ -277,7 +278,7 @@ test('module uses retain highlighting after editing the names they take', () => 
   }
 });
 
-const recordMethods = cases.find(c => c.name === 'record methods with range elements and destructuring');
+const recordMethods = cases.find(c => c.name === 'record methods with sized elements, loops and destructuring');
 
 test('record methods retain their declaration, bodies, and destructuring', () => {
   const tree = grammar.parser.parse(recordMethods.source);
@@ -290,7 +291,7 @@ test('record methods retain their declaration, bodies, and destructuring', () =>
     const methods = members.namedChildren.filter(n => n.type === 'record_signature');
     assert.deepEqual(methods.map(n => n.childForFieldName('name').text),
       ['from_values', 'copy', 'merge', 'append']);
-    assert.equal(methods[0].descendantsOfType('sequence_type')[0].text, '[in Byte; count]');
+    assert.equal(methods[0].descendantsOfType('sequence_type')[0].text, '[Byte; count]');
     assert.deepEqual(methods[2].descendantsOfType('destructure_statement').map(n => n.text),
       ['self is Packet(values)', 'other is Packet(values: right)']);
     assert.equal(methods[2].descendantsOfType('attributes')[0].text, "#infix('+')");
@@ -312,9 +313,8 @@ test('record method highlights resolve to the intended token categories', () => 
     ['--- Copies the input elements.', '--- Copies the input elements.', 'comment', 'documentation'],
     ['from_values(source', 'from_values', 'method'],
     ['from_values(source', 'source', 'parameter'],
-    ['[in Byte; count]', 'in', 'keyword'],
-    ['[in Byte; count]', 'Byte', 'type'],
-    ['[in Byte; count]', 'count', 'variable'],
+    ['[Byte; count]', 'Byte', 'type'],
+    ['[Byte; count]', 'count', 'variable'],
     ['Buffer.with_capacity', 'with_capacity', 'method'],
     ['count as Length', 'as', 'keyword'],
     ['for index in 0 to count', 'for', 'keyword'],

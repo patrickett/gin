@@ -44,7 +44,8 @@ Allocation(x) has
                 (identifier)))))))))
 
 ==================
-Private fields with an allocator module grant
+#private takes no module grant
+:error
 ==================
 
 View(x) has
@@ -53,28 +54,9 @@ View(x) has
 
 ---
 
-(source_file
-  (declare_statement
-    (type_identifier)
-    (declaration_parameters
-      (type_variable))
-    (decl_member_list
-      (record_field
-        (attributes
-          (attribute_call
-            (identifier)
-            (argument_list
-              (identifier))))
-        (identifier)
-        (tag
-          (reference_type
-            (tag
-              (type_application
-                (type_identifier)
-                (type_variable)))))))))
-
 ==================
-Private blocks with fields, methods and module grants
+#private opens no block of members with grants
+:error
 ==================
 
 Record has
@@ -88,54 +70,15 @@ Other has value Word
 
 ---
 
-(source_file
-  (declare_statement
-    (type_identifier)
-    (decl_member_list
-      (record_field
-        (identifier)
-        (tag
-          (type_identifier)))
-      (private_member_block
-        (identifier)
-        (argument_list
-          (identifier)
-          (member_expression
-            (identifier)
-            (identifier)))
-        (record_field
-          (identifier)
-          (tag
-            (type_identifier)))
-        (record_signature
-          (identifier)
-          (parameters
-            (parameter
-              (self_parameter)))
-          (tag
-            (type_identifier))
-          (member_default
-            (block_body
-              (return_statement
-                (member_expression
-                  (self_expression)
-                  (identifier)))))))
-      (record_signature
-        (identifier)
-        (parameters
-          (parameter
-            (self_parameter)))
-        (tag
-          (type_identifier))
-        (member_default
-          (return_statement
-            (member_expression
-              (self_expression)
-              (identifier)))))))
-  (declare_statement
-    (type_identifier)
-    (decl_member_list
-      (record_field
-        (identifier)
-        (tag
-          (type_identifier))))))
+==================
+#private opens no block of members
+:error
+==================
+
+Record has
+    visible Word
+    #private
+        secret Word
+    read(self ref) Word: return self.secret
+
+---

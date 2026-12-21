@@ -114,9 +114,7 @@ Printable has render Packet
         (attributes
           (attribute_call
             (identifier)
-            (argument_list
-              (literal
-                (string)))))
+            (string)))
         (identifier)
         (parameters
           (parameter

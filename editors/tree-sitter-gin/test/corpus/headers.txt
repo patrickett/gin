@@ -1,0 +1,120 @@
+==================
+a header with no value
+==================
+
+acquire(bytes in 1 to 64) Extent
+main:
+    release(extent Extent) Word
+    return
+
+---
+
+(source_file
+  (unassigned_binding
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (in_range_type
+          (range_expression
+            (literal
+              (number))
+            (literal
+              (number))))))
+    (tag
+      (type_identifier)))
+  (bind_statement
+    (identifier)
+    (block_body
+      (unassigned_binding
+        (identifier)
+        (parameters
+          (parameter
+            (identifier)
+            (tag
+              (type_identifier))))
+        (tag
+          (type_identifier)))
+      (return_statement))))
+
+==================
+calls and names on lines of their own are not headers
+==================
+
+run:
+    flush()
+    close()
+    x: 1
+    first
+    second
+    return
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (block_body
+      (call_expression
+        (identifier)
+        (argument_list))
+      (call_expression
+        (identifier)
+        (argument_list))
+      (bind_statement
+        (identifier)
+        (literal
+          (number)))
+      (identifier)
+      (identifier)
+      (return_statement))))
+
+==================
+a call taken apart with is
+==================
+
+main:
+    build(Token(number: first), 0) is .Failed(partial)
+    partial
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (block_body
+      (destructure_statement
+        (call_expression
+          (identifier)
+          (argument_list
+            (call_expression
+              (type_identifier)
+              (argument_list
+                (named_argument
+                  (identifier)
+                  (identifier))))
+            (literal
+              (number))))
+        (case_name)
+        (argument_list
+          (identifier)))
+      (identifier))))
+
+==================
+a parameter is named
+:error
+==================
+
+f(Int): 0
+
+---
+
+==================
+a parameter names one trait
+:error
+==================
+
+inspect(a ref has Convert(Word) and Copy): return a.convert
+
+---
+

@@ -82,7 +82,7 @@ repeat(value mut in 0 to 255):
             (literal
               (number))))))
     (block_body
-      (when_expression
+      (when_statement
         (numeric_condition
           (identifier)
           (literal
@@ -181,7 +181,7 @@ run(value in 0 to 255):
           (identifier)
           (literal
             (number))))
-      (when_expression
+      (when_statement
         (logical_condition
           (proposition_condition
             (identifier))

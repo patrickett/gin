@@ -1,0 +1,26 @@
+==================
+format string escapes
+==================
+
+msg := "a \"quoted\" \\ line\n"
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (format_string
+      (escape_sequence)
+      (escape_sequence)
+      (escape_sequence)
+      (escape_sequence))))
+
+==================
+a format string has no interpolation yet
+:error
+==================
+
+msg := "a \(b) c"
+
+---
+

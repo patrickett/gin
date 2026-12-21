@@ -1,22 +1,14 @@
 ==================
-Bare and named sequences
+named sequences, repeats and named results
 ==================
-numbers: 10, 20
+
 point: [x: 10, 20]
 buffer: [0; 20]
-make() first Int, Int: return 10, 20
-identity(value [first Int, Int]) [first Int, Int]: return value
+make() first Int, second Int: return 10, 20
 
 ---
 
 (source_file
-  (bind_statement
-    (identifier)
-    (bare_sequence
-      (literal
-        (number))
-      (literal
-        (number))))
   (bind_statement
     (identifier)
     (sequence_literal
@@ -41,34 +33,42 @@ identity(value [first Int, Int]) [first Int, Int]: return value
         (identifier)
         (tag
           (type_identifier)))
-      (tag
-        (type_identifier)))
+      (named_result
+        (identifier)
+        (tag
+          (type_identifier))))
     (return_statement
       (literal
         (number))
       (literal
-        (number))))
-  (bind_statement
-    (identifier)
-    (parameters
-      (parameter
-        (identifier)
-        (sequence_type
-          (named_result
-            (identifier)
-            (tag
-              (type_identifier)))
-          (tag
-            (type_identifier)))))
-    (sequence_type
-      (named_result
-        (identifier)
-        (tag
-          (type_identifier)))
-      (tag
-        (type_identifier)))
-    (return_statement
-      (identifier))))
+        (number)))))
+
+==================
+a binding's value is no bare sequence
+:error
+==================
+
+numbers: 10, 20
+
+---
+
+==================
+a result after the first is named
+:error
+==================
+
+make() first Int, Int: return 10, 20
+
+---
+
+==================
+a sequence type does not name what it holds
+:error
+==================
+
+identity(value [first Int, Int]) [first Int, Int]: return value
+
+---
 
 ==================
 Named singleton method result
@@ -120,3 +120,55 @@ Bytes is [Byte; 4]
         (type_identifier))
       (literal
         (number)))))
+
+==================
+sequences in parentheses
+==================
+
+pair: (1, 2)
+single: (1,)
+filled: (0; 4)
+empty: ()
+swap(p (Int, Int)) (Int, Int): p
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (parenthesized_sequence
+      (literal
+        (number))
+      (literal
+        (number))))
+  (bind_statement
+    (identifier)
+    (parenthesized_sequence
+      (literal
+        (number))))
+  (bind_statement
+    (identifier)
+    (repeat_expression
+      (literal
+        (number))
+      (literal
+        (number))))
+  (bind_statement
+    (identifier)
+    (unit_type))
+  (bind_statement
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (parenthesized_sequence
+          (tag
+            (type_identifier))
+          (tag
+            (type_identifier)))))
+    (parenthesized_sequence
+      (tag
+        (type_identifier))
+      (tag
+        (type_identifier)))
+    (identifier)))

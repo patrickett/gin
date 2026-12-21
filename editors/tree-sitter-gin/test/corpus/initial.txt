@@ -137,60 +137,78 @@ regConstraint(reg Register) String: return ''
         (string)))))
 
 ================================================================================
-auto trait
+#auto is not a directive
+:error
 ================================================================================
 
 #auto
 Sized has size Size: compute_size(Self)
 
---------------------------------------------------------------------------------
-
-(source_file
-  (declare_statement
-    (attributes
-      (identifier))
-    name: (type_identifier)
-    (decl_member_list
-      (record_field
-        name: (identifier)
-        type: (tag
-          (type_identifier))
-        (field_default
-          value: (call_expression
-            function: (identifier)
-            arguments: (argument_list
-              (self_type))))))))
+---
 
 ================================================================================
-auto trait with callable attribute
+a directive takes no arguments
+:error
 ================================================================================
 
 #target("wasm32")
 Copy has can_copy Bool: is_copy(Self)
 
---------------------------------------------------------------------------------
-
-(source_file
-  (declare_statement
-    (attributes
-      (attribute_call
-        name: (identifier)
-        arguments: (argument_list
-          (format_string))))
-    name: (type_identifier)
-    (decl_member_list
-      (record_field
-        name: (identifier)
-        type: (tag
-          (type_identifier))
-        (field_default
-          value: (call_expression
-            function: (identifier)
-            arguments: (argument_list
-              (self_type))))))))
+---
 
 ================================================================================
 when arms with logical and body
+================================================================================
+
+all_named_copy(fields List(NamedTy)) Bool := return when fields is
+    .Empty              then True
+    .Node(f, rest)      then is_copy(f.ty) and all_named_copy(rest)
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (tag
+          (type_application
+            (type_identifier)
+            (tag
+              (type_identifier))))))
+    (tag
+      (type_identifier))
+    (return_statement
+      (when_expression
+        (identifier)
+        (when_pattern_arm
+          (is_pattern
+            (case_pattern
+              (case_name)))
+          (type_identifier))
+        (when_pattern_arm
+          (is_pattern
+            (case_pattern
+              (case_name)
+              (argument_list
+                (identifier)
+                (identifier))))
+          (binary_expression
+            (call_expression
+              (identifier)
+              (argument_list
+                (member_expression
+                  (identifier)
+                  (identifier))))
+            (call_expression
+              (identifier)
+              (argument_list
+                (identifier)))))))))
+
+================================================================================
+a case has no list patterns
+:error
 ================================================================================
 
 all_named_copy(fields List(NamedTy)) Bool := return when fields is
@@ -198,45 +216,6 @@ all_named_copy(fields List(NamedTy)) Bool := return when fields is
     [f, ...rest]        then is_copy(f.ty) and all_named_copy(rest)
 
 ---
-
-(source_file
-  (bind_statement
-    name: (identifier)
-    (parameters
-      (parameter
-        name: (identifier)
-        type: (tag
-          (type_application
-            (type_identifier)
-            (tag
-              (type_identifier))))))
-    return_type: (tag
-      (type_identifier))
-    value: (return_statement
-      (when_expression
-        subject: (identifier)
-        (when_pattern_arm
-          pattern: (is_pattern
-            (list_pattern))
-          body: (type_identifier))
-        (when_pattern_arm
-          pattern: (is_pattern
-            (list_pattern
-              (is_pattern
-                (identifier))
-              (is_pattern
-                (identifier))))
-          body: (binary_expression
-            left: (call_expression
-              function: (identifier)
-              arguments: (argument_list
-                (member_expression
-                  base: (identifier)
-                  field: (identifier))))
-            right: (call_expression
-              function: (identifier)
-              arguments: (argument_list
-                (identifier)))))))))
 
 ================================================================================
 when is arms without repeated is
@@ -555,45 +534,13 @@ current mut Entity: place
     value: (identifier)))
 
 ================================================================================
-typed hidden state parameters
+a typed parameter takes no default
+:error
 ================================================================================
 
 List(x, length PointerSize: ?, capacity PointerSize: ?, storage StorageIdentity: ?) has pointer Pointer(x), length PointerSize, capacity PointerSize
 
---------------------------------------------------------------------------------
-
-(source_file
-  (declare_statement
-    name: (type_identifier)
-    (declaration_parameters
-      (type_variable)
-      (declaration_parameter
-        name: (identifier)
-        type: (tag
-          (type_identifier)))
-      (declaration_parameter
-        name: (identifier)
-        type: (tag
-          (type_identifier)))
-      (declaration_parameter
-        name: (identifier)
-        type: (tag
-          (type_identifier))))
-    (decl_member_list
-      (record_field
-        name: (identifier)
-        type: (tag
-          (type_application
-            (type_identifier)
-            (type_variable))))
-      (record_field
-        name: (identifier)
-        type: (tag
-          (type_identifier)))
-      (record_field
-        name: (identifier)
-        type: (tag
-          (type_identifier))))))
+---
 
 ================================================================================
 ownership modifiers and expressions
@@ -769,9 +716,7 @@ Word has Div(Outcome) and Copy
         (attributes
           (attribute_call
             (identifier)
-            (argument_list
-              (literal
-                (string))))
+            (string))
           (identifier))
         (identifier)
         (parameters
