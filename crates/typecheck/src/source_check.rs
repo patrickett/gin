@@ -596,6 +596,10 @@ struct Checker<'a> {
     /// The locals declared a borrow of a local or a field path of one, by name and the node
     /// they were bound to: each is that place, read where it is and written there.
     recording_aliases: Vec<(&'a str, u32, &'a Expression)>,
+    /// The fields declared `mut` of records the recording built that lend a local or a field
+    /// path of one, by the record's node, the field's index, the node the field was given and
+    /// the span of the record's node: each is that place, read where it is and written there.
+    recording_field_aliases: Vec<(u32, u32, u32, SpanId, &'a Expression)>,
     recording_outputs_differ: bool,
     /// The declared type of each `mut` parameter, in `recording_mutated` order.
     recording_output_types: Vec<SourceType>,
@@ -728,6 +732,7 @@ impl<'a> Checker<'a> {
             recording_tail_blocks: Vec::new(),
             recording_lent: Vec::new(),
             recording_aliases: Vec::new(),
+            recording_field_aliases: Vec::new(),
             recording_outputs_differ: false,
             recording_output_types: Vec::new(),
             detail: None,
