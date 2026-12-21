@@ -1300,6 +1300,7 @@ impl Context<'_> {
                     ops.push(format!(
                         "    %tptr{id} = llvm.mlir.addressof @gin.text.{index} : !llvm.ptr"
                     ));
+                    // TODO(compiler-knowledge): the address width is fixed at 64 bits here.
                     ops.push(format!(
                         "    %taddr{id} = llvm.ptrtoint %tptr{id} : !llvm.ptr to i64"
                     ));

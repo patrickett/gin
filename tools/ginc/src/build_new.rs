@@ -86,6 +86,8 @@ fn code_objects(checked: &CheckedPackage, texts: &[(String, String)]) -> Vec<(St
 
 /// The symbol of the root module's `#entry` function, where the system starts the program.
 fn entry_symbol(checked: &CheckedPackage) -> Option<String> {
+    // TODO(compiler-knowledge): ginc finds the `#entry` function only to hand its symbol to ld;
+    // drop this once the program names its own entry.
     let module = checked.capsules.get(checked.graph.root?)?;
     let function = module
         .checked()

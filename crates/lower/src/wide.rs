@@ -1,4 +1,6 @@
 //! 128-bit numbers: one `i128` inside a function, two registers (low, high) where values are stored.
+// TODO(compiler-knowledge): a 128-bit number is split into two 64-bit registers because the
+// compiler assumes 64-bit registers; take the register width from the target.
 
 use super::*;
 

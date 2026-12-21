@@ -1,4 +1,6 @@
 //! Addresses and memory operations.
+// TODO(compiler-knowledge): an address is an `i64` throughout lowering; take its width from the
+// target's address width in core.target rather than fixing it here.
 
 use super::*;
 
