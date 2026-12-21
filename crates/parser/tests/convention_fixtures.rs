@@ -246,16 +246,15 @@ fn exact_legacy_receiver_return_header_recovers_noncanonical_domain_spelling() {
 
 #[test]
 fn exact_current_receiver_constraint_header_has_no_synthetic_base() {
-    // The `thus` return expression in the original method body is deferred.
     let line = original_line(
         CURRENT,
         concat!(
             "    initialize(self mut where self.initialized < self.capacity, ",
-            "index Count(x) where index = self.initialized, value own x): ",
-            "return thus self.initialized = index + 1",
+            "index Count(x) where index = self.initialized, value own x) ",
+            "where self.initialized :: index + 1: return",
         ),
     );
-    let header = line.split_once(": return").unwrap().0;
+    let header = line.split_once(" where self.initialized ::").unwrap().0;
     let source = format!("Storage(x) has\n{header}\n");
     let file = parser::parse_strict(&source).unwrap();
     let member = first_member(&file);
