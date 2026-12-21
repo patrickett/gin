@@ -25,6 +25,7 @@ impl<'a> Checker<'a> {
         self.obligate(owner);
         self.forget_loop_state()?;
         let names = self.proof.names.clone();
+        let head_loans = self.loans_by_local(names.len())?;
         let facts = self.proof.facts.clone();
         let scalars = self.proof.scalars.clone();
         let guards = self.proof.integer_guards.clone();
@@ -52,6 +53,7 @@ impl<'a> Checker<'a> {
             self.obligate(owner);
         }
         self.loop_pass_obligations(&names, &entry, owners_before)?;
+        self.pass_kept_loans(&head_loans)?;
 
         self.proof.names = names;
         self.proof.facts = facts;

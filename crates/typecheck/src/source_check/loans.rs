@@ -13,6 +13,13 @@
 //!
 //! A call whose result borrows from an argument gives the result the loans of that argument
 //! (inferred from the verified body: `borrowing_results.rs`).
+//!
+//! Nothing forgets a loan while its holder lives: a loop forgets what a local holds but keeps
+//! the handles inside it, forgetting instead what a `mut` one may have written
+//! (`forget_keeping_loans`); a pass of a loop must leave each local holding loans only of places
+//! it held at the pass's head, which is what the code after the loop sees (`pass_kept_loans`);
+//! and a record given a new owner, copied to be written or forgotten by a loop, stays lent with
+//! the record it was (`carry_loans`).
 use super::*;
 
 /// What a loan was taken on, which decides whether a returned handle may leave the function.
@@ -641,6 +648,181 @@ impl<'a> Checker<'a> {
         if value.borrow.is_none() {
             // A bare number has no owner to lend.
             return Err(SourceCheckError::Unsupported);
+        }
+        Ok(value)
+    }
+
+    /// Forget what a loop may have changed in what `value` holds, as `forget_contents` does, but
+    /// keep every loan held inside it, at any depth: a handle stays the handle it was, and what
+    /// may have been written through a `mut` one is forgotten in turn, in the place itself when
+    /// the handle shares it (a linear record or memory) and in the handle when it holds a copy (a
+    /// number or an `#unrestricted` record), which the place is given back when the loan ends.
+    /// Whether `value` holds a loan inside it; one held in an array or a union is unsupported.
+    pub(super) fn forget_keeping_loans(&mut self, value: Value) -> Result<bool> {
+        let value = Value {
+            borrow: None,
+            ..value
+        };
+        if self.handles_in(value)?.is_empty() {
+            return Ok(false);
+        }
+        let mut pending = vec![value];
+        let mut seen: Vec<usize> = Vec::new();
+        while let Some(next) = pending.pop() {
+            self.charge(1)?;
+            let Some(owner) = next.owner else {
+                continue;
+            };
+            if seen.contains(&owner) {
+                continue;
+            }
+            seen.push(owner);
+            if self.handles_in(next)?.is_empty() {
+                self.forget_contents(owner);
+                continue;
+            }
+            let record = &self.proof.owners[owner];
+            let SourceType::Aggregate { id } = next.ty else {
+                return Err(SourceCheckError::Unsupported);
+            };
+            if record.active.is_some() || !record.moved.is_empty() {
+                return Err(SourceCheckError::Unsupported);
+            }
+            self.materialize_children(next)?;
+            let declared = self.instance_fields(id)?;
+            let mut children = self.proof.owners[owner].children.clone();
+            if declared.len() != children.len() {
+                return Err(SourceCheckError::Unsupported);
+            }
+            self.charge(children.len())?;
+            for (child, ty) in children.iter_mut().zip(declared) {
+                if let Some(handle) = child.borrow {
+                    let Some(loan) = self.loan_of(handle) else {
+                        continue;
+                    };
+                    if !loan.exclusive {
+                        continue;
+                    }
+                    let shared = child
+                        .owner
+                        .is_some_and(|inner| !self.proof.owners[inner].unrestricted);
+                    if loan.raw || shared {
+                        pending.push(Value {
+                            borrow: None,
+                            ..*child
+                        });
+                    } else {
+                        *child = Value {
+                            borrow: Some(handle),
+                            ..self.unknown_value(child.ty)?
+                        };
+                    }
+                    continue;
+                }
+                match child.owner {
+                    None if matches!(child.ty, SourceType::Integer { .. }) => {
+                        *child = self.unknown_value(ty)?;
+                    }
+                    None => {}
+                    Some(_) if !self.handles_in(*child)?.is_empty() => pending.push(*child),
+                    Some(inner) if self.proof.owners[inner].unrestricted => {
+                        *child = self.unknown_value(ty)?;
+                    }
+                    Some(inner) => self.forget_contents(inner),
+                }
+            }
+            self.field_requirements(id, &mut children, true)?;
+            self.proof.owners[owner].children = children;
+        }
+        Ok(true)
+    }
+
+    /// The loans each of the first `count` locals holds, itself or inside it: at the head of a
+    /// loop pass, what the state after the loop says each of them holds.
+    pub(super) fn loans_by_local(&mut self, count: usize) -> Result<Vec<Vec<LoanRef>>> {
+        let mut held = Vec::with_capacity(count);
+        for index in 0..count {
+            let value = self.proof.names[index].1;
+            held.push(if value.available {
+                self.handles_in(value)?
+            } else {
+                Vec::new()
+            });
+        }
+        Ok(held)
+    }
+
+    /// At the end of a loop pass, each local declared before the loop holds loans only of places
+    /// it held loans of, as strong, at the head (`head`, by position): the state after the loop
+    /// is the head's, which would not keep any other place lent.
+    pub(super) fn pass_kept_loans(&mut self, head: &[Vec<LoanRef>]) -> Result<()> {
+        for (index, before) in head.iter().enumerate() {
+            let (name, value) = self.proof.names[index];
+            if !value.available {
+                continue;
+            }
+            for handle in self.handles_in(value)? {
+                self.charge(before.len() + 1)?;
+                if before.contains(&handle) {
+                    continue;
+                }
+                let Some(loan) = self.loan_of(handle).cloned() else {
+                    continue;
+                };
+                let covered = before.iter().any(|held| {
+                    self.loan_of(*held).is_some_and(|held| {
+                        held.depth == loan.depth
+                            && held.source == loan.source
+                            && held.raw == loan.raw
+                            && (held.exclusive || !loan.exclusive)
+                            && loan.path.starts_with(&held.path)
+                    })
+                });
+                if !covered {
+                    let detail = format!(
+                        "a pass of this loop leaves `{name}` holding a borrow of `{}` that it did not hold when the pass began, which the code after the loop would not see: a local declared before a loop must hold the same borrows after every pass",
+                        loan.source
+                    );
+                    return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A local's record given a new owner, `from` to `to`, copied to be written or forgotten by a
+    /// loop, stays lent for as long as the record it was: each loan still held on `from` is lent
+    /// again on `to`, tied to the loan its holder holds.
+    pub(super) fn carry_loans(&mut self, from: usize, to: usize) -> Result<()> {
+        let count = self.proof.owners[from].lent.len();
+        for index in 0..count {
+            let held = LoanRef {
+                owner: from,
+                index: u32::try_from(index).map_err(|_| SourceCheckError::Budget)?,
+            };
+            if !self.loan_is_live(held)? {
+                continue;
+            }
+            let loan = Loan {
+                tied: Vec::new(),
+                ..self.proof.owners[from].lent[index].clone()
+            };
+            let lent = &mut self.proof.owners[to].lent;
+            lent.push(loan);
+            let carried = LoanRef {
+                owner: to,
+                index: u32::try_from(lent.len() - 1).map_err(|_| SourceCheckError::Budget)?,
+            };
+            self.proof.owners[from].lent[index].tied.push(carried);
+        }
+        Ok(())
+    }
+
+    /// A value of `ty` nothing is known of: a number anywhere in its declared range.
+    fn unknown_value(&mut self, ty: SourceType) -> Result<Value> {
+        let mut value = self.fresh_value(ty)?;
+        if let SourceType::Integer { lower, upper } = ty {
+            value.integer_domain = Some((lower, upper));
         }
         Ok(value)
     }

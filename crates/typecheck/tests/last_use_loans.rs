@@ -2,6 +2,8 @@
 //! the local's block ends: the place it is lent from may be read, lent, moved or ended again, and
 //! a place lent `mut` holds what the local held. A local read again later keeps its loan, through
 //! a loop's later passes too, and a local that owes an ending holds its loans until it is ended.
+//! What a loop forgets of a local never includes its loans, and what the loop may have written
+//! through a `mut` one is forgotten in the place it is lent from.
 use typecheck::{Limits, SourceCheckError, SourceCheckFailure, check_file_diagnostic};
 
 fn run(text: &str) -> Result<(), SourceCheckFailure> {
@@ -35,6 +37,8 @@ Peek has
 Lent has
   data ref Cell
   kept Cell
+View has
+  data mut Cell
 look(c ref Cell) in 0 to 9: c.n
 eat(c Cell) in 0 to 9:
   c is Cell(n)
@@ -250,4 +254,136 @@ fn a_place_lent_mut_holds_what_its_holder_left_when_the_holder_is_last_read() {
         &go("0 to 0", "h mut P: x\nk := h.x\nh.x :: 5\nx.x - k\n"),
         SourceCheckError::Type,
     );
+}
+
+/// `viewed` gives back the last line of `after` in `result`, run after a loop that may write the
+/// `Cell` `y` holds through the view `w` any number of times.
+fn viewed(result: &str, after: &str) -> String {
+    format!(
+        "{BASE}read(n in 0 to 9) in {result}:\n  y: Cell(n: 0)\n  w: View(data: y)\n  for i in 1 to n * 11 do\n    w.data.n :: 5\n{}",
+        indented(after)
+    )
+}
+
+#[test]
+fn a_view_written_in_a_loop_keeps_its_loan_and_its_place_forgets_what_was_written() {
+    refused(&viewed("0 to 0", "eat(y)\n"), SourceCheckError::Type);
+    accepted(&viewed("0 to 9", "eat(y)\n"));
+    accepted(&viewed("1 to 1", "w.data.n :: 1\neat(y)\n"));
+    accepted(&viewed("0 to 9", "w is View(_)\neat(y)\n"));
+    let message = refused(
+        &viewed("1 to 1", "y.n :: 1\nw.data.n :: 9\neat(y)\n"),
+        SourceCheckError::BorrowConflict,
+    );
+    assert!(message.contains("`y`"), "{message}");
+    let counted = format!(
+        "{BASE}read(n in 0 to 9) in 0 to 0:\n  y: Cell(n: 0)\n  w: View(data: y)\n  i: 0 as Count\n  while i < n do\n    w.data.n :: 5\n    i :: i + 1\n  eat(y)\n"
+    );
+    refused(&counted, SourceCheckError::Type);
+    let peeked = format!(
+        "{BASE}read(n in 0 to 9) in 0 to 18:\n  y: Cell(n: n)\n  p: Peek(data: y)\n  for i in 1 to n * 11 do\n    p :: Peek(data: y)\n  b := eat(y)\n  b + look(p.data)\n"
+    );
+    refused(&peeked, SourceCheckError::BorrowConflict);
+    accepted(&peeked.replace(
+        "  b := eat(y)\n  b + look(p.data)\n",
+        "  a := look(p.data)\n  a + eat(y)\n",
+    ));
+}
+
+#[test]
+fn a_number_lent_mut_in_a_loop_stays_lent_while_its_holder_is_read_and_then_holds_what_it_left() {
+    let counted = |result: &str, after: &str| {
+        format!(
+            "{BASE}read(n in 0 to 9) in {result}:\n  c: 0 as Count\n  h mut Count: c\n  for i in 1 to n * 11 do\n    h :: 5\n{}",
+            indented(after)
+        )
+    };
+    let message = refused(
+        &counted("1 to 1", "c :: 1\nh :: 9\nc\n"),
+        SourceCheckError::BorrowConflict,
+    );
+    assert!(message.contains("`c`"), "{message}");
+    refused(&counted("0 to 0", "c\n"), SourceCheckError::Type);
+    accepted(&counted("0 to 9", "c\n"));
+    accepted(&counted("9 to 9", "h :: 9\nc\n"));
+}
+
+const DRAIN: &str = "\
+Release has
+  release(self)
+#unrestricted
+Byte is in 0 to 255
+Byte has Release
+  release(self): return
+";
+
+#[test]
+fn a_view_held_across_a_loop_that_ends_an_array_keeps_its_loan() {
+    let drained = |after: &str| {
+        let after: String = after.lines().map(|line| format!("    {line}\n")).collect();
+        format!(
+            "{BASE}{DRAIN}Store(element has Release, count in 1 to 100) has\n  items [element; count]\n  drain(self) in 1 to 1:\n    y: Cell(n: 0)\n    w: View(data: y)\n    self is Store(items)\n    for item in items do\n      item.release\n{after}"
+        )
+    };
+    accepted(&drained("w.data.n :: 1\neat(y)\n"));
+    refused(
+        &drained("y.n :: 1\nw.data.n :: 9\neat(y)\n"),
+        SourceCheckError::BorrowConflict,
+    );
+}
+
+#[test]
+fn a_loop_pass_leaves_each_holder_lending_only_the_places_it_lent_when_the_pass_began() {
+    let relent = |place: &str| {
+        format!(
+            "{BASE}read(n in 0 to 9) in 0 to 18:\n  y: Cell(n: 0)\n  z: Cell(n: 1)\n  w: View(data: y)\n  for i in 1 to n * 11 do\n    w is View(d)\n    w :: View(data: {place})\n  a := eat(z)\n  w.data.n :: 7\n  a + eat(y)\n"
+        )
+    };
+    let message = refused(&relent("z"), SourceCheckError::BorrowConflict);
+    assert!(
+        message.contains("`w`") && message.contains("`z`"),
+        "{message}"
+    );
+    accepted(&relent("y"));
+    let counted = relent("z").replace(
+        "  for i in 1 to n * 11 do\n",
+        "  i: 0 as Count\n  while i < n do\n    i :: i + 1\n",
+    );
+    refused(&counted, SourceCheckError::BorrowConflict);
+}
+
+#[test]
+fn a_record_written_while_a_field_of_it_is_lent_keeps_that_field_lent() {
+    let message = refused(
+        &go(
+            "0 to 9",
+            "r ref Count := x.y\nx.x :: 5\nx.y :: 7\nderef r\n",
+        ),
+        SourceCheckError::BorrowConflict,
+    );
+    assert!(message.contains("`x`"), "{message}");
+    accepted(&go(
+        "2 to 2",
+        "r ref Count := x.y\nx.x :: 5\na := deref r\nx.y :: 7\na\n",
+    ));
+    accepted(&go("7 to 7", "q mut Count: x.y\nx.x :: 5\nq :: 7\nx.y\n"));
+}
+
+#[test]
+fn a_record_a_loop_forgets_stays_lent_to_a_holder_read_in_a_later_pass_or_after_the_loop() {
+    for head in ["while a < 5 do", "for i in 1 to n * 11 do"] {
+        refused(
+            &go(
+                "0 to 18",
+                &format!(
+                    "h ref P := x\na in 0 to 9: 0\n{head}\n  a :: peek(h)\n  poke(x)\na + peek(h)\n"
+                ),
+            ),
+            SourceCheckError::BorrowConflict,
+        );
+        accepted(&go(
+            "0 to 9",
+            &format!("h ref P := x\na in 0 to 9: 0\n{head}\n  a :: peek(h)\npoke(x)\na\n"),
+        ));
+    }
 }

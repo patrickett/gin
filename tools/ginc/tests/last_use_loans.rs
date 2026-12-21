@@ -1,5 +1,6 @@
 //! A loan ends where the last local holding it is last read, built and run: the place it was lent
-//! from is read, moved and ended after that, and holds what was written through the loan.
+//! from is read, moved and ended after that, and holds what was written through the loan, by a
+//! loop too.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
 #[path = "support/package.rs"]
@@ -137,4 +138,56 @@ fn a_place_is_ended_after_its_holders_last_use_on_every_path() {
         FREED,
         &[(0, 9), (1, 25), (4, 73), (5, 139), (6, 159), (9, 234)],
     );
+}
+
+const LOOPED: &str = "\
+#unrestricted
+Count is in 0 to 9
+
+Cell has n Count
+
+#unrestricted
+Peek has
+    data ref Cell
+
+look(c ref Cell) in 0 to 9:
+    c.n
+
+eat(c Cell) in 0 to 9:
+    c is Cell(n)
+    n
+
+celled(n in 0 to 9) in 0 to 9:
+    y: Cell(n: 0)
+    h mut Cell: y
+    for i in 1 to n * 11 do
+        h.n :: 5
+    eat(y)
+
+counted(n in 0 to 9) in 0 to 9:
+    c: 0 as Count
+    h mut Count: c
+    for i in 1 to n * 11 do
+        h :: 7
+    c
+
+looked(n in 0 to 9) in 0 to 99:
+    y: Cell(n: n)
+    p: Peek(data: y)
+    for i in 1 to n * 11 do
+        p :: Peek(data: y)
+    b := look(p.data)
+    b * 10 + eat(y)
+
+#entry
+start(n in 0 to 9) in 0 to 255:
+    celled(n) * 10 + counted(n) + looked(n)
+";
+
+/// A loop that may run any number of times writes through a `mut` loan, and the place holds what
+/// it wrote once the holder's last use is past: a record and a number lent to bindings. A record
+/// given its loan anew in every pass keeps the place lent until it is last read.
+#[test]
+fn a_place_lent_across_a_loop_holds_what_the_loop_wrote_through_the_loan() {
+    runs(LOOPED, &[(0, 0), (1, 68), (2, 79), (5, 112), (9, 156)]);
 }

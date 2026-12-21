@@ -375,6 +375,7 @@ impl<'a> Checker<'a> {
         let owner = value.owner.ok_or(SourceCheckError::Type)?;
         if self.proof.owners[owner].unrestricted {
             let fresh = self.clone_owner(owner)?;
+            self.carry_loans(owner, fresh)?;
             let rebound = Value {
                 owner: Some(fresh),
                 ..value
@@ -482,10 +483,17 @@ impl<'a> Checker<'a> {
             }
             SourceType::Aggregate { .. } => {
                 let owner = value.owner.ok_or(SourceCheckError::Type)?;
+                if self.forget_keeping_loans(value)? {
+                    return Ok(());
+                }
                 if self.proof.owners[owner].unrestricted {
+                    let fresh = self.input_value(value.ty)?;
+                    if let (None, Some(made)) = (value.borrow, fresh.owner) {
+                        self.carry_loans(owner, made)?;
+                    }
                     self.proof.names[index].1 = Value {
                         borrow: value.borrow,
-                        ..self.input_value(value.ty)?
+                        ..fresh
                     };
                 } else if self.holds_generic(owner, 0) {
                     self.forget_keeping_values(value, 0)?;
@@ -504,7 +512,9 @@ impl<'a> Checker<'a> {
             // An array the callee wrote: the same array, whose elements are no longer known.
             SourceType::Array { .. } => {
                 let owner = value.owner.ok_or(SourceCheckError::Type)?;
-                self.forget_contents(owner);
+                if !self.forget_keeping_loans(value)? {
+                    self.forget_contents(owner);
+                }
             }
             _ => return Err(SourceCheckError::Unsupported),
         }

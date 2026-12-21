@@ -280,6 +280,7 @@ impl<'a> Checker<'a> {
         let head = self.validation_state()?;
         let head_assignable = self.proof.assignable.clone();
         let head_names = head.names.clone();
+        let head_loans = self.loans_by_local(head_names.len())?;
         match connective {
             // Every comparison holds inside the body ...
             guards::Connective::And => {
@@ -304,6 +305,7 @@ impl<'a> Checker<'a> {
             self.obligate(owner);
         }
         self.loop_pass_obligations(&head_names, &owners, owners_before)?;
+        self.pass_kept_loans(&head_loans)?;
         // The pass must leave the invariant true for the next one, and the kept numbers as it found them.
         self.prove_invariant(&invariant)?;
         self.prove_frame(&head_leaves)?;
@@ -550,6 +552,7 @@ impl<'a> Checker<'a> {
         self.forget_named(Some(&modified))?;
         let head_leaves = self.assume_frame(&kept)?;
         let names = self.proof.names.clone();
+        let head_loans = self.loans_by_local(names.len())?;
         let facts = self.proof.facts.clone();
         let scalars = self.proof.scalars.clone();
         let guards = self.proof.integer_guards.clone();
@@ -583,6 +586,7 @@ impl<'a> Checker<'a> {
         }
 
         self.loop_pass_obligations(&names, &entry, owners_before)?;
+        self.pass_kept_loans(&head_loans)?;
         // Each pass hands back what it was given: the kept numbers are the ones at the head.
         self.prove_frame(&head_leaves)?;
         if written {
