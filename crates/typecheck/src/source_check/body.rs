@@ -7170,7 +7170,8 @@ impl<'a> Checker<'a> {
         if depth > RECORD_DEPTH_MAX {
             return None;
         }
-        let CheckedSourceBodyKind::Construct { schema, fields } = &arena[record as usize].kind else {
+        let CheckedSourceBodyKind::Construct { schema, fields } = &arena[record as usize].kind
+        else {
             return Some(record);
         };
         let (schema, fields) = (*schema, fields.clone());

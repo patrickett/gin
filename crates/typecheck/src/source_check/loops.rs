@@ -660,9 +660,10 @@ impl<'a> Checker<'a> {
                 return Err(SourceCheckError::UseAfterMove);
             }
             if let Some(pair) = self.refilled_owner(*before, now) {
-                if refilled.iter().any(|known| {
-                    (known.0 == pair.0 || known.1 == pair.1) && *known != pair
-                }) {
+                if refilled
+                    .iter()
+                    .any(|known| (known.0 == pair.0 || known.1 == pair.1) && *known != pair)
+                {
                     return Err(SourceCheckError::Unconsumed);
                 }
                 if !refilled.contains(&pair) {
@@ -730,10 +731,8 @@ impl<'a> Checker<'a> {
     fn refilled_owner(&self, before: Value, now: Value) -> Option<(usize, usize)> {
         let (old, new) = (before.owner?, now.owner?);
         let record = matches!(now.ty, SourceType::Aggregate { .. }) && before.ty == now.ty;
-        let linear =
-            !self.proof.owners[old].unrestricted && !self.proof.owners[new].unrestricted;
-        (old != new && before.available && now.available && record && linear)
-            .then_some((old, new))
+        let linear = !self.proof.owners[old].unrestricted && !self.proof.owners[new].unrestricted;
+        (old != new && before.available && now.available && record && linear).then_some((old, new))
     }
 
     /// Whether each owner is held by one of the first `outer` names, itself or inside one.

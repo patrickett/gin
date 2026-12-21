@@ -152,7 +152,12 @@ fn looped(given: &str, before: &str, pass: &str, after: &str) -> Vec<String> {
 #[test]
 fn a_pass_that_empties_a_place_and_fills_it_again_leaves_it_full() {
     let cases = [
-        ("", "    t: make()\n", "        t.end\n        t :: make()\n", "    t.end\n"),
+        (
+            "",
+            "    t: make()\n",
+            "        t.end\n        t :: make()\n",
+            "    t.end\n",
+        ),
         (
             "slot mut Token, ",
             "    h mut Token: slot\n",
@@ -165,7 +170,12 @@ fn a_pass_that_empties_a_place_and_fills_it_again_leaves_it_full() {
             "        h mut Token: t\n        h.end\n        h :: make()\n",
             "    t.end\n",
         ),
-        ("slot mut Token, ", "", "        slot.end\n        slot :: make()\n", ""),
+        (
+            "slot mut Token, ",
+            "",
+            "        slot.end\n        slot :: make()\n",
+            "",
+        ),
         (
             "",
             "    s: make()\n    t: make()\n",
