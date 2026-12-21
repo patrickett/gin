@@ -40,9 +40,8 @@ fn an_index_not_below_the_length_is_unproved() {
 fn a_linear_element_is_not_moved_out_by_index() {
     let moved = window("steal(self ref where self.len > 0) element:\n        return self.data.[0]");
     assert_eq!(check(&moved), Err(SourceCheckError::MoveOutOfBorrow));
-    let copied = window(
-        "copy_out(self ref where self.len > 0) element:\n        return deref self.data.[0]",
-    );
+    let copied =
+        window("copy_out(self ref where self.len > 0) element:\n        return self.data.[0]");
     assert_eq!(check(&copied), Err(SourceCheckError::MoveOutOfBorrow));
 }
 

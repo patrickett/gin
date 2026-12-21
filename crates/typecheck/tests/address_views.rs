@@ -18,7 +18,7 @@ Win has
     len in 0 to 100
     data ref [Byte; len]
     at(self ref, index in 0 to 100 where index < self.len) Byte:
-        return deref self.data.[index]
+        return self.data.[index]
 WinMut has
     len in 0 to 100
     data mut [Byte; len]
@@ -171,7 +171,7 @@ fn views(header: &str, body: &str) -> Result<CheckedSourceFile, SourceCheckError
 #[test]
 fn two_views_of_one_address_are_held_together_only_when_both_read() {
     let one = "both(address Address)";
-    let read = "    a: deref first.[0]\n    b: deref second.[0]\n";
+    let read = "    a: first.[0]\n    b: second.[0]\n";
     for (first, second) in [(": ", ": "), (": ", " := "), (" := ", ": ")] {
         let kind = |operator: &str| if operator == ": " { "mut" } else { "ref" };
         let body = format!(

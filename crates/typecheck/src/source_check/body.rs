@@ -496,8 +496,9 @@ fn push(
 /// each to the node holding its value.
 type Scope<'a> = Vec<(&'a str, u32)>;
 
-/// Scope entries holding an ElementBorrow denote its place. A use reads it anew; `deref`
-/// wraps the read in a value node so a copied-out local does not retain that place.
+/// Scope entries holding an ElementBorrow denote its place. A use reads it anew; a copy
+/// (a local of a type written without a loan) wraps the read in a value node, so the local
+/// does not retain that place.
 fn reload_place(node: u32, span: SpanId, arena: &mut Vec<CheckedSourceBodyExpr>) -> u32 {
     let expression = &arena[node as usize];
     if let CheckedSourceBodyKind::ElementBorrow { pointer, index } = expression.kind {
@@ -4783,6 +4784,21 @@ impl<'a> Checker<'a> {
                         } else {
                             let declared = self.recorded_annotation(annotation)?;
                             node = self.coerce(node, declared, value.expression.span_id, arena)?;
+                        }
+                        // A type written without `ref` or `mut` makes a copy: the local owns
+                        // its value and does not keep the place it was read from.
+                        if !is_borrow_annotation(annotation)
+                            && matches!(
+                                arena[node as usize].kind,
+                                CheckedSourceBodyKind::ElementBorrow { .. }
+                            )
+                        {
+                            node = push(
+                                arena,
+                                value.expression.span_id,
+                                arena[node as usize].ty,
+                                CheckedSourceBodyKind::Widen { operand: node },
+                            );
                         }
                     }
                     // A local that can change holds its declared range, not just what it was

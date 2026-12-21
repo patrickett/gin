@@ -125,4 +125,4 @@ put(length in 336 to 1049162, file mut [Byte; length], at in 0 to 1049162, value
 --- Puts the bytes of `name` at `at`.
 spell(length in 336 to 1049162, file mut [Byte; length], at in 0 to 1049162, n in 1 to 255, name ref [Byte; n] where at + n <= length):
     for k in 0 to n - 1 do
-        file.[at + k] :: deref name.[k]
+        file.[at + k] :: name.[k]

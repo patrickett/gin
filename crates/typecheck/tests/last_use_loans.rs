@@ -193,9 +193,9 @@ fn a_record_holding_a_loan_frees_the_place_after_its_last_read() {
 
 #[test]
 fn a_call_result_holding_a_loan_frees_the_place_after_its_last_read() {
-    accepted(&read("r := first(y)\na := deref r\na + eat(y)\n"));
+    accepted(&read("r := first(y)\na Count := r\na + eat(y)\n"));
     refused(
-        &read("r := first(y)\nb := eat(y)\nb + deref r\n"),
+        &read("r := first(y)\nb := eat(y)\nb + r\n"),
         SourceCheckError::BorrowConflict,
     );
     accepted(&read("r: pick(y)\nr :: 5\nlook(y) + eat(y)\n"));
@@ -355,16 +355,13 @@ fn a_loop_pass_leaves_each_holder_lending_only_the_places_it_lent_when_the_pass_
 #[test]
 fn a_record_written_while_a_field_of_it_is_lent_keeps_that_field_lent() {
     let message = refused(
-        &go(
-            "0 to 9",
-            "r ref Count := x.y\nx.x :: 5\nx.y :: 7\nderef r\n",
-        ),
+        &go("0 to 9", "r ref Count := x.y\nx.x :: 5\nx.y :: 7\nr\n"),
         SourceCheckError::BorrowConflict,
     );
     assert!(message.contains("`x`"), "{message}");
     accepted(&go(
         "2 to 2",
-        "r ref Count := x.y\nx.x :: 5\na := deref r\nx.y :: 7\na\n",
+        "r ref Count := x.y\nx.x :: 5\na Count := r\nx.y :: 7\na\n",
     ));
     accepted(&go("7 to 7", "q mut Count: x.y\nx.x :: 5\nq :: 7\nx.y\n"));
 }

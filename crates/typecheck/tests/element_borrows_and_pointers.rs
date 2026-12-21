@@ -65,7 +65,7 @@ const VIEW: &str = "    region := address as ref [Length; 1]\n";
 fn a_view_of_an_address_in_an_unmarked_method_is_missing_acceptance() {
     assert_eq!(
         accepted_error(&format!(
-            "  first(self ref, address Address) Length:\n{VIEW}    return deref region.[0]\n"
+            "  first(self ref, address Address) Length:\n{VIEW}    return region.[0]\n"
         )),
         Some(SourceCheckError::MissingAcceptance),
     );
@@ -92,7 +92,7 @@ fn a_fully_checked_method_may_be_marked() {
 fn the_marker_is_not_an_expression() {
     for methods in [
         "  f(n in 0 to 100) Length: return #unchecked(n as Length)\n",
-        "  first(self ref, address Address) Length:\n    region := #unchecked(address as ref [Length; 1])\n    return deref region.[0]\n",
+        "  first(self ref, address Address) Length:\n    region := #unchecked(address as ref [Length; 1])\n    return region.[0]\n",
         "  #unchecked\n  first(self ref, address Address) Length:\n    region := #unchecked(address as ref [Length; 1])\n    return deref region.[0]\n",
         "  f(n in 0 to 100) Length: return #unchecked()\n",
         "  f(n in 0 to 100) Length: return #unchecked(n, n)\n",

@@ -89,7 +89,7 @@ fn call_arguments_may_be_separated_by_newlines() {
     }
 }
 
-// `deref value` copies the value a borrow refers to. No value is written as a borrow: `ref` and
+// `deref value` hands over the value a borrow refers to. No value is written as a borrow: `ref` and
 // `mut` before a value are refused, and the value is read without them.
 
 fn first_value(source: &str) -> ast::Expression {

@@ -30,7 +30,7 @@ write(pointer Pointer(Byte), length Word) Status: return runtime_write(
     length as RuntimeWord
 ) as Status
 
-copy_pointer(pointer ref Pointer(Byte)) Pointer(Byte): return deref pointer
+copy_pointer(pointer ref Pointer(Byte)) Pointer(Byte): return pointer
 
 replace_byte(previous Byte, next Byte) Byte: return next
 

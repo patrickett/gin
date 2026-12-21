@@ -75,7 +75,7 @@ fn a_returned_borrow_preserves_its_address_across_a_module_boundary() {
 
 #[test]
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-fn element_places_survive_wrappers_repeated_writes_and_mut_calls_but_deref_copies() {
+fn element_places_survive_wrappers_repeated_writes_and_mut_calls_but_a_copy_is_its_own() {
     runs(
         "\
 #unrestricted
@@ -107,7 +107,7 @@ update(cells mut [Cell; 3], left in 0 to 255):
     cell.inner.left :: left
     cell.inner.right :: 1
     bump(cell)
-    copy: deref cell
+    copy Cell: cell
     copy.inner.left :: 99
     return
 
@@ -118,9 +118,9 @@ same(seen in 0 to 65535, wanted in 0 to 65535) in 0 to 1:
 start(n in 0 to 9) in 0 to 255:
     cells: [Cell(inner: Inner(left: n, right: 0), wide: 0); 3]
     update(cells, n + 40)
-    cell: deref peek(cells)
-    before: deref cells.[0]
-    after: deref cells.[2]
+    cell Cell: peek(cells)
+    before: cells.[0]
+    after: cells.[2]
     same(cell.inner.left, n + 40) + same(cell.inner.right, 2) +
         same(cell.wide, 513) + same(before.inner.left, n) +
         same(before.wide, 0) + same(after.inner.right, 0) + same(after.wide, 0)
@@ -152,7 +152,7 @@ start(n in 0 to 9) in 0 to 255:
     cells: [Cell(value: n)]
     copy: cells.[0]
     copy.value :: 42
-    actual: deref cells.[0]
+    actual: cells.[0]
     actual.value
 ",
         &[(0, 0), (9, 9)],
@@ -182,7 +182,7 @@ update(cells mut [Cell; 3]):
 start(n in 0 to 9) in 0 to 255:
     cells: [Cell(left: n, wide: 0, right: 0); 3]
     update(cells)
-    next: deref cells.[1]
+    next: cells.[1]
     next.left
 ",
         &[(0, 0), (9, 9)],
@@ -200,7 +200,7 @@ peek(unused Type, cells ref [Cell; 1]) ref Cell:
     cells.[0]
 
 read(cells ref [Cell; 1]) in 0 to 255:
-    cell: deref peek(Cell, cells)
+    cell Cell: peek(Cell, cells)
     cell.value
 ",
     );
@@ -222,7 +222,7 @@ Holder has
 
 read(cells ref [Cell; 1]) in 0 to 255:
     holder: Holder(cells: cells)
-    cell: deref (holder + 0)
+    cell Cell: holder + 0
     cell.value
 ",
     );

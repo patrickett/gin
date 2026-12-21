@@ -369,7 +369,7 @@ const SPELL: &str = "\
 Byte is in 0 to 255
 
 second(n in 2 to 255, name ref [Byte; n]) in 0 to 255:
-    value in domain of Byte: deref name.[1]
+    value in domain of Byte: name.[1]
     value
 
 scribble(name mut [Byte; 5]):
@@ -404,7 +404,7 @@ fn only_a_literal_is_an_array_of_its_bytes() {
 
 #[test]
 fn a_free_functions_numbers_lie_in_their_ranges() {
-    let base = "#unrestricted\nByte is in 0 to 255\n\nsecond(n in 2 to 9, words ref [Byte; n]) in 0 to 255:\n    value in domain of Byte: deref words.[1]\n    value\n\n";
+    let base = "#unrestricted\nByte is in 0 to 255\n\nsecond(n in 2 to 9, words ref [Byte; n]) in 0 to 255:\n    value in domain of Byte: words.[1]\n    value\n\n";
     check(&format!(
         "{base}use_it(w ref [Byte; 2]) in 0 to 255: second(w)\n"
     ))
@@ -485,7 +485,7 @@ fn an_edit_to_the_body_alone_leaves_the_signature_as_it_was() {
 #[test]
 fn a_length_keeps_its_number_in_every_world() {
     let file = checked(
-        "#unrestricted\nByte is in 0 to 255\n\nf(n in 1 to 9, w ref [Byte; n]) in 0 to 255:\n    when n > 3 then\n        a: [0 as Byte; n + 1]\n        a.[n] :: 1 as Byte\n        return 0\n    b: [0 as Byte; n + 30]\n    b.[n + 29] :: 9 as Byte\n    deref b.[n + 29]\n",
+        "#unrestricted\nByte is in 0 to 255\n\nf(n in 1 to 9, w ref [Byte; n]) in 0 to 255:\n    when n > 3 then\n        a: [0 as Byte; n + 1]\n        a.[n] :: 1 as Byte\n        return 0\n    b: [0 as Byte; n + 30]\n    b.[n + 29] :: 9 as Byte\n    b.[n + 29]\n",
     );
     let body = file.bodies[function(&file, "f")].as_ref().unwrap();
     let mut sizes: Vec<Length> = body

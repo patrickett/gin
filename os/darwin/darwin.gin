@@ -32,11 +32,11 @@ Process has
         counts := count_place as ref [ArgumentCount; 1]
         argument_places := arguments_place as ref [Address; 1]
         environment_places := environment_place as ref [Address; 1]
-        count in domain of ArgumentCount: deref counts.[0]
+        count in domain of ArgumentCount: counts.[0]
         Process(
             count: count as Word,
-            arguments: deref argument_places.[0],
-            environment: deref environment_places.[0],
+            arguments: argument_places.[0],
+            environment: environment_places.[0],
         )
 
     --- Ends the program with `status`.
@@ -84,7 +84,7 @@ answer(result Word) Answer:
     when result = 18446744073709551615 then
         place: libsystem_error_place()
         numbers := place as ref [ErrorNumber; 1]
-        number in domain of ErrorNumber: deref numbers.[0]
+        number in domain of ErrorNumber: numbers.[0]
         return Answer(value: number as Word, failed: 1)
     Answer(value: result, failed: 0)
 

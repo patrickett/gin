@@ -79,8 +79,8 @@ starts(n in 1 to 255, text ref [Byte; n], m in 1 to 255, prefix ref [Byte; m]) i
     when m > n then
         return 0
     for k in 0 to m - 1 do
-        have: deref text.[k]
-        want: deref prefix.[k]
+        have: text.[k]
+        want: prefix.[k]
         when have < want or have > want then
             return 0
     1
@@ -101,7 +101,7 @@ bump(values mut [Count; 2]):
 lent() in 0 to 64:
     values: [2 as Count, 30 as Count]
     bump(values)
-    deref values.[1]
+    values.[1]
 ";
     assert_eq!(bound(&format!("{bump}bits := lent()\n"), ""), 31);
 }
@@ -117,7 +117,7 @@ set(cell mut Count):
 lent(at in 0 to 1) in 0 to 64:
     values: [2 as Count, 30 as Count]
     set(values.[at])
-    deref values.[1]
+    values.[1]
 ";
     assert_eq!(bound(&format!("{set}bits := lent(1)\n"), ""), 31);
     assert_eq!(bound(&format!("{set}bits := lent(0)\n"), ""), 30);

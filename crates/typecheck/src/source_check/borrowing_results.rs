@@ -370,7 +370,7 @@ impl<'a> Checker<'a> {
     /// A binding that holds a borrow is bound as its kind says. A loan is a value moved into the
     /// name, and a `mut` one is given back to the place it is lent from when the name ends: a
     /// `ref` one is bound with `:=`, since a `:` name whose changes are not given back is a copy
-    /// (`h: deref x`); a `mut` one with `:`, since given back unchanged it is a `ref` that also
+    /// (`h T: x`); a `mut` one with `:`, since given back unchanged it is a `ref` that also
     /// keeps others from reading. `written` is the type written for the binding, if any.
     pub(super) fn bound_as_borrow(
         &mut self,
@@ -384,18 +384,23 @@ impl<'a> Checker<'a> {
         let ty = written.and_then(|span| self.text_of(span));
         let detail = match (kind, operator) {
             (BorrowKind::Shared, BindingOperator::Colon) => {
-                let (held, loan) = match &ty {
+                let (held, loan, copy) = match &ty {
                     Some(ty) => (
                         format!("`{name}` is a `ref` borrow"),
                         format!("{name} {ty} := {value}"),
+                        format!(
+                            "`{name} {}: {value}`",
+                            ty.strip_prefix("ref").unwrap_or(ty).trim_start()
+                        ),
                     ),
                     None => (
                         format!("`{name}` is given a `ref` borrow by `{value}`"),
                         format!("{name} := {value}"),
+                        format!("give `{name}` its type without `ref`"),
                     ),
                 };
                 format!(
-                    "{held}, whose changes would not be given back, so a `:` binding of it is a copy of its own: write `{loan}` for the loan, or `{name}: deref {value}` for a copy"
+                    "{held}, whose changes would not be given back, so a `:` binding of it is a copy of its own: write `{loan}` for the loan, or {copy} for a copy"
                 )
             }
             (BorrowKind::Exclusive, BindingOperator::ColonEquals) => {

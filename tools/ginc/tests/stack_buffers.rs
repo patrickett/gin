@@ -18,7 +18,7 @@ Word is in 0 to 255
 
 Table has
     cells [Byte; 4]
-    third(self ref) Byte: deref self.cells.[2]
+    third(self ref) Byte: self.cells.[2]
     end(self):
         self is Table(_)
         return

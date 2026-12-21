@@ -1,9 +1,18 @@
-//! `deref value` copies what a borrow refers to; a binding declared `ref T` or `mut T` borrows.
-use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_module};
+//! A copy of what a borrow refers to needs no `deref`: the type of what receives it decides.
+//! `deref` claims memory hands over what it holds, which only an `#unchecked` function may.
+use typecheck::{
+    CheckedSourceModule, Limits, SourceCheckError, SourceCheckFailure, check_module,
+    check_module_diagnostic,
+};
 
 fn check(text: &str) -> Result<CheckedSourceModule, SourceCheckError> {
     let source = parser::parse_strict(text).expect("valid syntax");
     check_module("case.deref", &source, &[], Limits::default())
+}
+
+fn diagnose(text: &str) -> SourceCheckFailure {
+    let source = parser::parse_strict(text).expect("valid syntax");
+    check_module_diagnostic("case.deref", &source, &[], Limits::default()).expect_err(text)
 }
 
 const STATS: &str = "\
@@ -13,19 +22,19 @@ Stats has
 ";
 
 #[test]
-fn deref_copies_a_copyable_record_out_of_a_ref() {
-    let source = format!("{STATS}\ncopy(value ref Stats) Stats: return deref value\n");
+fn a_copyable_record_is_copied_out_of_a_ref() {
+    let source = format!("{STATS}\ncopy(value ref Stats) Stats: value\n");
     assert!(check(&source).is_ok(), "{:?}", check(&source).err());
 }
 
 /// A copy of a linear value would duplicate its obligation, so it cannot be moved out.
 #[test]
-fn deref_of_a_linear_referent_is_refused() {
+fn a_linear_referent_is_not_moved_out() {
     let source = "\
 Token has
     number in 0 to 9
 
-take(value ref Token) Token: return deref value
+take(value ref Token) Token: value
 ";
     assert_eq!(
         check(source).unwrap_err(),
@@ -34,8 +43,8 @@ take(value ref Token) Token: return deref value
 }
 
 #[test]
-fn deref_of_a_number_is_the_number() {
-    let source = "read(value ref in 0 to 9) in 0 to 9: return deref value\n";
+fn a_borrowed_number_is_read_as_the_number() {
+    let source = "read(value ref in 0 to 9) in 0 to 9: value\n";
     assert!(check(source).is_ok(), "{:?}", check(source).err());
 }
 
@@ -43,20 +52,12 @@ fn deref_of_a_number_is_the_number() {
 #[test]
 fn the_copy_and_the_original_are_both_usable() {
     let source = format!(
-        "{STATS}\ntwice(value ref Stats) Stats:\n    first: deref value\n    second: deref value\n    return first\n"
+        "{STATS}\ntwice(value ref Stats) Stats:\n    first Stats: value\n    second: value\n    first\n"
     );
     assert!(check(&source).is_ok(), "{:?}", check(&source).err());
 }
 
-/// A borrowed number has no owner to tell it from a plain one, so `deref` of a number is the
-/// number whether or not it came through a borrow. Only an owned record is held to the rule.
-#[test]
-fn deref_of_a_plain_number_is_that_number() {
-    let source = "read() in 0 to 9: return deref 5\n";
-    assert!(check(source).is_ok(), "{:?}", check(source).err());
-}
-
-/// Borrowing a field of a record and copying it out.
+/// Borrowing a field of a record and reading it.
 #[test]
 fn a_binding_declared_ref_borrows_a_place() {
     let source = "\
@@ -68,7 +69,31 @@ Tally has
 
 count_of(value ref Tally) Count:
     seen ref Count := value.count
-    deref seen
+    seen
 ";
     assert!(check(source).is_ok(), "{:?}", check(source).err());
+}
+
+#[test]
+fn deref_outside_an_unchecked_function_is_refused() {
+    for source in [
+        format!("{STATS}\ncopy(value ref Stats) Stats: deref value\n"),
+        "read(value ref in 0 to 9) in 0 to 9: deref value\n".to_owned(),
+        "read() in 0 to 9: deref 5\n".to_owned(),
+    ] {
+        let failure = diagnose(&source);
+        assert_eq!(failure.error, SourceCheckError::MissingAcceptance);
+        let detail = failure.detail.unwrap_or_default();
+        assert!(
+            detail.contains("a copy needs no `deref`")
+                && detail.contains("function marked `#unchecked`"),
+            "{detail}"
+        );
+    }
+}
+
+#[test]
+fn deref_inside_an_unchecked_function_still_copies() {
+    let source = format!("{STATS}\n#unchecked\ncopy(value ref Stats) Stats: deref value\n");
+    assert!(check(&source).is_ok(), "{:?}", check(&source).err());
 }

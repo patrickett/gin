@@ -71,14 +71,15 @@ fn a_ref_binding_bound_with_colon_is_refused() {
         let message = refused(&go(body), SourceCheckError::Type);
         assert!(
             message.contains("`h` is a `ref` borrow")
-                && message
-                    .contains("write `h ref P := x` for the loan, or `h: deref x` for a copy")
+                && message.contains("write `h ref P := x` for the loan, or `h P: x` for a copy")
                 || message.contains(
-                    "write `h ref Count := x.x` for the loan, or `h: deref x.x` for a copy"
+                    "write `h ref Count := x.x` for the loan, or `h Count: x.x` for a copy"
                 ),
             "{body}: {message}"
         );
     }
+    accepted(&go("h P: x\nlook(h)\nlook(x)\n"));
+    accepted(&go("h Count: x.x\n"));
 }
 
 #[test]
@@ -106,11 +107,13 @@ fn a_binding_with_no_written_type_is_bound_as_the_loan_it_is_given() {
     let message = refused(&go("c: first(x)\n"), SourceCheckError::Type);
     assert!(
         message.contains("`c` is given a `ref` borrow by `first(x)`")
-            && message
-                .contains("write `c := first(x)` for the loan, or `c: deref first(x)` for a copy"),
+            && message.contains(
+                "write `c := first(x)` for the loan, or give `c` its type without `ref` for a copy"
+            ),
         "{message}"
     );
     accepted(&go("c := first(x)\nlook(x)\n"));
+    accepted(&go("c Count: first(x)\nlook(x)\n"));
     let message = refused(&go("c := pick(x)\n"), SourceCheckError::Type);
     assert!(
         message.contains("`c` is given a `mut` borrow by `pick(x)`")
@@ -312,10 +315,7 @@ fn a_mut_binding_left_empty_is_refused_on_every_exit() {
 // lent `mut`, while the parameter itself and its fields never are.
 #[test]
 fn a_copy_of_what_a_ref_parameter_holds_is_a_local_of_its_own() {
-    accepted(&function(
-        "go(p ref P)",
-        "x: deref p\nbump(x)\ny: p.x\ntick(y)",
-    ));
+    accepted(&function("go(p ref P)", "x P: p\nbump(x)\ny: p.x\ntick(y)"));
     accepted(&function("go(p ref P)", "x: p\nbump(x)\ntick(x.y)"));
     refused(
         &function("go(p ref P)", "x := p\nbump(x)"),

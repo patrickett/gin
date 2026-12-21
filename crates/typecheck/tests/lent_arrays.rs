@@ -18,7 +18,7 @@ Token has
 write(target mut [Byte; 8]):
     target.[0] :: 1
     return
-read(source ref [Byte; 8]) Byte: deref source.[0]
+read(source ref [Byte; 8]) Byte: source.[0]
 ";
 
 const DRAIN: &str = "    for item in table do\n        ()\n";
@@ -30,7 +30,7 @@ fn local(body: &str) -> String {
 #[test]
 fn a_local_array_of_plain_elements_is_written_read_lent_and_ended() {
     for body in [
-        "    table.[0] :: 3\n    first: deref table.[0]\n    again: deref table.[0]\n",
+        "    table.[0] :: 3\n    first: table.[0]\n    again: table.[0]\n",
         "    table.[0] :: 3\n    first: table.[0]\n    again: table.[0]\n",
         "    for i in 0 to 7 do\n        table.[i] :: 3\n",
         "    seen: read(table)\n",
@@ -64,7 +64,7 @@ fn a_local_array_of_plain_elements_needs_no_ending_and_is_not_used_after_one() {
     // A view of the array lives to the end of the function, so the array cannot be ended first.
     assert_eq!(
         check(&local(&format!(
-            "    view ref [Byte; 4] := table.[0; 4]\n{DRAIN}    return deref view.[0]\n"
+            "    view ref [Byte; 4] := table.[0; 4]\n{DRAIN}    return view.[0]\n"
         ))),
         Err(SourceCheckError::BorrowConflict)
     );
@@ -74,12 +74,12 @@ fn a_local_array_of_plain_elements_needs_no_ending_and_is_not_used_after_one() {
 fn a_slot_of_a_borrowed_array_is_read_more_than_once() {
     for passing in ["ref", "mut"] {
         let twice = format!(
-            "{PRELUDE}f(source {passing} [Byte; 16]) Byte:\n    first: deref source.[0]\n    again: deref source.[0]\n    return again\n"
+            "{PRELUDE}f(source {passing} [Byte; 16]) Byte:\n    first: source.[0]\n    again: source.[0]\n    return again\n"
         );
         assert_eq!(check(&twice), Ok(()), "{twice}");
     }
     let looped = format!(
-        "{PRELUDE}f(target mut [Byte; 16], source ref [Byte; 16]):\n    for i in 0 to 15 do\n        target.[i] :: deref source.[0]\n    return\n"
+        "{PRELUDE}f(target mut [Byte; 16], source ref [Byte; 16]):\n    for i in 0 to 15 do\n        target.[i] :: source.[0]\n    return\n"
     );
     assert_eq!(check(&looped), Ok(()));
 }
@@ -111,7 +111,7 @@ const PARTS: &str = "\
 front(view mut [Byte; 4]):
     view.[1] :: 5
     return
-peek(view ref [Byte; 4]) Byte: deref view.[1]
+peek(view ref [Byte; 4]) Byte: view.[1]
 ";
 
 fn part(header: &str, body: &str) -> Result<(), SourceCheckError> {
@@ -124,7 +124,7 @@ fn a_view_goes_where_a_fixed_length_array_is_expected_when_its_length_is_proved(
     for body in [
         "    front(table.[4; 4])\n",
         "    seen: peek(table.[0; 4])\n",
-        "    front(table.[0; 4])\n    seen: deref table.[1]\n",
+        "    front(table.[0; 4])\n    seen: table.[1]\n",
     ] {
         assert_eq!(part(fixed, body), Ok(()), "{body}");
     }
@@ -183,7 +183,7 @@ set(cell mut Byte):
     return
 keep(cell mut Byte):
     return
-look(cell ref Byte) Byte: deref cell
+look(cell ref Byte) Byte: cell
 swap(a mut Byte, b mut Byte):
     return
 two(a mut [Byte; 4], b mut [Byte; 4]):
@@ -196,12 +196,12 @@ fn element(header: &str, body: &str) -> Result<(), SourceCheckError> {
 
 #[test]
 fn an_element_lent_to_a_mut_parameter_is_no_longer_known_to_hold_what_it_held() {
-    let lent = "    values: [2 as Byte, 30 as Byte]\n    set(values.[1])\n    deref values.[1]\n";
+    let lent = "    values: [2 as Byte, 30 as Byte]\n    set(values.[1])\n    values.[1]\n";
     assert_eq!(element("f() in 0 to 30", lent), Err(SourceCheckError::Type));
     assert_eq!(element("f() in 0 to 255", lent), Ok(()));
-    let kept = "    values: [2 as Byte, 30 as Byte]\n    keep(values.[1])\n    deref values.[1]\n";
+    let kept = "    values: [2 as Byte, 30 as Byte]\n    keep(values.[1])\n    values.[1]\n";
     assert_eq!(element("f() in 0 to 30", kept), Ok(()));
-    let parameter = "    set(values.[n % 2])\n    deref values.[1]\n";
+    let parameter = "    set(values.[n % 2])\n    values.[1]\n";
     assert_eq!(
         element("f(values mut [Byte; 2], n in 0 to 9) Byte", parameter),
         Ok(())

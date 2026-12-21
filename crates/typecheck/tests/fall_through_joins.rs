@@ -183,18 +183,17 @@ fn a_record_field_written_in_a_branch_spans_both_values() {
 #[test]
 fn an_array_element_written_in_a_branch_is_joined() {
     let byte = "#unrestricted\nByte is in 0 to 255\n";
-    let listed = "    a: [1 as Byte, 2 as Byte, 3 as Byte]\n    when n = 0 then a.[1] :: 5 as Byte\n    k := deref a.[1]\n    j := deref a.[2]\n    k + j\n";
+    let listed = "    a: [1 as Byte, 2 as Byte, 3 as Byte]\n    when n = 0 then a.[1] :: 5 as Byte\n    k := a.[1]\n    j := a.[2]\n    k + j\n";
     ok(&format!("{byte}f(n in 0 to 1) in 5 to 8:\n{listed}"));
     for range in ["5 to 7", "6 to 8"] {
         refused(&format!("{byte}f(n in 0 to 1) in {range}:\n{listed}"));
     }
-    let both = "    a: [1 as Byte; 3]\n    when n = 0 then a.[1] :: 5 as Byte\n    else a.[1] :: 7 as Byte\n    deref a.[1]\n";
+    let both = "    a: [1 as Byte; 3]\n    when n = 0 then a.[1] :: 5 as Byte\n    else a.[1] :: 7 as Byte\n    a.[1]\n";
     ok(&format!("{byte}f(n in 0 to 1) in 5 to 7:\n{both}"));
     for range in ["5 to 6", "6 to 7"] {
         refused(&format!("{byte}f(n in 0 to 1) in {range}:\n{both}"));
     }
-    let one =
-        "    a: [1 as Byte; 3]\n    when n = 0 then a.[n + 1] :: 5 as Byte\n    deref a.[1]\n";
+    let one = "    a: [1 as Byte; 3]\n    when n = 0 then a.[n + 1] :: 5 as Byte\n    a.[1]\n";
     ok(&format!("{byte}f(n in 0 to 1) Byte:\n{one}"));
 }
 

@@ -64,7 +64,7 @@ start(n in 0 to 9) in 0 to 354:
     a: [1 as Byte; 3]
     when n > 3 then a.[1] :: 9 as Byte
     o is Outer(inner, k)
-    e in 0 to 255: deref a.[1]
+    e in 0 to 255: a.[1]
     read(c) * 10 + read(inner) + k + q.u + e
 ";
 
@@ -127,9 +127,9 @@ peek(n in 0 to 9) in 0 to 510:
     z: [7 as Byte; 2]
     w: Peek(data: y)
     when n > 4 then w :: Peek(data: z)
-    a := deref w.data.[1]
-    b := deref y.[0]
-    c := deref z.[0]
+    a := w.data.[1]
+    b := y.[0]
+    c := z.[0]
     when c = 7 then a + b else 0
 
 view(n in 0 to 9) in 0 to 510:
@@ -142,8 +142,8 @@ view(n in 0 to 9) in 0 to 510:
             v :: View(data: z)
         v.data.[0] :: 5 as Byte
         v is View(data)
-    a := deref y.[0]
-    b := deref z.[0]
+    a := y.[0]
+    b := z.[0]
     a + b
 
 #entry

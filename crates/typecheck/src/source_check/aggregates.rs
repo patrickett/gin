@@ -2198,11 +2198,18 @@ impl<'a> Checker<'a> {
                     }
                     values.push(field);
                 }
-                // `deref value`: the value a borrow refers to, copied out.
+                // `deref value`, only in an `#unchecked` function: what a borrow refers to.
                 Expr::Unary { operator, operand } if operator.value == UnaryOperator::Deref => {
                     if visited {
                         let borrowed = values.pop().ok_or(SourceCheckError::Malformed)?;
                         values.push(self.copy_out(borrowed)?);
+                    } else if !self.unchecked {
+                        self.culprit = Some(operator.span_id);
+                        let detail = "a copy needs no `deref`, since the type of what receives \
+                            it decides; `deref` moves a value out of memory, which stops being \
+                            checked: do it in a function marked `#unchecked`"
+                            .to_owned();
+                        return Err(self.explain(SourceCheckError::MissingAcceptance, detail));
                     } else if let Some(element) = self.raw_linear_element(operand)? {
                         self.keyword(operator.span_id, "deref")?;
                         self.child(expression.span_id, operator.span_id)?;

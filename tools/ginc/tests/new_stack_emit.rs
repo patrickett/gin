@@ -757,20 +757,20 @@ fn a_built_executable_reads_stdin_and_writes_it_back_through_the_wrappers() {
     assert_eq!(result.stdout, b"xyz\n");
 }
 
-// `deref x` of a borrowed number is a read of the parameter, and a statement before the final
+// A borrowed number returned is a read of the parameter, and a statement before the final
 // `return` (a call made for its effect) lowers.
 const COPYING: &str = "\
 #unrestricted
 Small is in 0 to 255
 Small has
-    copy_of(self ref) Small: return deref self
+    copy_of(self ref) Small: return self
     value(self) in 0 to 255: self
     release(self):
         return
 ";
 
 #[test]
-fn a_deref_of_a_ref_parameter_is_a_read_of_it() {
+fn a_ref_parameter_returned_is_a_read_of_it() {
     let mlir = emitted(&format!(
         "{COPYING}twice(x Small) Small: return x.copy_of\n"
     ));
@@ -802,8 +802,8 @@ fn a_call_for_its_effect_before_the_return_lowers() {
 }
 
 #[test]
-fn a_deref_that_would_move_a_linear_value_is_refused() {
-    let linear = "Token has\n    n in 0 to 9\n    take(self ref) Token: return deref self\n    end(self):\n        return\n";
+fn a_linear_value_is_not_moved_out_of_a_borrow() {
+    let linear = "Token has\n    n in 0 to 9\n    take(self ref) Token: return self\n    end(self):\n        return\n";
     let (_directory, path) = fixture(linear);
     let output = command(&path).output().unwrap();
     assert!(!output.status.success(), "{output:?}");
@@ -833,7 +833,7 @@ Bytes has
     len in 0 to 1000
     data ref [Byte; len]
     at(self ref, index in 0 to 1000 where index < self.len) Byte:
-        return deref self.data.[index]
+        return self.data.[index]
     peek(self ref, index in 0 to 1000 where index < self.len) ref Byte:
         self.data.[index]
 ";

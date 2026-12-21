@@ -17,7 +17,7 @@ front(view mut [Byte; 4]):
     view.[1] :: 5
     return
 
-peek(view ref [Byte; 4]) Byte: deref view.[1]
+peek(view ref [Byte; 4]) Byte: view.[1]
 
 same(seen Byte, wanted Byte) in 0 to 1: when seen = wanted then 1 else 0
 
@@ -31,11 +31,11 @@ pick(table mut [Byte; 16], n in 0 to 9) in 0 to 1:
 start(n in 0 to 9) in 0 to 255:
     table: [0 as Byte; 16]
     front(table.[8; 4])
-    a: same(deref table.[9], 5)
-    b: same(deref table.[1], 0)
+    a: same(table.[9], 5)
+    b: same(table.[1], 0)
     c: same(peek(table.[8; 4]), 5)
     d: pick(table, n)
-    e: same(deref table.[3], 5)
+    e: same(table.[3], 5)
     a + b + c + d + e
 ";
 
@@ -103,8 +103,8 @@ start(n in 0 to 9) in 0 to 255:
     table: [0 as Byte; 16]
     part(table, n)
     one(table, n)
-    n + same(deref table.[n], n + 7) + same(deref table.[n + 3], n + 7) +
-        same(deref table.[n + 4], 3) + same(deref table.[n + 5], 0)
+    n + same(table.[n], n + 7) + same(table.[n + 3], n + 7) +
+        same(table.[n + 4], 3) + same(table.[n + 5], 0)
 ";
 
 // A binding declared as a borrow of a part of an array, or of one element, is that place:
@@ -142,9 +142,9 @@ same(seen Byte, wanted Byte) in 0 to 1: when seen = wanted then 1 else 0
 start(n in 0 to 9) in 0 to 255:
     table: [0 as Byte; 4]
     write(table, n)
-    same(deref table.[0], 3) + 2 * same(deref table.[1], 7) + 4 * same(deref table.[1], 9) +
-        8 * same(deref table.[2], 7) + 16 * same(deref table.[2], 9) + 32 * same(deref table.[3], 3) +
-        64 * same(deref table.[1], 3) + 128 * same(deref table.[2], 3)
+    same(table.[0], 3) + 2 * same(table.[1], 7) + 4 * same(table.[1], 9) +
+        8 * same(table.[2], 7) + 16 * same(table.[2], 9) + 32 * same(table.[3], 3) +
+        64 * same(table.[1], 3) + 128 * same(table.[2], 3)
 ";
 
 // A borrow declared as a result or a binding, given a choice of places, lends the place chosen
@@ -169,7 +169,7 @@ Byte is in 0 to 255
 
 spread(target mut [Byte; 8], source ref [Byte; 8], at in 0 to 7):
     for i in 0 to 7 do
-        target.[i] :: deref source.[at]
+        target.[i] :: source.[at]
     return
 
 same(seen Byte, wanted Byte) in 0 to 1: when seen = wanted then 1 else 0
@@ -182,7 +182,7 @@ start(n in 0 to 9) in 0 to 255:
     spread(a, b, at)
     b.[at] :: 9
     spread(b, a, at)
-    same(deref a.[5], 2) + same(deref b.[at], 2) + same(deref b.[0], 2)
+    same(a.[5], 2) + same(b.[at], 2) + same(b.[0], 2)
 ";
 
 // Each array parameter is a scope of its own for LLVM: `target` is written, `source` only read,
@@ -229,9 +229,9 @@ same(seen Byte, wanted Byte) in 0 to 1: when seen = wanted then 1 else 0
 start(n in 0 to 9) in 0 to 255:
     values: [n as Byte, 4 as Byte, 250 as Byte]
     bump(values, n % 3)
-    first in domain of Byte: deref values.[0]
-    second in domain of Byte: deref values.[1]
-    third in domain of Byte: deref values.[2]
+    first in domain of Byte: values.[0]
+    second in domain of Byte: values.[1]
+    third in domain of Byte: values.[2]
     (first + second + third) % 256
 ";
 
@@ -271,14 +271,14 @@ set(cell mut Count):
     return
 
 bump(cell mut Count, by in 0 to 9):
-    cell :: (deref cell + by) % 64
+    cell :: (cell + by) % 64
     return
 
-look(cell ref Count) Count: deref cell
+look(cell ref Count) Count: cell
 
 swap(a mut Count, b mut Count):
-    held := deref a
-    a :: deref b
+    held := a
+    a :: b
     b :: held
     return
 
@@ -296,21 +296,21 @@ same(seen Count, wanted Count) in 0 to 1: when seen = wanted then 1 else 0
 start(n in 0 to 9) in 0 to 64:
     values: [2 as Count, 30 as Count, 5 as Count, 7 as Count]
     set(values.[1])
-    a := same(deref values.[1], 31)
+    a := same(values.[1], 31)
     bump(values.[n % 2], n)
-    b := same(deref values.[0], (2 + n * (1 - n % 2)) as Count)
+    b := same(values.[0], (2 + n * (1 - n % 2)) as Count)
     swap(values.[2], values.[3])
-    c := same(deref values.[2], 7) + same(deref values.[3], 5)
+    c := same(values.[2], 7) + same(values.[3], 5)
     d := same(look(values.[3]), 5)
     table: [0 as Count; 4]
     through(table, n)
-    e := same(deref table.[n % 4], n as Count)
+    e := same(table.[n % 4], n as Count)
     pairs: [Pair(left: 1, right: 2), Pair(left: 3, right: 4)]
     widen(pairs.[n % 2])
-    f := same(deref pairs.[n % 2].right, 9)
+    f := same(pairs.[n % 2].right, 9)
     window: Window(data: [0 as Count; 4])
     window.poke(n % 4)
-    g := same(deref window.data.[n % 4], 31)
+    g := same(window.data.[n % 4], 31)
     window.end()
     a + b + c + d + e + f + g
 ";

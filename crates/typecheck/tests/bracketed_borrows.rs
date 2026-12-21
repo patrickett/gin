@@ -27,7 +27,7 @@ fn a_borrow_written_before_a_value_in_brackets_is_refused_as_one_written_anywher
         ("f(y Count):\n  xs: [mut y]\n  return\n", "mut"),
         ("f(y Count):\n  take([ref y])\n  return\n", "ref"),
         (
-            "f(xs ref [Count; 4], i in 0 to 3) Count: deref xs.[mut i]\n",
+            "f(xs ref [Count; 4], i in 0 to 3) Count: xs.[mut i]\n",
             "mut",
         ),
         ("f(y Count):\n  xs: [ref 3]\n  return\n", "ref"),

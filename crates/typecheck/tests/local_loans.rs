@@ -214,7 +214,7 @@ Count is in 0 to 9
 Stats has count Count
 count_of(value ref Stats) Count:
   seen ref Count := value.count
-  deref seen
+  seen
 ";
     assert!(check(source).is_ok(), "{:?}", check(source));
 }

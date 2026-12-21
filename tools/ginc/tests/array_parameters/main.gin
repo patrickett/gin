@@ -19,7 +19,7 @@ fill(target mut [Byte; 16], value Byte):
 
 spread(target mut [Byte; 16], source ref [Byte; 16]):
     for i in 0 to 15 do
-        target.[i] :: deref source.[0]
+        target.[i] :: source.[0]
 
 front(table mut [Byte; 16]):
     window: Window(len: 4, data: table.[0; 4])
@@ -35,7 +35,7 @@ same(seen Byte, wanted Byte) in 0 to 1: when seen = wanted
 
 held(crate mut Crate, value Byte) in 0 to 2:
     fill(crate.cells, value)
-    same(deref crate.cells.[15], value) + same(deref crate.cells.[0], value)
+    same(crate.cells.[15], value) + same(crate.cells.[0], value)
 
 #entry
 start(n in 0 to 9) in 0 to 255:
@@ -45,13 +45,13 @@ start(n in 0 to 9) in 0 to 255:
     spread(other, table)
     table.[2] :: n + 4
     front(table)
-    a: same(deref other.[9], n + 3)
-    b: same(deref table.[2], n + 4)
-    c: same(deref table.[1], 5)
-    d: same(deref table.[1], 5)
+    a: same(other.[9], n + 3)
+    b: same(table.[2], n + 4)
+    c: same(table.[1], 5)
+    d: same(table.[1], 5)
     onward(other, n + 8)
-    e: same(deref other.[0], 9)
-    f: same(deref other.[15], n + 8)
+    e: same(other.[0], 9)
+    f: same(other.[15], n + 8)
     crate: Crate(cells: [0 as Byte; 16])
     g: held(crate, n + 6)
     crate.end

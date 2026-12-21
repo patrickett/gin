@@ -270,7 +270,7 @@ fn byte(source: &str) -> String {
 
 #[test]
 fn a_call_handed_an_array_reads_it_where_it_stands() {
-    let read = format!("{MEMORY}read(source ref [Byte; 8]) Byte: deref source.[0]\n");
+    let read = format!("{MEMORY}read(source ref [Byte; 8]) Byte: source.[0]\n");
     let before = format!(
         "{read}f() Byte:\n    table: [0 as Byte; 8]\n    seen: read(table)\n    table.[0] :: 3\n    seen\n"
     );
@@ -292,7 +292,7 @@ fn a_call_handed_an_array_reads_it_where_it_stands() {
 #[test]
 fn a_loop_that_only_writes_runs_and_sees_its_counter() {
     let source = format!(
-        "{MEMORY}f() Byte:\n    table: [0 as Byte; 8]\n    for i in 0 to 7 do\n        table.[i] :: (i + 1) as Byte\n    deref table.[5]\n"
+        "{MEMORY}f() Byte:\n    table: [0 as Byte; 8]\n    for i in 0 to 7 do\n        table.[i] :: (i + 1) as Byte\n    table.[5]\n"
     );
     assert!(
         byte(&source).contains("fields: [Integer(6)]"),

@@ -13,5 +13,5 @@ set_first(cells mut [Cell; 1], value in 0 to 255):
 main(n in 0 to 9) in 0 to 255:
     cells: [Cell(value: 0)]
     set_first(cells, n + 40)
-    cell: deref cells.[0]
+    cell: cells.[0]
     cell.value

@@ -66,6 +66,7 @@ pub const INDEXED_COPY: &str = r#"Byte is in 0 to 255
 Byte has
     finish(self):
         return
+    #unchecked
     copy(self ref) Self: return deref self
 replace(previous Byte, next Byte) Byte: return next
 copy(source ref Buffer(Byte,4), destination mut Buffer(Byte,4), count is in 0 to 4):

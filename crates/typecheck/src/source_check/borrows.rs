@@ -1,4 +1,5 @@
-//! `deref value`: a copy of what a borrow refers to.
+//! `deref value`, only in an `#unchecked` function: what a borrow refers to, handed over.
+//! Anywhere else a copy needs no `deref`: the type of what receives the value decides.
 //!
 //! A copy of a number is the number. A copy of a record is a new owner with the same contents,
 //! allowed only when the record can be copied at all (`#unrestricted`); a linear value would be
