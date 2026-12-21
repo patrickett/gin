@@ -170,6 +170,11 @@ impl<'a> Checker<'a> {
                 stored.integer_domain = current.integer_domain;
             }
             stored.available = true;
+            if let Some(filled) = stored.owner
+                && stored.borrow.is_none()
+            {
+                self.obligate(filled);
+            }
             if let Some(handle) = current.borrow
                 && emptied
             {

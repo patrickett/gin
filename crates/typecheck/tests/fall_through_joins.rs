@@ -143,27 +143,74 @@ f(n in 0 to 9) in 0 to 9:
     ok(source);
 }
 
-/// What a branch writes into a record is not known after the join: the field holds what its
-/// type allows, not the value it had before the branch.
+/// A number field a branch writes spans the two ends' values after the join, as a number local
+/// does: the old value or the new when one branch writes it, one of the two written when both do,
+/// at any depth of the records a local holds, and in a record that may be copied.
 #[test]
-fn a_record_field_written_in_a_branch_is_unknown_after_the_join() {
+fn a_record_field_written_in_a_branch_spans_both_values() {
     let record =
         "Counter has n in 0 to 9\nread(c Counter) in 0 to 9:\n    c is Counter(n)\n    n\n";
-    let body = "    c: Counter(n: 3)\n    when n = 0 then c.n :: 5\n    read(c)\n";
-    refused(&format!("{record}f(n in 0 to 1) in 3 to 3:\n{body}"));
-    refused(&format!("{record}f(n in 0 to 1) in 3 to 5:\n{body}"));
-    ok(&format!("{record}f(n in 0 to 1) in 0 to 9:\n{body}"));
+    let one = "    c: Counter(n: 3)\n    when n = 0 then c.n :: 5\n    read(c)\n";
+    ok(&format!("{record}f(n in 0 to 1) in 3 to 5:\n{one}"));
+    for range in ["3 to 3", "3 to 4", "4 to 5"] {
+        refused(&format!("{record}f(n in 0 to 1) in {range}:\n{one}"));
+    }
+    let both =
+        "    c: Counter(n: 3)\n    when n = 0 then c.n :: 5\n    else c.n :: 7\n    read(c)\n";
+    ok(&format!("{record}f(n in 0 to 1) in 5 to 7:\n{both}"));
+    for range in ["5 to 6", "6 to 7"] {
+        refused(&format!("{record}f(n in 0 to 1) in {range}:\n{both}"));
+    }
+    let outer = "Outer has\n    inner Counter\n    k in 0 to 9\n";
+    let deep = "    o: Outer(inner: Counter(n: 2), k: 1)\n    when n = 0 then o.inner.n :: 6\n    o is Outer(inner, k)\n    read(inner) + k\n";
+    ok(&format!("{record}{outer}f(n in 0 to 1) in 3 to 7:\n{deep}"));
+    for range in ["3 to 6", "4 to 7"] {
+        refused(&format!(
+            "{record}{outer}f(n in 0 to 1) in {range}:\n{deep}"
+        ));
+    }
+    let copied =
+        "#unrestricted\nQ has\n    u in 0 to 9\n#unrestricted\nO has\n    q Q\n    v in 0 to 9\n";
+    let deep = "    o: O(q: Q(u: 1), v: 0)\n    when n = 0 then o.q.u :: 4\n    o.q.u + o.v\n";
+    ok(&format!("{copied}f(n in 0 to 1) in 1 to 4:\n{deep}"));
+    for range in ["1 to 3", "2 to 4"] {
+        refused(&format!("{copied}f(n in 0 to 1) in {range}:\n{deep}"));
+    }
 }
 
-/// A record local given a new value in a branch is, after the join, a record of its type whose
-/// fields are not known.
+/// An array element a branch writes is joined as a field is: it spans the two ends' values where
+/// both ends know it, and is any value of its type where one end never read or wrote it.
+#[test]
+fn an_array_element_written_in_a_branch_is_joined() {
+    let byte = "#unrestricted\nByte is in 0 to 255\n";
+    let listed = "    a: [1 as Byte, 2 as Byte, 3 as Byte]\n    when n = 0 then a.[1] :: 5 as Byte\n    k := deref a.[1]\n    j := deref a.[2]\n    k + j\n";
+    ok(&format!("{byte}f(n in 0 to 1) in 5 to 8:\n{listed}"));
+    for range in ["5 to 7", "6 to 8"] {
+        refused(&format!("{byte}f(n in 0 to 1) in {range}:\n{listed}"));
+    }
+    let both = "    a: [1 as Byte; 3]\n    when n = 0 then a.[1] :: 5 as Byte\n    else a.[1] :: 7 as Byte\n    deref a.[1]\n";
+    ok(&format!("{byte}f(n in 0 to 1) in 5 to 7:\n{both}"));
+    for range in ["5 to 6", "6 to 7"] {
+        refused(&format!("{byte}f(n in 0 to 1) in {range}:\n{both}"));
+    }
+    let one =
+        "    a: [1 as Byte; 3]\n    when n = 0 then a.[n + 1] :: 5 as Byte\n    deref a.[1]\n";
+    ok(&format!("{byte}f(n in 0 to 1) Byte:\n{one}"));
+}
+
+/// A record local given a new value in a branch holds, after the join, a record whose fields
+/// span what the two ends hold; a copy taken before the branch keeps what it held.
 #[test]
 fn a_record_local_given_a_new_value_in_a_branch_is_joined() {
     let record = "#unrestricted\nQ has\n    u in 0 to 9\n";
     for change in ["q :: Q(u: 4)", "q.u :: 4"] {
         let body = format!("    q: Q(u: 1)\n    when n = 0 then {change}\n    q.u\n");
-        ok(&format!("{record}f(n in 0 to 1) in 0 to 9:\n{body}"));
-        refused(&format!("{record}f(n in 0 to 1) in 1 to 1:\n{body}"));
+        ok(&format!("{record}f(n in 0 to 1) in 1 to 4:\n{body}"));
+        for range in ["1 to 3", "2 to 4"] {
+            refused(&format!("{record}f(n in 0 to 1) in {range}:\n{body}"));
+        }
+        let copy = format!("    q: Q(u: 1)\n    r: q\n    when n = 0 then {change}\n    r.u\n");
+        ok(&format!("{record}f(n in 0 to 1) in 1 to 1:\n{copy}"));
     }
 }
 

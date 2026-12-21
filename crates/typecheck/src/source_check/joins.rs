@@ -7,16 +7,24 @@
 //! itself makes a replay choice still multiplies with the other branch's choices; isolating those is a
 //! later step.
 //!
-//! What the join keeps: a local both branches left alone, for a local either one assigned a fresh
-//! number spanning both values, and for a local either one gave a new record its place from the
-//! branch point, standing as both new records do, with what it holds unknown. What it drops: the
-//! comparison, every fact the branches added, and what a branch changed inside a record. What it
-//! refuses: a local full at the end of one branch and empty at the end of the other, and a `mut`
-//! binding a branch made and left empty, since there is no maybe-moved state and a `mut` binding
-//! or parameter must hold a value wherever it ends; and (`Unsupported`) any other owner whose
-//! state differs between the ends.
+//! What the join keeps: a local both branches left alone, and for one either branch changed, what
+//! the two ends hold joined. A number either branch wrote, a local, a field at any depth of the
+//! records a local holds or an element of an array, becomes a fresh number spanning both values;
+//! an element only one end read or wrote is any value of its type. A record that stays in its
+//! place keeps it, its fields joined; one given a new value, or moved in from another local, gets
+//! a fresh owner standing for both ends, whose fields are joined where both ends hold them and
+//! unknown where they do not. A record that holds a loan holds either end's loan: every place
+//! either end lends stays lent, as the stronger kind where the ends lend one place differently,
+//! for as long as the record lives, and a place a `mut` loan may have written is not known after.
+//! What it drops: the comparison and every fact the branches added. What it refuses: a local full
+//! at the end of one branch and empty at the end of the other, and a `mut` binding a branch made
+//! and left empty, since there is no maybe-moved state and a `mut` binding or parameter must hold
+//! a value wherever it ends; a value a branch made that no local holds; and (`Unsupported`) an
+//! owner whose state the ends leave differently in a way no join stands for, such as a loan a
+//! branch emptied or a memory view of different places.
 use super::*;
 use aggregates::{EvalTask, Owner};
+use loans::{Loan, LoanRef};
 use sums::ValidationState;
 
 /// The state a join carries from the branch point to its end.
@@ -169,10 +177,9 @@ impl<'a> Checker<'a> {
     ///
     /// A `mut` binding a branch made ends with it, and must hold a value by then. A local full at
     /// the end of one branch and empty at the end of the other is refused, a binding that borrows
-    /// named before the place it borrows, since there is no maybe-moved state. A local given a
-    /// new value in a branch keeps its owner from the branch point, standing as both new values
-    /// do, its old value ended and kept by no other name; it holds nothing either branch tells
-    /// apart, so nothing it holds may be a loan that keeps a place borrowed.
+    /// named before the place it borrows, since there is no maybe-moved state. Every other local
+    /// is joined from what the two ends hold (`join_value`), from the first declared on, so the
+    /// place a loan is on is joined before any value that holds the loan.
     pub(super) fn join_else(&mut self, mut frame: JoinFrame<'a>) -> Result<()> {
         let Some(then_end) = frame.then_end.take() else {
             // Only the else path was possible.
@@ -190,48 +197,16 @@ impl<'a> Checker<'a> {
             }
         }
         let else_names = self.proof.names[..count].to_vec();
-        let mut merged = Vec::with_capacity(count);
-        let mut spans = Vec::new();
-        let mut replaced = Vec::new();
-        for (index, (_, b)) in else_names.iter().copied().enumerate().take(count) {
-            let (name, original) = frame.before.names[index];
-            let a = then_end.names[index].1;
-            // A literal has no identity, so a changed number is told apart by its bounds.
-            let untouched = |value: Value| {
-                value.identity == original.identity
-                    && value.lower == original.lower
-                    && value.upper == original.upper
-                    && value.owner == original.owner
-                    && value.borrow == original.borrow
-                    && value.available == original.available
-            };
-            if untouched(a) && untouched(b) {
-                merged.push((name, original));
-                continue;
-            }
-            let joinable = |ty: SourceType| match original.ty {
-                SourceType::Integer { .. } => matches!(ty, SourceType::Integer { .. }),
-                SourceType::Text => ty == SourceType::Text,
-                _ => false,
-            };
-            if joinable(a.ty) && joinable(b.ty) {
-                spans.push((index, a, b));
-            } else {
-                replaced.push((index, a, b));
-            }
-            merged.push((name, original));
-        }
-        let uneven = replaced
-            .iter()
-            .filter(|(_, a, b)| a.available != b.available)
-            .map(|&(index, _, _)| (index, frame.before.names[index]))
-            .min_by_key(|(_, (_, value))| {
+        let uneven = (0..count)
+            .filter(|&index| then_end.names[index].1.available != else_names[index].1.available)
+            .map(|index| frame.before.names[index])
+            .min_by_key(|(_, value)| {
                 let owed = value
                     .owner
                     .is_some_and(|owner| before[owner].passing == calls::Passing::Mut);
                 (value.borrow.is_none(), !owed)
             });
-        if let Some((_, (name, value))) = uneven {
+        if let Some((name, value)) = uneven {
             let owed = value
                 .owner
                 .is_some_and(|owner| before[owner].passing == calls::Passing::Mut);
@@ -243,178 +218,595 @@ impl<'a> Checker<'a> {
             );
             return Err(self.explain(SourceCheckError::Unconsumed, detail));
         }
-        let mut renewed = Vec::new();
-        let mut copies = Vec::new();
-        let mut held: [Vec<usize>; 2] = [Vec::new(), Vec::new()];
-        for &(index, a, b) in &replaced {
-            merged[index].1.available = a.available;
-            if !a.available {
-                continue;
-            }
-            let original = frame.before.names[index].1;
-            let (Some(place), Some(then_owner), Some(else_owner)) =
-                (original.owner, a.owner, b.owner)
-            else {
-                return Err(SourceCheckError::Unsupported);
-            };
-            let kept = matches!(
-                original.ty,
-                SourceType::Aggregate { .. } | SourceType::Sum { .. } | SourceType::Generic { .. }
-            );
-            if !kept || a.ty != original.ty || b.ty != original.ty {
-                return Err(SourceCheckError::Unsupported);
-            }
-            let handles = holds_handles(before, place, HANDLE_DEPTH)
-                || holds_handles(&then_end.owners, then_owner, HANDLE_DEPTH)
-                || holds_handles(&else_owners, else_owner, HANDLE_DEPTH);
-            if handles {
-                return Err(SourceCheckError::Unsupported);
-            }
-            if before[place].unrestricted {
-                if original.borrow.is_some() || a.borrow.is_some() || b.borrow.is_some() {
-                    return Err(SourceCheckError::Unsupported);
-                }
-                copies.push(index);
-                continue;
-            }
-            let ends = [
-                (&then_end.owners, then_owner, a.borrow),
-                (&else_owners, else_owner, b.borrow),
-            ];
-            for (side, (end, owner, borrow)) in ends.into_iter().enumerate() {
-                if !same_loan(before, original.borrow, end, borrow) || !end[owner].moved.is_empty()
-                {
-                    return Err(SourceCheckError::Unsupported);
-                }
-                if owner == place {
-                    continue;
-                }
-                if owner < owners {
-                    return Err(SourceCheckError::Unsupported);
-                }
-                if end[place].live {
-                    return Err(SourceCheckError::Unconsumed);
-                }
-                held[side].push(owner);
-            }
-            let (t, e) = (&then_end.owners[then_owner], &else_owners[else_owner]);
-            if t.live != e.live
-                || t.passing != e.passing
-                || t.unrestricted != e.unrestricted
-                || t.drained != e.drained
-                || t.droppable != e.droppable
-            {
-                return Err(SourceCheckError::Unsupported);
-            }
-            renewed.push((place, else_owner, t.active == e.active));
-        }
-        // An owner created inside a branch must be gone by its end, unless a local holds it.
-        for (end, held) in [(&then_end.owners, &held[0]), (&else_owners, &held[1])] {
-            let left = (owners..end.len()).any(|owner| end[owner].live && !held.contains(&owner));
-            if left {
-                return Err(SourceCheckError::Unconsumed);
-            }
-        }
-        // Owners must be in the same state at both ends: there is no maybe-moved state. What a
-        // branch changed inside a value is not known after the join.
-        let mut forgotten = Vec::new();
-        for index in 0..owners {
-            if renewed.iter().any(|&(place, _, _)| place == index) {
-                continue;
-            }
-            let (original, a, b) = (&before[index], &then_end.owners[index], &else_owners[index]);
-            let same = a.live == b.live
-                && a.moved == b.moved
-                && a.slots == b.slots
-                && a.drained == b.drained
-                && a.stored == b.stored;
-            if !same {
-                return Err(SourceCheckError::Unsupported);
-            }
-            if same_contents(original, a) && same_contents(original, b) {
-                continue;
-            }
-            let settled = settled(before, original)
-                && settled(&then_end.owners, a)
-                && settled(&else_owners, b)
-                && !holds_handles(before, index, HANDLE_DEPTH)
-                && !holds_handles(&then_end.owners, index, HANDLE_DEPTH)
-                && !holds_handles(&else_owners, index, HANDLE_DEPTH);
-            if !settled {
-                return Err(SourceCheckError::Unsupported);
-            }
-            forgotten.push(index);
-        }
-        // Back to the branch point, minus what the comparison taught, plus the joined values.
         let next_identity = then_end.next_identity.max(self.proof.next_identity);
-        let before = frame.before;
-        self.proof.restore_validation(before);
+        let mut join = Join {
+            names: [then_end.names[..count].to_vec(), else_names],
+            reached: [
+                vec![false; then_end.owners.len()],
+                vec![false; else_owners.len()],
+            ],
+            owners: [then_end.owners, else_owners],
+            before: owners,
+            lent: before.iter().map(|owner| owner.lent.len()).collect(),
+            identity: frame.before.next_identity,
+            done: 0,
+            kept: vec![false; owners],
+            loaned: vec![false; owners],
+            pairs: Vec::new(),
+        };
+        // Back to the branch point, minus what the comparison taught, plus the joined values.
+        self.proof.restore_validation(frame.before);
         self.proof.next_identity = next_identity;
         self.proof.assignable = frame.assignable;
-        self.proof.names = merged.into();
-        for (index, end) in else_owners.iter().enumerate().take(owners) {
+        for (index, end) in join.owners[1].iter().enumerate().take(owners) {
             let owner = &mut self.proof.owners[index];
             for (loan, now) in owner.lent.iter_mut().zip(&end.lent) {
                 loan.emptied.clone_from(&now.emptied);
             }
-            if renewed.iter().any(|&(place, _, _)| place == index) {
-                continue;
-            }
-            owner.live = end.live;
-            owner.moved.clone_from(&end.moved);
-            owner.slots.clone_from(&end.slots);
-            owner.drained = end.drained;
-            owner.stored = end.stored;
         }
-        for index in forgotten {
-            let active = self.proof.owners[index].active;
-            self.forget_contents(index);
-            self.proof.owners[index].active = active;
-        }
-        for (place, else_owner, same_active) in renewed {
-            let end = &else_owners[else_owner];
-            let owner = &mut self.proof.owners[place];
-            owner.live = end.live;
-            owner.passing = end.passing;
-            owner.unrestricted = end.unrestricted;
-            owner.drained = end.drained;
-            owner.droppable = end.droppable;
-            owner.stored = end.stored;
-            owner.claims.clear();
-            let active = end.active.filter(|_| same_active);
-            self.forget_contents(place);
-            self.proof.owners[place].active = active;
-        }
-        for index in copies {
-            let value = self.proof.names[index].1;
-            let owner = value.owner.ok_or(SourceCheckError::Malformed)?;
-            let copy = self.clone_owner(owner)?;
-            self.forget_contents(copy);
-            self.proof.owners[copy].claims.clear();
-            self.proof.names[index].1 = Value {
-                owner: Some(copy),
-                ..value
-            };
-        }
-        for (index, a, b) in spans {
-            let lower = a.lower.min(b.lower);
-            let upper = a.upper.max(b.upper);
+        for index in 0..count {
             let original = self.proof.names[index].1;
+            let (a, b) = (join.names[0][index].1, join.names[1][index].1);
+            let joined = if !a.available {
+                Value {
+                    available: false,
+                    ..original
+                }
+            } else if same_kind(a.ty, original.ty) && same_kind(b.ty, original.ty) {
+                self.join_value(&mut join, a, b, original.integer_domain, JOIN_DEPTH)?
+            } else {
+                return Err(SourceCheckError::Unsupported);
+            };
+            self.proof.names[index].1 = joined;
+            join.done = index + 1;
+        }
+        self.join_unreached(&mut join)
+    }
+
+    /// What one value is after the join, from `a`, what the then-block left, and `b`, what the
+    /// else-block left:
+    ///
+    /// * a number either branch changed spans the two, within `domain`, the range declared for
+    ///   it; one both left alone is kept, with all that is known of it;
+    /// * a value whose owner the branch point had and both ends still hold keeps that owner, and
+    ///   what it holds is joined in place (`join_kept`), so a field a branch wrote spans the two
+    ///   values at any depth;
+    /// * a value held by different owners at the two ends (given a new value, or a value moved in
+    ///   from another local) gets a new owner standing for both (`join_owners`);
+    /// * a handle borrows every place either end's handle borrows (`join_handle`).
+    fn join_value(
+        &mut self,
+        join: &mut Join<'a>,
+        a: Value,
+        b: Value,
+        domain: Option<(I256, I256)>,
+        depth: u32,
+    ) -> Result<Value> {
+        self.charge(1)?;
+        let depth = depth.checked_sub(1).ok_or(SourceCheckError::Unsupported)?;
+        if a.available != b.available || !same_kind(a.ty, b.ty) {
+            return Err(SourceCheckError::Unsupported);
+        }
+        if !a.available {
+            let made = b.owner.is_some_and(|owner| owner >= join.before);
+            if same_value(a, b) && join.reusable(b) && !made {
+                return Ok(b);
+            }
+            return Err(SourceCheckError::Unsupported);
+        }
+        if a.borrow.is_some() || b.borrow.is_some() {
+            return self.join_handle(join, a, b, domain, depth);
+        }
+        match (a.owner, b.owner) {
+            (None, None) => self.join_number(join, a, b, domain),
+            (Some(then_owner), Some(else_owner)) => {
+                let owner = if then_owner == else_owner && then_owner < join.before {
+                    self.join_kept(join, then_owner, b.ty, depth)?;
+                    then_owner
+                } else {
+                    self.join_owners(join, [then_owner, else_owner], b.ty, depth)?
+                };
+                let identity = self.joined_identity(join, a, b)?;
+                Ok(Value {
+                    owner: Some(owner),
+                    identity,
+                    ..b
+                })
+            }
+            _ => Err(SourceCheckError::Unsupported),
+        }
+    }
+
+    /// A number either branch may have changed: the one both left, else a new one spanning both.
+    fn join_number(
+        &mut self,
+        join: &Join<'a>,
+        a: Value,
+        b: Value,
+        domain: Option<(I256, I256)>,
+    ) -> Result<Value> {
+        if same_value(a, b) && join.reusable(b) {
+            return Ok(b);
+        }
+        let (lower, upper) = (a.lower.min(b.lower), a.upper.max(b.upper));
+        match b.ty {
+            SourceType::Integer { .. } => {
+                let fresh = self.fresh_value(SourceType::Integer { lower, upper })?;
+                Ok(Value {
+                    integer_domain: domain,
+                    available: true,
+                    affine: None,
+                    ..fresh
+                })
+            }
             // A text is one of the two, whose byte length is one of theirs.
-            if original.ty == SourceType::Text {
+            SourceType::Text => {
                 let mut fresh = self.fresh_value(SourceType::Text)?;
                 (fresh.lower, fresh.upper, fresh.integer_domain) =
                     (lower, upper, Some((lower, upper)));
-                self.proof.names[index].1 = fresh;
+                Ok(fresh)
+            }
+            SourceType::Unit => Ok(b),
+            _ => Err(SourceCheckError::Unsupported),
+        }
+    }
+
+    /// The identity of a value after the join: its own when both ends hold it and the branch
+    /// point had it, else a new one, since a branch's identities mean nothing after the join.
+    fn joined_identity(&mut self, join: &Join<'a>, a: Value, b: Value) -> Result<Option<u32>> {
+        if same_value(a, b) && join.reusable(b) {
+            return Ok(b.identity);
+        }
+        let identity = self.proof.next_identity;
+        self.proof.next_identity = identity.checked_add(1).ok_or(SourceCheckError::Budget)?;
+        Ok(Some(identity))
+    }
+
+    /// An owner of the branch point that holds one value at both ends. It is in one state at both
+    /// ends, since there is no maybe-moved state, and each value it holds is joined: an array's at
+    /// the slots both ends hold, a slot one end alone holds being any value of its type after the
+    /// join. When the ends hold differently shaped contents (one read a field the other did not,
+    /// two cases of a union), what it holds is forgotten, if forgetting loses no obligation and
+    /// no loan.
+    fn join_kept(
+        &mut self,
+        join: &mut Join<'a>,
+        owner: usize,
+        ty: SourceType,
+        depth: u32,
+    ) -> Result<()> {
+        if join.kept[owner] {
+            return Ok(());
+        }
+        join.kept[owner] = true;
+        join.reached[0][owner] = true;
+        join.reached[1][owner] = true;
+        let [x, y] = [&join.owners[0][owner], &join.owners[1][owner]];
+        self.charge(1 + x.slots.len() + y.slots.len())?;
+        let array = matches!(ty, SourceType::Array { .. });
+        let same = x.live == y.live
+            && x.passing == y.passing
+            && x.unrestricted == y.unrestricted
+            && x.droppable == y.droppable
+            && x.moved == y.moved
+            && (array || x.slots == y.slots)
+            && x.drained == y.drained
+            && x.stored == y.stored;
+        if !same {
+            return Err(SourceCheckError::Unsupported);
+        }
+        let shaped = x.materialized == y.materialized
+            && x.active == y.active
+            && x.children.len() == y.children.len();
+        let joined = if array {
+            let common = common_slots(&join.owners, owner).ok_or(SourceCheckError::Unsupported)?;
+            Some(
+                common
+                    .into_iter()
+                    .map(|(slot, a, b)| (slot, (a, b)))
+                    .unzip(),
+            )
+        } else {
+            shaped.then(|| {
+                let pairs = x.children.iter().copied().zip(y.children.iter().copied());
+                (y.slots.clone(), pairs.collect::<Vec<_>>())
+            })
+        };
+        let active = if x.active == y.active { y.active } else { None };
+        let (live, moved, drained, stored) = (y.live, y.moved.clone(), y.drained, y.stored);
+        if let Some((slots, pairs)) = joined {
+            let materialized = x.materialized
+                && y.materialized
+                && slots.len() == x.slots.len()
+                && slots.len() == y.slots.len();
+            let children = self.join_children(join, &pairs, depth)?;
+            let record = &mut self.proof.owners[owner];
+            let changed = !record.materialized
+                || record.children.len() != children.len()
+                || record
+                    .children
+                    .iter()
+                    .zip(&children)
+                    .any(|(old, new)| !same_value(*old, *new));
+            record.children = children;
+            record.slots = slots;
+            record.materialized = materialized;
+            record.active = active;
+            if materialized && changed {
+                self.assume_record(owner, ty)?;
+            }
+        } else {
+            let forgettable = forgettable(&join.owners[0], owner, JOIN_DEPTH)
+                && forgettable(&join.owners[1], owner, JOIN_DEPTH);
+            if !forgettable {
+                return Err(SourceCheckError::Unsupported);
+            }
+            self.forget_contents(owner);
+            self.proof.owners[owner].active = active;
+        }
+        let record = &mut self.proof.owners[owner];
+        record.live = live;
+        record.moved = moved;
+        record.drained = drained;
+        record.stored = stored;
+        Ok(())
+    }
+
+    /// Two owners that hold one value, one at each end, that are not one owner of the branch
+    /// point: a new owner stands for both, in the state both are in, holding what their contents
+    /// join to, or, when they hold differently shaped contents, nothing either end tells apart.
+    /// The owners it stands for hold nothing after the join (`join_unreached`).
+    fn join_owners(
+        &mut self,
+        join: &mut Join<'a>,
+        pair: [usize; 2],
+        ty: SourceType,
+        depth: u32,
+    ) -> Result<usize> {
+        self.charge(join.pairs.len() + 1)?;
+        if let Some(&(_, owner)) = join.pairs.iter().find(|(known, _)| *known == pair) {
+            return Ok(owner);
+        }
+        let kind = matches!(
+            ty,
+            SourceType::Aggregate { .. }
+                | SourceType::Sum { .. }
+                | SourceType::Generic { .. }
+                | SourceType::Sequence { .. }
+        );
+        if !kind {
+            return Err(SourceCheckError::Unsupported);
+        }
+        let [x, y] = [&join.owners[0][pair[0]], &join.owners[1][pair[1]]];
+        let same = x.live == y.live
+            && x.passing == y.passing
+            && x.unrestricted == y.unrestricted
+            && x.droppable == y.droppable
+            && x.drained == y.drained
+            && x.moved.is_empty()
+            && y.moved.is_empty()
+            && x.slots == y.slots;
+        if !same {
+            return Err(SourceCheckError::Unsupported);
+        }
+        let shaped = x.materialized
+            && y.materialized
+            && x.active == y.active
+            && x.children.len() == y.children.len();
+        let forgettable = forgettable(&join.owners[0], pair[0], JOIN_DEPTH)
+            && forgettable(&join.owners[1], pair[1], JOIN_DEPTH);
+        if !shaped && !forgettable {
+            return Err(SourceCheckError::Unsupported);
+        }
+        let pairs: Vec<(Value, Value)> = if shaped {
+            x.children
+                .iter()
+                .copied()
+                .zip(y.children.iter().copied())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let template = Owner {
+            live: y.live,
+            unrestricted: y.unrestricted,
+            passing: y.passing,
+            children: Vec::new(),
+            slots: y.slots.clone(),
+            moved: Vec::new(),
+            active: if x.active == y.active { y.active } else { None },
+            materialized: shaped,
+            drained: y.drained,
+            stored: x.stored || y.stored,
+            lent: Vec::new(),
+            droppable: y.droppable,
+            extent: None,
+            claims: Vec::new(),
+        };
+        for (side, owner) in pair.into_iter().enumerate() {
+            join.reached[side][owner] = true;
+        }
+        let fresh = self.fresh_value(ty)?;
+        let owner = fresh.owner.ok_or(SourceCheckError::Malformed)?;
+        self.proof.owners[owner] = template;
+        join.pairs.push((pair, owner));
+        let children = self.join_children(join, &pairs, depth)?;
+        self.proof.owners[owner].children = children;
+        if shaped {
+            self.assume_record(owner, ty)?;
+        }
+        Ok(owner)
+    }
+
+    fn join_children(
+        &mut self,
+        join: &mut Join<'a>,
+        pairs: &[(Value, Value)],
+        depth: u32,
+    ) -> Result<Vec<Value>> {
+        let mut children = Vec::with_capacity(pairs.len());
+        for &(a, b) in pairs {
+            children.push(self.join_value(join, a, b, b.integer_domain, depth)?);
+        }
+        Ok(children)
+    }
+
+    /// A record whose fields the join gave new values holds what both ends proved of it: the
+    /// claims its type makes of its fields.
+    fn assume_record(&mut self, owner: usize, ty: SourceType) -> Result<()> {
+        let ty = self.proof.owners[owner].active.unwrap_or(ty);
+        let SourceType::Aggregate { id } = ty else {
+            return Ok(());
+        };
+        let mut children = self.proof.owners[owner].children.clone();
+        if children.len() != self.instance_fields(id)?.len() {
+            return Ok(());
+        }
+        self.field_requirements(id, &mut children, true)?;
+        self.proof.owners[owner].children = children;
+        Ok(())
+    }
+
+    /// A handle at both ends. It holds the loan both held, if the branch point made it; else a
+    /// new loan on each place either end borrows, on the owner the join gave that place, the
+    /// others tied to the one it holds so that every place stays borrowed while the handle lives,
+    /// and a place both ends borrow is lent as the stronger of the two. What it reads is the place
+    /// both borrow, or a number of its own, joined as any number is, when what it borrows is a
+    /// number; when they borrow different places, a value neither end tells apart, and since a
+    /// `mut` handle may then write either place without the place seeing it, what each holds is
+    /// forgotten.
+    fn join_handle(
+        &mut self,
+        join: &mut Join<'a>,
+        a: Value,
+        b: Value,
+        domain: Option<(I256, I256)>,
+        depth: u32,
+    ) -> Result<Value> {
+        let (Some(then_loan), Some(else_loan)) = (a.borrow, b.borrow) else {
+            return Err(SourceCheckError::Unsupported);
+        };
+        let [t, e] = [(0, then_loan), (1, else_loan)].map(|(side, at): (usize, LoanRef)| {
+            join.owners[side]
+                .get(at.owner)
+                .and_then(|owner| owner.lent.get(at.index as usize))
+                .cloned()
+        });
+        let (Some(t), Some(e)) = (t, e) else {
+            return Err(SourceCheckError::Malformed);
+        };
+        let kept = then_loan == else_loan && join.made_before(then_loan);
+        if t.emptied.is_some() || e.emptied.is_some() || t.raw != e.raw || (t.raw && !kept) {
+            return Err(SourceCheckError::Unsupported);
+        }
+        let same_place = t.depth == e.depth && t.path == e.path;
+        let exclusive = t.exclusive || e.exclusive;
+        let borrow = if kept {
+            join.loaned[then_loan.owner] = true;
+            then_loan
+        } else {
+            let mut tied = self.tied_loans(join, &e.tied)?;
+            let then_tied = self.tied_loans(join, &t.tied)?;
+            let place = join.place(&self.proof.names, e.depth)?;
+            if same_place {
+                tied.extend(then_tied);
+                let loan = Loan {
+                    exclusive,
+                    tied,
+                    emptied: None,
+                    ..e.clone()
+                };
+                self.lend_joined(place, loan)?
+            } else {
+                let then_place = join.place(&self.proof.names, t.depth)?;
+                let loan = Loan {
+                    tied: then_tied,
+                    emptied: None,
+                    ..t.clone()
+                };
+                tied.push(self.lend_joined(then_place, loan)?);
+                let loan = Loan {
+                    tied,
+                    emptied: None,
+                    ..e.clone()
+                };
+                self.lend_joined(place, loan)?
+            }
+        };
+        let value = match (a.owner, b.owner) {
+            (None, None) => self.join_number(join, a, b, domain)?,
+            (Some(then_owner), Some(else_owner))
+                if then_owner == else_owner && then_owner < join.before =>
+            {
+                self.join_kept(join, then_owner, b.ty, depth)?;
+                let identity = self.joined_identity(join, a, b)?;
+                Value { identity, ..b }
+            }
+            (Some(_), Some(_)) => {
+                let place = if same_place {
+                    self.joined_place(join, e.depth, &e.path)?
+                } else {
+                    None
+                };
+                match place {
+                    Some(place) => place,
+                    None => self.unknown_target(join, [t.depth, e.depth], b, exclusive)?,
+                }
+            }
+            _ => return Err(SourceCheckError::Unsupported),
+        };
+        Ok(Value {
+            borrow: Some(borrow),
+            ..value
+        })
+    }
+
+    /// The place a loan is on, as the join left it: the local the loan names and the fields below
+    /// it. `None` when that is not a record or union held here.
+    fn joined_place(
+        &mut self,
+        join: &Join<'a>,
+        depth: usize,
+        path: &[String],
+    ) -> Result<Option<Value>> {
+        if depth >= join.done {
+            return Ok(None);
+        }
+        let mut value = self.proof.names[depth].1;
+        for field in path {
+            let Some(owner) = value
+                .owner
+                .filter(|_| value.available && value.borrow.is_none())
+            else {
+                return Ok(None);
+            };
+            let SourceType::Aggregate { id } = self.owner_view(value)?.ty else {
+                return Ok(None);
+            };
+            let index = self.field_index(id, field)?;
+            let Some(&child) = self.proof.owners[owner].children.get(index) else {
+                return Ok(None);
+            };
+            value = child;
+        }
+        let held = value.available && value.borrow.is_none() && value.owner.is_some();
+        Ok(held.then_some(value))
+    }
+
+    /// What a handle reads when the two ends borrow different places: a value of its type that
+    /// neither end tells apart. Written through a `mut` handle, it would not show in the places,
+    /// so what each place holds is forgotten.
+    fn unknown_target(
+        &mut self,
+        join: &Join<'a>,
+        places: [usize; 2],
+        b: Value,
+        exclusive: bool,
+    ) -> Result<Value> {
+        if exclusive {
+            for depth in places {
+                let owner = join.place(&self.proof.names, depth)?;
+                if !forgettable(&self.proof.owners, owner, JOIN_DEPTH) {
+                    return Err(SourceCheckError::Unsupported);
+                }
+                self.forget_contents(owner);
+            }
+        }
+        let target = self.fresh_value(b.ty)?;
+        Ok(Value {
+            identity: target.identity,
+            owner: target.owner,
+            ..b
+        })
+    }
+
+    /// Loans tied to the loan a handle holds: each must be one the branch point made, on a place
+    /// the join keeps.
+    fn tied_loans(&mut self, join: &mut Join<'a>, tied: &[LoanRef]) -> Result<Vec<LoanRef>> {
+        self.charge(tied.len())?;
+        for &loan in tied {
+            if !join.made_before(loan) {
+                return Err(SourceCheckError::Unsupported);
+            }
+            join.loaned[loan.owner] = true;
+        }
+        Ok(tied.to_vec())
+    }
+
+    fn lend_joined(&mut self, owner: usize, loan: Loan) -> Result<LoanRef> {
+        self.charge(1)?;
+        self.proof.loaned = true;
+        let lent = &mut self.proof.owners[owner].lent;
+        lent.push(loan);
+        let index = u32::try_from(lent.len() - 1).map_err(|_| SourceCheckError::Budget)?;
+        Ok(LoanRef { owner, index })
+    }
+
+    /// Owners the locals did not reach at an end. One a branch made must not still owe its
+    /// ending. One the branch point had that a local held at either end stands inside what the
+    /// join made, and owes nothing of its own; no loan the join keeps may be on it. Any other is
+    /// held by no local (a loop's iterable) and is in one state at both ends, what it holds
+    /// forgotten if a branch changed it.
+    fn join_unreached(&mut self, join: &mut Join<'a>) -> Result<()> {
+        for side in 0..2 {
+            let owners = &join.owners[side];
+            self.charge(owners.len())?;
+            let left = (join.before..owners.len())
+                .any(|owner| owners[owner].live && !join.reached[side][owner]);
+            if left {
+                return Err(SourceCheckError::Unconsumed);
+            }
+        }
+        for owner in 0..join.before {
+            if join.kept[owner] {
                 continue;
             }
-            let fresh = self.fresh_value(SourceType::Integer { lower, upper })?;
-            self.proof.names[index].1 = Value {
-                integer_domain: original.integer_domain,
-                available: true,
-                affine: None,
-                ..fresh
-            };
+            let [x, y] = [&join.owners[0][owner], &join.owners[1][owner]];
+            let reached = [join.reached[0][owner], join.reached[1][owner]];
+            if reached[0] || reached[1] {
+                if (!reached[0] && x.live) || (!reached[1] && y.live) {
+                    return Err(SourceCheckError::Unconsumed);
+                }
+                if join.loaned[owner] {
+                    return Err(SourceCheckError::Unsupported);
+                }
+                self.proof.owners[owner].live = false;
+                continue;
+            }
+            let same = x.live == y.live
+                && x.moved == y.moved
+                && x.slots == y.slots
+                && x.drained == y.drained
+                && x.stored == y.stored;
+            if !same {
+                return Err(SourceCheckError::Unsupported);
+            }
+            let original = &self.proof.owners[owner];
+            let changed = !(same_contents(original, x) && same_contents(original, y));
+            let forgettable = forgettable(&self.proof.owners, owner, JOIN_DEPTH)
+                && forgettable(&join.owners[0], owner, JOIN_DEPTH)
+                && forgettable(&join.owners[1], owner, JOIN_DEPTH);
+            if changed && !forgettable {
+                return Err(SourceCheckError::Unsupported);
+            }
+            let (live, moved, slots, drained, stored) = (
+                y.live,
+                y.moved.clone(),
+                y.slots.clone(),
+                y.drained,
+                y.stored,
+            );
+            if changed {
+                let active = self.proof.owners[owner].active;
+                self.forget_contents(owner);
+                self.proof.owners[owner].active = active;
+            }
+            let record = &mut self.proof.owners[owner];
+            record.live = live;
+            record.moved = moved;
+            record.slots = slots;
+            record.drained = drained;
+            record.stored = stored;
         }
         Ok(())
     }
@@ -425,6 +817,55 @@ impl<'a> Checker<'a> {
         self.proof
             .assignable
             .retain(|name| frame.assignable.contains(name));
+    }
+}
+
+/// The two ends of a `when`, as each branch left them, read while the state after it is built
+/// from the branch point.
+struct Join<'a> {
+    /// The locals declared before the `when`, at the end of the then-block and of the else-block.
+    names: [Vec<(&'a str, Value)>; 2],
+    owners: [Vec<Owner>; 2],
+    /// How many owners the branch point had, and how many loans each had.
+    before: usize,
+    lent: Vec<usize>,
+    /// The branch point's next identity: a number made since means nothing after the join.
+    identity: u32,
+    /// How many locals are joined so far.
+    done: usize,
+    /// By end, the owners a local reached.
+    reached: [Vec<bool>; 2],
+    /// Owners of the branch point that hold one value at both ends.
+    kept: Vec<bool>,
+    /// Owners of the branch point a loan the join keeps is on.
+    loaned: Vec<bool>,
+    /// The owner made for each pair of owners, one from each end, that hold one value.
+    pairs: Vec<([usize; 2], usize)>,
+}
+
+impl Join<'_> {
+    /// Whether the branch point made this loan.
+    fn made_before(&self, loan: LoanRef) -> bool {
+        loan.owner < self.before && (loan.index as usize) < self.lent[loan.owner]
+    }
+
+    /// Whether a value's identity means the same after the join: one the branch point had.
+    fn reusable(&self, value: Value) -> bool {
+        value
+            .identity
+            .is_none_or(|identity| identity < self.identity)
+    }
+
+    /// The owner the join gave the local at `depth`, the place a loan is on. A value holding a
+    /// loan is declared after the place it borrows, so that local is joined already.
+    fn place(&self, names: &[(&str, Value)], depth: usize) -> Result<usize> {
+        let value = names
+            .get(depth)
+            .map(|(_, value)| *value)
+            .filter(|value| depth < self.done && value.available && value.borrow.is_none());
+        value
+            .and_then(|value| value.owner)
+            .ok_or(SourceCheckError::Unsupported)
     }
 }
 
@@ -441,25 +882,24 @@ fn emptied_in_branch(before: &[Owner], end: &[Owner]) -> Option<String> {
     })
 }
 
-/// Whether a handle at the end of a branch borrows the place it borrowed at the branch point:
-/// a place filled whole holds its loan on the new value.
-fn same_loan(
-    before: &[Owner],
-    original: Option<loans::LoanRef>,
-    end: &[Owner],
-    now: Option<loans::LoanRef>,
-) -> bool {
-    let (Some(original), Some(now)) = (original, now) else {
-        return original.is_none() && now.is_none();
-    };
-    let loan = |owners: &[Owner], at: loans::LoanRef| {
-        owners
-            .get(at.owner)
-            .and_then(|owner| owner.lent.get(at.index as usize))
-            .map(|loan| (loan.exclusive, loan.raw, loan.depth, loan.path.clone()))
-    };
-    let first = loan(before, original);
-    first.is_some() && first == loan(end, now)
+/// Whether two values are one: the same number, owner and loan, both full or both empty.
+fn same_value(a: Value, b: Value) -> bool {
+    a.identity == b.identity
+        && a.lower == b.lower
+        && a.upper == b.upper
+        && a.ty == b.ty
+        && a.owner == b.owner
+        && a.borrow == b.borrow
+        && a.available == b.available
+}
+
+/// Whether two types are one, any two numbers counting as one.
+fn same_kind(a: SourceType, b: SourceType) -> bool {
+    a == b
+        || matches!(
+            (a, b),
+            (SourceType::Integer { .. }, SourceType::Integer { .. })
+        )
 }
 
 /// Whether an owner holds what it held at the branch point. A number that was only given an
@@ -481,29 +921,58 @@ fn same_contents(original: &Owner, end: &Owner) -> bool {
             })
 }
 
-/// How deep `holds_handles` looks before it assumes a loan is held.
-const HANDLE_DEPTH: u32 = 8;
+/// How deep a join follows values held inside values.
+const JOIN_DEPTH: u32 = 16;
 
-/// Whether what an owner holds holds a loan, at any depth: forgetting it would let the place
-/// the loan is on go free while the value still borrows it.
-fn holds_handles(owners: &[Owner], owner: usize, depth: u32) -> bool {
+/// Whether what an owner holds can be forgotten without losing track of a value: nothing in it
+/// was moved out, owes an ending of its own, or holds a loan that keeps a place borrowed.
+fn forgettable(owners: &[Owner], owner: usize, depth: u32) -> bool {
     let Some(record) = owners.get(owner) else {
         return false;
     };
-    record.children.iter().any(|child| {
-        child.borrow.is_some()
-            || child
-                .owner
-                .is_some_and(|inner| depth == 0 || holds_handles(owners, inner, depth - 1))
-    })
-}
-
-/// Whether an owner's contents can be forgotten without losing track of a value: nothing in it
-/// was moved out and nothing it holds owes an ending of its own.
-fn settled(owners: &[Owner], owner: &Owner) -> bool {
-    owner.moved.is_empty()
-        && owner
+    record.moved.is_empty()
+        && record
             .children
             .iter()
-            .all(|child| child.owner.is_none_or(|inner| !owners[inner].live))
+            .all(|child| forgettable_value(owners, *child, depth))
+}
+
+fn forgettable_value(owners: &[Owner], value: Value, depth: u32) -> bool {
+    value.borrow.is_none()
+        && value.owner.is_none_or(|inner| {
+            depth > 0
+                && owners.get(inner).is_some_and(|inner| !inner.live)
+                && forgettable(owners, inner, depth - 1)
+        })
+}
+
+/// The slots of an array that both ends hold, each with the two values held there. A slot only
+/// one end holds is read as any value of its type after the join, so what it holds there must be
+/// forgettable.
+fn common_slots(ends: &[Vec<Owner>; 2], owner: usize) -> Option<Vec<(u32, Value, Value)>> {
+    let [x, y] = [&ends[0][owner], &ends[1][owner]];
+    let mut common = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    loop {
+        match (x.slots.get(i).copied(), y.slots.get(j).copied()) {
+            (None, None) => return Some(common),
+            (Some(a), Some(b)) if a == b => {
+                common.push((a, *x.children.get(i)?, *y.children.get(j)?));
+                i += 1;
+                j += 1;
+            }
+            (Some(a), b) if b.is_none_or(|b| a < b) => {
+                if !forgettable_value(&ends[0], *x.children.get(i)?, JOIN_DEPTH) {
+                    return None;
+                }
+                i += 1;
+            }
+            _ => {
+                if !forgettable_value(&ends[1], *y.children.get(j)?, JOIN_DEPTH) {
+                    return None;
+                }
+                j += 1;
+            }
+        }
+    }
 }

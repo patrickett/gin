@@ -136,6 +136,22 @@ fn an_owned_local_is_filled_again_after_it_is_moved() {
     );
 }
 
+/// A value moved from one local into another is owed its ending by the local that holds it, as a
+/// value made for it is; one moved in through a `mut` binding, by the place the binding borrows.
+#[test]
+fn a_value_moved_into_a_local_is_owed_an_ending_by_it() {
+    assert_eq!(
+        check("go():\n    s: make()\n    t: make()\n    t.end\n    t :: s\n    t.end\n"),
+        Ok(())
+    );
+    for body in [
+        "go():\n    s: make()\n    t: make()\n    t.end\n    t :: s\n",
+        "go():\n    y: make()\n    z: make()\n    h mut Token: y\n    h.end\n    h :: z\n",
+    ] {
+        assert_eq!(check(body), Err(SourceCheckError::Unconsumed), "{body}");
+    }
+}
+
 /// The refusal and what it says.
 fn refusal(body: &str) -> (SourceCheckError, String) {
     let text = format!("{PRELUDE}{body}");
@@ -208,6 +224,57 @@ fn a_local_full_after_one_branch_only_is_refused() {
             "{body}"
         );
     }
+}
+
+/// Locals that exchange values inside a branch are both full after the `when`, each holding one
+/// of the values its two ends hold, and each owes that value one ending.
+#[test]
+fn locals_that_exchange_values_in_a_branch_are_full_after_it() {
+    let swap = "    s: Token(n: 2)\n    t: Token(n: 3)\n    when go = 1 then\n        t.end\n        t :: s\n        s :: Token(n: 4)\n";
+    for body in [
+        format!("swap(go in 0 to 1):\n{swap}    s.end\n    t.end\n"),
+        format!("again(go in 0 to 2):\n{swap}    when go = 2 then\n        s.end\n        s :: t\n        t :: make()\n    s.end\n    t.end\n"),
+        "both(go in 0 to 1):\n    s: make()\n    t: make()\n    when go = 1 then\n        t.end\n        t :: s\n    else\n        t.end\n        t :: s\n    t.end\n".to_owned(),
+        format!("spans(go in 0 to 1) in 4 to 7:\n{swap}    k := s.n + t.n\n    s.end\n    t.end\n    k\n"),
+    ] {
+        assert_eq!(check(&body), Ok(()), "{body}");
+    }
+    for (body, error) in [
+        (
+            format!("narrow(go in 0 to 1) in 4 to 6:\n{swap}    k := s.n + t.n\n    s.end\n    t.end\n    k\n"),
+            SourceCheckError::Type,
+        ),
+        (
+            format!("narrow(go in 0 to 1) in 5 to 7:\n{swap}    k := s.n + t.n\n    s.end\n    t.end\n    k\n"),
+            SourceCheckError::Type,
+        ),
+        (
+            format!("leave(go in 0 to 1):\n{swap}    s.end\n"),
+            SourceCheckError::Unconsumed,
+        ),
+        (
+            format!("twice(go in 0 to 1):\n{swap}    s.end\n    t.end\n    t.end\n"),
+            SourceCheckError::UseAfterMove,
+        ),
+        (
+            "both(go in 0 to 1):\n    s: make()\n    t: make()\n    when go = 1 then\n        t.end\n        t :: s\n    else\n        t.end\n        t :: s\n    t.end\n    s.end\n".to_owned(),
+            SourceCheckError::UseAfterMove,
+        ),
+        (
+            "lost(go in 0 to 1):\n    s: make()\n    when go = 1 then\n        k: make()\n    s.end\n".to_owned(),
+            SourceCheckError::Unconsumed,
+        ),
+    ] {
+        assert_eq!(check(&body), Err(error), "{body}");
+    }
+    let (error, detail) = refusal(
+        "half(go in 0 to 1):\n    s: make()\n    t: make()\n    when go = 1 then\n        t.end\n        t :: s\n    t.end\n",
+    );
+    assert_eq!(error, SourceCheckError::Unconsumed);
+    assert_eq!(
+        detail,
+        "`s` holds a value at the end of one branch of this `when` and is empty at the end of the other: both must leave it the same way"
+    );
 }
 
 const EXCHANGE: &str =
