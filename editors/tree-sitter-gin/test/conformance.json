@@ -147,9 +147,9 @@
     "valid": true
   },
   {
-    "name": "proof-bearing results",
+    "name": "a result's claim is not written with thus",
     "source": "check(value Int) Yes thus value = 1 or No: return Yes\n",
-    "valid": true
+    "valid": false
   },
   {
     "name": "constrained and defaulted type parameters",
@@ -162,9 +162,9 @@
     "valid": true
   },
   {
-    "name": "proof operators are contextual",
+    "name": "a claim is not written with thus, == or /=",
     "source": "check(value Int) Yes thus value == 1 and value /= 2 or No: return Yes\n",
-    "valid": true
+    "valid": false
   },
   {
     "name": "removed assembly expression",
@@ -172,14 +172,14 @@
     "valid": false
   },
   {
-    "name": "domain queries and range pattern parameters",
-    "source": "Range(lb to ub) is lb to ub\nRange(lb to ub) has\n    min: lb\n    max: ub\nWord is in Range(-128 to 127)\nWord has\n    lower(): return Range(domain of Self).min\n",
+    "name": "domain queries and range parameters",
+    "source": "Range(lb, ub) is lb to ub\nRange(lb, ub) has\n    min: lb\n    max: ub\nWord is in Range(-128 to 127)\nWord has\n    lower(): return Range(domain of Self).min\n",
     "valid": true
   },
   {
-    "name": "record methods with range elements and destructuring",
+    "name": "record methods with sized elements, loops and destructuring",
     "valid": true,
-    "source": "Packet has Copy and Release\n    values Buffer(Byte)\n\n    --- Copies the input elements.\n    from_values(source [in Byte; count]) Self:\n        values: Buffer.with_capacity(Byte, count as Length)\n        for index in 0 to count\n            values.push(source.[index] as Byte)\n        return Self(values)\n\n    copy(self ref) Self: return Self(values: self.values.copy)\n\n    #infix('+')\n    merge(self own, other own Self) Self:\n        self is Packet(values)\n        other is Packet(values: right)\n        values.append(right)\n        return Self(values)\n\n    append(self mut, other own Self): return self.values.append(other.values)\n\nPrintable has render Packet\n"
+    "source": "Packet has Copy and Release\n    values Buffer(Byte)\n\n    --- Copies the input elements.\n    from_values(source [Byte; count]) Self:\n        values: Buffer.with_capacity(Byte, count as Length)\n        for index in 0 to count do\n            values.push(source.[index] as Byte)\n        return Self(values)\n\n    copy(self ref) Self: return Self(values: self.values.copy)\n\n    #infix('+')\n    merge(self own, other own Self) Self:\n        self is Packet(values)\n        other is Packet(values: right)\n        values.append(right)\n        return Self(values)\n\n    append(self mut, other own Self): return self.values.append(other.values)\n\nPrintable has render Packet\n"
   },
   {
     "name": "private blocks mix fields and methods",
@@ -203,7 +203,7 @@
   },
   {
     "name": "nested loops end on dedent",
-    "source": "run:\n    for index in 0 to 3\n        while ready do\n            observe(index)\n        observe(index)\n    after\n    return\nnext: 1\n",
+    "source": "run:\n    for index in 0 to 3 do\n        while ready do\n            observe(index)\n        observe(index)\n    after\n    return\nnext: 1\n",
     "valid": true
   },
   {
@@ -238,17 +238,17 @@
   },
   {
     "name": "field and parameter refinements",
-    "source": "Storage(x) has\n    capacity Count(x) where capacity * #size(x) <= max_count\n    initialized Count(x) where <= capacity\n    initialize(self mut where self.initialized < self.capacity, index Count(x) where index = self.initialized, value own x): return thus self.initialized = index + 1\n",
+    "source": "Storage(x) has\n    capacity Count(x) where capacity * #size(x) <= max_count\n    initialized Count(x) where <= capacity\n    initialize(self mut where self.initialized < self.capacity, index Count(x) where index = self.initialized, value own x) where self.initialized :: index + 1: return\n",
     "valid": true
   },
   {
     "name": "shorthand binding refinements",
-    "source": "value is >= 0 and not = 5 and < 100: 2\npositive Int and > 0: 2\n",
+    "source": "value is >= 0 and < 100: 2\npositive Int and > 0: 2\n",
     "valid": true
   },
   {
     "name": "named payload result contracts",
-    "source": "reserve(c Count(x)) storage Allocation(x) thus storage.initialized_count = 0 and storage.capacity_count >= c or AllocError: return OutOfMemory\n",
+    "source": "reserve(c Count(x)) storage Allocation(x) where storage.initialized_count = 0, storage.capacity_count >= c: return OutOfMemory\n",
     "valid": true
   },
   {
@@ -267,14 +267,14 @@
     "valid": true
   },
   {
-    "name": "slice borrows",
+    "name": "a slice is not borrowed with ref or mut written before it",
     "source": "borrow(source, start, count): return ref source.[start; count]\nborrow_mut(source, count): return mut source.[0; count]\n",
-    "valid": true
+    "valid": false
   },
   {
-    "name": "standalone method definitions",
+    "name": "a method is not defined apart from its type",
     "source": "Copy.release(self):\n    return\nBox(x).release(self): return\n",
-    "valid": true
+    "valid": false
   },
   {
     "name": "bare inline returns preserve following declarations",
@@ -307,9 +307,9 @@
     "valid": true
   },
   {
-    "name": "removed empty value",
+    "name": "the empty value",
     "source": "value: ()\n",
-    "valid": false
+    "valid": true
   },
   {
     "name": "unsupported parameter type union",

@@ -1,0 +1,56 @@
+==================
+extern is a keyword, not a name
+:error
+==================
+
+extern: 1
+
+---
+
+==================
+continue is a keyword, not a name
+:error
+==================
+
+continue: 1
+
+---
+
+==================
+break is a keyword no statement takes
+:error
+==================
+
+run(values [Word; 4]):
+    for value in values do
+        break
+    return
+
+---
+
+==================
+loop is a keyword, not a name
+:error
+==================
+
+loop: 1
+
+---
+
+==================
+if is a keyword, not a name
+:error
+==================
+
+if: 1
+
+---
+
+==================
+of is a keyword, not a name
+:error
+==================
+
+of: 1
+
+---

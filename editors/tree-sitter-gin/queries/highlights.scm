@@ -97,7 +97,7 @@
     "ref"
     "mut"
     "own"
-
+    "end"
 ] @keyword.modifier
 "is" @keyword.operator
 "or" @keyword.operator
@@ -137,6 +137,7 @@
 ":=" @operator
 ":" @operator
 "::" @operator
+["+:" "-:" "*:" "/:" "%:" "&:" "|:" "^:" "<<:" ">>:"] @operator
 
 ; Punctuation
 "(" @punctuation.bracket
@@ -157,12 +158,7 @@
 ";" @punctuation.delimiter
 "?" @operator
 
-((identifier) @keyword
-  (#any-of? @keyword "break" "continue" "of"))
-
 (interpolation "\\(" @punctuation.special ")" @punctuation.special)
 
-"thus" @keyword
+["extern" "continue" "break" "loop" "if" "thus"] @keyword
 "where" @keyword
-"==" @operator
-"/=" @operator

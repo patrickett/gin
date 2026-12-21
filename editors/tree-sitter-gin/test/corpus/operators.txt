@@ -1,0 +1,103 @@
+==================
+operators bind as the source parser binds them
+==================
+
+area: width + height * depth
+scaled: base + offset as Word
+first: deref values.[0] + 1
+masked: flags & mask | bits << 2
+check: low < high + 1 and high <= limit or done
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (binary_expression
+      (identifier)
+      (binary_expression
+        (identifier)
+        (identifier))))
+  (bind_statement
+    (identifier)
+    (binary_expression
+      (identifier)
+      (cast_expression
+        (identifier)
+        (tag
+          (type_identifier)))))
+  (bind_statement
+    (identifier)
+    (binary_expression
+      (unary_expression
+        (index_expression
+          (identifier)
+          (literal
+            (number))))
+      (literal
+        (number))))
+  (bind_statement
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (identifier)
+        (identifier))
+      (binary_expression
+        (identifier)
+        (literal
+          (number)))))
+  (bind_statement
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (binary_expression
+          (identifier)
+          (binary_expression
+            (identifier)
+            (literal
+              (number))))
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (identifier))))
+
+==================
+a sum alone on a line stays a sum; a compound assignment is written together
+==================
+
+total(a Word, b Word) Word:
+    sum: a
+    sum +: b
+    sum <<: 1
+    a + b
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (tag
+          (type_identifier)))
+      (parameter
+        (identifier)
+        (tag
+          (type_identifier))))
+    (tag
+      (type_identifier))
+    (block_body
+      (bind_statement
+        (identifier)
+        (identifier))
+      (bind_statement
+        (identifier)
+        (identifier))
+      (bind_statement
+        (identifier)
+        (literal
+          (number)))
+      (binary_expression
+        (identifier)
+        (identifier)))))

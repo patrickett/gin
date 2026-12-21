@@ -1,14 +1,14 @@
 ==================
-Record methods with range elements and destructuring
+Record methods with sized elements, loops and destructuring
 ==================
 
 Packet has Copy and Release
     values Buffer(Byte)
 
     --- Copies the input elements.
-    from_values(source [in Byte; count]) Self:
+    from_values(source [Byte; count]) Self:
         values: Buffer.with_capacity(Byte, count as Length)
-        for index in 0 to count
+        for index in 0 to count do
             values.push(source.[index] as Byte)
         return Self(values)
 
@@ -50,9 +50,8 @@ Printable has render Packet
           (parameter
             (identifier)
             (sequence_type
-              (in_range_type
-                (tag
-                  (type_identifier)))
+              (tag
+                (type_identifier))
               (identifier))))
         (tag
           (self_type))
@@ -71,8 +70,7 @@ Printable has render Packet
                     (tag
                       (type_identifier))))))
             (for_expression
-              (pattern
-                (identifier))
+              (identifier)
               (range_expression
                 (literal
                   (number))

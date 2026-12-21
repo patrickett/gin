@@ -7,7 +7,7 @@
 enum TokenType {
   NEWLINE, UNTERMINATED_STRING, ERROR_RECOVERY, INDENT, DEDENT,
   PRIVATE_INDENT,
-  RETURN_END, WHEN_ARM_END, EMPTY_HAS_END, CALL_OPEN,
+  LINE_END, WHEN_ARM_END, EMPTY_HAS_END, CALL_OPEN, RETIRED,
 };
 
 enum { INDENT_DEPTH_MAX = 128 };
@@ -102,8 +102,8 @@ bool tree_sitter_gin_external_scanner_scan(void *payload, TSLexer *lexer,
   }
 
   const unsigned current = scanner->indents[scanner->depth - 1];
-  if (valid_symbols[RETURN_END] && (newline || lexer->eof(lexer))) {
-    lexer->result_symbol = RETURN_END;
+  if (valid_symbols[LINE_END] && (newline || lexer->eof(lexer))) {
+    lexer->result_symbol = LINE_END;
     return true;
   }
   if (valid_symbols[EMPTY_HAS_END] && (newline || lexer->eof(lexer)) &&

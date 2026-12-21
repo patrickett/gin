@@ -142,7 +142,7 @@ fn ranges_use_to_in_declarations_expressions_and_proofs() {
         "Byte is in 0 to 255\n",
         "Window is -10 to 10\n",
         "values := low to max\n",
-        "check(value) True thus value in low to max: return True\n",
+        "check(value Word where in low to max) True: return True\n",
     ] {
         let tree = parser.parse(source, None).unwrap();
         assert!(!tree.root_node().has_error(), "{source}");
@@ -288,7 +288,7 @@ fn indented_returns_and_dedented_loops_preserve_sibling_functions() {
     let mut parser = parser();
     for source in [
         "first Int:\n    return 1\nsecond Int:\n    return 2\n",
-        "run:\n    for index in 0 to 3\n        observe(index)\n    after\n    return\nnext: 1\n",
+        "run:\n    for index in 0 to 3 do\n        observe(index)\n    after\n    return\nnext: 1\n",
         "run:\n    while ready do\n        when done then\n            return 1\n        observe\n    return 0\nnext: 1\n",
         "run:\n    when ready then\n        when done then\n            return 1\n        return 2\n    return 3\n",
         "run Int:\n    when ready then\n        observe\n    return 1\n",

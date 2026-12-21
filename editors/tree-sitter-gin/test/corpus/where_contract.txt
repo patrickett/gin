@@ -16,9 +16,11 @@ reset(x mut in 0 to 9) where x :: 0:
         type: (tag
           (reference_type
             type: (in_range_type
-              (range_type
-                (number)
-                (number)))))))
+              domain: (range_expression
+                start: (literal
+                  (number))
+                end: (literal
+                  (number))))))))
     (where_clause
       place: (identifier)
       value: (literal
@@ -28,4 +30,79 @@ reset(x mut in 0 to 9) where x :: 0:
         name: (identifier)
         value: (literal
           (number)))
+      (return_statement))))
+
+==================
+a field's or a parameter's claim is any comparison
+==================
+
+Region has
+    address Address
+    length Address where address + length <= Address.max
+Slot(element) has
+    address Pointer(element) where address + #size(element) <= Address.max
+fill(at Word, n Word where at + n <= 9):
+    return
+
+---
+
+(source_file
+  (declare_statement
+    (type_identifier)
+    (decl_member_list
+      (record_field
+        (identifier)
+        (tag
+          (type_identifier)))
+      (record_field
+        (identifier)
+        (tag
+          (type_identifier))
+        (refinement
+          (binary_expression
+            (binary_expression
+              (identifier)
+              (identifier))
+            (member_expression
+              (type_identifier)
+              (identifier)))))))
+  (declare_statement
+    (type_identifier)
+    (declaration_parameters
+      (type_variable))
+    (decl_member_list
+      (record_field
+        (identifier)
+        (tag
+          (type_application
+            (type_identifier)
+            (type_variable)))
+        (refinement
+          (binary_expression
+            (binary_expression
+              (identifier)
+              (compile_time_query
+                (type_variable)))
+            (member_expression
+              (type_identifier)
+              (identifier)))))))
+  (bind_statement
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (tag
+          (type_identifier)))
+      (parameter
+        (identifier)
+        (tag
+          (type_identifier))
+        (refinement
+          (binary_expression
+            (binary_expression
+              (identifier)
+              (identifier))
+            (literal
+              (number))))))
+    (block_body
       (return_statement))))

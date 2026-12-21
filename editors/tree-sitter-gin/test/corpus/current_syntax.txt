@@ -5,7 +5,7 @@ field and parameter refinements
 Storage(x) has
     capacity Count(x) where capacity * #size(x) <= max_count
     initialized Count(x) where <= capacity
-    initialize(self mut where self.initialized < self.capacity, index Count(x) where index = self.initialized, value own x): return thus self.initialized = index + 1
+    initialize(self mut where self.initialized < self.capacity, index Count(x) where index = self.initialized, value own x) where self.initialized :: index + 1: return
 
 ---
 
@@ -22,13 +22,12 @@ Storage(x) has
             (type_identifier)
             (type_variable)))
         (refinement
-          (proof_proposition
-            (proof_relation
-              (proof_arithmetic
-                (identifier)
-                (compile_time_query
-                  (type_variable)))
-              (identifier)))))
+          (binary_expression
+            (binary_expression
+              (identifier)
+              (compile_time_query
+                (type_variable)))
+            (identifier))))
       (record_field
         (identifier)
         (tag
@@ -44,12 +43,13 @@ Storage(x) has
           (parameter
             (self_parameter)
             (refinement
-              (proof_proposition
-                (proof_relation
-                  (proof_member
-                    (identifier))
-                  (proof_member
-                    (identifier))))))
+              (binary_expression
+                (member_expression
+                  (self_expression)
+                  (identifier))
+                (member_expression
+                  (self_expression)
+                  (identifier)))))
           (parameter
             (identifier)
             (tag
@@ -57,29 +57,30 @@ Storage(x) has
                 (type_identifier)
                 (type_variable)))
             (refinement
-              (proof_proposition
-                (proof_relation
-                  (identifier)
-                  (proof_member
-                    (identifier))))))
+              (binary_expression
+                (identifier)
+                (member_expression
+                  (self_expression)
+                  (identifier)))))
           (parameter
             (identifier)
             (type_variable)))
+        (where_clause
+          (member_expression
+            (self_expression)
+            (identifier))
+          (binary_expression
+            (identifier)
+            (literal
+              (number))))
         (member_default
-          (return_statement
-            (proof_proposition
-              (proof_relation
-                (proof_member
-                  (identifier))
-                (proof_arithmetic
-                  (identifier)
-                  (number))))))))))
+          (return_statement))))))
 
 ==================
 shorthand binding refinements
 ==================
 
-value is >= 0 and not = 5 and < 100: 2
+value is >= 0 and < 100: 2
 positive Int and > 0: 2
 
 ---
@@ -89,12 +90,11 @@ positive Int and > 0: 2
     (identifier)
     (proposition_type
       (predicate
-        (number)))
-    (refinement
+        (literal
+          (number)))
       (predicate
-        (number))
-      (predicate
-        (number)))
+        (literal
+          (number))))
     (literal
       (number)))
   (bind_statement
@@ -103,7 +103,8 @@ positive Int and > 0: 2
       (type_identifier))
     (refinement
       (predicate
-        (number)))
+        (literal
+          (number))))
     (literal
       (number))))
 
@@ -111,7 +112,7 @@ positive Int and > 0: 2
 named payload result contracts
 ==================
 
-reserve(c Count(x)) storage Allocation(x) thus storage.initialized_count = 0 and storage.capacity_count >= c or AllocError: return OutOfMemory
+reserve(c Count(x)) storage Allocation(x) where storage.initialized_count = 0, storage.capacity_count >= c: return OutOfMemory
 
 ---
 
@@ -128,27 +129,22 @@ reserve(c Count(x)) storage Allocation(x) thus storage.initialized_count = 0 and
     (named_results
       (named_result
         (identifier)
-        (type_union
-          (proof_result_type
-            (tag
-              (type_application
-                (type_identifier)
-                (type_variable)))
-            (proof_proposition
-              (proof_proposition
-                (proof_relation
-                  (proof_member
-                    (identifier)
-                    (identifier))
-                  (number)))
-              (proof_proposition
-                (proof_relation
-                  (proof_member
-                    (identifier)
-                    (identifier))
-                  (identifier)))))
-          (tag
-            (type_identifier)))))
+        (tag
+          (type_application
+            (type_identifier)
+            (type_variable)))))
+    (where_clause
+      (binary_expression
+        (member_expression
+          (identifier)
+          (identifier))
+        (literal
+          (number)))
+      (binary_expression
+        (member_expression
+          (identifier)
+          (identifier))
+        (identifier)))
     (return_statement
       (type_identifier))))
 
@@ -312,37 +308,23 @@ borrow_mut(source, count): return source.[0; count]
         (identifier)))))
 
 ==================
-standalone method definitions
+a method is not defined apart from its type
+:error
 ==================
 
 Copy.release(self):
     return
-Box(x).release(self): return
 
 ---
 
-(source_file
-  (method_bind_statement
-    (tag
-      (type_identifier))
-    (bind_statement
-      (identifier)
-      (parameters
-        (parameter
-          (self_parameter)))
-      (block_body
-        (return_statement))))
-  (method_bind_statement
-    (tag
-      (type_application
-        (type_identifier)
-        (type_variable)))
-    (bind_statement
-      (identifier)
-      (parameters
-        (parameter
-          (self_parameter)))
-      (return_statement))))
+==================
+a method of an applied type is not defined apart from it
+:error
+==================
+
+Box(x).release(self): return
+
+---
 
 ==================
 bare inline returns preserve following declarations
@@ -505,8 +487,7 @@ choose(value): return when value is in Byte then 1 else 0
           (identifier)
           (is_pattern
             (in_range_type
-              (tag
-                (type_identifier)))))
+              (type_identifier))))
         (literal
           (number))
         (when_else_arm
@@ -535,3 +516,36 @@ Storage has
     capacity Count and capacity <= 9
 
 ---
+
+==================
+the empty value
+==================
+
+skip(words [Word; 4]):
+    for word in words do
+        ()
+    nothing: ()
+    return
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (sequence_type
+          (tag
+            (type_identifier))
+          (literal
+            (number)))))
+    (block_body
+      (for_expression
+        (identifier)
+        (identifier)
+        (unit_type))
+      (bind_statement
+        (identifier)
+        (unit_type))
+      (return_statement))))

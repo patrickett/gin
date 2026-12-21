@@ -72,50 +72,14 @@ Allocator has
               (type_identifier))))))))
 
 ================================================================================
-composed interface with qualified methods
+a trait's method is not named through the trait
+:error
 ================================================================================
 
 Combined has TraitA and TraitB
     TraitA.run(self ref) Int := return 1
-    TraitB.run(self ref) Int := return 2
 
 ---
-
-(source_file
-  (declare_statement
-    name: (type_identifier)
-    (trait_composition
-      trait: (tag
-        (type_identifier))
-      trait: (tag
-        (type_identifier)))
-    (decl_member_list
-      (record_signature
-        (qualified_member_name
-          trait: (type_identifier)
-          name: (identifier))
-        (parameters
-          (parameter
-            name: (self_parameter)))
-        return_type: (tag
-          (type_identifier))
-        (member_default
-          value: (return_statement
-            (literal
-              (number)))))
-      (record_signature
-        (qualified_member_name
-          trait: (type_identifier)
-          name: (identifier))
-        (parameters
-          (parameter
-            name: (self_parameter)))
-        return_type: (tag
-          (type_identifier))
-        (member_default
-          value: (return_statement
-            (literal
-              (number))))))))
 
 ================================================================================
 declare union
@@ -465,12 +429,12 @@ Widget has
             (identifier)))))))
 
 ================================================================================
-qualified trait members
+members of a type that provides a trait
 ================================================================================
 
 Bool has ToString
-    ToString.to_string: 'true'
-    ToString.format(self) Str := return 'true'
+    to_string: 'true'
+    format(self) Str := return 'true'
 
 ---
 
@@ -482,16 +446,12 @@ Bool has ToString
         (type_identifier)))
     (decl_member_list
       (record_property
-        (qualified_member_name
-          (type_identifier)
-          (identifier))
+        (identifier)
         (field_default
           (literal
             (string))))
       (record_signature
-        (qualified_member_name
-          (type_identifier)
-          (identifier))
+        (identifier)
         (parameters
           (parameter
             (self_parameter)))
@@ -714,15 +674,15 @@ power_up(entity ref{entities} Entity, ring mut{entities.rings.items} Ring): retu
         (number)))))
 
 ================================================================================
-integer domain annotations
+domain annotations
 ================================================================================
 
 Word is in -128 to 127
-identity(value is in Word) is in Word: return value
+identity(value in Word) in Word: return value
 Word has
     subtract(self, rhs Self) Self:
-        left is in Self: self
-        right is in Self: rhs
+        left in Self: self
+        right in Self: rhs
         return (left - right) as Self
 
 ---
@@ -731,20 +691,21 @@ Word has
   (declare_statement
     (type_identifier)
     (in_range_type
-      (range_type
-        (number)
-        (number))))
+      (range_expression
+        (unary_expression
+          (literal
+            (number)))
+        (literal
+          (number)))))
   (bind_statement
     (identifier)
     (parameters
       (parameter
         (identifier)
-        (integer_domain_type
-          (tag
-            (type_identifier)))))
-    (integer_domain_type
-      (tag
-        (type_identifier)))
+        (in_range_type
+          (type_identifier))))
+    (in_range_type
+      (type_identifier))
     (return_statement
       (identifier)))
   (declare_statement
@@ -765,15 +726,13 @@ Word has
           (block_body
             (bind_statement
               (identifier)
-              (integer_domain_type
-                (tag
-                  (self_type)))
+              (in_range_type
+                (self_type))
               (self_expression))
             (bind_statement
               (identifier)
-              (integer_domain_type
-                (tag
-                  (self_type)))
+              (in_range_type
+                (self_type))
               (identifier))
             (return_statement
               (cast_expression
@@ -787,15 +746,16 @@ Word has
 ==================
 generic operator traits and default methods
 ==================
+
 Div(result) has
     #infix('/'), #inline
     divide(self, rhs Self) result
 Copy has
     copy(value ref Self) Self:
-        bits is in Self: value
+        bits in Self: value
         return bits as Self
 Word has Div(Outcome) and Copy
-    divide(self is in Self, rhs is in Self): return self / rhs
+    divide(self in Self, rhs in Self): return self / rhs
 
 ---
 
@@ -840,9 +800,8 @@ Word has Div(Outcome) and Copy
           (block_body
             (bind_statement
               (identifier)
-              (integer_domain_type
-                (tag
-                  (self_type)))
+              (in_range_type
+                (self_type))
               (identifier))
             (return_statement
               (cast_expression
@@ -865,14 +824,12 @@ Word has Div(Outcome) and Copy
         (parameters
           (parameter
             (self_parameter)
-            (integer_domain_type
-              (tag
-                (self_type))))
+            (in_range_type
+              (self_type)))
           (parameter
             (identifier)
-            (integer_domain_type
-              (tag
-                (self_type)))))
+            (in_range_type
+              (self_type))))
         (member_default
           (return_statement
             (binary_expression
@@ -908,11 +865,11 @@ run(value Word) Word: return #emit(code, Inputs(value: value))
               value: (identifier))))))))
 
 ==================
-range patterns and domain queries
+range parameters and domain queries
 ==================
 
-Range(lb to ub) is lb to ub
-Range(lb to ub) has
+Range(lb, ub) is lb to ub
+Range(lb, ub) has
     min: lb
     max: ub
 Word is in Range(-128 to 127)
@@ -925,18 +882,16 @@ Word has
   (declare_statement
     (type_identifier)
     (declaration_parameters
-      (range_parameter
-        (identifier)
-        (identifier)))
+      (type_variable)
+      (type_variable))
     (range_type
       (identifier)
       (identifier)))
   (declare_statement
     (type_identifier)
     (declaration_parameters
-      (range_parameter
-        (identifier)
-        (identifier)))
+      (type_variable)
+      (type_variable))
     (decl_member_list
       (record_property
         (identifier)
@@ -949,9 +904,9 @@ Word has
   (declare_statement
     (type_identifier)
     (in_range_type
-      (tag
-        (type_application
-          (type_identifier)
+      (call_expression
+        (type_identifier)
+        (argument_list
           (range_expression
             (unary_expression
               (literal
@@ -986,3 +941,44 @@ Player has ()
   (declare_statement
     name: (type_identifier)
     (empty_member_list)))
+
+==================
+a parameter the call ends
+==================
+
+Process has
+    count Word
+    exit(self end, status Word):
+        self is Process(count)
+        exit(status)
+
+---
+
+(source_file
+  (declare_statement
+    (type_identifier)
+    (decl_member_list
+      (record_field
+        (identifier)
+        (tag
+          (type_identifier)))
+      (record_signature
+        (identifier)
+        (parameters
+          (parameter
+            (self_parameter))
+          (parameter
+            (identifier)
+            (tag
+              (type_identifier))))
+        (member_default
+          (block_body
+            (destructure_statement
+              (self_expression)
+              (type_identifier)
+              (argument_list
+                (identifier)))
+            (call_expression
+              (identifier)
+              (argument_list
+                (identifier)))))))))

@@ -94,3 +94,29 @@ Factory has
           (return_statement
             (literal
               (number))))))))
+
+==================
+a type declared as a sequence
+==================
+
+Byte is in 0 to 255
+Bytes is [Byte; 4]
+
+---
+
+(source_file
+  (declare_statement
+    (type_identifier)
+    (in_range_type
+      (range_expression
+        (literal
+          (number))
+        (literal
+          (number)))))
+  (declare_statement
+    (type_identifier)
+    (sequence_type
+      (tag
+        (type_identifier))
+      (literal
+        (number)))))

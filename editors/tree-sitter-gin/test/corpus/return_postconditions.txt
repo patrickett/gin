@@ -1,14 +1,32 @@
 ==================
-Return postconditions
+a return carries no claim
+:error
 ==================
 
-less(left ref is in 0 to 255, right is in 0 to 255):
-    when left < right is True then
-      return True thus left < right
-    return False thus left >= right
+less(left in 0 to 255, right in 0 to 255):
+    return True thus left < right
+
+---
+
+==================
+a bare return carries no claim
+:error
+==================
 
 clear(region mut Region):
   return thus region.initialized_count = 0
+
+---
+
+==================
+claims on a result are written in the header
+==================
+
+less(left in 0 to 255, right in 0 to 255) Bool where left < right:
+    return True
+
+clear(region mut Region) where region.initialized_count = 0:
+  return
 
 ---
 
@@ -18,40 +36,29 @@ clear(region mut Region):
     (parameters
       (parameter
         (identifier)
-        (tag
-          (reference_type
-            (integer_domain_type
-              (range_type
-                (number)
-                (number))))))
+        (in_range_type
+          (range_expression
+            (literal
+              (number))
+            (literal
+              (number)))))
       (parameter
         (identifier)
-        (integer_domain_type
-          (range_type
-            (number)
-            (number)))))
+        (in_range_type
+          (range_expression
+            (literal
+              (number))
+            (literal
+              (number))))))
+    (tag
+      (type_identifier))
+    (where_clause
+      (binary_expression
+        (identifier)
+        (identifier)))
     (block_body
-      (when_expression
-        (is_condition
-          (binary_expression
-            (identifier)
-            (identifier))
-          (is_pattern
-            (tag
-              (type_identifier))))
-        (block_body
-          (return_statement
-            (type_identifier)
-            (proof_proposition
-              (proof_relation
-                (identifier)
-                (identifier))))))
       (return_statement
-        (type_identifier)
-        (proof_proposition
-          (proof_relation
-            (identifier)
-            (identifier))))))
+        (type_identifier))))
   (bind_statement
     (identifier)
     (parameters
@@ -61,11 +68,21 @@ clear(region mut Region):
           (reference_type
             (tag
               (type_identifier))))))
+    (where_clause
+      (binary_expression
+        (member_expression
+          (identifier)
+          (identifier))
+        (literal
+          (number))))
     (block_body
-      (return_statement
-        (proof_proposition
-          (proof_relation
-            (proof_member
-              (identifier)
-              (identifier))
-            (number)))))))
+      (return_statement))))
+
+==================
+a result's claim follows where, not thus
+:error
+==================
+
+less(left Word, right Word) Bool thus left < right: True
+
+---

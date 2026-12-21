@@ -1,0 +1,152 @@
+==================
+a value bound in the domain of its type
+==================
+
+Add has
+    add(self, rhs Self) Self or ArithmeticFailure.Overflow:
+        a in domain of Self: self
+        b in domain of Self: rhs
+        sum: a + b
+        when sum is in domain of Self
+            then sum as Self
+            else ArithmeticFailure.Overflow
+
+---
+
+(source_file
+  (declare_statement
+    (type_identifier)
+    (decl_member_list
+      (record_signature
+        (identifier)
+        (parameters
+          (parameter
+            (self_parameter))
+          (parameter
+            (identifier)
+            (tag
+              (self_type))))
+        (type_union
+          (tag
+            (self_type))
+          (tag
+            (qualified_tag
+              (type_identifier)
+              (type_identifier))))
+        (member_default
+          (block_body
+            (bind_statement
+              (identifier)
+              (in_range_type
+                (domain_expression
+                  (self_type)))
+              (self_expression))
+            (bind_statement
+              (identifier)
+              (in_range_type
+                (domain_expression
+                  (self_type)))
+              (identifier))
+            (bind_statement
+              (identifier)
+              (binary_expression
+                (identifier)
+                (identifier)))
+            (when_expression
+              (is_condition
+                (identifier)
+                (is_pattern
+                  (in_range_type
+                    (domain_expression
+                      (self_type)))))
+              (cast_expression
+                (identifier)
+                (tag
+                  (self_type)))
+              (when_else_arm
+                (member_expression
+                  (type_identifier)
+                  (type_identifier))))))))))
+
+==================
+a case arm binds a value in a range
+==================
+
+digit(n Word) Word:
+    when n is
+        k in 0 to 9 then k
+        else 10
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (tag
+          (type_identifier))))
+    (tag
+      (type_identifier))
+    (block_body
+      (when_expression
+        (identifier)
+        (when_pattern_arm
+          (is_pattern
+            (identifier)
+            (in_range_type
+              (range_expression
+                (literal
+                  (number))
+                (literal
+                  (number)))))
+          (identifier))
+        (when_else_arm
+          (literal
+            (number)))))))
+
+==================
+a parameter's domain is written with in, not is in
+:error
+==================
+
+identity(value is in Word): return value
+
+---
+
+==================
+a result's domain is written with in, not is in
+:error
+==================
+
+identity(value in Word) is in Word: return value
+
+---
+
+==================
+a membership test is written with is in
+:error
+==================
+
+member(value in 0 to 255): return when value in 0 to 15 then 1 else 0
+
+---
+
+==================
+range parameters are names, not a range
+:error
+==================
+
+Range(lb to ub) is lb to ub
+
+---
+
+==================
+a sequence holds a type, not a domain
+:error
+==================
+
+from_values(source [in Byte; count]): return
+
+---

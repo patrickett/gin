@@ -1,0 +1,139 @@
+==================
+a loop's block follows do
+==================
+
+total(values [Word; 4]) Word:
+    sum: 0
+    for value in values do
+        sum :: sum + value
+    n: sum
+    while n > 10 do
+        n -: 1
+    n
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (sequence_type
+          (tag
+            (type_identifier))
+          (literal
+            (number)))))
+    (tag
+      (type_identifier))
+    (block_body
+      (bind_statement
+        (identifier)
+        (literal
+          (number)))
+      (for_expression
+        (identifier)
+        (identifier)
+        (bind_statement
+          (identifier)
+          (binary_expression
+            (identifier)
+            (identifier))))
+      (bind_statement
+        (identifier)
+        (identifier))
+      (while_expression
+        (numeric_condition
+          (identifier)
+          (literal
+            (number)))
+        (bind_statement
+          (identifier)
+          (literal
+            (number))))
+      (identifier))))
+
+==================
+a loop's invariant follows where, before do
+==================
+
+sum_to(n Word) Word:
+    total: 0
+    for k in 0 to n - 1 where total >= 0 do
+        total +: k
+    while total > 10 where total >= 0 do
+        total -: 1
+    total
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (tag
+          (type_identifier))))
+    (tag
+      (type_identifier))
+    (block_body
+      (bind_statement
+        (identifier)
+        (literal
+          (number)))
+      (for_expression
+        (identifier)
+        (range_expression
+          (literal
+            (number))
+          (binary_expression
+            (identifier)
+            (literal
+              (number))))
+        (numeric_condition
+          (identifier)
+          (literal
+            (number)))
+        (bind_statement
+          (identifier)
+          (identifier)))
+      (while_expression
+        (numeric_condition
+          (identifier)
+          (literal
+            (number)))
+        (numeric_condition
+          (identifier)
+          (literal
+            (number)))
+        (bind_statement
+          (identifier)
+          (literal
+            (number))))
+      (identifier))))
+
+==================
+a for loop without do
+:error
+==================
+
+sum_to(n Word) Word:
+    total: 0
+    for k in 0 to n - 1
+        total +: k
+    total
+
+---
+
+==================
+a while loop without do
+:error
+==================
+
+count_down(n mut Word):
+    while n > 0
+        n -: 1
+    return
+
+---

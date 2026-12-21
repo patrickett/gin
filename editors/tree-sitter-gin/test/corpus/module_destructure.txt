@@ -44,9 +44,11 @@ run() in 0 to 9: app.math.double(lib.util.five())
     name: (identifier)
     (parameters)
     return_type: (in_range_type
-      (range_type
-        (number)
-        (number)))
+      domain: (range_expression
+        start: (literal
+          (number))
+        end: (literal
+          (number))))
     value: (call_expression
       function: (member_expression
         base: (member_expression
@@ -83,9 +85,11 @@ f(p Pair) in 0 to 9:
         type: (tag
           (type_identifier))))
     return_type: (in_range_type
-      (range_type
-        (number)
-        (number)))
+      domain: (range_expression
+        start: (literal
+          (number))
+        end: (literal
+          (number))))
     value: (block_body
       (destructure_statement
         value: (identifier)
@@ -158,9 +162,11 @@ f(slot Slot) in 0 to 9:
         (tag
           (type_identifier))))
     (in_range_type
-      (range_type
-        (number)
-        (number)))
+      (range_expression
+        (literal
+          (number))
+        (literal
+          (number))))
     (block_body
       (destructure_statement
         (identifier)

@@ -1,0 +1,117 @@
+==================
+a function's type follows as
+==================
+
+exit: import('os.darwin.exit', 'exit', '-lSystem') as (status Word)
+argument_count_place: import('os.darwin.argument_count_place', '_NSGetArgc', '-lSystem') as () Address
+write: import('os.darwin.write', 'write', '-lSystem')
+    as (file Word, address Word, length Word) Word
+next: 1
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (cast_expression
+      (call_expression
+        (identifier)
+        (argument_list
+          (literal
+            (string))
+          (literal
+            (string))
+          (literal
+            (string))))
+      (function_type
+        (parameters
+          (parameter
+            (identifier)
+            (tag
+              (type_identifier)))))))
+  (bind_statement
+    (identifier)
+    (cast_expression
+      (call_expression
+        (identifier)
+        (argument_list
+          (literal
+            (string))
+          (literal
+            (string))
+          (literal
+            (string))))
+      (function_type
+        (parameters)
+        (tag
+          (type_identifier)))))
+  (bind_statement
+    (identifier)
+    (cast_expression
+      (call_expression
+        (identifier)
+        (argument_list
+          (literal
+            (string))
+          (literal
+            (string))
+          (literal
+            (string))))
+      (function_type
+        (parameters
+          (parameter
+            (identifier)
+            (tag
+              (type_identifier)))
+          (parameter
+            (identifier)
+            (tag
+              (type_identifier)))
+          (parameter
+            (identifier)
+            (tag
+              (type_identifier))))
+        (tag
+          (type_identifier)))))
+  (bind_statement
+    (identifier)
+    (literal
+      (number))))
+
+==================
+a cast to a loan of a sequence, read through deref
+==================
+
+first(place Address) Word:
+    counts := place as ref [Word; 1]
+    deref counts.[0]
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (tag
+          (type_identifier))))
+    (tag
+      (type_identifier))
+    (block_body
+      (bind_statement
+        (identifier)
+        (cast_expression
+          (identifier)
+          (tag
+            (reference_type
+              (sequence_type
+                (tag
+                  (type_identifier))
+                (literal
+                  (number)))))))
+      (unary_expression
+        (index_expression
+          (identifier)
+          (literal
+            (number)))))))

@@ -2,13 +2,13 @@
 Numeric predicates and membership guards
 ==================
 
-choose(value is in 0 to 255): return when value >= 0 and value < 16 then 1 else 0
-member(value is in 0 to 255): return when value in 0 to 15 then 1 else 0
-check(value is in 0 to 255):
+choose(value in 0 to 255): return when value >= 0 and value < 16 then 1 else 0
+member(value in 0 to 255): return when value is in 0 to 15 then 1 else 0
+check(value in 0 to 255):
     when value = 3 then
       return 1
     return 0
-repeat(value mut is in 0 to 255):
+repeat(value mut in 0 to 255):
     while value < 16 do
         value :: 16
     return
@@ -21,10 +21,12 @@ repeat(value mut is in 0 to 255):
     (parameters
       (parameter
         (identifier)
-        (integer_domain_type
-          (range_type
-            (number)
-            (number)))))
+        (in_range_type
+          (range_expression
+            (literal
+              (number))
+            (literal
+              (number))))))
     (return_statement
       (when_expression
         (logical_condition
@@ -46,19 +48,23 @@ repeat(value mut is in 0 to 255):
     (parameters
       (parameter
         (identifier)
-        (integer_domain_type
-          (range_type
-            (number)
-            (number)))))
-    (return_statement
-      (when_expression
-        (membership_condition
-          (identifier)
+        (in_range_type
           (range_expression
             (literal
               (number))
             (literal
-              (number))))
+              (number))))))
+    (return_statement
+      (when_expression
+        (is_condition
+          (identifier)
+          (is_pattern
+            (in_range_type
+              (range_expression
+                (literal
+                  (number))
+                (literal
+                  (number))))))
         (literal
           (number))
         (when_else_arm
@@ -69,10 +75,12 @@ repeat(value mut is in 0 to 255):
     (parameters
       (parameter
         (identifier)
-        (integer_domain_type
-          (range_type
-            (number)
-            (number)))))
+        (in_range_type
+          (range_expression
+            (literal
+              (number))
+            (literal
+              (number))))))
     (block_body
       (when_expression
         (numeric_condition
@@ -93,10 +101,12 @@ repeat(value mut is in 0 to 255):
         (identifier)
         (tag
           (reference_type
-            (integer_domain_type
-              (range_type
-                (number)
-                (number)))))))
+            (in_range_type
+              (range_expression
+                (literal
+                  (number))
+                (literal
+                  (number))))))))
     (block_body
       (while_expression
         (numeric_condition
@@ -112,8 +122,9 @@ repeat(value mut is in 0 to 255):
 ==================
 Stored propositions and explicit proposition parameters
 ==================
-less(value is in 0 to 255, check is value < 16) is value < 16: return check
-run(value is in 0 to 255):
+
+less(value in 0 to 255, check is value < 16) is value < 16: return check
+run(value in 0 to 255):
     small is value < 16: value < 16
     when small and value >= 0 then
         return 1
@@ -127,21 +138,23 @@ run(value is in 0 to 255):
     (parameters
       (parameter
         (identifier)
-        (integer_domain_type
-          (range_type
-            (number)
-            (number))))
+        (in_range_type
+          (range_expression
+            (literal
+              (number))
+            (literal
+              (number)))))
       (parameter
         (identifier)
         (proposition_type
-          (proof_proposition
-            (proof_relation
-              (identifier)
+          (binary_expression
+            (identifier)
+            (literal
               (number))))))
     (proposition_type
-      (proof_proposition
-        (proof_relation
-          (identifier)
+      (binary_expression
+        (identifier)
+        (literal
           (number))))
     (return_statement
       (identifier)))
@@ -150,17 +163,19 @@ run(value is in 0 to 255):
     (parameters
       (parameter
         (identifier)
-        (integer_domain_type
-          (range_type
-            (number)
-            (number)))))
+        (in_range_type
+          (range_expression
+            (literal
+              (number))
+            (literal
+              (number))))))
     (block_body
       (bind_statement
         (identifier)
         (proposition_type
-          (proof_proposition
-            (proof_relation
-              (identifier)
+          (binary_expression
+            (identifier)
+            (literal
               (number))))
         (binary_expression
           (identifier)

@@ -70,8 +70,9 @@ write(pointer Pointer(Byte), value Byte):
 ==================
 Parenthesized domain binding in a copy method
 ==================
+
 Copy has
-    copy(self ref) Self: return (bits is in Self: self) as Self
+    copy(self ref) Self: return (bits in Self: self) as Self
 
 ---
 
@@ -92,9 +93,8 @@ Copy has
               (parenthesized_expression
                 (bind_statement
                   (identifier)
-                  (integer_domain_type
-                    (tag
-                      (self_type)))
+                  (in_range_type
+                    (self_type))
                   (self_expression)))
               (tag
                 (self_type)))))))))
