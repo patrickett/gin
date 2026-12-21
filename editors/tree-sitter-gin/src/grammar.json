@@ -153,10 +153,6 @@
           "members": [
             {
               "type": "STRING",
-              "value": "extern"
-            },
-            {
-              "type": "STRING",
               "value": "continue"
             },
             {
@@ -7912,10 +7908,6 @@
   "supertypes": [],
   "reserved": {
     "global": [
-      {
-        "type": "STRING",
-        "value": "extern"
-      },
       {
         "type": "STRING",
         "value": "continue"

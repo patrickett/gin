@@ -49,7 +49,7 @@ const operators = new Set([
   'Greater', 'GreaterEq', 'Infer', 'Question',
 ]);
 const lexicalKinds = new Set([
-  'Extern', 'Continue', 'Private', 'Return', 'Break', 'Loop', 'Ref', 'Mut',
+  'Continue', 'Private', 'Return', 'Break', 'Loop', 'Ref', 'Mut',
   'Own', 'Deref', 'Domain', 'Then', 'Do', 'To', 'Thus', 'When', 'Where',
   'Else', 'SelfInstance', 'For', 'While', 'Use', 'Has', 'And', 'As', 'If',
   'In', 'Is', 'Of', 'Not', 'Or', 'SelfTag', 'Ampersand', 'ArrowLeft', 'At',

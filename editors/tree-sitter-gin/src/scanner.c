@@ -123,11 +123,11 @@ static unsigned read_word(TSLexer *lexer, char word[WORD_SIZE]) {
 
 static bool is_reserved(const char *word, unsigned length) {
   static const char *const reserved[] = {
-      "extern", "continue", "private", "return", "break", "loop", "ref",
-      "mut",    "own",      "deref",   "domain", "then",  "do",   "to",
-      "thus",   "when",     "where",   "else",   "self",  "for",  "while",
-      "use",    "has",      "and",     "as",     "if",    "in",   "is",
-      "of",     "not",      "or",
+      "continue", "private", "return", "break", "loop", "ref",   "mut",
+      "own",      "deref",   "domain", "then",  "do",   "to",    "thus",
+      "when",     "where",   "else",   "self",  "for",  "while", "use",
+      "has",      "and",     "as",     "if",    "in",   "is",    "of",
+      "not",      "or",
   };
   if (length >= WORD_SIZE - 1)
     return false;

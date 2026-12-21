@@ -208,4 +208,4 @@ NewlineSep            = Token::Newline { Token::Newline } ;
    - `return value thus claim`: claims belong in the header's `where`.
    - Token::EqEq, Token::NotEq, Token::Infer (...), Token::Question, Token::ArrowLeft and
      Token::SlashOr are lexed but begin or join nothing.
-   - extern, continue, break, loop, if and thus are keywords that no production uses. *)
+   - continue, break, loop, if and thus are keywords that no production uses. *)

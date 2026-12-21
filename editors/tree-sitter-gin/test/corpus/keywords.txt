@@ -1,13 +1,4 @@
 ==================
-extern is a keyword, not a name
-:error
-==================
-
-extern: 1
-
----
-
-==================
 continue is a keyword, not a name
 :error
 ==================

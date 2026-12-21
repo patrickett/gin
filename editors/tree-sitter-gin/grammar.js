@@ -62,7 +62,7 @@ module.exports = grammar({
 
   reserved: {
     global: ($) => [
-      "extern", "continue", "private", "return", "break", "loop", "ref", "mut",
+      "continue", "private", "return", "break", "loop", "ref", "mut",
       "own", "deref", "domain", "then", "do", "to", "thus", "when", "where", "else",
       "self", "for", "while", "use", "has", "and", "as", "if", "in", "is", "of", "not", "or",
     ],
@@ -117,7 +117,7 @@ module.exports = grammar({
 
     // Keywords of the lexer that begin or join nothing. The scanner never gives `_never`, so
     // they are reserved and never read as names, and no form takes them.
-    _retired_keyword: ($) => seq($._never, choice("extern", "continue", "break", "loop", "if", "thus")),
+    _retired_keyword: ($) => seq($._never, choice("continue", "break", "loop", "if", "thus")),
 
     _top_level_item: ($) =>
       choice(
