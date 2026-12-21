@@ -56,7 +56,7 @@ module.exports = grammar({
     $._newline,
   ],
 
-  externals: ($) => [$._newline, $.unterminated_string, $._error_recovery, $._indent, $._dedent, $._line_end, $._when_arm_end, $._empty_has_end, $._call_open, $._never, $._same_line, $._directive_start],
+  externals: ($) => [$._newline, $.unterminated_string, $._error_recovery, $._indent, $._dedent, $._line_end, $._when_arm_end, $._empty_has_end, $._call_open, $._never, $._same_line, $._directive_start, $._line_begin, $._taken_apart, $._or_line],
 
   word: ($) => $.identifier,
 
@@ -71,8 +71,6 @@ module.exports = grammar({
   conflicts: ($) => [
     [$.proposition_condition, $._expression],
     [$.declaration_parameters, $._expression],
-    [$.destructure_statement, $._expression],
-    [$.field_binder, $._expression],
     [$.named_result, $.type_union],
     [$._expression, $.record_set],
     [$.trait_composition],
@@ -82,14 +80,12 @@ module.exports = grammar({
     [$.sequence_literal, $.sequence_type],
     [$.numeric_condition, $.binary_expression],
     [$.named_result, $._type_hint],
-    [$.decl_member_list],
     [$.compile_time_query],
     [$._type_hint, $.parameter],
     [$._type_hint, $._expression],
     [$._sequence_element, $._expression],
     [$._type_hint, $.type_union],
     [$.unit_type, $.argument_list],
-    [$.unit_type, $.field_binders],
     [$.parameter, $._expression],
     [$.named_argument, $.parameter],
     [$.declaration_parameter, $.named_argument],
@@ -99,7 +95,6 @@ module.exports = grammar({
     [$.tag, $.qualified_tag],
     [$.where_clause, $._expression],
     [$._type_hint, $.parameter, $._expression],
-    [$.tag, $.type_application],
     [$.binary_expression, $._tight_binary],
     [$._case_subject, $._expression],
     [$.type_application, $._unnamed_field],
@@ -110,7 +105,7 @@ module.exports = grammar({
   rules: {
     source_file: ($) =>
       seq(
-        repeat($._top_level_item),
+        optional(lines($, $._top_level_item)),
         optional($.private_section),
       ),
 
@@ -118,7 +113,7 @@ module.exports = grammar({
     module_doc_comment: ($) => token(prec(1, seq("--|", /[^\n]*/))),
     line_comment: ($) => token(prec(-1, seq("--", /[^\n]*/))),
 
-    private_section: ($) => seq("private", repeat($._top_level_item)),
+    private_section: ($) => seq($._line_begin, "private", optional(lines($, $._top_level_item))),
 
     // Keywords of the lexer that begin or join nothing. The scanner never gives `_never`, so
     // they are reserved and never read as names, and no form takes them.
@@ -128,7 +123,7 @@ module.exports = grammar({
       choice(
         $.directives,
         $.declare_statement,
-        $.bind_statement,
+        alias($._top_level_binding, $.bind_statement),
         $.use_statement,
         $.unassigned_binding,
         $._expression,
@@ -241,7 +236,7 @@ module.exports = grammar({
         seq(field("operator", ":"), field("body", choice($.block_body, $.return_statement, $._expression))),
       )),
 
-    block_body: ($) => seq($._indent, repeat1($._statement), $._dedent),
+    block_body: ($) => seq($._indent, lines($, $._statement), $._dedent),
 
     _declare_type_value: ($) =>
       choice(
@@ -260,7 +255,9 @@ module.exports = grammar({
 
     in_range_type: ($) => prec(PREC.claim, seq("in", field("domain", $._expression))),
 
-    union_type: ($) => seq($.variant, repeat1(seq("or", $.variant))),
+    // A line that begins with `or` goes on with the union above it: the scanner gives `_or_line`
+    // there.
+    union_type: ($) => seq($.variant, repeat1(seq(optional($._or_line), "or", $.variant))),
 
     intersection_type: ($) => seq($.tag, repeat(seq("and", $.tag))),
 
@@ -283,7 +280,7 @@ module.exports = grammar({
       prec.dynamic(1, seq(
         choice($.type_identifier, $.self_type),
         call_open($),
-        nlist($, choice($.tag, alias($.identifier, $.type_variable), $.literal, $.binary_expression, $.compile_time_query, $.call_expression, $.unary_expression, $.domain_expression, $.range_expression, $.named_argument, $.unit_type, $.sequence_type, $.type_union, $.member_expression)),
+        optional(nlist($, choice($.tag, alias($.identifier, $.type_variable), $.literal, $.binary_expression, $.compile_time_query, $.call_expression, $.unary_expression, $.domain_expression, $.range_expression, $.named_argument, $.unit_type, $.sequence_type, $.type_union, $.member_expression))),
         ")",
       )),
 
@@ -309,19 +306,10 @@ module.exports = grammar({
         "}",
       ),
 
-    bind_statement: ($) =>
-      prec.right(
-        1,
-        seq(
-          field("name", $.identifier),
-          optional($.parameters),
-          optional(result($)),
-          optional($.where_clause),
-          optional($.refinement),
-          field("operator", choice(":=", ":", $._rebind_operator)),
-          field("value", $._bind_value),
-        ),
-      ),
+    bind_statement: ($) => binding($, choice(":=", ":", $._rebind_operator)),
+
+    // Only a statement changes a binding with `::`.
+    _top_level_binding: ($) => binding($, choice(":=", ":")),
 
     // TODO(header-layout): mirror continued function headers with declaration-aligned `where`
     // and `:` lines and indented complete clauses. Keep strict-parser conformance tests in sync.
@@ -334,9 +322,13 @@ module.exports = grammar({
       )),
     )),
 
-    // `acquire(bytes in 1 to 64) Extent`: a header with no value.
+    // `acquire(bytes in 1 to 64) Extent`, `x y`, `v [first: 1, second: 2]`, `x is > 0`: a header
+    // with no value.
     unassigned_binding: ($) => choice(
-      seq(field("name", $.identifier), $._same_line, field("type", choice($.tag, $.sequence_type))),
+      seq(field("name", $.identifier), choice(
+        seq($._same_line, field("type", choice($._type_hint, prec.dynamic(-1, $.sequence_literal)))),
+        field("type", $.proposition_type),
+      )),
       prec.right(seq(field("name", $.identifier), $.parameters, result($), optional($.where_clause))),
     ),
 
@@ -373,11 +365,9 @@ module.exports = grammar({
 
     _bind_value: ($) => choice($._expression, $.return_statement, $.block_body),
 
-    // `return a, b`: the one place a sequence goes without its parentheses.
-    return_statement: ($) => prec.right(seq("return", choice(
-      $._line_end,
-      optional(sep1(",", $._expression)),
-    ))),
+    // `return a, b`: the one place a sequence goes without its parentheses. A line indented under
+    // a bare `return` is its value.
+    return_statement: ($) => prec.right(seq("return", optional(sep1(",", $._expression)))),
 
     named_argument: ($) => seq(field("name", $.identifier), ":", field("value", $._expression)),
 
@@ -439,20 +429,22 @@ module.exports = grammar({
     ),
 
     // `region is Region(address, length)`, `slot is .Full(address)`, `pair is (left, right)`,
-    // `domain of Byte is lower to upper`: a value taken apart.
-    destructure_statement: ($) => seq(
-      // A name alone is written out, so `slot is` stays open to both this and a binding's type.
-      field("value", choice($.identifier, $._expression)),
+    // `domain of Byte is lower to upper`: a value taken apart. The scanner gives `_taken_apart`
+    // before an `is` whose line has that shape and ends there; any other `is` is a claim. Where
+    // `f(a)` could still be a header, the line is this.
+    destructure_statement: ($) => prec.dynamic(2, seq(
+      field("value", $._expression),
+      $._taken_apart,
       "is",
       choice(
-        prec.dynamic(1, prec.right(seq(
-          field("type", choice($.type_identifier, $.self_type, $.case_name)),
+        prec.right(seq(
+          field("type", choice($.type_identifier, $.case_name)),
           optional(field("fields", $.argument_list)),
-        ))),
+        )),
         field("fields", $.field_binders),
         seq(field("lower", $.identifier), "to", field("upper", $.identifier)),
       ),
-    ),
+    )),
 
     field_binders: ($) => seq(open($), optional(nlist($, $.field_binder)), ")"),
 
@@ -529,15 +521,26 @@ module.exports = grammar({
     // An arm of a case may return; a branch of a condition is a value.
     _arm_value: ($) => choice($._expression, $.return_statement, $.block_body),
     _branch_value: ($) => choice($._expression, $.block_body),
-    when_guard: ($) => seq($._indent, repeat1(seq("and", $._condition)), $._dedent),
+    when_guard: ($) => seq($._indent, $._guards, $._dedent),
+    _guards: ($) => repeat1(seq("and", $._condition)),
+    // The guard lines under an arm may end in its `then`: `.Full(v)`, then `and v > 0 then v`.
+    _guards_then: ($) => seq($._indent, $._guards),
     // Only a case has binders to guard on: `.Full(v) and v > 0 then v`.
-    when_pattern_arm: ($) => seq(
-      choice(
-        seq(field("pattern", alias($._case_pattern, $.is_pattern)), optional(seq("and", $._condition)), optional($.when_guard)),
-        field("pattern", alias($._value_pattern, $.is_pattern)),
-      ),
-      "then", field("body", $._arm_value), $._when_arm_end),
-    when_cond_arm: ($) => seq($._condition, optional($.when_guard), "then", $._branch_value, $._when_arm_end),
+    when_pattern_arm: ($) => choice(
+      seq(
+        choice(
+          seq(field("pattern", alias($._case_pattern, $.is_pattern)), optional(seq("and", $._condition)), optional($.when_guard)),
+          field("pattern", alias($._value_pattern, $.is_pattern)),
+        ),
+        "then", field("body", $._arm_value), $._when_arm_end),
+      seq(
+        field("pattern", alias($._case_pattern, $.is_pattern)), optional(seq("and", $._condition)),
+        alias($._guards_then, $.when_guard), "then", field("body", $._arm_value), $._when_arm_end, $._dedent),
+    ),
+    when_cond_arm: ($) => choice(
+      seq($._condition, optional($.when_guard), "then", $._branch_value, $._when_arm_end),
+      seq($._condition, alias($._guards_then, $.when_guard), "then", $._branch_value, $._when_arm_end, $._dedent),
+    ),
     when_else_arm: ($) => seq("else", $._arm_value),
     _branch_else: ($) => seq("else", $._branch_value),
 
@@ -550,7 +553,7 @@ module.exports = grammar({
         optional(seq("where", field("invariant", $._condition))),
         "do",
         $._indent,
-        repeat1($._statement),
+        lines($, $._statement),
         $._dedent,
       ),
 
@@ -561,7 +564,7 @@ module.exports = grammar({
         optional(seq("where", field("invariant", $._condition))),
         "do",
         $._indent,
-        repeat1($._statement),
+        lines($, $._statement),
         $._dedent,
       ),
 
@@ -691,14 +694,16 @@ module.exports = grammar({
               $.type_identifier,
               $.self_type,
               $.identifier,
+              $.parenthesized_expression,
             ),
           ),
           field("arguments", $.argument_list),
         ),
       ),
 
-    // Its parenthesis is on the line of what it follows: a line that begins with `(` begins a
-    // statement, `(Empty) := core.memory.slot`, and continues no call.
+    // Its parenthesis is on the line of what it follows or a line indented under it: a line that
+    // begins with `(` at the indentation of its block begins a statement,
+    // `(Empty) := core.memory.slot`, and continues no call.
     argument_list: ($) => seq(
       call_open($),
       optional(nlist($, choice($.named_argument, $._expression))),
@@ -733,10 +738,11 @@ module.exports = grammar({
       seq("emit", call_open($), field("code", $._expression), ",", field("arguments", $._expression), ")"),
     )),
 
+    // A group holds one value: a line break in it ends the value, so only `)` follows.
     parenthesized_expression: ($) => seq(open($), choice(
       $._expression,
       alias($._expression_binding, $.bind_statement),
-    ), ")"),
+    ), optional($._newline), ")"),
 
     // `(a, b)` or `(a,)`: a comma makes a sequence of what a group would hold.
     parenthesized_sequence: ($) => seq(open($), sequence_items($, $._expression), ")"),
@@ -777,6 +783,27 @@ module.exports = grammar({
   },
 });
 
+// Each statement begins a line: the scanner gives `_line_begin` before the first word of a line
+// at the indentation of its block, so `values[0]` is never `values` and then `[0]`.
+function lines($, rule) {
+  return repeat1(seq($._line_begin, rule));
+}
+
+function binding($, operator) {
+  return prec.right(
+    1,
+    seq(
+      field("name", $.identifier),
+      optional($.parameters),
+      optional(result($)),
+      optional($.where_clause),
+      optional($.refinement),
+      field("operator", operator),
+      field("value", $._bind_value),
+    ),
+  );
+}
+
 function nlist($, rule) {
   return seq(
     rule,
@@ -785,8 +812,8 @@ function nlist($, rule) {
   );
 }
 
-// The parenthesis after a name, `f(x)` or `Pair(Int)`: the scanner gives it only on the line
-// of the name, so a line that begins with `(` begins something new.
+// The parenthesis after a name, `f(x)` or `Pair(Int)`: the scanner gives it on the line of the
+// name or a line indented under it, so a line that begins with `(` begins something new.
 function call_open($) {
   return alias($._call_open, "(");
 }
@@ -805,8 +832,9 @@ function binary($, table) {
   ))));
 }
 
-// A binding's type or result begins on the line of its name, so `flush()` and `close()` on lines
-// of their own are two calls. The scanner gives `_same_line` where one then begins.
+// A binding's type or result goes on the line of its name, or a line indented under it, so
+// `flush()` and `close()` on lines of their own are two calls. The scanner gives `_same_line`
+// where one then begins.
 function result($) {
   return choice(
     seq($._same_line, field("return_type", choice($._type_hint, $.named_results))),

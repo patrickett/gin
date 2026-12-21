@@ -457,11 +457,11 @@ Coord has (x Int, y Int)
       (record_field
         name: (identifier)
         type: (tag
+          (type_identifier)))
+      (record_field
+        name: (identifier)
+        type: (tag
           (type_identifier)))))
-  (unassigned_binding
-    name: (identifier)
-    type: (tag
-      (type_identifier)))
   (ERROR
     (UNEXPECTED '\n')))
 
@@ -927,3 +927,43 @@ Process has
               (identifier)
               (argument_list
                 (identifier)))))))))
+
+================================================================================
+a value in parentheses is called
+================================================================================
+
+value: (a as Outer)(x).field
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (member_expression
+      (call_expression
+        (parenthesized_expression
+          (cast_expression
+            (identifier)
+            (tag
+              (type_identifier))))
+        (argument_list
+          (identifier)))
+      (identifier))))
+
+================================================================================
+a type applied to no arguments
+================================================================================
+
+Late has value Box()
+
+---
+
+(source_file
+  (declare_statement
+    (type_identifier)
+    (decl_member_list
+      (record_field
+        (identifier)
+        (tag
+          (type_application
+            (type_identifier)))))))

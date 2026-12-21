@@ -1,0 +1,191 @@
+==================
+a line at the indentation of its block begins a statement
+==================
+
+run:
+    x := a
+    -y
+    total := values
+    [0]
+    sum := a
+        - y
+    sum
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (block_body
+      (bind_statement
+        (identifier)
+        (identifier))
+      (unary_expression
+        (identifier))
+      (bind_statement
+        (identifier)
+        (identifier))
+      (sequence_literal
+        (literal
+          (number)))
+      (bind_statement
+        (identifier)
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (identifier))))
+
+==================
+an element is read with .[, never [
+:error
+==================
+
+read: values[0]
+
+---
+
+==================
+an element of a call's result is read with .[, never [
+:error
+==================
+
+read: make(0)[index]
+
+---
+
+==================
+two statements never share a line
+:error
+==================
+
+run:
+    x: 1 2
+    x
+
+---
+
+==================
+a line indented under a bare return is its value
+==================
+
+f() Int:
+    return
+        1
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (parameters)
+    (tag
+      (type_identifier))
+    (block_body
+      (return_statement
+        (literal
+          (number))))))
+
+==================
+a line between two indentations belongs to the block it comes back to
+==================
+
+f:
+        x := 1
+    y := 2
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (block_body
+      (bind_statement
+        (identifier)
+        (literal
+          (number)))))
+  (bind_statement
+    (identifier)
+    (literal
+      (number))))
+
+==================
+a line indented under a value or a header goes on with it
+==================
+
+y: f
+    (1)
+f(x Int)
+    Int: x
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (call_expression
+      (identifier)
+      (argument_list
+        (literal
+          (number)))))
+  (bind_statement
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (tag
+          (type_identifier))))
+    (tag
+      (type_identifier))
+    (identifier)))
+
+==================
+a line that begins with or goes on with the union above it
+==================
+
+Choice is First
+or Second
+Other is
+    First
+or Second
+
+---
+
+(source_file
+  (declare_statement
+    (type_identifier)
+    (union_type
+      (variant
+        (tag
+          (type_identifier)))
+      (variant
+        (tag
+          (type_identifier)))))
+  (declare_statement
+    (type_identifier)
+    (union_type
+      (variant
+        (tag
+          (type_identifier)))
+      (variant
+        (tag
+          (type_identifier))))))
+
+==================
+a line break in a group ends its value
+:error
+==================
+
+y: (f
+    (1))
+
+---
+
+==================
+a line of a file does not change a binding
+:error
+==================
+
+x :: 1
+
+---
+

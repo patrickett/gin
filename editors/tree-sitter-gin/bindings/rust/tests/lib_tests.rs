@@ -139,19 +139,14 @@ fn dot_bracket_indexing_is_the_only_element_access_form() {
     for source in [
         "read: values use index\n",
         "write:\n    values.(index):: value\n    return\n",
+        "read: values[0]\n",
+        "read: make(0)[index]\n",
     ] {
         let tree = parser.parse(source, None).unwrap();
         assert!(
             tree.root_node().has_error(),
             "{source}: {}",
             tree.root_node().to_sexp()
-        );
-    }
-    for source in ["read: values[0]\n", "read: make(0)[index]\n"] {
-        let tree = parser.parse(source, None).unwrap();
-        assert!(
-            !tree.root_node().to_sexp().contains("index_expression"),
-            "{source}"
         );
     }
 }

@@ -118,3 +118,106 @@ inspect(a ref has Convert(Word) and Copy): return a.convert
 
 ---
 
+==================
+a call with no arguments taken apart with is
+==================
+
+main:
+    first() is .Failed(failure)
+    pair(a) is Pair(left, right)
+    failure
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (block_body
+      (destructure_statement
+        (call_expression
+          (identifier)
+          (argument_list))
+        (case_name)
+        (argument_list
+          (identifier)))
+      (destructure_statement
+        (call_expression
+          (identifier)
+          (argument_list
+            (identifier)))
+        (type_identifier)
+        (argument_list
+          (identifier)
+          (identifier)))
+      (identifier))))
+
+==================
+claims on bindings with no value
+==================
+
+limit is Int
+main:
+    slot is .Full(v) and v > 0
+    count() is > 0
+    slot
+
+---
+
+(source_file
+  (unassigned_binding
+    (identifier)
+    (proposition_type
+      (type_identifier)))
+  (bind_statement
+    (identifier)
+    (block_body
+      (unassigned_binding
+        (identifier)
+        (proposition_type
+          (call_expression
+            (case_name)
+            (argument_list
+              (identifier)))
+          (binary_expression
+            (identifier)
+            (literal
+              (number)))))
+      (unassigned_binding
+        (identifier)
+        (parameters)
+        (proposition_type
+          (predicate
+            (literal
+              (number)))))
+      (identifier))))
+
+==================
+a name or a sequence as the type of a binding with no value
+==================
+
+main:
+    x y
+    v [first: 1, second: 2]
+    x
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (block_body
+      (unassigned_binding
+        (identifier)
+        (type_variable))
+      (unassigned_binding
+        (identifier)
+        (sequence_literal
+          (named_argument
+            (identifier)
+            (literal
+              (number)))
+          (named_argument
+            (identifier)
+            (literal
+              (number)))))
+      (identifier))))

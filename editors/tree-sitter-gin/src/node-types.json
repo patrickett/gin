@@ -1114,6 +1114,10 @@
             "named": true
           },
           {
+            "type": "parenthesized_expression",
+            "named": true
+          },
+          {
             "type": "self_type",
             "named": true
           },
@@ -1879,10 +1883,6 @@
         "types": [
           {
             "type": "case_name",
-            "named": true
-          },
-          {
-            "type": "self_type",
             "named": true
           },
           {
@@ -7095,11 +7095,39 @@
         "required": false,
         "types": [
           {
+            "type": "in_range_type",
+            "named": true
+          },
+          {
+            "type": "parenthesized_sequence",
+            "named": true
+          },
+          {
+            "type": "proposition_type",
+            "named": true
+          },
+          {
+            "type": "sequence_literal",
+            "named": true
+          },
+          {
             "type": "sequence_type",
             "named": true
           },
           {
             "type": "tag",
+            "named": true
+          },
+          {
+            "type": "type_union",
+            "named": true
+          },
+          {
+            "type": "type_variable",
+            "named": true
+          },
+          {
+            "type": "unit_type",
             "named": true
           }
         ]

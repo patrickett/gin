@@ -289,3 +289,77 @@ x: when ready then 1
 
 ---
 
+==================
+a guard on the line under its arm ends in then
+==================
+
+f(x Pair) Int:
+    return when x is
+        .A(v)
+            and v > 0 then 2
+        else 11
+g(x Int) Int:
+    return when
+        x > 0
+            and x < 9 then 1
+        else 0
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (tag
+          (type_identifier))))
+    (tag
+      (type_identifier))
+    (block_body
+      (return_statement
+        (when_expression
+          (identifier)
+          (when_pattern_arm
+            (is_pattern
+              (case_pattern
+                (case_name)
+                (argument_list
+                  (identifier))))
+            (when_guard
+              (numeric_condition
+                (identifier)
+                (literal
+                  (number))))
+            (literal
+              (number)))
+          (when_else_arm
+            (literal
+              (number)))))))
+  (bind_statement
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (tag
+          (type_identifier))))
+    (tag
+      (type_identifier))
+    (block_body
+      (return_statement
+        (when_expression
+          (when_cond_arm
+            (numeric_condition
+              (identifier)
+              (literal
+                (number)))
+            (when_guard
+              (numeric_condition
+                (identifier)
+                (literal
+                  (number))))
+            (literal
+              (number)))
+          (when_else_arm
+            (literal
+              (number))))))))
