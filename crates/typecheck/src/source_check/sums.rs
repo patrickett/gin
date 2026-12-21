@@ -2735,10 +2735,11 @@ impl<'a> Checker<'a> {
                 if name == "_" {
                     // A field that is dropped must be droppable: a linear value is never
                     // silently discarded.
-                    let owed = child.owner.is_some_and(|owner| {
-                        let owner = &self.proof.owners[owner];
-                        !owner.unrestricted && !owner.droppable
-                    });
+                    let owed = child.borrow.is_none()
+                        && child.owner.is_some_and(|owner| {
+                            let owner = &self.proof.owners[owner];
+                            !owner.unrestricted && !owner.droppable
+                        });
                     if owed {
                         return Err(SourceCheckError::Unconsumed);
                     }
