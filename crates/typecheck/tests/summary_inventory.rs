@@ -272,7 +272,9 @@ fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
         // (3759, 30) -> (3736, 30), 2026-12-19: merged with `lib.ops use Add`, names taken from a module.
         // (3736, 30) -> (3732, 30), 2026-12-19: an index is worked out by the evaluator that works out
         // every other value, not by the one for claims.
-        ("origins", ORIGIN_CLIENT, &library, (3732, 30)),
+        // (3732, 30) -> (3738, 30), 2026-12-20: each statement is followed by a task that ends the
+        // locals holding loans that nothing after it reads (`liveness.rs`), one unit of work each.
+        ("origins", ORIGIN_CLIENT, &library, (3738, 30)),
         // re-pinned 2026-11-04 ((7755, 58) -> (7765, 58)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // 2026-11-21: guards 7188 -> 7189: the library's generic union keeps its own cases.
         // (7223, 58) -> (7327, 58), 2026-11-28: a summary records the ranges of a record argument's numbers.
@@ -280,7 +282,8 @@ fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
         // (6838, 58) -> (6674, 58), 2026-12-17: shared scopes in the call graph (see "origins").
         // (6674, 58) -> (6603, 58), 2026-12-17: locals by name (see "origins").
         // (6603, 58) -> (6581, 58), 2026-12-19: merged with `lib.ops use Add`, names taken from a module.
-        ("guards", GUARD_CLIENT, &guards, (6581, 58)),
+        // (6581, 58) -> (6585, 58), 2026-12-20: a task after each statement ends unread loans (see "origins").
+        ("guards", GUARD_CLIENT, &guards, (6585, 58)),
         // re-pinned 2026-11-04 ((2667, 27) -> (2408, 27)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // re-pinned 2026-11-21 ((2458, 27) -> (2585, 35)): the fixture reads its values out of an
         // address view (`address as ref [T; 1]`), the only way to reach memory from a number.
@@ -292,14 +295,16 @@ fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
         // (2579, 35) -> (2558, 35), 2026-12-19: merged with `lib.ops use Add`, names taken from a module.
         // (2558, 35) -> (2632, 35), 2026-12-20: a view of memory takes a loan of its own beside the
         // read of the place its address is in (`extents.rs`, `view_handle`).
-        ("fresh", FRESH_CLIENT, &fresh, (2632, 35)),
+        // (2632, 35) -> (2638, 35), 2026-12-20: a task after each statement ends unread loans (see "origins").
+        ("fresh", FRESH_CLIENT, &fresh, (2638, 35)),
         // re-pinned 2026-11-04 ((2686, 26) -> (2198, 23)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // (2164, 23) -> (2165, 23), 2026-11-28: a summary records the ranges of a record argument's numbers.
         // (2165, 23) -> (1997, 23), 2026-12-13: intervals and facts by identity (see "origins").
         // (1997, 23) -> (1978, 23), 2026-12-17: shared scopes in the call graph (see "origins").
         // (1978, 23) -> (2017, 23), 2026-12-17: locals by name (see "origins").
         // (2017, 23) -> (1993, 23), 2026-12-19: merged with `lib.ops use Add`, names taken from a module.
-        ("coverage", COVERAGE_CLIENT, &coverage, (1993, 23)),
+        // (1993, 23) -> (1996, 23), 2026-12-20: a task after each statement ends unread loans (see "origins").
+        ("coverage", COVERAGE_CLIENT, &coverage, (1996, 23)),
     ] {
         let work = minimum(text, dependency, false);
         let flow = minimum(text, dependency, true);

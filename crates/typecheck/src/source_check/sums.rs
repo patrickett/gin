@@ -3770,6 +3770,9 @@ impl<'a> Checker<'a> {
         let returns = block.statements.last().is_some_and(|s| {
             matches!(s.value, Statement::Return(_)) || self.is_tail(&block.statements, base)
         });
+        if !returns && (base != 0 || self.proof.loop_depth > 0) {
+            pending.push(EvalTask::RetireAfter(block));
+        }
         // A block arm of a value `when` ends in its value (surface-syntax decision 1): its last
         // line, written without `return`, is the arm's value when a value is wanted.
         if !returns
@@ -3780,6 +3783,7 @@ impl<'a> Checker<'a> {
             self.child(expression.span_id, last.span_id)?;
             self.child(last.span_id, value.span_id)?;
             pending.push(EvalTask::Expression(value, expected, false));
+            pending.push(EvalTask::Retire(last));
             return self.statement_tasks(expression.span_id, rest, expected, base, pending);
         }
         if !returns {
@@ -3910,6 +3914,7 @@ impl<'a> Checker<'a> {
                 }
                 _ => return Err(SourceCheckError::Unsupported),
             }
+            pending.push(EvalTask::Retire(statement));
         }
         Ok(())
     }
@@ -4084,6 +4089,10 @@ impl<'a> Checker<'a> {
         match task {
             EvalTask::Expression(..) => unreachable!("expression handled by evaluator"),
             EvalTask::Relate(always) => self.proof.relate_always = always,
+            EvalTask::Retire(statement) => self.retire_before(statement)?,
+            EvalTask::RetireAfter(block) => {
+                self.retire_after(block)?;
+            }
             EvalTask::LoopNext(frame) => self.loop_next(frame, pending, values)?,
             EvalTask::LoopEnd(iteration) => self.loop_end(iteration, pending, values)?,
             EvalTask::Sequence(count, expected) => {

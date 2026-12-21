@@ -15,7 +15,8 @@
 //! a fresh owner standing for both ends, whose fields are joined where both ends hold them and
 //! unknown where they do not. A record that holds a loan holds either end's loan: every place
 //! either end lends stays lent, as the stronger kind where the ends lend one place differently,
-//! for as long as the record lives, and a place a `mut` loan may have written is not known after.
+//! for as long as the record is read, and a place a `mut` loan may have written is not known after.
+//! A local holding a loan that nothing after the `when` reads ends at both ends (`liveness.rs`).
 //! What it drops: the comparison and every fact the branches added. What it refuses: a local full
 //! at the end of one branch and empty at the end of the other, and a `mut` binding a branch made
 //! and left empty, since there is no maybe-moved state and a `mut` binding or parameter must hold
@@ -38,6 +39,8 @@ pub(super) struct JoinFrame<'a> {
     test: Option<(guards::Relation, Value, guards::Operand)>,
     /// Whether the else path is possible, so whether there is anything to join with.
     fails: bool,
+    /// The locals that ended at the end of the then-block, nothing after the `when` reading them.
+    retired: Vec<usize>,
 }
 
 impl<'a> Checker<'a> {
@@ -115,6 +118,7 @@ impl<'a> Checker<'a> {
             then_end: None,
             test,
             fails,
+            retired: Vec::new(),
         };
         if holds {
             if let Some((relation, left, right)) = test {
@@ -140,6 +144,7 @@ impl<'a> Checker<'a> {
         mut frame: JoinFrame<'a>,
         pending: &mut Vec<EvalTask<'a>>,
     ) -> Result<()> {
+        frame.retired = self.retire_after(&frame.when.then_block.value)?;
         if !frame.fails {
             // The then path is the only one: it continues as it is, keeping what it learned.
             self.leave_scope(&frame);
@@ -181,12 +186,25 @@ impl<'a> Checker<'a> {
     /// is joined from what the two ends hold (`join_value`), from the first declared on, so the
     /// place a loan is on is joined before any value that holds the loan.
     pub(super) fn join_else(&mut self, mut frame: JoinFrame<'a>) -> Result<()> {
-        let Some(then_end) = frame.then_end.take() else {
+        let retired = self.retire_after(&frame.when.then_block.value)?;
+        let Some(mut then_end) = frame.then_end.take() else {
             // Only the else path was possible.
             self.leave_scope(&frame);
             return Ok(());
         };
         let count = frame.before.names.len();
+        for &index in frame.retired.iter().filter(|&&index| index < count) {
+            let value = self.proof.names[index].1;
+            if value.available && !liveness::owes(&self.proof.owners, value) {
+                self.proof.names[index].1.available = false;
+            }
+        }
+        for &index in retired.iter().filter(|&&index| index < count) {
+            let value = then_end.names[index].1;
+            if value.available && !liveness::owes(&then_end.owners, value) {
+                then_end.names[index].1.available = false;
+            }
+        }
         let owners = frame.before.owners.len();
         self.charge(count + owners + then_end.owners.len() + self.proof.owners.len())?;
         let else_owners = self.proof.owners.clone();
@@ -219,6 +237,8 @@ impl<'a> Checker<'a> {
             return Err(self.explain(SourceCheckError::Unconsumed, detail));
         }
         let next_identity = then_end.next_identity.max(self.proof.next_identity);
+        let dropped =
+            self.dropped_owners(&frame.before, [&then_end.names[..count], &else_names])?;
         let mut join = Join {
             names: [then_end.names[..count].to_vec(), else_names],
             reached: [
@@ -232,6 +252,7 @@ impl<'a> Checker<'a> {
             done: 0,
             kept: vec![false; owners],
             loaned: vec![false; owners],
+            dropped,
             pairs: Vec::new(),
         };
         // Back to the branch point, minus what the comparison taught, plus the joined values.
@@ -614,6 +635,7 @@ impl<'a> Checker<'a> {
                     exclusive,
                     tied,
                     emptied: None,
+                    opaque: t.opaque || e.opaque,
                     ..e.clone()
                 };
                 self.lend_joined(place, loan)?
@@ -622,12 +644,14 @@ impl<'a> Checker<'a> {
                 let loan = Loan {
                     tied: then_tied,
                     emptied: None,
+                    opaque: true,
                     ..t.clone()
                 };
                 tied.push(self.lend_joined(then_place, loan)?);
                 let loan = Loan {
                     tied,
                     emptied: None,
+                    opaque: true,
                     ..e.clone()
                 };
                 self.lend_joined(place, loan)?
@@ -778,15 +802,16 @@ impl<'a> Checker<'a> {
                 && x.slots == y.slots
                 && x.drained == y.drained
                 && x.stored == y.stored;
-            if !same {
-                return Err(SourceCheckError::Unsupported);
-            }
             let original = &self.proof.owners[owner];
             let changed = !(same_contents(original, x) && same_contents(original, y));
             let forgettable = forgettable(&self.proof.owners, owner, JOIN_DEPTH)
                 && forgettable(&join.owners[0], owner, JOIN_DEPTH)
                 && forgettable(&join.owners[1], owner, JOIN_DEPTH);
-            if changed && !forgettable {
+            if !same || changed && !forgettable {
+                if join.dropped[owner] && !x.live && !y.live {
+                    self.proof.owners[owner].live = false;
+                    continue;
+                }
                 return Err(SourceCheckError::Unsupported);
             }
             let (live, moved, slots, drained, stored) = (
@@ -809,6 +834,45 @@ impl<'a> Checker<'a> {
             record.stored = stored;
         }
         Ok(())
+    }
+
+    /// The owners of the branch point that only locals ended or moved at both ends reached, so
+    /// that no local reaches them after the join. A handle's owner is the place it borrows,
+    /// which is not the handle's own, unless it views memory.
+    fn dropped_owners(
+        &mut self,
+        before: &ValidationState<'a>,
+        ends: [&[(&'a str, Value)]; 2],
+    ) -> Result<Vec<bool>> {
+        let mut dropped = vec![false; before.owners.len()];
+        let mut pending: Vec<Value> = before
+            .names
+            .iter()
+            .zip(ends[0].iter().zip(ends[1]))
+            .filter(|((_, value), ((_, then), (_, otherwise)))| {
+                value.available && !then.available && !otherwise.available
+            })
+            .map(|((_, value), _)| *value)
+            .collect();
+        while let Some(value) = pending.pop() {
+            self.charge(1)?;
+            let own = value.borrow.is_none_or(|loan| {
+                before
+                    .owners
+                    .get(loan.owner)
+                    .and_then(|owner| owner.lent.get(loan.index as usize))
+                    .is_some_and(|loan| loan.raw)
+            });
+            let Some(owner) = value.owner.filter(|&owner| own && owner < dropped.len()) else {
+                continue;
+            };
+            if dropped[owner] {
+                continue;
+            }
+            dropped[owner] = true;
+            pending.extend(before.owners[owner].children.iter().copied());
+        }
+        Ok(dropped)
     }
 
     /// Drop what the branches declared: locals bound inside them end with the statement.
@@ -839,6 +903,8 @@ struct Join<'a> {
     kept: Vec<bool>,
     /// Owners of the branch point a loan the join keeps is on.
     loaned: Vec<bool>,
+    /// Owners of the branch point that no local reaches after the join (`dropped_owners`).
+    dropped: Vec<bool>,
     /// The owner made for each pair of owners, one from each end, that hold one value.
     pairs: Vec<([usize; 2], usize)>,
 }

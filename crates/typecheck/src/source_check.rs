@@ -38,6 +38,7 @@ mod joins;
 mod labeled_arrays;
 pub mod layout_queries;
 mod linear;
+mod liveness;
 mod loans;
 mod loops;
 mod modular;
@@ -657,6 +658,8 @@ struct Checker<'a> {
     module: ModuleState<'a>,
     proof: ProofState<'a>,
     replay: ReplayState,
+    /// What each statement of the body being checked may still read (`liveness.rs`).
+    liveness: liveness::Liveness<'a>,
 }
 
 type Result<T> = std::result::Result<T, SourceCheckError>;
@@ -766,6 +769,7 @@ impl<'a> Checker<'a> {
             module: ModuleState::default(),
             proof: ProofState::default(),
             replay: ReplayState::default(),
+            liveness: liveness::Liveness::default(),
         }
     }
 }
@@ -1712,6 +1716,7 @@ impl<'a> Checker<'a> {
         expression: &'a Expression,
         expected: Option<SourceType>,
     ) -> Result<Option<Value>> {
+        self.liveness.prepare(expression);
         let root = Self::lend_task(expression, expected, self.proof.result_borrow);
         let value = self.evaluate_from(root, expected)?;
         if value.ty == SourceType::Unit {

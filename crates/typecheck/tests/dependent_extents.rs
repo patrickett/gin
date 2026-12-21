@@ -172,10 +172,12 @@ fn reading_the_same_element_twice_is_fine() {
 
 #[test]
 fn a_slice_borrows_its_source() {
+    let both = "both(storage mut [Byte; 16], n in 0 to 16):\n  v: View(len: n, data: storage.[0; n])\n  w: MutView(len: n, data: storage.[0; n])\n";
     rejects(
-        "both(storage mut [Byte; 16], n in 0 to 16):\n  v: View(len: n, data: storage.[0; n])\n  w: MutView(len: n, data: storage.[0; n])\n  return\n",
+        &format!("{both}  k: v.len\n  return\n"),
         SourceCheckError::BorrowConflict,
     );
+    accepts(&format!("{both}  return\n"));
 }
 
 #[test]

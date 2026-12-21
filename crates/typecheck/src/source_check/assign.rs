@@ -191,6 +191,13 @@ impl<'a> Checker<'a> {
                 self.proof.owners[filled].live = false;
                 self.proof.owners[filled].stored = true;
             }
+            if let Some(handle) = current.borrow
+                && self
+                    .loan_of(handle)
+                    .is_some_and(|loan| loan.exclusive && !loan.raw)
+            {
+                stored.borrow = Some(handle);
+            }
             self.proof.names[index].1 = stored;
             return Ok(());
         };
@@ -470,12 +477,16 @@ impl<'a> Checker<'a> {
                 let (lower, upper) = value.integer_domain.unwrap_or((lower, upper));
                 let mut fresh = self.fresh_value(SourceType::Integer { lower, upper })?;
                 fresh.integer_domain = Some((lower, upper));
+                fresh.borrow = value.borrow;
                 self.proof.names[index].1 = fresh;
             }
             SourceType::Aggregate { .. } => {
                 let owner = value.owner.ok_or(SourceCheckError::Type)?;
                 if self.proof.owners[owner].unrestricted {
-                    self.proof.names[index].1 = self.input_value(value.ty)?;
+                    self.proof.names[index].1 = Value {
+                        borrow: value.borrow,
+                        ..self.input_value(value.ty)?
+                    };
                 } else if self.holds_generic(owner, 0) {
                     self.forget_keeping_values(value, 0)?;
                 } else {
@@ -632,6 +643,9 @@ impl<'a> Checker<'a> {
                 stored.integer_domain = current.integer_domain;
             }
             stored.available = true;
+            if current.borrow.is_some() {
+                stored.borrow = current.borrow;
+            }
             self.proof.names[index].1 = stored;
             return Ok(());
         };

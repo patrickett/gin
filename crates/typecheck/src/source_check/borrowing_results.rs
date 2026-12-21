@@ -648,6 +648,16 @@ impl<'a> Checker<'a> {
     /// it; a view holds them in its borrow fields.
     fn give_loans(&mut self, mut result: Value, loans: &[LoanRef], borrowed: bool) -> Value {
         let head = loans[0];
+        for loan in loans {
+            if let Some(loan) = self
+                .proof
+                .owners
+                .get_mut(loan.owner)
+                .and_then(|owner| owner.lent.get_mut(loan.index as usize))
+            {
+                loan.opaque = true;
+            }
+        }
         for tied in &loans[1..] {
             if let Some(loan) = self
                 .proof

@@ -439,8 +439,8 @@ fn lent_inside(result: &str, inner: &str, after: &str) -> String {
 }
 
 // A record given a new loan in one branch holds either loan after the `when`: each place either
-// end lends stays lent to it until it ends, as the stronger kind where the ends lend a place
-// differently, and a place a `mut` loan may have written is not known after it.
+// end lends stays lent to it until it is last read, as the stronger kind where the ends lend a
+// place differently, and a place a `mut` loan may have written is not known after it.
 #[test]
 fn a_record_given_a_new_loan_in_a_branch_keeps_every_place_lent() {
     let after = "eat(y)\neat(z)";
@@ -460,9 +460,12 @@ fn a_record_given_a_new_loan_in_a_branch_keeps_every_place_lent() {
             ("poke(z)", after),
         ] {
             refused(
-                &lent_inside("", &format!("{lent}{inner}"), rest),
+                &lent_inside("", &format!("{lent}{inner}\nlook(w.data)"), rest),
                 SourceCheckError::BorrowConflict,
             );
+        }
+        for inner in ["poke(y)", "poke(z)"] {
+            accepted(&lent_inside("", &format!("{lent}{inner}"), after));
         }
         accepted(&lent_inside(" in 1 to 1", lent, "y is Cell(k)\neat(z)\nk"));
     }
@@ -470,12 +473,18 @@ fn a_record_given_a_new_loan_in_a_branch_keeps_every_place_lent() {
     accepted(&lent_inside("", view, after));
     for inner in ["look(y)", "look(z)"] {
         refused(
-            &lent_inside("", &format!("{view}{inner}"), after),
+            &lent_inside("", &format!("{view}{inner}\nlook(w.data)"), after),
             SourceCheckError::BorrowConflict,
         );
+        accepted(&lent_inside("", &format!("{view}{inner}"), after));
     }
-    let unknown = lent_inside(" in 1 to 1", view, "y is Cell(k)\neat(z)\nk");
-    assert!(run(&unknown).is_err(), "{unknown}");
+    let unknown = lent_inside(
+        " in 1 to 1",
+        &format!("{view}look(w.data)"),
+        "y is Cell(k)\neat(z)\nk",
+    );
+    refused(&unknown, SourceCheckError::Type);
+    accepted(&lent_inside(" in 1 to 1", view, "y is Cell(k)\neat(z)\nk"));
     accepted(&lent_inside(" in 0 to 9", view, "y is Cell(k)\neat(z)\nk"));
     let both = "w: Both(r: y, m: z)\nwhen n = 0 then\n  done(w)\n  w :: Both(r: z, m: y)\n";
     accepted(&lent_inside(

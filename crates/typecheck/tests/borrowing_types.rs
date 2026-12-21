@@ -1,5 +1,5 @@
 //! Borrowing types: a record with a `ref`/`mut` field is a view. It is built from a place, owns
-//! nothing, and keeps that place borrowed for as long as the view is reachable.
+//! nothing, and keeps that place borrowed until the view is last read.
 use typecheck::{Borrowing, CheckedSourceFile, Limits, SourceCheckError, check_file};
 
 fn check(text: &str) -> Result<CheckedSourceFile, SourceCheckError> {
@@ -35,7 +35,7 @@ fn go(body: &str) -> String {
     )
 }
 
-/// The same, with the block's views made at top level, so they are still held at the end.
+/// The same, with `body` at top level instead of in a block of its own.
 fn go_held(body: &str) -> String {
     let inner: String = body.lines().map(|line| format!("  {line}\n")).collect();
     format!("{BASE}go():\n  c: Cell(x: 3)\n{inner}  eat(c)\n  return\n")
@@ -161,19 +161,26 @@ fn a_live_view_keeps_its_source_borrowed() {
         SourceCheckError::BorrowConflict,
     );
     rejects(
-        &go("v: View(data: c, n: 1)\npoke(c)\n"),
+        &go("v: View(data: c, n: 1)\npoke(c)\nlook(v.data)\n"),
         SourceCheckError::BorrowConflict,
     );
     rejects(
-        &go("v: View(data: c, n: 1)\nc.x :: 4\n"),
+        &go("v: View(data: c, n: 1)\nc.x :: 4\nlook(v.data)\n"),
         SourceCheckError::BorrowConflict,
     );
     // A mut view also forbids reading the source.
     rejects(
-        &go("v: MutView(data: c)\nlook(c)\n"),
+        &go("v: MutView(data: c)\nlook(c)\nlook(v.data)\n"),
         SourceCheckError::BorrowConflict,
     );
     accepts(&go("v: View(data: c, n: 1)\nlook(c)\n"));
+    for body in [
+        "v: View(data: c, n: 1)\npoke(c)\n",
+        "v: View(data: c, n: 1)\nc.x :: 4\n",
+        "v: MutView(data: c)\nlook(c)\n",
+    ] {
+        accepts(&go(body));
+    }
 }
 
 #[test]
@@ -181,18 +188,17 @@ fn views_of_one_source_follow_the_handle_rules() {
     accepts(&go(
         "a: View(data: c, n: 1)\nb: View(data: c, n: 2)\nlook(c)\n",
     ));
-    rejects(
-        &go("a: MutView(data: c)\nb: MutView(data: c)\n"),
-        SourceCheckError::BorrowConflict,
-    );
-    rejects(
-        &go("a: MutView(data: c)\nb: View(data: c, n: 1)\n"),
-        SourceCheckError::BorrowConflict,
-    );
-    rejects(
-        &go("a: View(data: c, n: 1)\nb: MutView(data: c)\n"),
-        SourceCheckError::BorrowConflict,
-    );
+    for body in [
+        "a: MutView(data: c)\nb: MutView(data: c)\n",
+        "a: MutView(data: c)\nb: View(data: c, n: 1)\n",
+        "a: View(data: c, n: 1)\nb: MutView(data: c)\n",
+    ] {
+        rejects(
+            &go(&format!("{body}look(a.data)\n")),
+            SourceCheckError::BorrowConflict,
+        );
+        accepts(&go(body));
+    }
 }
 
 #[test]
@@ -287,11 +293,13 @@ fn a_view_may_be_passed_to_a_function() {
 fn a_view_may_hold_another_view() {
     let nested = format!(
         "{BASE}Outer has\n  inner View\n  k in 0 to 3\n\
-         go(flag in 0 to 1):\n  c: Cell(x: 3)\n  poke(c)\n  when flag = 0 then\n    o: Outer(inner: View(data: c, n: 1), k: 2)\n    poke(c)\n  eat(c)\n  return\n"
+         go(flag in 0 to 1):\n  c: Cell(x: 3)\n  poke(c)\n  when flag = 0 then\n    o: Outer(inner: View(data: c, n: 1), k: 2)\n    poke(c)\n    look(o.inner.data)\n  eat(c)\n  return\n"
     );
     // The outer view keeps `c` borrowed through the inner one.
     rejects(&nested, SourceCheckError::BorrowConflict);
-    let released = nested.replace("    poke(c)\n  eat", "  eat");
+    let unread = nested.replace("    look(o.inner.data)\n", "");
+    accepts(&unread);
+    let released = unread.replace("    poke(c)\n  eat", "  eat");
     accepts(&released);
     let escaping = format!(
         "{BASE}Outer has\n  inner View\n  k in 0 to 3\n\

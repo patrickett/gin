@@ -138,9 +138,11 @@ fn a_handle_to_a_field_keeps_the_whole_root_from_being_taken_apart() {
     // `v` still borrows `x.a` is not.
     let source = format!(
         "{BASE}Pair has\n  a P\n  b P\n\
-         go():\n  x: Pair(a: P(x: 1), b: P(x: 2))\n  v mut P: x.a\n  look(x.b)\n  poke(v)\n  x is Pair(a, b)\n  eat(a)\n  eat(b)\n  return\n"
+         go():\n  x: Pair(a: P(x: 1), b: P(x: 2))\n  v mut P: x.a\n  look(x.b)\n  poke(v)\n  x is Pair(a, b)\n  look(v)\n  eat(a)\n  eat(b)\n  return\n"
     );
     assert_eq!(check(&source), Err(SourceCheckError::BorrowConflict));
+    let unread = source.replace("  look(v)\n", "");
+    assert!(check(&unread).is_ok(), "{:?}", check(&unread));
 }
 
 #[test]

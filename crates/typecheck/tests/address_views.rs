@@ -75,9 +75,11 @@ fn a_mut_view_is_made_from_an_address_read_from_any_place() {
         format!("{shared}use_it(h ref Holder where h.length > 0):\n    w: h.poke\n    return\n");
     assert!(check(&held).is_ok(), "{:?}", check(&held));
     let grown = format!(
-        "{shared}use_it(h mut Holder where h.length > 0 and h.length < 100):\n    w: h.poke\n    h.grow\n    return\n"
+        "{shared}use_it(h mut Holder where h.length > 0 and h.length < 100):\n    w: h.poke\n    h.grow\n    k: w.len\n    return\n"
     );
     assert_eq!(check(&grown), Err(SourceCheckError::BorrowConflict));
+    let unread = grown.replace("    k: w.len\n", "");
+    assert!(check(&unread).is_ok(), "{:?}", check(&unread));
     for body in [
         "        at := self.base\n        bytes: at as mut [Byte; 1]\n",
         "        at: self.base\n        bytes: at as mut [Byte; 1]\n",
@@ -169,6 +171,7 @@ fn views(header: &str, body: &str) -> Result<CheckedSourceFile, SourceCheckError
 #[test]
 fn two_views_of_one_address_are_held_together_only_when_both_read() {
     let one = "both(address Address)";
+    let read = "    a: deref first.[0]\n    b: deref second.[0]\n";
     for (first, second) in [(": ", ": "), (": ", " := "), (" := ", ": ")] {
         let kind = |operator: &str| if operator == ": " { "mut" } else { "ref" };
         let body = format!(
@@ -176,21 +179,28 @@ fn two_views_of_one_address_are_held_together_only_when_both_read() {
             kind(first),
             kind(second)
         );
+        let held = format!("{body}{read}");
         assert_eq!(
-            views(one, &body).err(),
+            views(one, &held).err(),
             Some(SourceCheckError::BorrowConflict),
-            "{body}"
+            "{held}"
         );
+        assert!(views(one, &body).is_ok(), "{body}: {:?}", views(one, &body));
     }
-    let shared = "    first := address as ref [Cell; 1]\n    second := address as ref [Cell; 1]\n";
-    assert!(views(one, shared).is_ok(), "{:?}", views(one, shared));
+    let shared = format!(
+        "    first := address as ref [Cell; 1]\n    second := address as ref [Cell; 1]\n{read}"
+    );
+    assert!(views(one, &shared).is_ok(), "{:?}", views(one, &shared));
 }
 
 #[test]
 fn two_views_are_held_together_when_they_are_proved_apart() {
-    let body = "    first: low as mut [Cell; 4]\n    second: high as mut [Cell; 4]\n";
+    let made = "    first: low as mut [Cell; 4]\n    second: high as mut [Cell; 4]\n";
+    let body = &format!("{made}    first.[0] :: 1\n    second.[0] :: 2\n");
     let unknown = views("both(low Address, high Address)", body);
     assert_eq!(unknown.err(), Some(SourceCheckError::BorrowConflict));
+    let unread = views("both(low Address, high Address)", made);
+    assert!(unread.is_ok(), "{unread:?}");
     for claim in ["low + 4 <= high", "high + 4 <= low"] {
         let header = format!("both(low Address, high Address where {claim})");
         assert!(views(&header, body).is_ok(), "{claim}");
@@ -219,28 +229,38 @@ fn a_when_test_proves_two_views_apart_for_the_code_it_guards() {
     );
     // The test proves nothing for the code after it.
     let after = format!(
-        "{CELLS}#unchecked\nboth(low Address, high Address) in 0 to 1:\n    when low + 4 <= high then return 1\n    first: low as mut [Cell; 4]\n    second: high as mut [Cell; 4]\n    0\n"
+        "{CELLS}#unchecked\nboth(low Address, high Address) in 0 to 1:\n    when low + 4 <= high then return 1\n    first: low as mut [Cell; 4]\n    second: high as mut [Cell; 4]\n    first.[0] :: 1\n    0\n"
     );
     assert_eq!(check(&after).err(), Some(SourceCheckError::BorrowConflict));
+    let unread = after.replace("    first.[0] :: 1\n", "");
+    assert!(check(&unread).is_ok(), "{:?}", check(&unread));
 }
 
 #[test]
 fn an_address_worked_out_from_another_is_proved_apart_through_the_arithmetic() {
     let header = "both(low Address where low <= 1000, count in 0 to 100)";
-    let after = "    high Address: low + count\n    first: low as mut [Cell; count]\n    second: high as mut [Cell; 4]\n";
+    let after = "    high Address: low + count\n    first: low as mut [Cell; count]\n    second: high as mut [Cell; 4]\n    when count > 0 then first.[0] :: 1\n";
     assert!(views(header, after).is_ok(), "{:?}", views(header, after));
     let inside = after.replace("[Cell; count]", "[Cell; count + 1]");
     assert_eq!(
         views(header, &inside).err(),
         Some(SourceCheckError::BorrowConflict)
     );
+    let unread = inside.replace("    when count > 0 then first.[0] :: 1\n", "");
+    assert!(
+        views(header, &unread).is_ok(),
+        "{:?}",
+        views(header, &unread)
+    );
     // Elements wider than a byte: the view is as long as the count times the element's size.
     let wide = "#unrestricted\nPair is in 0 to 65535\n";
-    let scaled = "    high Address: low + count * 2\n    first: low as mut [Pair; count]\n    second: high as mut [Pair; 4]\n    return\n";
+    let scaled = "    high Address: low + count * 2\n    first: low as mut [Pair; count]\n    second: high as mut [Pair; 4]\n    when count > 0 then first.[0] :: 1\n    return\n";
     let source = format!("{CELLS}{wide}#unchecked\n{header}:\n{scaled}");
     assert!(check(&source).is_ok(), "{:?}", check(&source));
     let short = source.replace("count * 2", "count");
     assert_eq!(check(&short).err(), Some(SourceCheckError::BorrowConflict));
+    let unread = short.replace("    when count > 0 then first.[0] :: 1\n", "");
+    assert!(check(&unread).is_ok(), "{:?}", check(&unread));
 }
 
 #[test]

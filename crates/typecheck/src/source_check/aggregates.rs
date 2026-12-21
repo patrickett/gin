@@ -127,6 +127,12 @@ pub(super) enum EvalTask<'a> {
     JoinElse(Box<joins::JoinFrame<'a>>),
     /// A `return` inside a loop body has computed its value: the path ends here.
     Returned,
+    /// The statement runs next: each local holding a loan that neither it nor anything after it
+    /// reads ends first (`liveness.rs`).
+    Retire(&'a Spanned<Statement>),
+    /// A block inside an expression has run: each local holding a loan that nothing after it
+    /// reads ends.
+    RetireAfter(&'a Block),
     Unit,
     /// Whether the sums evaluated next are related to their operands (see `Leaf::operands`).
     Relate(bool),

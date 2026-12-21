@@ -1,10 +1,11 @@
-//! Loans: what `v ref T: x` / `v mut T: x` mean while the handle `v` is reachable.
+//! Loans: what `v ref T := x` / `v mut T: x` mean while the handle `v` is read.
 //!
 //! A handle is a `Value` whose `borrow` names a `Loan` stored on the owner it borrows
 //! (`Owner::lent`, so every snapshot of owners carries its loans). A loan has no end event: it
 //! is live exactly while some available name, or a value inside one (a view's fields), still
-//! holds its handle. The first rule is lexical: names go out of scope with their block, which
-//! releases the loans they held and nothing else needs doing.
+//! holds its handle. A name holding a handle ends where it is last read (`liveness.rs`), on every
+//! path from there, or where its block ends if that is sooner; a place lent `mut` then holds what
+//! was written through the handle.
 //!
 //! Loans are whole-root: they cover the owner of the local a place starts at, whatever field or
 //! range of it was named. A shared loan allows reads and further shared loans; an exclusive
@@ -12,7 +13,6 @@
 //!
 //! A call whose result borrows from an argument gives the result the loans of that argument
 //! (inferred from the verified body: `borrowing_results.rs`).
-//! TODO(slice 5): non-lexical last-use liveness would ignore names past their last use.
 use super::*;
 
 /// What a loan was taken on, which decides whether a returned handle may leave the function.
@@ -50,6 +50,10 @@ pub(super) struct Loan {
     /// and not yet put back (`refill_lent`). A binding holds a value whenever it ends, so a mark
     /// left when the function leaves, or when the branch that made the binding ends, is refused.
     pub(super) emptied: Option<String>,
+    /// Whether a holder may hold something other than the place itself: a loan given to a call's
+    /// result, joined from two places, or held by more than one holder. When such a loan ends,
+    /// what its place holds is forgotten rather than given what the holder held.
+    pub(super) opaque: bool,
 }
 
 /// Whether two field paths below one local name overlapping places.
@@ -81,7 +85,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether some available name holds a handle for `target`, directly or inside a value.
-    fn loan_is_live(&mut self, target: LoanRef) -> Result<bool> {
+    pub(super) fn loan_is_live(&mut self, target: LoanRef) -> Result<bool> {
         self.charge(self.proof.names.len() + 1)?;
         let mut pending: Vec<Value> = self
             .proof
@@ -454,6 +458,7 @@ impl<'a> Checker<'a> {
             raw: false,
             memory: None,
             emptied: None,
+            opaque: false,
         });
         Ok(Value {
             borrow: Some(LoanRef {
