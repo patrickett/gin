@@ -124,6 +124,119 @@ fn a_loop_fills_the_place_it_empties_within_each_pass() {
     );
 }
 
+/// The loops a pass runs in, each as the parameter that bounds it and the lines that open it: a
+/// known count, a count below a small bound, a count with no bound small enough to run pass by
+/// pass, and `while`. A pass's lines are indented twice.
+const LOOPS: [(&str, &str); 4] = [
+    ("k in 0 to 3", "    for i in 0 to 3 do\n"),
+    ("k in 0 to 3", "    for i in 1 to k do\n"),
+    ("k in 0 to 99", "    for i in 1 to k do\n"),
+    (
+        "k in 0 to 99",
+        "    i in 0 to 99: 0\n    while i < k do\n        i :: i + 1\n",
+    ),
+];
+
+/// `go` with the parameters `given` and `k`, running `before`, then a loop of each kind whose
+/// pass is `pass`, then `after`.
+fn looped(given: &str, before: &str, pass: &str, after: &str) -> Vec<String> {
+    LOOPS
+        .iter()
+        .map(|(bound, head)| format!("go({given}{bound}):\n{before}{head}{pass}{after}"))
+        .collect()
+}
+
+/// A pass that empties a place and fills it again leaves it as it found it, whatever the loop: a
+/// `:` local, one emptied through a `mut` binding made before the loop or in the pass, a `mut`
+/// parameter, two locals that exchange values, and a local given a value the pass made.
+#[test]
+fn a_pass_that_empties_a_place_and_fills_it_again_leaves_it_full() {
+    let cases = [
+        ("", "    t: make()\n", "        t.end\n        t :: make()\n", "    t.end\n"),
+        (
+            "slot mut Token, ",
+            "    h mut Token: slot\n",
+            "        h.end\n        h :: make()\n",
+            "",
+        ),
+        (
+            "",
+            "    t: make()\n",
+            "        h mut Token: t\n        h.end\n        h :: make()\n",
+            "    t.end\n",
+        ),
+        ("slot mut Token, ", "", "        slot.end\n        slot :: make()\n", ""),
+        (
+            "",
+            "    s: make()\n    t: make()\n",
+            "        t.end\n        t :: s\n        s :: make()\n",
+            "    s.end\n    t.end\n",
+        ),
+        (
+            "",
+            "    t: make()\n",
+            "        u := make()\n        t.end\n        t :: u\n",
+            "    t.end\n",
+        ),
+    ];
+    for (given, before, pass, after) in cases {
+        for body in looped(given, before, pass, after) {
+            assert_eq!(check(&body), Ok(()), "{body}");
+        }
+    }
+}
+
+/// A pass must still leave each place as it found it: not empty, not overwritten while full,
+/// not holding a value the place did not hold at the head of the pass, and must end every value
+/// it made or moved out.
+#[test]
+fn a_pass_that_leaves_a_place_otherwise_is_refused() {
+    use SourceCheckError::{OverwriteLinear, Unconsumed, UseAfterMove};
+    let cases = [
+        (
+            "    t: make()\n",
+            "        t.end\n",
+            "    t.end\n",
+            [UseAfterMove; 4],
+        ),
+        (
+            "    t: make()\n",
+            "        t :: make()\n",
+            "    t.end\n",
+            [OverwriteLinear; 4],
+        ),
+        (
+            "    t: make()\n",
+            "        u := make()\n",
+            "    t.end\n",
+            [Unconsumed; 4],
+        ),
+        (
+            "    t: make()\n",
+            "        u := t\n        t :: make()\n",
+            "    t.end\n",
+            [Unconsumed; 4],
+        ),
+        (
+            "    t: make()\n    t.end\n",
+            "        t :: make()\n",
+            "    t.end\n",
+            [OverwriteLinear, OverwriteLinear, Unconsumed, Unconsumed],
+        ),
+        (
+            "    s: make()\n    t: make()\n",
+            "        t.end\n        t :: s\n",
+            "    t.end\n",
+            [UseAfterMove; 4],
+        ),
+    ];
+    for (before, pass, after, errors) in cases {
+        for (body, error) in looped("", before, pass, after).into_iter().zip(errors) {
+            assert_eq!(check(&body), Err(error), "{body}");
+        }
+    }
+}
+
 #[test]
 fn an_owned_local_is_filled_again_after_it_is_moved() {
     assert_eq!(

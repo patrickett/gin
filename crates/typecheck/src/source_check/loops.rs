@@ -630,6 +630,11 @@ impl<'a> Checker<'a> {
 
     /// One pass must leave every outer owner as it found it, or the next pass would use a
     /// value already moved, and must end everything it made itself.
+    ///
+    /// A local the pass emptied and filled again holds another owner than at the head: the pass
+    /// leaves it as it found it when the old owner was ended and the new one is in the state the
+    /// old one was in. The caller goes back to the head's names, so each old owner then stands
+    /// for what its local holds, and the new one, which no local holds any more, owes nothing.
     pub(super) fn loop_pass_obligations(
         &mut self,
         names: &[(&'a str, Value)],
@@ -638,6 +643,7 @@ impl<'a> Checker<'a> {
     ) -> Result<()> {
         self.pass_left_empty(names.len())?;
         // One pass must leave the outer owners as it found them...
+        let mut refilled: Vec<(usize, usize)> = Vec::new();
         for (name, before) in names {
             let now = self
                 .proof
@@ -649,22 +655,114 @@ impl<'a> Checker<'a> {
             if before.owner.is_some() && before.available && !now.available {
                 return Err(SourceCheckError::UseAfterMove);
             }
+            if let Some(pair) = self.refilled_owner(*before, now) {
+                if refilled.iter().any(|known| {
+                    (known.0 == pair.0 || known.1 == pair.1) && *known != pair
+                }) {
+                    return Err(SourceCheckError::Unconsumed);
+                }
+                if !refilled.contains(&pair) {
+                    refilled.push(pair);
+                }
+            }
         }
-        self.charge(entry.len())?;
-        for (index, (live, moved, drained)) in entry.iter().enumerate() {
-            let owner = &self.proof.owners[index];
-            if owner.live != *live || owner.moved.len() != *moved || owner.drained != *drained {
-                return Err(if *live && !owner.live {
-                    SourceCheckError::UseAfterMove
-                } else {
-                    SourceCheckError::Unconsumed
-                });
+        self.charge(entry.len() + refilled.len())?;
+        let status = |owner: &aggregates::Owner| (owner.live, owner.moved.len(), owner.drained);
+        let changed = |was: (bool, usize, bool), now: (bool, usize, bool)| {
+            if was.0 && !now.0 {
+                SourceCheckError::UseAfterMove
+            } else {
+                SourceCheckError::Unconsumed
+            }
+        };
+        for &(old, new) in &refilled {
+            let now = status(&self.proof.owners[new]);
+            if now != entry[old] {
+                return Err(changed(entry[old], now));
+            }
+        }
+        for (index, was) in entry.iter().enumerate() {
+            let now = status(&self.proof.owners[index]);
+            if refilled.iter().any(|&(_, new)| new == index) {
+                continue;
+            }
+            if refilled.iter().any(|&(old, _)| old == index) {
+                if now.0 {
+                    return Err(SourceCheckError::Unconsumed);
+                }
+                continue;
+            }
+            if now != *was {
+                return Err(changed(*was, now));
             }
         }
         // ...and end whatever it made itself.
-        if self.proof.owners[owners_before..]
+        if (owners_before..self.proof.owners.len()).any(|owner| {
+            self.proof.owners[owner].live && !refilled.iter().any(|&(_, new)| new == owner)
+        }) {
+            return Err(SourceCheckError::Unconsumed);
+        }
+        let held: Vec<_> = refilled
             .iter()
-            .any(|owner| owner.live)
+            .map(|&(_, new)| {
+                let owner = &self.proof.owners[new];
+                (owner.live, owner.moved.clone(), owner.drained)
+            })
+            .collect();
+        for (&(old, _), (live, moved, drained)) in refilled.iter().zip(held) {
+            let owner = &mut self.proof.owners[old];
+            (owner.live, owner.moved, owner.drained) = (live, moved, drained);
+        }
+        for &(_, new) in &refilled {
+            if !refilled.iter().any(|&(old, _)| old == new) {
+                self.proof.owners[new].live = false;
+            }
+        }
+        Ok(())
+    }
+
+    /// The owner a local held at the head of a pass and the one it holds at the end, when the
+    /// pass gave it a new record in place of the one it held.
+    fn refilled_owner(&self, before: Value, now: Value) -> Option<(usize, usize)> {
+        let (old, new) = (before.owner?, now.owner?);
+        let record = matches!(now.ty, SourceType::Aggregate { .. }) && before.ty == now.ty;
+        let linear =
+            !self.proof.owners[old].unrestricted && !self.proof.owners[new].unrestricted;
+        (old != new && before.available && now.available && record && linear)
+            .then_some((old, new))
+    }
+
+    /// Whether each owner is held by one of the first `outer` names, itself or inside one.
+    fn held_by_names(&mut self, outer: usize) -> Result<Vec<bool>> {
+        let mut held = vec![false; self.proof.owners.len()];
+        let mut pending: Vec<usize> = self.proof.names[..outer]
+            .iter()
+            .filter(|(_, value)| value.available)
+            .filter_map(|(_, value)| value.owner)
+            .collect();
+        while let Some(owner) = pending.pop() {
+            self.charge(1)?;
+            if std::mem::replace(&mut held[owner], true) {
+                continue;
+            }
+            self.charge(self.proof.owners[owner].children.len())?;
+            pending.extend(
+                self.proof.owners[owner]
+                    .children
+                    .iter()
+                    .filter_map(|child| child.owner),
+            );
+        }
+        Ok(held)
+    }
+
+    /// A pass of a loop whose passes run one after another must end every value it made, but
+    /// for one it left in a local declared before the loop, in place of a value it ended.
+    fn pass_made_unended(&mut self, outer: usize, owners_before: usize) -> Result<()> {
+        self.charge(self.proof.owners.len())?;
+        let held = self.held_by_names(outer)?;
+        if (owners_before..self.proof.owners.len())
+            .any(|owner| self.proof.owners[owner].live && !held[owner])
         {
             return Err(SourceCheckError::Unconsumed);
         }
@@ -720,12 +818,7 @@ impl<'a> Checker<'a> {
                 self.obligate(owner);
             }
             self.pass_left_empty(names)?;
-            if self.proof.owners[owners_before..]
-                .iter()
-                .any(|owner| owner.live)
-            {
-                return Err(SourceCheckError::Unconsumed);
-            }
+            self.pass_made_unended(names, owners_before)?;
             // Names the pass bound are out of scope; outer names keep what it did to them.
             self.proof.names.truncate(names);
             if number == last {
@@ -783,12 +876,7 @@ impl<'a> Checker<'a> {
                 self.obligate(owner);
             }
             self.pass_left_empty(names)?;
-            if self.proof.owners[owners_before..]
-                .iter()
-                .any(|owner| owner.live)
-            {
-                return Err(SourceCheckError::Unconsumed);
-            }
+            self.pass_made_unended(names, owners_before)?;
             self.proof.names.truncate(names);
             offset = offset
                 .checked_add(I256::ONE)
