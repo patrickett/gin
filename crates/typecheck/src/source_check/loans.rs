@@ -682,6 +682,8 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let record = &self.proof.owners[owner];
+            // TODO(loans-across-loop): keep the loans an array or a union holds across a loop as a
+            // record's are kept, instead of refusing them as unsupported.
             let SourceType::Aggregate { id } = next.ty else {
                 return Err(SourceCheckError::Unsupported);
             };

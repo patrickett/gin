@@ -134,6 +134,9 @@ impl<'a> Liveness<'a> {
 
     /// Each block inside `expression` that no other block inside it holds, going on to `exit`.
     fn nested(&mut self, expression: &'a Expression, exit: &[&'a str]) {
+        // TODO(loan-in-block): work out a loop body's or an arm's last reads statement by
+        // statement, a loop's later passes as a fixpoint, so a holder read only early in the block
+        // ends there rather than where the block ends.
         let mut pending = vec![Part::Expression(expression)];
         while let Some(part) = pending.pop() {
             match part {
@@ -403,6 +406,8 @@ impl<'a> Checker<'a> {
     /// Before `statement` runs: the locals that hold loans and that neither it nor anything after
     /// it reads end.
     pub(super) fn retire_before(&mut self, statement: &'a Spanned<Statement>) -> Result<()> {
+        // TODO(loan-within-statement): end a loan after its holder's last read inside a statement,
+        // in the order the statement is worked out, so `take(x) + look(h)` on one line is accepted.
         if !self.proof.loaned {
             return Ok(());
         }

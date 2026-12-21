@@ -6631,6 +6631,8 @@ impl<'a> Checker<'a> {
             } else {
                 before[index].1
             };
+            // TODO(lent-field-recording): join a record whose field lends a place `mut` by the
+            // place, so a view given a new value in one arm is recorded rather than declined.
             if self.holds_lent_fields(node, arena) {
                 return None;
             }
@@ -7333,9 +7335,9 @@ impl<'a> Checker<'a> {
     /// recorded once as a `Loop`, carrying the integer locals it assigns from pass to pass.
     ///
     /// No loop is recorded while a local holds a record with a field that lends a place `mut`,
-    /// nor one whose pass leaves such a record in a local: a loop the checker checks once forgets
-    /// the records it may change, and with them the loans they hold, so what it knows of the
-    /// place afterwards need not be what was written there through the field.
+    /// nor one whose pass leaves such a record in a local: what a pass writes through the field
+    /// must reach the place in every later pass and after the loop, and the recording does not
+    /// carry it there.
     fn record_loop(
         &mut self,
         expression: &'a Expression,
@@ -7345,6 +7347,8 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
     ) -> Option<u32> {
+        // TODO(lent-field-recording): record these loops, carrying what a pass writes through a
+        // field into its place, now that the checker keeps such loans across a loop.
         if scope
             .iter()
             .any(|(_, node)| self.holds_lent_fields(*node, arena))
