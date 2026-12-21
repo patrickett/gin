@@ -250,7 +250,7 @@ fn missing_group_closes_stop_at_parameter_and_header_boundaries() {
 
 #[test]
 fn reserved_group_words_are_retained_as_invalid_components_not_reinterpreted() {
-    let mut paths = vec!["if".to_owned()];
+    let mut paths = Vec::new();
     for keyword in lexer::TokenKind::KEYWORDS {
         paths.push(format!("g.{}", keyword.keyword().unwrap()));
     }
@@ -287,7 +287,7 @@ fn reserved_group_words_are_retained_as_invalid_components_not_reinterpreted() {
                 .any(|node| matches!(node.kind, SyntaxNodeKind::GroupPath(_)))
         );
     }
-    let output = parser::parse("f(x ref{g.if}) Item: return x\n").unwrap();
+    let output = parser::parse("f(x ref{g.when}) Item: return x\n").unwrap();
     assert!(output.has_errors());
     assert!(matches!(output.file.items[0].value, Item::Binding(_)));
 }

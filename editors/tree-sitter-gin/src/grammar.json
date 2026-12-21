@@ -158,18 +158,6 @@
             {
               "type": "STRING",
               "value": "break"
-            },
-            {
-              "type": "STRING",
-              "value": "loop"
-            },
-            {
-              "type": "STRING",
-              "value": "if"
-            },
-            {
-              "type": "STRING",
-              "value": "thus"
             }
           ]
         }
@@ -7926,10 +7914,6 @@
       },
       {
         "type": "STRING",
-        "value": "loop"
-      },
-      {
-        "type": "STRING",
         "value": "ref"
       },
       {
@@ -7959,10 +7943,6 @@
       {
         "type": "STRING",
         "value": "to"
-      },
-      {
-        "type": "STRING",
-        "value": "thus"
       },
       {
         "type": "STRING",
@@ -8003,10 +7983,6 @@
       {
         "type": "STRING",
         "value": "as"
-      },
-      {
-        "type": "STRING",
-        "value": "if"
       },
       {
         "type": "STRING",

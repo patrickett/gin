@@ -82,27 +82,6 @@ fn claims_preserve_grouping_operators_and_names_without_binding_a_result() {
 }
 
 #[test]
-fn return_claims_are_rejected_and_later_items_still_parse() {
-    for source in [
-        "main: return thus value >= 0\nlater := 2\n",
-        "main: return value thus value >= 0\nlater := 2\n",
-        "main:\n    return value thus value = value\nlater := 2\n",
-    ] {
-        let output = parser::parse(source).unwrap();
-        assert!(output.has_errors(), "{source}");
-        assert!(parser::parse_strict(source).is_err(), "{source}");
-        let hit = output
-            .file
-            .node_at_offset(source.find("later").unwrap())
-            .unwrap();
-        assert!(
-            matches!(hit.node.kind, SyntaxNodeKind::Name("later")),
-            "{source}"
-        );
-    }
-}
-
-#[test]
 fn claim_keyword_and_expressions_keep_written_order_and_owners() {
     let source = concat!(
         "--- hé 🦀\nouter(value Int) Int where value >= 0:\n",

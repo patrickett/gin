@@ -1,24 +1,4 @@
 ==================
-a return carries no claim
-:error
-==================
-
-less(left in 0 to 255, right in 0 to 255):
-    return True thus left < right
-
----
-
-==================
-a bare return carries no claim
-:error
-==================
-
-clear(region mut Region):
-  return thus region.initialized_count = 0
-
----
-
-==================
 claims on a result are written in the header
 ==================
 
@@ -77,12 +57,3 @@ clear(region mut Region) where region.initialized_count = 0:
           (number))))
     (block_body
       (return_statement))))
-
-==================
-a result's claim follows where, not thus
-:error
-==================
-
-less(left Word, right Word) Bool thus left < right: True
-
----

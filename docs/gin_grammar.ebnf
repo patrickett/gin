@@ -205,7 +205,6 @@ NewlineSep            = Token::Newline { Token::Newline } ;
    - `ref x` and `mut x` as a value: a parse error that points to the parameter, result, field
      or binding type.
    - `use` in a body: values are taken apart with `is`.
-   - `return value thus claim`: claims belong in the header's `where`.
    - Token::EqEq, Token::NotEq, Token::Infer (...), Token::Question, Token::ArrowLeft and
      Token::SlashOr are lexed but begin or join nothing.
-   - continue, break, loop, if and thus are keywords that no production uses. *)
+   - continue and break are keywords that no production uses. *)

@@ -3,7 +3,6 @@
 #![allow(dead_code)]
 
 pub mod bench_sources;
-pub mod emission;
 pub mod preludes;
 pub mod semantic_fixtures;
 

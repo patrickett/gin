@@ -155,11 +155,6 @@
     "valid": true
   },
   {
-    "name": "a result's claim is not written with thus",
-    "source": "check(value Int) Yes thus value = 1 or No: return Yes\n",
-    "valid": false
-  },
-  {
     "name": "constrained and defaulted type parameters",
     "source": "Box(t has Copy) has value t\nDefault(t: Int) has value t\n",
     "valid": true
@@ -180,8 +175,8 @@
     "valid": false
   },
   {
-    "name": "a claim is not written with thus, == or /=",
-    "source": "check(value Int) Yes thus value == 1 and value /= 2 or No: return Yes\n",
+    "name": "a claim is not written with == or /=",
+    "source": "check(value Int) Bool where value == 1 and value /= 2: return True\n",
     "valid": false
   },
   {

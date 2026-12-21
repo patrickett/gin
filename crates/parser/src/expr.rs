@@ -90,7 +90,6 @@ impl ExpressionEnd {
                         | Token::ParenClose
                         | Token::Newline
                         | Token::Dedent
-                        | Token::Thus
                         | Token::Where
                 )
             )
@@ -98,11 +97,10 @@ impl ExpressionEnd {
             return true;
         }
         match self {
-            Self::Line | Self::ParameterDefault => false,
+            Self::Line | Self::ParameterDefault | Self::ReturnValue => false,
             Self::Destructured => matches!(token, Some(Token::Use | Token::Is)),
             Self::Condition => matches!(token, Some(Token::Then | Token::Is)),
             Self::Domain => matches!(token, Some(Token::And | Token::Or)),
-            Self::ReturnValue => token == Some(Token::Thus),
             Self::TypeValue => token == Some(Token::To),
             Self::DomainBound => matches!(token, Some(Token::To | Token::And)),
             Self::Refinement => token == Some(Token::And),

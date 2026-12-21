@@ -495,10 +495,7 @@ impl Cursor<'_, '_> {
         let start = self.advance()?.span_id;
         let mut end = start;
         let mut pending = crate::expr::returns::PendingReturnValue::default();
-        if !matches!(
-            self.current(),
-            None | Some(Token::Newline | Token::Dedent | Token::Thus)
-        ) {
+        if !matches!(self.current(), None | Some(Token::Newline | Token::Dedent)) {
             for _ in 0..=self.tokens.len() {
                 let value = self.parse_return_part()?;
                 end = value.expression.span_id;
@@ -510,11 +507,6 @@ impl Cursor<'_, '_> {
             }
         }
         let value = pending.finish(self)?.map(|value| value.expression);
-        if self.current() == Some(Token::Thus) {
-            return Err(
-                self.error("a claim is written in the header's `where` clause, not on a return")
-            );
-        }
         Ok(self.node(Statement::Return(ReturnStatement { value }), start, end))
     }
 

@@ -29,12 +29,12 @@ macro_rules! kinds {
 
 kinds! {
     Continue => "continue", Private => "private",
-    Return => "return", Break => "break", Loop => "loop", Ref => "ref",
+    Return => "return", Break => "break", Ref => "ref",
     Mut => "mut", Own => "own", Deref => "deref", Domain => "domain",
-    Then => "then", Do => "do", To => "to", Thus => "thus", When => "when",
+    Then => "then", Do => "do", To => "to", When => "when",
     Where => "where",
     Else => "else", SelfInstance => "self", For => "for", While => "while",
-    Use => "use", Has => "has", And => "and", As => "as", If => "if",
+    Use => "use", Has => "has", And => "and", As => "as",
     In => "in", Is => "is", Of => "of", Not => "not", Or => "or",
     SelfTag => "Self",
     ;

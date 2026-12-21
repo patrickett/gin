@@ -235,7 +235,7 @@ test('shared query covers every reserved lexer keyword', () => {
   assert.equal(run.status, 0, `${run.error ?? ''}\n${run.stderr}`);
   const words = JSON.parse(run.stdout);
   assert.ok(words.length > 0);
-  const intentionally_unhighlighted = new Set(['if', 'loop', 'Self']);
+  const intentionally_unhighlighted = new Set(['Self']);
   for (const word of words) {
     if (intentionally_unhighlighted.has(word)) continue;
     assert.ok(query.includes(JSON.stringify(word)), word);

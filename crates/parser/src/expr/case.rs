@@ -249,9 +249,6 @@ impl Cursor<'_, '_> {
         if self.case_return_comma(frames)? {
             return Ok(true);
         }
-        if self.case_return_postcondition(frames)? {
-            return Ok(true);
-        }
         let frame = frames.last_mut().expect("value frame");
         if matches!(frame.kind, FrameKind::LoopBody(_))
             && frame.values.is_empty()
@@ -316,7 +313,7 @@ impl Cursor<'_, '_> {
             || (matches!(end, ExpressionEnd::HeaderPostcondition)
                 && matches!(
                     self.current(),
-                    Some(Token::Colon | Token::ColonEq | Token::Comma | Token::Thus)
+                    Some(Token::Colon | Token::ColonEq | Token::Comma)
                 ));
         if boundary {
             let value = frame.finish(self)?;
@@ -1058,21 +1055,6 @@ impl Cursor<'_, '_> {
         parent.values.push(Value { expression, depth });
         parent.layout_end = true;
         Ok(())
-    }
-
-    /// `return value thus claim` is gone: a claim is written in the header's `where` clause.
-    fn case_return_postcondition(&mut self, frames: &mut [Frame]) -> ParseResult<bool> {
-        if self.current() != Some(Token::Thus) {
-            return Ok(false);
-        }
-        let frame = frames.last_mut().expect("return value");
-        if !matches!(
-            frame.kind,
-            FrameKind::StatementValue(StatementHead::Return { .. })
-        ) {
-            return Ok(false);
-        }
-        Err(self.error("a claim is written in the header's `where` clause, not on a return"))
     }
 
     fn case_return_comma(&mut self, frames: &mut [Frame]) -> ParseResult<bool> {

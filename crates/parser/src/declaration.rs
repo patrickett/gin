@@ -617,7 +617,6 @@ impl Cursor<'_, '_> {
                     | Token::SelfTag
                     | Token::Is
                     | Token::In
-                    | Token::Thus
                     | Token::Where
                     | Token::Ref
                     | Token::Mut

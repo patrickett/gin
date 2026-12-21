@@ -20,24 +20,6 @@ run(values [Word; 4]):
 ---
 
 ==================
-loop is a keyword, not a name
-:error
-==================
-
-loop: 1
-
----
-
-==================
-if is a keyword, not a name
-:error
-==================
-
-if: 1
-
----
-
-==================
 of is a keyword, not a name
 :error
 ==================

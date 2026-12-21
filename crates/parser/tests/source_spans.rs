@@ -534,7 +534,7 @@ fn borrowed_headers_and_groups_preserve_every_utf8_edit_prefix() {
         "Alias is ref{arena.",
         "Alias is ref{arena.Items",
         "Alias is ref{arena..items} Item",
-        "Alias is ref{arena.if} Item",
+        "Alias is ref{arena.when} Item",
         "Alias is ref{arena.mut} Item",
         "f(x ref{arena",
         "f(x ref mut)",

@@ -156,5 +156,5 @@
 "#" @keyword.modifier
 ";" @punctuation.delimiter
 
-["continue" "break" "loop" "if" "thus"] @keyword
+["continue" "break"] @keyword
 "where" @keyword

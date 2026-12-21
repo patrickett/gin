@@ -104,21 +104,6 @@ fn unnamed_result_may_open_a_claim_with_a_comparison() {
 }
 
 #[test]
-fn return_postcondition_is_a_diagnostic_and_later_items_still_parse() {
-    {
-        let source = "f(x Int) Int: return x thus x >= 0\nlater := 2\n";
-        let output = parser::parse(source).unwrap();
-        assert!(output.has_errors());
-        assert!(parser::parse_strict(source).is_err());
-        let hit = output
-            .file
-            .node_at_offset(source.find("later").unwrap())
-            .unwrap();
-        assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("later")));
-    }
-}
-
-#[test]
 fn anonymous_and_generic_results_keep_written_names_without_label_classification() {
     let source = concat!(
         "plain(value Int) Int where value >= 0: return value\n",

@@ -8809,10 +8809,6 @@
     "named": true
   },
   {
-    "type": "if",
-    "named": false
-  },
-  {
     "type": "in",
     "named": false
   },
@@ -8828,10 +8824,6 @@
     "type": "line_comment",
     "named": true,
     "extra": true
-  },
-  {
-    "type": "loop",
-    "named": false
   },
   {
     "type": "module_doc_comment",
@@ -8892,10 +8884,6 @@
   },
   {
     "type": "then",
-    "named": false
-  },
-  {
-    "type": "thus",
     "named": false
   },
   {
