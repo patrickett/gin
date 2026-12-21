@@ -143,6 +143,30 @@ f(n in 0 to 9) in 0 to 9:
     ok(source);
 }
 
+/// What a branch writes into a record is not known after the join: the field holds what its
+/// type allows, not the value it had before the branch.
+#[test]
+fn a_record_field_written_in_a_branch_is_unknown_after_the_join() {
+    let record =
+        "Counter has n in 0 to 9\nread(c Counter) in 0 to 9:\n    c is Counter(n)\n    n\n";
+    let body = "    c: Counter(n: 3)\n    when n = 0 then c.n :: 5\n    read(c)\n";
+    refused(&format!("{record}f(n in 0 to 1) in 3 to 3:\n{body}"));
+    refused(&format!("{record}f(n in 0 to 1) in 3 to 5:\n{body}"));
+    ok(&format!("{record}f(n in 0 to 1) in 0 to 9:\n{body}"));
+}
+
+/// A record local given a new value in a branch is, after the join, a record of its type whose
+/// fields are not known.
+#[test]
+fn a_record_local_given_a_new_value_in_a_branch_is_joined() {
+    let record = "#unrestricted\nQ has\n    u in 0 to 9\n";
+    for change in ["q :: Q(u: 4)", "q.u :: 4"] {
+        let body = format!("    q: Q(u: 1)\n    when n = 0 then {change}\n    q.u\n");
+        ok(&format!("{record}f(n in 0 to 1) in 0 to 9:\n{body}"));
+        refused(&format!("{record}f(n in 0 to 1) in 1 to 1:\n{body}"));
+    }
+}
+
 fn recorded(text: &str, function: &str) -> Option<Vec<typecheck::CheckedSourceBodyKind>> {
     let module = check(text).expect("checks");
     let file = module.checked();
@@ -193,13 +217,26 @@ fn a_known_call_folds_through_a_join() {
     }
 }
 
-/// A call in a branch checks, but is not recorded: both branches are computed, and the call
-/// must not run when its branch is not taken.
+/// A call in a branch is recorded in that branch's arm of the choice: it must not run when its
+/// branch is not taken.
 #[test]
-fn a_call_inside_a_branch_is_not_recorded() {
+fn a_call_inside_a_branch_runs_only_when_its_branch_is_taken() {
     let text = "same(x in 0 to 9) in 0 to 9: return x\n\nf(n in 0 to 9) in 0 to 9:\n    m in 0 to 9: 0\n    when n < 5 then m :: same(n)\n    return m\n";
-    assert!(recorded(text, "f").is_none());
-    // A call that folds to a constant leaves nothing to run, so it is recorded.
+    let kinds = recorded(text, "f").expect("recorded");
+    let call = kinds
+        .iter()
+        .position(|kind| matches!(kind, typecheck::CheckedSourceBodyKind::Call { .. }))
+        .expect("the call");
+    let in_its_arm = kinds.iter().any(|kind| {
+        matches!(
+            kind,
+            typecheck::CheckedSourceBodyKind::Select { region: Some(region), .. }
+                if region.exclusive
+                    && (region.then_start as usize..region.else_start as usize).contains(&call)
+        )
+    });
+    assert!(in_its_arm, "{kinds:?}");
+    // A call that folds to a constant leaves nothing to run.
     let folded = "five() in 0 to 9: return 5\n\nf(n in 0 to 9) in 0 to 9:\n    m in 0 to 9: 0\n    when n < 5 then m :: five()\n    return m\n";
     assert!(recorded(folded, "f").is_some());
 }

@@ -1137,22 +1137,26 @@ impl<'a> Checker<'a> {
             self.release(receiver)?;
         }
         self.charge(self.proof.owners.len())?;
-        let emptied = self
+        let handle = self
             .proof
-            .parameter_roles
+            .owners
             .iter()
-            .zip(&self.proof.parameter_passing)
-            .filter(|(role, _)| matches!(role, calls::Parameter::Value(_)))
-            .zip(&self.proof.names)
-            .find(|((_, passing), (_, value))| {
-                **passing == calls::Passing::Mut && value.owner.is_some() && !value.available
-            })
-            .map(|(_, (name, _))| *name);
+            .flat_map(|owner| &owner.lent)
+            .find_map(|loan| loan.emptied.clone());
+        let emptied = handle.or_else(|| {
+            self.proof
+                .parameter_roles
+                .iter()
+                .zip(&self.proof.parameter_passing)
+                .filter(|(role, _)| matches!(role, calls::Parameter::Value(_)))
+                .zip(&self.proof.names)
+                .find(|((_, passing), (_, value))| {
+                    **passing == calls::Passing::Mut && value.owner.is_some() && !value.available
+                })
+                .map(|(_, (name, _))| (*name).to_owned())
+        });
         if let Some(name) = emptied {
-            let detail = format!(
-                "`{name}` was moved out of and is still empty here: put a value back with `{name} :: ...` before leaving"
-            );
-            return Err(self.explain(SourceCheckError::MoveOutOfBorrow, detail));
+            return Err(self.still_empty(&name));
         }
         if self.proof.owners.iter().any(|owner| owner.live) {
             return Err(SourceCheckError::Unconsumed);

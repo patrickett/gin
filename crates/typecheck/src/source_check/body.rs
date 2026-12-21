@@ -4826,9 +4826,25 @@ impl<'a> Checker<'a> {
                 {
                     self.record_effect_when(when, parameter_count, depth, arena, scope)?;
                 }
-                // Both branches fall through: each local they assign is a `Select` of the two.
+                // Both branches fall through: each local they assign is a `Select` of the two. One
+                // that a choice of numbers cannot express runs each arm only when it is taken.
                 Statement::When(when) if !super::guards::returns(&when.then_block.value) => {
-                    self.record_join(when, parameter_count, depth, arena, scope)?;
+                    let saved = (
+                        arena.len(),
+                        scope.clone(),
+                        self.conversions_recorded,
+                        self.recording_folds.len(),
+                    );
+                    if self
+                        .record_join(when, parameter_count, depth, arena, scope)
+                        .is_none()
+                    {
+                        arena.truncate(saved.0);
+                        *scope = saved.1;
+                        self.conversions_recorded = saved.2;
+                        self.recording_folds.truncate(saved.3);
+                        self.record_effect_when(when, parameter_count, depth, arena, scope)?;
+                    }
                 }
                 // Inside a loop that can `return`, a guard that returns sets the exit values and
                 // the statements after it go on.
@@ -4907,7 +4923,10 @@ impl<'a> Checker<'a> {
             && let Some(last) = block.last()
             && matches!(
                 last.value,
-                Statement::Assign(_) | Statement::Binding(_) | Statement::Destructure(_)
+                Statement::Assign(_)
+                    | Statement::Binding(_)
+                    | Statement::Destructure(_)
+                    | Statement::When(_)
             )
         {
             self.record_exit(

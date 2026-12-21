@@ -636,6 +636,7 @@ impl<'a> Checker<'a> {
         entry: &[(bool, usize, bool)],
         owners_before: usize,
     ) -> Result<()> {
+        self.pass_left_empty(names.len())?;
         // One pass must leave the outer owners as it found them...
         for (name, before) in names {
             let now = self
@@ -670,6 +671,31 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// A `mut` binding made in a pass ends with the pass, and must hold a value by then: a loan
+    /// still marked empty for a binding that is not one of the first `outer` names.
+    pub(super) fn pass_left_empty(&mut self, outer: usize) -> Result<()> {
+        self.charge(self.proof.owners.len())?;
+        let left = self
+            .proof
+            .owners
+            .iter()
+            .flat_map(|owner| &owner.lent)
+            .filter_map(|loan| loan.emptied.as_deref())
+            .find(|handle| {
+                !self
+                    .proof
+                    .names
+                    .iter()
+                    .take(outer)
+                    .any(|(name, _)| name == handle)
+            })
+            .map(str::to_owned);
+        match left {
+            Some(name) => Err(self.still_empty(&name)),
+            None => Ok(()),
+        }
+    }
+
     /// A loop of a known count, one pass at a time. The counter is the exact number of that
     /// pass, so nothing is forgotten: each pass sees what the one before established. A pass
     /// may consume an outer owner (a second pass then fails as a use after move), but must
@@ -693,6 +719,7 @@ impl<'a> Checker<'a> {
             if let Some(owner) = result.owner {
                 self.obligate(owner);
             }
+            self.pass_left_empty(names)?;
             if self.proof.owners[owners_before..]
                 .iter()
                 .any(|owner| owner.live)
@@ -755,6 +782,7 @@ impl<'a> Checker<'a> {
             if let Some(owner) = result.owner {
                 self.obligate(owner);
             }
+            self.pass_left_empty(names)?;
             if self.proof.owners[owners_before..]
                 .iter()
                 .any(|owner| owner.live)

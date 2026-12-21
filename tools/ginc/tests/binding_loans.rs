@@ -98,3 +98,86 @@ fn a_mut_binding_hands_its_changes_to_the_place_it_is_lent_from() {
         }
     }
 }
+
+const BRANCHES: &str = "\
+#unrestricted
+Count is in 0 to 64
+
+Cell has n Count
+
+same(seen Count, wanted Count) in 0 to 1: when seen = wanted then 1 else 0
+
+renew(c mut Cell, n in 0 to 9):
+    h mut Cell: c
+    when n > 4 then
+        h is Cell(old)
+        h :: Cell(n: old % 8 + n)
+
+either(c mut Cell, n in 0 to 9):
+    h mut Cell: c
+    h is Cell(old)
+    when n > 4 then
+        h :: Cell(n: old % 8 + 1)
+    else
+        h :: Cell(n: old % 8 + 2)
+
+param(c mut Cell, n in 0 to 9):
+    when n > 4 then
+        c is Cell(old)
+        c :: Cell(n: old % 8 + 3)
+
+local(n in 0 to 9) Count:
+    t: Cell(n: 4)
+    t is Cell(first)
+    when n > 4 then
+        t :: Cell(n: first % 8 + 5)
+    else
+        t :: Cell(n: first % 8 + 6)
+    t is Cell(last)
+    last
+
+#entry
+start(n in 0 to 9) in 0 to 64:
+    w: Cell(n: 7)
+    renew(w, n)
+    w is Cell(a)
+    x: Cell(n: 7)
+    either(x, n)
+    x is Cell(b)
+    y: Cell(n: 7)
+    param(y, n)
+    y is Cell(c)
+    d := local(n)
+    when n > 4 then
+        return same(a, (7 + n) as Count) + same(b, 8) + same(c, 10) + same(d, 9)
+    same(a, 7) + same(b, 9) + same(c, 7) + same(d, 10)
+";
+
+// A value moved out of a `mut` binding, a `mut` parameter or a `:` local and put back inside a
+// branch, or in each branch of a `when`, is what the place holds after the `when`.
+#[test]
+fn a_place_filled_again_in_a_branch_holds_what_that_branch_put_there() {
+    for profile in ["debug", "release"] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        support::write_program(root, "app", BRANCHES);
+        let program = root.join("program");
+        let output = Command::new(env!("CARGO_BIN_EXE_ginc"))
+            .args(["--profile", profile, "--emit", "exe", "--output"])
+            .arg(&program)
+            .arg(root)
+            .env_remove("GIN_PROFILE_JSON")
+            .env_remove("GINC_TIMINGS")
+            .env_remove("GINC_FAST_LLVM")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{profile}: {output:?}");
+        for input in [0, 4, 5, 9] {
+            assert_eq!(
+                support::status(&program, input),
+                Some(4),
+                "{profile}: {input}"
+            );
+        }
+    }
+}

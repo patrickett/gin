@@ -1,6 +1,6 @@
 //! A place held exclusively may be emptied for a moment: its value is moved out and a new one
 //! is owed before the function leaves or uses the place again.
-use typecheck::{Limits, SourceCheckError, check_file};
+use typecheck::{Limits, SourceCheckError, check_file, check_file_diagnostic};
 
 const PRELUDE: &str = "\
 Token has
@@ -136,14 +136,78 @@ fn an_owned_local_is_filled_again_after_it_is_moved() {
     );
 }
 
+/// The refusal and what it says.
+fn refusal(body: &str) -> (SourceCheckError, String) {
+    let text = format!("{PRELUDE}{body}");
+    let file = parser::parse_strict(&text).expect("strict fixture");
+    let failure = check_file_diagnostic(&file, Limits::default()).expect_err(body);
+    (failure.error, failure.detail.unwrap_or_default())
+}
+
 #[test]
 fn a_place_filled_on_one_path_only_is_refused() {
-    assert!(
-        check(
-            "half(slot mut Token, go in 0 to 1) Token:\n    old: slot\n    when go is 1 then\n        slot :: make()\n    old\n"
-        )
-        .is_err()
-    );
+    for body in [
+        "half(slot mut Token, go in 0 to 1) Token:\n    old: slot\n    when go is 1 then\n        slot :: make()\n    old\n",
+        "half(slot mut Token, go in 0 to 1) Token:\n    old: slot\n    when go = 1 then\n        slot :: make()\n    old\n",
+        "half(slot mut Token, go in 0 to 1):\n    when go = 1 then\n        slot.end\n    touch(slot)\n",
+    ] {
+        let (error, detail) = refusal(body);
+        assert_eq!(error, SourceCheckError::MoveOutOfBorrow, "{body}");
+        assert_eq!(
+            detail,
+            "`slot` was moved out of and is still empty here: put a value back with `slot :: ...` before leaving",
+            "{body}"
+        );
+    }
+}
+
+/// Emptied and filled again inside one branch, or emptied before a `when` and filled in each of
+/// its branches, a place holds a value after the `when`: a `mut` parameter, and a `:` local as
+/// well, which then still owes its value an ending.
+#[test]
+fn a_place_emptied_and_filled_in_branches_is_full_after_them() {
+    for body in [
+        "renew(slot mut Token, go in 0 to 1):\n    when go = 1 then\n        slot.end\n        slot :: make()\n    touch(slot)\n",
+        "both(slot mut Token, go in 0 to 1):\n    slot.end\n    when go = 1 then\n        slot :: make()\n    else\n        slot :: make()\n    touch(slot)\n",
+        "renew(go in 0 to 1):\n    t: make()\n    when go = 1 then\n        t.end\n        t :: make()\n    t.end\n",
+        "both(go in 0 to 1):\n    t: make()\n    t.end\n    when go = 1 then\n        t :: make()\n    else\n        t :: make()\n    t.end\n",
+        "ends(go in 0 to 1):\n    t: make()\n    when go = 1 then\n        t.end\n    else\n        t.end\n",
+    ] {
+        assert_eq!(check(body), Ok(()), "{body}");
+    }
+    for (body, error) in [
+        (
+            "renew(go in 0 to 1):\n    t: make()\n    when go = 1 then\n        t.end\n        t :: make()\n",
+            SourceCheckError::Unconsumed,
+        ),
+        (
+            "both(go in 0 to 1):\n    t: make()\n    t.end\n    when go = 1 then\n        t :: make()\n    else\n        t :: make()\n",
+            SourceCheckError::Unconsumed,
+        ),
+        (
+            "ends(go in 0 to 1):\n    t: make()\n    when go = 1 then\n        t.end\n    else\n        t.end\n    t.end\n",
+            SourceCheckError::UseAfterMove,
+        ),
+    ] {
+        assert_eq!(check(body), Err(error), "{body}");
+    }
+}
+
+/// A `:` local full after one branch and empty after the other can be neither used nor left.
+#[test]
+fn a_local_full_after_one_branch_only_is_refused() {
+    for body in [
+        "half(go in 0 to 1):\n    t: make()\n    t.end\n    when go = 1 then\n        t :: make()\n",
+        "once(go in 0 to 1):\n    t: make()\n    when go = 1 then\n        t.end\n",
+    ] {
+        let (error, detail) = refusal(body);
+        assert_eq!(error, SourceCheckError::Unconsumed, "{body}");
+        assert_eq!(
+            detail,
+            "`t` holds a value at the end of one branch of this `when` and is empty at the end of the other: both must leave it the same way",
+            "{body}"
+        );
+    }
 }
 
 const EXCHANGE: &str =

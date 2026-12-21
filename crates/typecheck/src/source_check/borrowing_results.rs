@@ -521,8 +521,13 @@ impl<'a> Checker<'a> {
 
 impl<'a> Checker<'a> {
     /// A returned handle holds `handle`, a loan on a borrowed parameter: remember which
-    /// parameter, so a call keeps that argument borrowed while its result is live.
+    /// parameter, so a call keeps that argument borrowed while its result is live. A view of
+    /// memory made from an address a `ref` parameter holds lends the memory, not the parameter,
+    /// so a call keeps that argument borrowed `ref` only, to keep it from changing or ending.
     pub(super) fn note_result_source(&mut self, handle: LoanRef, exclusive: bool) -> Result<()> {
+        let exclusive = exclusive
+            && !(self.loan_of(handle).is_some_and(|loan| loan.raw)
+                && self.proof.owners[handle.owner].passing == calls::Passing::Ref);
         let parameters = self
             .proof
             .parameter_passing

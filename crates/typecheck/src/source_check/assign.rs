@@ -196,6 +196,23 @@ impl<'a> Checker<'a> {
         self.store_field(holder, last, value)
     }
 
+    /// A local given a value that may be copied, read from a borrowed parameter, holds a copy of
+    /// its own: no part of the parameter, so the parameter's `ref` or `mut` does not follow it.
+    pub(super) fn own_copy(&mut self, value: Value) -> Result<Value> {
+        let (None, Some(owner)) = (value.borrow, value.owner) else {
+            return Ok(value);
+        };
+        if !self.proof.owners[owner].unrestricted || !self.proof.owners[owner].passing.borrows() {
+            return Ok(value);
+        }
+        let copy = self.clone_owner(owner)?;
+        self.proof.owners[copy].passing = calls::Passing::Owner;
+        Ok(Value {
+            owner: Some(copy),
+            ..value
+        })
+    }
+
     /// A linear value moved out of a `:` local declared a `mut` borrow (`h mut T: x`): the place
     /// it is lent from is emptied with it, as a `mut` parameter is, and is owed a new value
     /// through the borrow (`refill_lent`) before it is used or the function leaves.
@@ -224,6 +241,7 @@ impl<'a> Checker<'a> {
         self.proof.names[index].1.available = false;
         self.proof.names[loan.depth].1.available = false;
         self.proof.owners[owner].live = false;
+        self.proof.owners[handle.owner].lent[handle.index as usize].emptied = Some(name.to_owned());
         let taken = self.clone_owner(owner)?;
         self.proof.owners[taken].passing = calls::Passing::Owner;
         if matches!(value.ty, SourceType::Generic { .. }) {
@@ -250,17 +268,25 @@ impl<'a> Checker<'a> {
     }
 
     /// `h :: value` where `h` was emptied (`empty_handle`): the value fills the place `h` is
-    /// lent from, which holds it again, and `h` holds the same borrow of it.
+    /// lent from, which holds it again, and `h` holds a borrow of it as before. A place filled
+    /// whole is a new value, so the loan moves to it. A place given a value some other way while
+    /// `h` was empty is full, and is not filled again.
     fn refill_lent(&mut self, handle: LoanRef, stored: Value) -> Result<Value> {
-        let loan = self
+        let mut loan = self
             .loan_of(handle)
             .cloned()
             .ok_or(SourceCheckError::Malformed)?;
         let root = self.proof.names[loan.depth].1;
+        if root.available {
+            return Err(SourceCheckError::OverwriteLinear);
+        }
+        self.proof.owners[handle.owner].lent[handle.index as usize].emptied = None;
+        loan.emptied = None;
         let placed = Value {
             borrow: None,
             ..stored
         };
+        let mut held = handle;
         match loan.path.split_last() {
             None => {
                 if let (Some(place), Some(filled)) = (root.owner, stored.owner)
@@ -272,6 +298,18 @@ impl<'a> Checker<'a> {
                     self.proof.owners[filled].stored = true;
                 }
                 self.proof.names[loan.depth].1 = placed;
+                if let Some(filled) = stored.owner
+                    && filled != handle.owner
+                {
+                    self.charge(1)?;
+                    let lent = &mut self.proof.owners[filled].lent;
+                    lent.push(loan);
+                    held = LoanRef {
+                        owner: filled,
+                        index: u32::try_from(lent.len() - 1)
+                            .map_err(|_| SourceCheckError::Budget)?,
+                    };
+                }
             }
             Some((last, parents)) => {
                 self.proof.names[loan.depth].1.available = true;
@@ -301,9 +339,18 @@ impl<'a> Checker<'a> {
             }
         }
         Ok(Value {
-            borrow: Some(handle),
+            borrow: Some(held),
             ..stored
         })
+    }
+
+    /// A `mut` binding or parameter must hold a value whenever it ends: `name` is refused for
+    /// having been moved out of and left empty where it ends.
+    pub(super) fn still_empty(&mut self, name: &str) -> SourceCheckError {
+        let detail = format!(
+            "`{name}` was moved out of and is still empty here: put a value back with `{name} :: ...` before leaving"
+        );
+        self.explain(SourceCheckError::MoveOutOfBorrow, detail)
     }
 
     /// The root local as a record whose owner may be changed without anyone else seeing it.

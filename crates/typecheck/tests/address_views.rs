@@ -64,11 +64,57 @@ fn a_number_or_a_linear_origin_is_not_an_address() {
     assert_eq!(check(&plain), Err(SourceCheckError::Type));
 }
 
+// A view lends the memory behind its address, not the place the address is read from: a `ref`
+// receiver's field, or a copy of it in any local, is viewed `mut`, and a caller that holds the
+// owner `ref` may take such a view, which keeps the owner from changing while it lives.
 #[test]
-fn a_ref_view_cannot_become_a_mut_view() {
-    // `poke` on a `ref` receiver would need a `mut` borrow of a shared place.
+fn a_mut_view_is_made_from_an_address_read_from_any_place() {
     let shared = holder(&PEEK.replace("poke(self mut)", "poke(self ref)"));
-    assert!(check(&shared).is_err(), "{:?}", check(&shared));
+    assert!(check(&shared).is_ok(), "{:?}", check(&shared));
+    let held =
+        format!("{shared}use_it(h ref Holder where h.length > 0):\n    w: h.poke\n    return\n");
+    assert!(check(&held).is_ok(), "{:?}", check(&held));
+    let grown = format!(
+        "{shared}use_it(h mut Holder where h.length > 0 and h.length < 100):\n    w: h.poke\n    h.grow\n    return\n"
+    );
+    assert_eq!(check(&grown), Err(SourceCheckError::BorrowConflict));
+    for body in [
+        "        at := self.base\n        bytes: at as mut [Byte; 1]\n",
+        "        at: self.base\n        bytes: at as mut [Byte; 1]\n",
+        "        bytes: self.base as mut [Byte; 1]\n",
+    ] {
+        let source = holder(&format!(
+            "    #unchecked\n    store(self ref, value Byte):\n{body}        bytes.[0] :: value\n"
+        ));
+        assert!(check(&source).is_ok(), "{body}: {:?}", check(&source));
+    }
+}
+
+// What a `ref` receiver holds is still never lent `mut`: only the memory behind it is written.
+#[test]
+fn a_ref_receivers_address_is_never_lent_mut() {
+    for (body, error) in [
+        (
+            "        bump(self.base)\n",
+            SourceCheckError::BorrowConflict,
+        ),
+        (
+            "        at mut Address: self.base\n",
+            SourceCheckError::BorrowConflict,
+        ),
+        (
+            "        self.base :: self.base\n",
+            SourceCheckError::Immutable,
+        ),
+    ] {
+        let source = format!(
+            "{}bump(at mut Address): return\n",
+            holder(&format!(
+                "    #unchecked\n    store(self ref):\n{body}        return\n"
+            ))
+        );
+        assert_eq!(check(&source), Err(error), "{body}");
+    }
 }
 
 #[test]

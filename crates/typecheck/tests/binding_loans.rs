@@ -271,6 +271,18 @@ fn a_value_moved_out_of_a_mut_binding_is_put_back_before_the_binding_ends() {
     }
 }
 
+fn left_empty(body: &str, name: &str) {
+    let failure = emptied(body).expect_err(body);
+    assert_eq!(failure.error, SourceCheckError::MoveOutOfBorrow, "{body}");
+    let message = failure.detail.unwrap_or_default();
+    let expected = format!(
+        "`{name}` was moved out of and is still empty here: put a value back with `{name} :: ...` before leaving"
+    );
+    assert_eq!(message, expected, "{body}");
+}
+
+// The binding left empty is named, not the place it borrows; a `mut` parameter emptied itself
+// is named as before.
 #[test]
 fn a_mut_binding_left_empty_is_refused_on_every_exit() {
     for body in [
@@ -278,11 +290,9 @@ fn a_mut_binding_left_empty_is_refused_on_every_exit() {
         "h mut Pair: x\nh is Pair(a, b)\neat(a)\neat(b)\n",
         "h mut Cell: x.a\neat(h)\nwhen f = 0 then return\nh :: Cell(n: 1)\n",
     ] {
-        let failure = emptied(body).expect_err(body);
-        assert_eq!(failure.error, SourceCheckError::MoveOutOfBorrow, "{body}");
-        let message = failure.detail.unwrap_or_default();
-        assert!(message.contains("still empty here"), "{body}: {message}");
+        left_empty(body, "h");
     }
+    left_empty("x is Pair(a, b)\neat(a)\neat(b)\n", "x");
     for body in [
         "h mut Cell: x.a\neat(h)\nlook(h)\nh :: Cell(n: 1)\n",
         "h mut Cell: x.a\neat(h)\nlook(x.a)\nh :: Cell(n: 1)\n",
@@ -295,5 +305,112 @@ fn a_mut_binding_left_empty_is_refused_on_every_exit() {
             ),
             "{body}: {failure:?}"
         );
+    }
+}
+
+// A local given a copy of what a `ref` parameter holds owns that copy: as a `:` local it may be
+// lent `mut`, while the parameter itself and its fields never are.
+#[test]
+fn a_copy_of_what_a_ref_parameter_holds_is_a_local_of_its_own() {
+    accepted(&function(
+        "go(p ref P)",
+        "x: deref p\nbump(x)\ny: p.x\ntick(y)",
+    ));
+    accepted(&function("go(p ref P)", "x: p\nbump(x)\ntick(x.y)"));
+    refused(
+        &function("go(p ref P)", "x := p\nbump(x)"),
+        SourceCheckError::Immutable,
+    );
+    refused(
+        &function("go(p ref P)", "tick(p.x)"),
+        SourceCheckError::BorrowConflict,
+    );
+}
+
+// A `mut` binding holds a value whenever it ends, however the place it borrows is used after.
+#[test]
+fn a_mut_binding_left_empty_is_refused_when_what_it_borrows_is_never_used_again() {
+    for body in [
+        "y: Cell(n: 2)\nh mut Cell: y\neat(h)\n",
+        "y: Pair(a: Cell(n: 1), b: Cell(n: 2))\nh mut Cell: y.a\neat(h)\n",
+        "when f = 0 then\n  y: Cell(n: 2)\n  h mut Cell: y\n  eat(h)\n",
+    ] {
+        left_empty(body, "h");
+    }
+}
+
+// A `mut` binding emptied and filled again inside one branch, or emptied before a `when` and
+// filled in each of its branches, holds a value after the `when`. Filled on one path only, it is
+// still empty on the other.
+#[test]
+fn a_mut_binding_is_filled_again_in_a_branch() {
+    for body in [
+        "when f = 0 then\n  h mut Cell: x.a\n  eat(h)\n  h :: Cell(n: 1)\n",
+        "h mut Cell: x.a\nwhen f = 0 then\n  eat(h)\n  h :: Cell(n: 1)\nlook(h)\n",
+        "h mut Pair: x\nwhen f = 0 then\n  h is Pair(a, b)\n  eat(a)\n  eat(b)\n  h :: Pair(a: Cell(n: 1), b: Cell(n: 2))\n",
+        "h mut Cell: x.a\neat(h)\nwhen f = 0 then\n  h :: Cell(n: 1)\nelse\n  h :: Cell(n: 2)\nlook(h)\n",
+        "h mut Pair: x\nh is Pair(a, b)\neat(a)\neat(b)\nwhen f = 0 then\n  h :: Pair(a: Cell(n: 1), b: Cell(n: 2))\nelse\n  h :: Pair(a: Cell(n: 3), b: Cell(n: 4))\n",
+        "y: Cell(n: 2)\nwhen f = 0 then\n  h mut Cell: y\n  eat(h)\n  h :: Cell(n: 3)\neat(y)\n",
+    ] {
+        if let Err(failure) = emptied(body) {
+            panic!("{body}: {failure:?}");
+        }
+    }
+    for body in [
+        "h mut Cell: x.a\neat(h)\nwhen f = 0 then\n  h :: Cell(n: 1)\n",
+        "h mut Cell: x.a\neat(h)\nwhen f = 0 then\n  k: 1\nelse\n  h :: Cell(n: 1)\n",
+        "h mut Cell: x.a\nwhen f = 0 then\n  eat(h)\n",
+        "when f = 0 then\n  h mut Cell: x.a\n  eat(h)\n",
+    ] {
+        left_empty(body, "h");
+    }
+}
+
+// A pass of a loop ends what it bound, so a `mut` binding it made holds a value by then.
+#[test]
+fn a_mut_binding_made_in_a_loop_pass_is_filled_before_the_pass_ends() {
+    for bound in ["2", "100"] {
+        let pass = |body: &str| {
+            let body: String = body.lines().map(|line| format!("    {line}\n")).collect();
+            run(&format!(
+                "{CELLS}go(x mut Pair, n in 0 to {bound}):\n  for i in 0 to n do\n{body}  return\n"
+            ))
+        };
+        if let Err(failure) = pass("h mut Cell: x.a\neat(h)\nh :: Cell(n: 1)\n") {
+            panic!("{bound}: {failure:?}");
+        }
+        let failure = pass("h mut Cell: x.a\neat(h)\n").expect_err(bound);
+        assert_eq!(failure.error, SourceCheckError::MoveOutOfBorrow, "{bound}");
+        assert!(
+            failure
+                .detail
+                .unwrap_or_default()
+                .starts_with("`h` was moved out of"),
+            "{bound}"
+        );
+    }
+}
+
+// A place filled whole through a `mut` binding holds a new value, which is lent to the binding
+// as the old one was; and a place given a value another way while the binding was empty is not
+// filled again through it.
+#[test]
+fn a_place_filled_whole_through_a_mut_binding_stays_lent_to_it() {
+    for (body, error) in [
+        (
+            "y: Cell(n: 2)\nh mut Cell: y\neat(h)\nh :: Cell(n: 3)\nlook(y)\nlook(h)\neat(y)\n",
+            SourceCheckError::BorrowConflict,
+        ),
+        (
+            "y: Cell(n: 2)\nh mut Cell: y\neat(h)\nh :: Cell(n: 3)\neat(y)\nlook(h)\n",
+            SourceCheckError::BorrowConflict,
+        ),
+        (
+            "y: Cell(n: 2)\nwhen f = 0 then\n  h mut Cell: y\n  eat(h)\n  y :: Cell(n: 4)\n  h :: Cell(n: 3)\neat(y)\n",
+            SourceCheckError::OverwriteLinear,
+        ),
+    ] {
+        let failure = emptied(body).expect_err(body);
+        assert_eq!(failure.error, error, "{body}: {:?}", failure.detail);
     }
 }

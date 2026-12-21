@@ -46,6 +46,10 @@ pub(super) struct Loan {
     /// For such a view, the address it starts at and the address just past its end, when both
     /// could be worked out.
     pub(super) memory: Option<(Value, Value)>,
+    /// The `mut` binding that holds this loan, while its value is moved out (`empty_handle`)
+    /// and not yet put back (`refill_lent`). A binding holds a value whenever it ends, so a mark
+    /// left when the function leaves, or when the branch that made the binding ends, is refused.
+    pub(super) emptied: Option<String>,
 }
 
 /// Whether two field paths below one local name overlapping places.
@@ -449,6 +453,7 @@ impl<'a> Checker<'a> {
             tied: Vec::new(),
             raw: false,
             memory: None,
+            emptied: None,
         });
         Ok(Value {
             borrow: Some(LoanRef {

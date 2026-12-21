@@ -387,8 +387,10 @@ impl<'a> Checker<'a> {
     /// rest of the program indexes it with the ordinary bounds proof (`index < n`).
     ///
     /// * the address is read from a place (a field of the receiver, a local), and the array
-    ///   borrows that place's root: while it lives nothing can use the root in a conflicting way;
-    /// * `mut` needs a place that may be lent `mut`, so a `ref` view is never turned into one;
+    ///   holds a loan on that place's root, so a result that returns it keeps the root borrowed;
+    /// * the address is a plain value and the place is only read: a `mut` view writes the memory
+    ///   behind the address, never the place, so any place an address can be read from may be
+    ///   viewed `mut` (`view_handle`);
     /// * the source is an unrestricted domain over a number (an origin), never a plain number
     ///   or a linear domain;
     /// * `n` is a number in scope; the array's extent is that number.
@@ -461,10 +463,7 @@ impl<'a> Checker<'a> {
             let detail = "cannot prove the length of the view is not negative".to_owned();
             return Err(self.explain(SourceCheckError::Unproved, detail));
         }
-        let handle = self.borrow_handle(value, exclusive)?;
-        let Some(handle) = handle.borrow else {
-            return Err(SourceCheckError::Unsupported);
-        };
+        let handle = self.view_handle(value, exclusive)?;
         let ty = self.slice_type(element)?;
         let mut view = self.fresh_value(ty)?;
         let owner = view.owner.ok_or(SourceCheckError::Type)?;
@@ -485,6 +484,27 @@ impl<'a> Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
+    /// The loan a view takes on the place its address is read from. The place is borrowed only
+    /// to be read, as any value is, and the view's loan is a new one beside that read, of the
+    /// view's own kind: what the view lends is the memory, so a `mut` view lends nothing of the
+    /// place `mut`, and a place reached through a `ref` loan may still hold its address.
+    fn view_handle(&mut self, place: &'a Expression, exclusive: bool) -> Result<loans::LoanRef> {
+        let read = self.borrow_handle(place, false)?;
+        let handle = read.borrow.ok_or(SourceCheckError::Unsupported)?;
+        let mut loan = self
+            .loan_of(handle)
+            .cloned()
+            .ok_or(SourceCheckError::Malformed)?;
+        loan.exclusive = exclusive;
+        self.charge(1)?;
+        let lent = &mut self.proof.owners[handle.owner].lent;
+        lent.push(loan);
+        Ok(loans::LoanRef {
+            owner: handle.owner,
+            index: u32::try_from(lent.len() - 1).map_err(|_| SourceCheckError::Budget)?,
+        })
+    }
+
     /// The address a view of `count` elements at `address` starts at, and the address just past
     /// its end. `None` when the size of an element is not defined or the end is out of range.
     fn view_memory(

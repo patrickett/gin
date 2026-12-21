@@ -290,7 +290,9 @@ fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
         // (2545, 35) -> (2518, 35), 2026-12-17: shared scopes in the call graph (see "origins").
         // (2518, 35) -> (2579, 35), 2026-12-17: locals by name (see "origins").
         // (2579, 35) -> (2558, 35), 2026-12-19: merged with `lib.ops use Add`, names taken from a module.
-        ("fresh", FRESH_CLIENT, &fresh, (2558, 35)),
+        // (2558, 35) -> (2632, 35), 2026-12-20: a view of memory takes a loan of its own beside the
+        // read of the place its address is in (`extents.rs`, `view_handle`).
+        ("fresh", FRESH_CLIENT, &fresh, (2632, 35)),
         // re-pinned 2026-11-04 ((2686, 26) -> (2198, 23)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // (2164, 23) -> (2165, 23), 2026-11-28: a summary records the ranges of a record argument's numbers.
         // (2165, 23) -> (1997, 23), 2026-12-13: intervals and facts by identity (see "origins").

@@ -4214,6 +4214,7 @@ impl<'a> Checker<'a> {
                     let (name, operator) = (&local.name.value, bound.operator.value);
                     self.bound_as_borrow(name, kind, operator, None, bound.expression.span_id)?;
                 }
+                let value = self.own_copy(value)?;
                 let name = self.name(&local.name)?;
                 self.insert(name, value)?;
                 // A `:` local can be reassigned; a `:=` local is fixed once bound.
