@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use ast::{SourceFile, TypeBody, TypeMember};
 use lexer::TokenKind as K;
 
-use crate::scan::{Tok, scan};
+use crate::scan::Tok;
 use crate::wrap::{self, Cell};
 use crate::{Align, Options};
 
@@ -33,26 +33,39 @@ impl Line {
     }
 }
 
-fn split_lines(source: &str, tokens: &[Tok]) -> Vec<Line> {
+fn tokens_of(file: &SourceFile) -> Vec<Tok> {
+    file.tokens
+        .iter()
+        .map(|token| Tok {
+            kind: token.kind,
+            start: token.span.start(),
+            end: token.span.end(),
+        })
+        .collect()
+}
+
+fn split_lines(file: &SourceFile, tokens: &[Tok]) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut current: Vec<Tok> = Vec::new();
+    let mut line_start = 0;
     for token in tokens {
         if token.kind == K::Newline {
-            lines.push(finish(source, std::mem::take(&mut current)));
+            lines.push(finish(file, line_start, std::mem::take(&mut current)));
+            line_start = token.end;
         } else {
             current.push(*token);
         }
     }
     if !current.is_empty() {
-        lines.push(finish(source, current));
+        lines.push(finish(file, line_start, current));
     }
     lines
 }
 
-fn finish(source: &str, tokens: Vec<Tok>) -> Line {
+/// A line that starts at byte `line_start`: only blanks lie between that and its first token.
+fn finish(file: &SourceFile, line_start: usize, tokens: Vec<Tok>) -> Line {
     let column = tokens.first().map_or(0, |first| {
-        let line_start = source[..first.start].rfind('\n').map_or(0, |at| at + 1);
-        source[line_start..first.start]
+        file.text_of(ast::Span::new(line_start, first.start))
             .bytes()
             .map(|byte| if byte == b'\t' { 4 } else { 1 })
             .sum()
@@ -377,8 +390,8 @@ fn align_branches(lines: &[Line], placed: &mut [usize], built: &[Option<Vec<Cell
 
 /// Print `source`, which must use `\n` line endings and parse to `file`.
 pub fn print(source: &str, file: &SourceFile, options: Options) -> String {
-    let tokens = scan(source);
-    let lines = split_lines(source, &tokens);
+    let tokens = tokens_of(file);
+    let lines = split_lines(file, &tokens);
     let fields = field_lines(file);
     let mut indents = Indents::new();
     // New indentation of every line, decided in order because it depends on the lines above.

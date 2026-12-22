@@ -2,7 +2,9 @@
 //! sorted, such lines with nothing between them are sorted among themselves, and those of them
 //! that name the same module become one.
 
-use ast::{DestructurePattern, Item, PatternFields, SourceFile, SpanId, Spanned};
+use ast::{
+    DestructurePattern, Item, Leaves, PatternFields, SourceFile, SourceTokenKind, SpanId, Spanned,
+};
 
 struct Statement {
     start: usize,
@@ -13,13 +15,12 @@ struct Statement {
     text: String,
 }
 
-fn text(source: &str, file: &SourceFile, span: SpanId) -> String {
-    let span = file.span_table.get(span);
-    source[span.start()..span.end()].to_owned()
+fn text(file: &SourceFile, span: SpanId) -> String {
+    file.text_of_id(span).to_owned()
 }
 
 /// Each binder of `core.memory use Region, text: Str` as written, with the field it renames.
-fn entries(source: &str, file: &SourceFile, fields: &PatternFields) -> Vec<String> {
+fn entries(file: &SourceFile, fields: &PatternFields) -> Vec<String> {
     fields
         .binders
         .value
@@ -31,12 +32,14 @@ fn entries(source: &str, file: &SourceFile, fields: &PatternFields) -> Vec<Strin
                 .span_table
                 .get(selector.as_ref().unwrap_or(binder).span_id)
                 .end();
-            source[start..end].to_owned()
+            file.text_of(ast::Span::new(start, end)).to_owned()
         })
         .collect()
 }
 
-fn statement(source: &str, file: &SourceFile, item: &Spanned<Item>) -> Option<Statement> {
+/// An import statement alone on its line, from column 0: its tokens, with nothing before them
+/// on the line and nothing but blanks after.
+fn statement(file: &SourceFile, leaves: &Leaves, item: &Spanned<Item>) -> Option<Statement> {
     let Item::Destructure(destructure) = &item.value else {
         return None;
     };
@@ -45,18 +48,24 @@ fn statement(source: &str, file: &SourceFile, item: &Spanned<Item>) -> Option<St
     };
     destructure.path()?;
     let span = file.span_table.get(item.span_id);
-    let start = source[..span.start()].rfind('\n').map_or(0, |at| at + 1);
-    let end = span.start() + source[span.start()..].find('\n')?;
-    if span.end() > end || span.start() > start || !source[span.end()..end].trim().is_empty() {
+    let range = leaves.within(span);
+    let (first, last) = (range.start, range.end.checked_sub(1)?);
+    let starts_line = first == 0 || leaves.get(first - 1)?.token.kind == SourceTokenKind::Newline;
+    let unindented = leaves.leading(leaves.get(first)?).is_empty();
+    let ends_line = leaves.get(last + 1)?.token.kind == SourceTokenKind::Newline
+        && leaves
+            .trailing(leaves.get(last)?)
+            .iter()
+            .all(|t| t.kind == ast::TriviaKind::Blank);
+    if !(starts_line && unindented && ends_line) || leaves.has_newline_within(range) {
         return None;
     }
-    let module = text(source, file, destructure.value.span_id);
     Some(Statement {
-        start,
-        end,
-        names: entries(source, file, fields),
-        text: source[span.start()..span.end()].to_owned(),
-        module: Some(module),
+        start: span.start(),
+        end: leaves.get(last + 1)?.token.span.start(),
+        names: entries(file, fields),
+        text: file.text_of(span).to_owned(),
+        module: Some(text(file, destructure.value.span_id)),
     })
 }
 
@@ -95,38 +104,40 @@ fn lines(run: &[Statement]) -> Vec<String> {
     lines
 }
 
-pub fn sort(source: &str, file: &SourceFile) -> String {
-    let mut out = String::with_capacity(source.len());
-    let mut written = 0;
+pub fn sort(file: &SourceFile) -> String {
+    let Some(leaves) = file.leaves() else {
+        return file.text.to_string();
+    };
+    let mut edits: Vec<ast::Edit> = Vec::new();
     let mut run: Vec<Statement> = Vec::new();
-    let flush = |run: &mut Vec<Statement>, out: &mut String, written: &mut usize| {
-        let (Some(first), Some(last)) = (run.first(), run.last()) else {
-            return;
-        };
-        out.push_str(&source[*written..first.start]);
-        *written = last.end;
-        out.push_str(&lines(run).join("\n"));
+    let flush = |run: &mut Vec<Statement>, edits: &mut Vec<ast::Edit>| {
+        if let (Some(first), Some(last)) = (run.first(), run.last()) {
+            edits.push(ast::Edit {
+                span: ast::Span::new(first.start, last.end),
+                text: lines(run).join("\n"),
+            });
+        }
         run.clear();
     };
     for item in &file.items {
-        let next = statement(source, file, item);
+        let next = statement(file, &leaves, item);
         let adjacent = match (&next, run.last()) {
             (Some(next), Some(last)) => next.start == last.end + 1,
             _ => false,
         };
         if !adjacent {
-            flush(&mut run, &mut out, &mut written);
+            flush(&mut run, &mut edits);
         }
         run.extend(next);
     }
-    flush(&mut run, &mut out, &mut written);
-    out.push_str(&source[written..]);
-    out
+    flush(&mut run, &mut edits);
+    file.edited(&edits)
+        .expect("runs of import lines do not overlap")
 }
 
 /// Every name the file imports with where it comes from, in order of spelling: what `sort`
 /// must leave as it was.
-pub fn imported(source: &str, file: &SourceFile) -> Vec<String> {
+pub fn imported(file: &SourceFile) -> Vec<String> {
     let mut found = Vec::new();
     for item in &file.items {
         let Item::Destructure(destructure) = &item.value else {
@@ -135,8 +146,8 @@ pub fn imported(source: &str, file: &SourceFile) -> Vec<String> {
         let Some(fields) = destructure.pattern.value.fields() else {
             continue;
         };
-        let from = text(source, file, destructure.value.span_id);
-        for entry in entries(source, file, fields) {
+        let from = text(file, destructure.value.span_id);
+        for entry in entries(file, fields) {
             found.push(format!("{from} {entry}"));
         }
     }

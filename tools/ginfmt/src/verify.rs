@@ -37,25 +37,32 @@ pub fn token_stream(source: &str) -> Vec<String> {
         .collect()
 }
 
+fn is_comment(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::Comment | TokenKind::DocComment | TokenKind::ModuleDocComment
+    )
+}
+
 /// Commas are not compared anywhere below: a comma and a line break separate list items alike
 /// and the wrapper trades one for the other. The AST still shows every item.
 ///
 /// The AST with each span replaced by the tokens it covers: equal for two sources exactly when
 /// they parse to the same tree over the same spelling, wherever it sits and however it is spaced.
-pub fn fingerprint(source: &str, file: &SourceFile) -> String {
-    fingerprint_of(source, file, format!("{:?}", file.items))
+pub fn fingerprint(file: &SourceFile) -> String {
+    fingerprint_of(file, format!("{:?}", file.items))
 }
 
-pub(crate) fn fingerprint_besides_imports(source: &str, file: &SourceFile) -> String {
+pub(crate) fn fingerprint_besides_imports(file: &SourceFile) -> String {
     let items: Vec<_> = file
         .items
         .iter()
         .filter(|item| !matches!(item.value, ast::Item::Destructure(_)))
         .collect();
-    fingerprint_of(source, file, format!("{items:?}"))
+    fingerprint_of(file, format!("{items:?}"))
 }
 
-fn fingerprint_of(source: &str, file: &SourceFile, debug: String) -> String {
+fn fingerprint_of(file: &SourceFile, debug: String) -> String {
     let mut out = String::with_capacity(debug.len());
     let mut rest = debug.as_str();
     while let Some(at) = rest.find("SpanId(") {
@@ -66,12 +73,16 @@ fn fingerprint_of(source: &str, file: &SourceFile, debug: String) -> String {
             .parse()
             .expect("SpanId debug holds a number");
         let span = file.span_table.get(SpanId::from(id));
-        let covered = &source[span.start()..span.end()];
         out.push('«');
-        for token in scan(covered).iter().filter(|t| {
-            t.kind != TokenKind::Newline && t.kind != TokenKind::Comma && !t.is_comment()
-        }) {
-            out.push_str(token.text(covered));
+        let covered = file
+            .tokens
+            .iter()
+            .filter(|t| span.start() <= t.span.start() && t.span.end() <= span.end())
+            .filter(|t| {
+                !matches!(t.kind, TokenKind::Newline | TokenKind::Comma) && !is_comment(t.kind)
+            });
+        for token in covered {
+            out.push_str(file.text_of(token.span));
             out.push(' ');
         }
         out.push('»');
@@ -120,7 +131,7 @@ pub(crate) fn check_parsed_semantics(
     if token_stream_without_comments(before) != token_stream_without_comments(after) {
         return Err("output spells different tokens".to_owned());
     }
-    if fingerprint(before, first) == fingerprint(after, second) {
+    if fingerprint(first) == fingerprint(second) {
         Ok(())
     } else {
         Err("output parses to a different AST".to_owned())

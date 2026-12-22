@@ -230,9 +230,8 @@ impl Leaves {
         }
         let leaf = &self.leaves[first];
         let start = leaf.token.span.start();
-        let blanks = self.leading(leaf);
-        Some(match blanks {
-            [only] if only.kind == TriviaKind::Blank => only.span,
+        Some(match self.leading(leaf).first() {
+            Some(blank) if blank.kind == TriviaKind::Blank => blank.span,
             _ => Span::new(start, start),
         })
     }

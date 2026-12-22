@@ -183,21 +183,16 @@ fn overlapping_edits_are_refused() {
 
 #[test]
 fn indentation_is_the_blanks_leading_the_first_token_of_the_line() {
-    let source = "f():\n    a := 1 + 2\n\tb\nc\n";
+    let source = "f():\n    a := 1 + 2\n    b\nc\n";
     let (file, leaves) = leaves(source);
-    let at = |text: &str, nth: usize| {
-        source
-            .match_indices(text)
-            .nth(nth)
-            .map(|(i, _)| leaves.leaf_at(i).unwrap())
-            .unwrap()
-    };
-    assert_eq!(
-        file.text_of(leaves.indentation(at("2", 0)).unwrap()),
-        "    "
-    );
-    assert_eq!(file.text_of(leaves.indentation(at("b", 0)).unwrap()), "\t");
-    assert_eq!(file.text_of(leaves.indentation(at("c", 0)).unwrap()), "");
+    let at = |text: &str| leaves.leaf_at(source.find(text).unwrap()).unwrap();
+    assert_eq!(file.text_of(leaves.indentation(at("2")).unwrap()), "    ");
+    assert_eq!(file.text_of(leaves.indentation(at("b")).unwrap()), "    ");
+    assert_eq!(file.text_of(leaves.indentation(at("c")).unwrap()), "");
+    let source = "g():\n\tx := 1\n";
+    let (file, leaves) = self::leaves(source);
+    let at = leaves.leaf_at(source.find('x').unwrap()).unwrap();
+    assert_eq!(file.text_of(leaves.indentation(at).unwrap()), "\t");
 }
 
 #[test]
@@ -222,4 +217,17 @@ fn documentation_above_a_leaf_stops_at_a_blank_line() {
         .map(|span| file.text_of(span))
         .collect();
     assert_eq!(docs, ["--- near one", "--- near two"]);
+}
+
+#[test]
+fn a_comment_only_lines_indentation_is_the_blanks_before_its_comment() {
+    let source = "f():\n    -- note\n    x\n";
+    let (file, leaves) = leaves(source);
+    let newline = leaves
+        .iter()
+        .position(|l| {
+            l.token.kind == ast::SourceTokenKind::Newline && !leaves.leading(l).is_empty()
+        })
+        .unwrap();
+    assert_eq!(file.text_of(leaves.indentation(newline).unwrap()), "    ");
 }

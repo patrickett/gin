@@ -110,19 +110,17 @@ fn rewritten(source: &str) -> Result<(String, ast::SourceFile), FormatError> {
 /// same places, and nothing else may differ.
 fn ordered(source: &str) -> Result<(String, ast::SourceFile), FormatError> {
     let file = parse(source)?;
-    let sorted = imports::sort(source, &file);
+    let sorted = imports::sort(&file);
     if sorted == source {
         return Ok((sorted, file));
     }
     let unverified = |why: &str| FormatError::Unverified(why.to_owned());
     let after = verify::parse_clean(&sorted)
         .map_err(|why| FormatError::Unverified(format!("ordered imports do not parse: {why}")))?;
-    if imports::imported(source, &file) != imports::imported(&sorted, &after) {
+    if imports::imported(&file) != imports::imported(&after) {
         return Err(unverified("ordering the imports changed what is imported"));
     }
-    if verify::fingerprint_besides_imports(source, &file)
-        != verify::fingerprint_besides_imports(&sorted, &after)
-    {
+    if verify::fingerprint_besides_imports(&file) != verify::fingerprint_besides_imports(&after) {
         return Err(unverified("ordering the imports changed other code"));
     }
     Ok((sorted, after))
