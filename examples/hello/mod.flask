@@ -1,0 +1,7 @@
+#settings
+module: 'hello'
+version: 0.1.0
+
+#dependencies
+core: '../../core'
+os: '../../os'

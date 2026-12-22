@@ -1,0 +1,33 @@
+os.arm64 use Word
+os.darwin use Process
+os.macho use import
+
+#unrestricted
+Byte is in 0 to 255
+
+greeting [Byte; 14] := 'hello, world!\n'
+
+#unchecked
+write: import('hello.write', 'write', '-lSystem')
+    as (n in 1 to 255, file Word, text ref [Byte; n], length Word where <= n) Word
+
+print(n in 1 to 255, text ref [Byte; n]):
+    _ := write(1, text, n)
+    return
+
+shout(n in 1 to 255, text mut [Byte; n]):
+    for k in 0 to n - 1 do
+        letter in domain of Byte: text.[k]
+        when letter >= 97 and letter <= 122 then
+            text.[k] :: letter - 32
+    return
+
+#entry
+start():
+    process := Process.begin()
+    print(greeting)
+    loud [Byte; 14]: greeting
+    shout(loud)
+    print(loud)
+    print('naïve café\n')
+    process.exit(0)
