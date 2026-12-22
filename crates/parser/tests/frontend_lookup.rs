@@ -79,6 +79,7 @@ fn ordered_item_queries_match_full_scan_at_every_source_boundary() {
 fn touching_and_zero_width_items_retain_source_order_ties() {
     let mut file = SourceFile {
         name: None,
+        tokens: Vec::new(),
         text: "ab ".into(),
         span_table: Default::default(),
         symbols: Default::default(),

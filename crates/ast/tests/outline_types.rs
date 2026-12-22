@@ -46,6 +46,7 @@ fn type_occurrences() -> SourceFile {
     };
     let second = Spanned::with_range(&mut spans, Item::Type(Box::new(second)), 13..37);
     SourceFile {
+        tokens: Vec::new(),
         name: None,
         symbols: Default::default(),
         text: source.into(),

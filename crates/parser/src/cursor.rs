@@ -69,6 +69,7 @@ impl From<ParseFailure> for ParseError {
 pub(crate) struct Cursor<'source, 'cancel> {
     pub source: &'source str,
     pub tokens: Vec<Spanned<Token>>,
+    pub lexed: Vec<RawToken>,
     pub parenthesis_closes: Vec<Option<usize>>,
     pub statement_starts: Vec<bool>,
     pub position: usize,
@@ -119,6 +120,7 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
         let mut cursor = Self {
             source,
             tokens: Vec::new(),
+            lexed: Vec::new(),
             parenthesis_closes: Vec::new(),
             statement_starts: Vec::new(),
             position: 0,
@@ -148,9 +150,14 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
             if token.kind == Token::FormatStringDelim {
                 let string = FormatString::scan(source, token.span.to_range().start);
                 lexer.skip_to(string.end);
+                cursor.lexed.push(RawToken {
+                    kind: Token::String,
+                    span: Span::new(string.start, string.end),
+                });
                 cursor.finish_format_string(string)?;
                 continue;
             }
+            cursor.lexed.push(token);
             cursor.accept_raw_token(token)?;
         }
         unreachable!("the token budget either finishes or refuses the parse");

@@ -96,6 +96,7 @@ fn parse_with_spans(
         file: SourceFile {
             symbols: cursor.symbols(&text),
             text,
+            tokens: cursor.lexed,
             span_table: cursor.spans,
             items,
             comments: cursor.comments,

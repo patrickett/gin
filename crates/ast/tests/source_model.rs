@@ -8,6 +8,7 @@ use ast::{
 
 fn file(text: &str) -> SourceFile {
     SourceFile {
+        tokens: Vec::new(),
         name: None,
         symbols: Default::default(),
         text: text.into(),

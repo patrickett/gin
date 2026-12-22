@@ -35,6 +35,7 @@ fn file(missing: bool) -> SourceFile {
     );
     let item = Spanned::with_range(&mut spans, Item::Expression(expression), 0..text.len());
     SourceFile {
+        tokens: Vec::new(),
         name: None,
         symbols: Default::default(),
         text: text.into(),

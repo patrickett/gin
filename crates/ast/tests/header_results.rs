@@ -49,6 +49,7 @@ fn example(named: bool, missing: bool) -> SourceFile {
         "f own result T where header: return local"
     };
     let mut file = SourceFile {
+        tokens: Vec::new(),
         name: None,
         symbols: Default::default(),
         text: text.into(),

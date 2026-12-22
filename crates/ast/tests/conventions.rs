@@ -17,6 +17,7 @@ fn member_file(text: String, spans: &mut SpanTable, member: Binding) -> SourceFi
     };
     let item = at(spans, Item::Type(Box::new(declaration)), 0..end);
     SourceFile {
+        tokens: Vec::new(),
         name: None,
         symbols: Default::default(),
         text: text.into(),

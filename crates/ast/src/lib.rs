@@ -27,6 +27,7 @@ mod expr;
 mod item;
 mod query;
 mod symbols;
+mod trivia;
 mod type_prefix;
 mod visit;
 
@@ -49,12 +50,14 @@ pub use item::{
     Binding, BindingConvention, BindingOperator, BindingValue, Convention, ExtraResult,
     FieldAttribute, Item, Parameter, ResultAlternative, TypeBody, TypeDeclaration, TypeMember,
 };
+pub use lexer::{Token as SourceToken, TokenKind as SourceTokenKind};
 pub use query::{
     AnnotationKeyword, CollectionPunctuation, Declaration, DeclarationKind, DomainKeyword,
     GroupDelimiter, LoopKeyword, NodeAtOffset, SyntaxNode, SyntaxNodeKind,
 };
 pub use span::{Span, SpanId, SpanTable, Spanned};
 pub use symbols::{FileSymbols, FileSymbolsBuilder, Symbol};
+pub use trivia::{Edit, Leaf, Leaves, Trivia, TriviaKind};
 pub use type_prefix::{GroupPath, ParameterConvention, PrefixedType, TypePrefixKind};
 
 /// An identifier's spelling and its own source location, without a resolved target.
@@ -65,15 +68,19 @@ pub type Name = Spanned<String>;
 /// `items` is not a symbol table. Repeated declarations, overloads, and type
 /// extensions remain separate occurrences. `private` remains a source marker.
 ///
-/// The original text retains all whitespace and comments, but this is not a
-/// lossless CST: there is no token tree, printer, or edit operation yet. Syntax
-/// spans and the comment inventory refer to this exact, unmodified snapshot.
+/// `tokens` is every token the source lexes to, in order: comments, newlines and
+/// characters no token accepts included, a string as the one token it is. Only blanks
+/// (spaces and tabs) lie between them, so the tokens and the gaps between them are the
+/// text: [`SourceFile::text_of`] is any span's written form and [`SourceFile::print`] the
+/// whole. There is no tree of tokens or edit operation yet. Syntax spans and the comment
+/// inventory refer to this exact, unmodified snapshot.
 ///
 /// Cloning shares the text, but clones the tree and span table. There is no
 /// copy-on-write tree or stable identity across snapshots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceFile {
     pub text: Arc<str>,
+    pub tokens: Vec<SourceToken>,
     pub span_table: SpanTable,
     pub items: Vec<Spanned<Item>>,
     /// All comments, including docs, in source order; no attachment heuristics.
@@ -94,4 +101,22 @@ pub enum CommentKind {
     Documentation,
     /// `--|`
     ModuleDocumentation,
+}
+
+impl SourceFile {
+    /// The written form of `span`: the one place a span turns back into text.
+    pub fn text_of(&self, span: Span) -> &str {
+        self.text.get(span.to_range()).unwrap_or_default()
+    }
+
+    /// The written form of the span `id` names.
+    pub fn text_of_id(&self, id: SpanId) -> &str {
+        self.text_of(self.span_table.get(id))
+    }
+
+    /// The source rebuilt from its tokens and their trivia; `None` when they are not the whole
+    /// file (see [`SourceFile::leaves`]).
+    pub fn print(&self) -> Option<String> {
+        self.leaves().map(|leaves| leaves.print(self))
+    }
 }

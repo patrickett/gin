@@ -672,6 +672,7 @@ impl<'syntax> Lookup<'syntax> {
                 }
             }
             Statement::When(when) => {
+                self.add(index, Kind::WhenKeyword, when.when_keyword);
                 self.expression(index, &when.condition);
                 let else_block = when.else_branch.iter().map(|branch| &branch.block);
                 for block in std::iter::once(&when.then_block).chain(else_block) {
@@ -681,6 +682,7 @@ impl<'syntax> Lookup<'syntax> {
                 }
             }
             Statement::WhenIs(when) => {
+                self.add(index, Kind::WhenKeyword, when.when_keyword);
                 self.expression(index, &when.subject);
                 let else_block = when.else_branch.iter().map(|branch| &branch.block);
                 for block in std::iter::once(&when.then_block).chain(else_block) {
