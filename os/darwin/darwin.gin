@@ -5,7 +5,7 @@ os.macho use import
 --- What the system answers: its value, or with `failed` 1, the error number.
 #unrestricted
 Answer has
-    value Word
+    value  Word
     failed in 0 to 1
 
 --- An error number, as the system keeps one for each thread.
@@ -19,13 +19,13 @@ ArgumentCount is in 0 to 0x7FFFFFFF
 --- The program while it runs: how many arguments it was given, where they are and where its
 --- environment is. A program begins one and ends by ending it.
 Process has
-    count Word
-    arguments Address
+    count       Word
+    arguments   Address
     environment Address
 
     --- The program as the system started it.
     #unchecked
-    begin() Process:
+    begin Process:
         count_place: libsystem_argument_count_place()
         arguments_place: libsystem_arguments_place()
         environment_place: libsystem_environment_place()
@@ -50,15 +50,27 @@ exit: import('os.darwin.exit', 'exit', '-lSystem') as (status Word)
 
 --- `_NSGetArgc` of libSystem: where the program's argument count is.
 #unchecked
-libsystem_argument_count_place: import('os.darwin.libsystem_argument_count_place', '_NSGetArgc', '-lSystem') as () Address
+libsystem_argument_count_place: import(
+    'os.darwin.libsystem_argument_count_place'
+    '_NSGetArgc'
+    '-lSystem'
+) as () Address
 
 --- `_NSGetArgv` of libSystem: where the address of the program's arguments is.
 #unchecked
-libsystem_arguments_place: import('os.darwin.libsystem_arguments_place', '_NSGetArgv', '-lSystem') as () Address
+libsystem_arguments_place: import(
+    'os.darwin.libsystem_arguments_place'
+    '_NSGetArgv'
+    '-lSystem'
+) as () Address
 
 --- `_NSGetEnviron` of libSystem: where the address of the program's environment is.
 #unchecked
-libsystem_environment_place: import('os.darwin.libsystem_environment_place', '_NSGetEnviron', '-lSystem') as () Address
+libsystem_environment_place: import(
+    'os.darwin.libsystem_environment_place'
+    '_NSGetEnviron'
+    '-lSystem'
+) as () Address
 
 --- Writes `length` bytes from `address` to `file`: how many went.
 write(file Word, address Word, length Word) Answer: answer(libsystem_write(file, address, length))
@@ -110,8 +122,16 @@ libsystem_map: import('os.darwin.libsystem_map', 'mmap', '-lSystem')
 
 --- `munmap` of libSystem: 0, or -1 in the low 32 bits.
 #unchecked
-libsystem_unmap: import('os.darwin.libsystem_unmap', 'munmap', '-lSystem') as (address Word, length Word) Word
+libsystem_unmap: import(
+    'os.darwin.libsystem_unmap'
+    'munmap'
+    '-lSystem'
+) as (address Word, length Word) Word
 
 --- `__error` of libSystem: where this thread's error number is.
 #unchecked
-libsystem_error_place: import('os.darwin.libsystem_error_place', '__error', '-lSystem') as () Address
+libsystem_error_place: import(
+    'os.darwin.libsystem_error_place'
+    '__error'
+    '-lSystem'
+) as () Address

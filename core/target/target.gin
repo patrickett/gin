@@ -7,7 +7,7 @@ register_bits := bits()
 
 --- The width of a machine register for each architecture Gin builds for, whichever vendor,
 --- system and version the triple goes on to name.
-bits() in 8 to 64:
+bits in 8 to 64:
     when starts(#target, 'aarch64-') = 1
         return 64
     when starts(#target, 'x86_64-') = 1

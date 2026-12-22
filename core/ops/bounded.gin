@@ -1,11 +1,11 @@
 --- The ends of a number type's range.
 Bounded has
     #inline
-    min() Self:
+    min Self:
         domain of Self is lower to _
         lower as Self
 
     #inline
-    max() Self:
+    max Self:
         domain of Self is _ to upper
         upper as Self

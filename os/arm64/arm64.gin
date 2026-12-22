@@ -56,7 +56,7 @@ set_when_carry(target Register) Instruction:
     (0x9A9F37E0 + number) as Instruction
 
 --- Goes back to the caller.
-return_to_caller() Instruction: 0xD65F03C0 as Instruction
+return_to_caller Instruction: 0xD65F03C0 as Instruction
 
 --- Jumps `offset` instructions on: 0 when the linker fills it in.
 branch(offset in 0 to 0x3FFFFFF) Instruction: (0x14000000 + offset) as Instruction
