@@ -221,6 +221,62 @@ impl Leaves {
         })
     }
 
+    /// The indentation of the line leaf `index` is on: the blanks leading the first token of
+    /// that line, or an empty span at the start of the token when none do.
+    pub fn indentation(&self, index: usize) -> Option<Span> {
+        let mut first = index.min(self.leaves.len().checked_sub(1)?);
+        while first > 0 && self.leaves[first - 1].token.kind != SourceTokenKind::Newline {
+            first -= 1;
+        }
+        let leaf = &self.leaves[first];
+        let start = leaf.token.span.start();
+        let blanks = self.leading(leaf);
+        Some(match blanks {
+            [only] if only.kind == TriviaKind::Blank => only.span,
+            _ => Span::new(start, start),
+        })
+    }
+
+    /// The documentation comments on the lines directly above leaf `index`, in source order: each
+    /// on a line of its own, with no blank line between them or before the leaf.
+    pub fn documentation_above(&self, index: usize) -> Vec<Span> {
+        let mut found = Vec::new();
+        let mut at = index;
+        while at > 0 && self.leaves[at - 1].token.kind == SourceTokenKind::Newline {
+            at -= 1;
+            let comments: Vec<Span> = self
+                .leading(&self.leaves[at])
+                .iter()
+                .filter(|t| t.kind == TriviaKind::Comment(CommentKind::Documentation))
+                .map(|t| t.span)
+                .collect();
+            if comments.is_empty() {
+                break;
+            }
+            found.extend(comments.into_iter().rev());
+        }
+        found.reverse();
+        found
+    }
+
+    /// Whether any trivia lies between the tokens of `range` (not around them) and is a comment.
+    pub fn has_comment_within(&self, range: Range<usize>) -> bool {
+        let is_comment = |t: &Trivia| matches!(t.kind, TriviaKind::Comment(_));
+        range.clone().any(|i| {
+            let leaf = &self.leaves[i];
+            let inner_leading = i > range.start && self.leading(leaf).iter().any(is_comment);
+            let inner_trailing = i + 1 < range.end && self.trailing(leaf).iter().any(is_comment);
+            inner_leading || inner_trailing
+        })
+    }
+
+    /// Whether a newline token lies within `range`.
+    pub fn has_newline_within(&self, range: Range<usize>) -> bool {
+        self.leaves[range]
+            .iter()
+            .any(|leaf| leaf.token.kind == SourceTokenKind::Newline)
+    }
+
     /// The leaves whose tokens lie within `span`: the tokens of a node.
     pub fn within(&self, span: Span) -> Range<usize> {
         let first = self

@@ -6,8 +6,6 @@ use ast::{
     CommentKind, Expr, Expression, FieldAttribute, Item, SourceFile, SyntaxNode, SyntaxNodeKind,
 };
 
-use crate::position::LineIndex;
-
 /// The name node at a position, and what surrounds it in the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Named {
@@ -207,27 +205,19 @@ pub fn written(file: &SourceFile, start: usize, end: usize) -> &str {
     file.text_of(ast::Span::new(start, end))
 }
 
-/// The `---` doc comment directly above the declaration that starts at byte `start`: the run of
-/// documentation comments, one per line, whose last line is the line before it.
+/// The `---` doc comment directly above the declaration that starts at byte `start`: the
+/// documentation comments on the lines before it, with no blank line between.
 pub fn doc_comment(file: &SourceFile, start: usize) -> Option<String> {
-    let index = LineIndex::new(&file.text);
-    let line = |byte: usize| index.position(&file.text, byte).line;
-    let mut next_line = line(start);
-    let mut lines: Vec<&str> = Vec::new();
-    for comment in file.comments.iter().rev() {
-        let (comment_start, comment_end) = span_of(file, comment.span_id);
-        if comment_end > start {
-            continue;
-        }
-        let documentation = matches!(comment.value(), CommentKind::Documentation);
-        if !documentation || line(comment_start) + 1 != next_line {
-            break;
-        }
-        let body = written(file, comment_start, comment_end).trim_end();
-        let body = body.strip_prefix("---").unwrap_or(body);
-        lines.push(body.strip_prefix(' ').unwrap_or(body));
-        next_line = line(comment_start);
-    }
-    lines.reverse();
+    let leaves = file.leaves()?;
+    let index = leaves.leaf_at(start)?;
+    let lines: Vec<&str> = leaves
+        .documentation_above(index)
+        .into_iter()
+        .map(|span| {
+            let comment = file.text_of(span).trim_end();
+            let body = comment.strip_prefix("---").unwrap_or(comment);
+            body.strip_prefix(' ').unwrap_or(body)
+        })
+        .collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
 }

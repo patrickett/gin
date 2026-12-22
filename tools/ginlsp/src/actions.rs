@@ -191,17 +191,18 @@ pub fn nested_when_to_chain(text: &str, offset: usize) -> Option<(usize, usize, 
             }
             _ => None,
         })?;
-    let (start, end) = (span.start(), span.end());
-    if file.comments.iter().any(|c| {
-        let at = file.span_table.get(c.span_id);
-        start < at.end() && at.start() < end
-    }) {
+    let leaves = file.leaves()?;
+    let node = leaves.within(span);
+    if leaves.has_comment_within(node.clone()) {
         return None;
     }
-    let source = |id| file.span_table.get(id).extract(text);
+    let single_line = |id| !leaves.has_newline_within(leaves.within(file.span_table.get(id)));
+    let source = |id| file.text_of_id(id);
     let mut arms: Vec<(&str, &str)> = Vec::new();
     let mut case: &ConditionalExpression = outer;
+    let mut lines = true;
     loop {
+        lines &= single_line(case.condition.span_id) && single_line(case.then_branch.span_id);
         arms.push((
             source(case.condition.span_id),
             source(case.then_branch.span_id),
@@ -211,20 +212,12 @@ pub fn nested_when_to_chain(text: &str, offset: usize) -> Option<(usize, usize, 
             _ => break,
         }
     }
+    lines &= single_line(case.else_branch.span_id);
     let otherwise = source(case.else_branch.span_id);
-    if arms.len() < 2
-        || arms
-            .iter()
-            .any(|(c, v)| c.contains('\n') || v.contains('\n'))
-        || otherwise.contains('\n')
-    {
+    if arms.len() < 2 || !lines {
         return None;
     }
-    let line_start = text[..start].rfind('\n').map_or(0, |at| at + 1);
-    let base: String = text[line_start..]
-        .chars()
-        .take_while(|c| *c == ' ' || *c == '\t')
-        .collect();
+    let base = file.text_of(leaves.indentation(node.start)?);
     let arm_indent = format!("{base}{}", " ".repeat(INDENT));
     let mut new_text = String::from("when\n");
     for (condition, value) in &arms {
@@ -237,10 +230,11 @@ pub fn nested_when_to_chain(text: &str, offset: usize) -> Option<(usize, usize, 
         "{arm_indent}{}else {otherwise}",
         " ".repeat(under_then)
     ));
-    let mut edited = text.to_owned();
-    edited.replace_range(start..end, &new_text);
+    let edit = leaves.replace(node, new_text)?;
+    let (start, end) = (edit.span.start(), edit.span.end());
+    let edited = file.edited(std::slice::from_ref(&edit))?;
     is_chain_at(&parser::parse_strict(&edited).ok()?, start, arms.len())
-        .then_some((start, end, new_text))
+        .then_some((start, end, edit.text))
 }
 
 const INDENT: usize = 4;

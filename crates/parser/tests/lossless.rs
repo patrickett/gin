@@ -180,3 +180,46 @@ fn overlapping_edits_are_refused() {
     let inner = leaves.replace(2..3, "z").unwrap();
     assert_eq!(file.edited(&[all, inner]), None);
 }
+
+#[test]
+fn indentation_is_the_blanks_leading_the_first_token_of_the_line() {
+    let source = "f():\n    a := 1 + 2\n\tb\nc\n";
+    let (file, leaves) = leaves(source);
+    let at = |text: &str, nth: usize| {
+        source
+            .match_indices(text)
+            .nth(nth)
+            .map(|(i, _)| leaves.leaf_at(i).unwrap())
+            .unwrap()
+    };
+    assert_eq!(
+        file.text_of(leaves.indentation(at("2", 0)).unwrap()),
+        "    "
+    );
+    assert_eq!(file.text_of(leaves.indentation(at("b", 0)).unwrap()), "\t");
+    assert_eq!(file.text_of(leaves.indentation(at("c", 0)).unwrap()), "");
+}
+
+#[test]
+fn comments_inside_a_node_are_found_and_those_around_it_are_not() {
+    let source = "x := 1 + -- mid\n  2 -- end\n";
+    let (file, leaves) = leaves(source);
+    let item = file.span_table.get(file.items[0].span_id);
+    assert!(leaves.has_comment_within(leaves.within(item)));
+    let (file, other) = self::leaves("x := 1 + 2 -- end\n");
+    let item = file.span_table.get(file.items[0].span_id);
+    assert!(!other.has_comment_within(other.within(item)));
+}
+
+#[test]
+fn documentation_above_a_leaf_stops_at_a_blank_line() {
+    let source = "--- far\n\n--- near one\n--- near two\nb := 2\n";
+    let (file, leaves) = leaves(source);
+    let at = leaves.leaf_at(source.find("b :=").unwrap()).unwrap();
+    let docs: Vec<&str> = leaves
+        .documentation_above(at)
+        .into_iter()
+        .map(|span| file.text_of(span))
+        .collect();
+    assert_eq!(docs, ["--- near one", "--- near two"]);
+}
