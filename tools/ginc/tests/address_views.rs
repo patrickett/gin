@@ -8,7 +8,7 @@ use std::process::Command;
 
 const MAIN: &str = "\
 core.memory use Address, dissolve
-os.memory use Reserved, leak, reserve
+core.os.memory use Reserved, leak, reserve
 
 #unrestricted
 Byte is in 0 to 255

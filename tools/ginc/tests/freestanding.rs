@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 const MAIN: &str = "\
-os.darwin use exit
+core.os.darwin use exit
 
 #unrestricted
 Byte is in 0 to 255
@@ -29,7 +29,7 @@ start() in 0 to 255:
 fn build(profile: &str) -> (tempfile::TempDir, std::process::Output) {
     let directory = tempfile::tempdir().unwrap();
     let root: &Path = directory.path();
-    for package in ["core", "os"] {
+    for package in ["core"] {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
             .join(package);
@@ -38,7 +38,7 @@ fn build(profile: &str) -> (tempfile::TempDir, std::process::Output) {
     std::fs::write(root.join("main.gin"), MAIN).unwrap();
     std::fs::write(
         root.join("mod.flask"),
-        "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n\n#dependencies\ncore: \"./core\"\nos: \"./os\"\n",
+        "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n\n#dependencies\ncore: \"./core\"\n",
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_ginc"))
@@ -66,9 +66,9 @@ fn a_program_imports_only_what_it_calls_and_runs() {
         );
         let symbols = Command::new("nm").arg(&program).output().unwrap();
         let symbols = String::from_utf8_lossy(&symbols.stdout);
-        assert!(symbols.contains("os.darwin.exit"), "{symbols}");
-        assert!(!symbols.contains("os.arm64."), "{profile}: {symbols}");
-        assert!(!symbols.contains("os.macho."), "{profile}: {symbols}");
+        assert!(symbols.contains("core.os.darwin.exit"), "{symbols}");
+        assert!(!symbols.contains("core.os.arm64."), "{profile}: {symbols}");
+        assert!(!symbols.contains("core.os.macho."), "{profile}: {symbols}");
         let status = Command::new(&program).status().unwrap();
         assert_eq!(status.code(), Some(130), "{profile}");
     }

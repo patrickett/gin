@@ -7,7 +7,7 @@ use std::process::Command;
 
 const PRELUDE: &str = "\
 core.memory use Address, Apart, Carved, Empty, Full, Joined, Region, Room, Span, Taken, carve, dissolve, fill, join, region, release, take
-os.memory use Lease, Reserved, Returned, give_back, leak, reserve
+core.os.memory use Lease, Reserved, Returned, give_back, leak, reserve
 
 #unrestricted
 Wide is in 0 to 18446744073709551615
@@ -128,7 +128,7 @@ start() in 0 to 255:
 ";
 
 fn lay_out(root: &Path, main: &str) {
-    for package in ["core", "os"] {
+    for package in ["core"] {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
             .join(package);
@@ -137,7 +137,7 @@ fn lay_out(root: &Path, main: &str) {
     std::fs::write(root.join("main.gin"), format!("{PRELUDE}{main}")).unwrap();
     std::fs::write(
         root.join("mod.flask"),
-        "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n\n#dependencies\ncore: \"./core\"\nos: \"./os\"\n",
+        "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n\n#dependencies\ncore: \"./core\"\n",
     )
     .unwrap();
 }

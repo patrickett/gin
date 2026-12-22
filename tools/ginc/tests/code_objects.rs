@@ -1,5 +1,5 @@
 //! A code binding is an object file: `write: import('app.write', 'write', '-lSystem') as (...) Word` is one
-//! that `os.macho` worked out while compiling. The compiler writes it beside the modules' objects,
+//! that `core.os.macho` worked out while compiling. The compiler writes it beside the modules' objects,
 //! gives it to the linker, and calls the function by name; it knows nothing of Mach-O, arm64 or
 //! libSystem.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -12,7 +12,7 @@ fn build(main: &str) -> (Output, String) {
     (Command::new(&program).output().unwrap(), mlir)
 }
 
-/// `main` built as the program of a package that has `core` and `os`.
+/// `main` built as the program of a package that has `core`.
 fn built(main: &str) -> (std::path::PathBuf, tempfile::TempDir) {
     let directory = tempfile::tempdir().unwrap();
     let output = compile(directory.path(), main);
@@ -24,9 +24,9 @@ fn compile(root: &Path, main: &str) -> Output {
     emit(root, main, "exe", "program")
 }
 
-/// `main` as the program of a package that has `core` and `os`, emitted as `kind` at `output`.
+/// `main` as the program of a package that has `core`, emitted as `kind` at `output`.
 fn emit(root: &Path, main: &str, kind: &str, output: &str) -> Output {
-    for package in ["core", "os"] {
+    for package in ["core"] {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
             .join(package);
@@ -35,7 +35,7 @@ fn emit(root: &Path, main: &str, kind: &str, output: &str) -> Output {
     std::fs::write(root.join("main.gin"), main).unwrap();
     std::fs::write(
         root.join("mod.flask"),
-        "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n\n#dependencies\ncore: \"./core\"\nos: \"./os\"\n",
+        "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n\n#dependencies\ncore: \"./core\"\n",
     )
     .unwrap();
     Command::new(env!("CARGO_BIN_EXE_ginc"))
@@ -70,7 +70,7 @@ fn imports(program: &Path) -> String {
 fn program(file: u32, address: u64, length: u32, field: &str) -> String {
     format!(
         "\
-os.darwin use Process, write
+core.os.darwin use Process, write
 
 #entry
 start():
@@ -84,8 +84,8 @@ start():
 #[test]
 fn a_function_of_libsystem_is_called_through_an_object_that_gin_built() {
     let main = "\
-os.arm64 use Word
-os.macho use import
+core.os.arm64 use Word
+core.os.macho use import
 
 #unrestricted
 Byte is in 0 to 255
@@ -116,9 +116,9 @@ start() in 0 to 255:
 #[test]
 fn instruction_words_are_a_function_through_an_object_that_gin_built() {
     let main = "\
-os.arm64 use Word, move_wide, return_to_caller, x0
-os.macho use function
-os.darwin use Process
+core.os.arm64 use Word, move_wide, return_to_caller, x0
+core.os.macho use function
+core.os.darwin use Process
 
 #unchecked
 seven: function('app.seven', [move_wide(x0, 7), return_to_caller()]) as () Word
@@ -139,9 +139,9 @@ start():
 #[test]
 fn a_function_of_many_instructions_is_one_object() {
     let main = "\
-os.arm64 use Instruction, Word, move_wide, return_to_caller, x0
-os.macho use function
-os.darwin use Process
+core.os.arm64 use Instruction, Word, move_wide, return_to_caller, x0
+core.os.macho use function
+core.os.darwin use Process
 
 body() [Instruction; 16384]:
     words: [move_wide(x0, 7); 16384]
@@ -163,8 +163,8 @@ start():
 #[test]
 fn code_that_cannot_be_worked_out_says_what_stopped_it() {
     let main = "\
-os.arm64 use Instruction, Word, return_to_caller
-os.macho use function
+core.os.arm64 use Instruction, Word, return_to_caller
+core.os.macho use function
 
 words(name Text) [Instruction; 1]:
     when name is
@@ -189,13 +189,13 @@ start() in 0 to 255: seven() % 256
     );
 }
 
-/// The object is the bytes of the array `os.macho` worked out, defines the symbol the binding is
+/// The object is the bytes of the array `core.os.macho` worked out, defines the symbol the binding is
 /// called by, and names no version of the system: the linker gives the program its own.
 #[test]
 fn an_object_is_its_array_and_defines_its_binding() {
     let main = "\
-os.arm64 use Word
-os.macho use import
+core.os.arm64 use Word
+core.os.macho use import
 
 #unchecked
 put: import('app.put', 'write', '-lSystem') as (file Word, length Word) Word
@@ -243,7 +243,7 @@ fn only_the_code_a_program_calls_is_linked() {
     assert!(!imports.contains("_mmap"), "{imports}");
     let symbols = Command::new("nm").arg(&program).output().unwrap();
     let symbols = String::from_utf8_lossy(&symbols.stdout);
-    assert!(!symbols.contains("os.macho."), "{symbols}");
+    assert!(!symbols.contains("core.os.macho."), "{symbols}");
     assert!(!symbols.contains("libsystem_map"), "{symbols}");
 }
 
@@ -252,9 +252,9 @@ fn only_the_code_a_program_calls_is_linked() {
 #[test]
 fn an_array_lent_mut_is_written_where_it_is() {
     let main = "\
-os.arm64 use Word
-os.macho use import
-os.darwin use Process
+core.os.arm64 use Word
+core.os.macho use import
+core.os.darwin use Process
 
 #unrestricted
 Byte is in 0 to 255
@@ -282,8 +282,8 @@ start():
 #[test]
 fn a_number_lent_mut_to_code_is_refused() {
     let main = "\
-os.arm64 use Word
-os.macho use import
+core.os.arm64 use Word
+core.os.macho use import
 
 #unchecked
 bump: import('app.bump', 'read', '-lSystem') as (file mut Word) Word
@@ -316,7 +316,7 @@ fn a_failure_answers_the_error_number_libsystem_left() {
 #[test]
 fn a_program_ends_the_process_it_begins() {
     let main = "\
-os.darwin use Process
+core.os.darwin use Process
 
 #entry
 start():
@@ -328,7 +328,7 @@ start():
     let status = Command::new(&program).args(["a", "b"]).status().unwrap();
     assert_eq!(status.code(), Some(30));
     let dropped = "\
-os.darwin use Process
+core.os.darwin use Process
 
 #entry
 start():
@@ -348,9 +348,9 @@ start():
 #[test]
 fn code_is_lent_arrays_of_any_length() {
     let main = "\
-os.arm64 use Word
-os.macho use import
-os.darwin use Process
+core.os.arm64 use Word
+core.os.macho use import
+core.os.darwin use Process
 
 #unrestricted
 Byte is in 0 to 255

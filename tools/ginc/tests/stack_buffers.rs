@@ -7,8 +7,8 @@ mod support;
 use std::process::Command;
 
 const MAIN: &str = "\
-os.arm64 use Instruction, return_to_caller
-os.macho use function
+core.os.arm64 use Instruction, return_to_caller
+core.os.macho use function
 
 #unrestricted
 Byte is in 0 to 255

@@ -405,7 +405,7 @@ fn a_record_or_sum_passed_into_another_module_is_held_as_the_callee_holds_it() {
     });
 }
 
-/// `source` as the `main.gin` of a package `app` that has `core` and `os`, emitted as MLIR.
+/// `source` as the `main.gin` of a package `app` that has `core`, emitted as MLIR.
 fn emit_package(root: &std::path::Path, source: &str) -> String {
     package::link_libraries(root);
     std::fs::write(root.join("mod.flask"), package::manifest("app")).unwrap();
@@ -429,14 +429,14 @@ fn the_entry_passes_numbers_in_their_own_bits() {
 }
 
 /// Machine code takes its parameters as its type says: a byte in eight bits, a `Word` in a whole
-/// register because `os.arm64` declares it 64 bits wide.
+/// register because `core.os.arm64` declares it 64 bits wide.
 #[test]
 fn code_takes_numbers_in_their_own_bits_and_a_word_whole() {
     let directory = tempfile::tempdir().unwrap();
     let text = emit_package(
         directory.path(),
-        "os.arm64 use Word, return_to_caller
-os.macho use function
+        "core.os.arm64 use Word, return_to_caller
+core.os.macho use function
 
 #unchecked
 same: function('app.same', [return_to_caller()]) as (n in 0 to 255) in 0 to 255

@@ -48,13 +48,13 @@ fn every_marker_example_checks() {
 }
 
 /// `code` checked alone, or, when it imports, as the program of a package whose dependencies are
-/// this repository's `core` and `os`.
+/// this repository's `core`.
 fn check(file: &str, code: &str) -> Checked {
     if !code.lines().any(|line| line.contains(" use ")) {
         return check_text(file, code);
     }
     let directory = tempfile::tempdir().unwrap();
-    for package in ["core", "os"] {
+    for package in ["core"] {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
             .join(package);
@@ -66,7 +66,7 @@ fn check(file: &str, code: &str) -> Checked {
     }
     std::fs::write(
         directory.path().join("mod.flask"),
-        "#settings\nmodule: 'app'\nversion: 0.1.0\n\n#dependencies\ncore: './core'\nos: './os'\n",
+        "#settings\nmodule: 'app'\nversion: 0.1.0\n\n#dependencies\ncore: './core'\n",
     )
     .unwrap();
     std::fs::write(directory.path().join("main.gin"), code).unwrap();

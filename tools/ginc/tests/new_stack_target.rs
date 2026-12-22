@@ -151,7 +151,7 @@ fn a_single_file_check_honours_the_option_too() {
 #[test]
 #[cfg_attr(
     target_arch = "aarch64",
-    ignore = "os.macho writes only arm64 objects, so os.darwin has no x86_64 exit to link"
+    ignore = "core.os.macho writes only arm64 objects, so core.os.darwin has no x86_64 exit to link"
 )]
 fn a_program_links_for_the_other_processor_of_this_system() {
     let (target, processor) = if cfg!(target_arch = "aarch64") {

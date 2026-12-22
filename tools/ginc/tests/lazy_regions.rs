@@ -16,7 +16,7 @@ fn write(root: &Path, path: &str, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-/// `main` as the program of a package that has `core` and `os`.
+/// `main` as the program of a package that has `core`.
 fn package(main: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
     support::link_libraries(directory.path());
@@ -26,7 +26,7 @@ fn package(main: &str) -> tempfile::TempDir {
 }
 
 fn prelude() -> String {
-    "os.arm64 use breakpoint\nos.macho use function\n\n#unchecked\ntrap: function('lazy.trap', [breakpoint(0)]) as ()\n\n".to_owned()
+    "core.os.arm64 use breakpoint\ncore.os.macho use function\n\n#unchecked\ntrap: function('lazy.trap', [breakpoint(0)]) as ()\n\n".to_owned()
 }
 
 /// The MLIR of the program's own module.

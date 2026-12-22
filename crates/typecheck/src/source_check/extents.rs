@@ -566,7 +566,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The type of a text literal given for `template`, an array of numbers (of any length, or of
-    /// a number parameter's): as long as the text, `[Byte; 14]` for `'os.darwin.exit'`. It is
+    /// a number parameter's): as long as the text, `[Byte; 14]` for `'core.os.darwin.exit'`. It is
     /// what a call infers its number parameter from.
     pub(super) fn text_array_type(
         &mut self,

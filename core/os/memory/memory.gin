@@ -1,6 +1,6 @@
 core.memory use Address, Region, dissolve, region
-os.arm64 use Word
-os.darwin use Answer, map, unmap
+core.os.arm64 use Word
+core.os.darwin use Answer, map, unmap
 
 --- The right to give back the `length` bytes at `address` that `reserve` took from the
 --- operating system.

@@ -200,7 +200,7 @@ fn write(root: &Path, path: &str, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-/// `main` as the program of a package that has `core` and `os`.
+/// `main` as the program of a package that has `core`.
 fn package(main: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
     support::link_libraries(directory.path());
@@ -210,7 +210,7 @@ fn package(main: &str) -> tempfile::TempDir {
 }
 
 fn prelude() -> String {
-    "os.arm64 use breakpoint\nos.macho use function\n\n#unchecked\ntrap: function('chain.trap', [breakpoint(0)]) as ()\n\n#unrestricted\nMode is .Quiet or .Loud or .Off\n\npick(n in 0 to 9) Mode:\n    when n < 3 return Mode.Quiet\n    when n < 6 return Mode.Loud\n    return Mode.Off\n\nrisky() in 0 to 9:\n    trap()\n    return 2\n\n".to_owned()
+    "core.os.arm64 use breakpoint\ncore.os.macho use function\n\n#unchecked\ntrap: function('chain.trap', [breakpoint(0)]) as ()\n\n#unrestricted\nMode is .Quiet or .Loud or .Off\n\npick(n in 0 to 9) Mode:\n    when n < 3 return Mode.Quiet\n    when n < 6 return Mode.Loud\n    return Mode.Off\n\nrisky() in 0 to 9:\n    trap()\n    return 2\n\n".to_owned()
 }
 
 /// The MLIR of the program's own module.

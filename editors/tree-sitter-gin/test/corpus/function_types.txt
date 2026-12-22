@@ -2,9 +2,9 @@
 a function's type follows as
 ==================
 
-exit: import('os.darwin.exit', 'exit', '-lSystem') as (status Word)
-argument_count_place: import('os.darwin.argument_count_place', '_NSGetArgc', '-lSystem') as () Address
-write: import('os.darwin.write', 'write', '-lSystem')
+exit: import('core.os.darwin.exit', 'exit', '-lSystem') as (status Word)
+argument_count_place: import('core.os.darwin.argument_count_place', '_NSGetArgc', '-lSystem') as () Address
+write: import('core.os.darwin.write', 'write', '-lSystem')
     as (file Word, address Word, length Word) Word
 next: 1
 

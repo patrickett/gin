@@ -1,18 +1,18 @@
-//! A test program as a package that has this repository's `core` and `os`, and that ends through
-//! its process, as `os.darwin` begins it: an executable links libSystem only when one of its
+//! A test program as a package that has this repository's `core`, and that ends through
+//! its process, as `core.os.darwin` begins it: an executable links libSystem only when one of its
 //! objects asks for it.
 
 #![allow(dead_code)]
 
 use std::path::Path;
 
-/// The `#dependencies` section of a package whose `core` and `os` are the ones `link_libraries`
+/// The `#dependencies` section of a package whose `core` is the one `link_libraries`
 /// puts beside its manifest.
-pub const DEPENDENCIES: &str = "#dependencies\ncore: './core'\nos: './os'\n";
+pub const DEPENDENCIES: &str = "#dependencies\ncore: './core'\n";
 
-/// Links this repository's `core` and `os` into `root`.
+/// Links this repository's `core` into `root`.
 pub fn link_libraries(root: &Path) {
-    for library in ["core", "os"] {
+    for library in ["core"] {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
             .join(library);
@@ -20,7 +20,7 @@ pub fn link_libraries(root: &Path) {
     }
 }
 
-/// The manifest of a package named `module` that has `core` and `os`.
+/// The manifest of a package named `module` that has `core`.
 pub fn manifest(module: &str) -> String {
     format!("#settings\nmodule: '{module}'\nversion: 0.1.0\n\n{DEPENDENCIES}")
 }
@@ -106,7 +106,7 @@ fn entered(source: &str) -> (String, bool) {
     };
     let newline = if after.ends_with('\n') { "" } else { "\n" };
     let main = format!(
-        "os.darwin use Process\n{before}{after}{newline}\n#entry\nenter():\n    process := Process.begin()\n{input}    process.exit({call})\n"
+        "core.os.darwin use Process\n{before}{after}{newline}\n#entry\nenter():\n    process := Process.begin()\n{input}    process.exit({call})\n"
     );
     (main, !input.is_empty())
 }

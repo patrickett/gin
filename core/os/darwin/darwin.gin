@@ -1,6 +1,6 @@
 core.memory use Address
-os.arm64 use Word
-os.macho use import
+core.os.arm64 use Word
+core.os.macho use import
 
 --- What the system answers: its value, or with `failed` 1, the error number.
 #unrestricted
@@ -46,12 +46,12 @@ Process has
 
 --- Ends the program with `status`.
 #unchecked
-exit: import('os.darwin.exit', 'exit', '-lSystem') as (status Word)
+exit: import('core.os.darwin.exit', 'exit', '-lSystem') as (status Word)
 
 --- `_NSGetArgc` of libSystem: where the program's argument count is.
 #unchecked
 libsystem_argument_count_place: import(
-    'os.darwin.libsystem_argument_count_place'
+    'core.os.darwin.libsystem_argument_count_place'
     '_NSGetArgc'
     '-lSystem'
 ) as () Address
@@ -59,7 +59,7 @@ libsystem_argument_count_place: import(
 --- `_NSGetArgv` of libSystem: where the address of the program's arguments is.
 #unchecked
 libsystem_arguments_place: import(
-    'os.darwin.libsystem_arguments_place'
+    'core.os.darwin.libsystem_arguments_place'
     '_NSGetArgv'
     '-lSystem'
 ) as () Address
@@ -67,7 +67,7 @@ libsystem_arguments_place: import(
 --- `_NSGetEnviron` of libSystem: where the address of the program's environment is.
 #unchecked
 libsystem_environment_place: import(
-    'os.darwin.libsystem_environment_place'
+    'core.os.darwin.libsystem_environment_place'
     '_NSGetEnviron'
     '-lSystem'
 ) as () Address
@@ -102,28 +102,28 @@ answer(result Word) Answer:
 
 --- `write` of libSystem: how many bytes went, or -1.
 #unchecked
-libsystem_write: import('os.darwin.libsystem_write', 'write', '-lSystem')
+libsystem_write: import('core.os.darwin.libsystem_write', 'write', '-lSystem')
     as (file Word, address Word, length Word) Word
 
 --- `read` of libSystem: how many bytes came, or -1.
 #unchecked
-libsystem_read: import('os.darwin.libsystem_read', 'read', '-lSystem')
+libsystem_read: import('core.os.darwin.libsystem_read', 'read', '-lSystem')
     as (file Word, address Word, length Word) Word
 
 --- `lseek` of libSystem: where the file is now, or -1.
 #unchecked
-libsystem_seek: import('os.darwin.libsystem_seek', 'lseek', '-lSystem')
+libsystem_seek: import('core.os.darwin.libsystem_seek', 'lseek', '-lSystem')
     as (file Word, offset Word, whence Word) Word
 
 --- `mmap` of libSystem: the address the bytes start at, or -1.
 #unchecked
-libsystem_map: import('os.darwin.libsystem_map', 'mmap', '-lSystem')
+libsystem_map: import('core.os.darwin.libsystem_map', 'mmap', '-lSystem')
     as (address Word, length Word, protection Word, flags Word, file Word, offset Word) Word
 
 --- `munmap` of libSystem: 0, or -1 in the low 32 bits.
 #unchecked
 libsystem_unmap: import(
-    'os.darwin.libsystem_unmap'
+    'core.os.darwin.libsystem_unmap'
     'munmap'
     '-lSystem'
 ) as (address Word, length Word) Word
@@ -131,7 +131,7 @@ libsystem_unmap: import(
 --- `__error` of libSystem: where this thread's error number is.
 #unchecked
 libsystem_error_place: import(
-    'os.darwin.libsystem_error_place'
+    'core.os.darwin.libsystem_error_place'
     '__error'
     '-lSystem'
 ) as () Address

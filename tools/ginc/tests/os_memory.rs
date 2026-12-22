@@ -1,4 +1,4 @@
-//! `os.memory`, compiled and run: a program takes memory from the operating system and gives it
+//! `core.os.memory`, compiled and run: a program takes memory from the operating system and gives it
 //! back without vouching for anything itself.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
@@ -7,7 +7,7 @@ use std::process::Command;
 
 const PRELUDE: &str = "\
 core.memory use Apart, Carved, Empty, Joined, Region, Room, Taken, carve, dissolve, fill, join, release, take
-os.memory use Lease, Reserved, Returned, give_back, leak, reserve
+core.os.memory use Lease, Reserved, Returned, give_back, leak, reserve
 
 Token has
     n in 0 to 9
@@ -67,7 +67,7 @@ start() in 0 to 255:
 fn build(main: &str) -> (tempfile::TempDir, std::process::Output) {
     let directory = tempfile::tempdir().unwrap();
     let root: &Path = directory.path();
-    for package in ["core", "os"] {
+    for package in ["core"] {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
             .join(package);
@@ -76,7 +76,7 @@ fn build(main: &str) -> (tempfile::TempDir, std::process::Output) {
     std::fs::write(root.join("main.gin"), format!("{PRELUDE}{main}")).unwrap();
     std::fs::write(
         root.join("mod.flask"),
-        "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n\n#dependencies\ncore: \"./core\"\nos: \"./os\"\n",
+        "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"aarch64-apple-darwin\"\n\n#dependencies\ncore: \"./core\"\n",
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_ginc"))

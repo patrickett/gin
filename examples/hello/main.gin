@@ -1,6 +1,6 @@
-os.arm64 use Word
-os.darwin use Process
-os.macho use import
+core.os.arm64 use Word
+core.os.darwin use Process
+core.os.macho use import
 
 #unrestricted
 Byte is in 0 to 255

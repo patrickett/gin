@@ -14,7 +14,7 @@ fn write(root: &Path, path: &str, text: &str) {
 /// Appended to each app: `run(n)` for the `n` its input's size names, one byte of the answer at
 /// a time, the low one for a size below 10.
 const DRIVER: &str = "
-os.darwin use exit, seek
+core.os.darwin use exit, seek
 
 #entry
 start() in 0 to 255:
@@ -45,7 +45,7 @@ fn run_with_libraries(libraries: &[(&str, &str)], app: &str) -> Vec<i64> {
         write(root, &format!("{name}/util/util.gin"), text);
         dependencies.push_str(&format!("{name}: \"../{name}\"\n"));
     }
-    for package in ["core", "os"] {
+    for package in ["core"] {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
             .join(package);
