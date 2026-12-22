@@ -285,7 +285,7 @@ pub(super) struct ProofState<'a> {
     pub(super) code_part: bool,
     /// The result a provided trait gives this method: the argument written for the trait's
     /// result parameter (`Add(IntegerResult)`), against which the method's result is checked.
-    pub(super) trait_result: Option<&'a Expression>,
+    pub(super) trait_result: Option<TraitResult<'a>>,
     pub(super) summary: Option<summaries::Summary>,
     /// The `where` clauses of the function being verified, with their values at entry.
     pub(super) clauses: Vec<postconditions::Clause<'a>>,

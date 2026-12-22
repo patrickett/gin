@@ -70,6 +70,7 @@ mod visibility;
 
 use raw_pointers::is_unchecked;
 use state::{ModuleState, ProofState, ReplayState};
+use trait_results::TraitResult;
 
 pub use artifact::{
     ArtifactError, ArtifactIdentity, ArtifactReader, Classification, Compatibility, ItemChange,

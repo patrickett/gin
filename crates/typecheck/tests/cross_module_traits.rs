@@ -203,3 +203,16 @@ fn the_importer_does_not_reexport_the_trait() {
         Some(SourceCheckError::UnknownName)
     );
 }
+
+#[test]
+fn an_imported_traits_range_bounds_the_providers() {
+    let provider = |range: &str| {
+        let client = format!(
+            "lib.ops use Width\n#unrestricted\nCount is in 0 to 9\nCount has Width\n    width(self) {range}: 4\n"
+        );
+        check("app", &client, &[&ops()]).map(|_| ())
+    };
+    provider("in 0 to 9").unwrap();
+    provider("in 4 to 4").unwrap();
+    assert_eq!(provider("in 0 to 100"), Err(SourceCheckError::Type));
+}

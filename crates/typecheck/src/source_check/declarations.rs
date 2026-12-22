@@ -504,7 +504,7 @@ impl<'a> Checker<'a> {
         (parent, member_span): (SpanId, SpanId),
         (declaration, members, receiver): (&'a TypeDeclaration, &'a [Spanned<TypeMember>], usize),
         method: &'a Binding,
-        inherited: (Option<InfixOperator>, Option<&'a Expression>),
+        inherited: (Option<InfixOperator>, Option<TraitResult<'a>>),
         provided: bool,
         bindings: &mut Vec<FunctionDeclaration<'a>>,
     ) -> Result<()> {

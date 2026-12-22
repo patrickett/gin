@@ -138,7 +138,7 @@ impl<'a> Checker<'a> {
         &mut self,
         provisions: &[(&'a TypeDeclaration, &'a [Spanned<Argument>])],
         method: &'a Binding,
-    ) -> Result<(Option<InfixOperator>, Option<&'a Expression>)> {
+    ) -> Result<(Option<InfixOperator>, Option<TraitResult<'a>>)> {
         let (mut operator, mut result) = (None, None);
         for &(provided, arguments) in provisions {
             let TypeBody::Has(trait_members) = &provided.body.value else {

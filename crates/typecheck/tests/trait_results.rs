@@ -1,7 +1,7 @@
 //! A provided trait gives its methods' results: `Add(IntegerResult)` makes `IntegerResult` the
-//! result of `add`. A method that leaves its result off takes it; one that writes a result
-//! writes exactly it.
-use typecheck::{Limits, SourceCheckError, check_file};
+//! result of `add`. A method that leaves its result off takes it; one that writes a type writes
+//! exactly it, and one that writes a range stays within the trait's.
+use typecheck::{Limits, SourceCheckError, check_file, check_file_diagnostic};
 
 fn check(text: &str) -> Result<(), SourceCheckError> {
     let source = parser::parse_strict(text).expect("strict source syntax");
@@ -71,4 +71,71 @@ fn the_body_is_checked_against_the_supplied_result() {
         )),
         Err(SourceCheckError::Type)
     );
+}
+
+const GAUGE: &str = "\
+Gauge has
+    reading(self) in 0 to 5
+
+#unrestricted
+A is in 0 to 9
+A has Gauge
+";
+
+fn gauge(method: &str) -> Result<(), SourceCheckError> {
+    check(&format!("{GAUGE}    {method}\n"))
+}
+
+#[test]
+fn a_range_wider_than_the_traits_is_refused() {
+    let text = format!("{GAUGE}    reading(self) in 0 to 100: 100\n");
+    let source = parser::parse_strict(&text).expect("strict source syntax");
+    let failure = check_file_diagnostic(&source, Limits::default()).unwrap_err();
+    assert_eq!(failure.error, SourceCheckError::Type);
+    assert_eq!(
+        failure.detail.as_deref(),
+        Some("the result must be within `0 to 5`, which the provided trait names")
+    );
+}
+
+#[test]
+fn a_range_within_the_traits_is_accepted() {
+    gauge("reading(self) in 0 to 5: 5").unwrap();
+    gauge("reading(self) in 1 to 3: 2").unwrap();
+}
+
+#[test]
+fn an_omitted_result_takes_the_traits_range() {
+    gauge("reading(self): 5").unwrap();
+    assert_eq!(gauge("reading(self): 6"), Err(SourceCheckError::Type));
+}
+
+#[test]
+fn a_named_type_is_not_a_range() {
+    assert_eq!(
+        gauge("reading(self) A: 1 as A"),
+        Err(SourceCheckError::Type)
+    );
+}
+
+#[test]
+fn claims_on_the_traits_range_do_not_loosen_it() {
+    let refined = |result: &str| {
+        check(&format!(
+            "Gauge has\n    reading(self) in 0 to 5 and < 3\n\n#unrestricted\nA is in 0 to 9\nA has Gauge\n    reading(self) {result}: 1\n"
+        ))
+    };
+    refined("in 0 to 5").unwrap();
+    assert_eq!(refined("in 0 to 100"), Err(SourceCheckError::Type));
+}
+
+#[test]
+fn a_refined_types_base_is_the_traits_result() {
+    let refined = |result: &str| {
+        check(&format!(
+            "#unrestricted\nS is in 0 to 5\n#unrestricted\nW is in 0 to 100\n\nGauge has\n    reading(self) S and < 3\n\n#unrestricted\nA is in 0 to 9\nA has Gauge\n    reading(self) {result}: 1 as {result}\n"
+        ))
+    };
+    refined("S").unwrap();
+    assert_eq!(refined("W"), Err(SourceCheckError::Type));
 }
