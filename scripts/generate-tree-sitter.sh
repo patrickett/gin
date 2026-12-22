@@ -23,7 +23,7 @@ if [[ "$("${TREE_SITTER}" --version)" != "tree-sitter ${CLI_VERSION}"* ]]; then
   exit 1
 fi
 
-"${TREE_SITTER}" generate --abi 14
+"${TREE_SITTER}" generate --abi 15
 "${TREE_SITTER}" build --wasm
 
 WASM_SRC="${GRAMMAR_DIR}/tree-sitter-gin.wasm"
@@ -49,7 +49,7 @@ ZED_FLASK_WASM="${ROOT}/editors/zed/grammars/flask.wasm"
 ZED_FLASK_QUERIES="${ROOT}/editors/zed/languages/flask"
 
 cd "${FLASK_DIR}"
-"${TREE_SITTER}" generate --abi 14
+"${TREE_SITTER}" generate --abi 15
 "${TREE_SITTER}" test
 "${TREE_SITTER}" build --wasm -o "${ZED_FLASK_WASM}"
 cp "${FLASK_DIR}/queries/highlights.scm" "${ZED_FLASK_QUERIES}/highlights.scm"
