@@ -91,7 +91,6 @@
 ; Keywords
 "use" @keyword
 "as" @keyword
-"private" @keyword
 [
     "has"
     "ref"

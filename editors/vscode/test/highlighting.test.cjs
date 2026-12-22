@@ -67,24 +67,20 @@ test('editing a bare return preserves indentation and the next declaration', () 
   }
 });
 
-test('private members highlight their marker, fields and methods', () => {
+test('underscore members highlight as ordinary fields and methods', () => {
   const source = `Record has
-    #private
-    secret Word
-    #private
-    hidden(self ref) Word: return self.secret
+    _secret Word
+    _hidden(self ref) Word: return self._secret
     visible Word
 `;
   const { hasError, tree, tokens } = highlight(source);
   assert.equal(hasError, false, tree);
-  assert.equal(highlight(source.replace('#private', '#private(client)')).hasError, true);
+  assert.equal(highlight(source.replace('    _secret', '    #private\n    _secret')).hasError, true);
   const lines = source.split('\n');
   for (const [row, text, expected] of [
-    [1, '#private', 'keyword'],
-    [2, 'secret', 'property'],
-    [3, '#private', 'keyword'],
-    [4, 'hidden', 'method'],
-    [5, 'visible', 'property'],
+    [1, '_secret', 'property'],
+    [2, '_hidden', 'method'],
+    [3, 'visible', 'property'],
   ]) {
     const token = tokens.find(token => token.row === row && token.start === lines[row].indexOf(text));
     assert.ok(token, text);
@@ -128,18 +124,18 @@ test('bindings and functions retain their scopes alongside keyword attributes an
   assert.equal(query.modifiers, 0);
 });
 
-test('consecutive private member attributes retain the same highlighting', () => {
+test('consecutive member attributes retain the same highlighting', () => {
   const source = `Session has
     output Output
-    #private
+    #inline
     input SystemResult
-    #private
+    #inline
     original Settings
-    #private
+    #inline
     decoder Decoder
-    #private
+    #inline
     active in 0 to 1
-    #private
+    #inline
     inspect(self ref): return self.input
 `;
   const { tokens, hasError, tree } = highlight(source);
@@ -148,7 +144,7 @@ test('consecutive private member attributes retain the same highlighting', () =>
   for (const row of [2, 4, 6, 8, 10]) {
     const token = tokens.find(t => t.row === row && t.start === lines[row].indexOf('#'));
     assert.ok(token, `missing attribute on line ${row + 1}`);
-    assert.equal(token.length, '#private'.length);
+    assert.equal(token.length, '#inline'.length);
     assert.equal(TOKEN_TYPES[token.type], 'keyword');
     assert.equal(token.modifiers, 0);
   }
@@ -156,7 +152,7 @@ test('consecutive private member attributes retain the same highlighting', () =>
 
 test('attributes and compiler queries share the has keyword scope', () => {
   const source = `Marker has
-    #private
+    #unchecked
     value T
     #inline
     f(value T) T: return value
@@ -177,7 +173,7 @@ unfinished := #todo
     assert.equal(hashes.length, 9);
     const has = captures.find(c => c.node.text === 'has');
     assert.equal(has.name, 'keyword.modifier');
-    for (const name of ['private', 'inline', 'size', 'alignment', 'index_bits', 'target', 'emit', 'todo']) {
+    for (const name of ['unchecked', 'inline', 'size', 'alignment', 'index_bits', 'target', 'emit', 'todo']) {
       const matches = captures.filter(c => c.node.text === name && c.name === has.name);
       assert.ok(matches.length > 0, `${name} should share the has scope`);
       for (const capture of matches) {

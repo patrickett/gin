@@ -30,8 +30,7 @@ Number has
     raw(self) Word: self
     #infix('+')
     add(self, other Self) Self: other
-    #private
-    secret Word
+    _secret Word
 
 ---
 
@@ -82,8 +81,6 @@ Number has
         (member_default
           (identifier)))
       (record_field
-        (attributes
-          (identifier))
         (identifier)
         (tag
           (type_identifier))))))

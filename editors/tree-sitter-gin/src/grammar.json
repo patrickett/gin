@@ -29,18 +29,6 @@
               "type": "BLANK"
             }
           ]
-        },
-        {
-          "type": "CHOICE",
-          "members": [
-            {
-              "type": "SYMBOL",
-              "name": "private_section"
-            },
-            {
-              "type": "BLANK"
-            }
-          ]
         }
       ]
     },
@@ -103,43 +91,6 @@
           ]
         }
       }
-    },
-    "private_section": {
-      "type": "SEQ",
-      "members": [
-        {
-          "type": "SYMBOL",
-          "name": "_line_begin"
-        },
-        {
-          "type": "STRING",
-          "value": "private"
-        },
-        {
-          "type": "CHOICE",
-          "members": [
-            {
-              "type": "REPEAT1",
-              "content": {
-                "type": "SEQ",
-                "members": [
-                  {
-                    "type": "SYMBOL",
-                    "name": "_line_begin"
-                  },
-                  {
-                    "type": "SYMBOL",
-                    "name": "_top_level_item"
-                  }
-                ]
-              }
-            },
-            {
-              "type": "BLANK"
-            }
-          ]
-        }
-      ]
     },
     "_retired_keyword": {
       "type": "SEQ",
@@ -3327,10 +3278,6 @@
                           "members": [
                             {
                               "type": "STRING",
-                              "value": "private"
-                            },
-                            {
-                              "type": "STRING",
                               "value": "inline"
                             },
                             {
@@ -3374,10 +3321,6 @@
                               "content": {
                                 "type": "CHOICE",
                                 "members": [
-                                  {
-                                    "type": "STRING",
-                                    "value": "private"
-                                  },
                                   {
                                     "type": "STRING",
                                     "value": "inline"
@@ -7899,10 +7842,6 @@
       {
         "type": "STRING",
         "value": "continue"
-      },
-      {
-        "type": "STRING",
-        "value": "private"
       },
       {
         "type": "STRING",

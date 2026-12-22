@@ -62,7 +62,7 @@ module.exports = grammar({
 
   reserved: {
     global: ($) => [
-      "continue", "private", "return", "break", "ref", "mut",
+      "continue", "return", "break", "ref", "mut",
       "own", "deref", "domain", "then", "do", "to", "when", "where", "else",
       "self", "for", "while", "use", "has", "and", "as", "in", "is", "of", "not", "or",
     ],
@@ -103,17 +103,11 @@ module.exports = grammar({
   ],
 
   rules: {
-    source_file: ($) =>
-      seq(
-        optional(lines($, $._top_level_item)),
-        optional($.private_section),
-      ),
+    source_file: ($) => seq(optional(lines($, $._top_level_item))),
 
     doc_comment: ($) => token(prec(1, seq("---", /[^\n]*/))),
     module_doc_comment: ($) => token(prec(1, seq("--|", /[^\n]*/))),
     line_comment: ($) => token(prec(-1, seq("--", /[^\n]*/))),
-
-    private_section: ($) => seq($._line_begin, "private", optional(lines($, $._top_level_item))),
 
     // Keywords of the lexer that begin or join nothing. The scanner never gives `_never`, so
     // they are reserved and never read as names, and no form takes them.
@@ -410,9 +404,9 @@ module.exports = grammar({
       $._line_end, optional($._no_body),
     ),
 
-    // The lines before a member: `#private`, `#inline`, `#unchecked` and `#infix('+')`.
+    // The lines before a member: `#inline`, `#unchecked` and `#infix('+')`.
     attributes: ($) => repeat1(seq(
-      sep1(",", seq("#", choice(alias(choice("private", "inline", "unchecked"), $.identifier), $.attribute_call))),
+      sep1(",", seq("#", choice(alias(choice("inline", "unchecked"), $.identifier), $.attribute_call))),
       $._line_end, optional($._no_body),
     )),
 

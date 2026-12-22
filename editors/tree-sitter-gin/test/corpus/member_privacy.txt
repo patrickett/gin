@@ -3,11 +3,9 @@ Private fields and methods
 ==================
 
 Allocation(x) has
-    #private
-    address own x
+    _address own x
     capacity Count(x)
-    #private
-    inspect(self ref) x: return deref self.address
+    _inspect(self ref) x: return deref self._address
 
 ---
 
@@ -18,8 +16,6 @@ Allocation(x) has
       (type_variable))
     (decl_member_list
       (record_field
-        (attributes
-          (identifier))
         (identifier)
         (type_variable))
       (record_field
@@ -29,8 +25,6 @@ Allocation(x) has
             (type_identifier)
             (type_variable))))
       (record_signature
-        (attributes
-          (identifier))
         (identifier)
         (parameters
           (parameter
@@ -44,41 +38,26 @@ Allocation(x) has
                 (identifier)))))))))
 
 ==================
-#private takes no module grant
-:error
-==================
-
-View(x) has
-    #private(alloc)
-    address ref Pointer(x)
-
----
-
-==================
-#private opens no block of members with grants
+#private is not an attribute
 :error
 ==================
 
 Record has
-    visible Word
-    #private(client, other.module)
-        secret Word
-        hidden(self ref) Word:
-            return self.secret
-    read(self ref) Word: return self.secret
-Other has value Word
-
----
-
-==================
-#private opens no block of members
-:error
-==================
-
-Record has
-    visible Word
     #private
-        secret Word
-    read(self ref) Word: return self.secret
+    secret Word
 
 ---
+
+==================
+private is an ordinary name
+==================
+
+private Word
+
+---
+
+(source_file
+  (unassigned_binding
+    (identifier)
+    (tag
+      (type_identifier))))

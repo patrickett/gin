@@ -42,13 +42,13 @@ fn numbered_unions_are_rejected() {
 }
 
 #[test]
-fn private_blocks_are_rejected() {
+fn private_is_no_longer_an_attribute() {
     let mut parser = parser();
-    for grants in ["", "(client, other.module)"] {
-        let source = format!(
-            "Record has\n    visible Word\n    #private{grants}\n        secret Word\n        hidden(self ref) Word:\n            when self.secret = 0 then\n                return 1\n            return self.secret\n    read(self ref) Word: self.secret\nOther has value Word\n"
-        );
-        let tree = parser.parse(&source, None).unwrap();
+    for source in [
+        "Record has\n    #private\n    secret Word\n    visible Word\n",
+        "Record has\n    #private(client)\n    secret Word\n    visible Word\n",
+    ] {
+        let tree = parser.parse(source, None).unwrap();
         assert!(
             tree.root_node().has_error(),
             "{source}: {}",
@@ -58,9 +58,9 @@ fn private_blocks_are_rejected() {
 }
 
 #[test]
-fn single_member_privacy_marks_the_next_member_and_takes_no_grants() {
+fn an_underscore_member_is_an_ordinary_member() {
     let mut parser = parser();
-    let source = "Record has\n    #private\n    secret Word\n    visible Word\n";
+    let source = "Record has\n    _secret Word\n    visible Word\n";
     let tree = parser.parse(source, None).unwrap();
     assert!(
         !tree.root_node().has_error(),
@@ -76,21 +76,9 @@ fn single_member_privacy_marks_the_next_member_and_takes_no_grants() {
     assert_eq!(members.kind(), "decl_member_list");
     assert_eq!(members.named_child_count(), 2);
     let secret = members.named_child(0).unwrap();
-    assert_eq!(secret.named_child(0).unwrap().kind(), "attributes");
     assert_eq!(
-        secret
-            .child_by_field_name("name")
-            .unwrap()
-            .start_position()
-            .row,
-        2
-    );
-    let source = "Record has\n    #private(client)\n    secret Word\n    visible Word\n";
-    let tree = parser.parse(source, None).unwrap();
-    assert!(
-        tree.root_node().has_error(),
-        "{}",
-        tree.root_node().to_sexp()
+        secret.child_by_field_name("name").unwrap().kind(),
+        "identifier"
     );
 }
 
