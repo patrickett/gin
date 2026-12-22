@@ -612,6 +612,9 @@ impl<'a> World<'a> {
                 function: index,
                 arguments: arguments.to_vec(),
             };
+            if function.code.is_some() {
+                return self.code_callee(module, function, key, requester);
+            }
             let at = self.request(key, requester)?;
             return Ok(CheckedSourceCallee::Local {
                 function: at as u32,
@@ -647,6 +650,46 @@ impl<'a> World<'a> {
         self.file.bodies.push(body);
         self.external.insert(at);
         self.stubs.insert(key, at);
+        Ok(CheckedSourceCallee::Local {
+            function: at as u32,
+        })
+    }
+
+    /// Machine code is one function whatever its arguments: an array is passed as its address, so
+    /// only the types of the call differ, and each keeps the symbol of the code.
+    fn code_callee(
+        &mut self,
+        module: &'a CheckedSourceModule,
+        function: &CheckedSourceFunction,
+        key: InstanceKey,
+        requester: &Requester,
+    ) -> Result<CheckedSourceCallee, MonoError> {
+        if let Some(at) = self.instances.get(&key) {
+            return Ok(CheckedSourceCallee::Local {
+                function: *at as u32,
+            });
+        }
+        let chain_text = self.chain_of(requester);
+        let chain = move || chain_text.clone();
+        let arguments = with_lengths(&key.arguments, &function.lengths).ok_or_else(|| {
+            MonoError::Unsupported {
+                what: "a length that is not a number for these arguments".to_owned(),
+                chain: chain(),
+            }
+        })?;
+        let mut stub = function.clone();
+        stub.name = format!("{ABSOLUTE}{}.{}", module.name(), function.name);
+        stub.parameters = self.translate_all(module, &function.parameters, &arguments, &chain)?;
+        stub.result = self.translate(module, function.result, &arguments, &chain)?;
+        stub.type_parameters.clear();
+        stub.type_bounds.clear();
+        stub.lengths.clear();
+        stub.number_ranges.clear();
+        let at = self.file.functions.len();
+        self.file.functions.push(stub);
+        self.file.bodies.push(None);
+        self.external.insert(at);
+        self.instances.insert(key, at);
         Ok(CheckedSourceCallee::Local {
             function: at as u32,
         })

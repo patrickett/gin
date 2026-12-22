@@ -1200,12 +1200,14 @@ pub(super) fn names_array_length(binding: &Binding, name: &str) -> bool {
         Annotation::Refined { base: Some(e), .. } => within(e, name, 0),
         _ => false,
     };
-    binding.parameters.as_ref().is_some_and(|parameters| {
+    let code_result = diagnostics::code_binding(binding).and_then(|(_, _, result)| result);
+    diagnostics::declared_parameters(binding).is_some_and(|parameters| {
         parameters
             .value
             .iter()
             .any(|p| p.value.annotation.as_ref().is_some_and(annotated))
     }) || binding.annotation.as_ref().is_some_and(annotated)
+        || code_result.is_some_and(annotated)
 }
 
 impl<'a> Checker<'a> {

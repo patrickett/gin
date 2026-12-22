@@ -342,3 +342,43 @@ start():
     let messages = String::from_utf8_lossy(&output.stderr);
     assert!(messages.contains("source-check-unconsumed"), "{messages}");
 }
+
+/// Code takes an array of any length as its address: the length is known to the checker alone, and
+/// every length calls the same symbol.
+#[test]
+fn code_is_lent_arrays_of_any_length() {
+    let main = "\
+os.arm64 use Word
+os.macho use import
+os.darwin use Process
+
+#unrestricted
+Byte is in 0 to 255
+
+#unchecked
+put: import('app.put', 'write', '-lSystem')
+    as (n in 1 to 255, file Word, text ref [Byte; n], length Word where <= n) Word
+
+#entry
+start():
+    process := Process.begin()
+    first: put(1, 'one\\n', 4)
+    second: put(1, 'three\\n', 6)
+    process.exit((first % 100) + (second % 100))
+";
+    let (program, directory) = built(main);
+    let output = Command::new(&program).output().unwrap();
+    assert_eq!(output.stdout, b"one\nthree\n");
+    assert_eq!(output.status.code(), Some(10));
+    let mlir = ginc(directory.path(), &["mlir"]);
+    let declared = "func.func private @\"app.put\"(i64, i64, i64) -> i64";
+    assert_eq!(mlir.matches(declared).count(), 1, "{mlir}");
+
+    let directory = tempfile::tempdir().unwrap();
+    let past = main.replace("'one\\n', 4", "'one\\n', 5");
+    assert_ne!(past, main);
+    let output = compile(directory.path(), &past);
+    assert!(!output.status.success());
+    let messages = String::from_utf8_lossy(&output.stderr);
+    assert!(messages.contains("source-check-unproved"), "{messages}");
+}
