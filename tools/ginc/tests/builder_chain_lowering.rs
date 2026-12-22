@@ -4,7 +4,7 @@ use std::process::Command;
 const SOURCE: &str = "\
 Div has
     kids in 0 to 9
-    child(self end where self.kids < 9) Div where result.kids = self.kids + 1:
+    child(self end where self.kids < 9) out Div where out.kids = self.kids + 1:
         self is Div(kids)
         Div(kids: kids + 1)
     end(self end) in 0 to 9:

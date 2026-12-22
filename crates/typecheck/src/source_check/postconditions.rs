@@ -414,15 +414,9 @@ impl<'a> Checker<'a> {
             return Ok(());
         };
         let names = self.proof.names.len();
-        let mut result_named = binding.result_binder.is_some();
-        if let Some(value) = returned {
-            if let Some(name) = &binding.result_binder {
-                self.name(name)?;
-                self.proof.names.push((name.value.as_str(), value));
-            } else if let Some(name) = self.implicit_result_name() {
-                self.proof.names.push((name, value));
-                result_named = true;
-            }
+        if let (Some(name), Some(value)) = (&binding.result_binder, returned) {
+            self.name(name)?;
+            self.proof.names.push((name.value.as_str(), value));
         }
         // The named payload fields of the variant returned are in scope in its claims.
         if let Some(value) = returned {
@@ -462,7 +456,10 @@ impl<'a> Checker<'a> {
             }
         }
         // Claims a caller can assume: over parameters and the named result, one variant only.
-        if self.proof.postconditions.is_empty() && binding.alternatives.is_empty() && result_named {
+        if self.proof.postconditions.is_empty()
+            && binding.alternatives.is_empty()
+            && binding.result_binder.is_some()
+        {
             let names: Vec<&'a str> = self.proof.names.iter().map(|(name, _)| *name).collect();
             let mut post = Vec::new();
             for item in &contract.value.items {
@@ -502,11 +499,6 @@ impl<'a> Checker<'a> {
         }
         self.proof.names.truncate(names);
         Ok(())
-    }
-
-    /// An unnamed result is called `result` in its function's claims, unless a parameter has the name.
-    pub(super) fn implicit_result_name(&self) -> Option<&'static str> {
-        (!self.proof.names.iter().any(|(name, _)| *name == "result")).then_some("result")
     }
 
     /// A joiner between items is a `,`, or `and` inside parentheses.

@@ -1695,10 +1695,10 @@ impl<'a> Checker<'a> {
             // The slot after the parameters is the result (named by the binder when there is one);
             // the named payload fields of the variant follow, in order.
             self.proof.names.push((
-                binding.result_binder.as_ref().map_or_else(
-                    || self.implicit_result_name().unwrap_or(""),
-                    |b| b.value.as_str(),
-                ),
+                binding
+                    .result_binder
+                    .as_ref()
+                    .map_or("", |b| b.value.as_str()),
                 result,
             ));
             let fields = self.named_payload_fields(member)?;

@@ -1,5 +1,5 @@
-//! A call result takes a postfix call (`Div(kids: 0).child.child.end`), and an unnamed result is
-//! called `result` in its function's `where` claims so the next call can prove its precondition.
+//! A call result takes a postfix call (`Div(kids: 0).child.child.end`), and a named result's
+//! `where` claims let the next call prove its precondition.
 use typecheck::{Limits, SourceCheckError, check_file};
 
 fn check(text: &str) -> Result<(), SourceCheckError> {
@@ -10,7 +10,7 @@ fn check(text: &str) -> Result<(), SourceCheckError> {
 const DIV: &str = "\
 Div has
     kids in 0 to 9
-    child(self end where self.kids < 9) Div where result.kids = self.kids + 1:
+    child(self end where self.kids < 9) out Div where out.kids = self.kids + 1:
         self is Div(kids)
         Div(kids: kids + 1)
     end(self end) in 0 to 9:
@@ -36,7 +36,7 @@ fn separate_bindings_prove_the_same() {
 #[test]
 fn without_the_result_contract_the_second_link_is_unproved() {
     let text = format!("{DIV}two() in 0 to 9: Div(kids: 0).child.child.end\n")
-        .replace(" where result.kids = self.kids + 1", "");
+        .replace(" out Div where out.kids = self.kids + 1", " Div");
     assert_eq!(check(&text), Err(SourceCheckError::Unproved));
 }
 
@@ -55,14 +55,6 @@ fn a_body_that_breaks_the_result_contract_is_refused() {
 
 fn outcome(text: &str) -> Result<(), SourceCheckError> {
     check(text)
-}
-
-#[test]
-fn a_parameter_named_result_keeps_its_name() {
-    let text = "f(result in 0 to 9) out in 0 to 9 where out = result:\n    return result\n";
-    assert_eq!(outcome(text), Ok(()));
-    let text = "f(result in 0 to 9) in 0 to 9 where result = result:\n    return result\n";
-    assert_eq!(outcome(text), Ok(()));
 }
 
 #[test]
@@ -91,7 +83,7 @@ fn a_chain_may_be_bound_part_way() {
 
 #[test]
 fn a_result_claim_that_is_only_sometimes_true_is_refused() {
-    let text = DIV.replace("result.kids = self.kids + 1", "result.kids = self.kids + 2");
+    let text = DIV.replace("out.kids = self.kids + 1", "out.kids = self.kids + 2");
     assert_eq!(outcome(&text), Err(SourceCheckError::Unproved));
 }
 
