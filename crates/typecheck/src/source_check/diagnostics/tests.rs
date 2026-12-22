@@ -74,8 +74,8 @@ fn actual_echo_and_window_fixtures_have_semantic_context() {
         );
     }
     let invalid_window = include_str!("../../../examples/window-source.gin").replacen(
-        "return Window(payload: payload, lower: lower, upper: upper)",
-        "return Window(payload: payload, lower: lower, upper: 0)",
+        "return Window(_payload: payload, _lower: lower, _upper: upper)",
+        "return Window(_payload: payload, _lower: lower, _upper: 0)",
         1,
     );
     for invalid in [

@@ -43,19 +43,6 @@ impl<'a> Checker<'a> {
                 close,
             } = attribute.value
             else {
-                // `#private` hides the method from importers; it names no operator.
-                if let FieldAttribute::Private {
-                    hash,
-                    private_keyword,
-                } = attribute.value
-                {
-                    self.child(parent, attribute.span_id)?;
-                    self.child(attribute.span_id, hash)?;
-                    self.child(attribute.span_id, private_keyword)?;
-                    self.token(hash, "#")?;
-                    self.token(private_keyword, "private")?;
-                    continue;
-                }
                 // `#inline` is a hint the checker has nothing to say about.
                 if let FieldAttribute::Inline { hash, keyword } = attribute.value {
                     self.child(parent, attribute.span_id)?;

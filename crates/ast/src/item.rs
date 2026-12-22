@@ -11,8 +11,6 @@ pub enum Item {
     Binding(Box<Binding>),
     Type(Box<TypeDeclaration>),
     Expression(Expression),
-    /// The written section marker, not a derived visibility flag on each item.
-    Private,
     /// The written `#entry` line. It marks the binding that follows; that pairing is
     /// checked later, so the marker carries no target of its own.
     Entry,
@@ -72,6 +70,12 @@ pub struct ExtraResult {
     pub annotation: Spanned<Annotation>,
 }
 
+impl Binding {
+    pub fn is_private(&self) -> bool {
+        self.name.value.starts_with('_')
+    }
+}
+
 /// One further variant of a result: its type and the claims it carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultAlternative {
@@ -83,10 +87,6 @@ pub struct ResultAlternative {
 /// A written field attribute, without visibility or applicability semantics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldAttribute {
-    Private {
-        hash: SpanId,
-        private_keyword: SpanId,
-    },
     /// `#infix('+')` on a method: the written operator string and its punctuation. Which
     /// operators exist, and whether the method fits, is checked later.
     Infix {

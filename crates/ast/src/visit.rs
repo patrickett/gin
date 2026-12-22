@@ -37,12 +37,7 @@ impl SourceFile {
                     }
                 }
                 Item::Expression(root) => expression(root, visit),
-                Item::Private
-                | Item::Entry
-                | Item::Unchecked
-                | Item::Wrap
-                | Item::Unrestricted
-                | Item::Error => {}
+                Item::Entry | Item::Unchecked | Item::Wrap | Item::Unrestricted | Item::Error => {}
             }
         }
     }

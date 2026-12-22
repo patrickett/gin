@@ -1,5 +1,5 @@
 //! A claim may name an inline nullary accessor (`cell.used_count`) of a type whose field is
-//! `#private`; the checker unfolds it to the field. Nothing else is unfolded.
+//! private; the checker unfolds it to the field. Nothing else is unfolded.
 use typecheck::{CheckedSourceFile, Limits, SourceCheckError, check_file};
 
 fn check(text: &str) -> Result<CheckedSourceFile, SourceCheckError> {
@@ -10,42 +10,41 @@ fn check(text: &str) -> Result<CheckedSourceFile, SourceCheckError> {
 const CELL: &str = "\
 #unrestricted
 Cell has
-    #private
-    used in 0 to 100
-    used_count(self ref) in 0 to 100: return self.used
+    _used in 0 to 100
+    used_count(self ref) in 0 to 100: return self._used
     shifted(self ref) in 0 to 100: return 1
     bump(self mut where self.used_count < 50) where self.used_count :: 1:
-        self.used :: 1
+        self._used :: 1
         return
     wrong(self mut) where self.used_count :: 1:
-        self.used :: 2
+        self._used :: 2
         return
 
 ";
 
 fn with(tail: &str) -> String {
     // `Cell` is written without `wrong` where it must be accepted, see `without_wrong`.
-    format!("{}{tail}\n", CELL.replace("    wrong(self mut) where self.used_count :: 1:\n        self.used :: 2\n        return\n\n", ""))
+    format!("{}{tail}\n", CELL.replace("    wrong(self mut) where self.used_count :: 1:\n        self._used :: 2\n        return\n\n", ""))
 }
 
 #[test]
 fn an_accessor_in_a_field_claim_unfolds_to_the_private_field() {
-    check(&with("Holder has\n    cell Cell where cell.used_count = 1\nmake() Holder: return Holder(cell: Cell(used: 1))")).unwrap();
+    check(&with("Holder has\n    cell Cell where cell.used_count = 1\nmake() Holder: return Holder(cell: Cell(_used: 1))")).unwrap();
 }
 
 #[test]
 fn a_field_claim_through_an_accessor_is_enforced_at_construction() {
     let bad = with(
-        "Holder has\n    cell Cell where cell.used_count = 1\nmake() Holder: return Holder(cell: Cell(used: 2))",
+        "Holder has\n    cell Cell where cell.used_count = 1\nmake() Holder: return Holder(cell: Cell(_used: 2))",
     );
     assert_eq!(check(&bad).map(|_| ()), Err(SourceCheckError::Unproved));
 }
 
 #[test]
 fn an_accessor_in_a_parameter_claim_is_proved_at_the_call() {
-    let ok = with("need(c Cell where c.used_count = 3): return\nmain(): need(Cell(used: 3))");
+    let ok = with("need(c Cell where c.used_count = 3): return\nmain(): need(Cell(_used: 3))");
     check(&ok).unwrap();
-    let bad = with("need(c Cell where c.used_count = 3): return\nmain(): need(Cell(used: 4))");
+    let bad = with("need(c Cell where c.used_count = 3): return\nmain(): need(Cell(_used: 4))");
     assert_eq!(check(&bad).map(|_| ()), Err(SourceCheckError::Unproved));
 }
 
@@ -67,7 +66,7 @@ fn a_method_that_is_not_an_accessor_is_still_unsupported() {
 
 #[test]
 fn a_private_field_is_not_readable_in_a_claim_of_another_type() {
-    let text = with("Holder has\n    cell Cell where cell.used = 1");
+    let text = with("Holder has\n    cell Cell where cell._used = 1");
     assert_eq!(check(&text).map(|_| ()), Err(SourceCheckError::Privacy));
 }
 
@@ -76,14 +75,13 @@ const SPAN: &str = "\
 Length is in 0 to 1000
 
 Span(item) has
-    #private
-    count Length
-    length(self ref) Length: return self.count
+    _count Length
+    length(self ref) Length: return self._count
     clear(self mut) where self.length :: 0:
-        self.count :: 0
+        self._count :: 0
         return
     wrong(self mut) where self.length :: 0:
-        self.count :: 1
+        self._count :: 1
         return
 
 ";
@@ -93,7 +91,7 @@ fn a_where_transition_works_in_a_method_of_a_generic_type() {
     // The type parameter `item` is inferred and takes no argument, so `self` and `n` keep their
     // positions for the transition (they used to be refused as `Unsupported`).
     let ok = SPAN.replace(
-        "    wrong(self mut) where self.length :: 0:\n        self.count :: 1\n        return\n",
+        "    wrong(self mut) where self.length :: 0:\n        self._count :: 1\n        return\n",
         "",
     );
     assert_eq!(check(&format!("{ok}main(): return\n")).map(|_| ()), Ok(()));
@@ -119,11 +117,10 @@ mod across_modules {
     const LIBRARY: &str = "\
 #unrestricted
 Cell has
-    #private
-    used in 0 to 100
-    used_count(self ref) in 0 to 100: return self.used
+    _used in 0 to 100
+    used_count(self ref) in 0 to 100: return self._used
     shifted(self ref) in 0 to 100: return 1
-    make(n in 0 to 100) Cell: return Cell(used: n)
+    make(n in 0 to 100) Cell: return Cell(_used: n)
 ";
 
     #[test]
@@ -137,7 +134,7 @@ Cell has
     fn across_modules_a_private_field_a_non_accessor_and_a_wrong_value_are_refused() {
         let library = module("lib.cell", LIBRARY, &[]).unwrap();
         let private =
-            "lib.cell use Cell\nHolder has\n    cell Cell where cell.used = 1\nmain(): return\n";
+            "lib.cell use Cell\nHolder has\n    cell Cell where cell._used = 1\nmain(): return\n";
         assert_eq!(
             module("app", private, &[&library]).map(|_| ()),
             Err(SourceCheckError::Privacy)
@@ -162,15 +159,13 @@ mod nested_and_bounds {
     const NESTED: &str = "\
 #unrestricted
 Inner has
-    #private
-    used in 0 to 9
-    count(self ref) in 0 to 9: return self.used
+    _used in 0 to 9
+    count(self ref) in 0 to 9: return self._used
 #unrestricted
 Outer has
-    #private
-    inner Inner
-    length(self ref) in 0 to 9: return self.inner.count
-    make() o Outer where o.length = 0: return Outer(inner: Inner(used: 0))
+    _inner Inner
+    length(self ref) in 0 to 9: return self._inner.count
+    make() o Outer where o.length = 0: return Outer(_inner: Inner(_used: 0))
 ";
 
     #[test]

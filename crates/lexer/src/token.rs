@@ -28,7 +28,7 @@ macro_rules! kinds {
 }
 
 kinds! {
-    Continue => "continue", Private => "private",
+    Continue => "continue",
     Return => "return", Break => "break", Ref => "ref",
     Mut => "mut", Own => "own", Deref => "deref", Domain => "domain",
     Then => "then", Do => "do", To => "to", When => "when",

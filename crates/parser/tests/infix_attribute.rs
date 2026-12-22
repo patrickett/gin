@@ -65,10 +65,9 @@ fn infix_without_an_operator_or_on_a_field_is_a_syntax_error() {
     }
 }
 
-/// `#private` marks a method as well as a field, so it may sit with `#infix`.
 #[test]
-fn private_and_infix_may_mark_one_method() {
-    let source = "Money has\n  #private\n  #infix('+')\n  add(self, rhs Self) Self: self\n";
+fn inline_and_infix_may_mark_one_method() {
+    let source = "Money has\n  #inline\n  #infix('+')\n  add(self, rhs Self) Self: self\n";
     let file = parser::parse_strict(source).unwrap();
     assert_eq!(method(&file, 0).attributes.len(), 2);
 }

@@ -29,11 +29,11 @@ WinMut has
 
 fn holder(methods: &str) -> String {
     format!(
-        "{PRELUDE}Holder has\n    #private\n    base Address\n    #private\n    count in 0 to 100\n    length(self ref) in 0 to 100: return self.count\n    grow(self mut where self.count < 100) where self.count :: self.count + 1:\n        self.count :: self.count + 1\n        return\n    end(self):\n        self is Holder(base, count)\n        return\n{methods}"
+        "{PRELUDE}Holder has\n    _base Address\n    _count in 0 to 100\n    length(self ref) in 0 to 100: return self._count\n    grow(self mut where self._count < 100) where self._count :: self._count + 1:\n        self._count :: self._count + 1\n        return\n    end(self):\n        self is Holder(base, count)\n        return\n{methods}"
     )
 }
 
-const PEEK: &str = "    #unchecked\n    peek(self ref) data Win where data.len = self.length:\n        region := self.base as ref [Byte; self.count]\n        return Win(len: self.count, data: region)\n    #unchecked\n    poke(self mut) data WinMut where data.len = self.length:\n        region: self.base as mut [Byte; self.count]\n        return WinMut(len: self.count, data: region)\n";
+const PEEK: &str = "    #unchecked\n    peek(self ref) data Win where data.len = self.length:\n        region := self._base as ref [Byte; self._count]\n        return Win(len: self._count, data: region)\n    #unchecked\n    poke(self mut) data WinMut where data.len = self.length:\n        region: self._base as mut [Byte; self._count]\n        return WinMut(len: self._count, data: region)\n";
 
 fn client(body: &str) -> String {
     format!(
@@ -56,10 +56,10 @@ fn the_cast_needs_its_marker() {
 
 #[test]
 fn a_number_or_a_linear_origin_is_not_an_address() {
-    let plain = holder(&PEEK.replace("base Address", "base in 0 to 1000"));
+    let plain = holder(&PEEK.replace("_base Address", "_base in 0 to 1000"));
     let plain = plain.replace(
-        "Holder has\n    #private\n    base Address",
-        "Holder has\n    #private\n    base in 0 to 1000",
+        "Holder has\n    _base Address",
+        "Holder has\n    _base in 0 to 1000",
     );
     assert_eq!(check(&plain), Err(SourceCheckError::Type));
 }
@@ -81,9 +81,9 @@ fn a_mut_view_is_made_from_an_address_read_from_any_place() {
     let unread = grown.replace("    k: w.len\n", "");
     assert!(check(&unread).is_ok(), "{:?}", check(&unread));
     for body in [
-        "        at := self.base\n        bytes: at as mut [Byte; 1]\n",
-        "        at: self.base\n        bytes: at as mut [Byte; 1]\n",
-        "        bytes: self.base as mut [Byte; 1]\n",
+        "        at := self._base\n        bytes: at as mut [Byte; 1]\n",
+        "        at: self._base\n        bytes: at as mut [Byte; 1]\n",
+        "        bytes: self._base as mut [Byte; 1]\n",
     ] {
         let source = holder(&format!(
             "    #unchecked\n    store(self ref, value Byte):\n{body}        bytes.[0] :: value\n"
@@ -97,15 +97,15 @@ fn a_mut_view_is_made_from_an_address_read_from_any_place() {
 fn a_ref_receivers_address_is_never_lent_mut() {
     for (body, error) in [
         (
-            "        bump(self.base)\n",
+            "        bump(self._base)\n",
             SourceCheckError::BorrowConflict,
         ),
         (
-            "        at mut Address: self.base\n",
+            "        at mut Address: self._base\n",
             SourceCheckError::BorrowConflict,
         ),
         (
-            "        self.base :: self.base\n",
+            "        self._base :: self._base\n",
             SourceCheckError::Immutable,
         ),
     ] {

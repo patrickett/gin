@@ -235,7 +235,7 @@ pub fn declarations(file: &SourceFile) -> Vec<Decl> {
             locals: binding.map(|b| locals(file, b)).unwrap_or_default(),
         };
         match &item.value {
-            Item::Private | Item::Entry | Item::Unchecked | Item::Wrap | Item::Unrestricted => {
+            Item::Entry | Item::Unchecked | Item::Wrap | Item::Unrestricted => {
                 marker.get_or_insert(start);
                 continue;
             }

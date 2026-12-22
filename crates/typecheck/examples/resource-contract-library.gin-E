@@ -1,0 +1,18 @@
+-- Candidate bodies; the resource interpretations described in the design are missing.
+storage.boundary use Extent, acquire, relinquish
+
+Buffer has
+    _base in 0 to 65535
+    _bytes in 1 to 64
+
+reserve(bytes in 1 to 64) Buffer:
+    acquire(bytes) is Extent(base, size)
+    return Buffer(_base: base, _bytes: size)
+
+transfer(buffer Buffer) Buffer:
+    return buffer
+
+release(buffer Buffer):
+    buffer is Buffer(_base: base, _bytes: size)
+    relinquish(Extent(base: base, bytes: size))
+    return

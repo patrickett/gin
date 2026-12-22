@@ -1,0 +1,8 @@
+Window(element) has
+    _payload element
+    _lower in 0 to 16
+    _upper in 0 to 16 where >= _lower
+
+make_window(element Type, payload element,
+    lower in 0 to 16, upper in 0 to 16 where >= lower) Window(element):
+    return Window(_payload: payload, _lower: lower, _upper: 0)

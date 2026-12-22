@@ -178,9 +178,8 @@ bad(element Type, left element) Pair(element): return Pair(left, right: left)
 #[test]
 fn shorthand_does_not_bypass_imported_constructor_privacy() {
     let text = "Secret(element) has
-    #private
-    value element
-make(element Type, value element) Secret(element): return Secret(value)
+    _value element
+make(element Type, value element) Secret(element): return Secret(_value: value)
 ";
     let source = parser::parse_strict(text).unwrap();
     let library = check_module("library.secret", &source, &[], Limits::default()).unwrap();

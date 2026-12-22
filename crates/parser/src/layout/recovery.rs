@@ -117,11 +117,7 @@ impl<'tokens> RecoveryIndex<'tokens> {
             return true;
         }
         match self.tokens[index].value {
-            Token::Return | Token::Private | Token::When | Token::While | Token::For => true,
-            Token::Pound => self
-                .tokens
-                .get(index + 1)
-                .is_some_and(|token| token.value == Token::Private),
+            Token::Return | Token::When | Token::While | Token::For => true,
             Token::Id => self
                 .tokens
                 .get(index + 1)

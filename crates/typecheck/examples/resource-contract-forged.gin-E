@@ -1,0 +1,7 @@
+-- Same result shape, but only arbitrary descriptive input values are available.
+Buffer has
+    _base in 0 to 65535
+    _bytes in 1 to 64
+
+forge(base in 0 to 65535, bytes in 1 to 64) Buffer:
+    return Buffer(_base: base, _bytes: bytes)

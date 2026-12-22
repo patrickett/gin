@@ -114,11 +114,6 @@ impl Cursor<'_, '_> {
                 }
                 self.require_line_end()?;
             }
-            Some(Token::Private) if bodies.is_empty() => {
-                let span = self.advance()?.span_id;
-                self.require_line_end()?;
-                items.push(Spanned::new(Item::Private, span));
-            }
             Some(Token::Return) if in_statements(bodies) => {
                 let statement = self.parse_return()?;
                 self.require_line_end()?;
@@ -327,8 +322,8 @@ impl Cursor<'_, '_> {
         Ok(self.node(item, hash, name))
     }
 
-    /// Attributes on their own lines (or comma-joined) before a `has` member: `#private`
-    /// before a field, `#infix('op')` before a method.
+    /// Attributes on their own lines (or comma-joined) before a `has` member:
+    /// `#infix('op')` before a method.
     fn parse_attributed_member(&mut self) -> ParseResult<Attributed> {
         let mut attributes = Vec::new();
         for _ in self.position..self.tokens.len() {
@@ -336,17 +331,7 @@ impl Cursor<'_, '_> {
                 break;
             }
             let hash = self.advance()?.span_id;
-            if self.current() == Some(Token::Private) {
-                let private_keyword = self.advance()?.span_id;
-                attributes.push(self.node(
-                    FieldAttribute::Private {
-                        hash,
-                        private_keyword,
-                    },
-                    hash,
-                    private_keyword,
-                ));
-            } else if self.peek_spelling(0) == Some("infix") {
+            if self.peek_spelling(0) == Some("infix") {
                 let keyword = self.advance()?.span_id;
                 if self.current() != Some(Token::ParenOpen) {
                     return Err(self.error("#infix requires an operator string: #infix('+')"));
@@ -383,10 +368,10 @@ impl Cursor<'_, '_> {
                 ));
             } else {
                 return Err(self.error(
-                    "only #private, #inline, #unchecked and #infix('operator') attributes are supported",
+                    "only #inline, #unchecked and #infix('operator') attributes are supported",
                 ));
             }
-            // A comma separates attributes like a newline: `#private, #private`.
+            // A comma separates attributes like a newline: `#inline, #unchecked`.
             if self.current() == Some(Token::Comma) {
                 self.advance()?;
                 if self.current() != Some(Token::Pound) {
@@ -405,8 +390,7 @@ impl Cursor<'_, '_> {
         if self.current() != Some(Token::Id) {
             return Err(self.error("an attribute must be followed by a has member"));
         }
-        // A member with a parameter list is a method; `#private` marks a field or a method,
-        // and `#infix` a method.
+        // A member with a parameter list is a method, which `#infix` requires.
         let method = self.starts_binding_parameters();
         if infix && !method {
             return Err(self.error("#infix requires a method with a parameter list"));
@@ -425,9 +409,7 @@ impl Cursor<'_, '_> {
             }
             ParsedBinding::Body(mut body) => {
                 if !method {
-                    return Err(
-                        self.error("#private fields with indented bodies are not supported")
-                    );
+                    return Err(self.error("an attribute needs a method before an indented body"));
                 }
                 body.binding.attributes = attributes;
                 Ok(Attributed::Body(body))

@@ -55,7 +55,6 @@ impl SourceFile {
                 Item::Type(declaration) => Some(Declaration::from_type(self, span, declaration)),
                 Item::Destructure(_)
                 | Item::Expression(_)
-                | Item::Private
                 | Item::Entry
                 | Item::Unchecked
                 | Item::Wrap

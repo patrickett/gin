@@ -6,7 +6,6 @@ Source                = { TopLevelItem LineEnd } EOF ;
 LineEnd               = Token::Newline { Token::Newline } | EOF ;
 TopLevelItem          = Import
                       | Directives
-                      | Token::Private                  (* the declarations after it are private *)
                       | TypeDecl
                       | Binding
                       | Expression ;
@@ -36,9 +35,9 @@ HasBody               = Token::ParenOpen Token::ParenClose          (* a type wi
 Traits                = Token::Tag [ Arguments ] { Token::And Token::Tag [ Arguments ] } ;
 MemberBlock           = Token::Newline Token::Indent MemberLine { Token::Newline MemberLine } Token::Dedent ;
 MemberLine            = { Attribute ( Token::Comma | Token::Newline ) } Member { Token::Comma Member } ;
-Attribute             = Token::Pound ( Token::Private | "inline" | "unchecked"
+Attribute             = Token::Pound ( "inline" | "unchecked"
                                      | "infix" Token::ParenOpen Token::String Token::ParenClose ) ;
-Member                = Binding ;                                   (* a field, or a method with Params *)
+Member                = Binding ;                                   (* a field, or a method with Params; a name starting with `_` is private to its module *)
 
 (* Bindings: a value, a function (Params written against the name), a field or a local. *)
 Binding               = Token::Id [ Params ] Header [ BindOperator BindValue ] ;

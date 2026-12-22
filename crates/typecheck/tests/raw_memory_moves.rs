@@ -188,11 +188,9 @@ fn the_marker_is_followed_by_the_function_it_marks() {
 
 const SLOTS: &str = "\
 Empty(element) has
-    #private
-    address Address
+    _address Address
 Full(element) has
-    #private
-    address Address
+    _address Address
 Taken(element) has
     value element
     slot Empty(element)
@@ -202,13 +200,13 @@ fill(element Type, slot Empty(element), value element) Full(element):
     base: address
     region: base as mut [element; 1]
     region.[0] :: value
-    Full(address: address)
+    Full(_address: address)
 #unchecked
 take(element Type, slot Full(element)) Taken(element):
     slot is Full(address)
     base: address
     region: base as mut [element; 1]
-    Taken(value: deref region.[0], slot: Empty(address: address))
+    Taken(value: deref region.[0], slot: Empty(_address: address))
 free(element Type, slot Empty(element)):
     slot is Empty(address)
     return

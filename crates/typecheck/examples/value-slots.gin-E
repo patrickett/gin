@@ -1,0 +1,64 @@
+-- Statically known value states, not raw storage or a runtime-tagged sum.
+EmptySlot has
+
+FullSlot(element) has
+    _value element
+
+Extracted(element, remainder) has
+    value element
+    rest  remainder
+
+SlotPair(left_state, right_state) has
+    _left left_state
+    _right right_state
+
+empty_slot EmptySlot:
+    return EmptySlot
+
+fill_slot(element Type, slot EmptySlot, value element) FullSlot(element):
+    slot is EmptySlot()
+    return FullSlot(value)
+
+take_slot(element Type, slot FullSlot(element)) Extracted(element, EmptySlot):
+    slot is FullSlot(value)
+    return Extracted(value, rest: EmptySlot)
+
+replace_slot(element Type, slot FullSlot(element),
+    next element) Extracted(element, FullSlot(element)):
+    slot is FullSlot(previous)
+    return Extracted(value: previous, rest: FullSlot(_value: next))
+
+empty_pair SlotPair(EmptySlot, EmptySlot):
+    return SlotPair(_left: EmptySlot, _right: EmptySlot)
+
+put_left(element Type, right_state Type,
+    pair SlotPair(EmptySlot, right_state), value element) SlotPair(
+        FullSlot(element), right_state):
+    pair is SlotPair(_left: left, _right: right)
+    return SlotPair(_left: fill_slot(element, left, value), _right: right)
+
+put_right(element Type, left_state Type,
+    pair SlotPair(left_state, EmptySlot), value element) SlotPair(
+        left_state, FullSlot(element)):
+    pair is SlotPair(_left: left, _right: right)
+    return SlotPair(_left: left, _right: fill_slot(element, right, value))
+
+take_left(element Type, right_state Type,
+    pair SlotPair(FullSlot(element), right_state)) Extracted(
+        element, SlotPair(EmptySlot, right_state)):
+    pair is SlotPair(_left: left, _right: right)
+    take_slot(element, left) is Extracted(value, empty)
+    return Extracted(value, rest: SlotPair(_left: empty, _right: right))
+
+take_right(element Type, left_state Type,
+    pair SlotPair(left_state, FullSlot(element))) Extracted(
+        element, SlotPair(left_state, EmptySlot)):
+    pair is SlotPair(_left: left, _right: right)
+    take_slot(element, right) is Extracted(value, empty)
+    return Extracted(value, rest: SlotPair(_left: left, _right: empty))
+
+finish_empty_pair(pair SlotPair(EmptySlot, EmptySlot)):
+    pair is SlotPair(_left: left, _right: right)
+    left is EmptySlot()
+    right is EmptySlot()
+    return

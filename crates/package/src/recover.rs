@@ -153,7 +153,7 @@ pub fn declaration_ranges(file: &SourceFile) -> Vec<DeclRange> {
         let span = file.span_table.get(item.span_id);
         let (start, end) = (span.start(), span.end());
         let name = match &item.value {
-            Item::Private | Item::Entry | Item::Unchecked | Item::Wrap | Item::Unrestricted => {
+            Item::Entry | Item::Unchecked | Item::Wrap | Item::Unrestricted => {
                 marker.get_or_insert(start);
                 continue;
             }

@@ -7,16 +7,15 @@ Slot(element) is .Empty or .Full(element)
 Box(element) has value element
 Marker has
 Bounds has
-    #private
-    lower in 0 to 16
+    _lower in 0 to 16
     -- Constraints resolve sibling names, groups, and signed constants.
-    upper in 0 to 16 where >= (lower) and >= (-1)
+    upper in 0 to 16 where >= (_lower) and >= (-1)
 Container(element) has
     metadata Bounds
     pair (Box(element), [Marker; 1])
     slots [Slot(element); 2]
 make(lower in 0 to 16, upper in 0 to 16 where >= lower) Bounds:
-    return Bounds(lower: lower, upper: upper)
+    return Bounds(_lower: lower, upper: upper)
 read_upper(bounds Bounds) in 0 to 16:
     bounds is Bounds(lower, upper)
     return upper
@@ -83,23 +82,6 @@ fn all_schema_types_are_resolved_before_any_schema_constraints() {
 }
 
 #[test]
-fn malformed_later_field_syntax_precedes_earlier_constraint_resolution() {
-    let text = format!("{BAD_CONSTRAINT}Late has\n    #private\n    value in 0 to 16\n");
-    let mut source = parse(&text);
-    let Item::Type(declaration) = &mut source.items[1].value else {
-        unreachable!()
-    };
-    let TypeBody::Has(members) = &mut declaration.body.value else {
-        unreachable!()
-    };
-    let TypeMember::Binding(field) = &mut members[0].value else {
-        unreachable!()
-    };
-    field.attributes.clear();
-    rejects(&source, SourceCheckError::Malformed);
-}
-
-#[test]
 fn layout_consistency_and_cycles_remain_after_constraint_compilation() {
     for declaration in [
         "Recursive has next Recursive\n",
@@ -115,10 +97,6 @@ fn layout_consistency_and_cycles_remain_after_constraint_compilation() {
 fn same_schema_shape_validation_precedes_field_type_resolution() {
     let source = parse("Bad has first Missing, second\n");
     rejects(&source, SourceCheckError::Unsupported);
-
-    let source =
-        parse("Bad has\n    first Missing\n    #private\n    #private\n    second in 0 to 16\n");
-    rejects(&source, SourceCheckError::Duplicate);
 }
 
 #[test]
@@ -144,7 +122,7 @@ fn resolved_layouts_retain_order_privacy_and_generic_structure() {
         ]
     );
     let bounds = &schemas[3];
-    assert_eq!(bounds.fields[0].name, "lower");
+    assert_eq!(bounds.fields[0].name, "_lower");
     assert!(bounds.fields[0].private);
     assert_eq!(bounds.fields[1].name, "upper");
     assert!(!bounds.fields[1].private);
@@ -165,7 +143,7 @@ fn imported_layouts_keep_constraints_and_use_site_privacy() {
     );
     let private = parse(
         "case.schema use Bounds\n\
-         construct() Bounds: return Bounds(lower: 0, upper: 0)\n",
+         construct() Bounds: return Bounds(_lower: 0, upper: 0)\n",
     );
     assert_eq!(
         run(&private, &[&library], Limits::default()).unwrap_err(),
@@ -259,7 +237,7 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // them all (`state.rs`, `Names`).
         // (4611, 16) -> (4614, 16), 2026-12-20: each statement is followed by a task that ends the
         // locals holding loans that nothing after it reads (`liveness.rs`), one unit of work each.
-        ("schemas", parse(SCHEMAS), &[][..], (4614, 16)),
+        ("schemas", parse(SCHEMAS), &[][..], (4566, 16)),
         // 2262 -> 2313: an importer copies the library's accessors (G4) and reads a plain
         // accessor of an imported type as its field.
         // 2313 -> 2264, 2026-11-04: the imported library has two fewer schemas (see "schemas").
@@ -278,7 +256,7 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // (2254, 7) -> (2285, 7), 2026-12-17: locals by name (see "schemas").
         // (2285, 7) -> (2268, 7), 2026-12-19: merged with `lib.ops use Add`, names taken from a module.
         // (2268, 7) -> (2269, 7), 2026-12-20: a task after each statement ends unread loans (see "schemas").
-        ("client", parse(CLIENT), &[&library][..], (2269, 7)),
+        ("client", parse(CLIENT), &[&library][..], (2271, 7)),
     ] {
         let work = minimum(&source, dependencies, false, None);
         let flow = minimum(&source, dependencies, true, None);

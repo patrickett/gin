@@ -8,8 +8,7 @@ Swapped(element) has
     current  element
 
 Holder(element) has
-    #private
-    slot Slot(element)
+    _slot Slot(element)
 
 empty_slot(element Type) Slot(element):
     return .Empty
@@ -33,7 +32,7 @@ rebuild_slot(element Type, slot Slot(element)) Slot(element):
         .Full(value) then .Full(value)
 
 pack_slot(element Type, slot Slot(element)) Holder(element):
-    return Holder(slot)
+    return Holder(_slot: slot)
 
 unpack_slot(element Type, holder Holder(element)) Slot(element):
     holder is Holder(slot)

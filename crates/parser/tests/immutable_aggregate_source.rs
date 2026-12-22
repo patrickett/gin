@@ -1,17 +1,14 @@
 //! Source representation only: none of these assertions establish checked ownership or privacy.
 use ast::{
-    Annotation, Argument, DeclarationKind, DomainBase, Expr, FieldAttribute, Item,
-    RefinementPredicate, Statement, SyntaxNodeKind, TypeBody, TypeMember,
+    Annotation, Argument, DeclarationKind, DomainBase, Expr, Item, RefinementPredicate, Statement,
+    SyntaxNodeKind, TypeBody, TypeMember,
 };
 
 const WINDOW: &str = concat!(
     "--- hé 🦀\n",
     "Window(element) has\n",
-    "    #private\n",
     "    payload element\n",
-    "    #private\n",
     "    lower in 0 to 16\n",
-    "    #private\n",
     "    upper in 0 to 16 where >= lower\n",
     "\n",
     "make_window(element Type, payload element,\n",
@@ -53,26 +50,7 @@ fn actual_window_and_unrelated_names_retain_raw_source_roles() {
             let TypeMember::Binding(field) = &member.value else {
                 panic!("ordinary field");
             };
-            assert_eq!(field.attributes.len(), 1);
-            let attribute = &field.attributes[0];
-            let FieldAttribute::Private {
-                hash,
-                private_keyword,
-            } = attribute.value
-            else {
-                panic!("private attribute");
-            };
-            for (span, spelling) in [(hash, "#"), (private_keyword, "private")] {
-                let span = file.span_table.get(span);
-                assert_eq!(span.extract(&source), spelling);
-                let hit = file.node_at_offset(span.start()).unwrap();
-                assert_eq!(hit.node.span, span);
-                assert!(matches!(
-                    hit.node.kind,
-                    SyntaxNodeKind::AttributeHash | SyntaxNodeKind::PrivateKeyword
-                ));
-                assert_eq!(hit.declarations.len(), 2);
-            }
+            assert!(field.attributes.is_empty());
         }
         let TypeMember::Binding(upper) = &members[2].value else {
             panic!("upper field");
@@ -171,7 +149,7 @@ fn every_utf8_edit_prefix_and_modified_delimiter_remains_queryable() {
             "Window(payload, lower, upper",
             1,
         ),
-        WINDOW.replacen("#private", "#private(", 1),
+        WINDOW.replacen("upper in", "#private upper in", 1),
     ] {
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors());

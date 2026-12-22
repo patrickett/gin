@@ -2,10 +2,8 @@
 example.slots use Slot, take_slot
 
 Buffer(element) has
-    #private
-    zero Slot(element)
-    #private
-    one Slot(element)
+    _zero Slot(element)
+    _one  Slot(element)
 
 InsertResult(element) is .Inserted(buffer Buffer(element))
     or .Occupied(buffer Buffer(element), value element)
@@ -16,7 +14,7 @@ TakeResult(element) is .Removed(buffer Buffer(element), value element)
 CloseResult(element) is .Closed or .StillFull(buffer Buffer(element))
 
 empty_buffer(element Type) Buffer(element):
-    return Buffer(zero: .Empty, one: .Empty)
+    return Buffer(_zero: .Empty, _one: .Empty)
 
 insert_at(element Type, buffer Buffer(element),
     index in 0 to 1, value element) InsertResult(element):
@@ -30,46 +28,46 @@ take_at(element Type, buffer Buffer(element), index in 0 to 1) TakeResult(elemen
         1 then take_one(element, buffer)
 
 insert_zero(element Type, buffer Buffer(element), value element) InsertResult(element):
-    buffer is Buffer(zero, one)
+    buffer is Buffer(zero: _zero, one: _one)
     attempt: take_slot(element, zero)
     return when attempt is
-        .Empty then .Inserted(buffer: Buffer(zero: .Full(value), one))
+        .Empty then .Inserted(buffer: Buffer(_zero: .Full(value), _one: one))
         .Taken(previous) then .Occupied(
-            buffer: Buffer(zero: .Full(previous), one), value)
+            buffer: Buffer(_zero: .Full(previous), _one: one), value)
 
 insert_one(element Type, buffer Buffer(element), value element) InsertResult(element):
-    buffer is Buffer(zero, one)
+    buffer is Buffer(zero: _zero, one: _one)
     attempt: take_slot(element, one)
     return when attempt is
-        .Empty then .Inserted(buffer: Buffer(zero, one: .Full(value)))
+        .Empty then .Inserted(buffer: Buffer(_zero: zero, _one: .Full(value)))
         .Taken(previous) then .Occupied(
-            buffer: Buffer(zero, one: .Full(previous)), value)
+            buffer: Buffer(_zero: zero, _one: .Full(previous)), value)
 
 take_zero(element Type, buffer Buffer(element)) TakeResult(element):
-    buffer is Buffer(zero, one)
+    buffer is Buffer(zero: _zero, one: _one)
     attempt: take_slot(element, zero)
     return when attempt is
-        .Empty then .Vacant(buffer: Buffer(zero: .Empty, one))
-        .Taken(value) then .Removed(buffer: Buffer(zero: .Empty, one), value)
+        .Empty then .Vacant(buffer: Buffer(_zero: .Empty, _one: one))
+        .Taken(value) then .Removed(buffer: Buffer(_zero: .Empty, _one: one), value)
 
 take_one(element Type, buffer Buffer(element)) TakeResult(element):
-    buffer is Buffer(zero, one)
+    buffer is Buffer(zero: _zero, one: _one)
     attempt: take_slot(element, one)
     return when attempt is
-        .Empty then .Vacant(buffer: Buffer(zero, one: .Empty))
-        .Taken(value) then .Removed(buffer: Buffer(zero, one: .Empty), value)
+        .Empty then .Vacant(buffer: Buffer(_zero: zero, _one: .Empty))
+        .Taken(value) then .Removed(buffer: Buffer(_zero: zero, _one: .Empty), value)
 
 close_buffer(element Type, buffer Buffer(element)) CloseResult(element):
-    buffer is Buffer(zero, one)
+    buffer is Buffer(zero: _zero, one: _one)
     attempt: take_slot(element, zero)
     return when attempt is
         .Empty then close_one(element, one)
         .Taken(value) then .StillFull(
-            buffer: Buffer(zero: .Full(value), one))
+            buffer: Buffer(_zero: .Full(value), _one: one))
 
 close_one(element Type, one Slot(element)) CloseResult(element):
     attempt: take_slot(element, one)
     return when attempt is
         .Empty then .Closed
         .Taken(value) then .StillFull(
-            buffer: Buffer(zero: .Empty, one: .Full(value)))
+            buffer: Buffer(_zero: .Empty, _one: .Full(value)))

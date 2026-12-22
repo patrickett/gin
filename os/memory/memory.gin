@@ -5,10 +5,8 @@ os.darwin use Answer, map, unmap
 --- The right to give back the `length` bytes at `address` that `reserve` took from the
 --- operating system.
 Lease has
-    #private
-    address Address
-    #private
-    length Address where address + length <= Address.max
+    _address Address
+    _length  Address where _address + _length <= Address.max
 
 --- What `reserve` gives: the memory, and the lease that gives it back.
 Reserved has
@@ -22,10 +20,10 @@ reserve(bytes Address) Reserved:
     address: mapped.value as Address
     when mapped.failed = 0 and address > 0 and address + bytes <= Address.max
         then Reserved(
-            lease: Lease(address: address, length: bytes)
+            lease: Lease(_address: address, _length: bytes)
             memory: region(address, bytes)
         )
-        else Reserved(lease: Lease(address: 0, length: 0), memory: region(0, 0))
+        else Reserved(lease: Lease(_address: 0, _length: 0), memory: region(0, 0))
 
 --- What `give_back` answers: the memory went back, or it was not the lease's and both are kept.
 Returned is .Done or .Kept(Reserved)
@@ -33,18 +31,18 @@ Returned is .Done or .Kept(Reserved)
 --- Gives the memory back to the operating system when it is exactly what the lease was for.
 #unchecked
 give_back(lease Lease, memory Region) Returned:
-    lease is Lease(address, length)
+    lease is Lease(address: _address, length: _length)
     span: dissolve(memory)
     when span.address = address and span.length = length then
         unmapped: unmap(address as Word, length as Word)
         return Returned.Done
     Returned.Kept(Reserved(
-        lease: Lease(address: address, length: length)
+        lease: Lease(_address: address, _length: length)
         memory: region(span.address, span.length)
     ))
 
 --- Gives up the right to give the memory back: the operating system keeps it reserved until the
 --- program ends.
 leak(lease Lease):
-    lease is Lease(address, length)
+    lease is Lease(address: _address, length: _length)
     return

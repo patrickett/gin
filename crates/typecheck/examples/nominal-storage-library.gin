@@ -2,17 +2,16 @@
 storage.boundary use Extent, acquire, relinquish
 
 Buffer has
-    #private
-    extent Extent
+    _extent Extent
 
 reserve(bytes in 1 to 64) Buffer:
-    return Buffer(extent: acquire(bytes))
+    return Buffer(_extent: acquire(bytes))
 
 wrap(extent Extent) Buffer:
-    return Buffer(extent: extent)
+    return Buffer(_extent: extent)
 
 take(buffer Buffer) Extent:
-    buffer is Buffer(extent)
+    buffer is Buffer(extent: _extent)
     return extent
 
 release(buffer Buffer):

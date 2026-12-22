@@ -4,10 +4,8 @@ core.memory.slot use Empty
 --- `length` bytes at `address` that the program owns, that nothing else uses and that hold
 --- no value.
 Region has
-    #private
-    address Address
-    #private
-    length Address where address + length <= Address.max
+    _address Address
+    _length  Address where _address + _length <= Address.max
 
 --- Vouches that `length` bytes at `address` are memory the program owns, that nothing else
 --- uses and that hold no value.
@@ -21,7 +19,7 @@ Region has
 region(
     address Address
     length Address where address + length <= Address.max
-) Region: Region(address: address, length: length)
+) Region: Region(_address: address, _length: length)
 
 --- Room for one `element` cut from the front of a region, and the bytes after it.
 Room(element) has
@@ -38,22 +36,22 @@ Carved(element) is .Cut(Room(element)) or .Whole(Region)
 --- arithmetic stays in range, not that it is the right arithmetic.
 #unchecked
 carve(element Type, region Region) Carved(element):
-    region is Region(address, length)
+    region is Region(address: _address, length: _length)
     size: #size(element)
     when address > 0 and length >= size and address % #alignment(element) = 0
         then Carved.Cut(Room(
-            slot: Empty(address: address as Pointer(element))
-            rest: Region(address: address + size, length: length - size)
+            slot: Empty(_address: address as Pointer(element))
+            rest: Region(_address: address + size, _length: length - size)
         ))
-        else Carved.Whole(Region(address: address, length: length))
+        else Carved.Whole(Region(_address: address, _length: length))
 
 --- Gives the room back as a region of the element's size.
 ---
 --- Marked because the region it makes is trusted to be exactly the slot's room.
 #unchecked
 release(element Type, slot Empty(element)) Region:
-    slot is Empty(address)
-    Region(address: address as Address, length: #size(element))
+    slot is Empty(address: _address)
+    Region(_address: address as Address, _length: #size(element))
 
 --- Two regions that `join` could not make one: they are not next to each other.
 Apart has
@@ -71,7 +69,7 @@ Span has
 
 --- Gives the region up, for handing its memory back to whoever it came from.
 dissolve(region Region) Span:
-    region is Region(address, length)
+    region is Region(address: _address, length: _length)
     Span(address: address, length: length)
 
 --- Makes one region of two when the second begins where the first ends.
@@ -82,8 +80,8 @@ join(first Region, second Region) Joined:
     a: dissolve(first)
     b: dissolve(second)
     when a.address + a.length = b.address
-        then Joined.One(Region(address: a.address, length: a.length + b.length))
+        then Joined.One(Region(_address: a.address, _length: a.length + b.length))
         else Joined.Two(Apart(
-            first: Region(address: a.address, length: a.length)
-            second: Region(address: b.address, length: b.length)
+            first: Region(_address: a.address, _length: a.length)
+            second: Region(_address: b.address, _length: b.length)
         ))

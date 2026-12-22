@@ -112,8 +112,8 @@ fn dotted_calls_keep_named_arguments_out_of_bindings() {
 }
 
 #[test]
-fn duplicate_bindings_and_private_marker_keep_source_order() {
-    let mut file = file("answer := 1\nprivate\nanswer := 2\n");
+fn duplicate_bindings_keep_source_order() {
+    let mut file = file("answer := 1\nanswer := 2\n");
     let mut bindings = Vec::new();
     for (occurrence, spelling) in ["1", "2"].into_iter().enumerate() {
         let name = node(&mut file, "answer", occurrence, "answer".into());
@@ -141,17 +141,14 @@ fn duplicate_bindings_and_private_marker_keep_source_order() {
             Item::Binding(Box::new(binding)),
         ));
     }
-    let private = node(&mut file, "private", 0, Item::Private);
-    bindings.insert(1, private);
     file.items = bindings;
-    assert_eq!(file.items.len(), 3);
+    assert_eq!(file.items.len(), 2);
     assert_eq!(text(&file, &file.items[0]), "answer := 1");
-    assert!(matches!(file.items[1].value, Item::Private));
-    assert_eq!(text(&file, &file.items[2]), "answer := 2");
+    assert_eq!(text(&file, &file.items[1]), "answer := 2");
     let Item::Binding(first) = &file.items[0].value else {
         panic!("expected the first binding");
     };
-    let Item::Binding(second) = &file.items[2].value else {
+    let Item::Binding(second) = &file.items[1].value else {
         panic!("expected the second binding");
     };
     assert_eq!(first.name.value, second.name.value);

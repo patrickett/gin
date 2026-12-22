@@ -375,7 +375,7 @@ pub struct CheckedSourceFunction {
     /// The operator a `#infix` method implements; `a + b` dispatches here when the left
     /// operand has the type of the first parameter.
     pub infix: Option<InfixOperator>,
-    /// A `#private` method: callable only inside the module that declares its type, so it is
+    /// A method named with a leading `_`: callable only inside the module that declares its type, so it is
     /// not exported with the type.
     pub private: bool,
     pub name: String,
@@ -965,7 +965,7 @@ impl<'a> Checker<'a> {
 
     /// A function header may name its result, for the claims of its `where` clause; a local may not.
     fn plain_with(&mut self, binding: &Binding, result_binder: bool) -> Result<()> {
-        // Only a method may carry attributes, and only `#infix` and `#private`, validated at
+        // Only a method may carry attributes, and only `#infix`, `#inline` and `#unchecked`, validated at
         // declaration.
         let attributes_ok = binding.attributes.is_empty()
             || (self.proof.receiver.is_some()
@@ -975,7 +975,6 @@ impl<'a> Checker<'a> {
                         FieldAttribute::Infix { .. }
                             | FieldAttribute::Inline { .. }
                             | FieldAttribute::Unchecked { .. }
-                            | FieldAttribute::Private { .. }
                     )
                 }));
         if !attributes_ok

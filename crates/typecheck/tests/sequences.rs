@@ -309,10 +309,9 @@ run: return take_one((), ((),))
 fn private_grouped_sequence_fields_follow_the_same_checked_boundary() {
     let text = "
 Secret(element) has
-    #private
-    value (element, element)
+    _value (element, element)
 make(element Type, first element, second element) Secret(element):
-    return Secret(value: (first, second))
+    return Secret(_value: (first, second))
 take(element Type, secret Secret(element)) (element, element):
     secret is Secret(value)
     return value

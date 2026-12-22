@@ -90,7 +90,7 @@ fn module(
 fn another_modules_private_record_is_narrowed_but_not_opened() {
     let library = module(
         "lib.span",
-        "Secret has\n    #private\n    n in 0 to 9\n    end(self):\n        self is Secret(n)\n        return\n\nMaybe is .Secret(Secret) or .None\n\nfind() Maybe: return .Secret(Secret(n: 1))\n",
+        "Secret has\n    _n in 0 to 9\n    end(self):\n        self is Secret(n)\n        return\n\nMaybe is .Secret(Secret) or .None\n\nfind() Maybe: return .Secret(Secret(_n: 1))\n",
         &[],
     )
     .unwrap();
@@ -107,7 +107,7 @@ fn another_modules_private_record_is_narrowed_but_not_opened() {
         module("app", open, &[&library]).map(|_| ()),
         Err(SourceCheckError::Privacy)
     );
-    let read = "lib.span use Secret, Maybe, find\nrun() in 0 to 9:\n    m: find()\n    when m is .Secret(s) then\n        n: s.n\n        s.end\n        return n\n    return 0\n";
+    let read = "lib.span use Secret, Maybe, find\nrun() in 0 to 9:\n    m: find()\n    when m is .Secret(s) then\n        n: s._n\n        s.end\n        return n\n    return 0\n";
     assert_eq!(
         module("app", read, &[&library]).map(|_| ()),
         Err(SourceCheckError::Privacy)

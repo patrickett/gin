@@ -98,7 +98,7 @@ fn field_types_align_within_a_run_of_adjacent_fields() {
         "Reader has\n    data     Bytes\n    position SignedBigInt\n\n    available SignedBigInt\n    n         Int\n",
     );
     // A comment, blank line or attribute ends the run.
-    same("Box has\n    #private\n    allocator alloc\n    #private\n    storage Vector(element)\n");
+    same("Box has\n    #inline\n    allocator alloc\n    #inline\n    storage Vector(element)\n");
     // Methods are not fields.
     same("Box has\n    value element\n    take(self) element: return self.value\n");
 }

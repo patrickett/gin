@@ -53,7 +53,7 @@ fn aggregate_result_ids_resolve_to_owned_schemas_and_instances() {
     let definition = &checked.aggregates[schema];
     assert_eq!(definition.parameters, ["element"]);
     let fields: Vec<_> = definition.fields.iter().map(|f| f.name.as_str()).collect();
-    assert_eq!(fields, ["payload", "lower", "upper"]);
+    assert_eq!(fields, ["_payload", "_lower", "_upper"]);
     assert!(definition.fields.iter().all(|field| field.private));
     assert_eq!(definition.fields[0].ty, SourceType::Generic { index: 0 });
     for function in &checked.functions {
@@ -113,8 +113,8 @@ fn unrelated_type_field_and_function_names_have_the_same_capabilities() {
 #[test]
 fn a_body_only_bad_field_relation_fails_its_proof() {
     let invalid = WINDOW.replacen(
-        "return Window(payload: payload, lower: lower, upper: upper)",
-        "return Window(payload: payload, lower: lower, upper: 0)",
+        "return Window(_payload: payload, _lower: lower, _upper: upper)",
+        "return Window(_payload: payload, _lower: lower, _upper: 0)",
         1,
     );
     rejects(&invalid, "Unproved");
@@ -123,11 +123,11 @@ fn a_body_only_bad_field_relation_fails_its_proof() {
 #[test]
 fn constructor_argument_order_does_not_replace_actual_field_facts() {
     let reordered = WINDOW.replace(
-        "Window(payload: payload, lower: lower, upper: upper)",
-        "Window(upper: upper, payload: payload, lower: lower)",
+        "Window(_payload: payload, _lower: lower, _upper: upper)",
+        "Window(_upper: upper, _payload: payload, _lower: lower)",
     );
     accepts(&reordered);
-    let invalid = reordered.replacen("Window(upper: upper,", "Window(upper: 0,", 1);
+    let invalid = reordered.replacen("Window(_upper: upper,", "Window(_upper: 0,", 1);
     rejects(&invalid, "Unproved");
 }
 
@@ -223,8 +223,8 @@ fn nested_aggregate_payloads_survive_sequential_unpack_and_rebuild() {
 nested(element Type, value Window(Window(element))) Window(Window(element)):
     value is Window(inner, lower, upper)
     inner is Window(payload, inner_lower, inner_upper)
-    inside: Window(payload: payload, lower: inner_lower, upper: inner_upper)
-    return Window(payload: inside, lower: lower, upper: upper)
+    inside: Window(_payload: payload, _lower: inner_lower, _upper: inner_upper)
+    return Window(_payload: inside, _lower: lower, _upper: upper)
 "
     );
     accepts(&source);
@@ -237,7 +237,7 @@ fn same_named_fields_on_distinct_inputs_do_not_share_proof_identity() {
 cross(element Type, first Window(element), second Window(element)) Window(element):
     first is Window(first_payload, first_lower, first_upper)
     second is Window(second_payload, second_lower, second_upper)
-    result: Window(payload: first_payload, lower: first_lower, upper: second_upper)
+    result: Window(_payload: first_payload, _lower: first_lower, _upper: second_upper)
     return result
 "
     );
@@ -284,7 +284,7 @@ fn facts_from_a_checked_function_do_not_become_another_functions_assumptions() {
     let source = format!(
         "{WINDOW}
 unconstrained(element Type, payload element, lower in 0 to 16, upper in 0 to 16) Window(element):
-    return Window(payload: payload, lower: lower, upper: upper)
+    return Window(_payload: payload, _lower: lower, _upper: upper)
 "
     );
     rejects(&source, "Unproved");

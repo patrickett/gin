@@ -57,31 +57,6 @@ impl<'a> Checker<'a> {
         self.validate_field(field)?;
         let range = self.range_of(parent);
         let mut cursor = range.start;
-        self.charge(field.attributes.len())?;
-        for attribute in &field.attributes {
-            self.child(parent, attribute.span_id)?;
-            let part = self.range_of(attribute.span_id);
-            self.syntax_trivia(part.file, cursor, part.start)?;
-            // Fields take `#private`; `#infix` marks methods.
-            let (hash, keyword, end) = match attribute.value {
-                FieldAttribute::Private {
-                    hash,
-                    private_keyword,
-                } => (hash, private_keyword, private_keyword),
-                FieldAttribute::Infix { .. }
-                | FieldAttribute::Inline { .. }
-                | FieldAttribute::Unchecked { .. } => {
-                    return Err(SourceCheckError::Unsupported);
-                }
-            };
-            let hash = self.range_of(hash);
-            let keyword = self.range_of(keyword);
-            if part.start != hash.start || part.end != self.range_of(end).end {
-                return Err(SourceCheckError::Malformed);
-            }
-            self.syntax_trivia(keyword.file, hash.end, keyword.start)?;
-            cursor = part.end;
-        }
         self.child(parent, field.name.span_id)?;
         let name = self.range_of(field.name.span_id);
         self.syntax_trivia(name.file, cursor, name.start)?;

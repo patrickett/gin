@@ -1,0 +1,7 @@
+example.buffers use release, reserve, transfer
+
+exercise(bytes in 1 to 64):
+    buffer: reserve(bytes)
+    moved: transfer(buffer)
+    release(moved)
+    return

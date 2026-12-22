@@ -182,11 +182,10 @@ roundtrip(left Left) Right:
 #[test]
 fn manual_source_erasure_cannot_publish_a_public_replacement_layout() {
     let text = "Secret has
-    #private
-    key in 0 to 16
+    _key in 0 to 16
     stamp in 0 to 16
 ";
-    for mutation in 0..6 {
+    for mutation in 1..6 {
         let mut source = parser::parse_strict(text).unwrap();
         let body_start = text.find("has").unwrap();
         let shortened_body = source
@@ -200,12 +199,6 @@ fn manual_source_erasure_cannot_publish_a_public_replacement_layout() {
             unreachable!()
         };
         match mutation {
-            0 => {
-                let ast::TypeMember::Binding(field) = &mut members[0].value else {
-                    unreachable!()
-                };
-                field.attributes.clear();
-            }
             1 => {
                 members.remove(0);
             }
@@ -290,15 +283,13 @@ fn widened_annotation_wrappers_cannot_swallow_a_private_field() {
     for text in [
         "Secret has
     stamp in 0 to 16
-    #private
-    key in 0 to 16
+    _key in 0 to 16
 ",
         "Marker has
 Box(element) has value element
 Secret has
     stamp Box(Marker)
-    #private
-    key in 0 to 16
+    _key in 0 to 16
 ",
     ] {
         for depth in 0..3 {
@@ -319,19 +310,18 @@ fn field_fidelity_preserves_comments_without_erasing_private_boundaries() {
         "commented",
         "Secret has
     -- field prefix
-    #private
-    -- literal punctuation: #private, has, as
-    key in 0 to 16
+    -- literal punctuation: _key, has, as
+    _key in 0 to 16
     -- between fields
     stamp in 0 to 16
     -- trailing comment
-make(key in 0 to 16) Secret: return Secret(key: key, stamp: 0)
--- EOF comment without a newline: #private",
+make(key in 0 to 16) Secret: return Secret(_key: key, stamp: 0)
+-- EOF comment without a newline: _key",
         &[],
     );
     rejects(
         "app.comment",
-        "commented use Secret\nforge() Secret: return Secret(key: 0, stamp: 0)\n",
+        "commented use Secret\nforge() Secret: return Secret(_key: 0, stamp: 0)\n",
         &[&library],
         SourceCheckError::Privacy,
     );

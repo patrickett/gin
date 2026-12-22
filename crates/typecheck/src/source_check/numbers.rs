@@ -1241,17 +1241,11 @@ impl<'a> Checker<'a> {
             declaration.name.value == *head && matches!(declaration.body.value, TypeBody::Has(_))
         });
         let fields: Vec<(String, bool)> = match local {
-            Some(target) => {
-                self.fields_of(self.module.schemas[target])?
-                    .iter()
-                    .map(|field| {
-                        let private = field.attributes.iter().any(|attribute| {
-                            matches!(attribute.value, FieldAttribute::Private { .. })
-                        });
-                        (field.name.value.clone(), private)
-                    })
-                    .collect()
-            }
+            Some(target) => self
+                .fields_of(self.module.schemas[target])?
+                .iter()
+                .map(|field| (field.name.value.clone(), field.is_private()))
+                .collect(),
             None => {
                 // An imported type: its checked layout lists the fields.
                 self.charge(self.module.type_names.len())?;

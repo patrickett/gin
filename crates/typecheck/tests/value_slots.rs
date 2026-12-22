@@ -125,8 +125,8 @@ replace(element Type, previous element, next element) Replaced(element):
     );
     check("example.client", &client, &[&library]).unwrap();
     let dropped = LIBRARY.replace(
-        "return Extracted(value: previous, rest: FullSlot(value: next))",
-        "return Extracted(value: next, rest: FullSlot(value: next))",
+        "return Extracted(value: previous, rest: FullSlot(_value: next))",
+        "return Extracted(value: next, rest: FullSlot(_value: next))",
     );
     assert_ne!(dropped, LIBRARY);
     let error = check("example.slots", &dropped, &[]).unwrap_err();
@@ -144,8 +144,8 @@ replace(element Type, previous element, next element) Replaced(element):
 fn replacement_old_and_updated_outputs_preserve_their_distinct_identities() {
     let library = library();
     let swapped = LIBRARY.replace(
-        "return Extracted(value: previous, rest: FullSlot(value: next))",
-        "return Extracted(value: next, rest: FullSlot(value: previous))",
+        "return Extracted(value: previous, rest: FullSlot(_value: next))",
+        "return Extracted(value: next, rest: FullSlot(_value: previous))",
     );
     assert_ne!(swapped, LIBRARY);
     let swapped_library = check("example.slots", &swapped, &[]).unwrap();
@@ -200,7 +200,7 @@ fn only_an_empty_pair_can_use_the_empty_ending_operation() {
 fn private_representation_cannot_bypass_the_checked_transition_api() {
     rejects(
         "bad(element Type, value element) FullSlot(element):
-    return FullSlot(value: value)
+    return FullSlot(_value: value)
 ",
         SourceCheckError::Privacy,
     );

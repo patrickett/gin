@@ -395,7 +395,7 @@ pub fn print(source: &str, file: &SourceFile, options: Options) -> String {
         })
         .collect();
     // Alignment width of each field line: the longest name in its run of adjacent fields. An
-    // attribute line (`#private`) between fields does not end a run; blank lines, comments and
+    // attribute line (`#inline`) between fields does not end a run; blank lines, comments and
     // anything else do.
     let mut name_width = vec![0usize; lines.len()];
     if options.align != Align::Off {

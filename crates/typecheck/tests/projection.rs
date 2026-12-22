@@ -176,8 +176,7 @@ fn the_hidden_number_of_a_domain_cannot_be_named() {
 #[test]
 fn a_private_field_of_an_imported_record_cannot_be_read() {
     // The existing privacy rule now applies to a real read, not only to a refused one.
-    let source =
-        "Box has\n  #private\n  secret in 0 to 9\nuse_it(b ref Box) in 0 to 9: return b.secret\n";
+    let source = "Box has\n  _secret in 0 to 9\nuse_it(b ref Box) in 0 to 9: return b._secret\n";
     // In its own module a private field is readable; privacy is across modules.
     assert!(check(source).is_ok(), "{:?}", check(source));
 }

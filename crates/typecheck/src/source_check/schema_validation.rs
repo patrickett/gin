@@ -139,10 +139,7 @@ impl<'a> Checker<'a> {
             fields.push(CheckedSourceField {
                 name: field.name.value.clone(),
                 ty,
-                private: field
-                    .attributes
-                    .iter()
-                    .any(|attribute| matches!(attribute.value, FieldAttribute::Private { .. })),
+                private: field.is_private(),
                 borrow,
                 length,
             });
@@ -258,27 +255,8 @@ impl<'a> Checker<'a> {
         {
             return Err(SourceCheckError::Unsupported);
         }
-        if field.attributes.len() > 1 {
-            return Err(SourceCheckError::Duplicate);
-        }
-        for attribute in &field.attributes {
-            // Fields take `#private`; `#infix` marks methods.
-            match attribute.value {
-                FieldAttribute::Private {
-                    hash,
-                    private_keyword,
-                } => {
-                    self.child(attribute.span_id, hash)?;
-                    self.child(attribute.span_id, private_keyword)?;
-                    self.token(hash, "#")?;
-                    self.keyword(private_keyword, "private")?;
-                }
-                FieldAttribute::Infix { .. }
-                | FieldAttribute::Inline { .. }
-                | FieldAttribute::Unchecked { .. } => {
-                    return Err(SourceCheckError::Unsupported);
-                }
-            }
+        if !field.attributes.is_empty() {
+            return Err(SourceCheckError::Unsupported);
         }
         Ok(())
     }

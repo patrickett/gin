@@ -14,9 +14,8 @@ Level is .Low = 1 or .High = 2
 #unrestricted
 Shape is .Dot or .Line(Digit)
 Box(element) has
-    #private
-    item element
-wrap(element Type, x element) Box(element): return Box(item: x)
+    _item element
+wrap(element Type, x element) Box(element): return Box(_item: x)
 pick(element Type, x element) element: return x
 double(d Digit) in 0 to 18: return d + d
 ";
@@ -89,7 +88,7 @@ fn base_sig(text: &str) -> [u8; 32] {
 
 #[test]
 fn hidden_field_counts_cannot_allocate_unrepresented_slots() {
-    let base = module("base", "Box has\n    #private\n    item in 0 to 9\n", &[]);
+    let base = module("base", "Box has\n    _item in 0 to 9\n", &[]);
     let identity = identity(base_id(), &[]);
     let bytes = write_artifact(&base, &identity).unwrap();
     let mut artifact = decode_artifact(&bytes).unwrap();
@@ -335,10 +334,9 @@ fn reordering_declarations_keeps_the_signature_hash() {
     let reordered = "\
 double(d Digit) in 0 to 18: return d + d
 pick(element Type, x element) element: return x
-wrap(element Type, x element) Box(element): return Box(item: x)
+wrap(element Type, x element) Box(element): return Box(_item: x)
 Box(element) has
-    #private
-    item element
+    _item element
 #unrestricted
 Shape is .Dot or .Line(Digit)
 #unrestricted
@@ -364,7 +362,8 @@ limit := 9
 
 #[test]
 fn a_private_field_or_private_method_body_does_not_change_the_signature() {
-    let with_private = "#unrestricted\nCounter has\n    #private\n    value in 0 to 9\n    #private\n    peek(self) in 0 to 9: return 1\n";
+    let with_private =
+        "#unrestricted\nCounter has\n    _value in 0 to 9\n    _peek(self) in 0 to 9: return 1\n";
     let changed = with_private.replace("return 1", "return 2");
     let a = module("base", with_private, &[]);
     let b = module("base", &changed, &[]);
@@ -376,7 +375,7 @@ fn a_private_field_or_private_method_body_does_not_change_the_signature() {
     let (x, y) = (decode_artifact(&x).unwrap(), decode_artifact(&y).unwrap());
     assert_eq!(x.signature.hash, y.signature.hash);
     // Negative control: a private field's type is in the other layer.
-    let wider = with_private.replace("value in 0 to 9", "value in 0 to 99");
+    let wider = with_private.replace("_value in 0 to 9", "_value in 0 to 99");
     let z =
         decode_artifact(&write_artifact(&module("base", &wider, &[]), &identity).unwrap()).unwrap();
     assert_eq!(x.signature.hash, z.signature.hash);
@@ -723,9 +722,8 @@ Digit is in 0 to 9
 #unrestricted
 Pair has
     value Digit
-    #private
-    helper(self) in 0 to 18: return self.value + self.value
-    sum(self) in 0 to 18: return self.helper()
+    _helper(self) in 0 to 18: return self.value + self.value
+    sum(self) in 0 to 18: return self._helper()
 double(d Digit) in 0 to 18: return d + d
 pick(element Type, x element) element: return x
 seven() Digit: return 7
@@ -771,17 +769,17 @@ fn the_payload_round_trips_and_carries_private_callees() {
     let helper = read
         .functions
         .iter()
-        .position(|f| f.signature.name == "Pair.helper")
+        .position(|f| f.signature.name == "Pair._helper")
         .unwrap();
     assert!(read.functions[helper].signature.private && read.functions[helper].body.is_some());
-    assert!(!read.exports.iter().any(|(name, _)| name == "Pair.helper"));
+    assert!(!read.exports.iter().any(|(name, _)| name == "Pair._helper"));
     assert_eq!(
         read.checked.bodies.iter().filter(|b| b.is_some()).count(),
         lib.checked.bodies.iter().filter(|b| b.is_some()).count()
     );
     let dump = dump_artifact(&bytes).unwrap();
     assert!(
-        dump.contains("\"Pair.helper\"") && dump.contains("payload") && dump.contains("local"),
+        dump.contains("\"Pair._helper\"") && dump.contains("payload") && dump.contains("local"),
         "{dump}"
     );
     // A private helper's body is in `inst` only.

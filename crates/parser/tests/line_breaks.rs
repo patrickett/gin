@@ -399,7 +399,7 @@ fn members_after_has_stay_members() {
         .iter()
         .filter(|member| matches!(member.value, ast::TypeMember::Binding(_)));
     assert_eq!(fields.count(), 2);
-    assert!(!parse("T has Copy\n    x Int\n    #private\n    y Int\n").flawed);
+    assert!(!parse("T has Copy\n    x Int\n    _y Int\n").flawed);
     same_as_one_line(
         "T has Copy\n    and Numeric\n    x Int\n",
         "T has Copy and Numeric\n    x Int\n",

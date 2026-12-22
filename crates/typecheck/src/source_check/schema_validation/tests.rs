@@ -1,7 +1,7 @@
 use super::*;
 
 const PACKETS: &str = concat!(
-    "Box(element) has\n    #private\n    value element\n    lower in 0 to 9\n",
+    "Box(element) has\n    _value element\n    lower in 0 to 9\n",
     "    upper in 0 to 9 where >= lower and <= 8\n",
     "Empty has\n",
     "Pair has left Box(Empty), right Box(Empty)\n",
@@ -45,7 +45,7 @@ fn validation_stages_ordered_fields_privacy_and_constraints_without_installing()
     let boxed = &schemas.entries[0];
     assert_eq!(boxed.schema.parameters, ["element"]);
     assert_eq!(boxed.schema.fields.len(), 3);
-    assert_eq!(boxed.schema.fields[0].name, "value");
+    assert_eq!(boxed.schema.fields[0].name, "_value");
     assert_eq!(boxed.schema.fields[0].ty, SourceType::Generic { index: 0 });
     assert!(boxed.schema.fields[0].private);
     assert!(!boxed.schema.fields[1].private);
@@ -130,8 +130,7 @@ fn all_annotation_errors_precede_any_constraint_errors() {
 #[test]
 fn quota_exhaustion_in_repeated_field_validation_precedes_constraint_lookup() {
     let source =
-        parser::parse_strict("Record has\n    #private\n    value in 0 to 9 where >= absent\n")
-            .unwrap();
+        parser::parse_strict("Record has\n    _value in 0 to 9 where >= absent\n").unwrap();
     let mut measured = prepared(&source);
     let start = measured.remaining;
     let schemas = measured.resolve_source_schemas().unwrap();

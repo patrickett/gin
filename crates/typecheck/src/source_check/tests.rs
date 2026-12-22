@@ -145,11 +145,11 @@ fn aggregate_budget_boundaries_and_flow_are_fail_closed() {
 #[test]
 fn new_span_occurrences_are_validated_without_panics() {
     let pristine = parser::parse_strict(concat!(
-        "Box(element) has\n  #private\n  item element\n",
-        "f(element Type, x Box(element)) element:\n  x is Box(item)\n  return item\n",
+        "Box(element) has\n  _item element\n",
+        "f(element Type, x Box(element)) element:\n  x is Box(item: _item)\n  return item\n",
     ))
     .unwrap();
-    for occurrence in 0..7 {
+    for occurrence in 0..6 {
         let mut source = pristine.clone();
         let Item::Type(declaration) = &mut source.items[0].value else {
             unreachable!()
@@ -163,7 +163,6 @@ fn new_span_occurrences_are_validated_without_panics() {
         match occurrence {
             0 => declaration.parameters.as_mut().unwrap().span_id = SpanId::INVALID,
             1 => field.annotation.as_mut().unwrap().span_id = SpanId::INVALID,
-            2 => field.attributes[0].span_id = SpanId::INVALID,
             _ => {
                 let Item::Binding(function) = &mut source.items[1].value else {
                     unreachable!()
@@ -180,9 +179,9 @@ fn new_span_occurrences_are_validated_without_panics() {
                 };
                 let fields = pattern.fields.as_mut().unwrap();
                 match occurrence {
-                    3 => fields.binders.value[0].span_id = SpanId::INVALID,
-                    4 => fields.open = SpanId::INVALID,
-                    5 => fields.close = SpanId::INVALID,
+                    2 => fields.binders.value[0].span_id = SpanId::INVALID,
+                    3 => fields.open = SpanId::INVALID,
+                    4 => fields.close = SpanId::INVALID,
                     _ => pattern.constructor.span_id = SpanId::INVALID,
                 }
             }
@@ -232,10 +231,10 @@ fn diamond_imports_remap_nested_types_without_losing_origin() {
     let base = module(
         "base",
         concat!(
-            "Box(element) has\n  #private\n  item element\n",
-            "make(element Type, x element) Box(element): return Box(item: x)\n",
+            "Box(element) has\n  _item element\n",
+            "make(element Type, x element) Box(element): return Box(_item: x)\n",
             "take(element Type, x Box(element)) element:\n",
-            "  x is Box(item)\n  return item\n",
+            "  x is Box(item: _item)\n  return item\n",
         ),
         &[],
     );

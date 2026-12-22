@@ -190,13 +190,6 @@ impl<'syntax> Lookup<'syntax> {
             Kind::Item(item) => self.item_children(index, item),
             Kind::Binding(binding) => self.binding_children(index, binding),
             Kind::FieldAttribute(attribute) => match &attribute.value {
-                crate::FieldAttribute::Private {
-                    hash,
-                    private_keyword,
-                } => {
-                    self.add(index, Kind::AttributeHash, *hash);
-                    self.add(index, Kind::PrivateKeyword, *private_keyword);
-                }
                 crate::FieldAttribute::Infix {
                     hash,
                     keyword,
@@ -430,7 +423,6 @@ impl<'syntax> Lookup<'syntax> {
             | Kind::ThenKeyword
             | Kind::AndKeyword
             | Kind::AttributeHash
-            | Kind::PrivateKeyword
             | Kind::InfixKeyword
             | Kind::InlineKeyword
             | Kind::UncheckedKeyword
@@ -475,12 +467,7 @@ impl<'syntax> Lookup<'syntax> {
                 self.add(index, Kind::TypeDeclaration(declaration), item.span_id);
             }
             Item::Expression(expression) => self.expression(index, expression),
-            Item::Private
-            | Item::Entry
-            | Item::Unchecked
-            | Item::Wrap
-            | Item::Unrestricted
-            | Item::Error => {}
+            Item::Entry | Item::Unchecked | Item::Wrap | Item::Unrestricted | Item::Error => {}
         }
     }
 

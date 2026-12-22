@@ -24,7 +24,7 @@ pub enum Align {
     Off,
     /// Pad the types of single-line fields on adjacent lines to one column.
     Adjacent,
-    /// As `Adjacent`, but a line of attributes (`#private`) between two fields does not end the run.
+    /// As `Adjacent`, but a line of attributes (`#inline`) between two fields does not end the run.
     ThroughAttributes,
 }
 

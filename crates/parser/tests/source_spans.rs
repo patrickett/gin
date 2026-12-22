@@ -53,7 +53,7 @@ fn casts_and_library_pointer_types_preserve_utf8_edit_prefixes_and_queries() {
 fn sequences_and_numeric_projections_preserve_utf8_edit_prefixes() {
     let source = concat!(
         "--- hé 🦀\nPair is (First, Second)\n",
-        "Holder has\n    #private\n    field (First, Second)\n",
+        "Holder has\n    _field (First, Second)\n",
         "    method() result (First,)\n",
         "swap(value (First, Second)) (Second, First):\n",
         "    local (First, Second): ('hé🦀', (), value.0.1, value.[0])\n",
@@ -110,10 +110,10 @@ fn unfinished_sequence_elements_keep_contained_recovery_nodes() {
 fn private_fields_and_patterns_preserve_spans_through_edit_prefixes() {
     let source = concat!(
         "--- hé 🦀\nParcel(element) has\n",
-        "    #private\n    item element\n",
-        "    #private\n    #private\n    bound in 0 to 16\n",
+        "    _item element\n",
+        "    _bound in 0 to 16\n",
         "take(value Parcel(element)) element:\n",
-        "    value is Parcel(item, bound)\n    return item\n",
+        "    value is Parcel(_item, _bound)\n    return _item\n",
         "empty(value Marker):\n    value is Marker()\n    return\n",
     );
     check_file(&parser::parse_strict(source).unwrap());
@@ -246,13 +246,12 @@ main(limit: 4, value Box(Int)) Box(Int):
         return (x + 1)
     result := local(value.read(limit))
     return result
-private
 done := #todo
 text := 'hé\\n'
 ratio := 1.00
 ";
     let file = parser::parse_strict(source).expect("supported syntax with nested bodies");
-    assert_eq!(file.items.len(), 12);
+    assert_eq!(file.items.len(), 11);
     check_file(&file);
 }
 
@@ -790,7 +789,6 @@ fn check_file(file: &SourceFile) {
                 work.push(Work::Binding(item.span_id, binding));
             }
             Item::Expression(expression) => work.push(Work::Expression(item.span_id, expression)),
-            Item::Private => assert_eq!(check_span(file, item.span_id).extract(source), "private"),
             Item::Destructure(destructure) => {
                 check_destructure(file, item.span_id, destructure);
                 work.push(Work::Expression(item.span_id, &destructure.value));
@@ -977,13 +975,6 @@ fn check_binding<'a>(
     for attribute in &binding.attributes {
         contained(file, span, attribute.span_id);
         match attribute.value {
-            ast::FieldAttribute::Private {
-                hash,
-                private_keyword,
-            } => {
-                contained(file, attribute.span_id, hash);
-                contained(file, attribute.span_id, private_keyword);
-            }
             ast::FieldAttribute::Infix {
                 hash,
                 keyword,

@@ -73,23 +73,23 @@ fn private_fields_cannot_be_read_constructed_or_destructured_by_clients() {
     for text in [
         "demo.window use Window
 forge(item Type, value item) Window(item):
-    return Window(payload: value, lower: 0, upper: 0)
+    return Window(_payload: value, _lower: 0, _upper: 0)
 ",
         "demo.window use Window
 peek(item Type, window Window(item)) item:
-    return window.payload
+    return window._payload
 ",
         "demo.window use Window
 peek(item Type, window Window(item)) item:
-    return (window).payload
+    return (window)._payload
 ",
         "demo.window use Window, make_window
 peek(item Type, value item) item:
-    return make_window(item, value, 0, 0).payload
+    return make_window(item, value, 0, 0)._payload
 ",
         "demo.window use Window, make_window
 peek(item Type, value item) item:
-    return (make_window(item, value, 0, 0)).payload
+    return (make_window(item, value, 0, 0))._payload
 ",
         "demo.window use Window
 unpack(item Type, window Window(item)) item:

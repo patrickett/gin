@@ -88,7 +88,7 @@ fn an_else_at_the_when_statement_indent_is_not_a_continuation() {
 
 #[test]
 fn an_is_in_an_earlier_method_body_does_not_make_a_later_header_a_union() {
-    let source = "Box has\n    first(self ref) in 0 to 9:\n        return when self is\n            A then 1\n            B then 2\n\n    second(self ref) Reserved where (1 = 1) or\n      AllocError:\n        return Reserved()\n\n    #private\n    third(self ref) in 0 to 9: return 3\n";
+    let source = "Box has\n    first(self ref) in 0 to 9:\n        return when self is\n            A then 1\n            B then 2\n\n    second(self ref) Reserved where (1 = 1) or\n      AllocError:\n        return Reserved()\n\n    _third(self ref) in 0 to 9: return 3\n";
     let file = file(source);
     assert_eq!(file.items.len(), 1);
 }

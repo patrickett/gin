@@ -2,11 +2,10 @@
 Address is in 0 to 18446744073709551615
 
 Region has
-    #private
-    address Address
+    _address Address
 
 make_region(address Address) Region:
-    return Region(address: address)
+    return Region(_address: address)
 
 #unchecked
 reconstruct_region(address Address) Region:
@@ -14,11 +13,10 @@ reconstruct_region(address Address) Region:
     return deref region.[0]
 
 Account has
-    #private
-    balance in 0 to 16
+    _balance in 0 to 16
 
 make_account(balance in 0 to 16) Account:
-    return Account(balance: balance)
+    return Account(_balance: balance)
 
 #unchecked
 reconstruct_account(address Address) Account:

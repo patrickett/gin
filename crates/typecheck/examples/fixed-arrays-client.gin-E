@@ -1,0 +1,12 @@
+library.arrays use Pair, from_values, pack, swap, take_both, unpack
+
+Scalar has number in 0 to 16
+
+observe(first in 0 to 16, second in 0 to 16) in 0 to 16 and = second:
+    values: from_values(Scalar, Scalar(number: first), Scalar(number: second))
+    held: pack(Scalar, values)
+    exchanged: swap(Scalar, unpack(Scalar, held))
+    take_both(Scalar, exchanged) is Pair(left, right)
+    left is Scalar(left_number)
+    right is Scalar(right_number)
+    return left_number

@@ -1,0 +1,13 @@
+library.sequences use from_values, pack, swap, unpack
+
+Scalar has number in 0 to 16
+
+observe(first in 0 to 16, second in 0 to 16) in 0 to 16 and = second:
+    values: from_values(Scalar, Scalar(number: first), Scalar(number: second))
+    held: pack(Scalar, values)
+    exchanged: swap(Scalar, unpack(Scalar, held))
+    left: exchanged.0
+    right: exchanged.[1]
+    left is Scalar(left_number)
+    right is Scalar(right_number)
+    return left_number

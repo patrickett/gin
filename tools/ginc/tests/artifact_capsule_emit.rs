@@ -11,9 +11,8 @@ Digit is in 0 to 9
 #unrestricted
 Pair has
     value Digit
-    #private
-    helper(self) in 0 to 18: return self.value + self.value
-    sum(self) in 0 to 18: return self.helper()
+    _helper(self) in 0 to 18: return self.value + self.value
+    sum(self) in 0 to 18: return self._helper()
 double(d Digit) in 0 to 18: return d + d
 pick(element Type, x element) element: return x
 seven() Digit: return 7

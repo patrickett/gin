@@ -210,21 +210,20 @@ next := 0
 
 #[test]
 fn duplicate_declarations_and_parameters_survive_in_source_order() {
-    let source = "same(x Int, x Int) Int: return x\nprivate\nsame() := 2\nsame Int\n";
+    let source = "same(x Int, x Int) Int: return x\nsame() := 2\nsame Int\n";
     let file = parser::parse_strict(source).expect("duplicates are not parser semantics");
-    assert_eq!(file.items.len(), 4);
+    assert_eq!(file.items.len(), 3);
     let Item::Binding(first) = &file.items[0].value else {
         panic!("first occurrence");
     };
     assert_eq!(first.parameters.as_ref().unwrap().value.len(), 2);
-    assert!(matches!(file.items[1].value, Item::Private));
-    let Item::Binding(second) = &file.items[2].value else {
+    let Item::Binding(second) = &file.items[1].value else {
         panic!("second occurrence");
     };
     assert_eq!(first.name.value, second.name.value);
     assert_ne!(first.name.span_id, second.name.span_id);
     assert!(second.parameters.as_ref().unwrap().value.is_empty());
-    let Item::Binding(third) = &file.items[3].value else {
+    let Item::Binding(third) = &file.items[2].value else {
         panic!("third occurrence");
     };
     assert!(third.parameters.is_none());

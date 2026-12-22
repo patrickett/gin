@@ -1,4 +1,4 @@
-//! `#private` on a method: callable only inside the module that declares its type.
+//! A method whose name starts with `_`: callable only inside the module that declares its type.
 //!
 //! A private method is not exported with the type, so an importer cannot resolve it; the module
 //! itself calls it as any method.
@@ -18,10 +18,9 @@ const LIBRARY: &str = "\
 Counter has
     value in 0 to 9
 
-    #private
-    bumped(self) in 0 to 9: return 5
+    _bumped(self) in 0 to 9: return 5
 
-    public(self) in 0 to 9: return self.bumped
+    public(self) in 0 to 9: return self._bumped
 ";
 
 fn library() -> CheckedSourceModule {
@@ -32,7 +31,7 @@ fn library() -> CheckedSourceModule {
 fn a_private_method_is_callable_inside_its_module() {
     let checked = check(
         "case.inside",
-        &format!("{LIBRARY}\nuse_it(c Counter) in 0 to 9: return c.bumped\n"),
+        &format!("{LIBRARY}\nuse_it(c Counter) in 0 to 9: return c._bumped\n"),
         &[],
     );
     assert!(checked.is_ok(), "{:?}", checked.err());
@@ -47,7 +46,7 @@ fn a_public_method_is_callable_from_an_importer() {
 
 #[test]
 fn a_private_method_is_not_callable_from_an_importer() {
-    for call in ["c.bumped", "c.bumped()", "Counter.bumped(c)"] {
+    for call in ["c._bumped", "c._bumped()", "Counter._bumped(c)"] {
         let client =
             format!("case.counters use Counter\nread(c Counter) in 0 to 9: return {call}\n");
         assert!(
@@ -63,17 +62,6 @@ fn a_private_method_is_marked_in_the_published_signature() {
     let module = library();
     let functions = &module.checked().functions;
     let find = |name: &str| functions.iter().find(|f| f.name == name).expect(name);
-    assert!(find("Counter.bumped").private);
+    assert!(find("Counter._bumped").private);
     assert!(!find("Counter.public").private);
-}
-
-#[test]
-fn private_may_sit_with_infix() {
-    let source = "\
-Numeric has
-    #private
-    #infix('+')
-    add(self, rhs Self): return self
-";
-    assert!(parser::parse_strict(source).is_ok());
 }
