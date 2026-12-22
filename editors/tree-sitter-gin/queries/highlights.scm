@@ -83,11 +83,11 @@
 (doc_comment) @comment.documentation
 (module_doc_comment) @comment.documentation
 
-; Attributes
-(attributes (identifier) @keyword.modifier)
-(directives (identifier) @keyword.modifier)
-(attribute_call name: (identifier) @keyword.modifier)
-(compile_time_query ["size" "alignment" "index_bits" "target" "emit" "todo"] @keyword.modifier)
+; Attributes, directives and compile-time queries
+(attributes (identifier) @attribute)
+(directives (identifier) @attribute)
+(attribute_call name: (identifier) @attribute)
+(compile_time_query ["size" "alignment" "index_bits" "target" "emit" "todo"] @attribute)
 ; Keywords
 "use" @keyword
 "as" @keyword
@@ -147,12 +147,12 @@
 "." @punctuation.delimiter
 "," @punctuation.delimiter
 
-(self_type) @type.builtin
+(self_type) @type
 (named_result name: (identifier) @variable.parameter)
 (named_argument name: (identifier) @property)
 (record_set field: (identifier) @property)
 
-"#" @keyword.modifier
+"#" @attribute
 ";" @punctuation.delimiter
 
 ["continue" "break"] @keyword
