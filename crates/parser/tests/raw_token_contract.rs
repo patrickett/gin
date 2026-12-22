@@ -153,3 +153,21 @@ fn names_and_named_arguments_get_their_spelling_from_the_snapshot() {
         })
     ));
 }
+
+#[test]
+fn a_dedent_to_a_column_no_block_opened_at_is_reported() {
+    for source in [
+        "f():\n        a := 1\n\tb := 2\nc := 3\n",
+        "f():\n    a := 1\n  b := 2\n",
+    ] {
+        let output = parser::parse(source).expect("parses");
+        let slugs: Vec<_> = output.diagnostics.iter().map(|d| d.code.slug()).collect();
+        assert_eq!(slugs, ["lex-misaligned-dedent"], "{source:?}");
+    }
+}
+
+#[test]
+fn a_tab_is_four_columns_of_indentation() {
+    let output = parser::parse("f():\n    a := 1\n\tb := 2\n").expect("parses");
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+}

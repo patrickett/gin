@@ -6,6 +6,7 @@ use crate::code::{Code, Prefix};
 pub enum LexCode {
     InvalidFloat,
     InvalidInteger,
+    MisalignedDedent,
     OverflowIndent,
     UnclosedString,
     UnexpectedCharacter,
@@ -22,6 +23,7 @@ impl Code for LexCode {
         match self {
             Self::InvalidFloat => "invalid-float",
             Self::InvalidInteger => "invalid-integer",
+            Self::MisalignedDedent => "misaligned-dedent",
             Self::OverflowIndent => "overflow-indent",
             Self::UnclosedString => "unclosed-string",
             Self::UnexpectedCharacter => "unexpected-character",
@@ -39,6 +41,7 @@ impl LexCode {
         [
             Self::InvalidFloat,
             Self::InvalidInteger,
+            Self::MisalignedDedent,
             Self::OverflowIndent,
             Self::UnclosedString,
             Self::UnexpectedCharacter,

@@ -240,6 +240,16 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
         let normalized = crate::layout::normalize(self.source, raw, &mut self.spans, self.options)?;
         self.tokens = normalized.tokens;
         self.statement_starts = normalized.statement_starts;
+        for at in normalized.misaligned {
+            let span = self.spans.get(at);
+            self.record(
+                Diagnostic::new(
+                    DiagnosticCode::Lex(LexCode::MisalignedDedent),
+                    "line is dedented to a column no enclosing block starts at",
+                )
+                .at_span(span),
+            )?;
+        }
         self.parenthesis_closes = crate::layout::parenthesis_closes(
             &self.tokens,
             &self.statement_starts,
