@@ -2370,19 +2370,37 @@ impl<'a> Checker<'a> {
             while let Expr::Member { base: next, .. } = &root.value {
                 root = next;
             }
-            let Expr::Name(head) = &root.value else {
-                return None;
+            let local = match &root.value {
+                Expr::Name(head) => {
+                    scope.iter().any(|(local, _)| *local == head.as_str())
+                        || self
+                            .proof
+                            .names
+                            .iter()
+                            .position(|(other, _)| *other == head.as_str())
+                            .is_some_and(|position| position < parameter_count)
+                }
+                // `Div(kids: 0).child.child`: a link of a chain, whose receiver is computed.
+                Expr::Call { .. } | Expr::Group(_) => true,
+                _ => false,
             };
-            let local = scope.iter().any(|(local, _)| *local == head.as_str())
-                || self
-                    .proof
-                    .names
-                    .iter()
-                    .position(|(other, _)| *other == head.as_str())
-                    .is_some_and(|position| position < parameter_count);
-            if !local {
+            // `Symbol.Labs.flip.code`: a chain that starts at a variant written out.
+            let chained = !local && self.starts_at_variant(root);
+            if !local && !chained {
                 return None;
             }
+            let node = self.record_expr(base, parameter_count, depth + 1, arena, scope)?;
+            let (SourceType::Aggregate { id } | SourceType::Sum { id }) = arena[node as usize].ty
+            else {
+                return None;
+            };
+            let schema = self.module.instances[id as usize].schema();
+            let owner = self.module.layouts[schema].schema.name.clone();
+            let (function, interface) = self.recorded_method_of(&owner, method)?;
+            return Some((function, interface, Some(node)));
+        }
+        // `(a.child).child`: a group is its inner value, which is the receiver.
+        if matches!(base.value, Expr::Group(_)) {
             let node = self.record_expr(base, parameter_count, depth + 1, arena, scope)?;
             let (SourceType::Aggregate { id } | SourceType::Sum { id }) = arena[node as usize].ty
             else {
@@ -2401,10 +2419,21 @@ impl<'a> Checker<'a> {
             let Expr::Name(written) = &written.value else {
                 return None;
             };
-            let schema = self.recorded_generic_schema(written)?;
+            if let Some(schema) = self.recorded_generic_schema(written) {
+                let owner = self.module.layouts[schema].schema.name.clone();
+                let (function, interface) = self.recorded_method_of(&owner, method)?;
+                return Some((function, interface, None));
+            }
+            // `Div(kids: 0).child`: the call yields a value, which is the receiver.
+            let node = self.record_expr(base, parameter_count, depth + 1, arena, scope)?;
+            let (SourceType::Aggregate { id } | SourceType::Sum { id }) = arena[node as usize].ty
+            else {
+                return None;
+            };
+            let schema = self.module.instances[id as usize].schema();
             let owner = self.module.layouts[schema].schema.name.clone();
             let (function, interface) = self.recorded_method_of(&owner, method)?;
-            return Some((function, interface, None));
+            return Some((function, interface, Some(node)));
         }
         let Expr::Name(head) = &base.value else {
             return None;
@@ -2437,6 +2466,12 @@ impl<'a> Checker<'a> {
 
     /// Uncharged: `owner.method`, or for a variant a union declared (`Union.Variant`), the
     /// method of its union.
+    /// Whether `root` names a type, so a chain of methods may start at one of its variants.
+    fn starts_at_variant(&self, root: &Expression) -> bool {
+        matches!(&root.value, Expr::Name(name)
+            if self.module.type_names.binary_search_by(|(other, _)| other.as_str().cmp(name)).is_ok())
+    }
+
     fn recorded_method_of(
         &self,
         owner: &str,

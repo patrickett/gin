@@ -211,10 +211,11 @@ from_b(b B) in 2 to 2: return b.tag()
 }
 
 #[test]
-fn unknown_methods_and_unsupported_receivers_are_rejected() {
+fn unknown_methods_are_rejected_and_call_receivers_are_not() {
     assert!(check(&with("f(p Point) in 0 to 18: return p.missing()\n")).is_err());
+    assert!(check(&with("f(p Point) in 0 to 18: return h(p).missing()\n")).is_err());
     let nested = with("g(p Point) in 0 to 18: return h(p).sum()\nh(p Point) Point: return p\n");
-    assert!(check(&nested).is_err());
+    assert!(check(&nested).is_ok());
 }
 
 #[test]
@@ -374,8 +375,12 @@ fn a_call_with_a_known_receiver_is_folded_when_recorded() {
 }
 
 #[test]
-fn receivers_that_are_not_names_are_not_recorded() {
+fn a_receiver_that_is_a_call_is_recorded_and_evaluated() {
     let source = with("go(p Point) in 0 to 18: return id(p).sum\nid(p Point) Point: return p\n");
-    // The checker already rejects the receiver; nothing may be recorded for it.
-    assert!(check(&source).is_err());
+    let checked = check(&source).unwrap();
+    let record = Evaluated::Record {
+        schema: 0,
+        fields: vec![int(3), int(4)],
+    };
+    assert_eq!(run(&checked, "go", &[record]), Some(int(7)));
 }

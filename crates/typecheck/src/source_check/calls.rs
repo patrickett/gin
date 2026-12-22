@@ -311,6 +311,43 @@ impl<'a> Checker<'a> {
         Ok(function)
     }
 
+    /// The record or sum a call yields, read from the callee's declared result: a constructor
+    /// names its type, a method its result. Nothing is evaluated.
+    fn computed_schema(&mut self, expression: &'a Expression) -> Result<Option<usize>> {
+        let (callee, method) = match &expression.value {
+            Expr::Group(inner) => return self.computed_schema(inner),
+            Expr::Call { callee, .. } => (&**callee, false),
+            Expr::Member { .. } => (expression, true),
+            _ => return Ok(None),
+        };
+        let found = match self.method_target(callee)? {
+            Some((function, _)) => Some(function),
+            None if method => return Ok(None),
+            None => {
+                let Expr::Name(head) = &callee.value else {
+                    return Ok(None);
+                };
+                // `open(count).fail`: a function of the module yields the type it declares.
+                if self.local_position(head)?.is_none()
+                    && let Some(function) = self.lookup_symbol(head, true)?
+                {
+                    Some(function)
+                } else {
+                    return self.lookup_symbol(head, false);
+                }
+            }
+        };
+        let Some(function) = found else {
+            return Ok(None);
+        };
+        let interface = self.function_interface(function)?;
+        let (SourceType::Aggregate { id } | SourceType::Sum { id }) = interface.signature.result
+        else {
+            return Ok(None);
+        };
+        Ok(Some(self.module.instances[id as usize].schema()))
+    }
+
     /// `local.method(...)` on a bound record, or `Type.function(...)` on a type name.
     /// Yields the function and the receiver expression, which a type path lacks.
     /// Other receivers are not resolved yet.
@@ -347,6 +384,18 @@ impl<'a> Checker<'a> {
                     return Ok(None);
                 };
                 (self.schema(union)?, Some(&**base))
+            }
+            // `a.child.end`, `Div(kids: 0).child`: the receiver is computed by a call, so the
+            // method is found on the type that call declares.
+            Expr::Call { .. } | Expr::Group(_) => match self.computed_schema(base)? {
+                Some(schema) => (schema, Some(&**base)),
+                None => return Ok(None),
+            },
+            Expr::Member { .. } if self.method_target(base)?.is_some() => {
+                match self.computed_schema(base)? {
+                    Some(schema) => (schema, Some(&**base)),
+                    None => return Ok(None),
+                }
             }
             // A field of a record: the method is found on the field's own type.
             Expr::Member { .. } => {
