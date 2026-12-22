@@ -60,44 +60,76 @@ impl<'a> Checker<'a> {
         )
     }
 
-    /// The method's result once its trait has spoken: a written type must be the trait's, a
-    /// written range no wider than the trait's, and an omitted result is the trait's.
+    /// The method's result once its traits have spoken: a written type must be each trait's, a
+    /// written range within each trait's, and an omitted result is one that satisfies them all.
     pub(super) fn trait_supplied_result(
         &mut self,
         written: Option<SourceType>,
     ) -> Result<Option<SourceType>> {
-        let (required, verb) = match self.proof.trait_result {
-            None => return Ok(written),
-            Some(TraitResult::Type(expression)) => {
-                let scope = self.generic_scope();
-                (self.resolve_type(expression, &scope)?, "be")
-            }
-            Some(TraitResult::Range(annotation)) => {
-                (self.annotation_type(annotation)?, "be within")
-            }
-        };
-        let Some(written) = written else {
-            return Ok(Some(required));
-        };
-        let kept = match (self.proof.trait_result, required, written) {
-            (
-                Some(TraitResult::Range(_)),
-                SourceType::Integer { lower, upper },
-                SourceType::Integer {
-                    lower: least,
-                    upper: most,
-                },
-            ) => lower <= least && most <= upper,
-            _ => written == required,
-        };
-        if kept {
-            return Ok(Some(written));
+        let results = std::mem::take(&mut self.proof.trait_results);
+        let mut required = Vec::with_capacity(results.len());
+        for result in &results {
+            required.push(match *result {
+                TraitResult::Type(expression) => {
+                    let scope = self.generic_scope();
+                    (self.resolve_type(expression, &scope)?, false)
+                }
+                TraitResult::Range(annotation) => (self.annotation_type(annotation)?, true),
+            });
         }
-        let named = match required {
-            SourceType::Integer { lower, upper } => format!("{lower} to {upper}"),
-            _ => self.type_label(required),
+        self.proof.trait_results = results;
+        let Some(result) = written.or_else(|| shared_result(&required)) else {
+            return Ok(None);
         };
-        let detail = format!("the result must {verb} `{named}`, which the provided trait names");
-        Err(self.explain(SourceCheckError::Type, detail))
+        for (required, ranged) in required {
+            let kept = match (ranged, required, result) {
+                (
+                    true,
+                    SourceType::Integer { lower, upper },
+                    SourceType::Integer {
+                        lower: least,
+                        upper: most,
+                    },
+                ) => lower <= least && most <= upper,
+                _ => result == required,
+            };
+            if !kept {
+                let verb = if ranged { "be within" } else { "be" };
+                let named = match required {
+                    SourceType::Integer { lower, upper } => format!("{lower} to {upper}"),
+                    _ => self.type_label(required),
+                };
+                let detail =
+                    format!("the result must {verb} `{named}`, which the provided trait names");
+                return Err(self.explain(SourceCheckError::Type, detail));
+            }
+        }
+        Ok(Some(result))
     }
+}
+
+/// The result a method takes when it writes none: a type a trait names, else what the traits'
+/// ranges have in common. Ranges with nothing in common leave the first, which the rest refuse.
+fn shared_result(required: &[(SourceType, bool)]) -> Option<SourceType> {
+    if let Some((named, _)) = required.iter().find(|(_, ranged)| !ranged) {
+        return Some(*named);
+    }
+    let (first, _) = *required.first()?;
+    Some(
+        required
+            .iter()
+            .fold(first, |shared, (other, _)| match (shared, *other) {
+                (
+                    SourceType::Integer { lower, upper },
+                    SourceType::Integer {
+                        lower: least,
+                        upper: most,
+                    },
+                ) if lower.max(least) <= upper.min(most) => SourceType::Integer {
+                    lower: lower.max(least),
+                    upper: upper.min(most),
+                },
+                _ => shared,
+            }),
+    )
 }

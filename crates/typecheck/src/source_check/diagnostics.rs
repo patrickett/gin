@@ -115,8 +115,8 @@ pub(super) struct FunctionDeclaration<'a> {
     pub infix: Option<InfixOperator>,
     /// Copied into the type from a trait it provides.
     pub provided: bool,
-    /// The type argument of a provided trait that this method's result must be.
-    pub trait_result: Option<TraitResult<'a>>,
+    /// What each provided trait that declares this method asks of its result.
+    pub trait_results: Vec<TraitResult<'a>>,
     /// The trait whose bodiless method this is: the signature a call through a bound reads.
     pub abstract_trait: Option<&'a TypeDeclaration>,
     /// This declares the code of a binding that is machine code, not the binding itself.

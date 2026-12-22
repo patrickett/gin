@@ -139,3 +139,39 @@ fn a_refined_types_base_is_the_traits_result() {
     refined("S").unwrap();
     assert_eq!(refined("W"), Err(SourceCheckError::Type));
 }
+
+fn composed(low: &str, method: &str) -> Result<(), SourceCheckError> {
+    check(&format!(
+        "Low has\n    reading(self) {low}\n\nGauge has\n    reading(self) in 0 to 5\n\nBoth has Low and Gauge\n\n#unrestricted\nA is in 0 to 9\nA has Both\n    {method}\n"
+    ))
+}
+
+#[test]
+fn a_method_two_traits_declare_satisfies_both() {
+    composed("in 0 to 100", "reading(self) in 0 to 5: 5").unwrap();
+    for method in [
+        "reading(self) in 0 to 100: 100",
+        "reading(self) in 0 to 6: 6",
+    ] {
+        assert_eq!(composed("in 0 to 100", method), Err(SourceCheckError::Type));
+    }
+}
+
+#[test]
+fn an_omitted_result_takes_what_both_traits_allow() {
+    composed("in 3 to 100", "reading(self): 4").unwrap();
+    for value in [2, 6] {
+        let method = format!("reading(self): {value}");
+        assert_eq!(
+            composed("in 3 to 100", &method),
+            Err(SourceCheckError::Type)
+        );
+    }
+}
+
+#[test]
+fn traits_with_no_result_in_common_cannot_both_be_provided() {
+    for method in ["reading(self): 4", "reading(self) in 0 to 5: 4"] {
+        assert_eq!(composed("in 6 to 9", method), Err(SourceCheckError::Type));
+    }
+}

@@ -133,13 +133,13 @@ impl<'a> Checker<'a> {
     }
 
     /// What a provided trait attaches to a method the type writes itself: its operator, and the
-    /// type argument its result must be (`trait_results.rs`).
+    /// results it may have (`trait_results.rs`).
     pub(super) fn provided_infix(
         &mut self,
         provisions: &[(&'a TypeDeclaration, &'a [Spanned<Argument>])],
         method: &'a Binding,
-    ) -> Result<(Option<InfixOperator>, Option<TraitResult<'a>>)> {
-        let (mut operator, mut result) = (None, None);
+    ) -> Result<(Option<InfixOperator>, Vec<TraitResult<'a>>)> {
+        let (mut operator, mut results) = (None, Vec::new());
         for &(provided, arguments) in provisions {
             let TypeBody::Has(trait_members) = &provided.body.value else {
                 continue;
@@ -154,11 +154,12 @@ impl<'a> Checker<'a> {
                 if operator.is_none() {
                     operator = self.infix_operator(candidate, trait_member.span_id)?;
                 }
-                if result.is_none() {
-                    result = self.trait_result_argument(provided, candidate, arguments)?;
+                if let Some(result) = self.trait_result_argument(provided, candidate, arguments)? {
+                    self.charge(1)?;
+                    results.push(result);
                 }
             }
         }
-        Ok((operator, result))
+        Ok((operator, results))
     }
 }

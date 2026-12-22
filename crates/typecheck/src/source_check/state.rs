@@ -283,9 +283,9 @@ pub(super) struct ProofState<'a> {
     /// The function being checked is the code of a function that is machine code
     /// (`write: code as (...) ...`): its body is that code, a value worked out while compiling.
     pub(super) code_part: bool,
-    /// The result a provided trait gives this method: the argument written for the trait's
-    /// result parameter (`Add(IntegerResult)`), against which the method's result is checked.
-    pub(super) trait_result: Option<TraitResult<'a>>,
+    /// The results the provided traits give this method, such as the argument written for a
+    /// trait's result parameter (`Add(IntegerResult)`). The method's result satisfies them all.
+    pub(super) trait_results: Vec<TraitResult<'a>>,
     pub(super) summary: Option<summaries::Summary>,
     /// The `where` clauses of the function being verified, with their values at entry.
     pub(super) clauses: Vec<postconditions::Clause<'a>>,

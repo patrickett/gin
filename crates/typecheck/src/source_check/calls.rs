@@ -1416,7 +1416,7 @@ impl<'a> Checker<'a> {
         self.proof.infer_result =
             binding.provided || binding.code_part || constants::is_constant(binding.binding);
         self.proof.code_part = binding.code_part;
-        self.proof.trait_result = binding.trait_result;
+        self.proof.trait_results = binding.trait_results.clone();
         self.proof.abstract_trait = binding.abstract_trait;
         self.proof.receiver = match binding.receiver {
             _ if binding.abstract_trait.is_some() => Some(SourceType::Generic { index: 0 }),

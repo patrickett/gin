@@ -301,7 +301,7 @@ impl<'a> Checker<'a> {
                     receiver: None,
                     infix: None,
                     provided: false,
-                    trait_result: None,
+                    trait_results: Vec::new(),
                     abstract_trait: None,
                     code_part: false,
                 });
@@ -318,7 +318,7 @@ impl<'a> Checker<'a> {
                         receiver: None,
                         infix: None,
                         provided: false,
-                        trait_result: None,
+                        trait_results: Vec::new(),
                         abstract_trait: None,
                         code_part: true,
                     });
@@ -383,7 +383,7 @@ impl<'a> Checker<'a> {
                         receiver: None,
                         infix: None,
                         provided: false,
-                        trait_result: None,
+                        trait_results: Vec::new(),
                         abstract_trait: Some(declaration),
                         code_part: false,
                     });
@@ -486,7 +486,7 @@ impl<'a> Checker<'a> {
                     (trait_span, trait_member.span_id),
                     (declaration, members, receiver),
                     method,
-                    (None, None),
+                    (None, Vec::new()),
                     true,
                     bindings,
                 )?;
@@ -504,7 +504,7 @@ impl<'a> Checker<'a> {
         (parent, member_span): (SpanId, SpanId),
         (declaration, members, receiver): (&'a TypeDeclaration, &'a [Spanned<TypeMember>], usize),
         method: &'a Binding,
-        inherited: (Option<InfixOperator>, Option<TraitResult<'a>>),
+        inherited: (Option<InfixOperator>, Vec<TraitResult<'a>>),
         provided: bool,
         bindings: &mut Vec<FunctionDeclaration<'a>>,
     ) -> Result<()> {
@@ -529,7 +529,7 @@ impl<'a> Checker<'a> {
         if clash {
             return Err(SourceCheckError::Duplicate);
         }
-        let (inherited, trait_result) = inherited;
+        let (inherited, trait_results) = inherited;
         let name = format!("{}.{}", declaration.name.value, method.name.value);
         self.unique_symbol(&name)?;
         self.charge(name.len() + 2)?;
@@ -558,7 +558,7 @@ impl<'a> Checker<'a> {
             receiver: Some(receiver),
             infix,
             provided,
-            trait_result,
+            trait_results,
             abstract_trait: None,
             code_part: false,
         });
