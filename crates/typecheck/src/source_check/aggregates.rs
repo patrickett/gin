@@ -2381,31 +2381,43 @@ impl<'a> Checker<'a> {
         let Expr::Member { base, name } = &callee.value else {
             return Ok(None);
         };
-        let Expr::Name(head) = &base.value else {
-            return Ok(None);
-        };
         if self.proof.bounds.is_empty() {
             return Ok(None);
         }
-        // `element.release(value)` names the type; `value.release()` is a value of that type.
-        let (index, receiver) = match self.local_position(head)? {
-            Some(position) => {
-                let SourceType::Generic { index } = self.proof.names[position].1.ty else {
+        // `element.release(value)` names the type; `value.release()` is a value of that type;
+        // `self.inner.release` is a field whose type is the parameter.
+        let (index, receiver, head) = match &base.value {
+            Expr::Name(head) => match self.local_position(head)? {
+                Some(position) => {
+                    let SourceType::Generic { index } = self.proof.names[position].1.ty else {
+                        return Ok(None);
+                    };
+                    (index as usize, Some(&**base), Some(head))
+                }
+                None => {
+                    let Some(index) = self
+                        .proof
+                        .generics
+                        .iter()
+                        .position(|name| *name == head.as_str())
+                    else {
+                        return Ok(None);
+                    };
+                    (index, None, Some(head))
+                }
+            },
+            Expr::Member { base: owner, .. } if !self.names_union(owner)? => {
+                let field = match self.project_place(base) {
+                    Ok(field) => field,
+                    Err(SourceCheckError::UnknownName) => return Ok(None),
+                    Err(error) => return Err(error),
+                };
+                let SourceType::Generic { index } = field.ty else {
                     return Ok(None);
                 };
-                (index as usize, Some(&**base))
+                (index as usize, Some(&**base), None)
             }
-            None => {
-                let Some(index) = self
-                    .proof
-                    .generics
-                    .iter()
-                    .position(|name| *name == head.as_str())
-                else {
-                    return Ok(None);
-                };
-                (index, None)
-            }
+            _ => return Ok(None),
         };
         self.charge(self.proof.bounds.len())?;
         for (generic, bound) in self.proof.bounds.clone() {
@@ -2425,7 +2437,9 @@ impl<'a> Checker<'a> {
             };
             self.child(callee.span_id, base.span_id)?;
             self.child(callee.span_id, name.span_id)?;
-            self.token(base.span_id, head)?;
+            if let Some(head) = head {
+                self.token(base.span_id, head)?;
+            }
             self.name(name)?;
             let scope: Vec<_> = self
                 .proof

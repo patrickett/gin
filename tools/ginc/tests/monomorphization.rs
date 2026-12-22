@@ -159,6 +159,91 @@ fn a_bounded_call_reaches_the_method_of_the_type_given() {
     assert!(text.contains("call @\"mono.Big.measure\""), "{text}");
 }
 
+const GAUGE: &str = "\
+Gauge has
+    reading(self ref) in 0 to 100
+
+#unrestricted
+Small is in 0 to 9
+Small has Gauge
+    reading(self ref) in 0 to 100: self + 5
+
+#unrestricted
+Big is in 0 to 9
+Big has Gauge
+    reading(self ref) in 0 to 100: self + 50
+
+#unrestricted
+Holder(element has Gauge) has Gauge
+    inner element
+    reading(self ref) in 0 to 100: self.inner.reading
+
+";
+
+#[test]
+fn a_bounded_call_on_a_field_of_the_parameter_type_reaches_the_method_of_the_type_given() {
+    let source = format!(
+        "{GAUGE}#entry\nstart(n in 0 to 9) in 0 to 255:\n    b Big := n\n    s Small := n\n    hb := Holder(inner: b)\n    hs := Holder(inner: s)\n    x in 0 to 100: hb.reading\n    y in 0 to 100: hs.reading\n    return x + y\n"
+    );
+    let inputs = [0, 4, 9];
+    assert_eq!(
+        run(&source, &inputs),
+        statuses(&inputs, |n| 2 * n as i32 + 55)
+    );
+    let text = mlir(&source);
+    assert_eq!(
+        definitions(&text, "mono.Holder.reading<mono.Big>"),
+        1,
+        "{text}"
+    );
+    assert_eq!(
+        definitions(&text, "mono.Holder.reading<mono.Small>"),
+        1,
+        "{text}"
+    );
+    assert!(text.contains("call @\"mono.Big.reading\""), "{text}");
+    assert!(text.contains("call @\"mono.Small.reading\""), "{text}");
+}
+
+const HTML: &str = "\
+#unrestricted
+Size is in 0 to 65524
+
+Html has
+    size(self ref) Size
+
+#unrestricted
+Text has Html
+    length in 0 to 1000
+    size(self ref) Size: self.length
+
+#unrestricted
+Div(child has Html) has Html
+    inner child
+    size(self ref) Size:
+        reported in domain of Size: self.inner.size
+        total in 0 to 65535: 11 + reported
+        return when total is in 0 to 65524 then total else 65524
+
+";
+
+#[test]
+fn nested_generic_holders_each_call_the_method_of_their_own_child() {
+    let source = format!(
+        "{HTML}#entry\nstart(n in 0 to 9) in 0 to 255:\n    t := Text(length: n)\n    d := Div(inner: t)\n    dd := Div(inner: d)\n    size in domain of Size: dd.size\n    return when size is in 0 to 255 then size else 255\n"
+    );
+    let inputs = [0, 4, 9];
+    assert_eq!(run(&source, &inputs), statuses(&inputs, |n| n as i32 + 22));
+    let text = mlir(&source);
+    assert_eq!(definitions(&text, "mono.Div.size<mono.Text>"), 1, "{text}");
+    assert_eq!(
+        definitions(&text, "mono.Div.size<mono.Div<mono.Text>>"),
+        1,
+        "{text}"
+    );
+    assert!(text.contains("call @\"mono.Text.size\""), "{text}");
+}
+
 #[test]
 fn a_type_that_does_not_provide_the_bound_is_refused_where_it_is_given() {
     let source = format!(
