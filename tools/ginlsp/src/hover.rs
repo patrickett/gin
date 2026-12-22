@@ -67,9 +67,9 @@ struct Variant {
 
 impl Union {
     /// `Name is A\n    or B(payload)`, with the markers above it.
-    fn definition(&self, text: &str) -> String {
+    fn definition(&self, file: &SourceFile) -> String {
         let first = self.variants.first().map_or(self.start, |v| v.arm_start);
-        let header = text.get(self.start..first).unwrap_or("").trim_end();
+        let header = file.text_of(ast::Span::new(self.start, first)).trim_end();
         let variants: Vec<&str> = self.variants.iter().map(|v| v.written.as_str()).collect();
         format!("{header} {}", variants.join("\n    or "))
     }
@@ -356,7 +356,7 @@ pub fn hover(state: &HoverState, text: &str, index: &LineIndex, offset: usize) -
             range,
         ));
     }
-    if let Some((ty, member)) = method_declared_at(state, text, written, offset) {
+    if let Some((ty, member)) = method_declared_at(state, written, at.binding) {
         return Some(markup(method_card(state, ty, member).markdown(), range));
     }
     let qualifier = at.qualifier.as_deref();
@@ -385,7 +385,7 @@ pub fn hover(state: &HoverState, text: &str, index: &LineIndex, offset: usize) -
         "Self" => owning_type(state, offset)?,
         word => word,
     };
-    if let Some(card) = named(state, text, word, offset) {
+    if let Some(card) = named(state, word, offset) {
         return Some(markup(card.markdown(), range));
     }
     if let Some((ty, member)) = method_named(state, word, owning_type(state, offset)) {
@@ -403,7 +403,7 @@ pub fn hover(state: &HoverState, text: &str, index: &LineIndex, offset: usize) -
 
 /// A top-level type, alias, constant or function named `word`: the checker's view when the
 /// document checks, else the declaration as written.
-fn named(state: &HoverState, text: &str, word: &str, offset: usize) -> Option<Card> {
+fn named(state: &HoverState, word: &str, offset: usize) -> Option<Card> {
     let docs = state.decls.iter().find(|d| d.name == word).and_then(|d| {
         state
             .syntax
@@ -424,13 +424,18 @@ fn named(state: &HoverState, text: &str, word: &str, offset: usize) -> Option<Ca
                     .notes
                     .push(format!("This declaration has a flaw (`{flaw}`)."));
             }
-            if let Some(union) = union.filter(|_| json["kind"] == "type") {
-                checked.definition = union.definition(text);
+            if let (Some(union), Some(file)) = (
+                union.filter(|_| json["kind"] == "type"),
+                state.syntax.as_ref(),
+            ) {
+                checked.definition = union.definition(file);
             } else if json["shape"] == "record"
                 && json["fields"]
                     .as_array()
                     .is_some_and(|fields| fields.is_empty())
-                && let Some(definition) = written_type(&state.written(text), word)
+                && let Some(definition) = state
+                    .written()
+                    .and_then(|written| written_type(&written, word))
             {
                 checked.definition = definition;
             }
@@ -438,7 +443,7 @@ fn named(state: &HoverState, text: &str, word: &str, offset: usize) -> Option<Ca
         }
     }
     let mut card = card
-        .or_else(|| declared(&state.written(text), word))
+        .or_else(|| declared(&state.written()?, word))
         .or_else(|| state.package.as_ref()?.declared(word))?;
     card.container = Some(state.home(card.container.take()));
     let imported = || state.package.as_ref()?.declared(word)?.docs;
@@ -539,20 +544,15 @@ fn short_name(member: &Member) -> &str {
         .map_or(member.name.as_str(), |(_, short)| short)
 }
 
-/// The method whose own name, where it is declared, is the word at `offset`.
+/// The method whose own name, where it is declared, is `word`: `binding` is the binding that name
+/// belongs to.
 fn method_declared_at<'a>(
     state: &'a HoverState,
-    text: &str,
     word: &str,
-    offset: usize,
+    binding: Option<(usize, usize)>,
 ) -> Option<(&'a str, &'a Member)> {
-    methods(state).find(|(_, m)| {
-        short_name(m) == word
-            && text
-                .get(m.start..m.end)
-                .and_then(|t| t.find(word))
-                .is_some_and(|i| m.start + i <= offset && offset <= m.start + i + word.len())
-    })
+    let (start, end) = binding?;
+    methods(state).find(|(_, m)| short_name(m) == word && m.start == start && m.end == end)
 }
 
 /// A method called `word`, preferring one of the type the cursor is inside.
@@ -609,30 +609,27 @@ fn written_result(binder: &Option<String>, result: &Option<String>) -> Option<St
 
 /// One file's text with what hover reads from it to show a declaration as written.
 struct Written<'a> {
-    text: &'a str,
-    syntax: Option<&'a SourceFile>,
+    syntax: &'a SourceFile,
     decls: &'a [Decl],
     unions: &'a [Union],
 }
 
 impl HoverState {
-    fn written<'a>(&'a self, text: &'a str) -> Written<'a> {
-        Written {
-            text,
-            syntax: self.syntax.as_ref(),
+    fn written(&self) -> Option<Written<'_>> {
+        Some(Written {
+            syntax: self.syntax.as_ref()?,
             decls: &self.decls,
             unions: &self.unions,
-        }
+        })
     }
 }
 
 /// A type as written: its `is` declaration, or fields/required methods from a `has` block.
 fn written_type(source: &Written<'_>, name: &str) -> Option<String> {
-    let text = source.text;
+    let syntax = source.syntax;
     if let Some(union) = source.unions.iter().find(|u| u.name == name) {
-        return Some(union.definition(text));
+        return Some(union.definition(syntax));
     }
-    let syntax = source.syntax?;
     let mut has_form = None;
     for item in &syntax.items {
         let Item::Type(declaration) = &item.value else {
@@ -648,7 +645,12 @@ fn written_type(source: &Written<'_>, name: &str) -> Option<String> {
             .find(|d| d.kind == "type" && d.name == name && d.end == span.end())
             .map_or(span.start(), |d| d.start);
         let TypeBody::Has(members) = &declaration.body.value else {
-            return text.get(start..span.end()).map(|t| t.trim_end().to_owned());
+            return Some(
+                syntax
+                    .text_of(ast::Span::new(start, span.end()))
+                    .trim_end()
+                    .to_owned(),
+            );
         };
         if has_form.is_some() {
             continue;
@@ -915,7 +917,6 @@ fn local_binding(state: &HoverState, word: &str, offset: usize) -> Option<String
 
 /// A top-level declaration, as written.
 fn declared(source: &Written<'_>, word: &str) -> Option<Card> {
-    let text = source.text;
     let decl = source.decls.iter().find(|d| d.name == word)?;
     let definition = match decl.kind {
         "function" => {
@@ -929,15 +930,24 @@ fn declared(source: &Written<'_>, word: &str) -> Option<Card> {
             )
         }
         "type" => written_type(source, word).unwrap_or_else(|| decl.name.clone()),
-        _ => text
-            .get(decl.start..decl.end)
-            .and_then(|t| t.lines().find(|l| l.starts_with(word)))
-            .map_or_else(
-                || decl.name.clone(),
-                |line| line.trim_end_matches(':').trim().to_owned(),
-            ),
+        _ => constant_header(source.syntax, word, decl.end).map_or_else(
+            || decl.name.clone(),
+            |line| line.trim_end_matches(':').trim().to_owned(),
+        ),
     };
     Some(Card::new(definition))
+}
+
+/// The first line of the constant `word` whose declaration ends at `end`, as written.
+fn constant_header<'a>(syntax: &'a SourceFile, word: &str, end: usize) -> Option<&'a str> {
+    syntax.items.iter().find_map(|item| {
+        let Item::Binding(binding) = &item.value else {
+            return None;
+        };
+        let span = syntax.span_table.get(item.span_id);
+        (binding.name.value == word && span.end() == end)
+            .then(|| syntax.text_of(span).lines().next())?
+    })
 }
 
 fn hole_markdown(hole: &HoleInfo) -> String {

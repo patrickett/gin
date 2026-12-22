@@ -53,8 +53,7 @@ impl FileSource {
 
     fn written(&self) -> Written<'_> {
         Written {
-            text: &self.syntax.text,
-            syntax: Some(&self.syntax),
+            syntax: &self.syntax,
             decls: &self.decls,
             unions: &self.unions,
         }
@@ -296,7 +295,7 @@ impl PackageHover {
                     file.and_then(|f| f.unions.iter().find(|u| u.name == name).map(|u| (f, u)));
                 let mut card = inspect_card(json);
                 if let Some((file, union)) = union.filter(|_| json["kind"] == "type") {
-                    card.definition = union.definition(&file.syntax.text);
+                    card.definition = union.definition(&file.syntax);
                 }
                 card
             });

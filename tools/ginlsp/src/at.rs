@@ -2,9 +2,7 @@
 //! marker, a `when`, the doc comment above a declaration. Everything here reads `ast` nodes by
 //! their spans; nothing reads the source text to find its way.
 
-use ast::{
-    CommentKind, Expr, Expression, FieldAttribute, Item, SourceFile, SyntaxNode, SyntaxNodeKind,
-};
+use ast::{Expr, Expression, FieldAttribute, Item, SourceFile, SyntaxNode, SyntaxNodeKind};
 
 /// The name node at a position, and what surrounds it in the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +14,8 @@ pub struct Named {
     pub qualifier: Option<String>,
     /// The dotted names of a path of names it is part of, and which of them this is.
     pub path: Option<Path>,
+    /// The span of the binding this name is the name of.
+    pub binding: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,12 +97,19 @@ pub fn named_at(file: &SourceFile, offset: usize) -> Option<Named> {
         _ => None,
     });
     let path = parent.and_then(|parent| path_of(file, parent, &found.ancestors, start));
+    let binding = found.ancestors.last().and_then(|owner| match owner.kind {
+        SyntaxNodeKind::Binding(binding) if span_of(file, binding.name.span_id).0 == start => {
+            Some((owner.span.start(), owner.span.end()))
+        }
+        _ => None,
+    });
     Some(Named {
         start,
         end,
         name: name.to_owned(),
         qualifier,
         path,
+        binding,
     })
 }
 
