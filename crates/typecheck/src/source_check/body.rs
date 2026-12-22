@@ -10,6 +10,7 @@ use super::*;
 use ast::SpanId;
 use i256::I256;
 use num_traits::ToPrimitive;
+use skipped_arms::Part;
 
 mod chain_records;
 mod templates;
@@ -667,6 +668,17 @@ fn push_integer(arena: &mut Vec<CheckedSourceBodyExpr>, span: SpanId, value: I25
     push(arena, span, ty, CheckedSourceBodyKind::Integer(value))
 }
 
+/// The body of the `for` loop `expression` is.
+fn for_body(expression: &Expression) -> Option<&Expression> {
+    match &expression.value {
+        Expr::Loop(looped) => match looped.as_ref() {
+            LoopExpression::For { body, .. } => Some(body),
+            LoopExpression::While { .. } => None,
+        },
+        _ => None,
+    }
+}
+
 /// The operator the checker's integer rules are keyed by.
 fn infix_of(operator: CheckedArithmetic) -> InfixOperator {
     match operator {
@@ -848,14 +860,14 @@ impl<'a> Checker<'a> {
     ) -> Option<CheckedSourceBody> {
         self.recording_bundle = false;
         self.recording_outputs_differ = false;
-        let conversions = self.conversions_recorded;
+        let conversions = self.conversion_mark();
         let first = self.record_body_once(binding, parameter_count);
         if first.is_some() || !self.recording_outputs_differ {
             return first;
         }
         // Exits that hand back different `mut` values: each exit returns its own bundle.
         let decline = self.recording_decline.take();
-        self.conversions_recorded = conversions;
+        self.rewind_conversions(conversions);
         self.recording_bundle = true;
         let second = self.record_body_once(binding, parameter_count);
         self.recording_bundle = false;
@@ -1084,7 +1096,7 @@ impl<'a> Checker<'a> {
                     if lower > upper {
                         return None;
                     }
-                    let before = self.conversions_recorded;
+                    let before = self.conversion_mark();
                     let number = self.coerce(
                         node,
                         SourceType::Integer {
@@ -1094,7 +1106,7 @@ impl<'a> Checker<'a> {
                         expression.span_id,
                         arena,
                     )?;
-                    self.conversions_recorded = before;
+                    self.rewind_conversions(before);
                     let number = push(
                         arena,
                         expression.span_id,
@@ -1376,7 +1388,7 @@ impl<'a> Checker<'a> {
                 let else_truth = connective == Connective::Or || leaves.len() == 1;
                 let kept = scope.len();
                 let start = arena.len();
-                let saved = (self.conversions_recorded, self.recording_folds.len());
+                let saved = (self.conversion_mark(), self.recording_folds.len());
                 let mut changed: Vec<usize> = Vec::new();
                 let mut lead: Option<SourceType> = None;
                 // The type each arm is converted to and the type of the choice, once known: each
@@ -1477,7 +1489,7 @@ impl<'a> Checker<'a> {
                                 .or_else(|| self.sum_of_generic(arena, arms()))?,
                         );
                         arena.truncate(start);
-                        self.conversions_recorded = saved.0;
+                        self.rewind_conversions(saved.0);
                         self.recording_folds.truncate(saved.1);
                         changed = found;
                         continue;
@@ -1505,7 +1517,7 @@ impl<'a> Checker<'a> {
                         if arms.then_to.is_some() && pass == 0 {
                             joined = Some((arms.then_to, arms.other_to, arms.ty));
                             arena.truncate(start);
-                            self.conversions_recorded = saved.0;
+                            self.rewind_conversions(saved.0);
                             self.recording_folds.truncate(saved.1);
                             continue;
                         }
@@ -4292,7 +4304,7 @@ impl<'a> Checker<'a> {
                 .iter()
                 .any(|arm| matches!(arena[arm.body as usize].ty, SourceType::Integer { .. }))
         {
-            let before = self.conversions_recorded;
+            let before = self.conversion_mark();
             for arm in arms.iter_mut() {
                 let ty = arena[arm.body as usize].ty;
                 if let Some((lower, upper)) = self.domain_bounds_of(ty) {
@@ -4301,7 +4313,7 @@ impl<'a> Checker<'a> {
                     read = true;
                 }
             }
-            self.conversions_recorded = before;
+            self.rewind_conversions(before);
         }
         Some(read)
     }
@@ -4395,7 +4407,7 @@ impl<'a> Checker<'a> {
             // A number beside a domain value: the domain value is read as its number, uncounted,
             // as in the arms of a case (`record_match`).
             let (value_ty, chosen_ty) = (arena[value as usize].ty, arena[chosen as usize].ty);
-            let before = self.conversions_recorded;
+            let before = self.conversion_mark();
             if matches!(value_ty, SourceType::Integer { .. })
                 && let Some((lower, upper)) = self.domain_bounds_of(chosen_ty)
             {
@@ -4405,7 +4417,7 @@ impl<'a> Checker<'a> {
             {
                 value = self.coerce(value, SourceType::Integer { lower, upper }, span, arena)?;
             }
-            self.conversions_recorded = before;
+            self.rewind_conversions(before);
             chosen =
                 self.select_node_with(&test, value, chosen, span, Some(region), arena, false)?;
         }
@@ -4873,6 +4885,20 @@ impl<'a> Checker<'a> {
                         self.record_expr(value, parameter_count, depth + 1, arena, scope);
                     self.recording_unit_tail = saved;
                     recorded?;
+                    // What follows a loop is a part of its own: a loop that returns skips it.
+                    if let Some(body) = for_body(value) {
+                        let before = self.conversions_recorded;
+                        self.record_statements(
+                            &block[index + 1..],
+                            parameter_count,
+                            depth,
+                            arena,
+                            scope,
+                            statements,
+                        )?;
+                        self.recorded_arm((body.span_id, 0, Part::Else), before);
+                        return Some(());
+                    }
                 }
                 // Taken by the arm above.
                 Statement::Return(_) => return None,
@@ -4893,7 +4919,7 @@ impl<'a> Checker<'a> {
                     if !super::guards::returns(&when.then_block.value)
                         && Self::runs_calls(when) =>
                 {
-                    self.record_effect_when(when, parameter_count, depth, arena, scope)?;
+                    self.record_effect_when(when, 0, parameter_count, depth, arena, scope)?;
                 }
                 // Both branches fall through: each local they assign is a `Select` of the two. One
                 // that a choice of numbers cannot express runs each arm only when it is taken.
@@ -4901,7 +4927,7 @@ impl<'a> Checker<'a> {
                     let saved = (
                         arena.len(),
                         scope.clone(),
-                        self.conversions_recorded,
+                        self.conversion_mark(),
                         self.recording_folds.len(),
                     );
                     if self
@@ -4910,9 +4936,9 @@ impl<'a> Checker<'a> {
                     {
                         arena.truncate(saved.0);
                         *scope = saved.1;
-                        self.conversions_recorded = saved.2;
+                        self.rewind_conversions(saved.2);
                         self.recording_folds.truncate(saved.3);
-                        self.record_effect_when(when, parameter_count, depth, arena, scope)?;
+                        self.record_effect_when(when, 0, parameter_count, depth, arena, scope)?;
                     }
                 }
                 // Inside a loop that can `return`, a guard that returns sets the exit values and
@@ -5259,9 +5285,9 @@ impl<'a> Checker<'a> {
         span: SpanId,
         arena: &mut Vec<CheckedSourceBodyExpr>,
     ) -> Option<u32> {
-        let before = self.conversions_recorded;
+        let before = self.conversion_mark();
         let number = self.recorded_number(node, span, arena)?;
-        self.conversions_recorded = before;
+        self.rewind_conversions(before);
         Some(number)
     }
 
@@ -5361,10 +5387,10 @@ impl<'a> Checker<'a> {
         span: SpanId,
         arena: &mut Vec<CheckedSourceBodyExpr>,
     ) -> Option<u32> {
-        let before = self.conversions_recorded;
+        let before = self.conversion_mark();
         let converted = self.coerce(arm, to, span, arena)?;
         if self.domain_bounds_of(to).is_some() {
-            self.conversions_recorded = before;
+            self.rewind_conversions(before);
         }
         Some(converted)
     }
@@ -5840,12 +5866,18 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
     ) -> Option<()> {
+        let condition = match &test {
+            Test::Condition(condition) => condition.span_id,
+            Test::Pattern(_) => span,
+        };
         let exit = match test {
             Test::Condition(condition) => {
                 let (connective, leaves) = super::guards::conditions(condition)?;
                 let mut tests = Vec::new();
-                for leaf in &leaves {
+                for (at, leaf) in leaves.iter().enumerate() {
+                    let before = self.conversions_recorded;
                     tests.push(self.record_leaf(leaf, parameter_count, depth, arena, scope)?);
+                    self.recorded_arm((condition.span_id, at, Part::Operands), before);
                 }
                 let [test] = &self.combine_tests(tests, connective, span, arena)?[..] else {
                     return None;
@@ -5889,7 +5921,7 @@ impl<'a> Checker<'a> {
         let (done_at, ret_at) = Self::exit_state(scope)?;
         let kept = scope.len();
         let start = arena.len();
-        let saved = (self.conversions_recorded, self.recording_folds.len());
+        let saved = (self.conversion_mark(), self.recording_folds.len());
         // Which locals the arms change is known once they are recorded; the `then` bundle must
         // come before the `else` arm, so with any changed they are recorded again knowing it.
         let mut changed: Vec<usize> = Vec::new();
@@ -5899,7 +5931,9 @@ impl<'a> Checker<'a> {
             if let Some((subject, schema, fields)) = bind {
                 self.bind_fields(subject, schema, fields, arena, &mut inside)?;
             }
+            let before = self.conversions_recorded;
             let value = self.record_branch(block, parameter_count, depth, arena, &mut inside)?;
+            self.recorded_arm((condition, 0, Part::Then), before);
             inside.truncate(kept);
             inside[done_at].1 = push_integer(arena, span, I256::ONE);
             if arena[value as usize].ty != SourceType::Unit {
@@ -5910,6 +5944,7 @@ impl<'a> Checker<'a> {
             let else_start = arena.len() as u32;
             let mut inside = scope.clone();
             let mut returns = Vec::new();
+            let before = self.conversions_recorded;
             self.record_statements(
                 rest,
                 parameter_count,
@@ -5918,6 +5953,7 @@ impl<'a> Checker<'a> {
                 &mut inside,
                 &mut returns,
             )?;
+            self.recorded_arm((condition, 0, Part::Else), before);
             if !returns.is_empty() {
                 return None;
             }
@@ -5931,7 +5967,7 @@ impl<'a> Checker<'a> {
                     return None;
                 }
                 arena.truncate(start);
-                self.conversions_recorded = saved.0;
+                self.rewind_conversions(saved.0);
                 self.recording_folds.truncate(saved.1);
                 changed = found;
                 continue;
@@ -6233,8 +6269,11 @@ impl<'a> Checker<'a> {
         }
         let (connective, leaves) = super::guards::conditions(&when.condition)?;
         let mut tests = Vec::new();
-        for leaf in &leaves {
+        let condition = when.condition.span_id;
+        for (at, leaf) in leaves.iter().enumerate() {
+            let before = self.conversions_recorded;
             tests.push(self.record_leaf(leaf, parameter_count, depth, arena, scope)?);
+            self.recorded_arm((condition, at, Part::Operands), before);
         }
         if let [test] = tests.as_slice()
             && let Some(truth) = Self::recorded_test_truth(test, arena)
@@ -6260,6 +6299,7 @@ impl<'a> Checker<'a> {
             }
         }
         let then_start = arena.len() as u32;
+        let before = self.conversions_recorded;
         let then_branch = self.record_branch(
             &when.then_block.value.statements,
             parameter_count,
@@ -6267,6 +6307,7 @@ impl<'a> Checker<'a> {
             arena,
             &mut inside,
         )?;
+        self.recorded_arm((condition, 0, Part::Then), before);
         let then_scope = inside;
         // What the rest knows is computed in the rest's own region: a narrowed value placed
         // before it would be in the `then` arm's, which the rest never runs.
@@ -6277,7 +6318,9 @@ impl<'a> Checker<'a> {
                 self.narrow_by_test(leaf, test, false, parameter_count, arena, &mut inside);
             }
         }
+        let before = self.conversions_recorded;
         let else_branch = self.record_branch(rest, parameter_count, depth, arena, &mut inside)?;
+        self.recorded_arm((condition, 0, Part::Else), before);
         // The two exits must hand back the same `mut` values: one value graph has one set of
         // outputs, so a body that mutates on one path only is declined, never lowered wrongly.
         if !self.recording_bundle && self.arm_changed_mut(&then_scope, &inside) {
@@ -6327,6 +6370,8 @@ impl<'a> Checker<'a> {
         let mut then_scope = scope.clone();
         self.narrow_by_test(&leaf, &test, true, parameter_count, arena, &mut then_scope);
         let then_narrowed = then_scope.clone();
+        let condition = when.condition.span_id;
+        let before = self.conversions_recorded;
         self.record_fall_through(
             &when.then_block.value.statements,
             parameter_count,
@@ -6334,9 +6379,11 @@ impl<'a> Checker<'a> {
             arena,
             &mut then_scope,
         )?;
+        self.recorded_arm((condition, 0, Part::Then), before);
         let mut else_scope = scope.clone();
         self.narrow_by_test(&leaf, &test, false, parameter_count, arena, &mut else_scope);
         let else_narrowed = else_scope.clone();
+        let before = self.conversions_recorded;
         if let Some(branch) = &when.else_branch {
             self.record_fall_through(
                 &branch.block.value.statements,
@@ -6346,6 +6393,7 @@ impl<'a> Checker<'a> {
                 &mut else_scope,
             )?;
         }
+        self.recorded_arm((condition, 0, Part::Else), before);
         // Text, and an element read as text, exist only while compiling: reading one runs nothing.
         let pure = arena[start..].iter().all(|node| match node.kind {
             CheckedSourceBodyKind::Parameter { .. }
@@ -6536,49 +6584,56 @@ impl<'a> Checker<'a> {
     /// calls, so each runs only when its arm is taken. With no local changed it chooses between
     /// two empty values; otherwise each arm ends in a bundle of the changed locals' values on
     /// that arm, and after the choice each changed local is its part of the chosen bundle.
+    ///
+    /// The condition is taken one comparison at a time, from the one at `at`, each a choice inside
+    /// an arm of the one before (`joins.rs`), so a comparison is made only when it is reached.
     fn record_effect_when(
         &mut self,
         when: &'a WhenStatement,
+        at: usize,
         parameter_count: usize,
         depth: usize,
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
     ) -> Option<()> {
-        let (connective, leaves) = super::guards::conditions(&when.condition)?;
-        let mut tests = Vec::new();
-        for leaf in &leaves {
-            tests.push(self.record_leaf(leaf, parameter_count, depth, arena, scope)?);
-        }
-        let narrowing = tests.clone();
-        let tests = self.combine_tests(tests, connective, when.when_keyword, arena)?;
-        let [test] = &tests[..] else {
-            return None;
-        };
         use super::guards::Connective;
-        let then_truth = connective == Connective::And || leaves.len() == 1;
-        let else_truth = connective == Connective::Or || leaves.len() == 1;
+        let (connective, leaves) = super::guards::conditions(&when.condition)?;
+        let leaf = leaves.get(at)?;
+        let rest = at + 1 < leaves.len();
+        let narrowing = self.record_leaf(leaf, parameter_count, depth, arena, scope)?;
+        let test = &self.single_comparison(&narrowing, when.when_keyword, arena)?;
+        let condition = when.condition.span_id;
         let kept = scope.len();
         let start = arena.len();
-        let saved = (self.conversions_recorded, self.recording_folds.len());
+        let saved = (self.conversion_mark(), self.recording_folds.len());
         // Which locals the arms change is known once they are recorded; the `then` bundle must
         // come before the `else` arm, so with any changed they are recorded again knowing it.
         let mut changed: Vec<usize> = Vec::new();
         for pass in 0..2 {
             let then_start = arena.len() as u32;
             let mut inside = scope.clone();
-            if then_truth {
-                for (leaf, test) in leaves.iter().zip(&narrowing) {
-                    self.narrow_by_test(leaf, test, true, parameter_count, arena, &mut inside);
-                }
-            }
+            self.narrow_by_test(leaf, &narrowing, true, parameter_count, arena, &mut inside);
             let narrowed = inside.clone();
-            self.record_fall_through_calls(
-                &when.then_block.value.statements,
-                parameter_count,
-                depth,
-                arena,
-                &mut inside,
-            )?;
+            let before = self.conversions_recorded;
+            if connective == Connective::And && rest {
+                self.record_effect_when(
+                    when,
+                    at + 1,
+                    parameter_count,
+                    depth + 1,
+                    arena,
+                    &mut inside,
+                )?;
+            } else {
+                self.record_fall_through_calls(
+                    &when.then_block.value.statements,
+                    parameter_count,
+                    depth,
+                    arena,
+                    &mut inside,
+                )?;
+            }
+            self.recorded_arm((condition, at, Part::Then), before);
             let mut found: Vec<usize> = (0..kept).filter(|&i| inside[i] != narrowed[i]).collect();
             let then_value = self.arm_bundle(
                 None,
@@ -6591,13 +6646,19 @@ impl<'a> Checker<'a> {
             )?;
             let else_start = arena.len() as u32;
             let mut inside = scope.clone();
-            if else_truth {
-                for (leaf, test) in leaves.iter().zip(&narrowing) {
-                    self.narrow_by_test(leaf, test, false, parameter_count, arena, &mut inside);
-                }
-            }
+            self.narrow_by_test(leaf, &narrowing, false, parameter_count, arena, &mut inside);
             let narrowed = inside.clone();
-            if let Some(branch) = &when.else_branch {
+            let before = self.conversions_recorded;
+            if connective == Connective::Or && rest {
+                self.record_effect_when(
+                    when,
+                    at + 1,
+                    parameter_count,
+                    depth + 1,
+                    arena,
+                    &mut inside,
+                )?;
+            } else if let Some(branch) = &when.else_branch {
                 self.record_fall_through_calls(
                     &branch.block.value.statements,
                     parameter_count,
@@ -6606,6 +6667,7 @@ impl<'a> Checker<'a> {
                     &mut inside,
                 )?;
             }
+            self.recorded_arm((condition, at, Part::Else), before);
             found.extend((0..kept).filter(|&i| inside[i] != narrowed[i]));
             found.sort_unstable();
             found.dedup();
@@ -6624,7 +6686,7 @@ impl<'a> Checker<'a> {
                     return None;
                 }
                 arena.truncate(start);
-                self.conversions_recorded = saved.0;
+                self.rewind_conversions(saved.0);
                 self.recording_folds.truncate(saved.1);
                 changed = found;
                 continue;
@@ -7491,6 +7553,7 @@ impl<'a> Checker<'a> {
                     let locals = scope.len();
                     let counter = push_integer(arena, binder.span_id, number);
                     scope.push((binder.value.as_str(), counter));
+                    let before = self.conversions_recorded;
                     self.record_for_pass(
                         body,
                         exits,
@@ -7502,6 +7565,8 @@ impl<'a> Checker<'a> {
                         scope,
                     )?;
                     scope.truncate(locals);
+                    let pass = usize::try_from((number - low).as_u64()).ok()?;
+                    self.recorded_arm((body.span_id, pass, Part::Then), before);
                     if number == high {
                         break;
                     }
@@ -7521,7 +7586,7 @@ impl<'a> Checker<'a> {
         // those standing for the value carried in.
         let outer = scope.clone();
         let mark = arena.len();
-        let saved = (self.conversions_recorded, self.recording_effects);
+        let saved = (self.conversion_mark(), self.recording_effects);
         let counter = push(
             arena,
             binder.span_id,
@@ -7544,7 +7609,8 @@ impl<'a> Checker<'a> {
             .collect();
         arena.truncate(mark);
         *scope = outer.clone();
-        (self.conversions_recorded, self.recording_effects) = saved;
+        self.rewind_conversions(saved.0);
+        self.recording_effects = saved.1;
         probed?;
 
         let body_start = arena.len();
@@ -7678,14 +7744,15 @@ impl<'a> Checker<'a> {
         // standing for the value carried in.
         let outer = scope.clone();
         let mark = arena.len();
-        let saved = (self.conversions_recorded, self.recording_effects);
+        let saved = (self.conversion_mark(), self.recording_effects);
         let probed = self.record_loop_body(body, parameter_count, depth, arena, scope);
         let changed: Vec<usize> = (0..outer.len())
             .filter(|index| scope.get(*index) != outer.get(*index))
             .collect();
         arena.truncate(mark);
         *scope = outer.clone();
-        (self.conversions_recorded, self.recording_effects) = saved;
+        self.rewind_conversions(saved.0);
+        self.recording_effects = saved.1;
         probed?;
 
         // A condition that is false for the values the loop is entered with never runs it.
@@ -7894,7 +7961,7 @@ impl<'a> Checker<'a> {
             upper: None,
         };
         let start = arena.len();
-        let saved = (self.conversions_recorded, self.recording_folds.len());
+        let saved = (self.conversion_mark(), self.recording_folds.len());
         let mut changed: Vec<usize> = Vec::new();
         for pass in 0..2 {
             let then_start = arena.len() as u32;
@@ -7909,7 +7976,7 @@ impl<'a> Checker<'a> {
                     return None;
                 }
                 arena.truncate(start);
-                self.conversions_recorded = saved.0;
+                self.rewind_conversions(saved.0);
                 self.recording_folds.truncate(saved.1);
                 changed = found;
                 continue;

@@ -7,6 +7,11 @@
 //! itself makes a replay choice still multiplies with the other branch's choices; isolating those is a
 //! later step.
 //!
+//! A condition of several comparisons is as many statements, one inside the other: `when a and b
+//! then x else y` is `when a then (when b then x else y) else y`, and `when a or b then x else y`
+//! is `when a then x else (when b then x else y)`. So each comparison is made knowing what the
+//! ones before it told, and the cost stays linear in their number.
+//!
 //! What the join keeps: a local both branches left alone, and for one either branch changed, what
 //! the two ends hold joined. A number either branch wrote, a local, a field at any depth of the
 //! records a local holds or an element of an array, becomes a fresh number spanning both values;
@@ -26,6 +31,7 @@
 use super::*;
 use aggregates::{EvalTask, Owner};
 use loans::{Loan, LoanRef};
+use skipped_arms::Part;
 use sums::ValidationState;
 
 /// The state a join carries from the branch point to its end.
@@ -41,6 +47,21 @@ pub(super) struct JoinFrame<'a> {
     fails: bool,
     /// The locals that ended at the end of the then-block, nothing after the `when` reading them.
     retired: Vec<usize>,
+    /// Which comparison of the condition this joins on, and how the condition combines them.
+    leaf: usize,
+    connective: guards::Connective,
+    last: bool,
+}
+
+impl<'a> JoinFrame<'a> {
+    /// The rest of the condition, as a `when` of its own inside a branch of this one.
+    fn next_comparison(&self) -> EvalTask<'a> {
+        let stage = guards::GuardStage {
+            leaf: self.leaf + 1,
+            visited: false,
+        };
+        EvalTask::Join(self.when, self.when.when_keyword, stage)
+    }
 }
 
 impl<'a> Checker<'a> {
@@ -48,18 +69,26 @@ impl<'a> Checker<'a> {
         &mut self,
         when: &'a WhenStatement,
         span: SpanId,
-        expected: Option<SourceType>,
-        visited: bool,
+        stage: guards::GuardStage,
         pending: &mut Vec<EvalTask<'a>>,
         values: &mut Vec<Value>,
     ) -> Result<()> {
-        let (_, leaves) =
+        let (connective, leaves) =
             guards::conditions(&when.condition).ok_or(SourceCheckError::Unsupported)?;
-        let [leaf] = leaves[..] else {
-            return Err(SourceCheckError::Unsupported);
-        };
+        let leaf = leaves[stage.leaf];
         let relation = leaf.relation;
-        if !visited {
+        let visited = guards::GuardStage {
+            visited: true,
+            ..stage
+        };
+        if !stage.visited && stage.leaf > 0 {
+            self.charge(3)?;
+            pending.push(EvalTask::Join(when, span, visited));
+            leaf.operands(pending);
+            return Ok(());
+        }
+        let condition = when.condition.span_id;
+        if !stage.visited {
             let blocks = std::iter::once(&when.then_block)
                 .chain(when.else_branch.iter().map(|branch| &branch.block));
             for block in blocks {
@@ -84,7 +113,7 @@ impl<'a> Checker<'a> {
             }
             self.condition_syntax(&when.condition)?;
             self.charge(3)?;
-            pending.push(EvalTask::Join(when, span, expected, true));
+            pending.push(EvalTask::Join(when, span, visited));
             leaf.operands(pending);
             return Ok(());
         }
@@ -110,6 +139,10 @@ impl<'a> Checker<'a> {
             ),
             None => (true, true),
         };
+        self.skipped_arms.visit(condition, stage.leaf);
+        for (part, runs) in [(Part::Then, holds), (Part::Else, fails)] {
+            self.skipped_arms.note((condition, stage.leaf, part), runs);
+        }
         let before = self.validation_state()?;
         let frame = JoinFrame {
             when,
@@ -119,12 +152,21 @@ impl<'a> Checker<'a> {
             test,
             fails,
             retired: Vec::new(),
+            leaf: stage.leaf,
+            connective,
+            last: stage.leaf + 1 == leaves.len(),
         };
         if holds {
             if let Some((relation, left, right)) = test {
                 self.assume_relation(relation, left, right)?;
             }
+            let next = (connective == guards::Connective::And && !frame.last)
+                .then(|| frame.next_comparison());
             pending.push(EvalTask::JoinThen(Box::new(frame)));
+            if let Some(next) = next {
+                pending.push(next);
+                return Ok(());
+            }
             self.statement_tasks(
                 when.then_block.span_id,
                 &when.then_block.value.statements,
@@ -165,7 +207,13 @@ impl<'a> Checker<'a> {
             self.assume_relation(relation.negate(), left, right)?;
         }
         let when = frame.when;
+        let next = (frame.connective == guards::Connective::Or && !frame.last)
+            .then(|| frame.next_comparison());
         pending.push(EvalTask::JoinElse(Box::new(frame)));
+        if let Some(next) = next {
+            pending.push(next);
+            return Ok(());
+        }
         if let Some(branch) = &when.else_branch {
             self.statement_tasks(
                 branch.block.span_id,

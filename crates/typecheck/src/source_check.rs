@@ -58,6 +58,7 @@ mod schema_annotations;
 mod schema_syntax;
 mod schema_validation;
 mod sequences;
+mod skipped_arms;
 mod state;
 mod summaries;
 mod sums;
@@ -571,7 +572,9 @@ struct Checker<'a> {
     /// run: only what no world ran is reported as never running.
     reached: Vec<SpanId>,
     unreached: Vec<(SpanId, String)>,
-    unmatched_recording: Option<(CheckedSourceBody, u32)>,
+    unmatched_recording: Option<(CheckedSourceBody, u32, skipped_arms::Recorded)>,
+    /// The branches proved never to run, whose conversions only the recording holds.
+    skipped_arms: skipped_arms::SkippedArms,
     /// The result type of the function being recorded, which types its returned values.
     recording_result: Option<SourceType>,
     /// Whether the body being recorded reaches an instruction.
@@ -726,6 +729,7 @@ impl<'a> Checker<'a> {
             reached: Vec::new(),
             unreached: Vec::new(),
             unmatched_recording: None,
+            skipped_arms: skipped_arms::SkippedArms::default(),
             recording_result: None,
             recording_effects: false,
             recording_mutated: Vec::new(),
@@ -1021,6 +1025,7 @@ impl<'a> Checker<'a> {
         self.proof.in_copy = self.proof.receiver.is_some() && binding.name.value == "copy";
         self.conversions_checked = 0;
         self.world_sites.clear();
+        self.skipped_arms.begin_world();
         self.implicit_type_parameters(binding)?;
         let checked_parameters = self.function_parameters(binding, parameters_max)?;
         self.open_lengths()?;
@@ -1172,13 +1177,17 @@ impl<'a> Checker<'a> {
         }
         self.proof.names.truncate(parameter_count);
         self.conversions_recorded = 0;
+        self.skipped_arms.begin_recording();
         self.recording_result = if infer {
             returned.map(|actual| actual.ty).or(result)
         } else {
             result
         };
         let recorded = self.record_body(binding, parameter_count);
-        let converted = self.conversions_recorded == self.conversions_checked;
+        let converted = self.conversions_recorded == self.conversions_checked
+            || self.skipped_arms.in_world().is_some_and(|passed_over| {
+                self.conversions_recorded == self.conversions_checked + passed_over
+            });
         // A recorder that declined names its own construct; a count mismatch is only the
         // cause when a body was recorded.
         let declined = recorded.is_none();
@@ -1194,7 +1203,11 @@ impl<'a> Checker<'a> {
         if converted {
             self.body = recorded;
         } else if let Some(body) = recorded {
-            self.unmatched_recording = Some((body, self.conversions_recorded));
+            self.unmatched_recording = Some((
+                body,
+                self.conversions_recorded,
+                self.skipped_arms.recorded(),
+            ));
         }
         // Provenance for whoever consumes the file: why there is no body, and which calls the
         // recorder folded into values. Kept for the last world, as the body is.

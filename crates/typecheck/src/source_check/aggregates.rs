@@ -109,9 +109,9 @@ pub(super) enum EvalTask<'a> {
         usize,
         guards::GuardStage,
     ),
-    /// `when c then ...` whose branches fall through: the statement, its span, the declared
-    /// result and whether the operands of the comparison are evaluated.
-    Join(&'a WhenStatement, SpanId, Option<SourceType>, bool),
+    /// `when c then ...` whose branches fall through: the statement, its span, which comparison of
+    /// the condition is next and whether its operands are evaluated.
+    Join(&'a WhenStatement, SpanId, guards::GuardStage),
     /// The bounds of the domain after `is in`, pushed lower then upper.
     DomainBounds(&'a Expression),
     /// `when subject is Pattern then ... return`: the statement, its span, the declared result,

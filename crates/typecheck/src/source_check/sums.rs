@@ -2150,6 +2150,7 @@ impl<'a> Checker<'a> {
         self.body = None;
         self.conversions_all_worlds = 0;
         self.conversion_events.clear();
+        self.skipped_arms.begin_function();
         self.unmatched_recording = None;
         self.recorded_decline = None;
         self.recorded_folds.clear();
@@ -2207,8 +2208,14 @@ impl<'a> Checker<'a> {
         // A conversion in a branch a world does not take is counted by the world that does: the
         // recording holds every branch, so it matches the worlds together.
         if self.body.is_none()
-            && let Some((body, recorded)) = self.unmatched_recording.take()
-            && recorded == self.conversions_all_worlds
+            && let Some((body, recorded, arms)) = self.unmatched_recording.take()
+            && (recorded == self.conversions_all_worlds
+                || self
+                    .skipped_arms
+                    .in_all_worlds(&arms)
+                    .is_some_and(|passed_over| {
+                        recorded == self.conversions_all_worlds + passed_over
+                    }))
         {
             self.body = Some(body);
             self.recorded_decline = None;
@@ -3892,7 +3899,14 @@ impl<'a> Checker<'a> {
                 }
                 Statement::When(when) if !guards::returns(&when.then_block.value) => {
                     // Both branches fall through: the paths join after the statement.
-                    pending.push(EvalTask::Join(when, statement.span_id, expected, false));
+                    pending.push(EvalTask::Join(
+                        when,
+                        statement.span_id,
+                        guards::GuardStage {
+                            leaf: 0,
+                            visited: false,
+                        },
+                    ));
                 }
                 Statement::When(when) => {
                     // A guard that returns ends the function's path, so it can only start a
@@ -4192,8 +4206,8 @@ impl<'a> Checker<'a> {
                 }
             }
             EvalTask::DomainBounds(domain) => self.domain_bounds_task(domain, values)?,
-            EvalTask::Join(when, span, expected, visited) => {
-                self.join_tasks(when, span, expected, visited, pending, values)?;
+            EvalTask::Join(when, span, stage) => {
+                self.join_tasks(when, span, stage, pending, values)?;
             }
             EvalTask::JoinThen(frame) => self.join_then(*frame, pending)?,
             EvalTask::JoinElse(frame) => self.join_else(*frame)?,

@@ -3,6 +3,7 @@
 use super::*;
 use aggregates::EvalTask;
 use contracts::Constraint;
+use skipped_arms::Part;
 
 /// A finite-range loop whose bounds are being evaluated.
 pub(super) struct RangeFrame<'a> {
@@ -803,8 +804,12 @@ impl<'a> Checker<'a> {
     /// end every resource it made itself.
     fn unrolled_loop(&mut self, frame: &RangeFrame<'a>, first: I256, last: I256) -> Result<()> {
         let names = self.proof.names.len();
+        let body = frame.body.span_id;
         let mut number = first;
+        let mut pass = 0;
+        self.skipped_arms.visit(body, 0);
         loop {
+            self.skipped_arms.note((body, pass, Part::Then), true);
             self.charge(2)?;
             let owners_before = self.proof.owners.len();
             let counter = self.fresh_value(SourceType::Integer {
@@ -815,6 +820,12 @@ impl<'a> Checker<'a> {
             let result = self.loop_body(frame.body)?;
             if self.proof.returned {
                 self.proof.returned_value = Some(result);
+                // Neither a later pass nor what follows the loop is reached on this path.
+                let later = (last - number).as_u64() as usize;
+                for later in pass + 1..=pass + later {
+                    self.skipped_arms.note((body, later, Part::Then), false);
+                }
+                self.skipped_arms.note((body, 0, Part::Else), false);
                 return Ok(());
             }
             if let Some(owner) = result.owner {
@@ -825,8 +836,10 @@ impl<'a> Checker<'a> {
             // Names the pass bound are out of scope; outer names keep what it did to them.
             self.proof.names.truncate(names);
             if number == last {
+                self.skipped_arms.note((body, 0, Part::Else), true);
                 return Ok(());
             }
+            pass += 1;
             number = number
                 .checked_add(I256::ONE)
                 .ok_or(SourceCheckError::Overflow)?;
@@ -917,6 +930,7 @@ impl<'a> Checker<'a> {
         let checked = self.conversions_checked;
         let events = self.conversion_events.len();
         let sites = self.world_sites.clone();
+        let arms = self.skipped_arms.mark();
         // A `return` it runs ends no real path (a trial pass of a loop body that can return).
         let returned = (
             self.proof.returned,
@@ -937,6 +951,7 @@ impl<'a> Checker<'a> {
         self.conversions_checked = checked;
         self.conversion_events.truncate(events);
         self.world_sites = sites;
+        self.skipped_arms.rewind(arms);
         (self.proof.returned, self.proof.returned_value) = (returned.0, returned.1);
         self.proof.result_sources.truncate(returned.2);
         match result {

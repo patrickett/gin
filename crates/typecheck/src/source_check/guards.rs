@@ -15,6 +15,7 @@
 //! is not supported yet.
 use super::*;
 use aggregates::EvalTask;
+use skipped_arms::Part;
 
 /// How the comparisons of a condition combine.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -451,6 +452,41 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// What comparison `leaf` of the `count` of a guard says of the parts of its statement: one it
+    /// decides runs or never does, and one a later comparison decides is left to that.
+    fn note_guard(
+        &mut self,
+        when: &'a WhenStatement,
+        connective: Connective,
+        (leaf, count): (usize, usize),
+        (holds, fails): (bool, bool),
+    ) {
+        let condition = when.condition.span_id;
+        if leaf == 0 {
+            self.skipped_arms.visit(condition, 0);
+        }
+        self.skipped_arms
+            .note((condition, leaf, Part::Operands), true);
+        // The branch every comparison must agree on, and the one any of them can choose.
+        let ((all, agrees), (any, chooses)) = match connective {
+            Connective::And => ((Part::Then, holds), (Part::Else, fails)),
+            Connective::Or => ((Part::Else, fails), (Part::Then, holds)),
+        };
+        let last = leaf + 1 == count;
+        if !agrees || last {
+            self.skipped_arms.note((condition, 0, all), agrees);
+        }
+        if chooses || last {
+            self.skipped_arms.note((condition, 0, any), chooses);
+        }
+        if !agrees {
+            for later in leaf + 1..count {
+                self.skipped_arms
+                    .note((condition, later, Part::Operands), false);
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn guard_tasks(
         &mut self,
@@ -500,6 +536,7 @@ impl<'a> Checker<'a> {
         if fails {
             paths.push(false);
         }
+        self.note_guard(when, connective, (stage.leaf, leaves.len()), (holds, fails));
         // An infeasible side is not checked in this world, as with the value conditional.
         let selected = self.choose(paths.len())?;
         let last = stage.leaf + 1 == leaves.len();
