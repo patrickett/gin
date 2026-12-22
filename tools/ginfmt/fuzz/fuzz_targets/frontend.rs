@@ -33,7 +33,7 @@ fuzz_target!(|data: &[u8]| {
 
     let _ = parser::parse(source);
     if let Ok(formatted) = ginfmt::format(source) {
-        let ordered = ginfmt::with_ordered_imports(source).unwrap();
+        let ordered = ginfmt::with_token_rewrites(source).unwrap();
         ginfmt::verify::check_semantics(&ordered, &formatted).unwrap();
         ginfmt::verify::check_comments(source, &formatted).unwrap();
         let parsed = parser::parse(&formatted).expect("formatter output parse completes");

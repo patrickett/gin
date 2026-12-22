@@ -605,7 +605,11 @@ impl<'a> Checker<'a> {
     /// A function whose last line is `return value` returns the value without the keyword.
     /// The note is on the keyword alone, so an editor can offer to delete just that.
     pub(super) fn note_redundant_return(&mut self, binding: &'a Binding) {
-        if binding.parameters.is_none() {
+        if binding
+            .value
+            .as_ref()
+            .is_none_or(|value| value.operator.value != BindingOperator::Colon)
+        {
             return;
         }
         let Some(Expr::Block(block)) = binding.value.as_ref().map(|value| &value.expression.value)

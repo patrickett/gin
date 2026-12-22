@@ -390,9 +390,8 @@ impl Cursor<'_, '_> {
         if self.current() != Some(Token::Id) {
             return Err(self.error("an attribute must be followed by a has member"));
         }
-        // A member with a parameter list is a method, which `#infix` requires.
-        let method = self.starts_binding_parameters();
-        if infix && !method {
+        // `#infix` takes the receiver and one operand, so it needs a written parameter list.
+        if infix && !self.starts_binding_parameters() {
             return Err(self.error("#infix requires a method with a parameter list"));
         }
         match self.parse_binding(BindingContext::Member)? {
@@ -408,7 +407,7 @@ impl Cursor<'_, '_> {
                 Ok(Attributed::Complete(binding))
             }
             ParsedBinding::Body(mut body) => {
-                if !method {
+                if body.binding.parameters.is_none() {
                     return Err(self.error("an attribute needs a method before an indented body"));
                 }
                 body.binding.attributes = attributes;

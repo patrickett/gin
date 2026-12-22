@@ -105,6 +105,15 @@ impl Cursor<'_, '_> {
             self.parse_expression()?
         };
         let end = expression.span_id;
+        // Code given a function type takes its parameters from that type, not from the header.
+        let typed_code = matches!(&expression.value, Expr::Cast { target, .. }
+            if matches!(target.value, Expr::FunctionType { .. }));
+        let implied = binding.parameters.as_ref().is_some_and(|parameters| {
+            self.spans.get(parameters.span_id).is_empty()
+        });
+        if typed_code && implied {
+            binding.parameters = None;
+        }
         binding.value = Some(BindingValue {
             operator,
             expression,
@@ -127,8 +136,14 @@ impl Cursor<'_, '_> {
     pub(crate) fn parse_binding_header(&mut self, context: BindingContext) -> ParseResult<Binding> {
         let has_parameters = self.starts_binding_parameters();
         let name = self.parse_name()?;
+        let implied = !has_parameters
+            && context == BindingContext::Member
+            && self.header_has_colon();
         let parameters = if has_parameters {
             Some(self.parse_parameters(true)?)
+        } else if implied {
+            // A member with a `:` body is a method: `name:` is `name():`.
+            Some(Spanned::new(Vec::new(), self.missing_span()))
         } else {
             None
         };
@@ -172,6 +187,26 @@ impl Cursor<'_, '_> {
             extra_results,
             value: None,
         })
+    }
+
+    /// Whether the rest of this header ends in `:` (not `:=`).
+    fn header_has_colon(&self) -> bool {
+        let mut at = self.position;
+        while let Some(token) = self.tokens.get(at) {
+            match token.value {
+                Token::Colon => return true,
+                Token::ColonEq | Token::Newline | Token::Indent | Token::Dedent => return false,
+                Token::ParenOpen | Token::BracketOpen | Token::CurlyOpen => {
+                    match self.parenthesis_closes[at] {
+                        Some(close) => at = close,
+                        None => return false,
+                    }
+                }
+                _ => {}
+            }
+            at += 1;
+        }
+        false
     }
 
     fn starts_result_binder(&self) -> bool {

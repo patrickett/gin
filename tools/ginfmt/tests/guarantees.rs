@@ -140,7 +140,7 @@ fn a_control_a_printer_that_grows_its_output_is_not_idempotent() {
 #[test]
 fn b_formatted_source_has_the_same_ast_ignoring_spans_and_trivia() {
     for input in corpus() {
-        let ordered = ginfmt::with_ordered_imports(&input.text).unwrap();
+        let ordered = ginfmt::with_token_rewrites(&input.text).unwrap();
         check_semantics(&ordered, &fmt(&input.text))
             .unwrap_or_else(|e| panic!("{}: {e}", input.name));
     }
@@ -183,7 +183,7 @@ fn b_control_a_printer_that_breaks_the_syntax_is_rejected() {
 #[test]
 fn c_comments_are_neither_lost_nor_reordered_nor_moved_among_the_code() {
     for input in corpus() {
-        let ordered = ginfmt::with_ordered_imports(&input.text).unwrap();
+        let ordered = ginfmt::with_token_rewrites(&input.text).unwrap();
         check_comments(&ordered, &fmt(&input.text))
             .unwrap_or_else(|e| panic!("{}: {e}", input.name));
     }

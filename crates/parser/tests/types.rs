@@ -108,8 +108,8 @@ Factory(element, capacity Count) has
     let TypeMember::Binding(size) = &members(&file, 0)[3].value else {
         panic!("written member initializer");
     };
-    assert!(size.parameters.is_none());
-    assert!(size.value.is_some());
+    assert!(size.parameters.as_ref().unwrap().value.is_empty());
+    assert!(size.value.is_some(), "a member with a body is a method");
 }
 
 #[test]

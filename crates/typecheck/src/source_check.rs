@@ -798,7 +798,10 @@ impl<'a> Checker<'a> {
     fn binding_spans(&mut self, binding: &'a Binding, parent: SpanId) -> Result<()> {
         self.name(&binding.name)?;
         self.child(parent, binding.name.span_id)?;
-        if let Some(parameters) = &binding.parameters {
+        // A method written without `()` has a parameter list with no text.
+        if let Some(parameters) = &binding.parameters
+            && !self.span_of(parameters.span_id).is_empty()
+        {
             self.child(parent, parameters.span_id)?;
         }
         if let Some(annotation) = &binding.annotation {
@@ -1373,7 +1376,9 @@ impl<'a> Checker<'a> {
         let Some(parameters) = declared else {
             return Ok(Vec::new());
         };
-        self.span(parameters.span_id)?;
+        if !self.span_of(parameters.span_id).is_empty() {
+            self.span(parameters.span_id)?;
+        }
         self.charge(parameters.value.len())?;
         if parameters.value.len() > parameters_max as usize {
             return Err(SourceCheckError::Budget);

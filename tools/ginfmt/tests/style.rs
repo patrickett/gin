@@ -473,3 +473,17 @@ fn a_value_taken_apart_with_is_keeps_its_pattern() {
 fn an_empty_member_list_is_written_as_unit() {
     becomes("Player   has  (  )\n", "Player has ()\n");
 }
+
+#[test]
+fn empty_parentheses_are_dropped_where_the_name_alone_declares_the_same_function() {
+    becomes(
+        "five() Int: 5\n\nBox has\n    nine() Int:\n        9\n",
+        "five Int: 5\n\nBox has\n    nine Int:\n        9\n",
+    );
+    becomes("five( )in 0 to 9:5\n", "five in 0 to 9: 5\n");
+    // A requirement without a body would read as a field, and `:=` as a constant.
+    same("Bounded has\n    min() Self\n");
+    same("five() := 5\n");
+    same("#unchecked\nraw() Int: 5\n");
+    same("run: five()\n");
+}

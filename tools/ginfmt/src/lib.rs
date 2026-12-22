@@ -2,10 +2,11 @@
 //!
 //! Only `lexer`, `parser` and `ast` are used. A file is formatted only
 //! when it parses without flaws, and the result is checked before it is returned: it must
-//! parse, to the same tree and the same spelling (imports apart, which are put in order), keep every comment where it was among the
+//! parse, to the same tree and the same spelling (imports apart, which are put in order, and redundant `()`, which are dropped), keep every comment where it was among the
 //! code, and format to itself.
 
 mod imports;
+mod parens;
 pub(crate) mod print;
 mod scan;
 mod wrap;
@@ -69,7 +70,7 @@ fn parse(source: &str) -> Result<ast::SourceFile, FormatError> {
 
 /// Print without verifying. Exposed for tests of the guarantees.
 pub fn print_unverified(source: &str, options: Options) -> Result<String, FormatError> {
-    let (source, file) = ordered(source)?;
+    let (source, file) = rewritten(source)?;
     Ok(print::print(&source, &file, options))
 }
 
@@ -98,8 +99,15 @@ pub fn format_detailed(source: &str, options: Options) -> Result<(String, bool),
     }
 }
 
-/// The source with its imports in order, parsed. The one change made to the tree: the same
-/// names must be imported from the same places, and nothing else may differ.
+/// The source as the printer takes it: imports in order and redundant `()` gone, parsed.
+/// These are the only changes made to the tokens.
+fn rewritten(source: &str) -> Result<(String, ast::SourceFile), FormatError> {
+    let (source, file) = ordered(source)?;
+    Ok(parens::strip(&source, &file).unwrap_or((source, file)))
+}
+
+/// The source with its imports in order, parsed: the same names must be imported from the
+/// same places, and nothing else may differ.
 fn ordered(source: &str) -> Result<(String, ast::SourceFile), FormatError> {
     let file = parse(source)?;
     let sorted = imports::sort(source, &file);
@@ -120,13 +128,13 @@ fn ordered(source: &str) -> Result<(String, ast::SourceFile), FormatError> {
     Ok((sorted, after))
 }
 
-/// `source` with its imports in the order `format` gives them, for comparing with its output.
-pub fn with_ordered_imports(source: &str) -> Result<String, FormatError> {
-    ordered(source).map(|(text, _)| text)
+/// `source` with the changes `format` makes to its tokens, for comparing with its output.
+pub fn with_token_rewrites(source: &str) -> Result<String, FormatError> {
+    rewritten(source).map(|(text, _)| text)
 }
 
 fn verified(source: &str, options: Options) -> Result<String, FormatError> {
-    let (source, first) = ordered(source)?;
+    let (source, first) = rewritten(source)?;
     let source = source.as_str();
     let output = print::print(source, &first, options);
     if output == source {

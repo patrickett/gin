@@ -70,7 +70,6 @@ fn unsupported_attachments_are_diagnosed() {
         "Thing has\n    #inline(arg)\n    value Int\n",
         "Thing has\n    #phantom\n    value Int\n",
         "Thing has\n    #inline\n    receiver.field Int\n",
-        "Thing has\n    #inline\n    value Int:\n        return 1\n",
     ] {
         let output = parser::parse(source).unwrap();
         assert!(output.has_errors(), "{source}");

@@ -105,10 +105,7 @@ fn source_ownership_markers_and_initialization_metadata_remain_separate() {
             panic!("written initialization metadata");
         };
         assert_eq!(initialized.name.value, "initialized");
-        assert!(matches!(
-            initialized.annotation.as_ref().unwrap().value,
-            Annotation::Refined { .. }
-        ));
+        assert!(initialized.parameters.is_some());
         let value = &initialized.value.as_ref().unwrap().expression;
         assert_eq!(file.span_table.get(value.span_id).extract(&source), count);
         let own = file.node_at_offset(source.find("own").unwrap()).unwrap();
