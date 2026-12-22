@@ -42,7 +42,7 @@ fn an_arm_carries_a_guard_after_its_pattern() {
     let guard = first.guard.as_ref().expect("guard");
     assert_eq!(text(guard.and_keyword), "and");
     assert_eq!(text(guard.condition.span_id), "count.as_num = 1");
-    assert_eq!(text(first.then_keyword), "then");
+    assert_eq!(text(first.then_keyword.expect("then")), "then");
     assert_eq!(text(first.body.span_id), "Interrupted");
     assert!(matches!(first.pattern.value, MatchPattern::Variant(_)));
     assert_eq!(

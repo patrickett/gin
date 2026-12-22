@@ -105,14 +105,14 @@ branched(n in 0 to 9) in 0 to 99:
     y: Cell(n: n)
     h ref Cell := y
     b in 0 to 9: 0
-    when n > 4 then
+    when n > 4
         b :: look(h)
     b * 10 + eat(y)
 
 returned(n in 0 to 9) in 0 to 18:
     y: Cell(n: n)
     h ref Cell := y
-    when n > 5 then
+    when n > 5
         return eat(y)
     a := look(h)
     a + eat(y)

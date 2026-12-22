@@ -98,14 +98,14 @@ fn a_value_known_exactly_is_a_known_fact_not_an_interval() {
 #[test]
 fn a_hole_carries_the_guards_taken_to_reach_it() {
     let facts =
-        hole_facts("f(n in 0 to 9) in 0 to 9:\n    when n < 5 then return 1\n    return #todo\n");
+        hole_facts("f(n in 0 to 9) in 0 to 9:\n    when n < 5 return 1\n    return #todo\n");
     assert_eq!(facts, vec![interval("n", 5, 9)]);
 }
 
 #[test]
 fn a_hole_carries_relations_between_names() {
     let facts = hole_facts(
-        "f(n in 0 to 9, m in 0 to 9) in 0 to 9:\n    when n < m then\n        return #todo\n    return 1\n",
+        "f(n in 0 to 9, m in 0 to 9) in 0 to 9:\n    when n < m\n        return #todo\n    return 1\n",
     );
     assert!(facts.contains(&interval("n", 0, 8)), "{facts:?}");
     assert!(facts.contains(&interval("m", 1, 9)), "{facts:?}");

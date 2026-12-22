@@ -129,7 +129,7 @@ fn a_view_goes_where_a_fixed_length_array_is_expected_when_its_length_is_proved(
         assert_eq!(part(fixed, body), Ok(()), "{body}");
     }
     let counted = "f(table mut [Byte; 8], n in 0 to 8) Byte";
-    let guarded = "    when n = 4 then front(table.[0; n])\n";
+    let guarded = "    when n = 4\n        front(table.[0; n])\n";
     assert_eq!(part(counted, guarded), Ok(()));
 }
 

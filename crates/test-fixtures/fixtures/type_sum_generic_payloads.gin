@@ -27,7 +27,7 @@ Attempt(element) has
 Holder has
     reserve(self mut, element, value element, c Count(element)) Attempt(element):
         count is in Count(element): c
-        when count = 0 then
+        when count = 0
             return Failed(Empty)
         block Block(element): Block(value: value, count: count as Count(element))
         return block

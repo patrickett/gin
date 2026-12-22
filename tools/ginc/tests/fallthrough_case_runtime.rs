@@ -26,7 +26,7 @@ Cell has
     value in 0 to 9
 
 make(n in 0 to 9) .Both(first Cell, second Cell) or .Neither:
-    when n > 5 then
+    when n > 5
         return .Neither
     return .Both(first: Cell(value: n), second: Cell(value: 9))
 

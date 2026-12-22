@@ -108,6 +108,7 @@ impl Cursor<'_, '_> {
             self.current(),
             None | Some(
                 Token::Then
+                    | Token::Return
                     | Token::Newline
                     | Token::Dedent
                     | Token::Do
@@ -679,7 +680,7 @@ impl Cursor<'_, '_> {
                     }
                     binder_required = false;
                 }
-                None | Some(Token::Then | Token::ColonEq | Token::Dedent) => break,
+                None | Some(Token::Then | Token::Return | Token::ColonEq | Token::Dedent) => break,
                 _ => {
                     return Err(self.error(
                         "expected a flat pattern binder or ','; nested patterns are unsupported",

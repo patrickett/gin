@@ -231,9 +231,9 @@ fn sum_cases_support_nested_expression_and_indented_block_arms() {
         "{SIMPLE}
 rebuild(element Type, slot Slot(element)) Slot(element):
     return when slot is
-        .Empty then
+        .Empty
             return .Empty
-        .Full(value) then
+        .Full(value)
             saved: value
             again Slot(element): .Full(saved)
             return when again is
@@ -326,7 +326,7 @@ Choice is .Empty or .Number(Number)
 read(choice Choice) out in 0 to 16 where out >= 0:
     return when choice is
         .Empty then 0
-        .Number(number) then
+        .Number(number)
             number is Number(value)
             return value
 ";
@@ -570,7 +570,7 @@ rebuild(element Type, slot Slot(element)) Slot(element):
     let Expr::Match(case) = &mut ret.value.as_mut().unwrap().value else {
         panic!("case expression");
     };
-    case.arms.value[0].then_keyword = case.when_keyword;
+    case.arms.value[0].then_keyword = Some(case.when_keyword);
     let before = source.clone();
     let result = std::panic::catch_unwind(|| {
         check_module("example.manual", &source, &[], Limits::default())

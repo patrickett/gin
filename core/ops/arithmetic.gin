@@ -40,12 +40,12 @@ Div has
     divide(self, rhs Self) Self or ArithmeticFailure:
         a in domain of Self: self
         b in domain of Self: rhs
-        when b < 0 then
+        when b < 0
             quotient: a / b
             return when quotient is in domain of Self
                 then quotient as Self
                 else ArithmeticFailure.Overflow
-        when b = 0 then return ArithmeticFailure.DivideByZero
+        when b = 0 return ArithmeticFailure.DivideByZero
         quotient: a / b
         when quotient is in domain of Self
             then quotient as Self
@@ -57,12 +57,12 @@ Rem has
     remainder(self, rhs Self) Self or ArithmeticFailure:
         a in domain of Self: self
         b in domain of Self: rhs
-        when b < 0 then
+        when b < 0
             remainder: a % b
             return when remainder is in domain of Self
                 then remainder as Self
                 else ArithmeticFailure.Overflow
-        when b = 0 then return ArithmeticFailure.DivideByZero
+        when b = 0 return ArithmeticFailure.DivideByZero
         remainder: a % b
         when remainder is in domain of Self
             then remainder as Self

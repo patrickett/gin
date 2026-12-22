@@ -12,14 +12,14 @@ fn check(text: &str) -> Result<CheckedSourceModule, SourceCheckError> {
 
 #[test]
 fn a_guard_that_returns_checks() {
-    let checked = check("f(n in 0 to 9) in 0 to 9:\n    when n < 2 then return 0\n    return n\n");
+    let checked = check("f(n in 0 to 9) in 0 to 9:\n    when n < 2 return 0\n    return n\n");
     assert!(checked.is_ok(), "{:?}", checked.err());
 }
 
 /// The rest of the body knows the guard failed: `n >= 2`, so `n - 2` stays inside `0 to 7`.
 #[test]
 fn the_negated_guard_holds_after_it() {
-    let source = "f(n in 0 to 9) in 0 to 7:\n    when n < 2 then return 0\n    return n - 2\n";
+    let source = "f(n in 0 to 9) in 0 to 7:\n    when n < 2 return 0\n    return n - 2\n";
     let checked = check(source);
     assert!(checked.is_ok(), "{:?}", checked.err());
 }
@@ -33,7 +33,7 @@ fn without_the_guard_the_same_subtraction_is_refused() {
 /// The comparison holds inside the block: `n > 5` makes `n - 5` at least 1 and at most 4.
 #[test]
 fn the_guard_holds_inside_its_block() {
-    let source = "f(n in 0 to 9) in 0 to 4:\n    when n > 5 then return n - 5\n    return 0\n";
+    let source = "f(n in 0 to 9) in 0 to 4:\n    when n > 5 return n - 5\n    return 0\n";
     let checked = check(source);
     assert!(checked.is_ok(), "{:?}", checked.err());
 }
@@ -41,21 +41,20 @@ fn the_guard_holds_inside_its_block() {
 #[test]
 fn a_returned_value_outside_the_result_domain_is_refused() {
     assert!(
-        check("f(n in 0 to 9) in 0 to 9:\n    when n > 5 then return n + 10\n    return n\n")
-            .is_err()
+        check("f(n in 0 to 9) in 0 to 9:\n    when n > 5 return n + 10\n    return n\n").is_err()
     );
 }
 
 #[test]
 fn the_block_may_bind_before_it_returns() {
-    let source = "f(n in 0 to 9) in 0 to 9:\n    when n < 2 then\n        base: n + 1\n        return base\n    return n\n";
+    let source = "f(n in 0 to 9) in 0 to 9:\n    when n < 2\n        base: n + 1\n        return base\n    return n\n";
     let checked = check(source);
     assert!(checked.is_ok(), "{:?}", checked.err());
 }
 
 #[test]
 fn a_bad_statement_before_the_return_is_refused() {
-    let source = "f(n in 0 to 9) in 0 to 9:\n    when n < 2 then\n        base in 0 to 9: n + 100\n        return 0\n    return n\n";
+    let source = "f(n in 0 to 9) in 0 to 9:\n    when n < 2\n        base in 0 to 9: n + 100\n        return 0\n    return n\n";
     assert!(check(source).is_err());
 }
 
@@ -63,9 +62,9 @@ fn a_bad_statement_before_the_return_is_refused() {
 fn several_guards_each_narrow_what_follows() {
     let source = "\
 f(n in 0 to 9) in 0 to 3:
-    when n < 3 then return 0
-    when n < 6 then return 1
-    when n < 9 then return 2
+    when n < 3 return 0
+    when n < 6 return 1
+    when n < 9 return 2
     return n - 6
 ";
     let checked = check(source);
@@ -77,7 +76,7 @@ f(n in 0 to 9) in 0 to 3:
 fn many_guards_stay_linear() {
     let mut source = String::from("f(n in 0 to 99) in 0 to 99:\n");
     for bound in 0..40 {
-        source.push_str(&format!("    when n = {bound} then return {bound}\n"));
+        source.push_str(&format!("    when n = {bound} return {bound}\n"));
     }
     source.push_str("    return n\n");
     let checked = check(&source);
@@ -87,21 +86,22 @@ fn many_guards_stay_linear() {
 #[test]
 fn a_guard_with_nothing_after_it_is_not_yet_supported() {
     assert!(matches!(
-        check("f(n in 0 to 9) in 0 to 9:\n    when n < 2 then return 0\n"),
+        check("f(n in 0 to 9) in 0 to 9:\n    when n < 2 return 0\n"),
         Err(SourceCheckError::Unsupported)
     ));
 }
 
 #[test]
 fn a_guard_with_an_else_is_not_yet_supported() {
-    let source = "f(n in 0 to 9) in 0 to 9:\n    when n < 2 then\n        return 0\n    else\n        return 1\n    return n\n";
+    let source = "f(n in 0 to 9) in 0 to 9:\n    when n < 2\n        return 0\n    else\n        return 1\n    return n\n";
     assert!(matches!(check(source), Err(SourceCheckError::Unsupported)));
 }
 
 /// A block that falls through is a join (fall_through_joins.rs), not a guard.
 #[test]
 fn a_block_that_falls_through_is_a_join_not_a_guard() {
-    let source = "f(n in 0 to 9) in 0 to 9:\n    m: n\n    when n < 2 then m :: 5\n    return m\n";
+    let source =
+        "f(n in 0 to 9) in 0 to 9:\n    m: n\n    when n < 2\n        m :: 5\n    return m\n";
     assert!(check(source).is_ok());
 }
 
@@ -118,7 +118,7 @@ fn recorded(text: &str, function: &str) -> Option<Vec<typecheck::CheckedSourceBo
 #[test]
 fn a_guard_is_recorded_as_a_select() {
     let kinds = recorded(
-        "f(n in 0 to 9) in 0 to 9:\n    when n < 2 then return 0\n    return n\n",
+        "f(n in 0 to 9) in 0 to 9:\n    when n < 2 return 0\n    return n\n",
         "f",
     )
     .expect("the body is recorded");
@@ -135,7 +135,7 @@ fn a_guard_is_recorded_as_a_select() {
 #[test]
 fn a_value_proved_by_the_guard_is_still_recorded() {
     let kinds = recorded(
-        "f(n in 0 to 9) in 0 to 7:\n    when n < 2 then return 0\n    return n - 2\n",
+        "f(n in 0 to 9) in 0 to 7:\n    when n < 2 return 0\n    return n - 2\n",
         "f",
     );
     assert!(kinds.is_some(), "the body was not recorded");
@@ -144,7 +144,7 @@ fn a_value_proved_by_the_guard_is_still_recorded() {
 /// A call with known arguments folds the whole guard away.
 #[test]
 fn a_known_call_folds_through_the_guard() {
-    let text = "f(n in 0 to 9) in 0 to 9:\n    when n < 2 then return 7\n    return n\n\ng() in 0 to 9:\n    return f(1)\n\nh() in 0 to 9:\n    return f(5)\n";
+    let text = "f(n in 0 to 9) in 0 to 9:\n    when n < 2 return 7\n    return n\n\ng() in 0 to 9:\n    return f(1)\n\nh() in 0 to 9:\n    return f(5)\n";
     let module = check(text).expect("checks");
     let file = module.checked();
     for (name, expected) in [("g", 7), ("h", 5)] {
@@ -171,8 +171,7 @@ fn a_known_call_folds_through_the_guard() {
 /// `a or b`: when it fails both comparisons failed, so `n` lies in `2 to 7`.
 #[test]
 fn a_failed_or_negates_every_comparison() {
-    let source =
-        "f(n in 0 to 9) in 0 to 5:\n    when n < 2 or n > 7 then return 0\n    return n - 2\n";
+    let source = "f(n in 0 to 9) in 0 to 5:\n    when n < 2 or n > 7 return 0\n    return n - 2\n";
     let checked = check(source);
     assert!(checked.is_ok(), "{:?}", checked.err());
 }
@@ -180,15 +179,14 @@ fn a_failed_or_negates_every_comparison() {
 /// Negative control: only one comparison failing leaves `n - 2` open to negatives.
 #[test]
 fn one_comparison_alone_is_not_enough_after_an_or() {
-    let source = "f(n in 0 to 9) in 0 to 5:\n    when n < 2 then return 0\n    return n - 2\n";
+    let source = "f(n in 0 to 9) in 0 to 5:\n    when n < 2 return 0\n    return n - 2\n";
     assert!(check(source).is_err());
 }
 
 /// `a and b`: inside the block both held, so `n` lies in `3 to 5`.
 #[test]
 fn an_and_assumes_every_comparison_inside_its_block() {
-    let source =
-        "f(n in 0 to 9) in 0 to 2:\n    when n > 2 and n < 6 then return n - 3\n    return 0\n";
+    let source = "f(n in 0 to 9) in 0 to 2:\n    when n > 2 and n < 6 return n - 3\n    return 0\n";
     let checked = check(source);
     assert!(checked.is_ok(), "{:?}", checked.err());
 }
@@ -196,14 +194,14 @@ fn an_and_assumes_every_comparison_inside_its_block() {
 /// Soundness: after a failed `and` either comparison may have failed, so no fact is gained.
 #[test]
 fn a_failed_and_gains_no_fact() {
-    let source =
-        "f(n in 0 to 9) in 0 to 6:\n    when n > 2 and n < 6 then return 0\n    return n - 3\n";
+    let source = "f(n in 0 to 9) in 0 to 6:\n    when n > 2 and n < 6 return 0\n    return n - 3\n";
     assert!(check(source).is_err());
 }
 
 #[test]
 fn mixing_and_with_or_is_not_yet_supported() {
-    let source = "f(n in 0 to 9) in 0 to 9:\n    when n < 2 or n > 7 and n < 9 then return 0\n    return n\n";
+    let source =
+        "f(n in 0 to 9) in 0 to 9:\n    when n < 2 or n > 7 and n < 9 return 0\n    return n\n";
     assert!(matches!(check(source), Err(SourceCheckError::Unsupported)));
 }
 
@@ -212,7 +210,7 @@ fn mixing_and_with_or_is_not_yet_supported() {
 fn a_long_or_stays_linear() {
     let terms: Vec<String> = (0..20).map(|k| format!("n = {}", k * 2)).collect();
     let source = format!(
-        "f(n in 0 to 99) in 0 to 99:\n    when {} then return 0\n    return n\n",
+        "f(n in 0 to 99) in 0 to 99:\n    when {} return 0\n    return n\n",
         terms.join(" or ")
     );
     let checked = check(&source);
@@ -223,9 +221,7 @@ fn a_long_or_stays_linear() {
 fn and_and_or_conditions_are_recorded() {
     for condition in ["n < 2 or n > 7", "n > 2 and n < 6"] {
         let kinds = recorded(
-            &format!(
-                "f(n in 0 to 9) in 0 to 9:\n    when {condition} then return 0\n    return n\n"
-            ),
+            &format!("f(n in 0 to 9) in 0 to 9:\n    when {condition} return 0\n    return n\n"),
             "f",
         )
         .expect("the body is recorded");

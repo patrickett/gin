@@ -279,7 +279,9 @@ impl<'syntax> Lookup<'syntax> {
                 self.add(index, Kind::WhenKeyword, chain.when_keyword);
                 for arm in &chain.arms {
                     self.expression(index, &arm.value.condition);
-                    self.add(index, Kind::ThenKeyword, arm.value.then_keyword);
+                    if let Some(then) = arm.value.then_keyword {
+                        self.add(index, Kind::ThenKeyword, then);
+                    }
                     self.expression(index, &arm.value.value);
                 }
                 self.add(index, Kind::ElseKeyword, chain.else_keyword);
@@ -300,7 +302,9 @@ impl<'syntax> Lookup<'syntax> {
                     self.add(index, Kind::AndKeyword, guard.and_keyword);
                     self.expression(index, &guard.condition);
                 }
-                self.add(index, Kind::ThenKeyword, arm.value.then_keyword);
+                if let Some(then) = arm.value.then_keyword {
+                    self.add(index, Kind::ThenKeyword, then);
+                }
                 self.expression(index, &arm.value.body);
             }
             Kind::PatternBinderList(pattern) => {

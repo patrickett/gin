@@ -70,7 +70,7 @@ fn go(body: &str) -> String {
 fn scoped(body: &str) -> String {
     let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
     format!(
-        "{HOLDER}go(flag in 0 to 1):\n  h: Holder(cell: Cell(x: 3))\n  g: Holder(cell: Cell(x: 4))\n  when flag = 0 then\n{inner}  eat(h)\n  eat(g)\n  return\n"
+        "{HOLDER}go(flag in 0 to 1):\n  h: Holder(cell: Cell(x: 3))\n  g: Holder(cell: Cell(x: 4))\n  when flag = 0\n{inner}  eat(h)\n  eat(g)\n  return\n"
     )
 }
 
@@ -153,7 +153,7 @@ eat(o Owner):
 fn with_owner(body: &str) -> String {
     let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
     format!(
-        "{VIEWS}go(flag in 0 to 1):\n  o: Owner(cell: Cell(x: 3))\n  when flag = 0 then\n{inner}  eat(o)\n  return\n"
+        "{VIEWS}go(flag in 0 to 1):\n  o: Owner(cell: Cell(x: 3))\n  when flag = 0\n{inner}  eat(o)\n  return\n"
     )
 }
 
@@ -195,7 +195,7 @@ eat(h Holder):
 fn with_opaque(body: &str) -> String {
     let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
     format!(
-        "{OPAQUE}go(flag in 0 to 1):\n  h: Holder(cell: Cell(x: 3))\n  when flag = 0 then\n{inner}  eat(h)\n  return\n"
+        "{OPAQUE}go(flag in 0 to 1):\n  h: Holder(cell: Cell(x: 3))\n  when flag = 0\n{inner}  eat(h)\n  return\n"
     )
 }
 
@@ -230,7 +230,7 @@ fn an_imported_function_keeps_its_result_sources() {
         let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
         module(
             "client",
-            &format!("lib.cells use Cell, Holder, peek, bump, eat\ngo(flag in 0 to 1):\n  h: Holder(cell: Cell(x: 3))\n  when flag = 0 then\n{inner}  eat(h)\n  return\n"),
+            &format!("lib.cells use Cell, Holder, peek, bump, eat\ngo(flag in 0 to 1):\n  h: Holder(cell: Cell(x: 3))\n  when flag = 0\n{inner}  eat(h)\n  return\n"),
             &[&library],
         )
         .map(|_| ())
@@ -269,7 +269,7 @@ eat(p Pair):
 fn chooser(pick: &str, body: &str) -> String {
     let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
     format!(
-        "{PAIR}{pick}go(flag in 0 to 1, other in 0 to 1):\n  p: Pair(a: Cell(x: 3), b: Cell(x: 4))\n  when flag = 0 then\n{inner}  eat(p)\n  return\n"
+        "{PAIR}{pick}go(flag in 0 to 1, other in 0 to 1):\n  p: Pair(a: Cell(x: 3), b: Cell(x: 4))\n  when flag = 0\n{inner}  eat(p)\n  return\n"
     )
 }
 
@@ -284,7 +284,7 @@ const CHOICES: [&str; 6] = [
     "pick(p ref Pair, first in 0 to 1, side Side) ref Cell: when first = 1 then p.a else p.b\n",
     "pick(p ref Pair, first in 0 to 1, side Side) ref Cell:\n  when first = 1 then p.a else (when side is .Left then p.b else p.a)\n",
     "pick(p ref Pair, first in 0 to 1, side Side) ref Cell: when side is\n  .Left then p.a\n  .Right then p.b\n",
-    "pick(p ref Pair, first in 0 to 1, side Side) ref Cell:\n  when first = 1 then return when side is .Left then p.a else p.b\n  p.b\n",
+    "pick(p ref Pair, first in 0 to 1, side Side) ref Cell:\n  when first = 1 return when side is .Left then p.a else p.b\n  p.b\n",
     "pick(p ref Pair, first in 0 to 1, side Side) ref Cell:\n  when\n    first = 1 then p.a\n    side is .Left then p.b\n    else first_of(p)\n",
     "pick(p ref Pair, first in 0 to 1, side Side) ref Cell: return when first = 1 then p.a else first_of(p)\n",
 ];

@@ -83,7 +83,7 @@ f() in 0 to 10:
     i in 0 to 10: 0
     j in 0 to 10: 0
     while i < 10 do
-        when i < 5 then
+        when i < 5
             j :: i
         i :: i + 1
     return i
@@ -126,7 +126,7 @@ f() in 0 to 10:
 /// its elements one by one and a return would leave some unconsumed.
 #[test]
 fn a_return_inside_a_loop_over_a_sequence_is_not_supported() {
-    let source = "#unrestricted\nToken has\n    number in 0 to 9\n\nf(values (Token, Token)) in 0 to 9:\n    for value in values do\n        when value.number = 5 then return 5\n    return 0\n";
+    let source = "#unrestricted\nToken has\n    number in 0 to 9\n\nf(values (Token, Token)) in 0 to 9:\n    for value in values do\n        when value.number = 5 return 5\n    return 0\n";
     assert!(matches!(check(source), Err(SourceCheckError::Unsupported)));
 }
 
@@ -148,7 +148,7 @@ fn many_loops_in_a_row_check() {
 #[test]
 fn a_local_assigned_in_a_nested_conditional_is_forgotten() {
     refused(
-        "f() in 0 to 10:\n    i in 0 to 10: 0\n    j in 0 to 10: 0\n    while i < 10 do\n        when i < 5 then\n            j :: j + 1\n        i :: i + 1\n    return j\n",
+        "f() in 0 to 10:\n    i in 0 to 10: 0\n    j in 0 to 10: 0\n    while i < 10 do\n        when i < 5\n            j :: j + 1\n        i :: i + 1\n    return j\n",
     );
 }
 
@@ -171,7 +171,7 @@ fn a_guard_that_returns_may_sit_in_a_while_body() {
 f(n in 0 to 9) in 0 to 9:
     i in 0 to 10: 0
     while i < 10 do
-        when i = n then return i
+        when i = n return i
         i :: i + 1
     return 0
 ";
@@ -182,7 +182,7 @@ f(n in 0 to 9) in 0 to 9:
 #[test]
 fn a_returned_value_outside_the_result_is_refused() {
     refused(
-        "f(n in 0 to 9) in 0 to 4:\n    i in 0 to 10: 0\n    while i < 10 do\n        when i = n then return i\n        i :: i + 1\n    return 0\n",
+        "f(n in 0 to 9) in 0 to 4:\n    i in 0 to 10: 0\n    while i < 10 do\n        when i = n return i\n        i :: i + 1\n    return 0\n",
     );
 }
 
@@ -190,7 +190,7 @@ fn a_returned_value_outside_the_result_is_refused() {
 #[test]
 fn the_guard_holds_inside_the_returning_block_of_a_loop() {
     ok(
-        "f(n in 0 to 4) in 0 to 4:\n    i in 0 to 10: 0\n    while i < 10 do\n        when i = n then return i\n        i :: i + 1\n    return 0\n",
+        "f(n in 0 to 4) in 0 to 4:\n    i in 0 to 10: 0\n    while i < 10 do\n        when i = n return i\n        i :: i + 1\n    return 0\n",
     );
 }
 
@@ -199,14 +199,14 @@ fn the_guard_holds_inside_the_returning_block_of_a_loop() {
 #[test]
 fn the_paths_that_do_not_return_still_obey_the_loop() {
     refused(
-        "f(n in 0 to 9) in 0 to 9:\n    i in 0 to 10: 0\n    while i < 20 do\n        when i = n then return i\n        i :: i + 1\n    return 0\n",
+        "f(n in 0 to 9) in 0 to 9:\n    i in 0 to 10: 0\n    while i < 20 do\n        when i = n return i\n        i :: i + 1\n    return 0\n",
     );
 }
 
 #[test]
 fn a_return_may_follow_other_statements_in_the_loop() {
     ok(
-        "f(n in 0 to 9) in 0 to 9:\n    i in 0 to 10: 0\n    while i < 10 do\n        j in 0 to 10: i\n        when j = n then\n            return j\n        i :: i + 1\n    return 0\n",
+        "f(n in 0 to 9) in 0 to 9:\n    i in 0 to 10: 0\n    while i < 10 do\n        j in 0 to 10: i\n        when j = n\n            return j\n        i :: i + 1\n    return 0\n",
     );
 }
 
@@ -233,10 +233,10 @@ fn a_return_in_a_possible_while_loop_does_not_hide_the_skipped_path() {
 #[test]
 fn a_range_loop_may_return() {
     ok(
-        "f(n in 0 to 9) in 0 to 9:\n    for k in 0 to 9 do\n        when k = n then return k\n    return 0\n",
+        "f(n in 0 to 9) in 0 to 9:\n    for k in 0 to 9 do\n        when k = n return k\n    return 0\n",
     );
     refused(
-        "f(n in 0 to 9) in 0 to 3:\n    for k in 0 to 9 do\n        when k = n then return k\n    return 0\n",
+        "f(n in 0 to 9) in 0 to 3:\n    for k in 0 to 9 do\n        when k = n return k\n    return 0\n",
     );
 }
 
@@ -248,7 +248,7 @@ f(n in 0 to 9) in 0 to 9:
     while i < 10 do
         j in 0 to 10: 0
         while j < 10 do
-            when j = n then return j
+            when j = n return j
             j :: j + 1
         i :: i + 1
     return 0
@@ -260,7 +260,7 @@ f(n in 0 to 9) in 0 to 9:
 #[test]
 fn several_returns_in_one_body_check() {
     ok(
-        "f(n in 0 to 9) in 0 to 9:\n    i in 0 to 10: 0\n    while i < 10 do\n        when i = 1 then return 1\n        when i = 2 then return 2\n        when i = 3 then return 3\n        when i = n then return i\n        i :: i + 1\n    return 0\n",
+        "f(n in 0 to 9) in 0 to 9:\n    i in 0 to 10: 0\n    while i < 10 do\n        when i = 1 return 1\n        when i = 2 return 2\n        when i = 3 return 3\n        when i = n return i\n        i :: i + 1\n    return 0\n",
     );
 }
 
@@ -276,7 +276,7 @@ f(n in 0 to 9) in 0 to 9:
     t := Token(number: 1)
     i in 0 to 10: 0
     while i < 10 do
-        when i = n then return 1
+        when i = n return 1
         i :: i + 1
     t is Token(number)
     return number
@@ -296,7 +296,7 @@ f(n in 0 to 9) in 0 to 9:
     t := Token(number: 1)
     i in 0 to 10: 0
     while i < 10 do
-        when i = n then
+        when i = n
             t is Token(number)
             return number
         i :: i + 1

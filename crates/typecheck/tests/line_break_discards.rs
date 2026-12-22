@@ -77,7 +77,7 @@ fn a_call_with_no_result_is_not_an_unused_value() {
 fn a_dropped_value_inside_a_loop_or_branch_is_reported_once() {
     assert_eq!(
         unused(&format!(
-            "f(x {N}) {N}:\n    for i in 0 to 3 do\n        - 3\n    when x > 5 then\n        x + 1\n    return x\n"
+            "f(x {N}) {N}:\n    for i in 0 to 3 do\n        - 3\n    when x > 5\n        x + 1\n    return x\n"
         ))
         .unwrap(),
         ["- 3", "x + 1"]

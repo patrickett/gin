@@ -11,7 +11,7 @@ const FIND: &str = "\
 after(count in 0 to 64, words ref [Text; count], flag Text, otherwise Text) Text:
     found: otherwise
     for at in 1 to count - 1 do
-        when words.[at - 1] = flag then
+        when words.[at - 1] = flag
             found :: words.[at]
     found
 
@@ -76,12 +76,12 @@ fn a_loop_left_on_either_of_two_tests_folds() {
 #unrestricted
 Byte is in 0 to 255
 starts(n in 1 to 255, text ref [Byte; n], m in 1 to 255, prefix ref [Byte; m]) in 0 to 1:
-    when m > n then
+    when m > n
         return 0
     for k in 0 to m - 1 do
         have: text.[k]
         want: prefix.[k]
-        when have < want or have > want then
+        when have < want or have > want
             return 0
     1
 ";
@@ -235,7 +235,7 @@ bits := count('a')
 find(m in 1 to 9) in 0 to 9:
     for k in 0 to m - 1 do
         for j in 0 to m - 1 do
-            when j > 300 then
+            when j > 300
                 return 0
     9
 bits := find(3)

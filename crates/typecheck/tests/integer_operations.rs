@@ -44,19 +44,19 @@ fn a_divisor_that_may_be_zero_is_not_proved() {
 fn a_guard_that_cuts_zero_off_an_end_proves_the_divisor() {
     // `b > 0` returns, `b = 0` returns: what is left is below zero.
     check(
-        "f(a in -100 to 100, b in -10 to 10) in -100 to 100:\n    when b > 0 then return a / b\n    when b = 0 then return 0\n    return a / b\n",
+        "f(a in -100 to 100, b in -10 to 10) in -100 to 100:\n    when b > 0 return a / b\n    when b = 0 return 0\n    return a / b\n",
     )
     .unwrap();
     // Only the `= 0` guard: zero is inside the range, so the divisor is not proved.
     assert_eq!(
         check(
-            "f(a in -100 to 100, b in -10 to 10) in -100 to 100:\n    when b = 0 then return 0\n    return a / b\n"
+            "f(a in -100 to 100, b in -10 to 10) in -100 to 100:\n    when b = 0 return 0\n    return a / b\n"
         ),
         Err(SourceCheckError::Unproved)
     );
     // ... but where zero is the bottom of the range it is cut off.
     check(
-        "f(a in 0 to 100, b in 0 to 10) in 0 to 100:\n    when b = 0 then return 0\n    return a / b\n",
+        "f(a in 0 to 100, b in 0 to 10) in 0 to 100:\n    when b = 0 return 0\n    return a / b\n",
     )
     .unwrap();
 }

@@ -483,7 +483,7 @@ module.exports = grammar({
       seq("when", $._condition, "then", $._expression, alias($._branch_else, $.when_else_arm)),
       seq("when", $._condition, $._indent,
         "then", $._expression, alias($._branch_else, $.when_else_arm), $._dedent),
-      seq("when", $._indent, repeat1($.when_cond_arm), alias($._branch_else, $.when_else_arm), $._dedent),
+      seq("when", $._indent, repeat1($.when_cond_arm), $.when_else_arm, $._dedent),
       seq("when", field("subject", $._case_subject), "is", $._indent,
         repeat1($.when_pattern_arm), optional($.when_else_arm), $._dedent),
     )),
@@ -499,20 +499,17 @@ module.exports = grammar({
       alias($._tight_binary, $.binary_expression),
     ),
 
-    // A statement: `when ready then` and a block, or one statement that ends its line, then
-    // perhaps `else` at the start of a line.
+    // A statement: `when ready` and `return` on that line, or an indented block, which alone
+    // may take an `else` at the start of a line.
     when_statement: ($) => prec.right(seq(
-      "when", $._condition, "then",
-      choice($.block_body, seq($._when_line, $._line_end)),
-      optional(seq("else", choice($.block_body, $._when_line))),
+      "when", $._condition,
+      choice(
+        seq($.return_statement, $._line_end),
+        seq($.block_body, optional(seq("else", choice($.block_body, $.return_statement)))),
+      ),
     )),
-    _when_line: ($) => choice(
-      $.return_statement, $.destructure_statement, $.aggregate_set, $.buf_set, $.record_set,
-      alias($._rebind, $.bind_statement), $._expression,
-    ),
-    _rebind: ($) => seq(field("name", $.identifier), field("operator", $._rebind_operator), field("value", $._expression)),
 
-    // An arm of a case may return; a branch of a condition is a value.
+    // `then` comes before a value; an arm that returns or is a block takes none.
     _arm_value: ($) => choice($._expression, $.return_statement, $.block_body),
     _branch_value: ($) => choice($._expression, $.block_body),
     when_guard: ($) => seq($._indent, $._guards, $._dedent),
@@ -526,15 +523,20 @@ module.exports = grammar({
           seq(field("pattern", alias($._case_pattern, $.is_pattern)), optional(seq("and", $._condition)), optional($.when_guard)),
           field("pattern", alias($._value_pattern, $.is_pattern)),
         ),
-        "then", field("body", $._arm_value), $._when_arm_end),
+        $._arm_body, $._when_arm_end),
       seq(
         field("pattern", alias($._case_pattern, $.is_pattern)), optional(seq("and", $._condition)),
-        alias($._guards_then, $.when_guard), "then", field("body", $._arm_value), $._when_arm_end, $._dedent),
+        alias($._guards_then, $.when_guard), $._arm_body, $._when_arm_end, $._dedent),
     ),
     when_cond_arm: ($) => choice(
-      seq($._condition, optional($.when_guard), "then", $._branch_value, $._when_arm_end),
-      seq($._condition, alias($._guards_then, $.when_guard), "then", $._branch_value, $._when_arm_end, $._dedent),
+      seq($._condition, optional($.when_guard), $._cond_body, $._when_arm_end),
+      seq($._condition, alias($._guards_then, $.when_guard), $._cond_body, $._when_arm_end, $._dedent),
     ),
+    _arm_body: ($) => choice(
+      seq("then", field("body", $._expression)),
+      field("body", choice($.return_statement, $.block_body)),
+    ),
+    _cond_body: ($) => choice(seq("then", $._expression), $.return_statement, $.block_body),
     when_else_arm: ($) => seq("else", $._arm_value),
     _branch_else: ($) => seq("else", $._branch_value),
 

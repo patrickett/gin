@@ -36,7 +36,7 @@ Nest has
 finish(lease Lease, block Region) in 0 to 1:
     when give_back(lease, block) is
         .Done then 0
-        .Kept(kept) then
+        .Kept(kept)
             kept is Reserved(held, memory)
             leak(held)
             span: dissolve(memory)
@@ -45,7 +45,7 @@ finish(lease Lease, block Region) in 0 to 1:
 settle(lease Lease, left Region, right Region) in 0 to 1:
     when join(left, right) is
         .One(whole) then finish(lease, whole)
-        .Two(parts) then
+        .Two(parts)
             parts is Apart(first, second)
             span: dissolve(second)
             finish(lease, first)
@@ -62,10 +62,10 @@ token_stored(lease Lease, empty Empty(Token), rest Region) in 0 to 9:
 token_trip() in 0 to 9:
     reserve(16) is Reserved(lease, memory)
     when carve(Token, memory) is
-        .Cut(room) then
+        .Cut(room)
             room is Room(slot, rest)
             token_stored(lease, slot, rest)
-        .Whole(rest) then
+        .Whole(rest)
             kept: finish(lease, rest)
             0
 
@@ -78,42 +78,42 @@ nest_stored(lease Lease, empty Empty(Nest), rest Region) in 0 to 117:
 nest_trip() in 0 to 117:
     reserve(16) is Reserved(lease, memory)
     when carve(Nest, memory) is
-        .Cut(room) then
+        .Cut(room)
             room is Room(slot, rest)
             nest_stored(lease, slot, rest)
-        .Whole(rest) then
+        .Whole(rest)
             kept: finish(lease, rest)
             0
 
 too_short() in 0 to 1:
     reserve(4) is Reserved(lease, memory)
     when carve(Wide, memory) is
-        .Cut(room) then
+        .Cut(room)
             room is Room(slot, rest)
             kept: settle(lease, release(Wide, slot), rest)
             0
-        .Whole(rest) then
+        .Whole(rest)
             kept: finish(lease, rest)
             1
 
 after_one_byte(lease Lease, first Region, later Region) in 0 to 2:
     when carve(Wide, later) is
-        .Cut(room) then
+        .Cut(room)
             room is Room(slot, rest)
             span: dissolve(release(Wide, slot))
             kept: settle(lease, first, rest)
             0
-        .Whole(rest) then
+        .Whole(rest)
             kept: settle(lease, first, rest)
             2
 
 misaligned() in 0 to 2:
     reserve(16) is Reserved(lease, memory)
     when carve(Token, memory) is
-        .Cut(room) then
+        .Cut(room)
             room is Room(slot, rest)
             after_one_byte(lease, release(Token, slot), rest)
-        .Whole(rest) then
+        .Whole(rest)
             kept: finish(lease, rest)
             0
 
@@ -182,7 +182,7 @@ fn memory_that_is_not_given_back_is_refused() {
         "source-check-unconsumed",
     );
     refused(
-        "#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, memory)\n    return when carve(Token, memory) is\n        .Cut(room) then\n            room is Room(slot, rest)\n            finish(lease, rest)\n        .Whole(rest) then finish(lease, rest)\n",
+        "#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, memory)\n    return when carve(Token, memory) is\n        .Cut(room)\n            room is Room(slot, rest)\n            finish(lease, rest)\n        .Whole(rest) then finish(lease, rest)\n",
         "source-check-unconsumed",
     );
 }

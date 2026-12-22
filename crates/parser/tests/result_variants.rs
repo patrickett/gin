@@ -81,7 +81,8 @@ fn then_and_else_on_deeper_lines_continue_the_conditional() {
 
 #[test]
 fn an_else_at_the_when_statement_indent_is_not_a_continuation() {
-    let source = "f(n in 0 to 9) in 0 to 9:\n    when n = 0 then\n        return 1\n    else\n        return 2\n";
+    let source =
+        "f(n in 0 to 9) in 0 to 9:\n    when n = 0\n        return 1\n    else\n        return 2\n";
     let file = file(source);
     assert_eq!(file.items.len(), 1);
 }

@@ -51,7 +51,9 @@ fn two_slot_selector_retains_integer_arms_without_semantic_metadata() {
             format!("{pattern} then {body}")
         );
         assert_eq!(
-            file.span_table.get(arm.value.then_keyword).extract(source),
+            file.span_table
+                .get(arm.value.then_keyword.expect("then"))
+                .extract(source),
             "then"
         );
         assert!(matches!(&arm.value.body.value, Expr::Name(name) if name == body));
@@ -155,7 +157,7 @@ fn numeric_cases_reuse_root_local_nested_and_then_block_continuations() {
         "    0 then when other is\n",
         "        -1 then None\n",
         "        1 then One\n",
-        "    1 then\n",
+        "    1\n",
         "        local := when other is\n",
         "            0 then Zero\n",
         "            1 then One\n",

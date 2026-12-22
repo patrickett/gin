@@ -79,7 +79,7 @@ fn a_size_is_an_emitted_constant_and_the_executable_exits_with_it() {
 #[test]
 fn a_size_that_depends_on_a_type_parameter_lowers_per_instance() {
     // The node becomes the instance's number: `Word` is one byte, `Pair` two.
-    let source = "#unrestricted\nWord has value in 0 to 255\n#unrestricted\nPair has\n    a in 0 to 255\n    b in 0 to 255\n\nwidth(element) in 0 to 4611686018427387904: return #size(element)\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    x in 0 to 4611686018427387904: width(Word)\n    y in 0 to 4611686018427387904: width(Pair)\n    when y > x then\n        return 7 + n\n    return 1 + n\n";
+    let source = "#unrestricted\nWord has value in 0 to 255\n#unrestricted\nPair has\n    a in 0 to 255\n    b in 0 to 255\n\nwidth(element) in 0 to 4611686018427387904: return #size(element)\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    x in 0 to 4611686018427387904: width(Word)\n    y in 0 to 4611686018427387904: width(Pair)\n    when y > x\n        return 7 + n\n    return 1 + n\n";
     assert_eq!(run(source, &[0, 9]), [Some(7), Some(16)]);
     // Control: the same size twice is not greater.
     let same = source.replace("width(Pair)", "width(Word)");
@@ -91,6 +91,6 @@ fn a_sum_size_per_instance_matches_the_checker() {
     // Instantiation lays out `Slot(...)` by the checker's rule: `Small` spares values, so
     // `.Vacant` is one of them (1 byte); `Byte` spares none, so a tag comes first (2 bytes);
     // `Wide` is 8-aligned, so the tag is padded to 8 (16 bytes).
-    let source = "#unrestricted\nSmall is in 0 to 200\n#unrestricted\nByte is in 0 to 255\n#unrestricted\nWide is in 0 to 18446744073709551615\n#unrestricted\nSlot(element) is .Vacant or .Full(element)\n\nwidth(element) in 0 to 4611686018427387904: return #size(element)\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    when width(Slot(Small)) = 1 then\n        when width(Slot(Byte)) = 2 then\n            when width(Slot(Wide)) = 16 then\n                return 42 + n\n            return 3\n        return 2\n    return 1\n";
+    let source = "#unrestricted\nSmall is in 0 to 200\n#unrestricted\nByte is in 0 to 255\n#unrestricted\nWide is in 0 to 18446744073709551615\n#unrestricted\nSlot(element) is .Vacant or .Full(element)\n\nwidth(element) in 0 to 4611686018427387904: return #size(element)\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    when width(Slot(Small)) = 1\n        when width(Slot(Byte)) = 2\n            when width(Slot(Wide)) = 16\n                return 42 + n\n            return 3\n        return 2\n    return 1\n";
     assert_eq!(run(source, &[0, 9]), [Some(42), Some(51)]);
 }

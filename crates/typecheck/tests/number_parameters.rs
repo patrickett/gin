@@ -192,7 +192,7 @@ fn a_claim_names_a_field_of_a_parameter_by_path() {
     check(&WINDOW.to_string()).unwrap();
     // The caller must prove it.
     check(&format!(
-        "{WINDOW}ok(w ref Win) in 0 to 8:\n    when w.len > 0 then return w.at(0)\n    return 0\n"
+        "{WINDOW}ok(w ref Win) in 0 to 8:\n    when w.len > 0 return w.at(0)\n    return 0\n"
     ))
     .unwrap();
     assert_eq!(
@@ -439,7 +439,7 @@ fn a_free_functions_numbers_lie_in_their_ranges() {
 fn a_length_first_written_in_a_branch_is_the_same_length_after_it() {
     let at = |index: &str| {
         format!(
-            "#unrestricted\nByte is in 0 to 255\n\nf(n in 1 to 9, w ref [Byte; n]) in 0 to 255:\n    when n > 3 then\n        a: [0 as Byte; n + 1]\n        a.[n] :: 1 as Byte\n    else\n        big: 200 - n\n        b: [0 as Byte; n + 1]\n        b.[{index}] :: 1 as Byte\n    0\n"
+            "#unrestricted\nByte is in 0 to 255\n\nf(n in 1 to 9, w ref [Byte; n]) in 0 to 255:\n    when n > 3\n        a: [0 as Byte; n + 1]\n        a.[n] :: 1 as Byte\n    else\n        big: 200 - n\n        b: [0 as Byte; n + 1]\n        b.[{index}] :: 1 as Byte\n    0\n"
         )
     };
     check(&at("n")).unwrap();
@@ -485,7 +485,7 @@ fn an_edit_to_the_body_alone_leaves_the_signature_as_it_was() {
 #[test]
 fn a_length_keeps_its_number_in_every_world() {
     let file = checked(
-        "#unrestricted\nByte is in 0 to 255\n\nf(n in 1 to 9, w ref [Byte; n]) in 0 to 255:\n    when n > 3 then\n        a: [0 as Byte; n + 1]\n        a.[n] :: 1 as Byte\n        return 0\n    b: [0 as Byte; n + 30]\n    b.[n + 29] :: 9 as Byte\n    b.[n + 29]\n",
+        "#unrestricted\nByte is in 0 to 255\n\nf(n in 1 to 9, w ref [Byte; n]) in 0 to 255:\n    when n > 3\n        a: [0 as Byte; n + 1]\n        a.[n] :: 1 as Byte\n        return 0\n    b: [0 as Byte; n + 30]\n    b.[n + 29] :: 9 as Byte\n    b.[n + 29]\n",
     );
     let body = file.bodies[function(&file, "f")].as_ref().unwrap();
     let mut sizes: Vec<Length> = body

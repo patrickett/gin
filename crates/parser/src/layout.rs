@@ -67,6 +67,12 @@ pub(crate) fn normalize(
     // A `T has A and B` line before its members: an indented member line is the
     // body, while an indented line that continues an expression still continues the line.
     let mut lists_members = false;
+    // For each open indentation level, whether its lines are the arms of a `when`.
+    let mut arm_levels = vec![false];
+    // Whether the current line holds a `when`, and whether it is a head, a `when` statement or
+    // an arm, under which a deeper line is its block.
+    let mut holds_when = false;
+    let mut opens_block = false;
     for (index, token) in tokens.iter().enumerate() {
         options.checkpoint(spans.get(token.span_id))?;
         let mut boundary = false;
@@ -114,7 +120,10 @@ pub(crate) fn normalize(
                 && last.is_some_and(|previous| !introduces_body(previous))
                 && (!lists_members
                     || continues_expression(token.value)
-                    || last.is_some_and(continues_expression));
+                    || last.is_some_and(continues_expression))
+                && (!opens_block
+                    || continues_head(token.value, tokens.get(index + 1))
+                    || last.is_some_and(joins_next_line));
         }
         match token.value {
             Token::Indent | Token::Dedent => continue,
@@ -152,6 +161,7 @@ pub(crate) fn normalize(
                     && !continues
                     && !(last == Some(Token::Or) && !declares_union)
                 {
+                    let arms = last == Some(Token::When) || holds_when && last == Some(Token::Is);
                     update_indent(
                         line_indent,
                         token,
@@ -160,9 +170,13 @@ pub(crate) fn normalize(
                         &mut result,
                         options,
                     )?;
+                    arm_levels.resize(indents.len(), arms);
                 }
                 if line_start && !continues {
                     lists_members = false;
+                    holds_when = false;
+                    opens_block =
+                        token.value == Token::When || *arm_levels.last().expect("root level");
                 }
                 line_start = false;
             }
@@ -189,6 +203,7 @@ pub(crate) fn normalize(
             if token.value == Token::Is && opens.is_empty() && line_indent == 0 {
                 declares_union = true;
             }
+            holds_when |= token.value == Token::When;
             if token.value == Token::Where && opens.is_empty() {
                 list_head = true;
             }
@@ -292,6 +307,21 @@ fn continues_expression(token: Token) -> bool {
             | Token::Where
             | Token::ParenOpen
     )
+}
+
+/// Whether a line beginning with `token`, under a `when` statement or an arm, goes on with the
+/// condition or pattern. A dot case and a group may begin the block instead.
+fn continues_head(token: Token, next: Option<&Spanned<Token>>) -> bool {
+    match token {
+        Token::ParenOpen => false,
+        Token::Dot => next.is_none_or(|next| next.value != Token::Tag),
+        _ => joins_next_line(token),
+    }
+}
+
+/// Tokens that leave a condition or pattern unfinished at the end of a line.
+fn joins_next_line(token: Token) -> bool {
+    continues_expression(token) || matches!(token, Token::Not | Token::To | Token::In | Token::Is)
 }
 
 pub(super) fn closes_delimiter(open: Token, close: Token) -> bool {

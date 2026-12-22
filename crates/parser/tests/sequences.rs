@@ -171,8 +171,8 @@ fn return_sequence_forms_are_equivalent_in_every_statement_context() {
                 "    while flag do\n        return {written}\n",
                 "    for item in data do\n        return {written}\n",
                 "    choice: when tag is\n",
-                "        Some(x) then\n            return {written}\n",
-                "        None then\n            local(): return {written}\n",
+                "        Some(x)\n            return {written}\n",
+                "        None\n            local(): return {written}\n",
             ),
             written = written,
         );
@@ -251,7 +251,7 @@ fn nested_loop_and_case_returns_keep_lists_without_comma_expressions() {
     let source = concat!(
         "f() (T,T):\n",
         "    while flag do\n        return first,second\n",
-        "    value: when tag is\n        Some(x) then\n            return x,other\n",
+        "    value: when tag is\n        Some(x)\n            return x,other\n",
         "    return (first,second)\nlater: 2\n",
     );
     let file = parser::parse_strict(source).unwrap();

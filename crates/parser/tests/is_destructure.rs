@@ -64,7 +64,7 @@ fn a_case_without_fields_takes_the_value_apart_on_any_line() {
 #[test]
 fn a_test_in_a_condition_is_not_taken_apart() {
     assert_eq!(
-        kinds("main:\n    when slot is Full(v) then v\n    0\n")[0],
+        kinds("main:\n    when slot is Full(v) return v\n    0\n")[0],
         "other"
     );
     assert_eq!(
@@ -112,7 +112,7 @@ fn a_module_is_used_only_at_the_top_of_a_file() {
     for source in [
         "main:\n    core.memory use Region\n    0\n",
         "main:\n    p use Pair(a, b)\n    a\n",
-        "f(c Flag):\n    when c is 1 then\n        core.memory use Region\n    0\n",
+        "f(c Flag):\n    when c is 1\n        core.memory use Region\n    0\n",
     ] {
         let errors = parser::parse_strict(source).unwrap_err();
         assert!(

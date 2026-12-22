@@ -269,7 +269,8 @@ fn a_package_path_is_checked_with_the_file_of_the_flaw() {
 
 // ---- holes ---------------------------------------------------------------------------
 
-const HOLE: &str = "h(n in 0 to 9) in 0 to 9:\n    base in 0 to 9: 2\n    when n < 5 then return 1\n    return #todo\n";
+const HOLE: &str =
+    "h(n in 0 to 9) in 0 to 9:\n    base in 0 to 9: 2\n    when n < 5 return 1\n    return #todo\n";
 
 #[test]
 fn a_hole_is_listed_with_its_type_scope_and_facts() {
@@ -313,7 +314,7 @@ fn a_hole_is_rechecked_after_each_edit() {
     let replies = session(&[
         json!({"id":1,"op":"$declare","source":HOLE}),
         json!({"id":2,"op":"$holes"}),
-        json!({"id":3,"op":"$declare","source":"h(n in 0 to 9) in 0 to 9:\n    when n < 5 then return 1\n    return n\n"}),
+        json!({"id":3,"op":"$declare","source":"h(n in 0 to 9) in 0 to 9:\n    when n < 5 return 1\n    return n\n"}),
         json!({"id":4,"op":"$holes"}),
     ]);
     // A hole is a warning: the declaration is accepted.
@@ -504,7 +505,7 @@ fn replace_remove_reset_and_load() {
 
 #[test]
 fn a_hole_reached_by_a_relation_lists_it() {
-    let source = "f(n in 0 to 9, m in 0 to 9) in 0 to 9:\n    when n < m then\n        return #todo\n    return 1\n";
+    let source = "f(n in 0 to 9, m in 0 to 9) in 0 to 9:\n    when n < m\n        return #todo\n    return 1\n";
     let reply = one(json!({"id":1,"op":"$holes","source":source}));
     let facts = reply["data"]["holes"][0]["facts"]
         .as_array()

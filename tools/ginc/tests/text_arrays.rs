@@ -48,7 +48,7 @@ fn each_byte_is_read_back_where_it_was_written() {
         "    text := letters()\n    text.[n]\n",
         "    alphabet.[n]\n",
         "    made.[n]\n",
-        "    found in 0 to 255: 0\n    for k in 0 to 9 do\n        when k = n then\n            found :: alphabet.[k]\n    found\n",
+        "    found in 0 to 255: 0\n    for k in 0 to 9 do\n        when k = n\n            found :: alphabet.[k]\n    found\n",
         "    at('abcdefghij', n)\n",
         "    ascii('abcdefghij', n)\n",
         "    wide('abcdefghij', n) % 256\n",
@@ -60,7 +60,7 @@ fn each_byte_is_read_back_where_it_was_written() {
 
 #[test]
 fn a_write_changes_only_its_own_copy() {
-    let body = "    first [Byte; 10]: 'abcdefghij'\n    second [Byte; 10]: 'abcdefghij'\n    first.[3] :: 7\n    when n = 3 then\n        return first.[n]\n    second.[3]\n";
+    let body = "    first [Byte; 10]: 'abcdefghij'\n    second [Byte; 10]: 'abcdefghij'\n    first.[3] :: 7\n    when n = 3\n        return first.[n]\n    second.[3]\n";
     assert_eq!(statuses(body), vec![Some(100), Some(7), Some(100)]);
 }
 
@@ -77,11 +77,11 @@ fn a_condition_of_several_comparisons_chooses_its_branch() {
     ] {
         let expected: Vec<_> = holds.map(|held| Some(if held { 11 } else { 22 })).to_vec();
         let local = format!(
-            "    text := letters()\n    out in 0 to 99: 0\n    when {condition} then\n        out :: 11\n    else\n        out :: 22\n    out\n"
+            "    text := letters()\n    out in 0 to 99: 0\n    when {condition}\n        out :: 11\n    else\n        out :: 22\n    out\n"
         );
         assert_eq!(statuses(&local), expected, "{condition}");
         let store = format!(
-            "    text: letters()\n    out: [22 as Byte; 2]\n    when {condition} then\n        out.[0] :: 11\n    out.[0]\n"
+            "    text: letters()\n    out: [22 as Byte; 2]\n    when {condition}\n        out.[0] :: 11\n    out.[0]\n"
         );
         assert_eq!(statuses(&store), expected, "{condition}");
     }

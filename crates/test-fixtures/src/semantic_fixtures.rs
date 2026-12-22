@@ -70,7 +70,7 @@ Byte has
     copy(self ref) Self: return deref self
 replace(previous Byte, next Byte) Byte: return next
 copy(source ref Buffer(Byte,4), destination mut Buffer(Byte,4), count is in 0 to 4):
-    when count is 0 then
+    when count is 0
         return
     for index in 0 to count - 1
         destination.[index] :: replace(destination.[index], source.[index].copy)

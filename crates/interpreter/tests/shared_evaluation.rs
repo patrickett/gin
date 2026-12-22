@@ -98,7 +98,7 @@ const FUEL: u64 = 10_000;
 const AGREE: &[(&str, &str)] = &[
     (
         "clamp",
-        "clamp(n in 0 to 9) in 0 to 7:\n    when n < 2 then return 0\n    when n > 8 then return 7\n    return n - 2\n",
+        "clamp(n in 0 to 9) in 0 to 7:\n    when n < 2 return 0\n    when n > 8 return 7\n    return n - 2\n",
     ),
     (
         "grade",
@@ -114,7 +114,7 @@ const AGREE: &[(&str, &str)] = &[
     ),
     (
         "spread",
-        "spread(n in 0 to 8) in 0 to 9:\n    m in 0 to 9: 0\n    when n < 5 then\n        m :: n + 1\n    else\n        m :: n\n    return m\n",
+        "spread(n in 0 to 8) in 0 to 9:\n    m in 0 to 9: 0\n    when n < 5\n        m :: n + 1\n    else\n        m :: n\n    return m\n",
     ),
 ];
 

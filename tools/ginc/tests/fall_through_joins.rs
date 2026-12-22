@@ -53,16 +53,19 @@ read(c Counter) in 0 to 9:
 #entry
 start(n in 0 to 9) in 0 to 354:
     c: Counter(n: 3)
-    when n > 4 then c.n :: 5
+    when n > 4
+        c.n :: 5
     o: Outer(inner: Counter(n: 2), k: 1)
-    when n > 6 then
+    when n > 6
         o.inner.n :: 6
     else
         o.k :: 4
     q: Q(u: 1)
-    when n < 2 then q.u :: 7
+    when n < 2
+        q.u :: 7
     a: [1 as Byte; 3]
-    when n > 3 then a.[1] :: 9 as Byte
+    when n > 3
+        a.[1] :: 9 as Byte
     o is Outer(inner, k)
     e in 0 to 255: a.[1]
     read(c) * 10 + read(inner) + k + q.u + e
@@ -99,7 +102,7 @@ take(c Cell) in 0 to 9:
 start(n in 0 to 9) in 0 to 99:
     s: Cell(n: 1)
     t: Cell(n: 2)
-    when n > 4 then
+    when n > 4
         take(t)
         t :: s
         s :: Cell(n: 3)
@@ -126,7 +129,8 @@ peek(n in 0 to 9) in 0 to 510:
     y: [1 as Byte; 2]
     z: [7 as Byte; 2]
     w: Peek(data: y)
-    when n > 4 then w :: Peek(data: z)
+    when n > 4
+        w :: Peek(data: z)
     a := w.data.[1]
     b := y.[0]
     c := z.[0]
@@ -135,9 +139,9 @@ peek(n in 0 to 9) in 0 to 510:
 view(n in 0 to 9) in 0 to 510:
     y: [1 as Byte; 2]
     z: [7 as Byte; 2]
-    when n < 9 then
+    when n < 9
         v: View(data: y)
-        when n > 4 then
+        when n > 4
             v is View(old)
             v :: View(data: z)
         v.data.[0] :: 5 as Byte

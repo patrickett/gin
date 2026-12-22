@@ -33,7 +33,6 @@ impl<'a> Checker<'a> {
         if !visited {
             self.keyword(when.when_keyword, "when")?;
             self.keyword(when.is_keyword, "is")?;
-            self.keyword(when.then_keyword, "then")?;
             self.child(span, when.subject.span_id)?;
             self.child(span, when.pattern.span_id)?;
             self.child(span, when.then_block.span_id)?;

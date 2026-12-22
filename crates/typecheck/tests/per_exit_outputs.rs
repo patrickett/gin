@@ -25,8 +25,7 @@ fn outputs_are_parts(body: &CheckedSourceBody) -> bool {
 
 #[test]
 fn a_guard_that_mutates_on_one_path_is_recorded_with_an_output_per_exit() {
-    let source =
-        "bump(n mut in 0 to 20):\n  when n < 20 then\n    n :: n + 1\n    return\n  return\n";
+    let source = "bump(n mut in 0 to 20):\n  when n < 20\n    n :: n + 1\n    return\n  return\n";
     let body = body(source, "bump").expect("recorded");
     assert!(outputs_are_parts(&body));
     assert!(
@@ -39,7 +38,8 @@ fn a_guard_that_mutates_on_one_path_is_recorded_with_an_output_per_exit() {
 #[test]
 fn exits_that_agree_keep_the_single_output_shape() {
     // Negative control: nothing differs between the exits, so no bundle is made.
-    let source = "same(n mut in 0 to 20, c in 0 to 10):\n  n :: 0\n  when c < 5 then\n    return\n  return\n";
+    let source =
+        "same(n mut in 0 to 20, c in 0 to 10):\n  n :: 0\n  when c < 5\n    return\n  return\n";
     let body = body(source, "same").expect("recorded");
     assert!(!outputs_are_parts(&body));
     assert!(
@@ -52,7 +52,7 @@ fn exits_that_agree_keep_the_single_output_shape() {
 
 #[test]
 fn two_exits_that_mutate_different_parameters_each_hand_back_both() {
-    let source = "pick(a mut in 0 to 20, b mut in 0 to 20, c in 0 to 10):\n  when c < 5 then\n    a :: 1\n    return\n  b :: 2\n  return\n";
+    let source = "pick(a mut in 0 to 20, b mut in 0 to 20, c in 0 to 10):\n  when c < 5\n    a :: 1\n    return\n  b :: 2\n  return\n";
     let body = body(source, "pick").expect("recorded");
     assert_eq!(body.outputs.len(), 2);
     assert!(outputs_are_parts(&body));

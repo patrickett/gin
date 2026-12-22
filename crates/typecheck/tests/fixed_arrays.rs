@@ -188,11 +188,11 @@ fn numeric_case_facts_select_exact_places_and_keep_imported_origins() {
         "{LIBRARY}
 ordered(element Type, values [element; 2], index in 0 to 1) Pair(element):
     return when index is
-        0 then
+        0
             first: values.[index]
             second: values.[1]
             return Pair(left: first, right: second)
-        1 then
+        1
             first: values.[index]
             second: values.[0]
             return Pair(left: first, right: second)
@@ -204,13 +204,13 @@ library.arrays use Pair, from_values, ordered
 Scalar has number in 0 to 16
 observe(index in 0 to 1, first in 0 to 16, second in 0 to 16) out in 0 to 16 where out >= 0, out <= 16:
     return when index is
-        0 then
+        0
             values: from_values(Scalar, Scalar(number: first), Scalar(number: second))
             ordered(Scalar, values, index) is Pair(left, right)
             left is Scalar(left_number)
             right is Scalar(right_number)
             return left_number
-        1 then
+        1
             values: from_values(Scalar, Scalar(number: first), Scalar(number: second))
             ordered(Scalar, values, index) is Pair(left, right)
             left is Scalar(left_number)

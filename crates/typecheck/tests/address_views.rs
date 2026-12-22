@@ -217,7 +217,7 @@ fn two_views_are_held_together_when_they_are_proved_apart() {
 fn a_when_test_proves_two_views_apart_for_the_code_it_guards() {
     let guarded = |test: &str| {
         format!(
-            "{CELLS}#unchecked\nboth(low Address, high Address) in 0 to 1:\n    when {test} then\n        first: low as mut [Cell; 4]\n        second: high as mut [Cell; 4]\n        first.[0] :: 1\n        second.[0] :: 2\n        return 1\n    0\n"
+            "{CELLS}#unchecked\nboth(low Address, high Address) in 0 to 1:\n    when {test}\n        first: low as mut [Cell; 4]\n        second: high as mut [Cell; 4]\n        first.[0] :: 1\n        second.[0] :: 2\n        return 1\n    0\n"
         )
     };
     for test in ["low + 4 <= high", "high + 4 <= low"] {
@@ -229,7 +229,7 @@ fn a_when_test_proves_two_views_apart_for_the_code_it_guards() {
     );
     // The test proves nothing for the code after it.
     let after = format!(
-        "{CELLS}#unchecked\nboth(low Address, high Address) in 0 to 1:\n    when low + 4 <= high then return 1\n    first: low as mut [Cell; 4]\n    second: high as mut [Cell; 4]\n    first.[0] :: 1\n    0\n"
+        "{CELLS}#unchecked\nboth(low Address, high Address) in 0 to 1:\n    when low + 4 <= high return 1\n    first: low as mut [Cell; 4]\n    second: high as mut [Cell; 4]\n    first.[0] :: 1\n    0\n"
     );
     assert_eq!(check(&after).err(), Some(SourceCheckError::BorrowConflict));
     let unread = after.replace("    first.[0] :: 1\n", "");
@@ -239,14 +239,14 @@ fn a_when_test_proves_two_views_apart_for_the_code_it_guards() {
 #[test]
 fn an_address_worked_out_from_another_is_proved_apart_through_the_arithmetic() {
     let header = "both(low Address where low <= 1000, count in 0 to 100)";
-    let after = "    high Address: low + count\n    first: low as mut [Cell; count]\n    second: high as mut [Cell; 4]\n    when count > 0 then first.[0] :: 1\n";
+    let after = "    high Address: low + count\n    first: low as mut [Cell; count]\n    second: high as mut [Cell; 4]\n    when count > 0\n        first.[0] :: 1\n";
     assert!(views(header, after).is_ok(), "{:?}", views(header, after));
     let inside = after.replace("[Cell; count]", "[Cell; count + 1]");
     assert_eq!(
         views(header, &inside).err(),
         Some(SourceCheckError::BorrowConflict)
     );
-    let unread = inside.replace("    when count > 0 then first.[0] :: 1\n", "");
+    let unread = inside.replace("    when count > 0\n        first.[0] :: 1\n", "");
     assert!(
         views(header, &unread).is_ok(),
         "{:?}",
@@ -254,12 +254,12 @@ fn an_address_worked_out_from_another_is_proved_apart_through_the_arithmetic() {
     );
     // Elements wider than a byte: the view is as long as the count times the element's size.
     let wide = "#unrestricted\nPair is in 0 to 65535\n";
-    let scaled = "    high Address: low + count * 2\n    first: low as mut [Pair; count]\n    second: high as mut [Pair; 4]\n    when count > 0 then first.[0] :: 1\n    return\n";
+    let scaled = "    high Address: low + count * 2\n    first: low as mut [Pair; count]\n    second: high as mut [Pair; 4]\n    when count > 0\n        first.[0] :: 1\n    return\n";
     let source = format!("{CELLS}{wide}#unchecked\n{header}:\n{scaled}");
     assert!(check(&source).is_ok(), "{:?}", check(&source));
     let short = source.replace("count * 2", "count");
     assert_eq!(check(&short).err(), Some(SourceCheckError::BorrowConflict));
-    let unread = short.replace("    when count > 0 then first.[0] :: 1\n", "");
+    let unread = short.replace("    when count > 0\n        first.[0] :: 1\n", "");
     assert!(check(&unread).is_ok(), "{:?}", check(&unread));
 }
 

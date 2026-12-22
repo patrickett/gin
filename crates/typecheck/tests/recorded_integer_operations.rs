@@ -121,7 +121,10 @@ fn a_call_with_known_arguments_folds_through_the_evaluator() {
 
 #[test]
 fn a_guard_that_excludes_zero_lets_the_division_be_recorded() {
-    let file = check("safe(a in 0 to 9, b in 0 to 3) in 0 to 9:\n    when b = 0 then return 0\n    return a / b\n").unwrap();
+    let file = check(
+        "safe(a in 0 to 9, b in 0 to 3) in 0 to 9:\n    when b = 0 return 0\n    return a / b\n",
+    )
+    .unwrap();
     let (operator, ty) = binary(&file, "safe").expect("recorded");
     assert_eq!(operator, Op::Divide);
     // The type is the domain with the zero divisor excluded, not an error.

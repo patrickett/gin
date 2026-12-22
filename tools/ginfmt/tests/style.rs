@@ -15,8 +15,8 @@ fn becomes(source: &str, expected: &str) {
 #[test]
 fn indentation_is_four_spaces_per_level_whatever_was_written() {
     becomes(
-        "run:\n  x: 1\n  when x < 2 then\n     return 0\n  return 1\n",
-        "run:\n    x: 1\n    when x < 2 then\n        return 0\n    return 1\n",
+        "run:\n  x: 1\n  when x < 2\n     return 0\n  return 1\n",
+        "run:\n    x: 1\n    when x < 2\n        return 0\n    return 1\n",
     );
     becomes(
         "run:\n\tx: 1\n\treturn x\n",
@@ -152,7 +152,7 @@ fn a_conditional_with_an_else_is_laid_out_vertically_however_short() {
     // Inside parentheses or a call it stays inline; without `else` it is a guard.
     same("f(x in 0 to 9) in 0 to 9:\n    y: (when x < 5 then 1 else x) + 0\n    y\n");
     same("f(x in 0 to 9) in 0 to 9:\n    y: g(when x < 5 then 1 else x)\n    y\n");
-    same("f(x in 0 to 9) in 0 to 9:\n    when x < 5 then return 1\n    x\n");
+    same("f(x in 0 to 9) in 0 to 9:\n    when x < 5 return 1\n    x\n");
     // Without a width, nothing is broken.
     let source = "f(x in 0 to 9) in 0 to 9:\n    when x < 5 then 1 else x\n";
     assert_eq!(

@@ -110,7 +110,7 @@ fn not_covers_an_is_test() {
 /// The statement forms are unchanged: a one-armed case and a full case.
 #[test]
 fn is_after_when_still_starts_a_case() {
-    let one = "f(r Result) in 0 to 1:\n    when r is Failed(_) then return 1\n    return 0\n";
+    let one = "f(r Result) in 0 to 1:\n    when r is Failed(_) return 1\n    return 0\n";
     let file = parser::parse_strict(one).unwrap();
     let Item::Binding(binding) = &file.items[0].value else {
         panic!("binding")
@@ -155,7 +155,7 @@ fn arms(source: &str) -> Vec<ast::MatchArm> {
 #[test]
 fn an_arm_may_return_on_its_own_line() {
     let arms = arms(
-        "release(self):\n    when self is\n        Pushed then return\n        Failed(_) then return 1\n",
+        "release(self):\n    when self is\n        Pushed return\n        Failed(_) return 1\n",
     );
     for arm in arms {
         let Expr::Block(block) = &arm.body.value else {
@@ -168,7 +168,7 @@ fn an_arm_may_return_on_its_own_line() {
 #[test]
 fn an_arm_may_return_beside_arms_that_have_values() {
     let arms = arms(
-        "f(self) in 0 to 9: when self is\n    Copied(value) then value\n    AllocError(error) then return error\n",
+        "f(self) in 0 to 9: when self is\n    Copied(value) then value\n    AllocError(error) return error\n",
     );
     assert!(matches!(arms[0].body.value, Expr::Name(_)));
     assert!(matches!(arms[1].body.value, Expr::Block(_)));
@@ -277,8 +277,7 @@ fn is_after_an_arithmetic_subject_is_a_test() {
 
 #[test]
 fn a_membership_statement_is_a_condition_not_a_case() {
-    let source =
-        "f(n in 0 to 99) in 0 to 1:\n    when n is in 0 to 9 then return 1\n    return 0\n";
+    let source = "f(n in 0 to 99) in 0 to 1:\n    when n is in 0 to 9 return 1\n    return 0\n";
     let file = parser::parse_strict(source).unwrap();
     let Item::Binding(binding) = &file.items[0].value else {
         panic!("binding")

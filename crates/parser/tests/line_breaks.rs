@@ -380,10 +380,7 @@ fn after_a_token_that_introduces_a_body_a_deeper_line_is_the_body() {
         body("f():\n    for i in 0 to 4 do\n        -i\n    return\n").len(),
         2
     );
-    assert_eq!(
-        body("f():\n    when a then\n        -1\n    return\n").len(),
-        2
-    );
+    assert_eq!(body("f():\n    when a\n        -1\n    return\n").len(), 2);
 }
 
 #[test]

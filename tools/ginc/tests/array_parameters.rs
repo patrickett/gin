@@ -22,7 +22,7 @@ peek(view ref [Byte; 4]) Byte: view.[1]
 same(seen Byte, wanted Byte) in 0 to 1: when seen = wanted then 1 else 0
 
 pick(table mut [Byte; 16], n in 0 to 9) in 0 to 1:
-    when n = 4 then
+    when n = 4
         front(table.[2; n])
         return 1
     0
@@ -122,7 +122,7 @@ pick(table mut [Byte; 4], n in 0 to 9) mut Byte:
     when n < 5 then table.[1] else table.[2]
 
 nearest(table mut [Byte; 4], n in 0 to 9) mut Byte:
-    when n = 0 then return table.[3]
+    when n = 0 return table.[3]
     when
         n < 3 then table.[0]
         n < 7 then pick(table, n)

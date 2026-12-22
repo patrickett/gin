@@ -31,7 +31,7 @@ fn declarations_expressions_flaws_holes_and_commands() {
         "$type five() + 1\n",
         "bad(n in 0 to 9) in 0 to 9: return n - 3\n",
         "$check\n",
-        "h(n in 0 to 9) in 0 to 9:\n    when n < 5 then return 1\n    return #todo\n\n",
+        "h(n in 0 to 9) in 0 to 9:\n    when n < 5 return 1\n    return #todo\n\n",
         "$holes\n",
         "$scope\n",
         "missing()\n",

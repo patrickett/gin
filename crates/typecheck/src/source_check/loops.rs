@@ -1649,7 +1649,7 @@ mod tests {
         for body in [
             "return",
             "return value",
-            "when value is\n      Token(number) then\n        return",
+            "when value is\n      Token(number)\n        return",
         ] {
             let text = format!(
                 "{TOKEN}f(values (Token,)):\n  for value in values do\n    {body}\n  return\n"

@@ -18,7 +18,7 @@ print(n in 1 to 255, text ref [Byte; n]):
 shout(n in 1 to 255, text mut [Byte; n]):
     for k in 0 to n - 1 do
         letter in domain of Byte: text.[k]
-        when letter >= 97 and letter <= 122 then
+        when letter >= 97 and letter <= 122
             text.[k] :: letter - 32
     return
 

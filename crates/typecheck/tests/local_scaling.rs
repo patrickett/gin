@@ -9,7 +9,7 @@ fn arms(count: usize) -> String {
         text += &format!("    a{at}: x\n");
     }
     for at in 0..count {
-        text += &format!("    when x > {} then\n        return a{at}\n", at % 9);
+        text += &format!("    when x > {}\n        return a{at}\n", at % 9);
     }
     text + "    x\n"
 }

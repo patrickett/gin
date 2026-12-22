@@ -51,7 +51,7 @@ fn leaving_the_place_empty_is_refused_at_every_exit() {
     for body in [
         "steal(slot mut Token) Token:\n    old: slot\n    old\n",
         "finish(slot mut Token):\n    slot.end\n",
-        "early(slot mut Token, go in 0 to 1) Token:\n    old: slot\n    when go is 1 then\n        return old\n    slot :: make()\n    old\n",
+        "early(slot mut Token, go in 0 to 1) Token:\n    old: slot\n    when go is 1\n        return old\n    slot :: make()\n    old\n",
     ] {
         assert_eq!(
             check(body),
@@ -61,7 +61,7 @@ fn leaving_the_place_empty_is_refused_at_every_exit() {
     }
     assert_eq!(
         check(
-            "both(slot mut Token, go in 0 to 1) Token:\n    old: slot\n    when go is 1 then\n        slot :: make()\n        return old\n    slot :: make()\n    old\n"
+            "both(slot mut Token, go in 0 to 1) Token:\n    old: slot\n    when go is 1\n        slot :: make()\n        return old\n    slot :: make()\n    old\n"
         ),
         Ok(())
     );
@@ -286,9 +286,9 @@ fn refusal(body: &str) -> (SourceCheckError, String) {
 #[test]
 fn a_place_filled_on_one_path_only_is_refused() {
     for body in [
-        "half(slot mut Token, go in 0 to 1) Token:\n    old: slot\n    when go is 1 then\n        slot :: make()\n    old\n",
-        "half(slot mut Token, go in 0 to 1) Token:\n    old: slot\n    when go = 1 then\n        slot :: make()\n    old\n",
-        "half(slot mut Token, go in 0 to 1):\n    when go = 1 then\n        slot.end\n    touch(slot)\n",
+        "half(slot mut Token, go in 0 to 1) Token:\n    old: slot\n    when go is 1\n        slot :: make()\n    old\n",
+        "half(slot mut Token, go in 0 to 1) Token:\n    old: slot\n    when go = 1\n        slot :: make()\n    old\n",
+        "half(slot mut Token, go in 0 to 1):\n    when go = 1\n        slot.end\n    touch(slot)\n",
     ] {
         let (error, detail) = refusal(body);
         assert_eq!(error, SourceCheckError::MoveOutOfBorrow, "{body}");
@@ -306,25 +306,25 @@ fn a_place_filled_on_one_path_only_is_refused() {
 #[test]
 fn a_place_emptied_and_filled_in_branches_is_full_after_them() {
     for body in [
-        "renew(slot mut Token, go in 0 to 1):\n    when go = 1 then\n        slot.end\n        slot :: make()\n    touch(slot)\n",
-        "both(slot mut Token, go in 0 to 1):\n    slot.end\n    when go = 1 then\n        slot :: make()\n    else\n        slot :: make()\n    touch(slot)\n",
-        "renew(go in 0 to 1):\n    t: make()\n    when go = 1 then\n        t.end\n        t :: make()\n    t.end\n",
-        "both(go in 0 to 1):\n    t: make()\n    t.end\n    when go = 1 then\n        t :: make()\n    else\n        t :: make()\n    t.end\n",
-        "ends(go in 0 to 1):\n    t: make()\n    when go = 1 then\n        t.end\n    else\n        t.end\n",
+        "renew(slot mut Token, go in 0 to 1):\n    when go = 1\n        slot.end\n        slot :: make()\n    touch(slot)\n",
+        "both(slot mut Token, go in 0 to 1):\n    slot.end\n    when go = 1\n        slot :: make()\n    else\n        slot :: make()\n    touch(slot)\n",
+        "renew(go in 0 to 1):\n    t: make()\n    when go = 1\n        t.end\n        t :: make()\n    t.end\n",
+        "both(go in 0 to 1):\n    t: make()\n    t.end\n    when go = 1\n        t :: make()\n    else\n        t :: make()\n    t.end\n",
+        "ends(go in 0 to 1):\n    t: make()\n    when go = 1\n        t.end\n    else\n        t.end\n",
     ] {
         assert_eq!(check(body), Ok(()), "{body}");
     }
     for (body, error) in [
         (
-            "renew(go in 0 to 1):\n    t: make()\n    when go = 1 then\n        t.end\n        t :: make()\n",
+            "renew(go in 0 to 1):\n    t: make()\n    when go = 1\n        t.end\n        t :: make()\n",
             SourceCheckError::Unconsumed,
         ),
         (
-            "both(go in 0 to 1):\n    t: make()\n    t.end\n    when go = 1 then\n        t :: make()\n    else\n        t :: make()\n",
+            "both(go in 0 to 1):\n    t: make()\n    t.end\n    when go = 1\n        t :: make()\n    else\n        t :: make()\n",
             SourceCheckError::Unconsumed,
         ),
         (
-            "ends(go in 0 to 1):\n    t: make()\n    when go = 1 then\n        t.end\n    else\n        t.end\n    t.end\n",
+            "ends(go in 0 to 1):\n    t: make()\n    when go = 1\n        t.end\n    else\n        t.end\n    t.end\n",
             SourceCheckError::UseAfterMove,
         ),
     ] {
@@ -336,8 +336,8 @@ fn a_place_emptied_and_filled_in_branches_is_full_after_them() {
 #[test]
 fn a_local_full_after_one_branch_only_is_refused() {
     for body in [
-        "half(go in 0 to 1):\n    t: make()\n    t.end\n    when go = 1 then\n        t :: make()\n",
-        "once(go in 0 to 1):\n    t: make()\n    when go = 1 then\n        t.end\n",
+        "half(go in 0 to 1):\n    t: make()\n    t.end\n    when go = 1\n        t :: make()\n",
+        "once(go in 0 to 1):\n    t: make()\n    when go = 1\n        t.end\n",
     ] {
         let (error, detail) = refusal(body);
         assert_eq!(error, SourceCheckError::Unconsumed, "{body}");
@@ -353,11 +353,11 @@ fn a_local_full_after_one_branch_only_is_refused() {
 /// of the values its two ends hold, and each owes that value one ending.
 #[test]
 fn locals_that_exchange_values_in_a_branch_are_full_after_it() {
-    let swap = "    s: Token(n: 2)\n    t: Token(n: 3)\n    when go = 1 then\n        t.end\n        t :: s\n        s :: Token(n: 4)\n";
+    let swap = "    s: Token(n: 2)\n    t: Token(n: 3)\n    when go = 1\n        t.end\n        t :: s\n        s :: Token(n: 4)\n";
     for body in [
         format!("swap(go in 0 to 1):\n{swap}    s.end\n    t.end\n"),
-        format!("again(go in 0 to 2):\n{swap}    when go = 2 then\n        s.end\n        s :: t\n        t :: make()\n    s.end\n    t.end\n"),
-        "both(go in 0 to 1):\n    s: make()\n    t: make()\n    when go = 1 then\n        t.end\n        t :: s\n    else\n        t.end\n        t :: s\n    t.end\n".to_owned(),
+        format!("again(go in 0 to 2):\n{swap}    when go = 2\n        s.end\n        s :: t\n        t :: make()\n    s.end\n    t.end\n"),
+        "both(go in 0 to 1):\n    s: make()\n    t: make()\n    when go = 1\n        t.end\n        t :: s\n    else\n        t.end\n        t :: s\n    t.end\n".to_owned(),
         format!("spans(go in 0 to 1) in 4 to 7:\n{swap}    k := s.n + t.n\n    s.end\n    t.end\n    k\n"),
     ] {
         assert_eq!(check(&body), Ok(()), "{body}");
@@ -380,18 +380,18 @@ fn locals_that_exchange_values_in_a_branch_are_full_after_it() {
             SourceCheckError::UseAfterMove,
         ),
         (
-            "both(go in 0 to 1):\n    s: make()\n    t: make()\n    when go = 1 then\n        t.end\n        t :: s\n    else\n        t.end\n        t :: s\n    t.end\n    s.end\n".to_owned(),
+            "both(go in 0 to 1):\n    s: make()\n    t: make()\n    when go = 1\n        t.end\n        t :: s\n    else\n        t.end\n        t :: s\n    t.end\n    s.end\n".to_owned(),
             SourceCheckError::UseAfterMove,
         ),
         (
-            "lost(go in 0 to 1):\n    s: make()\n    when go = 1 then\n        k: make()\n    s.end\n".to_owned(),
+            "lost(go in 0 to 1):\n    s: make()\n    when go = 1\n        k: make()\n    s.end\n".to_owned(),
             SourceCheckError::Unconsumed,
         ),
     ] {
         assert_eq!(check(&body), Err(error), "{body}");
     }
     let (error, detail) = refusal(
-        "half(go in 0 to 1):\n    s: make()\n    t: make()\n    when go = 1 then\n        t.end\n        t :: s\n    t.end\n",
+        "half(go in 0 to 1):\n    s: make()\n    t: make()\n    when go = 1\n        t.end\n        t :: s\n    t.end\n",
     );
     assert_eq!(error, SourceCheckError::Unconsumed);
     assert_eq!(

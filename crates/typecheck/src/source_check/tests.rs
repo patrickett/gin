@@ -598,7 +598,7 @@ fn impossible_arm_witnesses_are_checked_but_do_not_publish_origins() {
         "g(element Type) Slot(element):\n",
         "  return when f(element) is\n",
         "    .Empty then .Empty\n",
-        "    .Full(value) then\n",
+        "    .Full(value)\n",
         "      return value\n",
     ))
     .unwrap();

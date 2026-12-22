@@ -39,7 +39,7 @@ copy(
     input ref Pointer(Byte)
     length is in 0 to 18446744073709551615
 ):
-    when length is 0 then
+    when length is 0
         return
     for index in 0 to length - 1
         destination.[index] :: replace_byte(
@@ -84,6 +84,6 @@ main Status:
         5
     )
     total: failure + release_failure + output_failure + released_input + released_destination
-    when total >= -9223372036854775808 and total <= 9223372036854775807 then
+    when total >= -9223372036854775808 and total <= 9223372036854775807
         return total as Status
     return 1

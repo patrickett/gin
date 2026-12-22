@@ -39,8 +39,8 @@ pub(super) struct PendingChain {
     when: SpanId,
     start: SpanId,
     arms: Vec<Spanned<ChainArm>>,
-    /// The condition and `then` of the arm whose value is being read.
-    arm: Option<(Expression, SpanId)>,
+    /// The condition of the arm whose value is being read, and its `then` if it has one.
+    arm: Option<(Expression, Option<SpanId>)>,
     else_keyword: Option<SpanId>,
     otherwise: Option<Expression>,
     depth: u16,
@@ -65,6 +65,8 @@ pub(super) struct PendingWhenBranch {
     head: crate::when::WhenHead,
     then_block: Option<Spanned<Block>>,
     else_keyword: Option<SpanId>,
+    /// Whether the block is a `return` on the head's line, which takes no `else`.
+    inline: bool,
     depth: u16,
 }
 
@@ -256,10 +258,13 @@ impl Cursor<'_, '_> {
         {
             return Err(self.error("expected an indented loop body"));
         }
-        // `then return ...` on one line: the arm (or binding) body is a block holding the return.
+        // `return ...` as an arm (or `then return` of a binding): a block holding the return.
         if matches!(
             frame.kind,
-            FrameKind::StatementValue(StatementHead::Binding(..)) | FrameKind::ArmValue
+            FrameKind::StatementValue(StatementHead::Binding(..))
+                | FrameKind::ArmValue
+                | FrameKind::ChainThen
+                | FrameKind::ChainElse
         ) && self.current() == Some(Token::Return)
             && frame.values.is_empty()
         {
@@ -493,31 +498,67 @@ impl Cursor<'_, '_> {
             }
             Err(error) => return Err(error),
         };
-        let FrameKind::ChainArms(pending) = &mut frames.last_mut().expect("chain").kind else {
-            unreachable!()
+        let then = self.arm_then(
+            "expected 'then', 'return' or an indented block after the condition of an arm",
+        );
+        let then = match then {
+            Ok(then) => then,
+            Err(ParseError::Syntax(diagnostic)) => {
+                self.record(diagnostic).map_err(ParseError::Abort)?;
+                let missing = self.missing_span();
+                self.skip_arm_line()?;
+                let FrameKind::ChainArms(pending) = &mut frames.last_mut().expect("chain").kind
+                else {
+                    unreachable!()
+                };
+                pending.arm = Some((condition, None));
+                let value = Spanned::new(Expr::Missing, missing);
+                self.chain_push_arm(
+                    pending,
+                    Value {
+                        expression: value,
+                        depth: 1,
+                    },
+                );
+                return Ok(());
+            }
+            Err(error) => return Err(error),
         };
-        if self.current() == Some(Token::Then) {
-            let then = self.advance()?.span_id;
-            pending.arm = Some((condition, then));
-            frames.push(Frame::new(FrameKind::ChainThen));
-            return Ok(());
-        }
-        self.report("expected 'then' after the condition of an arm")?;
-        let then = self.missing_span();
-        let value = Spanned::new(Expr::Missing, then);
-        self.skip_arm_line()?;
         let FrameKind::ChainArms(pending) = &mut frames.last_mut().expect("chain").kind else {
             unreachable!()
         };
         pending.arm = Some((condition, then));
-        self.chain_push_arm(
-            pending,
-            Value {
-                expression: value,
-                depth: 1,
-            },
-        );
+        frames.push(Frame::new(FrameKind::ChainThen));
         Ok(())
+    }
+
+    /// What follows an arm's pattern or condition: `then` before a value, or `return` or an
+    /// indented block, which take none.
+    fn arm_then(&mut self, message: &str) -> ParseResult<Option<SpanId>> {
+        match self.current() {
+            Some(Token::Then) => {
+                // A `then` with nothing under it is an arm missing its value.
+                let after = self.tokens.get(self.position + 1).map(|token| token.value);
+                let block = after == Some(Token::Newline) && {
+                    self.tokens[self.position + 1..]
+                        .iter()
+                        .map(|token| token.value)
+                        .find(|token| *token != Token::Newline)
+                        == Some(Token::Indent)
+                };
+                if block || after == Some(Token::Return) {
+                    self.reject_then_before_statement()?;
+                }
+                Ok(Some(self.advance()?.span_id))
+            }
+            Some(Token::Return) => Ok(None),
+            Some(Token::Newline) if self.indented_block_follows() => Ok(None),
+            None | Some(Token::Newline | Token::Dedent) => {
+                self.report(message)?;
+                Ok(Some(self.missing_span()))
+            }
+            _ => Err(self.error(message)),
+        }
     }
 
     /// A condition, which may end in `subject is Pattern` and continue with `and`/`or`: the
@@ -650,7 +691,7 @@ impl Cursor<'_, '_> {
                 else_keyword,
                 else_keyword,
             );
-            (pattern, 1, self.missing_span())
+            (pattern, 1, None)
         } else {
             let (pattern, pattern_depth) = self.parse_match_pattern_nested(true)?;
             self.check_expression_depth(pattern_depth)?;
@@ -666,10 +707,8 @@ impl Cursor<'_, '_> {
                     condition,
                 });
             }
-            let then = self.case_keyword(
-                Token::Then,
-                "expected 'then' after case pattern; computed patterns are unsupported",
-                false,
+            let then = self.arm_then(
+                "expected 'then', 'return' or an indented block after case pattern; computed patterns are unsupported",
             )?;
             (pattern, pattern_depth, then)
         };
@@ -680,7 +719,7 @@ impl Cursor<'_, '_> {
         pending.depth = pending.depth.max(pattern_depth);
         pending.pattern = Some(pattern);
         pending.guard = guard;
-        pending.then = Some(then);
+        pending.then = then;
         frames.push(Frame::new(FrameKind::ArmValue));
         Ok(())
     }
@@ -790,7 +829,7 @@ impl Cursor<'_, '_> {
                     MatchArm {
                         pattern,
                         guard: pending.guard.take(),
-                        then_keyword: pending.then.take().expect("then"),
+                        then_keyword: pending.then.take(),
                         body: value.expression,
                     },
                     start,
@@ -884,9 +923,13 @@ impl Cursor<'_, '_> {
                 head,
                 then_block: None,
                 else_keyword: None,
+                inline: self.current() == Some(Token::Return),
                 depth: 0,
             })));
             return self.when_block_open(frames);
+        }
+        if self.current() == Some(Token::Else) {
+            return Err(self.stray_else());
         }
         let head = if self.current() == Some(Token::Return) {
             let start = self.advance()?.span_id;
@@ -938,17 +981,14 @@ impl Cursor<'_, '_> {
         Ok(())
     }
 
-    /// The block after `then` or `else`: indented lines, or one statement on the same line.
+    /// The block of a `when` or its `else`: indented lines, or `return` on the same line.
     fn when_block_open(&mut self, frames: &mut Vec<Frame>) -> ParseResult<()> {
         self.check_expression_depth(u16::try_from(frames.len() / 4 + 1).unwrap_or(u16::MAX))?;
-        let inline = self.current() != Some(Token::Newline);
+        let inline = self.current() == Some(Token::Return);
         let start = if inline {
             self.tokens[self.position].span_id
         } else {
-            self.skip_newlines();
-            if self.current() != Some(Token::Indent) {
-                return Err(self.error("expected an indented block"));
-            }
+            self.require_block()?;
             self.advance()?.span_id
         };
         frames.push(Frame::new(FrameKind::Block {
@@ -979,7 +1019,8 @@ impl Cursor<'_, '_> {
             while self.tokens.get(at).map(|token| token.value) == Some(Token::Newline) {
                 at += 1;
             }
-            if self.tokens.get(at).map(|token| token.value) == Some(Token::Else) {
+            if !pending.inline && self.tokens.get(at).map(|token| token.value) == Some(Token::Else)
+            {
                 self.position = at;
                 let else_keyword = self.advance()?.span_id;
                 let FrameKind::WhenBranch(pending) = &mut frames.last_mut().expect("when").kind

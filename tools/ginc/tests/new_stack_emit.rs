@@ -797,7 +797,7 @@ fn a_call_for_its_effect_before_the_return_lowers() {
     let source = "note(x in 0 to 9):\n    return\npick(a in 0 to 9, b in 0 to 9) in 0 to 9:\n    note(a)\n    return b\n#entry\nstart(n in 0 to 9) in 0 to 9: return pick(1, n)\n";
     assert_eq!(exit_codes(source, [6, 0]), [Some(6), Some(0)]);
     // Control: a guard that returns early still picks the right result.
-    let early = "pick(a in 0 to 9) in 0 to 9:\n    when a < 5 then\n        return 1\n    return 2\n#entry\nstart(n in 0 to 9) in 0 to 9: return pick(n)\n";
+    let early = "pick(a in 0 to 9) in 0 to 9:\n    when a < 5\n        return 1\n    return 2\n#entry\nstart(n in 0 to 9) in 0 to 9: return pick(n)\n";
     assert_eq!(exit_codes(early, [7, 4, 5]), [Some(2), Some(1), Some(2)]);
 }
 
@@ -892,14 +892,14 @@ fn element_writes_store_values_and_mutable_element_results_return_addresses() {
 
 #[test]
 fn comparisons_of_address_sized_numbers_preserve_unsigned_and_mixed_ranges() {
-    let unsigned = "pick(a in 0 to 18446744073709551615, b in 0 to 18446744073709551615) in 0 to 1:\n    when a > b then\n        return 1\n    return 0\n";
+    let unsigned = "pick(a in 0 to 18446744073709551615, b in 0 to 18446744073709551615) in 0 to 1:\n    when a > b\n        return 1\n    return 0\n";
     assert!(
         emitted(unsigned).contains("arith.cmpi ugt"),
         "{}",
         emitted(unsigned)
     );
     // Different register interpretations are extended exactly before comparing.
-    let mixed = "pick(a in 0 to 18446744073709551615, b in -9223372036854775808 to 9223372036854775807) in 0 to 1:\n    when a > b then\n        return 1\n    return 0\n";
+    let mixed = "pick(a in 0 to 18446744073709551615, b in -9223372036854775808 to 9223372036854775807) in 0 to 1:\n    when a > b\n        return 1\n    return 0\n";
     let text = emitted(mixed);
     assert!(text.contains("arith.extui"), "{text}");
     assert!(text.contains("arith.extsi"), "{text}");

@@ -124,7 +124,7 @@ fn a_number_becomes_an_address_only_where_it_is_one() {
     assert!(cast("in 0 to 100").is_err());
     cast("in 1 to 100").unwrap();
     // A guard shows it.
-    file("to_address(n in 0 to 100) Address:\n    when n is in 1 to 100 then return n as Address\n    return 1 as Address").unwrap();
+    file("to_address(n in 0 to 100) Address:\n    when n is in 1 to 100 return n as Address\n    return 1 as Address").unwrap();
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn a_generic_union_made_with_arguments_has_a_layout_in_the_file() {
     // `Slot(Address)` lists `Slot`'s members written with `element`; a file whose code makes
     // them with `Address` holds those, and lays them out.
     let file = file(
-        "make(n in 0 to 9) Slot(Address):\n    when n is in 1 to 9 then return .Full(n as Address)\n    .Vacant",
+        "make(n in 0 to 9) Slot(Address):\n    when n is in 1 to 9 return .Full(n as Address)\n    .Vacant",
     )
     .unwrap();
     let make = file.functions.iter().find(|f| f.name == "make").unwrap();

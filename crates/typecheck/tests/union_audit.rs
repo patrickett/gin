@@ -156,21 +156,19 @@ fn a_linear_payload_in_a_nested_pattern_is_consumed_exactly_once_by_every_arm() 
     };
     let consume = "        token is Token(n)\n        return n\n";
     let guarded_both = format!(
-        "    .Inside(.Some(token)) and k > 1 then\n{consume}    .Inside(.Some(token)) then\n{consume}"
+        "    .Inside(.Some(token)) and k > 1\n{consume}    .Inside(.Some(token))\n{consume}"
     );
     assert_eq!(run(&take(&guarded_both)), Ok(()));
     // Consumed twice (the exact reason: a second use of a moved value).
-    let twice = "    .Inside(.Some(token)) then\n        token is Token(n)\n        token is Token(m)\n        return n\n".to_string();
+    let twice = "    .Inside(.Some(token))\n        token is Token(n)\n        token is Token(m)\n        return n\n".to_string();
     assert_eq!(code(&take(&twice)), SourceCheckError::UseAfterMove);
     // The guarded arm drops the payload.
-    let guarded_leaks = format!(
-        "    .Inside(.Some(token)) and k > 1 then 2\n    .Inside(.Some(token)) then\n{consume}"
-    );
+    let guarded_leaks =
+        format!("    .Inside(.Some(token)) and k > 1 then 2\n    .Inside(.Some(token))\n{consume}");
     assert_eq!(code(&take(&guarded_leaks)), SourceCheckError::Unconsumed);
     // The fallback arm drops it.
-    let fallback_leaks = format!(
-        "    .Inside(.Some(token)) and k > 1 then\n{consume}    .Inside(.Some(token)) then 1\n"
-    );
+    let fallback_leaks =
+        format!("    .Inside(.Some(token)) and k > 1\n{consume}    .Inside(.Some(token)) then 1\n");
     assert_eq!(code(&take(&fallback_leaks)), SourceCheckError::Unconsumed);
     // A wildcard does not consume the linear payload either.
     assert_eq!(
@@ -182,7 +180,7 @@ fn a_linear_payload_in_a_nested_pattern_is_consumed_exactly_once_by_every_arm() 
 #[test]
 fn a_guarded_nested_arm_over_an_imported_union_needs_its_fallback() {
     let library_text = format!(
-        "{HEAD}classify(n in 0 to 9) Outcome:\n    when n < 3 then\n        return .Value(n as Code)\n    return .Flaw(.OutOfMemory)\n"
+        "{HEAD}classify(n in 0 to 9) Outcome:\n    when n < 3\n        return .Value(n as Code)\n    return .Flaw(.OutOfMemory)\n"
     );
     let library_file = parser::parse_strict(&library_text).unwrap();
     let library: CheckedSourceModule =
@@ -355,7 +353,7 @@ fn a_guarded_arm_not_next_to_its_fallback_is_refused_flat_and_nested() {
 
 #[test]
 fn variant_claims_name_the_reason_they_fail() {
-    let claimed = "#unrestricted\nCode is in 0 to 9\n\ncheck(n in 0 to 9) .Fine where (n < 5) or .Failed(Code) where (n >= 5):\n    when n < 5 then\n        return .Fine\n    return .Failed(n as Code)\n";
+    let claimed = "#unrestricted\nCode is in 0 to 9\n\ncheck(n in 0 to 9) .Fine where (n < 5) or .Failed(Code) where (n >= 5):\n    when n < 5\n        return .Fine\n    return .Failed(n as Code)\n";
     assert_eq!(run(claimed), Ok(()));
     assert_eq!(
         code(&claimed.replace(".Fine where (n < 5)", ".Fine where (n < 3)")),
@@ -374,7 +372,7 @@ fn variant_claims_name_the_reason_they_fail() {
     );
 }
 
-const COUNTER: &str = "#unrestricted\nCounter has\n    n in 0 to 100\n\nbump(c mut Counter where c.n < 100) .Grown where (c.n :: c.n + 1) or .Kept where (c.n :: c.n):\n    when c.n < 50 then\n        c.n :: c.n + 1\n        return .Grown\n    return .Kept\n";
+const COUNTER: &str = "#unrestricted\nCounter has\n    n in 0 to 100\n\nbump(c mut Counter where c.n < 100) .Grown where (c.n :: c.n + 1) or .Kept where (c.n :: c.n):\n    when c.n < 50\n        c.n :: c.n + 1\n        return .Grown\n    return .Kept\n";
 
 #[test]
 fn a_transition_claim_is_integer_places_only_and_a_lie_is_unproved() {
@@ -429,7 +427,7 @@ fn the_unit_value_in_a_returning_function_is_not_a_return() {
     );
     assert_eq!(
         run(&format!(
-            "{t}f(t T):\n    when t is\n        .A then return\n        .B then ()\n    return\n"
+            "{t}f(t T):\n    when t is\n        .A return\n        .B then ()\n    return\n"
         )),
         Ok(())
     );

@@ -13,7 +13,7 @@ fn run(flag: &str, text: &str) -> std::process::Output {
         .unwrap()
 }
 
-const SOURCE: &str = "f(a in 0 to 9) in 0 to 9:\n    when a < 5 then return 1\n    return #todo\n";
+const SOURCE: &str = "f(a in 0 to 9) in 0 to 9:\n    when a < 5 return 1\n    return #todo\n";
 
 #[test]
 fn checking_a_hole_succeeds_with_a_warning() {

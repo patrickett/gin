@@ -27,8 +27,8 @@ const MODES: &str = "\
 Mode is .Quiet or .Loud or .Silent
 
 pick(n in 0 to 9) Mode:
-    when n < 3 then return Mode.Quiet
-    when n < 6 then return Mode.Loud
+    when n < 3 return Mode.Quiet
+    when n < 6 return Mode.Loud
     return Mode.Silent
 ";
 
@@ -50,35 +50,35 @@ fn numeric_cases_unbounded() -> Vec<Numeric> {
     vec![
         Numeric {
             name: "clamp: guards that return",
-            source: "clamp(n in 0 to 9) in 0 to 7:\n    when n < 2 then return 0\n    when n > 8 then return 7\n    return n - 2\n",
+            source: "clamp(n in 0 to 9) in 0 to 7:\n    when n < 2 return 0\n    when n > 8 return 7\n    return n - 2\n",
             function: "clamp",
             oracle: |n| if n < 2 { 0 } else if n > 8 { 7 } else { n - 2 },
             max: 9,
         },
         Numeric {
             name: "or guard",
-            source: "edge(n in 0 to 9) in 0 to 5:\n    when n < 2 or n > 7 then return 0\n    return n - 2\n",
+            source: "edge(n in 0 to 9) in 0 to 5:\n    when n < 2 or n > 7 return 0\n    return n - 2\n",
             function: "edge",
             oracle: |n| if !(2..=7).contains(&n) { 0 } else { n - 2 },
             max: 9,
         },
         Numeric {
             name: "and guard",
-            source: "middle(n in 0 to 9) in 0 to 9:\n    when n > 2 and n < 6 then return n - 3\n    return 9\n",
+            source: "middle(n in 0 to 9) in 0 to 9:\n    when n > 2 and n < 6 return n - 3\n    return 9\n",
             function: "middle",
             oracle: |n| if n > 2 && n < 6 { n - 3 } else { 9 },
             max: 9,
         },
         Numeric {
             name: "joined assignments run in order",
-            source: "chain(n in 0 to 9) in 0 to 9:\n    m in 0 to 9: 0\n    when n < 3 then m :: 2\n    when n > 6 then m :: 6\n    return m\n",
+            source: "chain(n in 0 to 9) in 0 to 9:\n    m in 0 to 9: 0\n    when n < 3\n        m :: 2\n    when n > 6\n        m :: 6\n    return m\n",
             function: "chain",
             oracle: |n| if n > 6 { 6 } else if n < 3 { 2 } else { 0 },
             max: 9,
         },
         Numeric {
             name: "both branches of a join",
-            source: "spread(n in 0 to 8) in 0 to 9:\n    m in 0 to 9: 0\n    when n < 5 then\n        m :: n + 1\n    else\n        m :: n\n    return m\n",
+            source: "spread(n in 0 to 8) in 0 to 9:\n    m in 0 to 9: 0\n    when n < 5\n        m :: n + 1\n    else\n        m :: n\n    return m\n",
             function: "spread",
             oracle: |n| if n < 5 { n + 1 } else { n },
             max: 9,
@@ -92,7 +92,7 @@ fn numeric_cases_unbounded() -> Vec<Numeric> {
         },
         Numeric {
             name: "while carrying two locals with a join inside",
-            source: "drain(n in 0 to 9) in 0 to 10:\n    i in 0 to 10: 0\n    j in 0 to 10: 10\n    while i < n do\n        i :: i + 1\n        when j > 0 then\n            j :: j - 1\n    return j\n",
+            source: "drain(n in 0 to 9) in 0 to 10:\n    i in 0 to 10: 0\n    j in 0 to 10: 10\n    while i < n do\n        i :: i + 1\n        when j > 0\n            j :: j - 1\n    return j\n",
             function: "drain",
             oracle: |n| 10 - n,
             max: 9,
@@ -106,28 +106,28 @@ fn numeric_cases_unbounded() -> Vec<Numeric> {
         },
         Numeric {
             name: "inclusive for runs end + 1 times",
-            source: "tally(n in 0 to 9) in 0 to 100:\n    c in 0 to 100: 0\n    for k in 0 to n do\n        when c < 100 then\n            c :: c + 1\n    return c\n",
+            source: "tally(n in 0 to 9) in 0 to 100:\n    c in 0 to 100: 0\n    for k in 0 to n do\n        when c < 100\n            c :: c + 1\n    return c\n",
             function: "tally",
             oracle: |n| n + 1,
             max: 9,
         },
         Numeric {
             name: "return inside a while ends the function",
-            source: "first(n in 0 to 9) in 0 to 20:\n    i in 0 to 10: 0\n    while i < 10 do\n        when i * i > n then return i\n        i :: i + 1\n    return 20\n",
+            source: "first(n in 0 to 9) in 0 to 20:\n    i in 0 to 10: 0\n    while i < 10 do\n        when i * i > n return i\n        i :: i + 1\n    return 20\n",
             function: "first",
             oracle: |n| (0..10).find(|i| i * i > n).unwrap_or(20),
             max: 9,
         },
         Numeric {
             name: "the first return in a pass wins",
-            source: "pick(n in 0 to 9) in 0 to 99:\n    i in 0 to 10: 0\n    while i < 10 do\n        when i > 2 then return 11\n        when i > 0 then return 22\n        i :: i + 1\n    return 99\n",
+            source: "pick(n in 0 to 9) in 0 to 99:\n    i in 0 to 10: 0\n    while i < 10 do\n        when i > 2 return 11\n        when i > 0 return 22\n        i :: i + 1\n    return 99\n",
             function: "pick",
             oracle: |_| 22,
             max: 9,
         },
         Numeric {
             name: "a loop whose return never holds falls through",
-            source: "scan(n in 0 to 9) in 0 to 50:\n    i in 0 to 10: 0\n    while i < n do\n        when i = 15 then return 1\n        i :: i + 1\n    return i + 30\n",
+            source: "scan(n in 0 to 9) in 0 to 50:\n    i in 0 to 10: 0\n    while i < n do\n        when i = 15 return 1\n        i :: i + 1\n    return i + 30\n",
             function: "scan",
             oracle: |n| n + 30,
             max: 9,
@@ -148,28 +148,28 @@ fn numeric_cases_unbounded() -> Vec<Numeric> {
         },
         Numeric {
             name: "membership guard",
-            source: "swap(n in 0 to 9) in 0 to 9:\n    when n is in 3 to 6 then return 7\n    return n\n",
+            source: "swap(n in 0 to 9) in 0 to 9:\n    when n is in 3 to 6 return 7\n    return n\n",
             function: "swap",
             oracle: |n| if (3..=6).contains(&n) { 7 } else { n },
             max: 9,
         },
         Numeric {
             name: "negated membership",
-            source: "outside(n in 0 to 9) in 0 to 9:\n    when not n is in 3 to 6 then return 0\n    return n\n",
+            source: "outside(n in 0 to 9) in 0 to 9:\n    when not n is in 3 to 6 return 0\n    return n\n",
             function: "outside",
             oracle: |n| if (3..=6).contains(&n) { n } else { 0 },
             max: 9,
         },
         Numeric {
             name: "one-armed case dispatches on a tag",
-            source: "#unrestricted\nMode is .Quiet or .Loud or .Silent\n\npick(n in 0 to 9) Mode:\n    when n < 3 then return Mode.Quiet\n    when n < 6 then return Mode.Loud\n    return Mode.Silent\n\nlevel(n in 0 to 9) in 0 to 9:\n    when pick(n) is .Loud then return 5\n    when pick(n) is .Silent then return 9\n    return 1\n",
+            source: "#unrestricted\nMode is .Quiet or .Loud or .Silent\n\npick(n in 0 to 9) Mode:\n    when n < 3 return Mode.Quiet\n    when n < 6 return Mode.Loud\n    return Mode.Silent\n\nlevel(n in 0 to 9) in 0 to 9:\n    when pick(n) is .Loud return 5\n    when pick(n) is .Silent return 9\n    return 1\n",
             function: "level",
             oracle: |n| if n < 3 { 1 } else if n < 6 { 5 } else { 9 },
             max: 9,
         },
         Numeric {
             name: "a one-armed case ends a loop",
-            source: "#unrestricted\nMode is .Quiet or .Loud\n\nclassify(k in 0 to 9) Mode:\n    when k > 6 then return Mode.Loud\n    return Mode.Quiet\n\nfirst_loud(n in 0 to 9) in 0 to 10:\n    i in 0 to 10: n\n    while i < 10 do\n        when classify(i) is .Loud then return i\n        i :: i + 1\n    return 10\n",
+            source: "#unrestricted\nMode is .Quiet or .Loud\n\nclassify(k in 0 to 9) Mode:\n    when k > 6 return Mode.Loud\n    return Mode.Quiet\n\nfirst_loud(n in 0 to 9) in 0 to 10:\n    i in 0 to 10: n\n    while i < 10 do\n        when classify(i) is .Loud return i\n        i :: i + 1\n    return 10\n",
             function: "first_loud",
             oracle: |n| n.max(7),
             max: 9,

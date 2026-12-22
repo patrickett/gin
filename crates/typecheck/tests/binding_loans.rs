@@ -291,7 +291,7 @@ fn a_mut_binding_left_empty_is_refused_on_every_exit() {
     for body in [
         "h mut Cell: x.a\neat(h)\n",
         "h mut Pair: x\nh is Pair(a, b)\neat(a)\neat(b)\n",
-        "h mut Cell: x.a\neat(h)\nwhen f = 0 then return\nh :: Cell(n: 1)\n",
+        "h mut Cell: x.a\neat(h)\nwhen f = 0 return\nh :: Cell(n: 1)\n",
     ] {
         left_empty(body, "h");
     }
@@ -333,7 +333,7 @@ fn a_mut_binding_left_empty_is_refused_when_what_it_borrows_is_never_used_again(
     for body in [
         "y: Cell(n: 2)\nh mut Cell: y\neat(h)\n",
         "y: Pair(a: Cell(n: 1), b: Cell(n: 2))\nh mut Cell: y.a\neat(h)\n",
-        "when f = 0 then\n  y: Cell(n: 2)\n  h mut Cell: y\n  eat(h)\n",
+        "when f = 0\n  y: Cell(n: 2)\n  h mut Cell: y\n  eat(h)\n",
     ] {
         left_empty(body, "h");
     }
@@ -345,22 +345,22 @@ fn a_mut_binding_left_empty_is_refused_when_what_it_borrows_is_never_used_again(
 #[test]
 fn a_mut_binding_is_filled_again_in_a_branch() {
     for body in [
-        "when f = 0 then\n  h mut Cell: x.a\n  eat(h)\n  h :: Cell(n: 1)\n",
-        "h mut Cell: x.a\nwhen f = 0 then\n  eat(h)\n  h :: Cell(n: 1)\nlook(h)\n",
-        "h mut Pair: x\nwhen f = 0 then\n  h is Pair(a, b)\n  eat(a)\n  eat(b)\n  h :: Pair(a: Cell(n: 1), b: Cell(n: 2))\n",
-        "h mut Cell: x.a\neat(h)\nwhen f = 0 then\n  h :: Cell(n: 1)\nelse\n  h :: Cell(n: 2)\nlook(h)\n",
-        "h mut Pair: x\nh is Pair(a, b)\neat(a)\neat(b)\nwhen f = 0 then\n  h :: Pair(a: Cell(n: 1), b: Cell(n: 2))\nelse\n  h :: Pair(a: Cell(n: 3), b: Cell(n: 4))\n",
-        "y: Cell(n: 2)\nwhen f = 0 then\n  h mut Cell: y\n  eat(h)\n  h :: Cell(n: 3)\neat(y)\n",
+        "when f = 0\n  h mut Cell: x.a\n  eat(h)\n  h :: Cell(n: 1)\n",
+        "h mut Cell: x.a\nwhen f = 0\n  eat(h)\n  h :: Cell(n: 1)\nlook(h)\n",
+        "h mut Pair: x\nwhen f = 0\n  h is Pair(a, b)\n  eat(a)\n  eat(b)\n  h :: Pair(a: Cell(n: 1), b: Cell(n: 2))\n",
+        "h mut Cell: x.a\neat(h)\nwhen f = 0\n  h :: Cell(n: 1)\nelse\n  h :: Cell(n: 2)\nlook(h)\n",
+        "h mut Pair: x\nh is Pair(a, b)\neat(a)\neat(b)\nwhen f = 0\n  h :: Pair(a: Cell(n: 1), b: Cell(n: 2))\nelse\n  h :: Pair(a: Cell(n: 3), b: Cell(n: 4))\n",
+        "y: Cell(n: 2)\nwhen f = 0\n  h mut Cell: y\n  eat(h)\n  h :: Cell(n: 3)\neat(y)\n",
     ] {
         if let Err(failure) = emptied(body) {
             panic!("{body}: {failure:?}");
         }
     }
     for body in [
-        "h mut Cell: x.a\neat(h)\nwhen f = 0 then\n  h :: Cell(n: 1)\n",
-        "h mut Cell: x.a\neat(h)\nwhen f = 0 then\n  k: 1\nelse\n  h :: Cell(n: 1)\n",
-        "h mut Cell: x.a\nwhen f = 0 then\n  eat(h)\n",
-        "when f = 0 then\n  h mut Cell: x.a\n  eat(h)\n",
+        "h mut Cell: x.a\neat(h)\nwhen f = 0\n  h :: Cell(n: 1)\n",
+        "h mut Cell: x.a\neat(h)\nwhen f = 0\n  k: 1\nelse\n  h :: Cell(n: 1)\n",
+        "h mut Cell: x.a\nwhen f = 0\n  eat(h)\n",
+        "when f = 0\n  h mut Cell: x.a\n  eat(h)\n",
     ] {
         left_empty(body, "h");
     }
@@ -406,7 +406,7 @@ fn a_place_filled_whole_through_a_mut_binding_stays_lent_to_it() {
             SourceCheckError::BorrowConflict,
         ),
         (
-            "y: Cell(n: 2)\nwhen f = 0 then\n  h mut Cell: y\n  eat(h)\n  y :: Cell(n: 4)\n  h :: Cell(n: 3)\neat(y)\n",
+            "y: Cell(n: 2)\nwhen f = 0\n  h mut Cell: y\n  eat(h)\n  y :: Cell(n: 4)\n  h :: Cell(n: 3)\neat(y)\n",
             SourceCheckError::OverwriteLinear,
         ),
     ] {
@@ -434,7 +434,7 @@ fn lent_inside(result: &str, inner: &str, after: &str) -> String {
     let inner: String = inner.lines().map(|line| format!("    {line}\n")).collect();
     let after: String = after.lines().map(|line| format!("  {line}\n")).collect();
     format!(
-        "{CELLS}{HOLDERS}go(n in 0 to 1, m in 0 to 1){result}:\n  y: Cell(n: 1)\n  z: Cell(n: 2)\n  when m = 0 then\n{inner}{after}"
+        "{CELLS}{HOLDERS}go(n in 0 to 1, m in 0 to 1){result}:\n  y: Cell(n: 1)\n  z: Cell(n: 2)\n  when m = 0\n{inner}{after}"
     )
 }
 
@@ -445,8 +445,8 @@ fn lent_inside(result: &str, inner: &str, after: &str) -> String {
 fn a_record_given_a_new_loan_in_a_branch_keeps_every_place_lent() {
     let after = "eat(y)\neat(z)";
     for lent in [
-        "w: Peek(data: y)\nwhen n = 0 then w :: Peek(data: z)\n",
-        "w: Peek(data: y)\nwhen n = 0 then\n  look(y)\nelse\n  w :: Peek(data: z)\n",
+        "w: Peek(data: y)\nwhen n = 0\n    w :: Peek(data: z)\n",
+        "w: Peek(data: y)\nwhen n = 0\n  look(y)\nelse\n  w :: Peek(data: z)\n",
     ] {
         accepted(&lent_inside(
             "",
@@ -469,7 +469,7 @@ fn a_record_given_a_new_loan_in_a_branch_keeps_every_place_lent() {
         }
         accepted(&lent_inside(" in 1 to 1", lent, "y is Cell(k)\neat(z)\nk"));
     }
-    let view = "w: View(data: y)\nwhen n = 0 then\n  w is View(d)\n  w :: View(data: z)\n";
+    let view = "w: View(data: y)\nwhen n = 0\n  w is View(d)\n  w :: View(data: z)\n";
     accepted(&lent_inside("", view, after));
     for inner in ["look(y)", "look(z)"] {
         refused(
@@ -486,7 +486,7 @@ fn a_record_given_a_new_loan_in_a_branch_keeps_every_place_lent() {
     refused(&unknown, SourceCheckError::Type);
     accepted(&lent_inside(" in 1 to 1", view, "y is Cell(k)\neat(z)\nk"));
     accepted(&lent_inside(" in 0 to 9", view, "y is Cell(k)\neat(z)\nk"));
-    let both = "w: Both(r: y, m: z)\nwhen n = 0 then\n  done(w)\n  w :: Both(r: z, m: y)\n";
+    let both = "w: Both(r: y, m: z)\nwhen n = 0\n  done(w)\n  w :: Both(r: z, m: y)\n";
     accepted(&lent_inside(
         "",
         &format!("{both}done(w)\nlook(y)\nlook(z)"),

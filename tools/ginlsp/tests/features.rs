@@ -245,7 +245,7 @@ fn formatting_uses_open_text_and_returns_full_document_edit() {
 
 #[test]
 fn a_hole_is_an_information_diagnostic_with_its_expected_type_and_facts() {
-    let text = "h(n in 0 to 9) in 0 to 9:\n    base in 0 to 9: 2\n    when n < 5 then return 1\n    return #todo\n";
+    let text = "h(n in 0 to 9) in 0 to 9:\n    base in 0 to 9: 2\n    when n < 5 return 1\n    return #todo\n";
     let (_dir, uri) = temp_file("hole.gin", text);
     let mut client = Client::initialized(&[]);
     client.open(&uri, text);

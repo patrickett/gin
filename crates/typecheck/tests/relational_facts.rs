@@ -39,7 +39,7 @@ fn a_difference_is_not_negative_when_the_bound_is_known() {
     ));
     // A guard teaches the same fact.
     accepted(&with(
-        "shrink(count in 0 to 1000, n in 0 to 1000) in 0 to 1000:\n    when n <= count then return count - n\n    return 0",
+        "shrink(count in 0 to 1000, n in 0 to 1000) in 0 to 1000:\n    when n <= count return count - n\n    return 0",
     ));
 }
 

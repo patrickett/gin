@@ -194,8 +194,7 @@ impl<'a> Checker<'a> {
         };
         self.child(expression.span_id, arm.span_id)?;
         self.child(arm.span_id, arm.condition.span_id)?;
-        self.child(arm.span_id, arm.then_keyword)?;
-        self.keyword(arm.then_keyword, "then")?;
+        self.arm_then(arm.span_id, arm.then_keyword)?;
         self.child(arm.span_id, arm.value.value.span_id)?;
         let site = Site::Chain { expression, index };
         let frame = self.cond_start(&arm.condition, site, expected)?;

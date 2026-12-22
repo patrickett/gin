@@ -20,7 +20,7 @@ Counter has
 
 const BUMP: &str = "\
 bump(c mut Counter where c.n < 100) .Grown where (c.n :: c.n + 1) or .Kept where (c.n :: c.n):
-    when c.n < 50 then
+    when c.n < 50
         c.n :: c.n + 1
         return .Grown
     return .Kept
@@ -125,7 +125,7 @@ Plain has Stepper
     k in 0 to 9
 
     step(self, c mut Counter where c.n < 100) .Grown where (c.n :: c.n + 1) or .Kept where (c.n :: c.n):
-        when c.n < 50 then
+        when c.n < 50
             c.n :: c.n + 1
             return .Grown
         return .Kept

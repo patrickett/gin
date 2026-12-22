@@ -96,7 +96,7 @@ fn generated_valid_sources_format_and_reparse() {
     }
     for value in 0..32 {
         let source = format!(
-            "run:\n    item: {value}\n    when item < 16 then\n        return item\n    return 0\n"
+            "run:\n    item: {value}\n    when item < 16\n        return item\n    return 0\n"
         );
         check_lexer(&source);
         check_formattable(&source);

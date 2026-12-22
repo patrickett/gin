@@ -5,7 +5,7 @@ core.slice use Byte, Length, SliceView
 byte_at(view ref SliceView(Byte), index Length) Byte:
     length is in Length: view.length
     position is in Length: index
-    when position >= length then return 0
+    when position >= length return 0
     return Byte.as_num(view.borrow(position as Length)) as Byte
 Marker has release(self): return
 Status is in 0 to 2
@@ -13,26 +13,27 @@ Status has release(self): return
 markers Status:
     attempt: List.with_capacity(Marker, 5)
     return when attempt is
-        List(values) then
+        List(values)
             for index in 0 to 4
-                when values.length < values.capacity then values.push_reserved(Marker())
+                when values.length < values.capacity
+                    values.push_reserved(Marker())
             values.release
             return 0
-        AllocFailure(failure) then
+        AllocFailure(failure)
             failure.release
             return 2
 empty_append Status:
     attempt: List.new(Byte)
     return when attempt is
         List(empty) then append_empty(empty)
-        AllocFailure(failure) then
+        AllocFailure(failure)
             failure.release
             return 2
 append_empty(empty own List(Byte) where empty.length = 0) Status:
     attempt: List.with_capacity(Byte, 1)
     destination: when attempt is
         List(value) then value
-        AllocFailure(failure) then
+        AllocFailure(failure)
             failure.release
             empty.release
             return 2
@@ -42,13 +43,13 @@ append_empty(empty own List(Byte) where empty.length = 0) Status:
     return 0
 list_growth(values own List(Byte) where values.length = 0) Status:
     for index in 0 to 39
-        when values.length >= max_count then
+        when values.length >= max_count
             values.release
             return 2
         pushed: values.push(index as Byte)
         when pushed is
             Pushed then pass
-            AllocFailure(failure) then
+            AllocFailure(failure)
                 failure.release
                 values.release
                 return 2
@@ -56,19 +57,19 @@ list_growth(values own List(Byte) where values.length = 0) Status:
     source_last is in Byte: byte_at(source_view, 39)
     copied: when values.copy is
         Copied(copy) then copy.take
-        AllocError(error) then
+        AllocError(error)
             values.release
             return 2
     copy_view: copied.view
     copy_last is in Byte: byte_at(copy_view, 39)
-    when copied.length > max_count - values.length.as_num then
+    when copied.length > max_count - values.length.as_num
         copied.release
         values.release
         return 2
     appended: values.append(copied)
     when appended is
         Appended then pass
-        AllocFailure(failure) then
+        AllocFailure(failure)
             failure.release
             values.release
             return 2
@@ -82,7 +83,7 @@ list_growth(values own List(Byte) where values.length = 0) Status:
     pushed_again: values.push(7 as Byte)
     when pushed_again is
         Pushed then pass
-        AllocFailure(failure) then
+        AllocFailure(failure)
             failure.release
             values.release
             return 2
@@ -93,18 +94,18 @@ list_growth(values own List(Byte) where values.length = 0) Status:
 string_append Status:
     text: when String.from_utf8('hello') is
         String(value) then value
-        FromUtf8Error(error) then
+        FromUtf8Error(error)
             error.release
             return 2
-        AllocFailure(failure) then
+        AllocFailure(failure)
             failure.release
             return 2
     duplicate: when text.copy is
         Copied(copy) then copy.take
-        AllocError(error) then
+        AllocError(error)
             text.release
             return 2
-    when duplicate.length > max_count - text.length.as_num then
+    when duplicate.length > max_count - text.length.as_num
         duplicate.release
         text.release
         return 2
@@ -122,7 +123,7 @@ main:
     attempt: List.with_capacity(Byte, 1)
     growth_status is in Status: when attempt is
         List(values) then list_growth(values)
-        AllocFailure(failure) then
+        AllocFailure(failure)
             failure.release
             return 2
     string_status is in 0 to 2: string_append

@@ -81,7 +81,7 @@ const IN_A_BODY: &[Case] = &[
         survivor: Some("print(2)"),
     },
     Case {
-        source: "f():\n    when (a then\n        return 1\n    return 2\n",
+        source: "f():\n    when (a\n        return 1\n    return 2\n",
         opener: "(a",
         survivor: Some("return 2"),
     },

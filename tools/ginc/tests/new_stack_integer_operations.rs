@@ -233,7 +233,7 @@ Wide is in 0 to 340282366920938463463374607431768211455
 Found is .Value(Wide) or .Missing
 
 find(n in 0 to 9) Found:
-    when n = 0 then return .Missing
+    when n = 0 return .Missing
     .Value(340282366920938463463374607431768211455 - n)
 
 top(n in 0 to 9) in 0 to 255: when find(n) is
@@ -293,7 +293,7 @@ top(n in 0 to 9) in 0 to 255: when find(n) is
 /// branch. If it were computed beside the select (as a pure arm is), `lli` would trap on n = 0.
 #[test]
 fn a_guarded_division_never_runs_with_a_zero_divisor() {
-    let source = "g(n in 0 to 9) in 0 to 9:\n    when n = 0 then return 7\n    return 9 / n\n";
+    let source = "g(n in 0 to 9) in 0 to 9:\n    when n = 0 return 7\n    return 9 / n\n";
     let text = mlir(source);
     assert!(
         text.contains("scf.if"),
@@ -307,7 +307,7 @@ fn a_guarded_division_never_runs_with_a_zero_divisor() {
 
 #[test]
 fn a_function_that_divides_is_not_speculated_either() {
-    let source = "inv(n in 1 to 9) in 0 to 9: return 9 / n\nh(n in 0 to 9) in 0 to 9:\n    when n = 0 then return 7\n    return inv(n)\n";
+    let source = "inv(n in 1 to 9) in 0 to 9: return 9 / n\nh(n in 0 to 9) in 0 to 9:\n    when n = 0 return 7\n    return inv(n)\n";
     let text = mlir(source);
     assert!(text.contains("scf.if"), "the call is in a branch: {text}");
     run_every_input(source, "h", |n| if n == 0 { 7 } else { 9 / n });
@@ -344,8 +344,7 @@ fn a_shift_amount_the_machine_could_not_take_is_refused() {
 /// whole chain holds; every input agrees with the checker, including the ones the chain excludes.
 #[test]
 fn a_division_in_an_arm_a_chain_guards_runs_only_when_the_chain_holds() {
-    let source =
-        "c(n in 0 to 9) in 0 to 9:\n    when n > 0 and n < 8 then return 9 / n\n    return 1\n";
+    let source = "c(n in 0 to 9) in 0 to 9:\n    when n > 0 and n < 8 return 9 / n\n    return 1\n";
     let text = mlir(source);
     assert!(
         text.contains("scf.if"),
@@ -353,11 +352,9 @@ fn a_division_in_an_arm_a_chain_guards_runs_only_when_the_chain_holds() {
     );
     run_every_input(source, "c", |n| if n > 0 && n < 8 { 9 / n } else { 1 });
     // An `or` chain, and a membership test, the same.
-    let either =
-        "e(n in 0 to 9) in 0 to 9:\n    when n = 0 or n > 7 then return 1\n    return 9 / n\n";
+    let either = "e(n in 0 to 9) in 0 to 9:\n    when n = 0 or n > 7 return 1\n    return 9 / n\n";
     run_every_input(either, "e", |n| if n == 0 || n > 7 { 1 } else { 9 / n });
-    let within =
-        "w(n in 0 to 9) in 0 to 9:\n    when n is in 1 to 7 then return 9 / n\n    return 2\n";
+    let within = "w(n in 0 to 9) in 0 to 9:\n    when n is in 1 to 7 return 9 / n\n    return 2\n";
     run_every_input(
         within,
         "w",

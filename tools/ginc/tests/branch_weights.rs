@@ -24,7 +24,7 @@ fn probabilities(text: &str) -> Vec<&str> {
 
 #[test]
 fn a_comparison_is_weighed_by_the_share_of_values_that_pass_it() {
-    let text = mlir("rare(n in 0 to 99) in 0 to 100:\n    when n < 3 then return 0\n    n + 1\n");
+    let text = mlir("rare(n in 0 to 99) in 0 to 100:\n    when n < 3 return 0\n    n + 1\n");
     assert_eq!(probabilities(&text), ["0.030000"], "{text}");
 }
 
@@ -34,7 +34,7 @@ fn a_comparison_is_weighed_by_the_share_of_values_that_pass_it() {
 #[test]
 fn a_membership_is_weighed_through_the_flag_it_is_chosen_on() {
     let text = mlir(
-        "pick(n in 0 to 1000000000) in 0 to 3:\n    r in 0 to 3: n % 4\n    when r is in 1 to 3 then return r\n    0\n",
+        "pick(n in 0 to 1000000000) in 0 to 3:\n    r in 0 to 3: n % 4\n    when r is in 1 to 3 return r\n    0\n",
     );
     let found = probabilities(&text);
     assert!(!found.is_empty(), "{text}");
@@ -45,6 +45,6 @@ fn a_membership_is_weighed_through_the_flag_it_is_chosen_on() {
 #[test]
 fn a_number_with_too_many_values_is_not_weighed() {
     let text =
-        mlir("rare(n in 0 to 1000000) in 0 to 1000001:\n    when n < 3 then return 0\n    n + 1\n");
+        mlir("rare(n in 0 to 1000000) in 0 to 1000001:\n    when n < 3 return 0\n    n + 1\n");
     assert!(!text.contains("expect"), "{text}");
 }

@@ -40,7 +40,7 @@ start(n in 0 to 9) in 0 to 255:
     reserve(16) is Reserved(lease, memory)
     leak(lease)
     span := dissolve(memory)
-    when span.length = 0 then return 255
+    when span.length = 0 return 255
     place := Place(start: span.address)
     place.store((n + 3) as Byte)
     first := place.load

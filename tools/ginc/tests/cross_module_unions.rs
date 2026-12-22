@@ -142,7 +142,7 @@ Small is in 0 to 9
 Slot(element) is .Vacant or .Full(element)
 
 fill(n in 0 to 9) Slot(Small):
-    when n = 0 then return .Vacant
+    when n = 0 return .Vacant
     .Full(n)
 
 count(value Slot(Small)) in 0 to 9:

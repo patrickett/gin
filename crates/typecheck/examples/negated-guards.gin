@@ -1,7 +1,7 @@
 positive(value in -10 to 10): value > 0
 
 divide(value in 0 to 100, divisor in -10 to 10):
-    when not positive(divisor) then return 0
+    when not positive(divisor) return 0
     return value / divisor
 
 remainder(value in -100 to 100, divisor in -10 to 10):
@@ -10,5 +10,5 @@ remainder(value in -100 to 100, divisor in -10 to 10):
         else 0
 
 select(value in -10 to 10):
-    when not not (value > 0) then return value
+    when not not (value > 0) return value
     return 0

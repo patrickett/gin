@@ -687,8 +687,8 @@ Amount is in 0 to 40
 Mixed is .Pair(first Amount, second Amount) or .Single(value Amount) or .Empty
 
 make(n in 0 to 9) Mixed:
-    when n = 0 then return .Empty
-    when n < 4 then return .Single(value: n + 20)
+    when n = 0 return .Empty
+    when n < 4 return .Single(value: n + 20)
     .Pair(first: n, second: n + 1)
 
 run(n in 0 to 9) in 0 to 99:
@@ -745,13 +745,13 @@ Small is in 5 to 250
 Many is Small or .A or .B or .C or .D or .E or .F or .G
 
 make(n in 0 to 9) Many:
-    when n = 0 then return .A
-    when n = 1 then return .B
-    when n = 2 then return .C
-    when n = 3 then return .D
-    when n = 4 then return .E
-    when n = 5 then return .F
-    when n = 6 then return .G
+    when n = 0 return .A
+    when n = 1 return .B
+    when n = 2 return .C
+    when n = 3 return .D
+    when n = 4 return .E
+    when n = 5 return .F
+    when n = 6 return .G
     n + 0
 
 run(n in 0 to 9) in 0 to 260:

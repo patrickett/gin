@@ -113,19 +113,19 @@ fn several_ref_loans_then_a_mut_loan_wait_for_every_ref_holder() {
 #[test]
 fn a_holder_read_in_one_branch_frees_the_place_where_no_path_reads_it_again() {
     accepted(&read(
-        "h ref Cell := y\na in 0 to 9: 0\nwhen n > 3 then\n  a :: look(h)\na + eat(y)\n",
+        "h ref Cell := y\na in 0 to 9: 0\nwhen n > 3\n  a :: look(h)\na + eat(y)\n",
     ));
     accepted(&read(
-        "h ref Cell := y\na in 0 to 18: 0\nwhen n > 3 then\n  b := look(h)\n  a :: b + eat(y)\nelse\n  a :: eat(y)\na\n",
+        "h ref Cell := y\na in 0 to 18: 0\nwhen n > 3\n  b := look(h)\n  a :: b + eat(y)\nelse\n  a :: eat(y)\na\n",
     ));
     refused(
         &read(
-            "h ref Cell := y\na in 0 to 18: 0\nwhen n > 3 then\n  b := look(h)\n  a :: b + eat(y)\nelse\n  a :: eat(y)\na + look(h)\n",
+            "h ref Cell := y\na in 0 to 18: 0\nwhen n > 3\n  b := look(h)\n  a :: b + eat(y)\nelse\n  a :: eat(y)\na + look(h)\n",
         ),
         SourceCheckError::BorrowConflict,
     );
     refused(
-        &read("h ref Cell := y\nwhen n > 3 then\n  b := eat(y)\nlook(h)\n"),
+        &read("h ref Cell := y\nwhen n > 3\n  b := eat(y)\nlook(h)\n"),
         SourceCheckError::BorrowConflict,
     );
 }
@@ -213,12 +213,10 @@ fn a_call_result_holding_a_loan_frees_the_place_after_its_last_read() {
 #[test]
 fn a_holder_that_returns_early_frees_the_place_on_that_path() {
     accepted(&read(
-        "h ref Cell := y\nwhen n > 5 then\n  return eat(y)\na := look(h)\na + eat(y)\n",
+        "h ref Cell := y\nwhen n > 5\n  return eat(y)\na := look(h)\na + eat(y)\n",
     ));
     refused(
-        &read(
-            "h ref Cell := y\nwhen n > 5 then\n  return eat(y) + look(h)\na := look(h)\na + eat(y)\n",
-        ),
+        &read("h ref Cell := y\nwhen n > 5\n  return eat(y) + look(h)\na := look(h)\na + eat(y)\n"),
         SourceCheckError::BorrowConflict,
     );
 }

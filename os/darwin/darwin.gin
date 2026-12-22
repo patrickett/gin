@@ -81,7 +81,7 @@ unmap(address Word, length Word) Answer:
 --- What a function of libSystem that gives -1 when it fails answers: the error number then.
 #unchecked
 answer(result Word) Answer:
-    when result = 18446744073709551615 then
+    when result = 18446744073709551615
         place: libsystem_error_place()
         numbers := place as ref [ErrorNumber; 1]
         number in domain of ErrorNumber: numbers.[0]

@@ -25,7 +25,7 @@ index(n in 0 to 9) Byte:
 bound(n in 0 to 9) in 0 to 255:
     c in 0 to 255: 0
     for i in 0 to 200 + n * 5 do
-        when c < i then
+        when c < i
             c :: i
     c
 
@@ -357,7 +357,7 @@ fn a_record_or_sum_passed_into_another_module_is_held_as_the_callee_holds_it() {
          \x20   i in 0 to 10: 0\n\
          \x20   while i < 3 do\n\
          \x20       i :: i + 1\n\
-         \x20   when i < 3 then return reading\n\
+         \x20   when i < 3 return reading\n\
          \x20   when reading is\n\
          \x20       k in -100 to 100 then 0 - k\n\
          \x20       .Missing then .Missing\n",

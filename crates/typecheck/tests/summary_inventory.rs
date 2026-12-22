@@ -39,11 +39,11 @@ conditional(element Type, first Index, second Index, slot Slot(element)) Slot(el
     first is Index(left)
     second is Index(right)
     return when left is
-        0 then
+        0
             return when right is
                 0 then slot
                 1 then rebuild(element, slot)
-        1 then
+        1
             return when right is
                 0 then rebuild(element, slot)
                 1 then slot

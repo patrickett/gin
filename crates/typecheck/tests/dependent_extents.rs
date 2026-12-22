@@ -56,7 +56,7 @@ fn the_schema_records_the_length_field_and_a_slice_type() {
 #[test]
 fn an_index_is_accepted_when_a_guard_proves_it_below_the_length() {
     accepts(
-        "get(v ref View, i in 0 to 15) Byte:\n  when i >= v.len then\n    return 0\n  return v.data.[i]\n",
+        "get(v ref View, i in 0 to 15) Byte:\n  when i >= v.len\n    return 0\n  return v.data.[i]\n",
     );
 }
 
@@ -64,7 +64,7 @@ fn an_index_is_accepted_when_a_guard_proves_it_below_the_length() {
 fn an_index_is_accepted_when_the_domain_proves_it_below_the_length() {
     // `i` is at most 3 and `len` is at least 4.
     accepts(
-        "get(v ref View, i in 0 to 3) Byte:\n  when v.len < 4 then\n    return 0\n  return v.data.[i]\n",
+        "get(v ref View, i in 0 to 3) Byte:\n  when v.len < 4\n    return 0\n  return v.data.[i]\n",
     );
 }
 
@@ -76,7 +76,7 @@ fn an_index_not_proved_below_the_length_is_unproved() {
     );
     // A guard on the wrong side proves nothing.
     rejects(
-        "get(v ref View, i in 0 to 15) Byte:\n  when i <= v.len then\n    return 0\n  return v.data.[i]\n",
+        "get(v ref View, i in 0 to 15) Byte:\n  when i <= v.len\n    return 0\n  return v.data.[i]\n",
         SourceCheckError::Unproved,
     );
     rejects(
@@ -88,7 +88,7 @@ fn an_index_not_proved_below_the_length_is_unproved() {
 #[test]
 fn a_guard_on_a_different_length_proves_nothing() {
     rejects(
-        "get(v ref View, w ref View, i in 0 to 15) Byte:\n  when i >= w.len then\n    return 0\n  return v.data.[i]\n",
+        "get(v ref View, w ref View, i in 0 to 15) Byte:\n  when i >= w.len\n    return 0\n  return v.data.[i]\n",
         SourceCheckError::Unproved,
     );
 }
@@ -111,7 +111,7 @@ fn a_slice_longer_than_its_source_is_unproved() {
     );
     // A guard that brings the length within the array is enough.
     accepts(
-        "make(storage ref [Byte; 8], n in 0 to 16) View:\n  when n > 8 then\n    return View(len: 0, data: storage.[0; 0])\n  return View(len: n, data: storage.[0; n])\n",
+        "make(storage ref [Byte; 8], n in 0 to 16) View:\n  when n > 8\n    return View(len: 0, data: storage.[0; 0])\n  return View(len: n, data: storage.[0; n])\n",
     );
 }
 
@@ -128,7 +128,7 @@ fn the_slice_length_must_equal_the_length_field() {
     accepts("make(storage ref [Byte; 16]) View:\n  return View(len: 3, data: storage.[0; 3])\n");
     // Equal by a fact the guard teaches.
     accepts(
-        "make(storage ref [Byte; 16], n in 0 to 16, m in 0 to 16) View:\n  when m = n then\n    return View(len: m, data: storage.[0; n])\n  return View(len: 0, data: storage.[0; 0])\n",
+        "make(storage ref [Byte; 16], n in 0 to 16, m in 0 to 16) View:\n  when m = n\n    return View(len: m, data: storage.[0; n])\n  return View(len: 0, data: storage.[0; 0])\n",
     );
 }
 
@@ -156,7 +156,7 @@ Holder has
   len in 0 to 4
   items ref [Own; len]
 take(h ref Holder, i in 0 to 3) Own:
-  when i >= h.len then
+  when i >= h.len
     return Own(x: 0)
   return h.items.[i]
 ";
@@ -166,7 +166,7 @@ take(h ref Holder, i in 0 to 3) Own:
 #[test]
 fn reading_the_same_element_twice_is_fine() {
     accepts(
-        "twice(v ref View, i in 0 to 15) Byte:\n  when i >= v.len then\n    return 0\n  a: v.data.[i]\n  return v.data.[i]\n",
+        "twice(v ref View, i in 0 to 15) Byte:\n  when i >= v.len\n    return 0\n  a: v.data.[i]\n  return v.data.[i]\n",
     );
 }
 

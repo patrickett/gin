@@ -97,7 +97,7 @@ put: import('app.put', 'write', '-lSystem') as (file Word, buffer ref [Byte; 6],
 start() in 0 to 255:
     text: [104 as Byte, 101 as Byte, 108 as Byte, 108 as Byte, 111 as Byte, 10 as Byte]
     written: put(1, text, 6)
-    when written = 6 then return 0
+    when written = 6 return 0
     1
 ";
     let (program, directory) = built(main);

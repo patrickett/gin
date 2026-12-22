@@ -11,7 +11,7 @@ fn call(source: &str, function: &str, argument: i128) -> Result<Value, Error> {
     })
 }
 
-const GUARDED: &str = "f(a in 0 to 9) in 0 to 9:\n    when a < 5 then return 1\n    return #todo\n";
+const GUARDED: &str = "f(a in 0 to 9) in 0 to 9:\n    when a < 5 return 1\n    return #todo\n";
 
 #[test]
 fn the_function_runs_until_the_hole_is_reached() {

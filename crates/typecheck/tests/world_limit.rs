@@ -9,7 +9,7 @@ Code is in 0 to 9
 Outcome is .Done or .Failure(Code)
 
 attempt(n in 0 to 9) Outcome:
-    when n < 5 then return Outcome.Done
+    when n < 5 return Outcome.Done
     return .Failure(n as Code)
 ";
 

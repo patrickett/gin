@@ -3,17 +3,17 @@ Small has finish(self): return
 noop: return
 
 choose(flag in 0 to 1) Small:
-    when flag = 0 then
+    when flag = 0
         adjusted: 20 + 2
         return adjusted
     else
         noop
     return 42
 
-numbers(flag in 0 to 1) Small: when flag = 0 then return 2 else return 8
+numbers(flag in 0 to 1) Small: when flag = 0 return 2 else return 8
 
 end(flag in 0 to 1, value own Small):
-    when flag = 0 then
+    when flag = 0
         value.finish
         return
     else

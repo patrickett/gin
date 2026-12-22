@@ -25,12 +25,14 @@ enum Attributed {
     Body(PendingBody),
 }
 
-/// A `when condition then` statement whose branch blocks are still being read. The statements
+/// A `when condition` statement whose branch blocks are still being read. The statements
 /// collected so far belong to the then-block, or to the else-block once `else_keyword` is set.
 pub(crate) struct PendingWhen {
     head: WhenHead,
     then_block: Option<Spanned<Block>>,
     else_keyword: Option<SpanId>,
+    /// Whether the block is a `return` on the head's line, which takes no `else`.
+    inline: bool,
     statements: Vec<Spanned<Statement>>,
 }
 
@@ -114,6 +116,7 @@ impl Cursor<'_, '_> {
                 }
                 self.require_line_end()?;
             }
+            Some(Token::Else) if in_statements(bodies) => return Err(self.stray_else()),
             Some(Token::Return) if in_statements(bodies) => {
                 let statement = self.parse_return()?;
                 self.require_line_end()?;
@@ -173,7 +176,7 @@ impl Cursor<'_, '_> {
         Ok(())
     }
 
-    /// `when condition then` followed by a statement body is a statement; the expression forms
+    /// `when condition` followed by `return` or an indented block is a statement; the expression forms
     /// are left to the expression parser. Returns whether a statement was read.
     fn parse_when_statement(
         &mut self,
@@ -187,44 +190,31 @@ impl Cursor<'_, '_> {
             head,
             then_block: None,
             else_keyword: None,
+            inline: false,
             statements: Vec::new(),
         };
         self.begin_when_block(items, bodies, pending)?;
         Ok(true)
     }
 
-    /// The block after `then` or `else`: indented lines, or one statement on the same line.
+    /// The block of a `when` or its `else`: indented lines, or `return` on the same line.
     fn begin_when_block(
         &mut self,
         items: &mut Vec<Spanned<Item>>,
         bodies: &mut Vec<Body>,
         mut pending: PendingWhen,
     ) -> ParseResult<()> {
-        if self.current() == Some(Token::Newline) {
-            self.skip_newlines();
-            if self.current() != Some(Token::Indent) {
-                return Err(self.error("expected an indented block"));
-            }
-            self.advance()?;
-            bodies.push(Body::When(Box::new(pending)));
-            return Ok(());
+        if self.current() == Some(Token::Return) {
+            pending.inline = true;
+            let statement = self.parse_return()?;
+            self.require_line_end()?;
+            pending.statements.push(statement);
+            return self.finish_when_block(items, bodies, pending);
         }
-        let statement = if self.current() == Some(Token::Return) {
-            self.parse_return()?
-        } else if self.starts_assignment() {
-            self.parse_assignment()?
-        } else if self.starts_is_destructure() {
-            self.parse_destructure()?
-        } else if self.starts_use() {
-            return Err(self.body_use());
-        } else {
-            let expression = self.parse_expression()?;
-            let span = expression.span_id;
-            Spanned::new(Statement::Expression(expression), span)
-        };
-        self.require_line_end()?;
-        pending.statements.push(statement);
-        self.finish_when_block(items, bodies, pending)
+        self.require_block()?;
+        self.advance()?;
+        bodies.push(Body::When(Box::new(pending)));
+        Ok(())
     }
 
     /// A block has ended: the then-block may be followed by `else`, the else-block ends the
@@ -244,7 +234,7 @@ impl Cursor<'_, '_> {
         while self.tokens.get(at).map(|token| token.value) == Some(Token::Newline) {
             at += 1;
         }
-        if self.tokens.get(at).map(|token| token.value) != Some(Token::Else) {
+        if pending.inline || self.tokens.get(at).map(|token| token.value) != Some(Token::Else) {
             return self.complete_when(items, bodies, pending, None);
         }
         self.position = at;

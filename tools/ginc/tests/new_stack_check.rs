@@ -455,7 +455,7 @@ fn an_unchecked_cast_is_located_at_the_operation_and_accepted_in_a_marked_functi
 #[test]
 fn warnings_of_the_package_itself_are_always_shown() {
     let (_directory, path) =
-        fixture("f(a in 0 to 9) in 0 to 9:\n    when a < 5 then return 1\n    return #todo\n");
+        fixture("f(a in 0 to 9) in 0 to 9:\n    when a < 5 return 1\n    return #todo\n");
     let output = command(&path).output().unwrap();
     let messages = messages(&output);
     assert_eq!(finished(&messages)["warnings"], 1, "{messages:?}");

@@ -5,7 +5,7 @@ Numeric predicates and membership guards
 choose(value in 0 to 255): return when value >= 0 and value < 16 then 1 else 0
 member(value in 0 to 255): return when value is in 0 to 15 then 1 else 0
 check(value in 0 to 255):
-    when value = 3 then
+    when value = 3
       return 1
     return 0
 repeat(value mut in 0 to 255):
@@ -126,7 +126,7 @@ Stored propositions and explicit proposition parameters
 less(value in 0 to 255, check is value < 16) is value < 16: return check
 run(value in 0 to 255):
     small is value < 16: value < 16
-    when small and value >= 0 then
+    when small and value >= 0
         return 1
     return when small then 1 else 0
 

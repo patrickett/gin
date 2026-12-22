@@ -66,7 +66,7 @@ fn run(main: &str, inputs: &[usize]) -> Vec<Option<i32>> {
 #[test]
 fn a_guards_rest_runs_only_when_the_guard_fails() {
     let source = format!(
-        "{}guard(n in 0 to 9) in 0 to 9:\n    when n < 5 then return 1\n    trap()\n    return 2\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return guard(n)\n",
+        "{}guard(n in 0 to 9) in 0 to 9:\n    when n < 5 return 1\n    trap()\n    return 2\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return guard(n)\n",
         prelude()
     );
     let text = mlir(&source);
@@ -83,7 +83,7 @@ fn the_guard_that_returns_does_not_run_the_trap_but_the_other_path_can() {
     // Guarded the other way: the trap is in the arm taken when the guard holds, and is not run
     // for an input where it does not.
     let source = format!(
-        "{}guard(n in 0 to 9) in 0 to 9:\n    when n > 5 then\n        trap()\n        return 1\n    return 2\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return guard(n)\n",
+        "{}guard(n in 0 to 9) in 0 to 9:\n    when n > 5\n        trap()\n        return 1\n    return 2\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return guard(n)\n",
         prelude()
     );
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -95,7 +95,7 @@ fn the_guard_that_returns_does_not_run_the_trap_but_the_other_path_can() {
 #[test]
 fn a_one_armed_case_runs_its_rest_only_when_the_pattern_does_not_match() {
     let source = format!(
-        "{}#unrestricted\nMode is .Quiet or .Loud\n\npick(n in 0 to 9) Mode:\n    when n < 5 then return Mode.Quiet\n    return Mode.Loud\n\nguard(n in 0 to 9) in 0 to 9:\n    when pick(n) is .Quiet then return 1\n    trap()\n    return 2\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return guard(n)\n",
+        "{}#unrestricted\nMode is .Quiet or .Loud\n\npick(n in 0 to 9) Mode:\n    when n < 5 return Mode.Quiet\n    return Mode.Loud\n\nguard(n in 0 to 9) in 0 to 9:\n    when pick(n) is .Quiet return 1\n    trap()\n    return 2\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return guard(n)\n",
         prelude()
     );
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -124,7 +124,7 @@ fn a_value_conditional_calls_an_effectful_function_only_in_its_arm() {
 #[test]
 fn a_chain_whose_other_arm_runs_an_instruction_runs_it_only_there() {
     let source = format!(
-        "{}guard(n in 0 to 9) in 0 to 9:\n    when n > 1 and n < 5 then return 1\n    trap()\n    return 2\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return guard(n)\n",
+        "{}guard(n in 0 to 9) in 0 to 9:\n    when n > 1 and n < 5 return 1\n    trap()\n    return 2\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return guard(n)\n",
         prelude()
     );
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -139,7 +139,7 @@ fn a_chain_whose_other_arm_runs_an_instruction_runs_it_only_there() {
 /// Pure arms are branches too: LLVM turns cheap ones into a select itself.
 #[test]
 fn pure_arms_are_branches_too() {
-    let source = "guard(n in 0 to 9) in 0 to 9:\n    when n < 5 then return 1\n    return 2\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return guard(n)\n";
+    let source = "guard(n in 0 to 9) in 0 to 9:\n    when n < 5 return 1\n    return 2\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return guard(n)\n";
     let text = mlir(source);
     assert!(text.contains("scf.if"), "{text}");
 }

@@ -43,7 +43,7 @@ fn a_statement_that_falls_through() {
         ("letter = 2 or letter = 3", false),
     ] {
         let body = format!(
-            "{FIRST}    when {condition} then\n        a.[0] :: 7\n        out :: 11\n    else\n        a.[0] :: 8\n    out + a.[0]\n"
+            "{FIRST}    when {condition}\n        a.[0] :: 7\n        out :: 11\n    else\n        a.[0] :: 8\n    out + a.[0]\n"
         );
         expect(&body, if holds { [18; 3] } else { [13; 3] });
     }
@@ -51,14 +51,14 @@ fn a_statement_that_falls_through() {
 
 #[test]
 fn a_number_known_in_a_local() {
-    let body = "    a [Byte; 3]: [1, 2, 3]\n    x in 0 to 99: 5\n    when x > 9 then\n        a.[0] :: 7\n    a.[0]\n";
+    let body = "    a [Byte; 3]: [1, 2, 3]\n    x in 0 to 99: 5\n    when x > 9\n        a.[0] :: 7\n    a.[0]\n";
     expect(body, [1; 3]);
 }
 
 #[test]
 fn a_guard_that_returns() {
     let guard = |condition: &str| {
-        format!("{FIRST}    when {condition} then\n        return 7\n    a.[0] :: 9\n    a.[0]\n")
+        format!("{FIRST}    when {condition}\n        return 7\n    a.[0] :: 9\n    a.[0]\n")
     };
     expect(&guard("letter >= 97"), [9; 3]);
     expect(&guard("letter < 97"), [7; 3]);
@@ -67,7 +67,7 @@ fn a_guard_that_returns() {
     expect(&guard("n > 3 or letter >= 97"), [9, 9, 7]);
     expect(&guard("n > 3 or letter < 97"), [7; 3]);
     let after = format!(
-        "{FIRST}    when n > 3 then\n        return 7\n    when letter >= 97 then\n        a.[0] :: 9\n    a.[0]\n"
+        "{FIRST}    when n > 3\n        return 7\n    when letter >= 97\n        a.[0] :: 9\n    a.[0]\n"
     );
     expect(&after, [1, 1, 7]);
 }
@@ -77,38 +77,36 @@ fn a_loop_whose_passes_are_decided_differently() {
     let sum = "    a.[0] + a.[1] * 10 + a.[2] * 20\n";
     for (lines, [x, y, z]) in [
         (
-            "        when letter >= 97 then\n            a.[k] :: 7\n",
+            "        when letter >= 97\n            a.[k] :: 7\n",
             [1, 2, 3],
         ),
         (
-            "        when letter >= 2 then\n            a.[k] :: 7\n",
+            "        when letter >= 2\n            a.[k] :: 7\n",
             [1, 7, 7],
         ),
         (
-            "        when letter >= 2 and letter <= 2 then\n            a.[k] :: letter + 4\n",
+            "        when letter >= 2 and letter <= 2\n            a.[k] :: letter + 4\n",
             [1, 6, 3],
         ),
         (
-            "        when letter = 1 or letter = 3 then\n            a.[k] :: letter + 1\n        else\n            a.[k] :: 5\n",
+            "        when letter = 1 or letter = 3\n            a.[k] :: letter + 1\n        else\n            a.[k] :: 5\n",
             [2, 5, 4],
         ),
         (
-            "        when letter >= 2 then\n            a.[k] :: 7\n            when k = 2 then\n                a.[0] :: 9\n",
+            "        when letter >= 2\n            a.[k] :: 7\n            when k = 2\n                a.[0] :: 9\n",
             [9, 7, 7],
         ),
     ] {
         expect(&format!("{EACH}{lines}{sum}"), [x + 10 * y + 20 * z; 3]);
     }
     let returns = |bound: u32| {
-        format!(
-            "{EACH}        when letter >= {bound} then\n            return letter + 40\n    a.[0]\n"
-        )
+        format!("{EACH}        when letter >= {bound}\n            return letter + 40\n    a.[0]\n")
     };
     expect(&returns(2), [42; 3]);
     expect(&returns(4), [1; 3]);
     let then_more = |bound: &str| {
         format!(
-            "{EACH}        when {bound} then\n            return letter + 40\n    a.[0] :: 9\n    for j in 0 to 1 do\n        a.[j] :: a.[j + 1]\n    a.[0]\n"
+            "{EACH}        when {bound}\n            return letter + 40\n    a.[0] :: 9\n    for j in 0 to 1 do\n        a.[j] :: a.[j + 1]\n    a.[0]\n"
         )
     };
     expect(&then_more("letter >= 1"), [41; 3]);
@@ -120,12 +118,12 @@ fn a_loop_whose_passes_are_decided_differently() {
 
 #[test]
 fn a_known_text_changed_byte_by_byte() {
-    let body = "    a [Byte; 10]: 'aB-z\\n{`@Zq'\n    for k in 0 to 9 do\n        letter in domain of Byte: a.[k]\n        when letter >= 97 and letter <= 122 then\n            a.[k] :: letter - 32\n    a.[n]\n";
+    let body = "    a [Byte; 10]: 'aB-z\\n{`@Zq'\n    for k in 0 to 9 do\n        letter in domain of Byte: a.[k]\n        when letter >= 97 and letter <= 122\n            a.[k] :: letter - 32\n    a.[n]\n";
     expect(body, [65, 90, 81]);
 }
 
 #[test]
 fn a_branch_no_longer_known_still_runs() {
-    let body = "    a [Byte; 3]: [1, 2, 3]\n    when n = 3 then\n        a.[1] :: 200\n    letter in domain of Byte: a.[1]\n    when letter > 150 then\n        a.[0] :: 9\n    a.[0]\n";
+    let body = "    a [Byte; 3]: [1, 2, 3]\n    when n = 3\n        a.[1] :: 200\n    letter in domain of Byte: a.[1]\n    when letter > 150\n        a.[0] :: 9\n    a.[0]\n";
     expect(body, [1, 9, 1]);
 }

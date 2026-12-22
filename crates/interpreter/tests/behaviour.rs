@@ -38,7 +38,7 @@ fn an_arm_that_is_not_taken_is_never_run() {
 #[test]
 fn the_rest_after_a_returning_guard_is_not_run_when_the_guard_holds() {
     let source = format!(
-        "{TRAP}guard(n in 0 to 9) in 0 to 9:\n    when n < 5 then return 1\n    trap()\n    return 2\n"
+        "{TRAP}guard(n in 0 to 9) in 0 to 9:\n    when n < 5 return 1\n    trap()\n    return 2\n"
     );
     assert_eq!(call(&source, "guard", &[int(3)]), Ok(int(1)));
 }
@@ -311,7 +311,7 @@ fn a_choice_by_text_records_the_arm_of_its_text_and_an_unnamed_text_takes_else()
     assert!(answer.contains("fields: [Integer(3)]"), "{answer}");
 }
 
-const NESTED: &str = "#unrestricted\nCode is in 0 to 9\n\n#unrestricted\nAllocError is .OutOfMemory or .Fragmented\n\n#unrestricted\nOutcome is .Value(Code) or .Flaw(AllocError)\n\nclassify(n in 0 to 9) Outcome:\n    when n < 3 then\n        return .Value(n as Code)\n    when n < 6 then\n        return .Flaw(.OutOfMemory)\n    return .Flaw(.Fragmented)\n\nrank(n in 0 to 9) in 0 to 9: return when classify(n) is\n    .Value(v) then v\n    .Flaw(.OutOfMemory) then 7\n    .Flaw(.Fragmented) then 8\n";
+const NESTED: &str = "#unrestricted\nCode is in 0 to 9\n\n#unrestricted\nAllocError is .OutOfMemory or .Fragmented\n\n#unrestricted\nOutcome is .Value(Code) or .Flaw(AllocError)\n\nclassify(n in 0 to 9) Outcome:\n    when n < 3\n        return .Value(n as Code)\n    when n < 6\n        return .Flaw(.OutOfMemory)\n    return .Flaw(.Fragmented)\n\nrank(n in 0 to 9) in 0 to 9: return when classify(n) is\n    .Value(v) then v\n    .Flaw(.OutOfMemory) then 7\n    .Flaw(.Fragmented) then 8\n";
 
 #[test]
 fn a_nested_pattern_picks_the_arm_of_the_inner_variant() {

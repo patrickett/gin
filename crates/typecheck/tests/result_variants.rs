@@ -95,12 +95,12 @@ mod generic_and_nested {
         // Returning `Late` is the `Late` variant, which claims nothing, so the first variant's
         // claim is not asked of it.
         let plain = format!(
-            "{TYPES}make(n in 0 to 9, late in 0 to 1) .Made(Code) where (n >= 3) or\n  .Late:\n    when late = 1 then\n        return .Late\n    when n >= 3 then\n        return .Made(n as Code)\n    return .Late\n"
+            "{TYPES}make(n in 0 to 9, late in 0 to 1) .Made(Code) where (n >= 3) or\n  .Late:\n    when late = 1\n        return .Late\n    when n >= 3\n        return .Made(n as Code)\n    return .Late\n"
         );
         assert_eq!(check(&plain), Ok(()));
         // The first variant must still keep its claim.
         let wrong = format!(
-            "{TYPES}make(n in 0 to 9, late in 0 to 1) .Made(Code) where (n >= 3) or\n  .Late:\n    when late = 1 then\n        return .Late\n    return .Made(n as Code)\n"
+            "{TYPES}make(n in 0 to 9, late in 0 to 1) .Made(Code) where (n >= 3) or\n  .Late:\n    when late = 1\n        return .Late\n    return .Made(n as Code)\n"
         );
         assert_eq!(check(&wrong), Err(SourceCheckError::Unproved));
     }

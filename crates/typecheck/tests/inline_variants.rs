@@ -23,18 +23,18 @@ const CODE: &str = "#unrestricted\nCode is in 0 to 9\n\n";
 #[test]
 fn a_header_declares_its_own_variants_and_the_caller_matches_them() {
     accepts(&format!(
-        "{CODE}check(n in 0 to 9) .Fine or .Failed(Code):\n    when n < 5 then\n        return .Fine\n    return .Failed(n as Code)\n\nrank(n in 0 to 9) in 0 to 1: when check(n) is\n    .Fine then 0\n    .Failed(_) then 1\n"
+        "{CODE}check(n in 0 to 9) .Fine or .Failed(Code):\n    when n < 5\n        return .Fine\n    return .Failed(n as Code)\n\nrank(n in 0 to 9) in 0 to 1: when check(n) is\n    .Fine then 0\n    .Failed(_) then 1\n"
     ));
 }
 
 #[test]
 fn a_variant_may_share_a_types_name_only_when_it_wraps() {
     accepts(&format!(
-        "{CODE}check(n in 0 to 9) .Fine or .Code(Code):\n    when n < 5 then\n        return .Fine\n    return .Code(n as Code)\n"
+        "{CODE}check(n in 0 to 9) .Fine or .Code(Code):\n    when n < 5\n        return .Fine\n    return .Code(n as Code)\n"
     ));
     // Bare, `Code` is the type, a range: the result holds its numbers.
     accepts(&format!(
-        "{CODE}check(n in 0 to 9) .Fine or Code:\n    when n < 5 then\n        return .Fine\n    return n as Code\n"
+        "{CODE}check(n in 0 to 9) .Fine or Code:\n    when n < 5\n        return .Fine\n    return n as Code\n"
     ));
 }
 
@@ -69,7 +69,7 @@ fn the_variants_are_not_names_of_the_module() {
 fn claims_of_the_returned_variant_are_proved() {
     let source = |claim: &str| {
         format!(
-            "{CODE}check(n in 0 to 9) .Fine where ({claim}) or .Failed(Code):\n    when n < 5 then\n        return .Fine\n    return .Failed(n as Code)\n"
+            "{CODE}check(n in 0 to 9) .Fine where ({claim}) or .Failed(Code):\n    when n < 5\n        return .Fine\n    return .Failed(n as Code)\n"
         )
     };
     accepts(&source("n < 5"));
@@ -78,7 +78,7 @@ fn claims_of_the_returned_variant_are_proved() {
 #[test]
 fn a_claim_the_returned_variant_does_not_meet_is_refused() {
     let text = format!(
-        "{CODE}check(n in 0 to 9) .Fine where (n < 3) or .Failed(Code):\n    when n < 5 then\n        return .Fine\n    return .Failed(n as Code)\n"
+        "{CODE}check(n in 0 to 9) .Fine where (n < 3) or .Failed(Code):\n    when n < 5\n        return .Fine\n    return .Failed(n as Code)\n"
     );
     let failure = run(&text).expect_err("n < 5 does not give n < 3");
     assert!(
@@ -134,7 +134,7 @@ const LIBRARY: &str = "\
 Code is in 0 to 9
 
 check(n in 0 to 9) .Fine or .Failed(Code):
-    when n < 5 then
+    when n < 5
         return .Fine
     return .Failed(n as Code)
 
@@ -168,7 +168,7 @@ demo.checks use check
 
 rank(n in 0 to 9) in 0 to 1:
     got: check(n)
-    when got is .Failed(_) then
+    when got is .Failed(_)
         return 1
     return 0
 ";
@@ -199,7 +199,7 @@ const CLAIMED: &str = "\
 Code is in 0 to 9
 
 check(n in 0 to 9) .Fine where (n < 5) or .Failed(Code) where (n >= 5):
-    when n < 5 then
+    when n < 5
         return .Fine
     return .Failed(n as Code)
 
@@ -217,7 +217,7 @@ fn each_variants_claims_are_proved_at_its_own_return() {
         "check(n in 0 to 9) .Fine where (n < 3) or .Failed(Code) where (n >= 5):",
     ] {
         let text = format!(
-            "#unrestricted\nCode is in 0 to 9\n\n{wrong}\n    when n < 5 then\n        return .Fine\n    return .Failed(n as Code)\n"
+            "#unrestricted\nCode is in 0 to 9\n\n{wrong}\n    when n < 5\n        return .Fine\n    return .Failed(n as Code)\n"
         );
         let failure = run(&text).expect_err(&text);
         assert!(
@@ -245,7 +245,7 @@ fn make(header: &str, body: &str) -> String {
 }
 
 const MAKE_BODY: &str =
-    "    when n > 5 then\n        return .Failed\n    return .Made(Span(start: 0, length: n))\n";
+    "    when n > 5\n        return .Failed\n    return .Made(Span(start: 0, length: n))\n";
 
 #[test]
 fn a_claim_over_a_named_payload_is_proved_and_assumed_per_variant() {
@@ -317,7 +317,7 @@ fn field_names_are_unique_and_do_not_shadow_parameters() {
 #[test]
 fn several_payloads_are_built_by_label_and_matched_by_position_or_label() {
     let header = "make(n in 0 to 9) .Pair(first Span, second Span) or .Failed";
-    let body = "    when n > 5 then\n        return .Failed\n    return .Pair(first: Span(start: 0, length: n), second: Span(start: 1, length: n))\n";
+    let body = "    when n > 5\n        return .Failed\n    return .Pair(first: Span(start: 0, length: n), second: Span(start: 1, length: n))\n";
     let positional = format!(
         "{}\nuse_it(n in 0 to 9) in 0 to 9: when make(n) is\n    .Pair(a, b) then a.length\n    .Failed then 0\n",
         make(header, body)
@@ -347,7 +347,7 @@ fn a_first_payload_may_be_given_without_its_label() {
         "{}\nuse_it(n in 0 to 9) in 0 to 9: when make(n) is\n    .Made(found) then found.length\n    .Failed then 0\n",
         make(
             "make(n in 0 to 9) .Made(span Span) or .Failed",
-            "    when n > 5 then\n        return .Failed\n    return .Made(Span(start: 0, length: n))\n"
+            "    when n > 5\n        return .Failed\n    return .Made(Span(start: 0, length: n))\n"
         )
     );
     accepts(&text);
@@ -396,7 +396,7 @@ Plain has Maker
     n in 0 to 9
 
     make(self, n in 0 to 9) .Fine or .Failed(Code):
-        when n < 5 then
+        when n < 5
             return .Fine
         return .Failed(n as Code)
 
@@ -505,7 +505,7 @@ Plain has Maker
     k in 0 to 9
 
     make(self, n in 0 to 9) .Fine or .Failed(Code):
-        when n < 5 then
+        when n < 5
             return .Fine
         return .Failed(n as Code)
 

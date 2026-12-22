@@ -122,9 +122,9 @@ f(a Pick, b Pick) Int:
 fn when_statements_combine_tests() {
     let source = "\
 f(a Pick, b Pick) Int:
-    when a is X and b is Y then
+    when a is X and b is Y
         return 1
-    when a is X(v) or b is Y then
+    when a is X(v) or b is Y
         return 2
     return 3
 ";
@@ -147,7 +147,7 @@ f(a Pick, b Pick) Int:
 
 #[test]
 fn a_single_variant_test_is_still_a_when_is_statement() {
-    let source = "f(a Pick) Int:\n    when a is X(v) then\n        return 1\n    return 2\n";
+    let source = "f(a Pick) Int:\n    when a is X(v)\n        return 1\n    return 2\n";
     let (file, _) = condition(source);
     let Item::Binding(binding) = &file.items[0].value else {
         panic!()

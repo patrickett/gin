@@ -421,7 +421,7 @@ impl<'a> Checker<'a> {
 
     /// `left` is not the number `right`: a number can only be taken off an end of the range
     /// `left` is known to lie in (an interval has no hole), which is what a divisor needs after
-    /// `when divisor = 0 then return ...` once a sign test has cut the range at zero.
+    /// `when divisor = 0 return ...` once a sign test has cut the range at zero.
     fn exclude_number(&mut self, left: Value, right: Value) -> Result<()> {
         self.charge(2)?;
         let (variable, number) = if right.lower == right.upper {
@@ -507,7 +507,6 @@ impl<'a> Checker<'a> {
         if !stage.visited {
             if stage.leaf == 0 {
                 self.keyword(when.when_keyword, "when")?;
-                self.keyword(when.then_keyword, "then")?;
                 self.child(span, when.condition.span_id)?;
                 self.child(span, when.then_block.span_id)?;
                 self.condition_syntax(&when.condition)?;

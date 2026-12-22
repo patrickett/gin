@@ -8,9 +8,9 @@ register_bits := bits()
 --- The width of a machine register for each architecture Gin builds for, whichever vendor,
 --- system and version the triple goes on to name.
 bits() in 8 to 64:
-    when starts(#target, 'aarch64-') = 1 then
+    when starts(#target, 'aarch64-') = 1
         return 64
-    when starts(#target, 'x86_64-') = 1 then
+    when starts(#target, 'x86_64-') = 1
         return 64
     #todo
 
@@ -19,13 +19,13 @@ Byte is in 0 to 255
 
 --- 1 when the `n` bytes of `text` begin with the `m` bytes of `prefix`, else 0.
 starts(n in 1 to 255, text ref [Byte; n], m in 1 to 255, prefix ref [Byte; m]) in 0 to 1:
-    when m > n then
+    when m > n
         return 0
     for k in 0 to m - 1 do
         have: text.[k]
         want: prefix.[k]
-        when have < want then
+        when have < want
             return 0
-        when have > want then
+        when have > want
             return 0
     1

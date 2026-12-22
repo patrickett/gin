@@ -103,7 +103,6 @@ impl<'a> Checker<'a> {
                 }
             }
             self.keyword(when.when_keyword, "when")?;
-            self.keyword(when.then_keyword, "then")?;
             self.child(span, when.condition.span_id)?;
             self.child(span, when.then_block.span_id)?;
             if let Some(branch) = &when.else_branch {

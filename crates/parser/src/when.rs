@@ -1,4 +1,4 @@
-//! The head of a `when condition then` statement, shared by the file body stack and the block
+//! The head of a `when condition` statement, shared by the file body stack and the block
 //! frames of expressions.
 
 use ast::{
@@ -7,7 +7,7 @@ use ast::{
 };
 use lexer::TokenKind as Token;
 
-use crate::cursor::{Cursor, ParseResult};
+use crate::cursor::{Cursor, ParseError, ParseResult};
 
 pub(crate) struct WhenHead {
     pub when_keyword: SpanId,
@@ -15,7 +15,6 @@ pub(crate) struct WhenHead {
     pub condition: Expression,
     /// `is Pattern`, for a one-armed case.
     pub pattern: Option<(SpanId, Spanned<MatchPattern>)>,
-    pub then_keyword: SpanId,
 }
 
 impl WhenHead {
@@ -29,7 +28,6 @@ impl WhenHead {
             None => Statement::When(Box::new(WhenStatement {
                 when_keyword: self.when_keyword,
                 condition: self.condition,
-                then_keyword: self.then_keyword,
                 then_block,
                 else_branch,
             })),
@@ -38,7 +36,6 @@ impl WhenHead {
                 subject: self.condition,
                 is_keyword,
                 pattern,
-                then_keyword: self.then_keyword,
                 then_block,
                 else_branch,
             })),
@@ -47,15 +44,19 @@ impl WhenHead {
 }
 
 impl Cursor<'_, '_> {
-    /// Reads `when condition then` when a statement body follows, and otherwise leaves the
-    /// position and diagnostics as they were.
+    /// Reads `when condition` when `return` or an indented block follows, and otherwise leaves
+    /// the position and diagnostics as they were.
     ///
-    /// A statement body is a block (a newline after `then`), `return`, an assignment, a
-    /// destructure, or an expression with no `else` after it. Anything else, such as
-    /// `then value else other` or `when x is`, is the expression form.
+    /// Anything else, such as `when c then value else other` or `when x is`, is the expression
+    /// form: `then` comes before a value and nothing else.
     pub(crate) fn parse_when_head(&mut self) -> ParseResult<Option<WhenHead>> {
         let saved = (self.position, self.diagnostics.len());
         let when_keyword = self.advance()?.span_id;
+        // `when` alone on its line starts a chain of arms.
+        if matches!(self.current(), None | Some(Token::Newline)) {
+            self.position = saved.0;
+            return Ok(None);
+        }
         let condition = self.parse_condition()?;
         let mut head = None;
         // `is` followed by a pattern on the same line is a one-armed case; `is` ending the
@@ -107,19 +108,18 @@ impl Cursor<'_, '_> {
             || matches!(condition.value, Expr::IsTest(_))
             || self.tokens[self.position - 1].value != Token::Is;
         if started && self.current() == Some(Token::Then) {
-            let then_keyword = self.advance()?.span_id;
-            let statement = matches!(self.current(), Some(Token::Newline | Token::Return))
-                || self.starts_assignment()
-                || self.starts_is_destructure()
-                || self.expression_statement_follows()?;
-            if statement {
-                head = Some(WhenHead {
-                    when_keyword,
-                    condition,
-                    pattern,
-                    then_keyword,
-                });
-            }
+            self.reject_then_before_statement()?;
+        } else if started
+            && matches!(
+                self.current(),
+                None | Some(Token::Return | Token::Newline | Token::Dedent)
+            )
+        {
+            head = Some(WhenHead {
+                when_keyword,
+                condition,
+                pattern,
+            });
         }
         if head.is_none() {
             self.position = saved.0;
@@ -128,15 +128,58 @@ impl Cursor<'_, '_> {
         Ok(head)
     }
 
+    /// Moves to the indented block of a `when` statement, leaving the next line alone when
+    /// there is none.
+    pub(crate) fn require_block(&mut self) -> ParseResult<()> {
+        if !self.indented_block_follows() {
+            return Err(self.error("expected 'return' or an indented block"));
+        }
+        self.skip_newlines();
+        Ok(())
+    }
+
+    pub(crate) fn indented_block_follows(&self) -> bool {
+        self.tokens[self.position..]
+            .iter()
+            .map(|token| token.value)
+            .find(|token| *token != Token::Newline)
+            == Some(Token::Indent)
+    }
+
+    pub(crate) fn stray_else(&mut self) -> ParseError {
+        self.error("'else' follows an indented block: a one-line 'when' takes none")
+    }
+
+    /// At a `then`: it must come before a value, never before `return`, a block or another
+    /// statement.
+    pub(crate) fn reject_then_before_statement(&mut self) -> ParseResult<()> {
+        let saved = (self.position, self.diagnostics.len());
+        self.advance()?;
+        let message = if self.current() == Some(Token::Return) {
+            Some("'return' takes no 'then': write 'when condition return value'")
+        } else if matches!(self.current(), None | Some(Token::Newline | Token::Dedent)) {
+            Some("an indented block takes no 'then'")
+        } else if self.starts_assignment()
+            || self.starts_is_destructure()
+            || self.expression_statement_follows()?
+        {
+            Some("'then' comes before a value: put this statement in an indented block")
+        } else {
+            None
+        };
+        self.position = saved.0;
+        if let Some(message) = message {
+            return Err(self.error(message));
+        }
+        self.diagnostics.truncate(saved.1);
+        Ok(())
+    }
+
     /// An expression after `then` is a statement unless `else` follows it.
     fn expression_statement_follows(&mut self) -> ParseResult<bool> {
         let saved = (self.position, self.diagnostics.len());
-        let followed = if matches!(self.current(), None | Some(Token::Dedent)) {
-            false
-        } else {
-            self.parse_expression()?;
-            self.current() != Some(Token::Else)
-        };
+        self.parse_expression()?;
+        let followed = self.current() != Some(Token::Else);
         self.position = saved.0;
         self.diagnostics.truncate(saved.1);
         Ok(followed)

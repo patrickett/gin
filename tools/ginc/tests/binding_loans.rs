@@ -109,27 +109,27 @@ same(seen Count, wanted Count) in 0 to 1: when seen = wanted then 1 else 0
 
 renew(c mut Cell, n in 0 to 9):
     h mut Cell: c
-    when n > 4 then
+    when n > 4
         h is Cell(old)
         h :: Cell(n: old % 8 + n)
 
 either(c mut Cell, n in 0 to 9):
     h mut Cell: c
     h is Cell(old)
-    when n > 4 then
+    when n > 4
         h :: Cell(n: old % 8 + 1)
     else
         h :: Cell(n: old % 8 + 2)
 
 param(c mut Cell, n in 0 to 9):
-    when n > 4 then
+    when n > 4
         c is Cell(old)
         c :: Cell(n: old % 8 + 3)
 
 local(n in 0 to 9) Count:
     t: Cell(n: 4)
     t is Cell(first)
-    when n > 4 then
+    when n > 4
         t :: Cell(n: first % 8 + 5)
     else
         t :: Cell(n: first % 8 + 6)
@@ -148,7 +148,7 @@ start(n in 0 to 9) in 0 to 64:
     param(y, n)
     y is Cell(c)
     d := local(n)
-    when n > 4 then
+    when n > 4
         return same(a, (7 + n) as Count) + same(b, 8) + same(c, 10) + same(d, 9)
     same(a, 7) + same(b, 9) + same(c, 7) + same(d, 10)
 ";

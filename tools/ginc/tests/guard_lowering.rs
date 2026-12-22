@@ -13,8 +13,8 @@ use std::process::{Command, Stdio};
 
 const SOURCE: &str = "\
 clamp(n in 0 to 9) in 0 to 7:
-    when n < 2 then return 0
-    when n > 8 then return 7
+    when n < 2 return 0
+    when n > 8 return 7
     return n - 2
 ";
 
@@ -120,7 +120,7 @@ fn the_lowered_function_agrees_with_the_source_for_every_input() {
 fn an_or_returns_when_either_comparison_holds() {
     let source = "\
 edge(n in 0 to 9) in 0 to 5:
-    when n < 2 or n > 7 then return 0
+    when n < 2 or n > 7 return 0
     return n - 2
 ";
     run_every_input(source, "edge", |n| {
@@ -132,7 +132,7 @@ edge(n in 0 to 9) in 0 to 5:
 fn an_and_returns_only_when_every_comparison_holds() {
     let source = "\
 middle(n in 0 to 9) in 0 to 9:
-    when n > 2 and n < 6 then return n - 3
+    when n > 2 and n < 6 return n - 3
     return 9
 ";
     run_every_input(source, "middle", |n| if n > 2 && n < 6 { n - 3 } else { 9 });
@@ -159,8 +159,10 @@ fn a_chain_of_joined_assignments_runs_in_order() {
     let source = "\
 chain(n in 0 to 9) in 0 to 9:
     m in 0 to 9: 0
-    when n < 3 then m :: 2
-    when n > 6 then m :: 6
+    when n < 3
+        m :: 2
+    when n > 6
+        m :: 6
     return m
 ";
     run_every_input(source, "chain", |n| {
@@ -180,7 +182,7 @@ fn both_branches_of_a_join_compute_from_the_inputs() {
     let source = "\
 spread(n in 0 to 8) in 0 to 9:
     m in 0 to 9: 0
-    when n < 5 then
+    when n < 5
         m :: n + 1
     else
         m :: n
@@ -270,7 +272,7 @@ drain(n in 0 to 9) in 0 to 10:
     j in 0 to 10: 10
     while i < n do
         i :: i + 1
-        when j > 0 then
+        when j > 0
             j :: j - 1
     return j
 ";
@@ -315,7 +317,7 @@ fn an_inclusive_range_for_runs_end_plus_one_times() {
 tally(n in 0 to 9) in 0 to 100:
     c in 0 to 100: 0
     for k in 0 to n do
-        when c < 100 then
+        when c < 100
             c :: c + 1
     return c
 ";
@@ -329,7 +331,7 @@ tally(n in 0 to 9) in 0 to 100:
 fn a_range_for_whose_end_can_be_the_largest_number_is_refused() {
     let source = |upper: &str| {
         format!(
-            "tally(n in 0 to {upper}) in 0 to 100:\n    c in 0 to 100: 0\n    for k in 0 to n do\n        when c < 100 then\n            c :: c + 1\n    return c\n"
+            "tally(n in 0 to {upper}) in 0 to 100:\n    c in 0 to 100: 0\n    for k in 0 to n do\n        when c < 100\n            c :: c + 1\n    return c\n"
         )
     };
     let run = |upper: &str| {
@@ -360,13 +362,13 @@ fn a_one_armed_case_dispatches_on_a_tag() {
 Mode is .Quiet or .Loud or .Silent
 
 pick(n in 0 to 9) Mode:
-    when n < 3 then return Mode.Quiet
-    when n < 6 then return Mode.Loud
+    when n < 3 return Mode.Quiet
+    when n < 6 return Mode.Loud
     return Mode.Silent
 
 level(n in 0 to 9) in 0 to 9:
-    when pick(n) is .Loud then return 5
-    when pick(n) is .Silent then return 9
+    when pick(n) is .Loud return 5
+    when pick(n) is .Silent return 9
     return 1
 ";
     run_every_input(source, "level", |n| {
@@ -411,7 +413,7 @@ fn a_return_inside_a_while_loop_ends_the_function() {
 first(n in 0 to 9) in 0 to 20:
     i in 0 to 10: 0
     while i < 10 do
-        when i * i > n then return i
+        when i * i > n return i
         i :: i + 1
     return 20
 ";
@@ -427,8 +429,8 @@ fn the_first_return_in_a_pass_wins() {
 pick(n in 0 to 9) in 0 to 99:
     i in 0 to 10: 0
     while i < 10 do
-        when i > 2 then return 11
-        when i > 0 then return 22
+        when i > 2 return 11
+        when i > 0 return 22
         i :: i + 1
     return 99
 ";
@@ -442,7 +444,7 @@ fn a_loop_whose_return_never_holds_falls_through() {
 scan(n in 0 to 9) in 0 to 50:
     i in 0 to 10: 0
     while i < n do
-        when i = 15 then return 1
+        when i = 15 return 1
         i :: i + 1
     return i + 30
 ";
@@ -457,13 +459,13 @@ fn a_one_armed_case_can_end_a_loop() {
 Mode is .Quiet or .Loud
 
 classify(k in 0 to 9) Mode:
-    when k > 6 then return Mode.Loud
+    when k > 6 return Mode.Loud
     return Mode.Quiet
 
 first_loud(n in 0 to 9) in 0 to 10:
     i in 0 to 10: n
     while i < 10 do
-        when classify(i) is .Loud then return i
+        when classify(i) is .Loud return i
         i :: i + 1
     return 10
 ";
@@ -476,7 +478,7 @@ first_loud(n in 0 to 9) in 0 to 10:
 fn a_negated_conjunction_guard_runs() {
     let source = "\
 edge(n in 0 to 9) in 0 to 5:
-    when not (n >= 2 and n <= 7) then return 0
+    when not (n >= 2 and n <= 7) return 0
     return n - 2
 ";
     run_every_input_with(source, "edge", &WHILE_PIPELINE, |n| {
@@ -490,7 +492,7 @@ edge(n in 0 to 9) in 0 to 5:
 fn a_not_equal_guard_runs() {
     let source = "\
 other(n in 0 to 9) in 1 to 2:
-    when not (n = 4) then return 1
+    when not (n = 4) return 1
     return 2
 ";
     run_every_input_with(
@@ -505,7 +507,7 @@ other(n in 0 to 9) in 1 to 2:
 fn is_on_a_number_runs_as_equality() {
     let source = "\
 swap(n in 0 to 9) in 0 to 9:
-    when n is 3 then return 7
+    when n is 3 return 7
     return n
 ";
     run_every_input_with(
@@ -522,7 +524,7 @@ fn a_not_equal_loop_condition_runs() {
 count_to(n in 0 to 9) in 0 to 10:
     i in 0 to 10: 0
     while not (i = 10) do
-        when i < 10 then
+        when i < 10
             i :: i + 1
     return i
 ";
@@ -546,8 +548,8 @@ const MODES: &str = "\
 Mode is .Quiet or .Loud or .Silent
 
 pick(n in 0 to 9) Mode:
-    when n < 3 then return Mode.Quiet
-    when n < 6 then return Mode.Loud
+    when n < 3 return Mode.Quiet
+    when n < 6 return Mode.Loud
     return Mode.Silent
 ";
 
@@ -587,7 +589,7 @@ inside(n in 0 to 9) in 0 to 1: return when n is in 3 to 6 then 1 else 0
 fn a_membership_guard_runs() {
     let source = "\
 swap(n in 0 to 9) in 0 to 9:
-    when n is in 3 to 6 then return 7
+    when n is in 3 to 6 return 7
     return n
 ";
     run_every_input_with(source, "swap", &WHILE_PIPELINE, |n| {
@@ -599,7 +601,7 @@ swap(n in 0 to 9) in 0 to 9:
 fn a_negated_membership_runs() {
     let source = "\
 outside(n in 0 to 9) in 0 to 9:
-    when not n is in 3 to 6 then return 0
+    when not n is in 3 to 6 return 0
     return n
 ";
     run_every_input_with(source, "outside", &WHILE_PIPELINE, |n| {
@@ -612,7 +614,8 @@ fn a_membership_join_runs() {
     let source = "\
 pick(n in 0 to 9) in 0 to 9:
     m in 0 to 9: 0
-    when n is in 3 to 6 then m :: n
+    when n is in 3 to 6
+        m :: n
     return m
 ";
     run_every_input_with(source, "pick", &WHILE_PIPELINE, |n| {
@@ -669,7 +672,7 @@ const MEMBERSHIP: &str = "\
 inside(n in 0 to 9) in 0 to 60: when n is in 1 to 9 then 60 / n else 0
 
 outside(n in 0 to 9) in 0 to 60:
-    when not n is in 1 to 9 then return 0
+    when not n is in 1 to 9 return 0
     60 / n
 ";
 

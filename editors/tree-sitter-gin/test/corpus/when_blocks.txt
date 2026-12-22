@@ -3,7 +3,7 @@ guarded cases with block bodies
 ==================
 
 result: when input is
-    Some(Left(y)) and y > 0 then
+    Some(Left(y)) and y > 0
         adjusted: y + 1
         adjusted
     Some(Right(y)) then y
@@ -71,7 +71,7 @@ a guard does not open another is block
 
 result: when input is
     Some(x) and x is
-        Left(y) and y > 0 then
+        Left(y) and y > 0
             adjusted: y + 1
             adjusted
         Right(y) then y
@@ -79,6 +79,8 @@ result: when input is
     None then -1
 
 ---
+
+
 
 ==================
 nested constructor guards
@@ -166,14 +168,18 @@ result: when ready and input is
 
 ---
 
+
+
 ==================
 a conditional statement and its else
 ==================
 
 run:
-    when ready then go()
-    else stop()
-    when done then
+    when ready
+        go()
+    else
+        stop()
+    when done
         finish()
     else
         wait()
@@ -188,12 +194,14 @@ run:
       (when_statement
         (proposition_condition
           (identifier))
-        (call_expression
-          (identifier)
-          (argument_list))
-        (call_expression
-          (identifier)
-          (argument_list)))
+        (block_body
+          (call_expression
+            (identifier)
+            (argument_list)))
+        (block_body
+          (call_expression
+            (identifier)
+            (argument_list))))
       (when_statement
         (proposition_condition
           (identifier))
@@ -280,6 +288,8 @@ result: when value
 
 ---
 
+
+
 ==================
 a conditional value needs else
 :error
@@ -289,8 +299,10 @@ x: when ready then 1
 
 ---
 
+
+
 ==================
-a guard on the line under its arm ends in then
+a guard on the line under its arm ends in
 ==================
 
 f(x Pair) Int:

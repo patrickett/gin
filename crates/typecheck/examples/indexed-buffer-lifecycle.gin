@@ -18,6 +18,6 @@ drain(buffer Buffer(Token)) Ended:
 drain_at(buffer Buffer(Token), index in 0 to 1) DrainedPosition:
     attempt: take_at(Token, buffer, index)
     return when attempt is
-        .Removed(rest, value) then
+        .Removed(rest, value)
             return DrainedPosition(buffer: rest, number: end_token(value))
         .Vacant(rest) then DrainedPosition(buffer: rest, number: 0)

@@ -35,8 +35,7 @@ fn a_local_then_its_name_is_the_result() {
 
 #[test]
 fn a_guard_that_returns_precedes_the_tail() {
-    check("pick(n in 0 to 100) in 0 to 200:\n    when n < 50 then return n\n    n + 100\n")
-        .unwrap();
+    check("pick(n in 0 to 100) in 0 to 200:\n    when n < 50 return n\n    n + 100\n").unwrap();
 }
 
 #[test]

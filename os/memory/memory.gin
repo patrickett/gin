@@ -33,7 +33,7 @@ Returned is .Done or .Kept(Reserved)
 give_back(lease Lease, memory Region) Returned:
     lease is Lease(address: _address, length: _length)
     span: dissolve(memory)
-    when span.address = address and span.length = length then
+    when span.address = address and span.length = length
         unmapped: unmap(address as Word, length as Word)
         return Returned.Done
     Returned.Kept(Reserved(

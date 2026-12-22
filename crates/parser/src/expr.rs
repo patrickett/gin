@@ -99,7 +99,7 @@ impl ExpressionEnd {
         match self {
             Self::Line | Self::ParameterDefault | Self::ReturnValue => false,
             Self::Destructured => matches!(token, Some(Token::Use | Token::Is)),
-            Self::Condition => matches!(token, Some(Token::Then | Token::Is)),
+            Self::Condition => matches!(token, Some(Token::Then | Token::Return | Token::Is)),
             Self::Domain => matches!(token, Some(Token::And | Token::Or)),
             Self::TypeValue => token == Some(Token::To),
             Self::DomainBound => matches!(token, Some(Token::To | Token::And)),
@@ -569,6 +569,7 @@ impl Cursor<'_, '_> {
                     | Token::And
                     | Token::Or
                     | Token::Then
+                    | Token::Return
                     | Token::Do
                     | Token::Else
                     | Token::ParenClose

@@ -104,12 +104,12 @@ CompoundOp            = Token::Plus | Token::Minus | Token::Star | Token::Slash 
                       | Token::Ampersand | Token::Pipe | Token::Caret | Token::ShiftLeft | Token::ShiftRight ;
 (* A value taken apart, alone on its line: `p is Pair(a, b)`, `p is (a, b)`, `r is lower to upper`. *)
 Destructure           = Expression Token::Is ( VariantPattern | PatternFields | Token::Id Token::To Token::Id ) ;
-(* `when` with a statement after `then`: a block, `return`, an assignment, a destructure, or an
-   expression that no `else` follows. Otherwise `when` is an expression. *)
-WhenStatement         = Token::When Condition Token::Then StatementBlock
-                        [ { Token::Newline } Token::Else StatementBlock ] ;
-StatementBlock        = Token::Newline Token::Indent Block Token::Dedent
-                      | Return | Assignment | Destructure | Expression ;
+(* `when` followed by `return` on its line or by an indented block, which alone may take an `else`.
+   `then` comes before a value and nothing else. Otherwise `when` is an expression. *)
+WhenStatement         = Token::When Condition
+                        ( Return
+                        | Block_ [ { Token::Newline } Token::Else ( Block_ | Return ) ] ) ;
+Block_                = Token::Newline Token::Indent Block Token::Dedent ;
 
 (* Expressions, loosest first. Comparisons do not chain. *)
 Expression            = Disjunction ;
@@ -165,12 +165,11 @@ When                  = Token::When Condition Token::Then Expression Token::Else
                         CaseArm { Token::Newline CaseArm } Token::Dedent
                       | Token::When Token::Newline Token::Indent
                         { ChainArm Token::Newline } Token::Else ArmValue Token::Dedent ;
-CaseArm               = NestedPattern [ Token::And Condition ] Token::Then ArmValue   (* the guard after a case only *)
+CaseArm               = NestedPattern [ Token::And Condition ] ArmBody      (* the guard after a case only *)
                       | Token::Else ArmValue ;
-ChainArm              = Condition Token::Then ArmValue ;
-ArmValue              = Expression
-                      | Return
-                      | Token::Newline Token::Indent Block Token::Dedent ;
+ChainArm              = Condition ArmBody ;
+ArmBody               = Token::Then Expression | Return | Block_ ;
+ArmValue              = Expression | Return | Block_ ;
 
 Loop                  = ( Token::For Token::Id Token::In Expression | Token::While Condition )
                         [ Token::Where Condition ] Token::Do
@@ -193,7 +192,9 @@ PatternField          = Token::Id [ Token::Colon Token::Id ]                 (* 
    Before parsing, layout joins a line indented deeper than the line that began its statement
    onto that statement (no Newline, Indent or Dedent between them), outside ( and [, unless the
    line above ends in : := :: do then else is has when, or sits under a has line and neither
-   side of the break is a token that only joins expressions. A `then` or `else` indented deeper
+   side of the break is a token that only joins expressions. A line under a line holding `when`,
+   or under an arm, is likewise the block unless either side of the break joins expressions; a
+   leading `(` or dot case does not join. A `then` or `else` indented deeper
    continues the `when` above it; lines starting with `or` continue a union or a result.
    Inside ( and [ a NewlineSep after a complete value ends it: it separates list and argument
    items, and is a flaw in a group unless ) follows. *)

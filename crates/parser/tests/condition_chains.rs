@@ -41,7 +41,10 @@ fn guard_arms_end_in_a_required_else() {
     assert_eq!(chain.arms.len(), 2);
     assert_eq!(text(chain.when_keyword), "when");
     assert_eq!(text(chain.arms[0].value.condition.span_id), "status < 0");
-    assert_eq!(text(chain.arms[0].value.then_keyword), "then");
+    assert_eq!(
+        text(chain.arms[0].value.then_keyword.expect("then")),
+        "then"
+    );
     assert_eq!(text(chain.arms[0].value.value.span_id), "1");
     assert_eq!(
         text(chain.arms[1].span_id),

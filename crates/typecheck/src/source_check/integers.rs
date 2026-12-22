@@ -134,9 +134,8 @@ impl<'a> Checker<'a> {
         for arm in &case.arms.value {
             self.child(case.arms.span_id, arm.span_id)?;
             self.child(arm.span_id, arm.pattern.span_id)?;
-            self.child(arm.span_id, arm.then_keyword)?;
+            self.arm_then(arm.span_id, arm.then_keyword)?;
             self.child(arm.span_id, arm.body.span_id)?;
-            self.token(arm.then_keyword, "then")?;
             let MatchPattern::Integer(pattern) = &arm.pattern.value else {
                 return Err(SourceCheckError::Type);
             };

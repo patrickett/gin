@@ -100,7 +100,7 @@ Span has
 #[test]
 fn a_guard_on_a_sum_of_two_variables_proves_a_claim_on_that_sum() {
     let guarded = format!(
-        "{SPAN}make(start Address, length Address) Span:\n    when start + length <= top then return Span(start: start, length: length)\n    return Span(start: 0, length: 0)\n"
+        "{SPAN}make(start Address, length Address) Span:\n    when start + length <= top return Span(start: start, length: length)\n    return Span(start: 0, length: 0)\n"
     );
     check(&guarded).unwrap();
     let value = format!(
@@ -108,7 +108,7 @@ fn a_guard_on_a_sum_of_two_variables_proves_a_claim_on_that_sum() {
     );
     check(&value).unwrap();
     let call = format!(
-        "{SPAN}build(start Address, length Address where start + length <= top) Span: Span(start: start, length: length)\nmake(start Address, length Address) Span:\n    when start + length <= top then return build(start, length)\n    return build(0, 0)\n"
+        "{SPAN}build(start Address, length Address where start + length <= top) Span: Span(start: start, length: length)\nmake(start Address, length Address) Span:\n    when start + length <= top return build(start, length)\n    return build(0, 0)\n"
     );
     check(&call).unwrap();
     // The guard must be the claim: a weaker one proves nothing.

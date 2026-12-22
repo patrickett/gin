@@ -31,7 +31,7 @@ eat(c Cell):
 fn go(body: &str) -> String {
     let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
     format!(
-        "{BASE}go(flag in 0 to 1):\n  c: Cell(x: 3)\n  poke(c)\n  when flag = 0 then\n{inner}  eat(c)\n  return\n"
+        "{BASE}go(flag in 0 to 1):\n  c: Cell(x: 3)\n  poke(c)\n  when flag = 0\n{inner}  eat(c)\n  return\n"
     )
 }
 
@@ -204,7 +204,7 @@ fn views_of_one_source_follow_the_handle_rules() {
 #[test]
 fn dropping_the_view_ends_the_loan() {
     accepts(&format!(
-        "{BASE}go(flag in 0 to 1):\n  c: Cell(x: 3)\n  poke(c)\n  when flag = 0 then\n    v: MutView(data: c)\n  poke(c)\n  eat(c)\n  return\n"
+        "{BASE}go(flag in 0 to 1):\n  c: Cell(x: 3)\n  poke(c)\n  when flag = 0\n    v: MutView(data: c)\n  poke(c)\n  eat(c)\n  return\n"
     ));
     // Moving the view into another block's name does not extend the loan past that name.
     accepts(&go("v: View(data: c, n: 1)\nv is View(d, n)\n"));
@@ -268,7 +268,7 @@ fn a_view_of_a_borrowed_parameter_can_be_returned() {
 #[test]
 fn a_view_cannot_be_stored_where_it_outlives_its_source() {
     let source = format!(
-        "{BASE}go(flag in 0 to 1):\n  a: Cell(x: 1)\n  outer: View(data: a, n: 0)\n  when flag = 0 then\n    inner: Cell(x: 2)\n    outer :: View(data: inner, n: 1)\n    eat(inner)\n  outer is View(d, n)\n  eat(a)\n  return\n"
+        "{BASE}go(flag in 0 to 1):\n  a: Cell(x: 1)\n  outer: View(data: a, n: 0)\n  when flag = 0\n    inner: Cell(x: 2)\n    outer :: View(data: inner, n: 1)\n    eat(inner)\n  outer is View(d, n)\n  eat(a)\n  return\n"
     );
     rejects(&source, SourceCheckError::BorrowEscape);
     let into_parameter = format!(
@@ -282,7 +282,7 @@ fn a_view_may_be_passed_to_a_function() {
     let source = format!(
         "{BASE}use_view(v View):\n  v is View(d, n)\n  look(d)\n  return\n\
          peek(v ref View): return\n\
-         go(flag in 0 to 1):\n  c: Cell(x: 3)\n  poke(c)\n  when flag = 0 then\n    v: View(data: c, n: 1)\n    peek(v)\n    use_view(v)\n  eat(c)\n  return\n"
+         go(flag in 0 to 1):\n  c: Cell(x: 3)\n  poke(c)\n  when flag = 0\n    v: View(data: c, n: 1)\n    peek(v)\n    use_view(v)\n  eat(c)\n  return\n"
     );
     accepts(&source);
     // A view parameter that is dropped needs no release.
@@ -293,7 +293,7 @@ fn a_view_may_be_passed_to_a_function() {
 fn a_view_may_hold_another_view() {
     let nested = format!(
         "{BASE}Outer has\n  inner View\n  k in 0 to 3\n\
-         go(flag in 0 to 1):\n  c: Cell(x: 3)\n  poke(c)\n  when flag = 0 then\n    o: Outer(inner: View(data: c, n: 1), k: 2)\n    poke(c)\n    look(o.inner.data)\n  eat(c)\n  return\n"
+         go(flag in 0 to 1):\n  c: Cell(x: 3)\n  poke(c)\n  when flag = 0\n    o: Outer(inner: View(data: c, n: 1), k: 2)\n    poke(c)\n    look(o.inner.data)\n  eat(c)\n  return\n"
     );
     // The outer view keeps `c` borrowed through the inner one.
     rejects(&nested, SourceCheckError::BorrowConflict);
@@ -312,7 +312,7 @@ fn a_view_may_hold_another_view() {
 fn a_borrowing_record_that_also_owns_something_still_has_to_be_consumed() {
     let source = format!(
         "{BASE}Holder has\n  data ref Cell\n  extra Cell\n\
-         go(flag in 0 to 1):\n  c: Cell(x: 3)\n  poke(c)\n  when flag = 0 then\n    h: Holder(data: c, extra: Cell(x: 1))\n  eat(c)\n  return\n"
+         go(flag in 0 to 1):\n  c: Cell(x: 3)\n  poke(c)\n  when flag = 0\n    h: Holder(data: c, extra: Cell(x: 1))\n  eat(c)\n  return\n"
     );
     rejects(&source, SourceCheckError::Unconsumed);
 }

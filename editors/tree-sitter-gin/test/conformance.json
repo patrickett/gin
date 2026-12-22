@@ -11,7 +11,7 @@
   },
   {
     "name": "while with then instead of do",
-    "source": "run: while ready then\n    observe\n",
+    "source": "run: while ready\n    observe\n",
     "valid": false
   },
   {
@@ -121,7 +121,7 @@
   },
   {
     "name": "a conditional value needs else",
-    "source": "check: when x is True then\n    consume(x)\n    return\n",
+    "source": "check: when x is True\n    consume(x)\n    return\n",
     "valid": false
   },
   {
@@ -206,7 +206,7 @@
   },
   {
     "name": "indented function and conditional returns",
-    "source": "choose(flag Int) Int:\n    when flag = 1 then\n        return 7\n    return 8\nnext Int:\n    return 9\n",
+    "source": "choose(flag Int) Int:\n    when flag = 1\n        return 7\n    return 8\nnext Int:\n    return 9\n",
     "valid": true
   },
   {
@@ -227,7 +227,7 @@
   {
     "name": "case value blocks",
     "valid": true,
-    "source": "choose(value Byte) Byte:\n    result: when\n        value < 4 then\n            adjusted: 7\n            adjusted\n        else\n            value\n    return result\n"
+    "source": "choose(value Byte) Byte:\n    result: when\n        value < 4\n            adjusted: 7\n            adjusted\n        else\n            value\n    return result\n"
   },
   {
     "name": "pattern cases with continued guards",
@@ -331,7 +331,7 @@
   },
   {
     "name": "a case's guard does not open another is block",
-    "source": "result: when input is\n    Some(x) and x is\n        Left(y) and y > 0 then\n            adjusted: y + 1\n            adjusted\n        Right(y) then y\n    Some(_) then 0\n    None then -1\n",
+    "source": "result: when input is\n    Some(x) and x is\n        Left(y) and y > 0\n            adjusted: y + 1\n            adjusted\n        Right(y) then y\n    Some(_) then 0\n    None then -1\n",
     "valid": false
   },
   {

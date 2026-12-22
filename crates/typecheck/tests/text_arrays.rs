@@ -180,7 +180,7 @@ fn an_escape_is_the_character_it_stands_for() {
 fn a_later_comparison_knows_what_an_earlier_one_told() {
     let f = |condition: &str| {
         format!(
-            "f(n in 0 to 9, text mut [Byte; 4]):\n    when {condition} then\n        text.[0] :: 1\n    return\n"
+            "f(n in 0 to 9, text mut [Byte; 4]):\n    when {condition}\n        text.[0] :: 1\n    return\n"
         )
     };
     assert_eq!(check(&f("n < 4 and text.[n] = 7")), Ok(()));
@@ -193,7 +193,7 @@ fn a_later_comparison_knows_what_an_earlier_one_told() {
 fn a_branch_knows_only_what_its_condition_tells() {
     let f = |condition: &str, then: &str, other: &str| {
         format!(
-            "f(n in 0 to 9, text mut [Byte; 4]):\n    when {condition} then\n        text.[{then}] :: 1\n    else\n        text.[{other}] :: 2\n    return\n"
+            "f(n in 0 to 9, text mut [Byte; 4]):\n    when {condition}\n        text.[{then}] :: 1\n    else\n        text.[{other}] :: 2\n    return\n"
         )
     };
     assert_eq!(check(&f("n >= 0 and n < 4", "n", "0")), Ok(()));

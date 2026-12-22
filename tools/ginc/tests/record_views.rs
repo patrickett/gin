@@ -225,7 +225,8 @@ start(n in 0 to 9) in 0 to 9:
 start(n in 0 to 9) in 0 to 99:
     y: Cell(n: n)
     w: View(data: y)
-    when n > 4 then bump(w.data)
+    when n > 4
+        bump(w.data)
     v: w
     bump(v.data)
     a := look(v.data)

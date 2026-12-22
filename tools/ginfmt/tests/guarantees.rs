@@ -384,7 +384,7 @@ fn long_variants() -> Vec<(&'static str, String)> {
         (
             "deep",
             format!(
-                "run:\n    when ready then\n        when more then\n            return compute({args})\n    return 0\n"
+                "run:\n    when ready\n        when more\n            return compute({args})\n    return 0\n"
             ),
         ),
     ]

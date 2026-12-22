@@ -6,8 +6,8 @@ classify(value in -10 to 10):
 
 divide(value in 0 to 100, divisor in 0 to 10):
     when divisor
-        = 0 then return 0
-        > 7 then return 0
+        = 0 return 0
+        > 7 return 0
     return value / divisor
 
 computed(value in -1 to 9):

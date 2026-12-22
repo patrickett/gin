@@ -24,7 +24,7 @@ eat(c Cell):
 fn go(body: &str) -> String {
     let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
     format!(
-        "{BASE}go(flag in 0 to 1):\n  p: Pair(a: Cell(n: 1), b: Cell(n: 2))\n  when flag = 0 then\n{inner}  p is Pair(a, b)\n  eat(a)\n  eat(b)\n  return\n"
+        "{BASE}go(flag in 0 to 1):\n  p: Pair(a: Cell(n: 1), b: Cell(n: 2))\n  when flag = 0\n{inner}  p is Pair(a, b)\n  eat(a)\n  eat(b)\n  return\n"
     )
 }
 
@@ -161,7 +161,7 @@ eat(c Cell):
 fn views(body: &str) -> String {
     let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
     format!(
-        "{VIEWS}go(flag in 0 to 1):\n  p: Pair(a: Cell(n: 1), b: Cell(n: 2))\n  when flag = 0 then\n{inner}  p is Pair(a, b)\n  eat(a)\n  eat(b)\n  return\n"
+        "{VIEWS}go(flag in 0 to 1):\n  p: Pair(a: Cell(n: 1), b: Cell(n: 2))\n  when flag = 0\n{inner}  p is Pair(a, b)\n  eat(a)\n  eat(b)\n  return\n"
     )
 }
 

@@ -32,7 +32,7 @@ Lookup is .Found(at Address) or .Missing
 
 make(n in 0 to 1000000000) Lookup:
     r in 0 to 3: n % 4
-    when r is in 1 to 3 then return Lookup.Found(at: r as Address)
+    when r is in 1 to 3 return Lookup.Found(at: r as Address)
     Lookup.Missing
 
 score(value Lookup) in 0 to 1:
@@ -53,7 +53,7 @@ Slot(element) is .Vacant or .Full(element)
 
 make(n in 0 to 1000000000) Slot(Address):
     r in 0 to 3: n % 4
-    when r is in 1 to 3 then return .Full(r as Address)
+    when r is in 1 to 3 return .Full(r as Address)
     .Vacant
 
 score(value Slot(Address)) in 0 to 1:
@@ -75,7 +75,7 @@ MaybeSmall is Small or .Unknown
 
 make(n in 0 to 1000000000) MaybeSmall:
     r in 0 to 3: n % 4
-    when r is in 1 to 3 then return r
+    when r is in 1 to 3 return r
     MaybeSmall.Unknown
 
 score(value MaybeSmall) in 0 to 1:
@@ -99,8 +99,8 @@ Nested is .Some(value MaybeSmall) or .Nothing
 
 make(n in 0 to 1000000000) Nested:
     r in 0 to 3: n % 4
-    when r is in 1 to 2 then return Nested.Some(value: r)
-    when r = 3 then return Nested.Some(value: MaybeSmall.Unknown)
+    when r is in 1 to 2 return Nested.Some(value: r)
+    when r = 3 return Nested.Some(value: MaybeSmall.Unknown)
     Nested.Nothing
 
 score(value Nested) in 0 to 1:
@@ -122,7 +122,7 @@ Many is Small or .A or .B or .C or .D
 
 make(n in 0 to 1000000000) Many:
     r in 0 to 3: n % 4
-    when r is in 1 to 3 then return r
+    when r is in 1 to 3 return r
     Many.D
 
 score(value Many) in 0 to 1:
@@ -145,7 +145,7 @@ Failure is .Overflow or .DivideByZero
 
 make(n in 0 to 1000000000) Failure:
     r in 0 to 3: n % 4
-    when r is in 1 to 3 then return Failure.Overflow
+    when r is in 1 to 3 return Failure.Overflow
     Failure.DivideByZero
 
 score(value Failure) in 0 to 1:
@@ -167,8 +167,8 @@ ByteResult is Byte or .Overflow or .DivideByZero
 
 make(n in 0 to 1000000000) ByteResult:
     r in 0 to 3: n % 4
-    when r is in 1 to 2 then return r
-    when r = 3 then return ByteResult.Overflow
+    when r is in 1 to 2 return r
+    when r = 3 return ByteResult.Overflow
     ByteResult.DivideByZero
 
 score(value ByteResult) in 0 to 1:
@@ -191,7 +191,7 @@ Shape is .Single(value Amount) or .Pair(first Amount, second Amount)
 
 make(n in 0 to 1000000000) Shape:
     r in 0 to 3: n % 4
-    when r is in 1 to 3 then return Shape.Pair(first: r, second: r)
+    when r is in 1 to 3 return Shape.Pair(first: r, second: r)
     Shape.Single(value: 0)
 
 score(value Shape) in 0 to 1:
@@ -213,9 +213,9 @@ Command is .Read(at Small) or .Write(at Small) or .Seek(at Small) or .Close
 
 make(n in 0 to 1000000000) Command:
     r in 0 to 3: n % 4
-    when r = 1 then return Command.Read(at: r)
-    when r = 2 then return Command.Write(at: r)
-    when r = 3 then return Command.Seek(at: r)
+    when r = 1 return Command.Read(at: r)
+    when r = 2 return Command.Write(at: r)
+    when r = 3 return Command.Seek(at: r)
     Command.Close
 
 score(value Command) in 0 to 1:
@@ -248,9 +248,9 @@ Command is .Read(at Small) or .Write(at Small) or .Seek(at Small) or .Close
 
 make(n in 0 to 1000000000) Command:
     r in 0 to 3: n % 4
-    when r = 1 then return Command.Read(at: r)
-    when r = 2 then return Command.Write(at: r)
-    when r = 3 then return Command.Seek(at: r)
+    when r = 1 return Command.Read(at: r)
+    when r = 2 return Command.Write(at: r)
+    when r = 3 return Command.Seek(at: r)
     Command.Close
 
 score(value Command) in 0 to 1:
@@ -283,9 +283,9 @@ Command is .Read(at Small) or .Write(at Small) or .Seek(at Small) or .Close
 
 make(n in 0 to 1000000000) Command:
     r in 0 to 3: n % 4
-    when r = 1 then return Command.Read(at: r)
-    when r = 2 then return Command.Write(at: r)
-    when r = 3 then return Command.Seek(at: r)
+    when r = 1 return Command.Read(at: r)
+    when r = 2 return Command.Write(at: r)
+    when r = 3 return Command.Seek(at: r)
     Command.Close
 
 score(value Command) in 0 to 1:

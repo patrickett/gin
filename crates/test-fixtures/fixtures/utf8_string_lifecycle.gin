@@ -8,7 +8,7 @@ pass: return
 main:
     empty: when String.new is
         String(value) then value
-        AllocFailure(failure) then
+        AllocFailure(failure)
             failure.release
             return 2
     empty_length is in Length: empty.length
@@ -17,23 +17,23 @@ main:
     empty.release
     text: when String.from_utf8('hé🙂') is
         String(value) then value
-        FromUtf8Error(failure) then
+        FromUtf8Error(failure)
             failure.release
             return 2
-        AllocFailure(failure) then
+        AllocFailure(failure)
             failure.release
             return 2
     copy_attempt: text.copy
     duplicate: when copy_attempt is
         Copied(value) then value.take
-        AllocError(_) then
+        AllocError(_)
             failed CopyResult(String): copy_attempt
             failed.release
             text.release
             return 2
     migrated: when text.copy_into(GlobalAllocator, GlobalAllocator()) is
         String(value) then value
-        AllocFailure(failure) then
+        AllocFailure(failure)
             failure.release
             text.release
             duplicate.release
@@ -41,17 +41,17 @@ main:
     migrated.release
     suffix: when String.from_utf8('€') is
         String(value) then value
-        FromUtf8Error(failure) then
+        FromUtf8Error(failure)
             failure.release
             text.release
             duplicate.release
             return 2
-        AllocFailure(failure) then
+        AllocFailure(failure)
             failure.release
             text.release
             duplicate.release
             return 2
-    when suffix.length > max_count - text.length.as_num then
+    when suffix.length > max_count - text.length.as_num
         suffix.release
         text.release
         duplicate.release
@@ -59,19 +59,19 @@ main:
     appended: text.append(suffix)
     when appended is
         Appended then pass
-        AllocFailure(failure) then
+        AllocFailure(failure)
             failure.release
             text.release
             duplicate.release
             return 2
-    when duplicate.length > max_count - text.length.as_num then
+    when duplicate.length > max_count - text.length.as_num
         text.release
         duplicate.release
         return 2
     concat_attempt: text.concat(duplicate)
     combined: when concat_attempt is
         Copied(value) then value.take
-        AllocError(_) then
+        AllocError(_)
             failed CopyResult(String): concat_attempt
             failed.release
             text.release
@@ -88,22 +88,22 @@ main:
     duplicate.release
     ending: when String.from_utf8('ok') is
         String(value) then value
-        FromUtf8Error(failure) then
+        FromUtf8Error(failure)
             failure.release
             text.release
             return 2
-        AllocFailure(failure) then
+        AllocFailure(failure)
             failure.release
             text.release
             return 2
-    when ending.length > max_count - text.length.as_num then
+    when ending.length > max_count - text.length.as_num
         ending.release
         text.release
         return 2
     finished: text.append(ending)
     when finished is
         Appended then pass
-        AllocFailure(failure) then
+        AllocFailure(failure)
             failure.release
             text.release
             return 2
@@ -113,17 +113,17 @@ main:
     bytes: text.into_bytes
     roundtrip: when String.from_utf8_bytes(bytes) is
         String(value) then value
-        FromUtf8Error(failure) then
+        FromUtf8Error(failure)
             failure.release
             return 2
-        AllocFailure(failure) then
+        AllocFailure(failure)
             failure.release
             return 2
     roundtrip_length is in Length: roundtrip.length
     roundtrip.release
     invalid: when List.with_capacity(Byte, 1) is
         List(value) then value
-        AllocFailure(failure) then
+        AllocFailure(failure)
             failure.release
             return 2
     invalid.push_reserved(255 as Byte)
@@ -131,11 +131,11 @@ main:
     recovered: when attempt is
         String(unexpected) then unexpected.into_bytes
         FromUtf8Error(error) then error.into_bytes
-        AllocFailure(failure) then
+        AllocFailure(failure)
             failure.release
             return 2
     recovered_length is in Length: recovered.length
-    when recovered_length < 1 then
+    when recovered_length < 1
         recovered.release
         return 1
     recovered_value is in Byte: (Byte.as_num(recovered.borrow(0)) as Byte)

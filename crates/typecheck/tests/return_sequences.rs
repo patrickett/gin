@@ -19,9 +19,9 @@ fn library(spelling: &str) -> CheckedSourceModule {
         "Choice is .A or .B
 choose(element Type, first element, second element, choice Choice) (element, element):
     result: when choice is
-        .A then
+        .A
             {spelling}
-        .B then
+        .B
             {spelling}
     return result
 "

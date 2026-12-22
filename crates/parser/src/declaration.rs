@@ -108,9 +108,10 @@ impl Cursor<'_, '_> {
         // Code given a function type takes its parameters from that type, not from the header.
         let typed_code = matches!(&expression.value, Expr::Cast { target, .. }
             if matches!(target.value, Expr::FunctionType { .. }));
-        let implied = binding.parameters.as_ref().is_some_and(|parameters| {
-            self.spans.get(parameters.span_id).is_empty()
-        });
+        let implied = binding
+            .parameters
+            .as_ref()
+            .is_some_and(|parameters| self.spans.get(parameters.span_id).is_empty());
         if typed_code && implied {
             binding.parameters = None;
         }
@@ -136,9 +137,8 @@ impl Cursor<'_, '_> {
     pub(crate) fn parse_binding_header(&mut self, context: BindingContext) -> ParseResult<Binding> {
         let has_parameters = self.starts_binding_parameters();
         let name = self.parse_name()?;
-        let implied = !has_parameters
-            && context == BindingContext::Member
-            && self.header_has_colon();
+        let implied =
+            !has_parameters && context == BindingContext::Member && self.header_has_colon();
         let parameters = if has_parameters {
             Some(self.parse_parameters(true)?)
         } else if implied {

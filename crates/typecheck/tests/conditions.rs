@@ -22,34 +22,30 @@ fn refused(text: &str) {
 /// `not (n < 5)` fails exactly when `n < 5`, so the rest of the body sees that fact.
 #[test]
 fn a_negated_guard_leaves_the_opposite_fact() {
-    ok("f(n in 0 to 9) in 0 to 4:\n    when not (n < 5) then return 0\n    return n\n");
+    ok("f(n in 0 to 9) in 0 to 4:\n    when not (n < 5) return 0\n    return n\n");
     // Negative control: without the `not`, the rest of the body is `n >= 5`.
-    refused("f(n in 0 to 9) in 0 to 4:\n    when n < 5 then return 0\n    return n\n");
+    refused("f(n in 0 to 9) in 0 to 4:\n    when n < 5 return 0\n    return n\n");
 }
 
 /// `not (a and b)` is `not a or not b`: it fails only when both hold, so `2 <= n <= 7`.
 #[test]
 fn not_of_an_and_is_an_or_of_the_negations() {
-    ok(
-        "f(n in 0 to 9) in 0 to 5:\n    when not (n >= 2 and n <= 7) then return 0\n    return n - 2\n",
-    );
+    ok("f(n in 0 to 9) in 0 to 5:\n    when not (n >= 2 and n <= 7) return 0\n    return n - 2\n");
     // Negative control: one side alone does not bound `n - 2` below.
-    refused("f(n in 0 to 9) in 0 to 5:\n    when not (n >= 2) then return 0\n    return n - 3\n");
+    refused("f(n in 0 to 9) in 0 to 5:\n    when not (n >= 2) return 0\n    return n - 3\n");
 }
 
 #[test]
 fn not_of_an_or_is_an_and_of_the_negations() {
     // Inside the block both negations hold: `n >= 2` and `n <= 7`.
-    ok(
-        "f(n in 0 to 9) in 0 to 5:\n    when not (n < 2 or n > 7) then return n - 2\n    return 0\n",
-    );
+    ok("f(n in 0 to 9) in 0 to 5:\n    when not (n < 2 or n > 7) return n - 2\n    return 0\n");
 }
 
 /// `n is 3` is `n = 3`: inside the block `n` is 3.
 #[test]
 fn is_on_a_number_is_equality() {
-    ok("f(n in 0 to 9) in 3 to 3:\n    when n is 3 then return n\n    return 3\n");
-    refused("f(n in 0 to 9) in 4 to 4:\n    when n is 3 then return n\n    return 4\n");
+    ok("f(n in 0 to 9) in 3 to 3:\n    when n is 3 return n\n    return 3\n");
+    refused("f(n in 0 to 9) in 4 to 4:\n    when n is 3 return n\n    return 4\n");
 }
 
 /// A not-equal leaves no fact (nothing relates the excluded number), except that a number at
@@ -57,13 +53,13 @@ fn is_on_a_number_is_equality() {
 /// nothing, but `n is 0` failing makes `n` at least 1 (a divisor needs this, `integer_ops.rs`).
 #[test]
 fn a_failed_equality_gives_no_range() {
-    refused("f(n in 0 to 9) in 0 to 8:\n    when n is 5 then return 0\n    return n - 1\n");
-    ok("f(n in 0 to 9) in 0 to 8:\n    when n is 0 then return 0\n    return n - 1\n");
+    refused("f(n in 0 to 9) in 0 to 8:\n    when n is 5 return 0\n    return n - 1\n");
+    ok("f(n in 0 to 9) in 0 to 8:\n    when n is 0 return 0\n    return n - 1\n");
 }
 
 #[test]
 fn a_double_negation_is_the_condition() {
-    ok("f(n in 0 to 9) in 0 to 4:\n    when not not (n < 5) then return n\n    return 0\n");
+    ok("f(n in 0 to 9) in 0 to 4:\n    when not not (n < 5) return n\n    return 0\n");
 }
 
 // Joins and loops.
@@ -71,10 +67,10 @@ fn a_double_negation_is_the_condition() {
 #[test]
 fn a_joined_conditional_may_be_negated() {
     ok(
-        "f(n in 0 to 9) in 1 to 8:\n    m in 0 to 9: 0\n    when not (n < 5) then m :: 8\n    else m :: 1\n    return m\n",
+        "f(n in 0 to 9) in 1 to 8:\n    m in 0 to 9: 0\n    when not (n < 5)\n        m :: 8\n    else\n        m :: 1\n    return m\n",
     );
     refused(
-        "f(n in 0 to 9) in 2 to 8:\n    m in 0 to 9: 0\n    when not (n < 5) then m :: 8\n    else m :: 1\n    return m\n",
+        "f(n in 0 to 9) in 2 to 8:\n    m in 0 to 9: 0\n    when not (n < 5)\n        m :: 8\n    else\n        m :: 1\n    return m\n",
     );
 }
 
@@ -100,8 +96,8 @@ const MODE: &str = "\
 Mode is .Quiet or .Loud or .Silent
 
 pick(n in 0 to 9) Mode:
-    when n < 3 then return Mode.Quiet
-    when n < 6 then return Mode.Loud
+    when n < 3 return Mode.Quiet
+    when n < 6 return Mode.Loud
     return Mode.Silent
 ";
 
@@ -134,7 +130,7 @@ Code is in 0 to 9
 Outcome is .Done or .Failure(Code)
 
 attempt(n in 0 to 9) Outcome:
-    when n < 5 then return Outcome.Done
+    when n < 5 return Outcome.Done
     return .Failure(n as Code)
 
 code_of(n in 0 to 9) in 0 to 9: return when attempt(n) is .Failure(code) then code else 0
@@ -153,7 +149,7 @@ Code is in 0 to 9
 Outcome is .Done or .Failure(Code)
 
 attempt(n in 0 to 9) Outcome:
-    when n < 5 then return Outcome.Done
+    when n < 5 return Outcome.Done
     return .Failure(n as Code)
 
 run(n in 0 to 9) in 0 to 1: return when attempt(n) is .Done then 1 else 0
@@ -167,7 +163,7 @@ run(n in 0 to 9) in 0 to 1: return when attempt(n) is .Done then 1 else 0
 fn a_mix_of_and_with_or_after_negation_is_not_yet_supported() {
     assert!(matches!(
         check(
-            "f(n in 0 to 9) in 0 to 9:\n    when not (n < 2 and n > 7 or n = 5) then return 0\n    return n\n"
+            "f(n in 0 to 9) in 0 to 9:\n    when not (n < 2 and n > 7 or n = 5) return 0\n    return n\n"
         ),
         Err(SourceCheckError::Unsupported)
     ));
@@ -177,7 +173,7 @@ fn a_mix_of_and_with_or_after_negation_is_not_yet_supported() {
 fn a_variant_test_mixed_into_a_comparison_is_not_yet_supported() {
     assert!(matches!(
         check(&format!(
-            "{MODE}\nf(n in 0 to 9) in 0 to 9:\n    when (pick(n) is Loud) and n > 2 then return 1\n    return 0\n"
+            "{MODE}\nf(n in 0 to 9) in 0 to 9:\n    when (pick(n) is Loud) and n > 2 return 1\n    return 0\n"
         )),
         Err(SourceCheckError::Unsupported)
     ));

@@ -23,7 +23,7 @@ eat(p P):
 fn go(body: &str) -> String {
     let inner: String = body.lines().map(|line| format!("    {line}\n")).collect();
     format!(
-        "{BASE}go(flag in 0 to 1):\n  x: P(x: 3)\n  poke(x)\n  when flag = 0 then\n{inner}  eat(x)\n  return\n"
+        "{BASE}go(flag in 0 to 1):\n  x: P(x: 3)\n  poke(x)\n  when flag = 0\n{inner}  eat(x)\n  return\n"
     )
 }
 
@@ -149,12 +149,12 @@ fn a_handle_to_a_field_keeps_the_whole_root_from_being_taken_apart() {
 fn the_loan_ends_with_the_scope_that_holds_the_handle() {
     for kind in ["ref P :=", "mut P:"] {
         let source = format!(
-            "{BASE}go(flag in 0 to 1):\n  x: P(x: 3)\n  poke(x)\n  when flag = 0 then\n    v {kind} x\n    look(v)\n  poke(x)\n  eat(x)\n  return\n"
+            "{BASE}go(flag in 0 to 1):\n  x: P(x: 3)\n  poke(x)\n  when flag = 0\n    v {kind} x\n    look(v)\n  poke(x)\n  eat(x)\n  return\n"
         );
         assert!(check(&source).is_ok(), "{kind}: {:?}", check(&source));
         // Inside the scope the loan is still held.
         let inside = format!(
-            "{BASE}go(flag in 0 to 1):\n  x: P(x: 3)\n  poke(x)\n  when flag = 0 then\n    v {kind} x\n    poke(x)\n    look(v)\n  eat(x)\n  return\n"
+            "{BASE}go(flag in 0 to 1):\n  x: P(x: 3)\n  poke(x)\n  when flag = 0\n    v {kind} x\n    poke(x)\n    look(v)\n  eat(x)\n  return\n"
         );
         assert_eq!(
             check(&inside),
@@ -178,7 +178,7 @@ fn a_borrow_of_a_local_cannot_be_returned() {
 #[test]
 fn a_ref_binding_is_never_given_another_place() {
     let source = format!(
-        "{BASE}go(flag in 0 to 1):\n  a: P(x: 1)\n  outer ref P := a\n  when flag = 0 then\n    inner: P(x: 2)\n    outer :: pick(inner)\n    eat(inner)\n  eat(a)\n  return\n"
+        "{BASE}go(flag in 0 to 1):\n  a: P(x: 1)\n  outer ref P := a\n  when flag = 0\n    inner: P(x: 2)\n    outer :: pick(inner)\n    eat(inner)\n  eat(a)\n  return\n"
     );
     assert_eq!(check(&source), Err(SourceCheckError::Immutable));
 }

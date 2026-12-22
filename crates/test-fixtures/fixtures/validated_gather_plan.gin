@@ -38,13 +38,13 @@ rejected_release:
     return
 
 prepare(length Count, first Count, second Count, third Count, fourth Count) PlanResult:
-    when first.as_num >= length.as_num then
+    when first.as_num >= length.as_num
         return Rejected
-    when second.as_num >= length.as_num then
+    when second.as_num >= length.as_num
         return Rejected
-    when third.as_num >= length.as_num then
+    when third.as_num >= length.as_num
         return Rejected
-    when fourth.as_num >= length.as_num then
+    when fourth.as_num >= length.as_num
         return Rejected
     return Ready(plan: GatherPlan(length: length, first: first, second: second, third: third, fourth: fourth))
 

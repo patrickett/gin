@@ -81,7 +81,10 @@ fn ordinary_cases_in_returns_and_local_initializers_keep_source_facts() {
     for (id, spelling) in [
         (first.when_keyword, "when"),
         (first.is_keyword, "is"),
-        (first.arms.value[0].value.then_keyword, "then"),
+        (
+            first.arms.value[0].value.then_keyword.expect("then"),
+            "then",
+        ),
     ] {
         assert_eq!(file.span_table.get(id).extract(source), spelling);
     }
@@ -92,7 +95,7 @@ fn nested_cases_and_ordinary_arm_blocks_share_the_iterative_stack() {
     let source = concat!(
         "inspect(slot Slot): when slot is\n",
         "    Empty then None\n",
-        "    .Full(value) then\n",
+        "    .Full(value)\n",
         "        slot is Empty()\n",
         "        local := when value is\n",
         "            Empty then None\n",
@@ -165,9 +168,9 @@ fn a_case_is_taken_with_or_without_parentheses() {
 fn arm_blocks_preserve_bare_and_value_returns() {
     let source = concat!(
         "inspect: when slot is\n",
-        "    Empty then\n",
+        "    Empty\n",
         "        return\n",
-        "    .Full(value) then\n",
+        "    .Full(value)\n",
         "        return value\n",
     );
     let file = parser::parse_strict(source).unwrap();
@@ -204,7 +207,7 @@ fn missing_arm_bodies_and_keywords_are_not_unwritten_syntax() {
         output
             .file
             .span_table
-            .get(outer.arms.value[0].value.then_keyword)
+            .get(outer.arms.value[0].value.then_keyword.expect("then"))
             .extract(source),
         "then"
     );
@@ -212,7 +215,7 @@ fn missing_arm_bodies_and_keywords_are_not_unwritten_syntax() {
         output
             .file
             .span_table
-            .get(outer.arms.value[1].value.then_keyword)
+            .get(outer.arms.value[1].value.then_keyword.expect("then"))
             .is_empty()
     );
     assert_eq!(output.file.items.len(), 2);
@@ -222,7 +225,7 @@ fn missing_arm_bodies_and_keywords_are_not_unwritten_syntax() {
 fn case_bodies_obey_expression_depth_and_cancellation_budgets() {
     use parser::{ParseFailure, ParseLimit, ParseLimits, ParseOptions};
     use std::cell::Cell;
-    let source = "inspect: when slot is\n    Empty then\n        return - -value\n";
+    let source = "inspect: when slot is\n    Empty\n        return - -value\n";
     let failure = parser::parse_with_options(
         source,
         ParseOptions {
@@ -290,7 +293,7 @@ fn deeply_nested_case_subjects_are_bounded_before_building_owned_trees() {
 #[test]
 fn stray_arm_body_delimiters_recover_without_restarting_at_the_same_token() {
     use parser::{ParseLimits, ParseOptions};
-    let source = "inspect: when slot is\n    Empty then\n        x := )\nlater := 2\n";
+    let source = "inspect: when slot is\n    Empty\n        x := )\nlater := 2\n";
     let output = parser::parse_with_options(
         source,
         ParseOptions {
@@ -310,8 +313,7 @@ fn stray_arm_body_delimiters_recover_without_restarting_at_the_same_token() {
             .any(|entry| entry.name == "later")
     );
     for suffix in [")", ",", ")", "then", "is", "when", "(", "Empty then )"] {
-        let source =
-            format!("inspect: when slot is\n    Empty then\n        {suffix}\nlater := 2\n");
+        let source = format!("inspect: when slot is\n    Empty\n        {suffix}\nlater := 2\n");
         let output = parser::parse(&source).expect(&source);
         assert!(output.has_errors(), "{source}");
         assert!(
@@ -381,7 +383,7 @@ fn short_malformed_arm_body_token_combinations_always_make_progress() {
         for second in tokens {
             for third in tokens {
                 let source = format!(
-                    "inspect: when slot is\n    Empty then\n        {first} {second} {third}\nlater := 2\n"
+                    "inspect: when slot is\n    Empty\n        {first} {second} {third}\nlater := 2\n"
                 );
                 let output = std::panic::catch_unwind(|| parser::parse(&source))
                     .unwrap_or_else(|_| panic!("parser panicked on {source:?}"))
@@ -398,7 +400,7 @@ fn short_malformed_arm_body_token_combinations_always_make_progress() {
 fn arm_blocks_accept_ordinary_local_declarations_and_function_body_forms() {
     let source = concat!(
         "inspect: when slot is\n",
-        "    .Full(value) then\n",
+        "    .Full(value)\n",
         "        declared Int\n",
         "        helper: return value\n",
         "        nested:\n",

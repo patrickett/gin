@@ -117,7 +117,7 @@ fn a_chain_in_a_local() {
 #[test]
 fn a_call_subject_is_tested_in_order() {
     ok(&format!(
-        "{OUTCOME}\nattempt(n in 0 to 9) Outcome:\n    when n < 5 then return Outcome.Done\n    return .Failure(n as Code)\n\nf(n in 0 to 9) in 0 to 9:\n    return when\n        n < 2 then 0\n        attempt(n) is .Failure(code)\n        then code\n        else 1\n"
+        "{OUTCOME}\nattempt(n in 0 to 9) Outcome:\n    when n < 5 return Outcome.Done\n    return .Failure(n as Code)\n\nf(n in 0 to 9) in 0 to 9:\n    return when\n        n < 2 then 0\n        attempt(n) is .Failure(code)\n        then code\n        else 1\n"
     ));
 }
 

@@ -10,7 +10,7 @@ build(first Token, second Token, gate in 0 to 1) BuildResult:
     insert_at(Token, empty, 0, first) is .Inserted(partial)
     return when gate is
         0 then .Failed(buffer: partial, proposal: second)
-        1 then
+        1
             insert_at(Token, partial, 1, second) is .Inserted(complete)
             return .Built(buffer: complete)
 

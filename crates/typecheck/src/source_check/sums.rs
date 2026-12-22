@@ -3189,9 +3189,8 @@ impl<'a> Checker<'a> {
                 self.keyword(guard.and_keyword, "and")?;
                 self.child(arm.span_id, guard.condition.span_id)?;
             }
-            self.child(arm.span_id, arm.then_keyword)?;
+            self.arm_then(arm.span_id, arm.then_keyword)?;
             self.child(arm.span_id, arm.body.span_id)?;
-            self.token(arm.then_keyword, "then")?;
             // `n in 0 to 255`: the number case of a union that holds numbers.
             if let MatchPattern::Domain { domain, .. } = &arm.pattern.value {
                 let (schema, range) = self.number_arm(domain, &variants)?;
@@ -3621,8 +3620,7 @@ impl<'a> Checker<'a> {
             self.charge(seen.len() + 1)?;
             match &arm.pattern.value {
                 MatchPattern::Text(literal) => {
-                    self.child(arm.span_id, arm.then_keyword)?;
-                    self.token(arm.then_keyword, "then")?;
+                    self.arm_then(arm.span_id, arm.then_keyword)?;
                     let written = self.span(literal.span_id)?;
                     let text = self.text_contents(written)?;
                     if seen.contains(&text) {

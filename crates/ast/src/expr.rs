@@ -247,30 +247,30 @@ pub struct ChainExpression {
     pub otherwise: Expression,
 }
 
-/// `condition then value`: one guarded arm of a [`ChainExpression`]. A missing `then` is
-/// reported, with a zero-width keyword and an [`Expr::Missing`] value.
+/// `condition then value`: one guarded arm of a [`ChainExpression`]. An arm that is a `return`
+/// or an indented block has no `then`. Anything else without one is reported and its value is
+/// [`Expr::Missing`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChainArm {
     pub condition: Expression,
-    pub then_keyword: SpanId,
+    pub then_keyword: Option<SpanId>,
     pub value: Expression,
 }
 
-/// `when condition then <block> [else <block>]` written as a statement.
+/// `when condition` followed by `return` or an indented block: a statement.
 ///
-/// The statement form differs from [`ConditionalExpression`]: its branches are blocks, `else`
-/// is optional, and a branch may `return`. Whether the statement is the body's value is decided
-/// later, by its position.
+/// The statement form differs from [`ConditionalExpression`]: it takes no `then`, its branches
+/// are blocks, and they may `return`. Only an indented block takes an `else`. Whether the
+/// statement is the body's value is decided later, by its position.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WhenStatement {
     pub when_keyword: SpanId,
     pub condition: Expression,
-    pub then_keyword: SpanId,
     pub then_block: Spanned<Block>,
     pub else_branch: Option<ElseBranch>,
 }
 
-/// `when subject is Pattern then <block> [else <block>]` written as a statement: one pattern,
+/// `when subject is Pattern` followed by `return` or an indented block: one pattern,
 /// where a [`MatchExpression`] has an arm for every member. The block runs when the subject is
 /// that member; otherwise the statement is passed over. A `_` binder in the pattern discards
 /// its field.
@@ -280,7 +280,6 @@ pub struct WhenIsStatement {
     pub subject: Expression,
     pub is_keyword: SpanId,
     pub pattern: Spanned<MatchPattern>,
-    pub then_keyword: SpanId,
     pub then_block: Spanned<Block>,
     pub else_branch: Option<ElseBranch>,
 }
@@ -304,7 +303,7 @@ pub struct MatchArm {
     pub pattern: Spanned<MatchPattern>,
     /// `and condition`, evaluated with the pattern's binders in scope.
     pub guard: Option<Guard>,
-    pub then_keyword: SpanId,
+    pub then_keyword: Option<SpanId>,
     pub body: Expression,
 }
 

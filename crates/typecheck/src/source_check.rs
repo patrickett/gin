@@ -912,6 +912,15 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// An arm's `then`, which `return` and an indented block go without.
+    fn arm_then(&mut self, arm: SpanId, then: Option<SpanId>) -> Result<()> {
+        if let Some(then) = then {
+            self.child(arm, then)?;
+            self.token(then, "then")?;
+        }
+        Ok(())
+    }
+
     fn token(&mut self, id: SpanId, expected: &str) -> Result<()> {
         if let Some(same) = self.known_spelling(id, expected)? {
             if same {

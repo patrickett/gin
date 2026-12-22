@@ -88,7 +88,7 @@ fn the_branches_are_ordinary_expressions() {
 fn a_conditional_without_else_or_then_is_a_syntax_error() {
     for source in [
         "f(a in 0 to 9) in 0 to 1:\n  return when a < 3 then 1\n",
-        "f(a in 0 to 9) in 0 to 1:\n  return when a < 3 then\n",
+        "f(a in 0 to 9) in 0 to 1:\n  return when a < 3\n",
         "f(a in 0 to 9) in 0 to 1:\n  return when a < 3 else 1\n",
         "f(a in 0 to 9) in 0 to 1:\n  return when a < 3 then 1 else\n",
     ] {

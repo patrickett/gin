@@ -31,8 +31,8 @@ WrappingDiv has
     divide(self, rhs Self) Self or ArithmeticFailure.DivideByZero:
         a in domain of Self: self
         b in domain of Self: rhs
-        when b < 0 then return (a / b) as Self
-        when b = 0 then return ArithmeticFailure.DivideByZero
+        when b < 0 return (a / b) as Self
+        when b = 0 return ArithmeticFailure.DivideByZero
         (a / b) as Self
 
 --- `a % b` on a `#wrap` provider. A zero divisor has no remainder.
@@ -41,8 +41,8 @@ WrappingRem has
     remainder(self, rhs Self) Self or ArithmeticFailure.DivideByZero:
         a in domain of Self: self
         b in domain of Self: rhs
-        when b < 0 then return (a % b) as Self
-        when b = 0 then return ArithmeticFailure.DivideByZero
+        when b < 0 return (a % b) as Self
+        when b = 0 return ArithmeticFailure.DivideByZero
         (a % b) as Self
 
 --- Arithmetic that wraps instead of overflowing; only a zero divisor fails.

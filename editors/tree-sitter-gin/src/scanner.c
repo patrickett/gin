@@ -399,7 +399,7 @@ bool tree_sitter_gin_external_scanner_scan(void *payload, TSLexer *lexer,
   }
 
   /* A statement begins a line, at the indentation of its block: the first word of a line
-   * indented deeper goes on with the line above, as do `then` and `else`, and `or` where a
+   * indented deeper goes on with the line above, as do `then`, `else` and `and`, and `or` where a
    * union goes on. */
   if (!newline) {
     if (!(valid_symbols[LINE_BEGIN] || valid_symbols[OR_LINE]) ||
@@ -417,7 +417,8 @@ bool tree_sitter_gin_external_scanner_scan(void *payload, TSLexer *lexer,
         lexer->result_symbol = OR_LINE;
         return true;
       }
-      if (strcmp(word, "then") == 0 || strcmp(word, "else") == 0)
+      if (strcmp(word, "then") == 0 || strcmp(word, "else") == 0 ||
+          strcmp(word, "and") == 0)
         return false;
     }
     lexer->result_symbol = LINE_BEGIN;

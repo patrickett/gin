@@ -292,9 +292,9 @@ fn indented_returns_and_dedented_loops_preserve_sibling_functions() {
     for source in [
         "first Int:\n    return 1\nsecond Int:\n    return 2\n",
         "run:\n    for index in 0 to 3 do\n        observe(index)\n    after\n    return\nnext: 1\n",
-        "run:\n    while ready do\n        when done then\n            return 1\n        observe\n    return 0\nnext: 1\n",
-        "run:\n    when ready then\n        when done then\n            return 1\n        return 2\n    return 3\n",
-        "run Int:\n    when ready then\n        observe\n    return 1\n",
+        "run:\n    while ready do\n        when done\n            return 1\n        observe\n    return 0\nnext: 1\n",
+        "run:\n    when ready\n        when done\n            return 1\n        return 2\n    return 3\n",
+        "run Int:\n    when ready\n        observe\n    return 1\n",
         "run:\n\twhile ready do\n\t\tobserve\n\treturn 0\nnext:\n\treturn 1\n",
         "run:\n    -- before loop\n    while ready do\n        -- before statement\n        observe\n\n    -- after loop\n    return 0\n\nnext:\n    return 1\n",
     ] {
@@ -363,7 +363,7 @@ fn case_guards_stay_on_their_arm_and_is_blocks_do_not_nest() {
             true,
         ),
         (
-            "value: when input is\n    Some(x) and x is\n        Left(y) and y > 0 then\n            adjusted: y + 1\n            adjusted\n        Right(y) then y\n    Some(_) then 0\n    None then -1\n",
+            "value: when input is\n    Some(x) and x is\n        Left(y) and y > 0\n            adjusted: y + 1\n            adjusted\n        Right(y) then y\n    Some(_) then 0\n    None then -1\n",
             false,
         ),
         (

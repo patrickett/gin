@@ -81,7 +81,7 @@ Wrapped is .Inside(Held) or .Outside
 
 take(w Wrapped) in 0 to 3: return when w is
     .Outside then 0
-    .Inside(.Some(token)) then
+    .Inside(.Some(token))
         token is Token(n)
         return n
     .Inside(.None) then 1
@@ -153,7 +153,7 @@ Wrapped is .Inside(Held) or .Outside
 
 take(w Wrapped) in 0 to 3: return when w is
     .Outside then 0
-    .Inside(.Some(token)) then
+    .Inside(.Some(token))
         token is Token(n)
         token is Token(m)
         return n
@@ -381,7 +381,7 @@ take(o Outer) in 0 to 3: return when o is
     .Bare then 0
     .Boxed(.Outside) then 1
     .Boxed(.Inside(.None)) then 2
-    .Boxed(.Inside(.Some(token))) then
+    .Boxed(.Inside(.Some(token)))
         token is Token(n)
         return n
 ";

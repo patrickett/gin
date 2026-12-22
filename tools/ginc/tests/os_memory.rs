@@ -18,7 +18,7 @@ Token has
 finish(held Lease, block Region) in 0 to 1:
     when give_back(held, block) is
         .Done then 0
-        .Kept(kept) then
+        .Kept(kept)
             kept is Reserved(lease, memory)
             leak(lease)
             span: dissolve(memory)
@@ -27,7 +27,7 @@ finish(held Lease, block Region) in 0 to 1:
 settle(lease Lease, front Region, back Region) in 0 to 1:
     when join(front, back) is
         .One(whole) then finish(lease, whole)
-        .Two(parts) then
+        .Two(parts)
             parts is Apart(first, second)
             span: dissolve(second)
             finish(lease, first)
@@ -46,7 +46,7 @@ stored(lease Lease, empty Empty(Token), rest Region) in 0 to 19:
 start() in 0 to 255:
     reserve(16) is Reserved(lease, memory)
     when carve(Token, memory) is
-        .Cut(room) then
+        .Cut(room)
             room is Room(slot, rest)
             stored(lease, slot, rest)
         .Whole(rest) then finish(lease, rest) + 100
@@ -57,7 +57,7 @@ const PART: &str = "\
 start() in 0 to 255:
     reserve(16) is Reserved(lease, memory)
     when carve(Token, memory) is
-        .Cut(room) then
+        .Cut(room)
             room is Room(slot, rest)
             span: dissolve(release(Token, slot))
             finish(lease, rest) + 40

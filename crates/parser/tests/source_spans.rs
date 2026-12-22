@@ -606,7 +606,7 @@ fn case_edit_prefixes_and_delimiter_mutations_remain_contained_and_queryable() {
         "inspect(slot Slot(Int)):\n",
         "    result := when slot is\n",
         "        Empty then None\n",
-        "        .Full(value) then\n",
+        "        .Full(value)\n",
         "            slot is Empty()\n",
         "            return when value is\n",
         "                Empty() then None\n",
@@ -1585,12 +1585,17 @@ fn check_expression<'a>(
             let mut previous = file.span_table.get(chain.when_keyword).end();
             for arm in &chain.arms {
                 contained(file, span, arm.span_id);
-                contained(file, arm.span_id, arm.value.then_keyword);
+                if let Some(then) = arm.value.then_keyword {
+                    contained(file, arm.span_id, then);
+                }
                 for id in [
-                    arm.value.condition.span_id,
+                    Some(arm.value.condition.span_id),
                     arm.value.then_keyword,
-                    arm.value.value.span_id,
-                ] {
+                    Some(arm.value.value.span_id),
+                ]
+                .into_iter()
+                .flatten()
+                {
                     let part = file.span_table.get(id);
                     assert!(part.start() >= previous, "chain parts are in source order");
                     previous = part.end();
@@ -1646,15 +1651,10 @@ fn check_expression<'a>(
                         check_keyword(file, pattern.span_id, *else_keyword, "else");
                     }
                 }
-                contained(file, arm.span_id, arm.value.then_keyword);
-                ordered_ids(
-                    file,
-                    &[
-                        pattern.span_id,
-                        arm.value.then_keyword,
-                        arm.value.body.span_id,
-                    ],
-                );
+                if let Some(then) = arm.value.then_keyword {
+                    contained(file, arm.span_id, then);
+                    ordered_ids(file, &[pattern.span_id, then, arm.value.body.span_id]);
+                }
                 work.push(Work::Expression(arm.span_id, &arm.value.body));
             }
         }

@@ -77,7 +77,7 @@ fn an_earlier_local_shadows_a_sibling_in_the_same_block() {
 fn a_local_in_a_returning_branch_does_not_hide_a_sibling_afterward() {
     missing_import(concat!(
         "again(n in 0 to 1) in 0 to 16:\n",
-        "    when n = 0 then\n",
+        "    when n = 0\n",
         "        five in 0 to 16: 7\n",
         "        return five\n",
         "    return five()\n",

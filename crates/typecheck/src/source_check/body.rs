@@ -4231,7 +4231,7 @@ impl<'a> Checker<'a> {
         }
         let ty = ty?;
         // Two plain arms, each its own run of nodes: a branch per arm when one runs an
-        // instruction (`Done(copied) then copied.release`, `Failed(_) then return`).
+        // instruction (`Done(copied) then copied.release`, `Failed(_) return`).
         let region = match (&arms[..], &starts[..]) {
             ([first, _], [member_start, other_start])
                 if groups.is_empty() && !read_numbers && *other_start > first.body =>
@@ -4573,7 +4573,7 @@ impl<'a> Checker<'a> {
                 .any(|statement| matches!(statement.value, Statement::Return(_)))
         {
             // Unless all the function does after it is a bare `return`: then a block that ends in
-            // one ends with nothing, as the function would (`Failed(_) then return`).
+            // one ends with nothing, as the function would (`Failed(_) return`).
             let (last, rest) = block.statements.split_last()?;
             let bare = matches!(&last.value, Statement::Return(ret) if ret.value.is_none());
             if !self.recording_unit_tail

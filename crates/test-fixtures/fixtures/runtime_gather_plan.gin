@@ -35,7 +35,7 @@ replace_index(previous ValidatedIndex, next ValidatedIndex) ValidatedIndex:
 
 read_prepared(index ref ValidatedIndex, values ref View(Byte, 65535)) Byte:
     view View(Byte, 65535): View(storage: values.storage.[0; index.extent.as_num as Count], length: index.extent.as_num as Count)
-    when view.length.as_num = index.extent.as_num then
+    when view.length.as_num = index.extent.as_num
         value: proven_at(index, view)
         view.release
         return value
@@ -51,18 +51,18 @@ read_witness(index ref RawIndex, values ref View(Byte, 65535)) Byte:
 proven_at(index ref ValidatedIndex, view ref View(Byte, 65535) where view.length = index.extent) Byte: return view.storage.[index.position]
 checked_at(view ref View(Byte, 65535), index Count) Byte: return view.storage.[index]
 prepare_indices(source ref View(Count, 10000), target mut MutView(ValidatedIndex, 10000) where target.length = source.length, extent Count) Byte:
-    when source.length.as_num = 0 then
+    when source.length.as_num = 0
         return 1
     for cursor in 0 to source.length.as_num - 1
         accepted: prepare_one(source, target, (cursor & 65535) as Count, extent)
-        when accepted.as_num = 0 then
+        when accepted.as_num = 0
             return 0
     return 1
 
 prepare_one(source ref View(Count, 10000), target mut MutView(ValidatedIndex, 10000), slot Count, extent ref Count) Byte:
     item: source.storage.[slot.as_num as Count]
     position is in Count: item.as_num
-    when position >= extent.as_num then
+    when position >= extent.as_num
         return 0
     selected: ValidatedIndex(extent: extent.as_num as Count, position: position as Count)
     target.storage.[slot.as_num as Count] :: replace_index(target.storage.[slot.as_num as Count], selected)
