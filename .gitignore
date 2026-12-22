@@ -7,6 +7,7 @@
 *.wasm
 editors/tree-sitter-gin/node_modules/
 editors/tree-sitter-gin/build/
+editors/tree-sitter-gin/test/compiler/target/
 editors/zed/grammars/
 editors/zed/target/
 editors/vscode/node_modules/
