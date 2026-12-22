@@ -92,7 +92,7 @@ fn a_text_function_has_a_recorded_body_and_a_text_result() {
 #[test]
 fn an_unterminated_or_escaped_literal_is_refused() {
     rejects(
-        "f() in 0 to 1:\n    x := 'a\\nb'\n    return 0\n",
+        "f() in 0 to 1:\n    x := 'a\\qb'\n    return 0\n",
         SourceCheckError::Unsupported,
     );
 }

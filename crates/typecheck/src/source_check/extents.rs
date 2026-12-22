@@ -22,6 +22,16 @@ pub(super) enum Extent {
 }
 
 impl<'a> Checker<'a> {
+    /// The contents of the text literal `written`, its escapes read.
+    pub(super) fn text_contents(&mut self, written: &'a str) -> Result<Cow<'a, str>> {
+        quoted(written).ok_or_else(|| {
+            let detail = format!(
+                "{written} has a backslash that starts no escape: a text has `\\n`, `\\r`, `\\t`, `\\0`, `\\\\` and, in double quotes, `\\\"`"
+            );
+            self.explain(SourceCheckError::Unsupported, detail)
+        })
+    }
+
     pub(super) fn slice_type(&mut self, element: SourceType) -> Result<SourceType> {
         self.intern_instance(CheckedSourceInstanceHead::Slice, vec![element])
     }
@@ -366,6 +376,11 @@ impl<'a> Checker<'a> {
         if !dynamic {
             return Err(SourceCheckError::Unsupported);
         }
+        self.element_at(array, index)
+    }
+
+    /// The element of `array` at `index`, proved to be within it: a fresh unknown value.
+    pub(super) fn element_at(&mut self, array: Value, index: Value) -> Result<Value> {
         let (element, _) = self.array_layout(array.ty)?;
         if self.capability_of(element) != Capability::Unrestricted {
             // A linear element cannot be copied out of a borrowed array.
@@ -550,9 +565,9 @@ impl<'a> Checker<'a> {
                 == Some((I256::ZERO, I256::from(255u32)))
     }
 
-    /// The bytes of a text literal as an array of them, `[Byte; 14]` for `'os.darwin.exit'`, when
-    /// `template` is an array of bytes (of any length, or of a number parameter's): what a call
-    /// infers its number parameter from.
+    /// The type of a text literal given for `template`, an array of numbers (of any length, or of
+    /// a number parameter's): as long as the text, `[Byte; 14]` for `'os.darwin.exit'`. It is
+    /// what a call infers its number parameter from.
     pub(super) fn text_array_type(
         &mut self,
         text: Value,
@@ -569,32 +584,88 @@ impl<'a> Checker<'a> {
             return Ok(None);
         }
         let element = instance.arguments[0];
-        if self.domain_bounds_of(element) != Some((I256::ZERO, I256::from(255u32))) {
+        if !self.is_range(element) {
             return Ok(None);
         }
         let length = u32::try_from(length.as_u64()).map_err(|_| SourceCheckError::Budget)?;
         self.array_type(element, length).map(Some)
     }
 
-    /// An argument viewed as its parameter's type `expected`. A text literal lent `ref` where an
-    /// array of bytes is wanted is the array of its bytes; given or lent `mut`, it would be
-    /// written, and its bytes are read-only.
+    /// The type an argument is evaluated to. A text literal given for an array stays a text until
+    /// `argument_as` knows how it is passed.
+    pub(super) fn argument_context(
+        argument: &'a Expression,
+        expected: SourceType,
+    ) -> Option<SourceType> {
+        let text = matches!(expected, SourceType::Array { .. }) && text_literal(argument).is_some();
+        (!text).then_some(expected)
+    }
+
+    /// An argument viewed as its parameter's type `expected`. A text literal given for an array of
+    /// numbers is the array of its bytes; lent `ref` where the array is laid out as the text is,
+    /// it is the text itself, read-only.
     pub(super) fn argument_as(
         &mut self,
+        argument: &'a Expression,
         value: Value,
         expected: SourceType,
         passing: calls::Passing,
     ) -> Result<Value> {
         if self.text_array_type(value, expected)?.is_some() {
-            if passing != calls::Passing::Ref {
-                let detail = "a text's bytes are read-only: a text is an array of them only where it is lent `ref`".to_owned();
+            if passing == calls::Passing::Mut {
+                let detail = "a text literal is a value, not a place, so there is nothing to lend `mut`: bind it to a name first".to_owned();
                 return Err(self.explain(SourceCheckError::Type, detail));
             }
-            if let Some(array) = self.text_as_array(value, expected)? {
+            if passing == calls::Passing::Ref
+                && let Some(array) = self.text_as_array(value, expected)?
+            {
                 return Ok(array);
+            }
+            if let Some(literal) = text_literal(argument) {
+                return self.text_elements(literal, expected);
             }
         }
         self.view_as(value, expected)
+    }
+
+    /// `'hi'` where an array is expected: `[104, 105]`, the numbers of its UTF-8 bytes, each
+    /// checked against the element type as a written number is.
+    pub(super) fn text_elements(
+        &mut self,
+        literal: &'a Expression,
+        expected: SourceType,
+    ) -> Result<Value> {
+        let text = self.span(literal.span_id)?;
+        let contents = self.text_contents(text)?;
+        self.charge(contents.len() + 1)?;
+        let (element, extent) = self.array_layout(expected)?;
+        if !self.is_range(element) {
+            let detail = format!(
+                "a text is an array of numbers, but the elements expected here are {}",
+                self.type_phrase(element)
+            );
+            return Err(self.explain(SourceCheckError::Type, detail));
+        }
+        if extent as usize != contents.len() {
+            let detail = match extent {
+                u32::MAX => format!(
+                    "{text} is {} bytes long, but an array whose length is not known here is expected",
+                    contents.len()
+                ),
+                _ => format!(
+                    "{text} is {} bytes long, but an array of {extent} is expected here",
+                    contents.len()
+                ),
+            };
+            return Err(self.explain(SourceCheckError::Type, detail));
+        }
+        let bytes = contents
+            .bytes()
+            .map(|byte| Value::integer(byte.into(), byte.into()))
+            .collect();
+        let packed = self.array_pack(bytes, Some(element))?;
+        self.note_array(literal, packed.ty);
+        Ok(packed)
     }
 
     /// A text literal where an array of exactly its bytes is wanted: those bytes, read-only.
@@ -602,7 +673,8 @@ impl<'a> Checker<'a> {
         let Some(wanted) = self.text_array_type(text, expected)? else {
             return Ok(None);
         };
-        if wanted != expected {
+        let length = literal_length(text).ok_or(SourceCheckError::Type)?.as_u64() as usize;
+        if wanted != expected || !self.is_text_array(expected, length) {
             return Ok(None);
         }
         let mut data = self.fresh_value(expected)?;
@@ -612,6 +684,14 @@ impl<'a> Checker<'a> {
         self.count_conversion();
         Ok(Some(data))
     }
+}
+
+/// The text literal `expression` is, inside any parentheses.
+fn text_literal(mut expression: &Expression) -> Option<&Expression> {
+    while let Expr::Group(inner) = &expression.value {
+        expression = inner;
+    }
+    matches!(expression.value, Expr::Literal(LiteralKind::String)).then_some(expression)
 }
 
 /// The length of the text literal `text`, which only a literal carries.

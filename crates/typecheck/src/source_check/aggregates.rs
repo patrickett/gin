@@ -2044,6 +2044,11 @@ impl<'a> Checker<'a> {
                     self.note_construct(expression, ty);
                     values.push(self.fresh_value(ty)?);
                 }
+                Expr::Literal(LiteralKind::String)
+                    if let Some(ty @ SourceType::Array { .. }) = expected =>
+                {
+                    values.push(self.text_elements(expression, ty)?);
+                }
                 // `.Name`: a case of the expected type, never a name in scope.
                 Expr::Case { name, .. } => {
                     self.child(expression.span_id, name.span_id)?;

@@ -1730,13 +1730,32 @@ impl<'a> Checker<'a> {
                     },
                 ))
             }
+            // A text where the checker found an array of its bytes: that array.
+            Expr::Literal(LiteralKind::String)
+                if let Some(info) = self.info_of(span)
+                    && let ty @ SourceType::Array { id } = info.result =>
+            {
+                let element = *self.module.instances[id as usize].arguments.first()?;
+                let contents = quoted(self.literal_text(span)?)?;
+                let mut elements = Vec::with_capacity(contents.len());
+                for byte in contents.bytes() {
+                    let number = push_integer(arena, span, byte.into());
+                    elements.push(self.coerce(number, element, span, arena)?);
+                }
+                Some(push(
+                    arena,
+                    span,
+                    ty,
+                    CheckedSourceBodyKind::ArrayLiteral { elements },
+                ))
+            }
             Expr::Literal(LiteralKind::String) => {
                 let text = quoted(self.literal_text(span)?)?;
                 Some(push(
                     arena,
                     span,
                     SourceType::Text,
-                    CheckedSourceBodyKind::Text(text.to_owned()),
+                    CheckedSourceBodyKind::Text(text.into_owned()),
                 ))
             }
             Expr::Literal(LiteralKind::Integer) => {
@@ -3648,7 +3667,7 @@ impl<'a> Checker<'a> {
             }
             let text = match &arm.value.pattern.value {
                 MatchPattern::Text(literal) => {
-                    Some(quoted(self.literal_text(literal.span_id)?)?.to_owned())
+                    Some(quoted(self.literal_text(literal.span_id)?)?.into_owned())
                 }
                 MatchPattern::Else { .. } => None,
                 _ => return None,
@@ -3930,7 +3949,7 @@ impl<'a> Checker<'a> {
                     return None;
                 }
                 let written = self.literal_text(literal.span_id)?;
-                let text = crate::Discriminant::Text(quoted(written)?.to_owned());
+                let text = crate::Discriminant::Text(quoted(written)?.into_owned());
                 let suffix = format!(".{written}");
                 let cases = arm_cases
                     .clone()

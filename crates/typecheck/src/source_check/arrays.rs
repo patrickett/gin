@@ -282,6 +282,10 @@ impl<'a> Checker<'a> {
         let index = self.open_number(index)?;
         let index = self.scalar_facts(index)?;
         self.scalar(index)?;
+        if let Some(name) = self.nonlocal_name(&select.base)? {
+            let array = self.bare_value(name, None)?;
+            return self.element_at(array, index);
+        }
         // A variable index, or a base that is a field path, is a bounds-proved read of a
         // borrowed or sliced array (`extents.rs`); owned fixed arrays keep their exact slots.
         if index.lower != index.upper || !matches!(select.base.value, Expr::Name(_)) {
@@ -295,6 +299,21 @@ impl<'a> Checker<'a> {
             return self.dynamic_select(select, index);
         }
         self.position_of(value, index.lower)
+    }
+
+    /// `base` when it names a module constant rather than a local. A local costs nothing here.
+    fn nonlocal_name(&mut self, base: &'a Expression) -> Result<Option<&'a Expression>> {
+        let mut expression = base;
+        while let Expr::Group(child) = &expression.value {
+            expression = child;
+        }
+        match &expression.value {
+            Expr::Name(name) if !self.proof.names.contains(name) => {
+                let constant = self.call_target(expression)?.is_some();
+                Ok(constant.then_some(expression))
+            }
+            _ => Ok(None),
+        }
     }
 
     pub(super) fn position_select(&mut self, base: &'a Expression, index: I256) -> Result<Value> {

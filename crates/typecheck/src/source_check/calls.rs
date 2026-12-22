@@ -573,11 +573,11 @@ impl<'a> Checker<'a> {
                 return Err(SourceCheckError::Malformed);
             }
             let mut actual = values.split_off(values.len() - expressions.len());
-            for (((_, template), value), passing) in
+            for (((argument, template), value), passing) in
                 expressions.iter().zip(&mut actual).zip(&passing)
             {
                 let expected = self.substitute(*template, &types)?;
-                *value = self.argument_as(*value, expected, *passing)?;
+                *value = self.argument_as(argument, *value, expected, *passing)?;
             }
             // What is lent `mut` must be writable: a `ref` handle given as the argument is not.
             for (value, passing) in actual.iter().zip(&passing) {
@@ -689,7 +689,8 @@ impl<'a> Checker<'a> {
                 if place {
                     pending.push(EvalTask::Borrow(argument, passing == Passing::Mut));
                 } else {
-                    pending.push(EvalTask::Expression(argument, Some(expected), false));
+                    let expected = Self::argument_context(argument, expected);
+                    pending.push(EvalTask::Expression(argument, expected, false));
                 }
             }
         }

@@ -221,7 +221,7 @@ impl<'a> Checker<'a> {
                         .iter()
                         .map(|slot| slot.unwrap_or(SourceType::Unit))
                         .collect();
-                    Some(self.substitute(template, &known)?)
+                    Self::argument_context(argument, self.substitute(template, &known)?)
                 } else {
                     None
                 };
@@ -293,9 +293,11 @@ impl<'a> Checker<'a> {
         self.check_numbers(&interface.signature.number_ranges, &types)?;
         self.call_lengths(&interface.signature.lengths, &mut types)?;
         let constraints = self.number_constraints(&interface.constraints, &types)?;
-        for (((_, template), value), passing) in expressions.iter().zip(&mut actual).zip(&passing) {
+        for (((argument, template), value), passing) in
+            expressions.iter().zip(&mut actual).zip(&passing)
+        {
             let expected = self.substitute(*template, &types)?;
-            *value = self.argument_as(*value, expected, *passing)?;
+            *value = self.argument_as(argument, *value, expected, *passing)?;
         }
         self.constraints(&constraints, &mut actual, false)?;
         let result = self.substitute(interface.signature.result, &types)?;

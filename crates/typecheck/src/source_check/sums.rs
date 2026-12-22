@@ -1513,9 +1513,9 @@ impl<'a> Checker<'a> {
             }
             Expr::Literal(LiteralKind::String) => {
                 let text = self.span(written.span_id)?;
-                let contents = quoted(text).ok_or(SourceCheckError::Unsupported)?;
+                let contents = self.text_contents(text)?;
                 self.charge(contents.len() + 1)?;
-                Ok(Discriminant::Text(contents.to_owned()))
+                Ok(Discriminant::Text(contents.into_owned()))
             }
             _ => {
                 let detail = "a discriminant is a literal: an integer or a text, not an expression or a constant".to_owned();
@@ -3613,7 +3613,7 @@ impl<'a> Checker<'a> {
         self.token(case.when_keyword, "when")?;
         self.token(case.is_keyword, "is")?;
         let arms = &case.arms.value;
-        let mut seen: Vec<&str> = Vec::new();
+        let mut seen: Vec<Cow<'_, str>> = Vec::new();
         for (position, arm) in arms.iter().enumerate() {
             self.child(case.arms.span_id, arm.span_id)?;
             self.child(arm.span_id, arm.pattern.span_id)?;
@@ -3624,7 +3624,7 @@ impl<'a> Checker<'a> {
                     self.child(arm.span_id, arm.then_keyword)?;
                     self.token(arm.then_keyword, "then")?;
                     let written = self.span(literal.span_id)?;
-                    let text = quoted(written).ok_or(SourceCheckError::Unsupported)?;
+                    let text = self.text_contents(written)?;
                     if seen.contains(&text) {
                         return Err(SourceCheckError::Duplicate);
                     }
@@ -3712,7 +3712,7 @@ impl<'a> Checker<'a> {
             return Ok(None);
         }
         let written = self.span(expression.span_id)?;
-        let contents = quoted(written).ok_or(SourceCheckError::Unsupported)?;
+        let contents = self.text_contents(written)?;
         self.charge(variants.len())?;
         let named: Vec<SourceType> = variants
             .into_iter()
@@ -3722,7 +3722,7 @@ impl<'a> Checker<'a> {
                     return false;
                 };
                 let layout = &self.module.layouts[self.module.instances[*id as usize].schema()];
-                layout.schema.discriminant == Some(Discriminant::Text(contents.to_owned()))
+                layout.schema.discriminant == Some(Discriminant::Text(contents.to_string()))
                     && layout.schema.name.ends_with(&format!(".{written}"))
             })
             .collect();

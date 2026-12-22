@@ -1,6 +1,7 @@
 //! Direct, fail-closed source checker. No legacy AST or declaration interpretation is used.
 use ast::*;
 use i256::I256;
+use std::borrow::Cow;
 use std::rc::Rc;
 
 mod aggregates;
@@ -424,19 +425,33 @@ impl Length {
     }
 }
 
-/// The contents of a single-quoted literal as written. A quote or a backslash inside is not
-/// supported, so what is kept is exactly what is between the quotes.
-pub(crate) fn quoted(written: &str) -> Option<&str> {
-    // Single quotes, or double quotes (a format string with nothing to interpolate). Either
-    // way the text holds no quote of its own kind and no escape.
-    if let Some(text) = written
-        .strip_prefix('\'')
-        .and_then(|rest| rest.strip_suffix('\''))
-    {
-        return (!text.contains(['\'', '\\'])).then_some(text);
+/// The contents of a text literal, in single quotes or in double quotes (a format string with
+/// nothing to interpolate): what is between the quotes, each escape the character it stands for.
+/// `None` for a quote of its own kind inside, or a backslash that starts no escape.
+pub(crate) fn quoted(written: &str) -> Option<Cow<'_, str>> {
+    let quote = written.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+    let text = written.strip_prefix(quote)?.strip_suffix(quote)?;
+    if !text.contains([quote, '\\']) {
+        return Some(Cow::Borrowed(text));
     }
-    let text = written.strip_prefix('"')?.strip_suffix('"')?;
-    (!text.contains(['"', '\\'])).then_some(text)
+    let mut contents = String::with_capacity(text.len());
+    let mut rest = text.chars();
+    while let Some(next) = rest.next() {
+        contents.push(match next {
+            '\\' => match rest.next()? {
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                '0' => '\0',
+                '\\' => '\\',
+                '"' => '"',
+                _ => return None,
+            },
+            _ if next == quote => return None,
+            _ => next,
+        });
+    }
+    Some(Cow::Owned(contents))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1798,7 +1813,7 @@ impl<'a> Checker<'a> {
                 }
                 // Text exists only at compile time, and owns nothing.
                 Expr::Literal(LiteralKind::String) => {
-                    let contents = quoted(text).ok_or(SourceCheckError::Unsupported)?;
+                    let contents = self.text_contents(text)?;
                     self.charge(contents.len())?;
                     // The byte length of the literal travels with it: it is the exact length of
                     // the array of bytes the literal becomes when it is used at run time.
