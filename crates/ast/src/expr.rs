@@ -320,7 +320,7 @@ pub enum MatchPattern {
     Variant(VariantPattern),
     /// An integer literal or its written unary negation, retaining exact source spans.
     Integer(Expression),
-    /// A text literal: an arm of a case over compile-time text.
+    /// A text literal: an arm of a case over an array of numbers.
     Text(Expression),
     /// `else value`: the arm taken when no other is. The only arm with no `then`.
     Else {

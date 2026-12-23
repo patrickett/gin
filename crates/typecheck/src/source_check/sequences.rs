@@ -86,12 +86,9 @@ impl<'a> Checker<'a> {
                         + self.module.union_variants.len()
                         + owned,
                 };
-                let linear = fields.iter().any(|(_, ty)| {
-                    !matches!(
-                        ty,
-                        SourceType::Integer { .. } | SourceType::Unit | SourceType::Text
-                    )
-                });
+                let linear = fields
+                    .iter()
+                    .any(|(_, ty)| !matches!(ty, SourceType::Integer { .. } | SourceType::Unit));
                 self.module.layouts.push(Layout {
                     is_case: false,
                     origin,

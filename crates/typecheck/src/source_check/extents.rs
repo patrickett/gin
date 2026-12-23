@@ -32,6 +32,21 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// What the text `expression` says: a literal's contents, or for `#target` the triple the
+    /// program is compiled for.
+    pub(super) fn written_text(&mut self, expression: &'a Expression) -> Result<Cow<'a, str>> {
+        let Expr::Query { hash, name } = &expression.value else {
+            let written = self.span(expression.span_id)?;
+            return self.text_contents(written);
+        };
+        self.child(expression.span_id, *hash)?;
+        self.child(expression.span_id, name.span_id)?;
+        self.token(*hash, "#")?;
+        self.name(name)?;
+        self.charge(self.target.len() + 1)?;
+        Ok(Cow::Owned(self.target.clone()))
+    }
+
     pub(super) fn slice_type(&mut self, element: SourceType) -> Result<SourceType> {
         self.intern_instance(CheckedSourceInstanceHead::Slice, vec![element])
     }
@@ -554,41 +569,33 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Whether `ty` is an array of exactly `length` bytes (`[Byte; 14]`).
-    pub(super) fn is_text_array(&self, ty: SourceType, length: usize) -> bool {
-        let SourceType::Array { id } = ty else {
-            return false;
-        };
-        let instance = &self.module.instances[id as usize];
-        matches!(instance.head, CheckedSourceInstanceHead::Array { extent } if extent as usize == length)
-            && self.domain_bounds_of(instance.arguments[0])
-                == Some((I256::ZERO, I256::from(255u32)))
-    }
-
-    /// The type of a text literal given for `template`, an array of numbers (of any length, or of
-    /// a number parameter's): as long as the text, `[Byte; 14]` for `'core.os.darwin.exit'`. It is
-    /// what a call infers its number parameter from.
+    /// The type of the text `argument` given for `template`, an array of numbers (of any length, or
+    /// of a number parameter's): as long as the text, `[Byte; 14]` for `'core.os.darwin.exit'`. It is
+    /// what a call infers its number parameter from. `None` for anything but a text.
     pub(super) fn text_array_type(
         &mut self,
-        text: Value,
+        argument: &'a Expression,
         template: SourceType,
     ) -> Result<Option<SourceType>> {
-        let (Some(length), SourceType::Array { id }) = (literal_length(text), template) else {
+        let (Some(literal), SourceType::Array { id }) = (text_literal(argument), template) else {
             return Ok(None);
         };
-        let instance = &self.module.instances[id as usize];
-        if !matches!(
-            instance.head,
-            CheckedSourceInstanceHead::Array { .. } | CheckedSourceInstanceHead::Sized
-        ) {
-            return Ok(None);
-        }
-        let element = instance.arguments[0];
+        let element = self.module.instances[id as usize].arguments[0];
         if !self.is_range(element) {
             return Ok(None);
         }
-        let length = u32::try_from(length.as_u64()).map_err(|_| SourceCheckError::Budget)?;
+        let length = self.written_text(literal)?.len();
+        let length = u32::try_from(length).map_err(|_| SourceCheckError::Budget)?;
         self.array_type(element, length).map(Some)
+    }
+
+    /// Whether `value` is an array of numbers, which is the same as another or not.
+    pub(super) fn is_number_array(&self, value: Value) -> bool {
+        matches!(value.ty, SourceType::Array { id }
+            if self.module.instances[id as usize]
+                .arguments
+                .first()
+                .is_some_and(|element| self.is_range(*element)))
     }
 
     /// The type an argument is evaluated to. A text literal given for an array stays a text until
@@ -602,8 +609,7 @@ impl<'a> Checker<'a> {
     }
 
     /// An argument viewed as its parameter's type `expected`. A text literal given for an array of
-    /// numbers is the array of its bytes; lent `ref` where the array is laid out as the text is,
-    /// it is the text itself, read-only.
+    /// numbers is the array of its bytes, kept in read-only memory where it is lent `ref`.
     pub(super) fn argument_as(
         &mut self,
         argument: &'a Expression,
@@ -611,19 +617,17 @@ impl<'a> Checker<'a> {
         expected: SourceType,
         passing: calls::Passing,
     ) -> Result<Value> {
-        if self.text_array_type(value, expected)?.is_some() {
-            if passing == calls::Passing::Mut {
-                let detail = "a text literal is a value, not a place, so there is nothing to lend `mut`: bind it to a name first".to_owned();
-                return Err(self.explain(SourceCheckError::Type, detail));
-            }
-            if passing == calls::Passing::Ref
-                && let Some(array) = self.text_as_array(value, expected)?
-            {
-                return Ok(array);
-            }
-            if let Some(literal) = text_literal(argument) {
-                return self.text_elements(literal, expected);
-            }
+        if passing.borrows() && self.is_static(argument)? {
+            self.release(value)?;
+            let exclusive = passing == calls::Passing::Mut;
+            let lent = self.static_handle(argument, Some(expected), exclusive)?;
+            return self.view_as(lent, expected);
+        }
+        if self.text_array_type(argument, expected)?.is_some()
+            && let Some(literal) = text_literal(argument)
+        {
+            self.release(value)?;
+            return self.text_elements(literal, expected);
         }
         self.view_as(value, expected)
     }
@@ -636,7 +640,7 @@ impl<'a> Checker<'a> {
         expected: SourceType,
     ) -> Result<Value> {
         let text = self.span(literal.span_id)?;
-        let contents = self.text_contents(text)?;
+        let contents = self.written_text(literal)?;
         self.charge(contents.len() + 1)?;
         let (element, extent) = self.array_layout(expected)?;
         if !self.is_range(element) {
@@ -668,21 +672,76 @@ impl<'a> Checker<'a> {
         Ok(packed)
     }
 
-    /// A text literal where an array of exactly its bytes is wanted: those bytes, read-only.
-    fn text_as_array(&mut self, text: Value, expected: SourceType) -> Result<Option<Value>> {
-        let Some(wanted) = self.text_array_type(text, expected)? else {
-            return Ok(None);
+    /// The array the text `literal` is where `expected` is wanted: of its elements, as long as the
+    /// text; of bytes, 0 to 255, where nothing says.
+    pub(super) fn text_type(
+        &mut self,
+        literal: &'a Expression,
+        expected: Option<SourceType>,
+    ) -> Result<SourceType> {
+        let element = match expected {
+            Some(SourceType::Array { id }) => {
+                let instance = &self.module.instances[id as usize];
+                if let CheckedSourceInstanceHead::Array { .. } = instance.head {
+                    return Ok(SourceType::Array { id });
+                }
+                *instance.arguments.first().ok_or(SourceCheckError::Type)?
+            }
+            _ => SourceType::Integer {
+                lower: I256::ZERO,
+                upper: I256::from(255u32),
+            },
         };
-        let length = literal_length(text).ok_or(SourceCheckError::Type)?.as_u64() as usize;
-        if wanted != expected || !self.is_text_array(expected, length) {
-            return Ok(None);
+        let length = self.written_text(literal)?.len();
+        let length = u32::try_from(length).map_err(|_| SourceCheckError::Budget)?;
+        self.array_type(element, length)
+    }
+
+    /// A lent array of a known length going where a view is expected: a view of all of it.
+    pub(super) fn whole_view(&mut self, value: Value, expected: SourceType) -> Result<Value> {
+        let (SourceType::Array { id: wanted }, SourceType::Array { id: held }) =
+            (expected, value.ty)
+        else {
+            return Ok(value);
+        };
+        let wanted = &self.module.instances[wanted as usize];
+        let held = &self.module.instances[held as usize];
+        let CheckedSourceInstanceHead::Array { extent } = held.head else {
+            return Ok(value);
+        };
+        if value.borrow.is_none()
+            || wanted.head != CheckedSourceInstanceHead::Slice
+            || held.arguments != wanted.arguments
+        {
+            return Ok(value);
         }
-        let mut data = self.fresh_value(expected)?;
-        let owner = data.owner.ok_or(SourceCheckError::Type)?;
-        self.proof.owners[owner].passing = calls::Passing::Ref;
-        data.borrow = None;
-        self.count_conversion();
-        Ok(Some(data))
+        let passing = value
+            .owner
+            .map(|owner| self.proof.owners[owner].passing)
+            .filter(|passing| passing.borrows());
+        let length = self.ensure_identity(Value::integer(extent.into(), extent.into()))?;
+        let mut view = self.fresh_value(expected)?;
+        let owner = view.owner.ok_or(SourceCheckError::Type)?;
+        self.proof.owners[owner].extent = length.identity;
+        let exclusive = value
+            .borrow
+            .and_then(|handle| self.loan_of(handle))
+            .is_some_and(|loan| loan.exclusive);
+        self.proof.owners[owner].passing = passing.unwrap_or(match exclusive {
+            true => calls::Passing::Mut,
+            false => calls::Passing::Ref,
+        });
+        view.borrow = value.borrow;
+        Ok(view)
+    }
+}
+
+/// Whether `expression` is a text: a literal, or `#target`, which stands for one.
+pub(super) fn is_text(expression: &Expression) -> bool {
+    match &expression.value {
+        Expr::Literal(LiteralKind::String) => true,
+        Expr::Query { name, .. } => name.value == "target",
+        _ => false,
     }
 }
 
@@ -691,16 +750,5 @@ fn text_literal(mut expression: &Expression) -> Option<&Expression> {
     while let Expr::Group(inner) = &expression.value {
         expression = inner;
     }
-    matches!(expression.value, Expr::Literal(LiteralKind::String)).then_some(expression)
-}
-
-/// The length of the text literal `text`, which only a literal carries.
-fn literal_length(text: Value) -> Option<I256> {
-    if text.ty != SourceType::Text {
-        return None;
-    }
-    let (length, _) = text
-        .integer_domain
-        .filter(|(low, high)| low == high && *low == text.lower)?;
-    Some(length)
+    is_text(expression).then_some(expression)
 }

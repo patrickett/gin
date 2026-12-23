@@ -142,7 +142,6 @@ pub struct InstanceLayout {
 pub fn spell(file: &CheckedSourceFile, ty: SourceType) -> String {
     match ty {
         SourceType::Unit => "()".to_owned(),
-        SourceType::Text => "text".to_owned(),
         SourceType::Integer { lower, upper } => format!("{lower} to {upper}"),
         SourceType::Generic { index } => format!("type parameter {index}"),
         SourceType::Aggregate { id }

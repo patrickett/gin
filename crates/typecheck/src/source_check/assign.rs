@@ -33,13 +33,31 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Unsupported);
         }
         let (root, _) = split_place(place).ok_or(SourceCheckError::Malformed)?;
-        self.local_position(root)?
-            .ok_or(SourceCheckError::UnknownName)?;
+        self.written_local(root)?;
         if self.proof.assignable.contains(&root) {
             Ok(())
         } else {
             Err(SourceCheckError::Immutable)
         }
+    }
+
+    /// The local `name` a place written to begins with. A constant is no such place.
+    pub(super) fn written_local(&mut self, name: &'a str) -> Result<usize> {
+        if let Some(position) = self.local_position(name)? {
+            return Ok(position);
+        }
+        let constant = self.known_constant(name).is_some()
+            || match self.lookup_symbol(name, true)? {
+                Some(function) => self.function_interface(function)?.parameters.is_empty(),
+                None => false,
+            };
+        if !constant {
+            return Err(SourceCheckError::UnknownName);
+        }
+        let detail = format!(
+            "`{name}` is known while compiling and never changes, so it cannot be written: bind it to a name with `:` first"
+        );
+        Err(self.explain(SourceCheckError::Immutable, detail))
     }
 
     /// Whether a place steps through `.[index]` anywhere.

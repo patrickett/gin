@@ -302,7 +302,7 @@ impl<'a> Checker<'a> {
     }
 
     /// `base` when it names a module constant rather than a local. A local costs nothing here.
-    fn nonlocal_name(&mut self, base: &'a Expression) -> Result<Option<&'a Expression>> {
+    pub(super) fn nonlocal_name(&mut self, base: &'a Expression) -> Result<Option<&'a Expression>> {
         let mut expression = base;
         while let Expr::Group(child) = &expression.value {
             expression = child;

@@ -29,6 +29,8 @@ pub(super) enum LoanOrigin {
     Local,
     /// A `ref`/`mut` parameter: the caller's place, which outlives the call.
     Param,
+    /// An array known while compiling, in read-only memory: it outlives everything.
+    Static,
 }
 
 #[derive(Debug, Clone)]
@@ -61,6 +63,24 @@ pub(super) struct Loan {
     /// result, joined from two places, or held by more than one holder. When such a loan ends,
     /// what its place holds is forgotten rather than given what the holder held.
     pub(super) opaque: bool,
+}
+
+impl Loan {
+    /// The loan of a value made where it is lent, `source`: it dies with the function.
+    pub(super) fn temporary(source: &str) -> Self {
+        Self {
+            exclusive: false,
+            origin: LoanOrigin::Local,
+            depth: 0,
+            source: source.to_owned(),
+            path: Vec::new(),
+            tied: Vec::new(),
+            raw: false,
+            memory: None,
+            emptied: None,
+            opaque: false,
+        }
+    }
 }
 
 /// Whether two field paths below one local name overlapping places.
@@ -400,6 +420,9 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Unsupported);
         };
         let name: &str = name;
+        if self.is_static(expression)? {
+            return self.static_handle(expression, None, exclusive);
+        }
         let index = self
             .local_position(name)?
             .ok_or(SourceCheckError::UnknownName)?;
@@ -561,7 +584,7 @@ impl<'a> Checker<'a> {
             let Some(loan) = self.loan_of(handle).cloned() else {
                 continue;
             };
-            if target < parameters || target < loan.depth {
+            if loan.origin != LoanOrigin::Static && (target < parameters || target < loan.depth) {
                 let detail = format!(
                     "storing a borrow of `{}` in `{root}` would keep it borrowed after `{}` ends",
                     loan.source, loan.source
@@ -587,6 +610,75 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Whether `expression` is an array known while compiling: a constant of a module, or a text.
+    /// A local costs nothing here.
+    pub(super) fn is_static(&mut self, expression: &'a Expression) -> Result<bool> {
+        match &expression.value {
+            Expr::Group(inner) => self.is_static(inner),
+            _ if extents::is_text(expression) => Ok(true),
+            Expr::Name(_) => {
+                let Some(constant) = self.nonlocal_name(expression)? else {
+                    return Ok(false);
+                };
+                let Some(function) = self.call_target(constant)? else {
+                    return Ok(false);
+                };
+                let interface = self.function_interface(function)?;
+                Ok(interface.parameters.is_empty()
+                    && interface.result_borrow.is_none()
+                    && matches!(interface.signature.result, SourceType::Array { .. }))
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// An array known while compiling, lent `ref` from the read-only memory it is kept in. A text
+    /// is the array `expected`, as long as it is.
+    pub(super) fn static_handle(
+        &mut self,
+        expression: &'a Expression,
+        expected: Option<SourceType>,
+        exclusive: bool,
+    ) -> Result<Value> {
+        let mut written = expression;
+        while let Expr::Group(inner) = &written.value {
+            self.group_syntax(written, inner)?;
+            written = inner;
+        }
+        let source = self.text_of(written.span_id).unwrap_or_default();
+        if exclusive && extents::is_text(written) {
+            let detail = "a text literal is a value, not a place, so there is nothing to lend `mut`: bind it to a name first".to_owned();
+            return Err(self.explain(SourceCheckError::Type, detail));
+        }
+        if exclusive {
+            let detail = format!(
+                "`{source}` is known while compiling and never changes, so it cannot be lent `mut`: bind it to a name with `:` first"
+            );
+            return Err(self.explain(SourceCheckError::Immutable, detail));
+        }
+        let array = match written.value {
+            _ if extents::is_text(written) => {
+                let expected = self.text_type(written, expected)?;
+                self.text_elements(written, expected)?
+            }
+            _ => self.bare_value(written, None)?,
+        };
+        let owner = array.owner.ok_or(SourceCheckError::Type)?;
+        self.charge(1)?;
+        self.proof.loaned = true;
+        let index = self.proof.owners[owner].lent.len() as u32;
+        self.proof.owners[owner].live = false;
+        self.proof.owners[owner].passing = calls::Passing::Ref;
+        self.proof.owners[owner].lent.push(Loan {
+            origin: LoanOrigin::Static,
+            ..Loan::temporary(source)
+        });
+        Ok(Value {
+            borrow: Some(LoanRef { owner, index }),
+            ..array
+        })
+    }
+
     /// The handle a `ref` (`exclusive` false) or `mut` field of a borrowing record is given: a
     /// handle already held in a local (moved in; a `mut` handle's name is gone afterwards), or a
     /// loan of a place, a part of an array or one element of it. Anything else holds a value,
@@ -594,6 +686,7 @@ impl<'a> Checker<'a> {
     pub(super) fn field_handle(
         &mut self,
         expression: &'a Expression,
+        expected: Option<SourceType>,
         exclusive: bool,
     ) -> Result<Value> {
         self.charge(2)?;
@@ -602,8 +695,9 @@ impl<'a> Checker<'a> {
         match &expression.value {
             Expr::Group(inner) => {
                 self.group_syntax(expression, inner)?;
-                self.field_handle(inner, exclusive)
+                self.field_handle(inner, expected, exclusive)
             }
+            _ if self.is_static(expression)? => self.static_handle(expression, expected, exclusive),
             Expr::Name(name) => {
                 self.token(expression.span_id, name)?;
                 let index = self

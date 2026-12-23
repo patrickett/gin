@@ -683,7 +683,6 @@ pub fn value_json(program: &Program<impl AsRef<[CheckedSourceModule]>>, value: &
             }
             _ => json!({"kind": "integer", "value": n.to_string()}),
         },
-        Value::Text(text) => json!({"kind": "text", "value": text}),
         Value::Record { tag, fields } => {
             let names = program.field_names(tag);
             let fields: Vec<Json> = fields

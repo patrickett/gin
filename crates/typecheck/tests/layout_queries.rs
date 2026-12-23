@@ -142,7 +142,7 @@ fn a_sum_of_members_without_data_is_its_tag() {
 fn integer_discriminants_are_the_stored_tag() {
     // 0 to 300 needs two bytes; the values are the layout, so they are what is stored.
     size_is("Exit", 2, 2);
-    // Text values are not stored: the members are numbered.
+    // The texts are not stored: the members are numbered.
     size_is("Level", 1, 1);
 }
 

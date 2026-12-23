@@ -265,11 +265,7 @@ impl<'a> World<'a> {
             let function = &root.checked().functions[index];
             let chain = || format!("`{}`", function.name);
             // Templates are lowered per instance.
-            if !function.type_parameters.is_empty()
-                || function.is_code_source()
-                || function.result == SourceType::Text
-                || function.parameters.contains(&SourceType::Text)
-            {
+            if !function.type_parameters.is_empty() || function.is_code_source() {
                 continue;
             }
             let Some(body) = &root.checked().bodies[index] else {
@@ -376,13 +372,8 @@ impl<'a> World<'a> {
         arguments: &[MonoType],
         chain: &dyn Fn() -> String,
     ) -> Result<SourceType, MonoError> {
-        match ty {
-            SourceType::Text => Ok(SourceType::Text),
-            _ => {
-                let mono = self.canonical(frame, ty, arguments, 0, chain)?;
-                self.intern(&mono, chain)
-            }
-        }
+        let mono = self.canonical(frame, ty, arguments, 0, chain)?;
+        self.intern(&mono, chain)
     }
 
     fn canonical(
@@ -402,7 +393,6 @@ impl<'a> World<'a> {
         }
         let id = match ty {
             SourceType::Unit => return Ok(MonoType::Unit),
-            SourceType::Text => return Err(unsupported("text cannot be a type argument")),
             SourceType::Integer { .. } => return Ok(MonoType::Integer(ty)),
             SourceType::Generic { index } => {
                 return arguments

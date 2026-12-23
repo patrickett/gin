@@ -326,7 +326,7 @@ impl<'a> Checker<'a> {
                 if !frame.operands {
                     frame.operands = true;
                     pending.push(EvalTask::Cond(Box::new(frame)));
-                    leaf.operands(pending);
+                    leaf.operands(self, pending);
                     return Ok(());
                 }
                 self.cond_relation(&frame, leaf, detached, values)?
@@ -343,7 +343,7 @@ impl<'a> Checker<'a> {
                 if !frame.operands && !place {
                     frame.operands = true;
                     pending.push(EvalTask::Cond(Box::new(frame)));
-                    pending.push(EvalTask::Expression(&test.subject, None, false));
+                    pending.push(self.look(&test.subject));
                     return Ok(());
                 }
                 self.cond_variant(negated, test, place, values)?
@@ -371,19 +371,14 @@ impl<'a> Checker<'a> {
         values: &mut Vec<Value>,
     ) -> Result<bool> {
         let relation = leaf.relation;
-        let right = self.pop_operand(relation, values)?;
-        let left = values.pop().ok_or(SourceCheckError::Malformed)?;
-        // An unrestricted domain compares as the number it holds.
-        let left = self.condition_number(left)?;
-        self.scalar(left)?;
-        let left = self.ensure_identity(left)?;
-        let holds = relation.possible(left, right);
-        let fails = relation.negate().possible(left, right);
+        let compared = self.take_compared(relation, values)?;
+        let holds = compared.possible(relation);
+        let fails = compared.possible(relation.negate());
         if detached {
             // Only the body of an arm that is not selected is checked: its guard is taken to
             // hold, and what it proves is assumed when it can be.
             if holds {
-                self.assume_relation(relation, left, right)?;
+                self.assume_compared(relation, compared)?;
             }
             return Ok(true);
         }
@@ -414,9 +409,9 @@ impl<'a> Checker<'a> {
             {
                 self.reach(chain.arms[*index].value.value.span_id);
             }
-            self.assume_relation(relation, left, right)?;
+            self.assume_compared(relation, compared)?;
         } else {
-            self.assume_relation(relation.negate(), left, right)?;
+            self.assume_compared(relation.negate(), compared)?;
         }
         Ok(sides[selected])
     }

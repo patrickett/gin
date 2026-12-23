@@ -2151,6 +2151,7 @@ impl<'a> Checker<'a> {
         self.conversions_all_worlds = 0;
         self.conversion_events.clear();
         self.skipped_arms.begin_function();
+        self.function_info.clear();
         self.unmatched_recording = None;
         self.recorded_decline = None;
         self.recorded_folds.clear();
@@ -2363,6 +2364,7 @@ impl<'a> Checker<'a> {
         value = self.scalar_facts(value)?;
         value = self.convert_domain(value, expected)?;
         value = self.view_of_length(value, expected)?;
+        value = self.whole_view(value, expected)?;
         if let Err(error) = self.compatible(expected, value.ty) {
             if error != SourceCheckError::Type {
                 return Err(error);
@@ -3413,18 +3415,19 @@ impl<'a> Checker<'a> {
         pending: &mut Vec<aggregates::EvalTask<'a>>,
     ) -> Result<()> {
         use aggregates::EvalTask;
-        if (matches!(subject.ty, SourceType::Integer { .. }) || subject.ty == SourceType::Text)
+        if (matches!(subject.ty, SourceType::Integer { .. }) || self.is_number_array(subject))
             && case.arms.value.iter().any(|arm| arm.guard.is_some())
         {
             return Err(self.explain(
                 SourceCheckError::Unsupported,
-                "a guard on an arm of a case over numbers or text is not supported".to_owned(),
+                "a guard on an arm of a case over numbers or an array is not supported".to_owned(),
             ));
         }
         if matches!(subject.ty, SourceType::Integer { .. }) {
             return self.integer_match_tasks(case, subject, expected, pending);
         }
-        if subject.ty == SourceType::Text {
+        if self.is_number_array(subject) {
+            self.release(subject)?;
             return self.text_match_tasks(case, expected, pending);
         }
         // Whether this `when` is where the subject's member was chosen. If it was, every
@@ -3569,11 +3572,11 @@ impl<'a> Checker<'a> {
     /// The text `subject` is, when it is `#target` or names a constant another module worked out:
     /// a function of no parameters whose body, brought in with it, gives text. A constant of this
     /// module has no body while this module's bodies are checked, so its text is not known here.
-    fn known_text(&mut self, subject: &'a Expression) -> Result<Option<String>> {
+    fn known_text(&mut self, subject: &'a Expression) -> Result<Option<Vec<I256>>> {
         let name = match &subject.value {
             Expr::Name(name) => name,
             Expr::Query { name, .. } if name.value == "target" => {
-                return Ok(Some(self.target.clone()));
+                return Ok(Some(self.target.bytes().map(I256::from).collect()));
             }
             _ => return Ok(None),
         };
@@ -3593,15 +3596,14 @@ impl<'a> Checker<'a> {
         let (value, spent) = self.fold_call(function, &interface, &[], &[]);
         self.charge(spent)?;
         Ok(match value {
-            Some(eval::Evaluated::Text(text)) => Some(text),
+            Some(value @ eval::Evaluated::Array(_)) => value.numbers(),
             _ => None,
         })
     }
 
-    /// A case over compile-time text. Text is an open set, so the last arm is `else`. Where the
-    /// subject's text is known (`known_text`), its arm is the one that runs. Otherwise which
-    /// text it is is not known to the checker (the recorder knows it and picks the arm), so
-    /// every arm is a possible world and each is checked.
+    /// A case over an array of numbers, each arm a text. Texts are an open set, so the last arm is
+    /// `else`. Where the subject's text is known (`known_text`), its arm is the one that runs.
+    /// Otherwise every arm is a possible world and each is checked.
     fn text_match_tasks(
         &mut self,
         case: &'a MatchExpression,
@@ -3659,9 +3661,8 @@ impl<'a> Checker<'a> {
             let mut taken = None;
             for (position, arm) in arms.iter().enumerate() {
                 let matches = match &arm.pattern.value {
-                    MatchPattern::Text(literal) => {
-                        quoted(self.span(literal.span_id)?).is_some_and(|text| text == known)
-                    }
+                    MatchPattern::Text(literal) => quoted(self.span(literal.span_id)?)
+                        .is_some_and(|text| text.bytes().map(I256::from).eq(known.iter().copied())),
                     _ => false,
                 };
                 if matches {
@@ -4176,11 +4177,19 @@ impl<'a> Checker<'a> {
                     _ => values.push(self.borrow_place(expression, exclusive)?),
                 }
             }
-            EvalTask::Handle(expression, exclusive) => {
-                values.push(self.field_handle(expression, exclusive)?);
+            EvalTask::Handle(expression, expected, exclusive) => {
+                let handle = self.field_handle(expression, expected, exclusive)?;
+                values.push(match expected {
+                    Some(expected) => self.whole_view(handle, expected)?,
+                    None => handle,
+                });
             }
             EvalTask::Lend(expression, expected, exclusive) => {
                 self.lend(expression, expected, exclusive, pending)?;
+            }
+            EvalTask::Look(expression) => {
+                let array = self.borrow_place(expression, false)?;
+                values.push(self.fresh_value(array.ty)?);
             }
             EvalTask::LentCall(expression, exclusive) => self.lent_call(expression, exclusive)?,
             EvalTask::Unit => values.push(Value::unit()),
@@ -4646,10 +4655,8 @@ impl<'a> Checker<'a> {
 /// written. Read from a local holding the union, or from a variant written out
 /// (`LogLevel.Debug.value`).
 impl<'a> Checker<'a> {
-    /// The schema of the union `base` holds, when `base.value` is a derived discriminant read:
-    /// `base` is a local of a union whose variants have values, or `Union.Variant` of one.
-    /// Uncharged; the read itself charges.
-    pub(super) fn discriminant_union(&self, base: &'a Expression) -> Option<usize> {
+    /// The union whose variants have values that a value of type `ty` is of.
+    pub(super) fn union_of_type(&self, ty: SourceType) -> Option<usize> {
         let variant_union = |schema: usize| -> Option<usize> {
             self.module
                 .layouts
@@ -4676,27 +4683,31 @@ impl<'a> Checker<'a> {
                     })
                 })
         };
-        let union_of_type = |ty: SourceType| -> Option<usize> {
-            match ty {
-                SourceType::Sum { id } => {
-                    let union = self.module.instances[id as usize].schema();
-                    let first = *self.module.layouts[union].schema.variants.first()?;
-                    let SourceType::Aggregate { id } = first else {
-                        return None;
-                    };
-                    let variant = self.module.instances[id as usize].schema();
-                    self.module.layouts[variant]
-                        .schema
-                        .discriminant
-                        .as_ref()
-                        .map(|_| union)
-                }
-                SourceType::Aggregate { id } => {
-                    variant_union(self.module.instances[id as usize].schema())
-                }
-                _ => None,
+        match ty {
+            SourceType::Sum { id } => {
+                let union = self.module.instances[id as usize].schema();
+                let first = *self.module.layouts[union].schema.variants.first()?;
+                let SourceType::Aggregate { id } = first else {
+                    return None;
+                };
+                let variant = self.module.instances[id as usize].schema();
+                self.module.layouts[variant]
+                    .schema
+                    .discriminant
+                    .as_ref()
+                    .map(|_| union)
             }
-        };
+            SourceType::Aggregate { id } => {
+                variant_union(self.module.instances[id as usize].schema())
+            }
+            _ => None,
+        }
+    }
+
+    /// The schema of the union `base` holds, when `base.value` is a derived discriminant read:
+    /// `base` is a local of a union whose variants have values, or `Union.Variant` of one.
+    /// Uncharged; the read itself charges.
+    pub(super) fn discriminant_union(&self, base: &'a Expression) -> Option<usize> {
         match &base.value {
             Expr::Name(name) => {
                 let index = self
@@ -4707,8 +4718,8 @@ impl<'a> Checker<'a> {
                 let value = self.proof.names[index].1;
                 value
                     .sum
-                    .and_then(|id| union_of_type(SourceType::Sum { id }))
-                    .or_else(|| union_of_type(value.ty))
+                    .and_then(|id| self.union_of_type(SourceType::Sum { id }))
+                    .or_else(|| self.union_of_type(value.ty))
             }
             Expr::Member { base: union, name } => {
                 let Expr::Name(union_name) = &union.value else {
@@ -4768,7 +4779,16 @@ impl<'a> Checker<'a> {
             .ok_or(SourceCheckError::Type)?;
         match value {
             Discriminant::Integer(number) => Ok(Value::integer(number, number)),
-            Discriminant::Text(_) => self.fresh_value(SourceType::Text),
+            Discriminant::Text(text) => {
+                let byte = SourceType::Integer {
+                    lower: I256::ZERO,
+                    upper: I256::from(255u32),
+                };
+                self.charge(text.len() + 1)?;
+                let length = u32::try_from(text.len()).map_err(|_| SourceCheckError::Budget)?;
+                let ty = self.array_type(byte, length)?;
+                self.fresh_value(ty)
+            }
         }
     }
 }

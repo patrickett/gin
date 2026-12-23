@@ -119,7 +119,7 @@ tags! {
     HEAD_SEQUENCE = 44 => "sequence",
     // Types.
     TY_UNIT = 50 => "unit",
-    TY_TEXT = 51 => "text",
+    RETIRED_TY_TEXT = 51 => "text",
     TY_INTEGER = 52 => "integer",
     TY_GENERIC = 53 => "generic",
     TY_AGGREGATE = 54 => "aggregate",
@@ -153,7 +153,7 @@ tags! {
     K_RETURN = 100 => "return",
     K_PARAMETER = 101 => "parameter",
     K_INTEGER = 102 => "integer-node",
-    K_TEXT = 103 => "text-node",
+    RETIRED_TEXT = 103 => "text-node",
     K_UNIT = 104 => "unit-node",
     K_HOLE = 105 => "hole",
     K_BINARY = 106 => "binary",
@@ -174,7 +174,7 @@ tags! {
     K_CALL_OUT = 121 => "call-out",
     K_SUB_ARRAY = 122 => "sub-array",
     K_REPEAT_ARRAY = 123 => "repeat-array",
-    K_TEXT_BYTES = 124 => "text-bytes",
+    RETIRED_TEXT_BYTES = 124 => "text-bytes",
     K_LAYOUT = 125 => "layout-node",
     K_LOOP_COUNTER = 126 => "loop-counter",
     K_LOOP_CARRIED = 127 => "loop-carried",
@@ -206,7 +206,9 @@ tags! {
     MACHINE_CODE = 158 => "machine-code",
     LENGTH = 159 => "length",
     K_REPEAT_SIZED = 160 => "repeat-sized",
-    K_TEXT_EQUAL = 161 => "text-equal",
+    RETIRED_TEXT_EQUAL = 161 => "text-equal",
+    K_STATIC_ARRAY = 162 => "static-array",
+    K_ARRAYS_EQUAL = 163 => "arrays-equal",
 }
 
 /// Stable numbers of the small enums. Each pair of functions must stay inverse.
@@ -475,7 +477,6 @@ impl<'m> Table<'m> {
     fn ty(&mut self, ty: SourceType) -> Node {
         match ty {
             SourceType::Unit => Node::record(TY_UNIT, Vec::new()),
-            SourceType::Text => Node::record(TY_TEXT, Vec::new()),
             SourceType::Integer { lower, upper } => {
                 Node::record(TY_INTEGER, vec![Node::Int(lower), Node::Int(upper)])
             }
@@ -969,7 +970,6 @@ impl<'m> Table<'m> {
                 K::Return { value } => Node::record(K_RETURN, vec![n(*value)]),
                 K::Parameter { index } => Node::record(K_PARAMETER, vec![n(*index)]),
                 K::Integer(value) => Node::record(K_INTEGER, vec![Node::Int(*value)]),
-                K::Text(text) => Node::record(K_TEXT, vec![Node::text(text)]),
                 K::Unit => Node::record(K_UNIT, Vec::new()),
                 K::Hole => Node::record(K_HOLE, Vec::new()),
                 K::Binary {
@@ -1118,7 +1118,6 @@ impl<'m> Table<'m> {
                 K::RepeatSized { element, generic } => {
                     Node::record(K_REPEAT_SIZED, vec![n(*element), n(*generic)])
                 }
-                K::TextBytes { text } => Node::record(K_TEXT_BYTES, vec![Node::text(text)]),
                 K::Layout { queried, alignment } => {
                     Node::record(K_LAYOUT, vec![self.ty(*queried), Node::Bool(*alignment)])
                 }
@@ -1135,9 +1134,15 @@ impl<'m> Table<'m> {
                 }
                 K::Bundle { parts } => Node::record(K_BUNDLE, vec![ns(parts)]),
                 K::ArrayLiteral { elements } => Node::record(K_ARRAY_LITERAL, vec![ns(elements)]),
-                K::TextEqual { left, right } => {
-                    Node::record(K_TEXT_EQUAL, vec![n(*left), n(*right)])
-                }
+                K::StaticArray { elements } => Node::record(K_STATIC_ARRAY, vec![ns(elements)]),
+                K::ArraysEqual {
+                    left,
+                    right,
+                    lengths,
+                } => Node::record(
+                    K_ARRAYS_EQUAL,
+                    vec![n(*left), n(*right), n(lengths[0]), n(lengths[1])],
+                ),
                 K::Part { bundle, index } => Node::record(K_PART, vec![n(*bundle), n(*index)]),
                 K::Undefined => Node::record(K_UNDEFINED, Vec::new()),
             };
@@ -2114,7 +2119,6 @@ impl Build<'_> {
         };
         Ok(match *tag {
             TY_UNIT if fields.is_empty() => SourceType::Unit,
-            TY_TEXT if fields.is_empty() => SourceType::Text,
             TY_INTEGER if fields.len() == 2 => {
                 let (lower, upper) = (int(&fields[0])?, int(&fields[1])?);
                 if lower > upper {
@@ -2585,10 +2589,6 @@ impl Build<'_> {
                     arity(1)?;
                     K::Integer(int(&f[0])?)
                 }
-                K_TEXT => {
-                    arity(1)?;
-                    K::Text(string(&f[0])?)
-                }
                 K_UNIT => {
                     arity(0)?;
                     K::Unit
@@ -2772,12 +2772,6 @@ impl Build<'_> {
                         generic: small(&f[1])?,
                     }
                 }
-                K_TEXT_BYTES => {
-                    arity(1)?;
-                    K::TextBytes {
-                        text: string(&f[0])?,
-                    }
-                }
                 K_LAYOUT => {
                     arity(2)?;
                     K::Layout {
@@ -2823,11 +2817,18 @@ impl Build<'_> {
                         elements: ids(&f[0])?,
                     }
                 }
-                K_TEXT_EQUAL => {
-                    arity(2)?;
-                    K::TextEqual {
+                K_STATIC_ARRAY => {
+                    arity(1)?;
+                    K::StaticArray {
+                        elements: ids(&f[0])?,
+                    }
+                }
+                K_ARRAYS_EQUAL => {
+                    arity(4)?;
+                    K::ArraysEqual {
                         left: id(&f[0])?,
                         right: id(&f[1])?,
+                        lengths: [id(&f[2])?, id(&f[3])?],
                     }
                 }
                 K_PART => {

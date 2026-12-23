@@ -166,7 +166,10 @@ fn code_that_cannot_be_worked_out_says_what_stopped_it() {
 core.os.arm64 use Instruction, Word, return_to_caller
 core.os.macho use function
 
-words(name Text) [Instruction; 1]:
+#unrestricted
+Byte is in 0 to 255
+
+words(n in 0 to 255, name ref [Byte; n]) [Instruction; 1]:
     when name is
         'arm' then [return_to_caller()]
         else #todo

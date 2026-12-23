@@ -101,6 +101,7 @@ impl Facts<'_> {
                 }
                 CheckedSourceBodyKind::Load { .. }
                 | CheckedSourceBodyKind::ElementBorrow { .. }
+                | CheckedSourceBodyKind::ArraysEqual { .. }
                 | CheckedSourceBodyKind::Store { .. } => purity = Purity::NONE,
                 _ => {}
             }
@@ -122,6 +123,7 @@ impl Facts<'_> {
         match kind {
             CheckedSourceBodyKind::Load { .. }
             | CheckedSourceBodyKind::ElementBorrow { .. }
+            | CheckedSourceBodyKind::ArraysEqual { .. }
             | CheckedSourceBodyKind::Store { .. } => true,
             CheckedSourceBodyKind::Call { callee, .. } => self.callee_has_effects(*callee),
             CheckedSourceBodyKind::Binary { operator, .. } => !operator.speculation_safe(),
@@ -151,15 +153,15 @@ impl Facts<'_> {
             }
             match &expr.kind {
                 CheckedSourceBodyKind::Layout { .. }
-                | CheckedSourceBodyKind::NumberParameter { .. }
-                | CheckedSourceBodyKind::TextBytes { .. } => {}
+                | CheckedSourceBodyKind::NumberParameter { .. } => {}
                 CheckedSourceBodyKind::SubArray { base, start } => pending.extend([*base, *start]),
                 CheckedSourceBodyKind::RepeatArray { element, .. }
                 | CheckedSourceBodyKind::RepeatSized { element, .. } => pending.push(*element),
-                CheckedSourceBodyKind::ArrayLiteral { elements } => pending.extend(elements),
-                CheckedSourceBodyKind::TextEqual { left, right } => pending.extend([*left, *right]),
+                CheckedSourceBodyKind::ArrayLiteral { elements }
+                | CheckedSourceBodyKind::StaticArray { elements } => pending.extend(elements),
                 CheckedSourceBodyKind::Load { .. }
                 | CheckedSourceBodyKind::ElementBorrow { .. }
+                | CheckedSourceBodyKind::ArraysEqual { .. }
                 | CheckedSourceBodyKind::Store { .. } => return true,
                 CheckedSourceBodyKind::Call {
                     callee, arguments, ..
@@ -249,7 +251,6 @@ impl Facts<'_> {
                 | CheckedSourceBodyKind::LoopCarried
                 | CheckedSourceBodyKind::Parameter { .. }
                 | CheckedSourceBodyKind::Integer(_)
-                | CheckedSourceBodyKind::Text(_)
                 | CheckedSourceBodyKind::Hole
                 | CheckedSourceBodyKind::Unit => {}
             }
@@ -335,7 +336,6 @@ impl Facts<'_> {
             && !signature.name.starts_with(mono::ABSOLUTE)
             && body.expressions.len() <= INLINE_NODES_MAX
             && body.expressions.iter().all(|expr| match expr.kind {
-                CheckedSourceBodyKind::Text(_) => false,
                 CheckedSourceBodyKind::Call {
                     callee: CheckedSourceCallee::Local { function },
                     ..

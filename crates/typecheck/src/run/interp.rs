@@ -170,6 +170,36 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
         self.spent
     }
 
+    fn frame(
+        at: S::At,
+        name: &'p str,
+        body: &'p CheckedSourceBody,
+        types: Vec<RtType>,
+        arguments: Vec<Value<S::Tag>>,
+    ) -> Frame<'p, S> {
+        let count = body.expressions.len();
+        Frame {
+            at,
+            name,
+            body,
+            arguments,
+            env: Rc::new(types),
+            values: vec![None; count],
+            outs: vec![None; count],
+            finals: vec![None; count],
+            nesting: None,
+        }
+    }
+
+    /// The value of the node `id` of the function at `at`, when it depends on no parameter.
+    pub fn node(&mut self, at: S::At, id: u32) -> Result<Value<S::Tag>, Error> {
+        let missing = || Error::NoBody(String::new());
+        let function = self.source.info(at).ok_or_else(missing)?;
+        let body = function.body.ok_or_else(missing)?;
+        let mut frame = Self::frame(at, function.name, body, Vec::new(), Vec::new());
+        self.eval(&mut frame, id)
+    }
+
     /// Run the function at `at` on `arguments`; `types` are its written type arguments. The
     /// recorded body that calls it fixes how many there are, so they are not counted again here.
     /// The numbers its body works out from them (its lengths) follow them.
@@ -208,18 +238,7 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                 })
             }));
         }
-        let count = body.expressions.len();
-        let mut frame = Frame {
-            at,
-            name: function.name,
-            body,
-            arguments,
-            env: Rc::new(types),
-            values: vec![None; count],
-            outs: vec![None; count],
-            finals: vec![None; count],
-            nesting: None,
-        };
+        let mut frame = Self::frame(at, function.name, body, types, arguments);
         self.depth += 1;
         self.stack.push(function.name);
         let result = self
@@ -266,6 +285,10 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                         Kind::Loop { body_start, .. } | Kind::While { body_start, .. } => {
                             (body_start as usize..id).any(effectful)
                         }
+                        // An arm that reads or writes memory does so where the choice stands.
+                        Kind::Select { .. } | Kind::Match { .. } => {
+                            self.lazy_arms(frame.at, frame.body, id).is_some()
+                        }
                         _ => effectful(id),
                     }
             })
@@ -278,11 +301,13 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
     }
 
     /// Whether `kind` runs where it stands rather than when its value is wanted: what touches
-    /// memory, and a call handed an array, which must read it before a later write does.
+    /// memory, and a call handed an array, or a record that may view one, which must read it before
+    /// a later write does.
     fn effectful(&self, at: S::At, body: &CheckedSourceBody, kind: &Kind) -> bool {
         match kind {
             Kind::Load { .. }
             | Kind::ElementBorrow { .. }
+            | Kind::ArraysEqual { .. }
             | Kind::Store { .. }
             | Kind::BoundCall { .. } => true,
             Kind::Call {
@@ -292,6 +317,8 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                     matches!(
                         body.expressions[*argument as usize].ty,
                         SourceType::Array { .. }
+                            | SourceType::Aggregate { .. }
+                            | SourceType::Sum { .. }
                     )
                 }) || self
                     .source
@@ -398,7 +425,9 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
             Kind::Return { value } => self.eval(frame, *value)?,
             Kind::Block { result, .. } => self.eval(frame, *result)?,
             Kind::Parameter { index } => {
-                let value = frame.arguments[*index as usize].clone();
+                let Some(value) = frame.arguments.get(*index as usize).cloned() else {
+                    return Err(Self::inconsistent(frame, id, "a parameter given nothing"));
+                };
                 if let (SourceType::Integer { lower, upper }, Value::Integer(n)) = (expr.ty, &value)
                     && (*n < lower || *n > upper)
                 {
@@ -412,22 +441,18 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                 value
             }
             Kind::Integer(value) => Value::Integer(*value),
-            Kind::Text(text) => Value::Text(text.clone()),
             Kind::Unit => Value::Unit,
             Kind::NumberParameter { generic } => Value::Integer(Self::number(frame, id, *generic)?),
-            Kind::TextEqual { left, right } => {
-                let (Value::Text(left), Value::Text(right)) =
-                    (self.eval(frame, *left)?, self.eval(frame, *right)?)
-                else {
-                    return Err(Self::inconsistent(
-                        frame,
-                        id,
-                        "a text test of something else",
-                    ));
+            Kind::ArraysEqual { left, right, .. } => {
+                let sides = [*left, *right].map(|side| Ok(self.eval(frame, side)?.numbers()));
+                let [left, right] = sides;
+                let (Some(left), Some(right)) = (left?, right?) else {
+                    let what = "a comparison of something other than arrays of numbers";
+                    return Err(Self::inconsistent(frame, id, what));
                 };
                 Value::Integer(I256::from(u8::from(left == right)))
             }
-            Kind::ArrayLiteral { elements } => {
+            Kind::ArrayLiteral { elements } | Kind::StaticArray { elements } => {
                 let mut values = Vec::with_capacity(elements.len());
                 for element in elements {
                     values.push(self.eval(frame, *element)?);
@@ -443,13 +468,6 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                     Self::inconsistent(frame, id, "an array of a negative number of elements")
                 })?;
                 Value::Array(Arc::new(vec![self.eval(frame, *element)?; count]))
-            }
-            Kind::TextBytes { text } => {
-                let mut bytes = Vec::with_capacity(text.len());
-                for byte in text.bytes() {
-                    bytes.push(self.source.byte(frame.at, expr.ty, byte)?);
-                }
-                Value::Array(Arc::new(bytes))
             }
             // A part of an array is an address into it, not a value of its own.
             Kind::SubArray { .. } => {

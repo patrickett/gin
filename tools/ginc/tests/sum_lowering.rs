@@ -142,8 +142,6 @@ fn a_method_on_a_union_lowers() {
     );
 }
 
-/// Text exists only while compiling, so a local of it that nothing reads leaves no trace and
-/// must not stop the function lowering.
 #[test]
 fn a_text_local_that_nothing_reads_does_not_stop_lowering() {
     let text = mlir("f() in 0 to 5:\n    x := 'a'\n    return 3\n");

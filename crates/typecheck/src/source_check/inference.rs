@@ -114,7 +114,7 @@ impl<'a> Checker<'a> {
                     self.charge(arguments.len())?;
                     pending.extend_from_slice(&self.module.instances[id as usize].arguments);
                 }
-                SourceType::Integer { .. } | SourceType::Unit | SourceType::Text => {}
+                SourceType::Integer { .. } | SourceType::Unit => {}
             }
         }
         Ok(())
@@ -239,14 +239,15 @@ impl<'a> Checker<'a> {
         }
         let mut actual = values.split_off(values.len() - expressions.len());
         // Arguments first: they are what the call is given.
-        for (position, ((_, template), value)) in expressions.iter().zip(&actual).enumerate() {
+        for (position, ((argument, template), value)) in expressions.iter().zip(&actual).enumerate()
+        {
             let mut ty = value
                 .sum
                 .map(|id| SourceType::Sum { id })
                 .or(value.structural)
                 .unwrap_or(value.ty);
             // A literal given for an array of bytes is as long as its text.
-            if let Some(array) = self.text_array_type(*value, *template)? {
+            if let Some(array) = self.text_array_type(argument, *template)? {
                 ty = array;
             }
             let mut mentioned = Vec::new();

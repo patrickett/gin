@@ -37,9 +37,7 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Unsupported);
         }
         let (root, fields) = indexed_root(&assign.place).ok_or(SourceCheckError::Malformed)?;
-        let position = self
-            .local_position(root)?
-            .ok_or(SourceCheckError::UnknownName)?;
+        let position = self.written_local(root)?;
         let held = self.proof.names[position].1;
         let exclusive = self.proof.assignable.contains(&root)
             || held

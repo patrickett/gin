@@ -301,7 +301,8 @@ impl Context<'_> {
             module: module.name(),
             facts: self.dependency(dependency)?,
             externals: &defined_there,
-            texts: std::cell::RefCell::new(Vec::new()),
+            statics: std::cell::RefCell::new(Vec::new()),
+            kept: std::cell::RefCell::new(BTreeSet::new()),
             slots: std::cell::RefCell::new(Vec::new()),
             scopes: std::cell::RefCell::new(Scopes::default()),
             passed: std::cell::RefCell::new(Vec::new()),
@@ -310,7 +311,7 @@ impl Context<'_> {
         let body = there.file.bodies.get(function)?.as_ref()?;
         let mut needed = Vec::new();
         let text = there.lower_function(signature, body, &mut needed).ok()?;
-        if !there.texts.borrow().is_empty() {
+        if !there.statics.borrow().is_empty() {
             return None;
         }
         let (header, rest) = text.split_once(" attributes {")?;
@@ -329,7 +330,8 @@ impl Context<'_> {
             module: module.name(),
             facts: self.dependency(dependency)?,
             externals: self.externals,
-            texts: std::cell::RefCell::new(Vec::new()),
+            statics: std::cell::RefCell::new(Vec::new()),
+            kept: std::cell::RefCell::new(BTreeSet::new()),
             slots: std::cell::RefCell::new(Vec::new()),
             scopes: std::cell::RefCell::new(Scopes::default()),
             passed: std::cell::RefCell::new(Vec::new()),

@@ -69,7 +69,7 @@ impl Cursor<'_, '_> {
                 0,
             ));
         }
-        // A text literal arm, for a case over compile-time text.
+        // A text literal arm, for a case over an array of numbers.
         if self.current() == Some(Token::String) {
             let literal = Spanned::new(Expr::Literal(LiteralKind::String), self.advance()?.span_id);
             let span = literal.span_id;

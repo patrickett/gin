@@ -65,6 +65,7 @@ impl<'a> Checker<'a> {
         }
         self.release(child)?;
         let ty = self.array_type(element, extent)?;
+        self.note_array(expression, ty);
         let value = self.fresh_value(ty)?;
         let owner = value.owner.ok_or(SourceCheckError::Type)?;
         self.proof.owners[owner].drained =

@@ -93,12 +93,14 @@ pub(super) enum EvalTask<'a> {
     /// Lend a local to a `ref` (shared) or `mut` (exclusive) parameter without moving it.
     Borrow(&'a Expression, bool),
     /// The handle given to a `ref` (false) or `mut` (true) field of a borrowing record.
-    Handle(&'a Expression, bool),
+    Handle(&'a Expression, Option<SourceType>, bool),
     /// A value given where a `ref` (false) or `mut` (true) result or binding is declared.
     Lend(&'a Expression, Option<SourceType>, bool),
     /// A value lent where a `ref` (false) or `mut` (true) borrow is declared that is not a place
     /// has been evaluated: it must have been a call whose result is a borrow.
     LentCall(&'a Expression, bool),
+    /// An array compared where it lives, not taken from there.
+    Look(&'a Expression),
     /// `when c then <block ending in return>` at the start of a function's body: the statement,
     /// its span, the declared result, the length `pending` had when the body began, and whether
     /// which comparison of the condition is next and whether its operands are evaluated.
@@ -897,9 +899,6 @@ impl<'a> Checker<'a> {
                         values.push(receiver);
                     } else if let Some(alias) = self.alias_type(name)? {
                         values.push(alias);
-                    } else if name == "Text" && self.lookup_symbol(name, false)?.is_none() {
-                        // Compile-time text: a field of it makes a compile-time-only record.
-                        values.push(SourceType::Text);
                     } else if let Some(schema) = self.lookup_symbol(name, false)? {
                         let args = self.with_defaults(schema, Vec::new())?;
                         values.push(self.instance(schema, args)?);
@@ -1101,7 +1100,7 @@ impl<'a> Checker<'a> {
                         // A field not laid out yet: take every parameter to be held.
                         None => held.extend(0..arguments.len() as u32),
                     },
-                    SourceType::Integer { .. } | SourceType::Unit | SourceType::Text => {}
+                    SourceType::Integer { .. } | SourceType::Unit => {}
                 }
             }
         }
@@ -1380,7 +1379,6 @@ impl<'a> Checker<'a> {
                 .map_or_else(|| "a type".to_owned(), |layout| layout.schema.name.clone()),
             SourceType::Integer { .. } => "an integer".to_owned(),
             SourceType::Unit => "unit".to_owned(),
-            SourceType::Text => "text".to_owned(),
             SourceType::Generic { .. } => "a generic type".to_owned(),
             SourceType::Array { .. } => "an array".to_owned(),
             SourceType::Sequence { .. } => "a sequence".to_owned(),
@@ -1434,9 +1432,7 @@ impl<'a> Checker<'a> {
     /// not positively known to be unrestricted stays linear.
     pub(super) fn capability_of(&self, ty: SourceType) -> Capability {
         match ty {
-            SourceType::Integer { .. } | SourceType::Unit | SourceType::Text => {
-                Capability::Unrestricted
-            }
+            SourceType::Integer { .. } | SourceType::Unit => Capability::Unrestricted,
             SourceType::Aggregate { id } | SourceType::Sum { id } => self
                 .module
                 .instances
@@ -1660,14 +1656,14 @@ impl<'a> Checker<'a> {
             self.condition_syntax(&case.condition)?;
             self.charge(3)?;
             pending.push(EvalTask::Expression(expression, expected, true));
-            leaf.operands(pending);
+            leaf.operands(self, pending);
             return Ok(());
         }
         if let [.., left, right] = values[..]
-            && left.ty == SourceType::Text
-            && right.ty == SourceType::Text
+            && self.is_number_array(left)
+            && self.is_number_array(right)
         {
-            return self.text_conditional(case, relation, expected, pending, values);
+            return self.arrays_conditional(case, relation, expected, pending, values);
         }
         let right = self.pop_operand(relation, values)?;
         let left = values.pop().ok_or(SourceCheckError::Malformed)?;
@@ -1716,9 +1712,9 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// `when a = b` (or `not a = b`) of two texts. Text is compared while compiling, where a
-    /// world does not know which text it holds, so either branch may run and nothing is learned.
-    fn text_conditional(
+    /// `when a = b` (or `not a = b`) of two arrays of numbers. A world does not know what they
+    /// hold, so either branch may run and nothing is learned.
+    fn arrays_conditional(
         &mut self,
         case: &'a ConditionalExpression,
         relation: guards::Relation,
@@ -1726,8 +1722,7 @@ impl<'a> Checker<'a> {
         pending: &mut Vec<EvalTask<'a>>,
         values: &mut Vec<Value>,
     ) -> Result<()> {
-        self.text_relation(relation)?;
-        values.truncate(values.len() - 2);
+        self.compare_arrays(relation, values)?;
         let branch = match self.choose(2)? {
             0 => &case.then_branch,
             _ => &case.else_branch,
@@ -1737,16 +1732,24 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// Texts are the same or not; they have no order.
-    pub(super) fn text_relation(&mut self, relation: guards::Relation) -> Result<()> {
-        if matches!(
+    /// The two arrays last evaluated, compared: they are the same or not, and have no order.
+    pub(super) fn compare_arrays(
+        &mut self,
+        relation: guards::Relation,
+        values: &mut Vec<Value>,
+    ) -> Result<()> {
+        if !matches!(
             relation,
             guards::Relation::Equal | guards::Relation::NotEqual
         ) {
-            return Ok(());
+            let detail = "arrays are the same or not (`a = b`); they have no order".to_owned();
+            return Err(self.explain(SourceCheckError::Type, detail));
         }
-        let detail = "texts are the same or not (`a = b`); they have no order".to_owned();
-        Err(self.explain(SourceCheckError::Type, detail))
+        for _ in 0..2 {
+            let value = values.pop().ok_or(SourceCheckError::Malformed)?;
+            self.release(value)?;
+        }
+        Ok(())
     }
 
     pub(super) fn comparison_possible(operator: BinaryOperator, left: Value, right: Value) -> bool {
@@ -1841,7 +1844,7 @@ impl<'a> Checker<'a> {
             }
             if !visited
                 && let Some(exclusive) = self.lent_leaf(expression.span_id)?
-                && self.lend_leaf(expression, exclusive, &mut pending, &mut values)?
+                && self.lend_leaf(expression, expected, exclusive, &mut pending, &mut values)?
             {
                 continue;
             }
@@ -1859,10 +1862,15 @@ impl<'a> Checker<'a> {
                     );
                     values.push(self.fresh_value(ty)?);
                 }
-                Expr::Query { name, .. } if name.value == "target" => {
-                    values.push(self.target_value(expression)?);
+                _ if extents::is_text(expression)
+                    && !matches!(
+                        expected,
+                        Some(SourceType::Aggregate { .. } | SourceType::Sum { .. })
+                    ) =>
+                {
+                    let ty = self.text_type(expression, expected)?;
+                    values.push(self.text_elements(expression, ty)?);
                 }
-                // Any other query stands only as a call.
                 Expr::Query { .. } => return Err(SourceCheckError::Unsupported),
                 Expr::Call { .. } if is_unchecked(expression) => {
                     self.culprit = Some(expression.span_id);
@@ -2044,9 +2052,8 @@ impl<'a> Checker<'a> {
                     self.note_construct(expression, ty);
                     values.push(self.fresh_value(ty)?);
                 }
-                Expr::Literal(LiteralKind::String)
-                    if let Some(ty @ SourceType::Array { .. }) = expected =>
-                {
+                _ if extents::is_text(expression) => {
+                    let ty = self.text_type(expression, None)?;
                     values.push(self.text_elements(expression, ty)?);
                 }
                 // `.Name`: a case of the expected type, never a name in scope.
@@ -2104,7 +2111,7 @@ impl<'a> Checker<'a> {
                         self.child(expression.span_id, case.arms.span_id)?;
                         self.charge(2)?;
                         pending.push(EvalTask::Expression(expression, expected, true));
-                        pending.push(EvalTask::Expression(&case.subject, None, false));
+                        pending.push(self.look(&case.subject));
                     }
                 }
                 Expr::Block(block) => {
@@ -2661,7 +2668,11 @@ impl<'a> Checker<'a> {
             let expected = types.as_ref().map(|types| types[index]);
             // A `ref`/`mut` field is given a handle, never a value.
             if let Some(kind) = self.module.layouts[schema].schema.fields[index].borrow {
-                pending.push(EvalTask::Handle(value, kind == BorrowKind::Exclusive));
+                pending.push(EvalTask::Handle(
+                    value,
+                    expected,
+                    kind == BorrowKind::Exclusive,
+                ));
                 continue;
             }
             pending.push(EvalTask::Expression(value, expected, false));
@@ -2920,7 +2931,7 @@ impl<'a> Checker<'a> {
                     self.charge(self.module.instances[id as usize].arguments.len())?;
                     pending.extend_from_slice(&self.module.instances[id as usize].arguments);
                 }
-                SourceType::Integer { .. } | SourceType::Unit | SourceType::Text => {}
+                SourceType::Integer { .. } | SourceType::Unit => {}
             }
         }
         Ok(false)

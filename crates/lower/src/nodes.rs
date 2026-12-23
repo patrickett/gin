@@ -20,6 +20,9 @@ impl Context<'_> {
             if nesting[id] != level {
                 continue;
             }
+            if self.kept.borrow().contains(&id) {
+                continue;
+            }
             let expr = &body.expressions[id];
             let value = match &expr.kind {
                 CheckedSourceBodyKind::Parameter { index } if self.wide_number(&expr.ty) => {
@@ -386,9 +389,9 @@ impl Context<'_> {
                             ops,
                         )?);
                     }
-                    // A result given back in a slot of this function's is not made in a loop: each
-                    // pass would write over the slot an earlier pass's value is still in.
-                    if inside_loop(body, id)
+                    // A result given back in a slot of this function's is not one a later pass of
+                    // a loop may still hold.
+                    if outlives_pass(body, id)
                         && self
                             .array_slots(&expr.ty)
                             .is_none_or(|slots| !slots.is_empty())
@@ -526,8 +529,8 @@ impl Context<'_> {
                         Some(name)
                     } else if !self.is_domain(*schema) && self.slotted_record(&expr.ty).is_some() {
                         // A record wider than the registers: its registers go in a slot, one after
-                        // another, and the record is the slot's address (made once: not in a loop).
-                        if inside_loop(body, id) {
+                        // another, and the record is the slot's address (made once: not one a later pass of a loop may still hold).
+                        if outlives_pass(body, id) {
                             return None;
                         }
                         let (places, bytes) = self.slot_places(&expr.ty)?;
@@ -1023,9 +1026,11 @@ impl Context<'_> {
                         }
                     }
                 }
-                // Text has no machine form and so no value: whatever would need one is left
-                // unlowered, but a text nothing reads costs nothing.
-                CheckedSourceBodyKind::Text(_) | CheckedSourceBodyKind::TextEqual { .. } => None,
+                CheckedSourceBodyKind::ArraysEqual {
+                    left,
+                    right,
+                    lengths,
+                } => Some(self.arrays_equal(body, id, [*left, *right], *lengths, values, ops)?),
                 // The value is unchanged; only its declared range differs.
                 CheckedSourceBodyKind::Widen { operand } => {
                     let from = &body.expressions[*operand as usize].ty;
@@ -1156,10 +1161,10 @@ impl Context<'_> {
                 | CheckedSourceBodyKind::RepeatSized { .. } => return None,
                 // The array moved on by `start` elements: its address plus `start` times the size of
                 // one element, scaled as a load of that element would be.
-                // A slot in the entry block, filled with the element: one per array made, so it is
-                // not made inside a loop (a later pass would write over an earlier pass's array).
+                // A slot in the entry block, filled with the element: one per array made, so one
+                // a later pass of a loop may still hold is not made.
                 CheckedSourceBodyKind::RepeatArray { element, count } => {
-                    if inside_loop(body, id) {
+                    if outlives_pass(body, id) {
                         return None;
                     }
                     let element_ty = body.expressions[*element as usize].ty;
@@ -1216,7 +1221,7 @@ impl Context<'_> {
                 }
                 // A slot in the entry block, as for `RepeatArray`, each element stored in turn.
                 CheckedSourceBodyKind::ArrayLiteral { elements } => {
-                    if inside_loop(body, id) {
+                    if outlives_pass(body, id) {
                         return None;
                     }
                     let SourceType::Array { id: array } = expr.ty else {
@@ -1282,23 +1287,24 @@ impl Context<'_> {
                     ));
                     Some(format!("%sint{id}"))
                 }
-                // The address of the literal's bytes in a read-only global.
-                CheckedSourceBodyKind::TextBytes { text } => {
+                // The address of the array's bytes in a read-only global.
+                CheckedSourceBodyKind::StaticArray { elements } => {
+                    let SourceType::Array { id: array } = expr.ty else {
+                        return None;
+                    };
+                    let bytes = self.static_bytes(body, array, elements)?;
                     let index = {
-                        let mut texts = self.texts.borrow_mut();
-                        match texts
-                            .iter()
-                            .position(|known| known.as_slice() == text.as_bytes())
-                        {
+                        let mut statics = self.statics.borrow_mut();
+                        match statics.iter().position(|known| *known == bytes) {
                             Some(index) => index,
                             None => {
-                                texts.push(text.as_bytes().to_vec());
-                                texts.len() - 1
+                                statics.push(bytes);
+                                statics.len() - 1
                             }
                         }
                     };
                     ops.push(format!(
-                        "    %tptr{id} = llvm.mlir.addressof @gin.text.{index} : !llvm.ptr"
+                        "    %tptr{id} = llvm.mlir.addressof @gin.static.{index} : !llvm.ptr"
                     ));
                     // TODO(compiler-knowledge): the address width is fixed at 64 bits here.
                     ops.push(format!(
@@ -1473,15 +1479,34 @@ pub(crate) fn comparison_predicate(
     }
 }
 
-/// Whether node `id` is inside the body of a loop of `body`.
-pub(crate) fn inside_loop(body: &CheckedSourceBody, id: usize) -> bool {
+/// Whether the array made at `id` may still be held in a later pass of a loop around it: one of
+/// the loop's carried values is more than numbers. A slot is made once for the function, so the
+/// later pass would write over an array still in use.
+fn outlives_pass(body: &CheckedSourceBody, id: usize) -> bool {
+    let numbers = |node: u32| {
+        matches!(
+            body.expressions[node as usize].ty,
+            SourceType::Integer { .. } | SourceType::Unit
+        )
+    };
     body.expressions
         .iter()
         .enumerate()
         .any(|(at, expr)| match &expr.kind {
-            CheckedSourceBodyKind::Loop { body_start, .. }
-            | CheckedSourceBodyKind::While { body_start, .. } => {
+            CheckedSourceBodyKind::Loop {
+                body_start,
+                carried,
+                ..
+            }
+            | CheckedSourceBodyKind::While {
+                body_start,
+                carried,
+                ..
+            } => {
                 (*body_start as usize..at).contains(&id)
+                    && !carried
+                        .iter()
+                        .all(|carry| numbers(carry.placeholder) && numbers(carry.next))
             }
             _ => false,
         })

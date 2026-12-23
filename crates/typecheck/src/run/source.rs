@@ -123,7 +123,6 @@ impl<'p> Modules<'p> {
         }
         let id = match ty {
             SourceType::Unit => return Ok(RtType::Unit),
-            SourceType::Text => return Err(unsupported("text as a type argument")),
             SourceType::Integer { .. } => return Ok(RtType::Integer(ty)),
             SourceType::Generic { index } => {
                 return env

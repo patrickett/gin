@@ -1,21 +1,23 @@
-//! Text and arrays of text are worked out while compiling: a `when` over a text parameter, `=`
-//! between texts, a loop over an array of text, and `#target`, the target the program is
+//! Texts are worked out while compiling: a `when` over a text parameter, `=` between texts, a
+//! loop over a text, and `#target`, the target the program is
 //! compiled for. A constant whose value they decide is a number an importer can bound a type
 //! by, and a text an importer's `when` takes one arm for.
 use typecheck::{
     CheckedSourceBodyKind, CheckedSourceModule, Limits, SourceCheckError, check_module,
-    check_module_diagnostic,
+    check_module_diagnostic, constant_numbers,
 };
 
 const FIND: &str = "\
-after(count in 0 to 64, words ref [Text; count], flag Text, otherwise Text) Text:
-    found: otherwise
-    for at in 1 to count - 1 do
-        when words.[at - 1] = flag
-            found :: words.[at]
+#unrestricted
+Byte is in 0 to 255
+after(n in 0 to 64, text ref [Byte; n], mark in 0 to 255) in 0 to 64:
+    found in 0 to 64: 0
+    for at in 1 to n - 1 do
+        when text.[at - 1] = mark
+            found :: at
     found
 
-width(name Text) in 0 to 64:
+width(n in 0 to 255, name ref [Byte; n]) in 0 to 64:
     when name is
         'wide' then 64
         'narrow' then 32
@@ -62,12 +64,12 @@ fn a_when_over_a_text_parameter_folds_where_the_text_is_known() {
 }
 
 #[test]
-fn a_loop_over_an_array_of_text_finds_the_word_after_a_flag() {
-    let found = format!("{FIND}bits := width(after(['-x', '--size', 'wide'], '--size', 'none'))\n");
-    assert_eq!(bound(&found, ""), 64);
-    // The flag is the last word: nothing follows it, so `otherwise` is what is found.
-    let last = format!("{FIND}bits := width(after(['--size'], '--size', 'narrow'))\n");
-    assert_eq!(bound(&last, ""), 32);
+fn a_loop_over_a_text_finds_what_follows_a_mark() {
+    let found = format!("{FIND}bits := after('size=wide', 61)\n");
+    assert_eq!(bound(&found, ""), 5);
+    // The mark is the last character: nothing follows it.
+    let last = format!("{FIND}bits := after('size=', 61)\n");
+    assert_eq!(bound(&last, ""), 0);
 }
 
 #[test]
@@ -134,15 +136,16 @@ fn the_target_is_the_text_the_compiler_is_given() {
 
 #[test]
 fn texts_are_compared_for_sameness_only() {
-    let ordered = "earlier(a Text, b Text) in 0 to 1: when a < b then 1 else 0\n";
+    let ordered = "#unrestricted\nByte is in 0 to 255\nearlier(a ref [Byte; 1], b ref [Byte; 1]) in 0 to 1: when a < b then 1 else 0\n";
     assert!(module("case.ordered", ordered, &[], "").is_err());
-    let same =
-        "same(a Text, b Text) in 0 to 1: when not a = b then 0 else 1\nbits := same('a', 'a')\n";
+    let same = "#unrestricted\nByte is in 0 to 255\nsame(a ref [Byte; 1], b ref [Byte; 1]) in 0 to 1: when not a = b then 0 else 1\nbits := same('a', 'a')\n";
     assert_eq!(bound(same, ""), 1);
 }
 
 const UNFINISHED: &str = "\
-bits_of(name Text) in 0 to 64:
+#unrestricted
+Byte is in 0 to 255
+bits_of(n in 0 to 255, name ref [Byte; n]) in 0 to 64:
     when name is
         'known' then 64
         else #todo
@@ -210,7 +213,9 @@ fn a_constant_without_a_number_says_what_stopped_it() {
         refusal(client, &[&library]).0
     };
     let long = "\
-count(name Text) in 0 to 9:
+#unrestricted
+Byte is in 0 to 255
+count(n in 0 to 255, name ref [Byte; n]) in 0 to 9:
     found in 0 to 9: 0
     for at in 1 to 99999 do
         found :: when name = 'a' then 3 else 4
@@ -221,8 +226,15 @@ bits := count('a')
         refused(long, &[]),
         "`bits` has no number while compiling: it takes more than 10000 steps to work out"
     );
-    let links = (0..40).map(|at| format!("f{at}(name Text) in 0 to 9: f{}(name)\n", at + 1));
-    let deep = links.collect::<String>() + "f40(name Text) in 0 to 9: 4\nbits := f0('a')\n";
+    let links = (0..40).map(|at| {
+        format!(
+            "f{at}(n in 0 to 255, name ref [Byte; n]) in 0 to 9: f{}(name)\n",
+            at + 1
+        )
+    });
+    let deep = "#unrestricted\nByte is in 0 to 255\n".to_owned()
+        + &links.collect::<String>()
+        + "f40(n in 0 to 255, name ref [Byte; n]) in 0 to 9: 4\nbits := f0('a')\n";
     assert_eq!(
         refused(&deep, &[]),
         "`bits` has no number while compiling: it takes more than 33 nested calls to work out"
@@ -281,7 +293,7 @@ fn a_name_that_is_no_number_says_what_it_is() {
         (
             "case.library use mode\nf(n in 0 to mode) in 0 to 9: 1\n",
             "mode",
-            "`mode` is text, not a number",
+            "`mode` is an array, not a number",
         ),
         (
             "f(n in 0 to 9) in 0 to 9:\n    a: [0; n]\n    1\n",
@@ -308,7 +320,8 @@ fn a_name_that_is_no_number_says_what_it_is() {
 #[test]
 fn a_type_takes_no_number_a_text_has_yet_to_choose() {
     let chosen = format!(
-        "{TYPES}{FIND}size := width('narrow')\nf(b Buffer(Byte, size)) Buffer(Byte, 64): b\n"
+        "{FIND}{}size := width('narrow')\nf(b Buffer(Byte, size)) Buffer(Byte, 64): b\n",
+        TYPES.replace("#unrestricted\nByte is in 0 to 255\n", "")
     );
     assert_eq!(
         refusal(&chosen, &[]),
@@ -345,10 +358,13 @@ fn number(module: &CheckedSourceModule, function: &str) -> Option<i32> {
     let file = module.checked();
     let index = file.functions.iter().position(|f| f.name == function)?;
     let body = file.bodies[index].as_ref()?;
-    body.expressions.iter().find_map(|e| match &e.kind {
-        CheckedSourceBodyKind::Integer(value) => (0..1000).find(|n| *value == (*n).into()),
+    let value = body.expressions.iter().find_map(|e| match e.kind {
+        CheckedSourceBodyKind::Return { value } => Some(value),
         _ => None,
-    })
+    })?;
+    let mut numbers = Vec::new();
+    constant_numbers(&body.expressions, value, &mut numbers)?;
+    (0..1000).find(|n| numbers == [(*n).into()])
 }
 
 const PICK: &str = "\
@@ -417,7 +433,9 @@ pick() Small:
     let parameter = "\
 #unrestricted
 Small is in 0 to 10
-pick(mode Text) Small:
+#unrestricted
+Byte is in 0 to 255
+pick(n in 0 to 255, mode ref [Byte; n]) Small:
     when mode is
         'fast' then 5
         else 99

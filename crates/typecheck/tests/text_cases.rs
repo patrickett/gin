@@ -1,9 +1,8 @@
-//! A case over compile-time text: arms are text literals and the last is `else`.
-//!
-//! Text exists only while compiling, so the compiler picks the arm: the checker checks every arm
-//! (it does not know which text), and the recorder, which does, keeps only the chosen one.
+//! A case over an array of numbers: arms are text literals and the last is `else`. The checker
+//! checks every arm; where the array is known, the recorder keeps only the arm it chooses.
 use typecheck::{
-    CheckedSourceBodyKind, CheckedSourceModule, Limits, SourceCheckError, check_module,
+    BodyResolver, CheckedSourceBody, CheckedSourceCallee, CheckedSourceFile, CheckedSourceModule,
+    Evaluated, Limits, SourceCheckError, check_module, evaluate_value,
 };
 
 fn check(text: &str) -> Result<CheckedSourceModule, SourceCheckError> {
@@ -18,14 +17,25 @@ pick(name) in 0 to 9: return when name is
     else 3
 ";
 
+struct Bodies<'a>(&'a CheckedSourceFile);
+
+impl BodyResolver for Bodies<'_> {
+    fn body(&self, callee: CheckedSourceCallee) -> Option<&CheckedSourceBody> {
+        match callee {
+            CheckedSourceCallee::Local { function } => {
+                self.0.bodies.get(function as usize)?.as_ref()
+            }
+            _ => None,
+        }
+    }
+}
+
 fn returned_number(module: &CheckedSourceModule, function: &str) -> Option<i32> {
     let file = module.checked();
     let index = file.functions.iter().position(|f| f.name == function)?;
     let body = file.bodies[index].as_ref()?;
-    body.expressions.iter().find_map(|e| match &e.kind {
-        CheckedSourceBodyKind::Integer(value) => (0..10).find(|n| *value == (*n).into()),
-        _ => None,
-    })
+    let value = evaluate_value(body, &[], &Bodies(file), &mut 1_000)?;
+    (0..10).find(|n| value == Evaluated::Integer((*n).into()))
 }
 
 #[test]

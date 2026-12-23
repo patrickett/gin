@@ -388,7 +388,6 @@ pub fn show_type(file: &CheckedSourceFile, ty: SourceType, type_parameters: &[St
     };
     match ty {
         SourceType::Unit => "()".to_owned(),
-        SourceType::Text => "text".to_owned(),
         SourceType::Integer { lower, upper } => format!("{lower} to {upper}"),
         SourceType::Generic { index } => type_parameters
             .get(index as usize)

@@ -81,7 +81,7 @@ pub use artifact::{
 pub use body::{
     CheckedArithmetic, CheckedSourceBody, CheckedSourceBodyExpr, CheckedSourceBodyKind,
     CheckedSourceCallee, CheckedSourceLoopCarry, CheckedSourceMatchArm, FOLD_FUEL, InfixOperator,
-    MatchRegion, SelectRegion,
+    MatchRegion, SelectRegion, constant_numbers,
 };
 pub use diagnostics::{
     SourceCheckFailure, SourceCheckNote, SourceCheckNoteKind, SourceFact, check_file_diagnostic,
@@ -425,6 +425,8 @@ impl Length {
     }
 }
 
+type FunctionInfo = std::collections::BTreeMap<(SpanId, Option<usize>), Option<state::CallInfo>>;
+
 /// The contents of a text literal, in single quotes or in double quotes (a format string with
 /// nothing to interpolate): what is between the quotes, each escape the character it stands for.
 /// `None` for a quote of its own kind inside, or a backslash that starts no escape.
@@ -457,10 +459,6 @@ pub(crate) fn quoted(written: &str) -> Option<Cow<'_, str>> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SourceType {
     Unit,
-    /// Text known at compile time. It has no name in source, so it cannot be annotated,
-    /// passed or stored: it is only ever the value of a string literal, or of a function
-    /// whose result is inferred to be one. It owns nothing and has no machine form.
-    Text,
     Integer {
         lower: I256,
         upper: I256,
@@ -590,6 +588,9 @@ struct Checker<'a> {
     unmatched_recording: Option<(CheckedSourceBody, u32, skipped_arms::Recorded)>,
     /// The branches proved never to run, whose conversions only the recording holds.
     skipped_arms: skipped_arms::SkippedArms,
+    /// What every world of the function settled at each call and construction; nothing where two
+    /// settled it differently.
+    function_info: FunctionInfo,
     /// The result type of the function being recorded, which types its returned values.
     recording_result: Option<SourceType>,
     /// Whether the body being recorded reaches an instruction.
@@ -745,6 +746,7 @@ impl<'a> Checker<'a> {
             unreached: Vec::new(),
             unmatched_recording: None,
             skipped_arms: skipped_arms::SkippedArms::default(),
+            function_info: FunctionInfo::new(),
             recording_result: None,
             recording_effects: false,
             recording_mutated: Vec::new(),
@@ -1168,7 +1170,7 @@ impl<'a> Checker<'a> {
         // Text has no spelling, so a function that returns it has no result to write: the
         // result is the text itself.
         let infer = infer
-            || (result.is_none() && returned.is_some_and(|actual| actual.ty == SourceType::Text));
+            || (result.is_none() && returned.is_some_and(|actual| self.is_number_array(actual)));
         // A linear domain has no children to unpack, so its own methods are the only
         // place a value can end: dropping `self` there is the terminal exit.
         if self.receiver_is_domain()
@@ -1570,7 +1572,8 @@ impl<'a> Checker<'a> {
     fn insert(&mut self, name: &'a str, mut value: Value) -> Result<()> {
         self.proof.assignable.retain(|other| *other != name);
         self.charge(name.len() + 2)?;
-        if self.proof.names.contains(name) {
+        // `_` names nothing, so any number of values are bound to it.
+        if name != "_" && self.proof.names.contains(name) {
             return Err(SourceCheckError::Duplicate);
         }
         if self.proof.generics.contains(&name) {
@@ -1825,18 +1828,6 @@ impl<'a> Checker<'a> {
                     let number = self.integer(text, false)?;
                     values.push(Value::integer(number, number));
                 }
-                // Text exists only at compile time, and owns nothing.
-                Expr::Literal(LiteralKind::String) => {
-                    let contents = self.text_contents(text)?;
-                    self.charge(contents.len())?;
-                    // The byte length of the literal travels with it: it is the exact length of
-                    // the array of bytes the literal becomes when it is used at run time.
-                    let mut text = self.fresh_value(SourceType::Text)?;
-                    let length = I256::from(contents.len() as u64);
-                    (text.lower, text.upper, text.integer_domain) =
-                        (length, length, Some((length, length)));
-                    values.push(text);
-                }
                 Expr::Group(child) => {
                     self.group_syntax(expression, child)?;
                     self.charge(1)?;
@@ -1984,6 +1975,9 @@ impl<'a> Checker<'a> {
     }
 
     fn local_position(&mut self, name: &str) -> Result<Option<usize>> {
+        if name == "_" {
+            return Ok(None);
+        }
         self.charge(name.len() + 1)?;
         Ok(self.proof.names.position(name))
     }

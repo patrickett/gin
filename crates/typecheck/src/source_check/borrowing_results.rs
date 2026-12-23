@@ -208,12 +208,17 @@ impl<'a> Checker<'a> {
     pub(super) fn lend_leaf(
         &mut self,
         expression: &'a Expression,
+        expected: Option<SourceType>,
         exclusive: bool,
         pending: &mut Vec<aggregates::EvalTask<'a>>,
         values: &mut Vec<Value>,
     ) -> Result<bool> {
+        if self.is_static(expression)? {
+            values.push(self.static_handle(expression, expected, exclusive)?);
+            return Ok(true);
+        }
         let place = match &expression.value {
-            Expr::Select(select) => self.is_place(&select.base)?,
+            Expr::Select(select) => self.is_place(&select.base)? || self.is_static(&select.base)?,
             _ => self.is_place(expression)?,
         };
         if place {
@@ -633,6 +638,18 @@ impl<'a> Checker<'a> {
                 .any(|handle| self.loan_of(*handle).is_some_and(|loan| loan.exclusive));
             for handle in &inner {
                 take(*handle, &mut loans);
+            }
+            // A value made for this call lives in this function: what is lent of it stays here.
+            if inner.is_empty()
+                && !self.is_place(expression)?
+                && !matches!(expression.value, Expr::Select(_))
+                && let Some(owner) = argument.owner
+            {
+                let source = self.text_of(expression.span_id).unwrap_or_default();
+                let lent = &mut self.proof.owners[owner].lent;
+                let index = lent.len() as u32;
+                lent.push(loans::Loan::temporary(source));
+                take(LoanRef { owner, index }, &mut loans);
             }
             // A shared view needs no second hold on its own slot; an exclusive one does.
             if (inner.is_empty() || exclusive_inner) && self.is_place(expression)? {

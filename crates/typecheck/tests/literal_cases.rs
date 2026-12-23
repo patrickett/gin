@@ -1,9 +1,10 @@
 //! A text literal in an `or` list is a case that carries nothing and whose value is that text:
 //! `Status is 'active' or 'disabled'` is `Status is .Active = 'active' or .Disabled = 'disabled'`
 //! without names. The literal is written wherever the case is meant.
+use i256::I256;
 use typecheck::{
     CheckedSourceBodyKind, CheckedSourceFile, Discriminant, Limits, SourceCheckError,
-    SourceCheckFailure, check_file_diagnostic,
+    SourceCheckFailure, check_file_diagnostic, constant_numbers,
 };
 
 fn run(text: &str) -> Result<CheckedSourceFile, SourceCheckFailure> {
@@ -102,19 +103,31 @@ fn a_match_must_cover_every_literal() {
 
 #[test]
 fn the_value_of_a_case_is_its_text() {
-    let file = accepts(&format!(
-        "{REGISTERS}name(register Register): return register.value\n"
-    ));
+    let file = accepts(
+        "#unrestricted\nRegister is 'x16' or 'x17'\nname(register Register): return register.value\n",
+    );
     let index = file
         .functions
         .iter()
         .position(|f| f.name == "name")
         .unwrap();
     let body = file.bodies[index].as_ref().expect("recorded");
-    assert!(
-        body.expressions
-            .iter()
-            .any(|e| matches!(&e.kind, CheckedSourceBodyKind::Text(t) if t == "x16")),
-        "{body:?}"
-    );
+    let nodes = &body.expressions;
+    let texts: Vec<Vec<I256>> = nodes
+        .iter()
+        .filter_map(|node| {
+            let CheckedSourceBodyKind::StaticArray { elements } = &node.kind else {
+                return None;
+            };
+            let mut numbers = Vec::new();
+            for element in elements {
+                constant_numbers(nodes, *element, &mut numbers)?;
+            }
+            Some(numbers)
+        })
+        .collect();
+    for text in ["x16", "x17"] {
+        let bytes = text.bytes().map(I256::from).collect();
+        assert!(texts.contains(&bytes), "{text}: {body:?}");
+    }
 }

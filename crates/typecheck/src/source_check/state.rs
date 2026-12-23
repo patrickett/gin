@@ -79,7 +79,7 @@ pub(super) struct ModuleState<'a> {
 /// The types the checker settled for one call or construction of a generic body: the type
 /// arguments the callee was applied to (callee's parameters in order, a generic type's own
 /// first), and the type of the value it yields.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct CallInfo {
     pub(super) types: Vec<SourceType>,
     pub(super) result: SourceType,

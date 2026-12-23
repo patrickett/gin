@@ -878,7 +878,7 @@ impl<'a> Checker<'a> {
                     .copied()
                     .ok_or(SourceCheckError::Type);
             }
-            SourceType::Integer { .. } | SourceType::Unit | SourceType::Text => return Ok(root),
+            SourceType::Integer { .. } | SourceType::Unit => return Ok(root),
             _ => {}
         }
         let id = match root {

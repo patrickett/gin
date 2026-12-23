@@ -58,7 +58,7 @@ fn a_build_says_which_call_left_a_constant_without_a_value() {
     std::fs::create_dir(root.join("size")).unwrap();
     std::fs::write(
         root.join("size/size.gin"),
-        "width(name Text) in 0 to 64:\n    when name is\n        'wide' then 64\n        else #todo\n",
+        "#unrestricted\nByte is in 0 to 255\nwidth(n in 0 to 255, name ref [Byte; n]) in 0 to 64:\n    when name is\n        'wide' then 64\n        else #todo\n",
     )
     .unwrap();
     std::fs::write(
@@ -90,7 +90,7 @@ fn a_build_says_which_call_with_known_arguments_stops() {
     std::fs::create_dir(root.join("size")).unwrap();
     std::fs::write(
         root.join("size/size.gin"),
-        "width(name Text) in 0 to 64:\n    when name is\n        'wide' then 64\n        else #todo\n",
+        "#unrestricted\nByte is in 0 to 255\nwidth(n in 0 to 255, name ref [Byte; n]) in 0 to 64:\n    when name is\n        'wide' then 64\n        else #todo\n",
     )
     .unwrap();
     std::fs::write(

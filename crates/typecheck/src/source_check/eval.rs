@@ -22,14 +22,32 @@ use i256::I256;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Evaluated {
     Integer(I256),
-    /// Compile-time text.
-    Text(String),
     Record {
         schema: u32,
         fields: Vec<Evaluated>,
     },
     /// An array's elements, in order.
     Array(Vec<Evaluated>),
+}
+
+impl Evaluated {
+    /// The numbers of an array of them, a named number as the number it holds.
+    pub fn numbers(&self) -> Option<Vec<I256>> {
+        let Self::Array(elements) = self else {
+            return None;
+        };
+        elements
+            .iter()
+            .map(|element| match element {
+                Self::Integer(value) => Some(*value),
+                Self::Record { fields, .. } => match fields.as_slice() {
+                    [Self::Integer(value)] => Some(*value),
+                    _ => None,
+                },
+                Self::Array(_) => None,
+            })
+            .collect()
+    }
 }
 
 /// Bodies the evaluator may enter when a body calls another function.
@@ -198,7 +216,7 @@ pub fn evaluate_body(
     let arguments: Vec<Evaluated> = arguments.iter().copied().map(Evaluated::Integer).collect();
     match evaluate_value(body, &arguments, resolver, fuel)? {
         Evaluated::Integer(value) => Some(value),
-        Evaluated::Record { .. } | Evaluated::Text(_) | Evaluated::Array(_) => None,
+        Evaluated::Record { .. } | Evaluated::Array(_) => None,
     }
 }
 
@@ -284,7 +302,6 @@ fn to_value(value: &Evaluated) -> crate::run::Value<u32> {
     use crate::run::Value;
     match value {
         Evaluated::Integer(value) => Value::Integer(*value),
-        Evaluated::Text(text) => Value::Text(text.clone()),
         Evaluated::Record { schema, fields } => Value::Record {
             tag: *schema,
             fields: fields.iter().map(to_value).collect(),
@@ -301,7 +318,6 @@ fn from_value(value: crate::run::Value<u32>) -> Option<Evaluated> {
     Some(match value {
         Value::Unit => return None,
         Value::Integer(value) => Evaluated::Integer(value),
-        Value::Text(text) => Evaluated::Text(text),
         Value::Record { tag, fields } => Evaluated::Record {
             schema: tag,
             fields: fields.into_iter().map(from_value).collect::<Option<_>>()?,
@@ -321,7 +337,6 @@ fn within(ty: SourceType, value: &Evaluated) -> bool {
             lower <= *value && *value <= upper
         }
         (SourceType::Aggregate { .. } | SourceType::Sum { .. }, Evaluated::Record { .. }) => true,
-        (SourceType::Text, Evaluated::Text(_)) => true,
         (SourceType::Array { .. }, Evaluated::Array(_)) => true,
         _ => false,
     }

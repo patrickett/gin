@@ -27,7 +27,7 @@ impl<'a> Checker<'a> {
             result,
         };
         let key = (expression.span_id, self.proof.receiver_schema);
-        self.proof.call_info.push((key, info));
+        self.note_info(key, info);
     }
 
     /// The checker gave `expression` the type `ty`, which the recording cannot work out alone
@@ -38,7 +38,7 @@ impl<'a> Checker<'a> {
             result: ty,
         };
         let key = (expression.span_id, self.proof.receiver_schema);
-        self.proof.call_info.push((key, info));
+        self.note_info(key, info);
     }
 
     /// The checker built a value of the generic type `ty` at `expression`.
@@ -64,7 +64,7 @@ impl<'a> Checker<'a> {
             result: ty,
         };
         let key = (expression.span_id, self.proof.receiver_schema);
-        self.proof.call_info.push((key, info));
+        self.note_info(key, info);
     }
 
     /// The checker built the array `ty` from the elements written at `expression`.
@@ -74,9 +74,22 @@ impl<'a> Checker<'a> {
             result: ty,
         };
         let key = (expression.span_id, self.proof.receiver_schema);
+        self.note_info(key, info);
+    }
+
+    fn note_info(&mut self, key: (SpanId, Option<usize>), info: CallInfo) {
+        match self.function_info.get_mut(&key) {
+            Some(known) if known.as_ref() != Some(&info) => *known = None,
+            Some(_) => {}
+            None => {
+                self.function_info.insert(key, Some(info.clone()));
+            }
+        }
         self.proof.call_info.push((key, info));
     }
 
+    /// What the checker settled at `span`: in this world, else in the others, which reach the
+    /// paths this one does not. Worlds that settled it differently say nothing.
     pub(super) fn info_of(&self, span: SpanId) -> Option<&CallInfo> {
         let key = (span, self.proof.receiver_schema);
         self.proof
@@ -85,6 +98,7 @@ impl<'a> Checker<'a> {
             .rev()
             .find(|(other, _)| *other == key)
             .map(|(_, info)| info)
+            .or_else(|| self.function_info.get(&key)?.as_ref())
     }
 
     /// `root` with each `Generic{i}` replaced by `types[i]`. Uncharged and read-only: an
@@ -191,7 +205,7 @@ impl<'a> Checker<'a> {
         let mut places: Vec<Option<&'a Expression>> = Vec::new();
         let first_is_receiver = receiver.is_some();
         let mut position = 0;
-        for parameter in written.iter() {
+        for (at, parameter) in written.iter().enumerate() {
             if omitted > 0 && matches!(parameter, calls::Parameter::Type) {
                 omitted -= 1;
                 continue;
@@ -221,7 +235,13 @@ impl<'a> Checker<'a> {
                             let Argument::Positional(value) = &argument.value else {
                                 return None;
                             };
-                            self.record_expr(value, parameter_count, depth + 1, arena, scope)?
+                            let node =
+                                self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
+                            let passing = interface.passing.get(interface.implicit_types + at);
+                            if passing == Some(&calls::Passing::Ref) {
+                                self.lend_static(value, node, arena, scope)?;
+                            }
+                            node
                         }
                     };
                     let expected = self.peek_substitute(*template, &info.types)?;
