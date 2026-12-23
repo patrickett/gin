@@ -9,18 +9,41 @@ use std::collections::HashSet;
 use ast::{SourceFile, TypeBody, TypeMember};
 use lexer::TokenKind as K;
 
-use crate::scan::Tok;
 use crate::wrap::{self, Cell};
 use crate::{Align, Options};
 
 /// Columns per nesting level. `modules/` uses 4 throughout.
 pub const INDENT: usize = 4;
 
-struct Line {
+/// A token of the tree's source file, by byte range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Tok {
+    pub kind: K,
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Tok {
+    pub fn text<'a>(&self, source: &'a str) -> &'a str {
+        &source[self.start..self.end]
+    }
+
+    pub fn is_comment(&self) -> bool {
+        is_comment(self.kind)
+    }
+}
+
+pub(crate) fn is_comment(kind: K) -> bool {
+    matches!(kind, K::Comment | K::DocComment | K::ModuleDocComment)
+}
+
+pub(crate) struct Line {
+    /// Byte offset where the line begins.
+    pub start: usize,
     /// Original indentation in columns (a tab counts 4, as in the parser's layout).
-    column: usize,
+    pub column: usize,
     /// Code and comment tokens of this line; no `Newline`.
-    tokens: Vec<Tok>,
+    pub tokens: Vec<Tok>,
 }
 
 impl Line {
@@ -33,7 +56,7 @@ impl Line {
     }
 }
 
-fn tokens_of(file: &SourceFile) -> Vec<Tok> {
+pub(crate) fn tokens_of(file: &SourceFile) -> Vec<Tok> {
     file.tokens
         .iter()
         .map(|token| Tok {
@@ -44,7 +67,7 @@ fn tokens_of(file: &SourceFile) -> Vec<Tok> {
         .collect()
 }
 
-fn split_lines(file: &SourceFile, tokens: &[Tok]) -> Vec<Line> {
+pub(crate) fn split_lines(file: &SourceFile, tokens: &[Tok]) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut current: Vec<Tok> = Vec::new();
     let mut line_start = 0;
@@ -70,7 +93,11 @@ fn finish(file: &SourceFile, line_start: usize, tokens: Vec<Tok>) -> Line {
             .map(|byte| if byte == b'\t' { 4 } else { 1 })
             .sum()
     });
-    Line { column, tokens }
+    Line {
+        start: line_start,
+        column,
+        tokens,
+    }
 }
 
 /// Maps original line columns to canonical ones: a line deeper than the nearest enclosing line

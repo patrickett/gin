@@ -1,10 +1,10 @@
-//! The guarantees, as checks over source text. `format` runs all of them on its own output
+//! The guarantees, as checks over parsed files. `format` runs all of them on its own output
 //! before returning it; the tests run them over the corpus and against deliberately broken
 //! printers.
 
 use ast::{SourceFile, SpanId};
 
-use crate::scan::{Tok, scan};
+use crate::print::is_comment;
 use lexer::TokenKind;
 
 /// Parse and refuse any flaw.
@@ -19,9 +19,9 @@ pub fn parse_clean(source: &str) -> Result<SourceFile, String> {
     }
 }
 
-fn spelling(source: &str, token: &Tok) -> String {
-    let text = token.text(source);
-    if token.is_comment() {
+fn spelling(file: &SourceFile, token: &ast::SourceToken) -> String {
+    let text = file.text_of(token.span);
+    if is_comment(token.kind) {
         text.trim_end().to_owned()
     } else {
         text.to_owned()
@@ -29,19 +29,12 @@ fn spelling(source: &str, token: &Tok) -> String {
 }
 
 /// Every token but newlines, comments included, as written.
-pub fn token_stream(source: &str) -> Vec<String> {
-    scan(source)
+pub fn token_stream(file: &SourceFile) -> Vec<String> {
+    file.tokens
         .iter()
         .filter(|token| token.kind != TokenKind::Newline)
-        .map(|token| spelling(source, token))
+        .map(|token| spelling(file, token))
         .collect()
-}
-
-fn is_comment(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        TokenKind::Comment | TokenKind::DocComment | TokenKind::ModuleDocComment
-    )
 }
 
 /// Commas are not compared anywhere below: a comma and a line break separate list items alike
@@ -94,17 +87,16 @@ fn fingerprint_of(file: &SourceFile, debug: String) -> String {
 
 /// Comments in source order, each with the number of non-comment tokens before it and whether it
 /// shares its line with code. A comment that moved past code, or onto or off a code line, differs.
-pub fn comments(source: &str) -> Vec<(String, usize, bool)> {
-    let tokens = scan(source);
+pub fn comments(file: &SourceFile) -> Vec<(String, usize, bool)> {
     let mut found = Vec::new();
     let mut code_before = 0;
     let mut line_has_code = false;
-    for token in &tokens {
+    for token in &file.tokens {
         match token.kind {
             TokenKind::Newline => line_has_code = false,
             TokenKind::Comma => {}
-            _ if token.is_comment() => {
-                found.push((spelling(source, token), code_before, line_has_code))
+            kind if is_comment(kind) => {
+                found.push((spelling(file, token), code_before, line_has_code))
             }
             _ => {
                 code_before += 1;
@@ -115,39 +107,28 @@ pub fn comments(source: &str) -> Vec<(String, usize, bool)> {
     found
 }
 
-/// (b) `after` parses without flaws to the same AST as `before`, ignoring spans and trivia.
-pub fn check_semantics(before: &str, after: &str) -> Result<(), String> {
-    let first = parse_clean(before).map_err(|e| format!("input does not parse: {e}"))?;
-    let second = parse_clean(after).map_err(|e| format!("output does not parse: {e}"))?;
-    check_parsed_semantics(before, &first, after, &second)
-}
-
-pub(crate) fn check_parsed_semantics(
-    before: &str,
-    first: &SourceFile,
-    after: &str,
-    second: &SourceFile,
-) -> Result<(), String> {
+/// (b) `after` has the same AST as `before`, ignoring spans and trivia, and spells the same tokens.
+pub fn check_semantics(before: &SourceFile, after: &SourceFile) -> Result<(), String> {
     if token_stream_without_comments(before) != token_stream_without_comments(after) {
         return Err("output spells different tokens".to_owned());
     }
-    if fingerprint(first) == fingerprint(second) {
+    if fingerprint(before) == fingerprint(after) {
         Ok(())
     } else {
         Err("output parses to a different AST".to_owned())
     }
 }
 
-fn token_stream_without_comments(source: &str) -> Vec<String> {
-    scan(source)
+fn token_stream_without_comments(file: &SourceFile) -> Vec<String> {
+    file.tokens
         .iter()
-        .filter(|t| t.kind != TokenKind::Newline && t.kind != TokenKind::Comma && !t.is_comment())
-        .map(|t| spelling(source, t))
+        .filter(|t| t.kind != TokenKind::Newline && t.kind != TokenKind::Comma && !is_comment(t.kind))
+        .map(|t| spelling(file, t))
         .collect()
 }
 
 /// (c) Same comments, same order, same place among the code.
-pub fn check_comments(before: &str, after: &str) -> Result<(), String> {
+pub fn check_comments(before: &SourceFile, after: &SourceFile) -> Result<(), String> {
     let (first, second) = (comments(before), comments(after));
     if first == second {
         return Ok(());

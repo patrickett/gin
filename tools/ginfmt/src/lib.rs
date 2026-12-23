@@ -8,7 +8,6 @@
 mod imports;
 mod parens;
 pub(crate) mod print;
-mod scan;
 mod wrap;
 pub use wrap::{Cell, breakable_lines};
 pub mod cli;
@@ -141,8 +140,8 @@ fn verified(source: &str, options: Options) -> Result<String, FormatError> {
     let unverified = |why: String| FormatError::Unverified(why);
     let second = verify::parse_clean(&output)
         .map_err(|why| unverified(format!("output does not parse: {why}")))?;
-    verify::check_parsed_semantics(source, &first, &output, &second).map_err(unverified)?;
-    verify::check_comments(source, &output).map_err(unverified)?;
+    verify::check_semantics(&first, &second).map_err(unverified)?;
+    verify::check_comments(&first, &second).map_err(unverified)?;
     let again = print::print(&output, &second, options);
     if again != output {
         return Err(FormatError::Unverified(
