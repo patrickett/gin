@@ -102,7 +102,7 @@ pub fn format_detailed(source: &str, options: Options) -> Result<(String, bool),
 /// These are the only changes made to the tokens.
 fn rewritten(source: &str) -> Result<(String, ast::SourceFile), FormatError> {
     let (source, file) = ordered(source)?;
-    Ok(parens::strip(&source, &file).unwrap_or((source, file)))
+    Ok(parens::strip(&file).unwrap_or((source, file)))
 }
 
 /// The source with its imports in order, parsed: the same names must be imported from the

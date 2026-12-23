@@ -237,7 +237,8 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // them all (`state.rs`, `Names`).
         // (4611, 16) -> (4614, 16), 2026-12-20: each statement is followed by a task that ends the
         // locals holding loans that nothing after it reads (`liveness.rs`), one unit of work each.
-        ("schemas", parse(SCHEMAS), &[][..], (4566, 16)),
+        // (4566, 16) -> (4538, 16), 2026-12-22: gaps and keywords are read as tokens, so no bytes are charged for them.
+        ("schemas", parse(SCHEMAS), &[][..], (4538, 16)),
         // 2262 -> 2313: an importer copies the library's accessors (G4) and reads a plain
         // accessor of an imported type as its field.
         // 2313 -> 2264, 2026-11-04: the imported library has two fewer schemas (see "schemas").
@@ -256,7 +257,8 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // (2254, 7) -> (2285, 7), 2026-12-17: locals by name (see "schemas").
         // (2285, 7) -> (2268, 7), 2026-12-19: merged with `lib.ops use Add`, names taken from a module.
         // (2268, 7) -> (2269, 7), 2026-12-20: a task after each statement ends unread loans (see "schemas").
-        ("client", parse(CLIENT), &[&library][..], (2271, 7)),
+        // (2271, 7) -> (2269, 7), 2026-12-22: gaps and keywords are read as tokens, so no bytes are charged for them.
+        ("client", parse(CLIENT), &[&library][..], (2269, 7)),
     ] {
         let work = minimum(&source, dependencies, false, None);
         let flow = minimum(&source, dependencies, true, None);

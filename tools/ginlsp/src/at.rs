@@ -184,7 +184,6 @@ pub fn marker_at(file: &SourceFile, offset: usize) -> Option<Marker> {
         .find_map(|node| {
             let name = match node.kind {
                 SyntaxNodeKind::Item(item) => match item.value() {
-                    Item::Private => "private",
                     Item::Entry => "entry",
                     Item::Unchecked => "unchecked",
                     Item::Wrap => "wrap",
@@ -192,7 +191,6 @@ pub fn marker_at(file: &SourceFile, offset: usize) -> Option<Marker> {
                     _ => return None,
                 },
                 SyntaxNodeKind::FieldAttribute(attribute) => match attribute.value() {
-                    FieldAttribute::Private { .. } => "private",
                     FieldAttribute::Infix { .. } => "infix",
                     FieldAttribute::Inline { .. } => "inline",
                     FieldAttribute::Unchecked { .. } => "unchecked",
