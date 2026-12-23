@@ -869,6 +869,58 @@ impl<'a> Checker<'a> {
         file.text.get(span.to_range())
     }
 
+    fn tokens_of(&self, file: u32) -> Result<&'a [SourceToken]> {
+        self.files
+            .get(file as usize)
+            .map(|file| file.tokens.as_slice())
+            .ok_or(SourceCheckError::Malformed)
+    }
+
+    /// The lexed token that is exactly `id`'s span, if the span is one token.
+    fn token_at(&self, id: SpanId) -> Option<&'a SourceToken> {
+        let span = self.span_of(id);
+        let tokens = self.tokens_of(id.file()).ok()?;
+        let at = tokens.partition_point(|token| token.span.start() < span.start());
+        tokens.get(at).filter(|token| token.span == span)
+    }
+
+    /// The token that begins at byte `start` of `file`.
+    pub(super) fn token_starting(&self, file: u32, start: usize) -> Option<&'a SourceToken> {
+        let tokens = self.tokens_of(file).ok()?;
+        let at = tokens.partition_point(|token| token.span.start() < start);
+        tokens.get(at).filter(|token| token.span.start() == start)
+    }
+
+    /// The token that ends at byte `end` of `file`.
+    pub(super) fn token_ending(&self, file: u32, end: usize) -> Option<&'a SourceToken> {
+        let tokens = self.tokens_of(file).ok()?;
+        let at = tokens.partition_point(|token| token.span.end() < end);
+        tokens.get(at).filter(|token| token.span.end() == end)
+    }
+
+    /// The tokens written between two offsets. A token cut by either offset is malformed.
+    pub(super) fn gap_tokens(
+        &self,
+        file: u32,
+        start: usize,
+        end: usize,
+    ) -> Result<&'a [SourceToken]> {
+        let tokens = self.tokens_of(file)?;
+        let extent = self.files[file as usize].text.len();
+        if start > end || end > extent {
+            return Err(SourceCheckError::Malformed);
+        }
+        let first = tokens.partition_point(|token| token.span.start() < start);
+        let last = tokens.partition_point(|token| token.span.start() < end);
+        let inside = &tokens[first..last];
+        let cut_before = first > 0 && tokens[first - 1].span.end() > start;
+        let cut_after = inside.last().is_some_and(|token| token.span.end() > end);
+        if cut_before || cut_after {
+            return Err(SourceCheckError::Malformed);
+        }
+        Ok(inside)
+    }
+
     fn range_of(&self, id: SpanId) -> FileRange {
         let span = self.span_of(id);
         FileRange {
@@ -890,13 +942,11 @@ impl<'a> Checker<'a> {
         }
         let text = self.span(name.span_id)?;
         self.charge(text.len())?;
-        if text != name.value
-            || text.is_empty()
-            || (!text.as_bytes()[0].is_ascii_alphabetic() && text.as_bytes()[0] != b'_')
-            || !text
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        {
+        let word = self.token_at(name.span_id).is_some_and(|token| {
+            matches!(token.kind, SourceTokenKind::Id | SourceTokenKind::Tag)
+                || token.kind.keyword().is_some()
+        });
+        if !word || text != name.value {
             return Err(SourceCheckError::Malformed);
         }
         Ok(&name.value)
@@ -945,39 +995,16 @@ impl<'a> Checker<'a> {
 
     /// The word before a claim on a field or parameter: `where`, or `and`.
     fn claim_keyword(&self, id: SpanId) -> &'static str {
-        let range = self.range_of(id);
         let begins_where = self
-            .files
-            .get(range.file as usize)
-            .and_then(|file| file.text.get(range.start..range.end))
-            == Some("where");
+            .token_at(id)
+            .is_some_and(|token| token.kind == SourceTokenKind::Where);
         if begins_where { "where" } else { "and" }
     }
 
     fn keyword(&mut self, id: SpanId, expected: &str) -> Result<()> {
         self.token(id, expected)?;
-        let range = self.range_of(id);
-        self.keyword_boundaries(range)
-    }
-
-    fn keyword_boundaries(&mut self, range: FileRange) -> Result<()> {
-        self.charge(2)?;
-        let text = self
-            .files
-            .get(range.file as usize)
-            .ok_or(SourceCheckError::Malformed)?
-            .text
-            .as_bytes();
-        for neighbor in [range.start.checked_sub(1), Some(range.end)]
-            .into_iter()
-            .flatten()
-        {
-            if text
-                .get(neighbor)
-                .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-            {
-                return Err(SourceCheckError::Malformed);
-            }
+        if self.token_at(id).is_none() {
+            return Err(SourceCheckError::Malformed);
         }
         Ok(())
     }

@@ -505,8 +505,11 @@ impl<'a> Checker<'a> {
     // TODO(header-layout): validate retained newline separators here when wrapped headers land;
     // arbitrary whitespace must not silently become a clause joiner.
     fn joiner(&mut self, span: SpanId) -> Result<()> {
-        match self.span(span)? {
-            "," | "and" => Ok(()),
+        self.span(span)?;
+        match self.token_at(span) {
+            Some(token) if matches!(token.kind, SourceTokenKind::Comma | SourceTokenKind::And) => {
+                Ok(())
+            }
             _ => Err(SourceCheckError::Malformed),
         }
     }

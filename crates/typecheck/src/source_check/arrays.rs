@@ -527,6 +527,7 @@ mod tests {
         for _ in 0..depth {
             text.push_str("])");
         }
+        source.tokens = lexer::Lexer::new(&text).collect();
         source.text = text.into();
         let end = source.text.len();
         let mut deep = Spanned::new(

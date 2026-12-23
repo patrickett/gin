@@ -626,14 +626,13 @@ impl<'a> Checker<'a> {
         let Some(value) = &ret.value else {
             return;
         };
-        if matches!(value.value, Expr::Hole)
-            || !self
-                .text_of(last.span_id)
-                .is_some_and(|text| text.starts_with("return"))
-        {
+        let start = self.span_of(last.span_id).start();
+        let returns = self
+            .token_starting(last.span_id.file(), start)
+            .is_some_and(|token| token.kind == SourceTokenKind::Return);
+        if matches!(value.value, Expr::Hole) || !returns {
             return;
         }
-        let start = self.span_of(last.span_id).start();
         let keyword = Span::new(start, start + "return".len());
         let detail = format!(
             "`return` is redundant: the last line of `{}` is already its result",
@@ -650,10 +649,27 @@ impl<'a> Checker<'a> {
     /// The written `where` claims of a function and of each result variant, spacing collapsed.
     fn contract_text(&self, binding: &Binding) -> Vec<String> {
         let text = |contract: Option<&Spanned<Contract>>| {
-            contract
-                .and_then(|contract| self.text_of(contract.span_id))
-                .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
-                .unwrap_or_default()
+            let Some(contract) = contract else {
+                return String::new();
+            };
+            let written = self.range_of(contract.span_id);
+            let tokens = self
+                .gap_tokens(written.file, written.start, written.end)
+                .unwrap_or_default();
+            tokens
+                .iter()
+                .filter(|token| {
+                    !matches!(
+                        token.kind,
+                        SourceTokenKind::Newline
+                            | SourceTokenKind::Comment
+                            | SourceTokenKind::DocComment
+                            | SourceTokenKind::ModuleDocComment
+                    )
+                })
+                .map(|token| self.files[written.file as usize].text_of(token.span))
+                .collect::<Vec<_>>()
+                .join(" ")
         };
         std::iter::once(text(binding.contract.as_ref()))
             .chain(

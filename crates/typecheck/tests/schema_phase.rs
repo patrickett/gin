@@ -280,19 +280,19 @@ fn schema_error_budget_thresholds_are_frozen() {
             "constraint",
             BAD_CONSTRAINT.to_owned(),
             SourceCheckError::UnknownName,
-            374,
+            362,
         ),
         (
             "type_before_constraint",
             format!("{BAD_CONSTRAINT}Box(element) has value element\nLate has value Box()\n"),
             SourceCheckError::Type,
-            533,
+            527,
         ),
         (
             "duplicate_before_constraint",
             format!("{BAD_CONSTRAINT}Late has value in 0 to 16, value in 0 to 16\n"),
             SourceCheckError::Duplicate,
-            435,
+            421,
         ),
     ] {
         let source = parse(&text);

@@ -126,7 +126,8 @@ fn shared_work_and_flow_boundaries_are_characterized_before_state_moves() {
         // them all (`state.rs`, `Names`).
         // (979, 3) -> (982, 3), 2026-12-20: each statement is followed by a task that ends the locals
         // holding loans that nothing after it reads (`liveness.rs`), one unit of work each.
-        ("scalars", SCALARS, &[][..], (982, 3)),
+        // (982, 3) -> (976, 3), 2026-12-22: gaps and keywords are read as tokens, so no bytes are charged for them.
+        ("scalars", SCALARS, &[][..], (976, 3)),
         // 7218 -> 7219: every type name looked up first asks the (empty) alias list.
         // 7247 -> 6703 (flow 138 -> 135), 2026-11-04: `Slot` declares its own variants, so the
         // fixture no longer declares the records `Empty` and `Full`.
@@ -139,21 +140,24 @@ fn shared_work_and_flow_boundaries_are_characterized_before_state_moves() {
         // (6529, 135) -> (6521, 135), 2026-12-19: an index is worked out by the evaluator that works out
         // every other value, not by the one for claims.
         // (6521, 135) -> (6536, 135), 2026-12-20: a task after each statement ends unread loans (see "scalars").
-        ("worlds", WORLDS, &[][..], (6536, 135)),
+        // (6536, 135) -> (6522, 135), 2026-12-22: gaps and keywords are read as tokens, so no bytes are charged for them.
+        ("worlds", WORLDS, &[][..], (6522, 135)),
         // 2226 -> 2227: a constant stored by a transition is given an identity (one charge).
         // (2280, 12) -> (2294, 12), 2026-11-28: a summary records the ranges of a record argument's numbers.
         // (2294, 12) -> (2143, 12), 2026-12-13: intervals and facts by identity (see "scalars").
         // (2143, 12) -> (2113, 12), 2026-12-17: shared scopes in the call graph (see "scalars").
         // (2113, 12) -> (2126, 12), 2026-12-17: locals by name (see "scalars").
         // (2126, 12) -> (2130, 12), 2026-12-20: a task after each statement ends unread loans (see "scalars").
-        ("integers", INTEGERS, &[][..], (2130, 12)),
+        // (2130, 12) -> (2122, 12), 2026-12-22: gaps and keywords are read as tokens, so no bytes are charged for them.
+        ("integers", INTEGERS, &[][..], (2122, 12)),
         // (2460, 19) -> (2466, 19), 2026-11-28: a summary records the ranges of a record argument's numbers.
         // (2466, 19) -> (2386, 19), 2026-12-13: intervals and facts by identity (see "scalars").
         // (2386, 19) -> (2341, 19), 2026-12-17: shared scopes in the call graph (see "scalars").
         // (2341, 19) -> (2381, 19), 2026-12-17: locals by name (see "scalars").
         // (2381, 19) -> (2364, 19), 2026-12-19: merged with `lib.ops use Add`, names taken from a module.
         // (2364, 19) -> (2367, 19), 2026-12-20: a task after each statement ends unread loans (see "scalars").
-        ("imports", CLIENT, &[&dependency][..], (2367, 19)),
+        // (2367, 19) -> (2355, 19), 2026-12-22: gaps and keywords are read as tokens, so no bytes are charged for them.
+        ("imports", CLIENT, &[&dependency][..], (2355, 19)),
     ];
     for (name, text, dependencies, expected) in cases {
         let work = minimum(text, dependencies, false);

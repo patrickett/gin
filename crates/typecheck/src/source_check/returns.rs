@@ -20,16 +20,13 @@ impl<'a> Checker<'a> {
     }
 
     fn return_syntax(&mut self, returned: &'a ReturnStatement, parent: SpanId) -> Result<()> {
-        let text = self.span(parent)?;
-        if !text.starts_with("return") {
-            return Err(SourceCheckError::Malformed);
-        }
+        self.span(parent)?;
         let range = self.range_of(parent);
-        let mut cursor = range.start + "return".len();
-        self.keyword_boundaries(FileRange {
-            end: cursor,
-            ..range
-        })?;
+        let keyword = self
+            .token_starting(range.file, range.start)
+            .filter(|token| token.kind == SourceTokenKind::Return)
+            .ok_or(SourceCheckError::Malformed)?;
+        let mut cursor = keyword.span.end();
         if let Some(value) = &returned.value {
             self.child(parent, value.span_id)?;
             let value = self.range_of(value.span_id);

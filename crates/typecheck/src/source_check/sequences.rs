@@ -3,6 +3,15 @@ use super::*;
 use aggregates::EvalTask;
 use contracts::{Layout, Origin};
 
+/// The tokens of a gap between two nodes, summarized.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct Gap {
+    pub commas: usize,
+    pub newline: bool,
+    /// The gap ends inside a `--` comment: its line break lies beyond the gap.
+    pub open_comment: bool,
+}
+
 impl<'a> Checker<'a> {
     pub(super) fn sequence_type(&mut self, elements: Vec<SourceType>) -> Result<SourceType> {
         self.intern_instance(CheckedSourceInstanceHead::Sequence, elements)
@@ -187,14 +196,19 @@ impl<'a> Checker<'a> {
         child: &'a Expression,
     ) -> Result<()> {
         self.child(expression.span_id, child.span_id)?;
-        let text = self.span(expression.span_id)?;
-        if !text.starts_with('(') || !text.ends_with(')') {
+        self.span(expression.span_id)?;
+        let parent = self.range_of(expression.span_id);
+        let open = self.token_starting(parent.file, parent.start);
+        let close = self.token_ending(parent.file, parent.end);
+        let (Some(open), Some(close)) = (open, close) else {
+            return Err(SourceCheckError::Malformed);
+        };
+        if open.kind != SourceTokenKind::ParenOpen || close.kind != SourceTokenKind::ParenClose {
             return Err(SourceCheckError::Malformed);
         }
-        let parent = self.range_of(expression.span_id);
         let child = self.range_of(child.span_id);
-        self.syntax_trivia(child.file, parent.start + 1, child.start)?;
-        self.syntax_trivia(child.file, child.end, parent.end - 1)?;
+        self.syntax_trivia(child.file, open.span.end(), child.start)?;
+        self.syntax_trivia(child.file, child.end, close.span.start())?;
         Ok(())
     }
 
@@ -212,12 +226,30 @@ impl<'a> Checker<'a> {
         self.syntax_trivia_inner(file, start, end, true)
     }
 
-    /// The written text between two offsets of file `file`.
-    pub(super) fn gap_text(&self, file: u32, start: usize, end: usize) -> Result<&'a str> {
-        self.files
-            .get(file as usize)
-            .and_then(|file| file.text.get(start..end))
-            .ok_or(SourceCheckError::Malformed)
+    /// What lies between two offsets, as tokens: only comments, line breaks and commas can.
+    pub(super) fn gap(&mut self, file: u32, start: usize, end: usize) -> Result<Gap> {
+        let tokens = self.gap_tokens(file, start, end)?;
+        self.charge(end - start)?;
+        let mut gap = Gap::default();
+        for token in tokens {
+            match token.kind {
+                SourceTokenKind::Newline => gap.newline = true,
+                SourceTokenKind::Comma => gap.commas += 1,
+                SourceTokenKind::Comment
+                | SourceTokenKind::DocComment
+                | SourceTokenKind::ModuleDocComment => {}
+                _ => return Err(SourceCheckError::Malformed),
+            }
+        }
+        gap.open_comment = tokens.last().is_some_and(|token| {
+            matches!(
+                token.kind,
+                SourceTokenKind::Comment
+                    | SourceTokenKind::DocComment
+                    | SourceTokenKind::ModuleDocComment
+            )
+        });
+        Ok(gap)
     }
 
     fn syntax_trivia_inner(
@@ -227,29 +259,8 @@ impl<'a> Checker<'a> {
         end: usize,
         eof: bool,
     ) -> Result<()> {
-        let text = self.gap_text(file, start, end)?;
-        self.charge(text.len())?;
-        let bytes = text.as_bytes();
-        let mut index = 0;
-        let mut comment = false;
-        while index < bytes.len() {
-            if comment {
-                if bytes[index] == b'\n' {
-                    comment = false;
-                }
-                index += 1;
-            } else {
-                match bytes[index] {
-                    b' ' | b'\t' | b'\n' => index += 1,
-                    b'-' if bytes.get(index + 1) == Some(&b'-') => {
-                        comment = true;
-                        index += 2;
-                    }
-                    _ => return Err(SourceCheckError::Malformed),
-                }
-            }
-        }
-        if comment && !eof {
+        let gap = self.gap(file, start, end)?;
+        if gap.commas > 0 || (gap.open_comment && !eof) {
             return Err(SourceCheckError::Malformed);
         }
         Ok(())
@@ -538,6 +549,7 @@ mod tests {
             ("(0\r)", false),
         ] {
             let mut source = parser::parse_strict("").unwrap();
+            source.tokens = lexer::Lexer::new(text).collect();
             source.text = text.into();
             let start = text.find('0').unwrap();
             let child = Spanned::new(

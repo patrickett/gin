@@ -212,11 +212,15 @@ impl<'a> Checker<'a> {
         arguments: &'a Spanned<Vec<Spanned<Argument>>>,
         pending: &mut Vec<&'a Expression>,
     ) -> Result<()> {
-        let text = self.span(arguments.span_id)?;
-        if !text.starts_with('(') || !text.ends_with(')') {
+        self.span(arguments.span_id)?;
+        let range = self.range_of(arguments.span_id);
+        let opens = self.token_starting(range.file, range.start);
+        let closes = self.token_ending(range.file, range.end);
+        let parenthesized = opens.is_some_and(|token| token.kind == SourceTokenKind::ParenOpen)
+            && closes.is_some_and(|token| token.kind == SourceTokenKind::ParenClose);
+        if !parenthesized {
             return Err(SourceCheckError::Malformed);
         }
-        let range = self.range_of(arguments.span_id);
         let mut cursor = range.start + 1;
         self.charge(arguments.value.len())?;
         for (index, argument) in arguments.value.iter().enumerate() {
@@ -285,34 +289,8 @@ impl<'a> Checker<'a> {
         end: usize,
         required: bool,
     ) -> Result<()> {
-        let text = self.gap_text(file, start, end)?;
-        self.charge(text.len())?;
-        let bytes = text.as_bytes();
-        let mut index = 0;
-        let mut comment = false;
-        let mut comma = false;
-        while index < bytes.len() {
-            if comment {
-                if bytes[index] == b'\n' {
-                    comment = false;
-                }
-                index += 1;
-            } else {
-                match bytes[index] {
-                    b' ' | b'\t' | b'\n' => index += 1,
-                    b'-' if bytes.get(index + 1) == Some(&b'-') => {
-                        comment = true;
-                        index += 2;
-                    }
-                    b',' if !comma => {
-                        comma = true;
-                        index += 1;
-                    }
-                    _ => return Err(SourceCheckError::Malformed),
-                }
-            }
-        }
-        if comment || (required && !comma) {
+        let gap = self.gap(file, start, end)?;
+        if gap.open_comment || gap.commas > 1 || (required && gap.commas == 0) {
             return Err(SourceCheckError::Malformed);
         }
         Ok(())

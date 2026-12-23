@@ -16,6 +16,7 @@ num-traits = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+lexer = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]

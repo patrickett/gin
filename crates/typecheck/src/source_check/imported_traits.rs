@@ -127,7 +127,7 @@ impl<'a> Checker<'a> {
             }
             let text = self.span(item)?;
             self.charge(text.len() + declaration.name.value.len())?;
-            let (text, names) = self.home_resolved(text, &declaration.name.value, module)?;
+            let (text, names) = self.home_resolved(item, &declaration.name.value, module)?;
             traits.push(TraitSource {
                 name: declaration.name.value.clone(),
                 text: Arc::from(text),
@@ -139,12 +139,13 @@ impl<'a> Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
-    /// `text` with each capitalized name that this module resolves to a type (its own or
-    /// imported) respelled uniquely, and the table of those spellings. A name the trait declares
-    /// itself, a trait, or anything this module does not know is left as written.
+    /// The written text of the item at `item` with each capitalized name that this module
+    /// resolves to a type (its own or imported) respelled uniquely, and the table of those
+    /// spellings. A name the trait declares itself, a trait, or anything this module does not
+    /// know is left as written.
     fn home_resolved(
         &mut self,
-        text: &str,
+        item: SpanId,
         own: &str,
         module: &str,
     ) -> Result<(String, Vec<(String, usize)>)> {
@@ -159,27 +160,23 @@ impl<'a> Checker<'a> {
                 })
             })
             .collect();
-        let mut output = String::with_capacity(text.len());
+        let range = self.range_of(item);
+        let file = &self.files[range.file as usize];
+        let tokens = self.gap_tokens(range.file, range.start, range.end)?;
+        let mut output = String::new();
         let mut names: Vec<(String, usize)> = Vec::new();
-        let mut chars = text.char_indices().peekable();
-        while let Some((start, c)) = chars.next() {
-            if !(c.is_ascii_alphabetic() || c == '_') {
-                output.push(c);
+        let mut cursor = range.start;
+        let mut previous: Option<&SourceToken> = None;
+        for token in tokens {
+            let after_dot = previous.is_some_and(|before| before.kind == SourceTokenKind::Dot);
+            if token.kind != SourceTokenKind::Newline {
+                previous = Some(token);
+            }
+            if token.kind != SourceTokenKind::Tag {
                 continue;
             }
-            let mut end = start + c.len_utf8();
-            while let Some(&(next, n)) = chars.peek() {
-                if n.is_ascii_alphanumeric() || n == '_' {
-                    end = next + n.len_utf8();
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-            let word = &text[start..end];
-            let after_dot = text[..start].trim_end().ends_with('.');
-            let known = c.is_ascii_uppercase()
-                && !after_dot
+            let word = file.text_of(token.span);
+            let known = !after_dot
                 && word != own
                 && !self.module.traits.iter().any(|(t, _)| t.name.value == word);
             self.charge(self.module.type_names.len() + 1)?;
@@ -193,17 +190,18 @@ impl<'a> Checker<'a> {
             } else {
                 None
             };
-            match layout {
-                Some(layout) => {
-                    let mangled = format!("{word}In{suffix}");
-                    if !names.iter().any(|(n, _)| *n == mangled) {
-                        names.push((mangled.clone(), layout));
-                    }
-                    output.push_str(&mangled);
-                }
-                None => output.push_str(word),
+            let Some(layout) = layout else {
+                continue;
+            };
+            let mangled = format!("{word}In{suffix}");
+            if !names.iter().any(|(n, _)| *n == mangled) {
+                names.push((mangled.clone(), layout));
             }
+            output.push_str(file.text_of(Span::new(cursor, token.span.start())));
+            output.push_str(&mangled);
+            cursor = token.span.end();
         }
+        output.push_str(file.text_of(Span::new(cursor, range.end)));
         Ok((output, names))
     }
 }

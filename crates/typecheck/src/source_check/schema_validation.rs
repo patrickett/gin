@@ -193,7 +193,10 @@ impl<'a> Checker<'a> {
             // `Type has A and B`: the provisions of a header are joined by `and`.
             let joined = provision
                 && previous_provision
-                && self.gap_text(range.file, cursor, range.start)?.trim() == "and";
+                && matches!(
+                    self.gap_tokens(range.file, cursor, range.start)?,
+                    [token] if token.kind == SourceTokenKind::And
+                );
             if !joined {
                 self.field_gap(range.file, cursor, range.start, seen)?;
             }
@@ -233,13 +236,13 @@ impl<'a> Checker<'a> {
             fields.push(field);
         }
         // `Type has ()`: the empty member list, written out.
-        let written_empty = |gap: &str| {
-            gap.trim()
-                .strip_prefix('(')
-                .and_then(|inner| inner.strip_suffix(')'))
-                .is_some_and(|inner| inner.trim().is_empty())
-        };
-        if members.is_empty() && written_empty(self.gap_text(body.file, cursor, body.end)?) {
+        let written_empty = matches!(
+            self.gap_tokens(body.file, cursor, body.end)?,
+            [open, close]
+                if open.kind == SourceTokenKind::ParenOpen
+                    && close.kind == SourceTokenKind::ParenClose
+        );
+        if members.is_empty() && written_empty {
             return Ok(fields);
         }
         self.syntax_trivia(body.file, cursor, body.end)?;

@@ -18,10 +18,10 @@ impl<'a> Checker<'a> {
                 // `#a, #b` on one line is the same two directives as on two lines.
                 let comma = previous_directive
                     && directive
-                    && self
-                        .gap_text(range.file, cursor, range.start)?
-                        .trim_matches([' ', '\t'])
-                        == ",";
+                    && matches!(
+                        self.gap_tokens(range.file, cursor, range.start)?,
+                        [token] if token.kind == SourceTokenKind::Comma
+                    );
                 if !comma {
                     self.syntax_trivia(range.file, cursor, range.start)?;
                 }
@@ -87,40 +87,11 @@ impl<'a> Checker<'a> {
         end: usize,
         between: bool,
     ) -> Result<()> {
-        let text = self.gap_text(file, start, end)?;
-        self.charge(text.len())?;
-        let bytes = text.as_bytes();
-        let mut index = 0;
-        let mut comment = false;
-        let mut comma = false;
-        let mut newline = false;
-        while index < bytes.len() {
-            if comment {
-                if bytes[index] == b'\n' {
-                    comment = false;
-                    newline = true;
-                }
-                index += 1;
-            } else {
-                match bytes[index] {
-                    b' ' | b'\t' => index += 1,
-                    b'\n' => {
-                        newline = true;
-                        index += 1;
-                    }
-                    b'-' if bytes.get(index + 1) == Some(&b'-') => {
-                        comment = true;
-                        index += 2;
-                    }
-                    b',' if between && !comma => {
-                        comma = true;
-                        index += 1;
-                    }
-                    _ => return Err(SourceCheckError::Malformed),
-                }
-            }
-        }
-        if comment || (between && !comma && !newline) {
+        let gap = self.gap(file, start, end)?;
+        if gap.open_comment
+            || gap.commas > usize::from(between)
+            || (between && gap.commas == 0 && !gap.newline)
+        {
             return Err(SourceCheckError::Malformed);
         }
         Ok(())

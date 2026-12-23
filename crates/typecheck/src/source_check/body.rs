@@ -7924,9 +7924,13 @@ impl<'a> Checker<'a> {
                 matches!(element, SourceType::Integer { .. })
                     || self.domain_bounds_of(*element).is_some()
             });
-            let empty = self
-                .text_of(body.span_id)
-                .is_some_and(|text| text.trim() == "()");
+            let written = self.range_of(body.span_id);
+            let empty = matches!(
+                self.gap_tokens(written.file, written.start, written.end),
+                Ok([open, close])
+                    if open.kind == SourceTokenKind::ParenOpen
+                        && close.kind == SourceTokenKind::ParenClose
+            );
             if !numbers || !empty {
                 return None;
             }
