@@ -238,6 +238,7 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Malformed);
         }
         let mut actual = values.split_off(values.len() - expressions.len());
+        let mut measured = false;
         // Arguments first: they are what the call is given.
         for (position, ((argument, template), value)) in expressions.iter().zip(&actual).enumerate()
         {
@@ -254,6 +255,20 @@ impl<'a> Checker<'a> {
             self.mentioned_generics(*template, &mut mentioned)?;
             if mentioned.is_empty() {
                 continue;
+            }
+            if self.is_sized(*template)
+                && let Some((lower, upper)) = self.view_length(*value)?
+            {
+                let Some(array) = self.measured_view(argument, *value)? else {
+                    let detail = format!(
+                        "argument {} of `{}` is an array whose length is known while compiling, but this is a view whose length is only known to be in {lower} to {upper}",
+                        position + 1,
+                        interface.signature.name,
+                    );
+                    return Err(self.explain(SourceCheckError::Type, detail));
+                };
+                ty = array;
+                measured = true;
             }
             if self.infer_argument(*template, ty, &mut slots).is_err() {
                 let detail = format!(
@@ -306,6 +321,14 @@ impl<'a> Checker<'a> {
             .get(..interface.signature.type_parameters.len())
             .ok_or(SourceCheckError::Malformed)?;
         self.note_call(expression, written, result);
+        // A view may be another length on another path, but one call calls one instance.
+        if measured && self.settled_differently(expression) {
+            let detail = format!(
+                "`{}` is given a view whose length differs from path to path, so no one number says how long it is",
+                interface.signature.name,
+            );
+            return Err(self.explain(SourceCheckError::Type, detail));
+        }
         let value = self.apply_outcomes(&interface.summaries, &actual, &types)?;
         self.apply_effects(
             interface.effects.as_deref(),
@@ -318,7 +341,14 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// `['hi', 'yo']` given for `[[Byte; 2]; n]`: an array of as many rows as are written.
+    /// Whether `ty` is `[element; n]` for a number parameter `n`.
+    fn is_sized(&self, ty: SourceType) -> bool {
+        matches!(ty, SourceType::Array { id }
+            if self.module.instances[id as usize].head == CheckedSourceInstanceHead::Sized)
+    }
+
+    /// `[1, 2]` given for `[Byte; n]`, or `['hi', 'yo']` for `[[Byte; 2]; n]`: an array of as
+    /// many numbers or rows as are written.
     fn written_rows(
         &mut self,
         argument: &'a Expression,
@@ -328,7 +358,8 @@ impl<'a> Checker<'a> {
             return Ok(None);
         };
         let row = self.module.instances[id as usize].arguments[0];
-        if array.length.is_some() || self.flat_element(row).is_none_or(|(leaf, _)| leaf == row) {
+        let rowed = self.flat_element(row).is_some_and(|(leaf, _)| leaf != row);
+        if array.length.is_some() || !(rowed || self.is_range(row)) {
             return Ok(None);
         }
         let mut mentioned = Vec::new();

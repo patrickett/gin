@@ -190,7 +190,7 @@ impl<'a> Checker<'a> {
         Some((index, number.lower, number.upper))
     }
 
-    fn is_number_generic(&self, ty: SourceType) -> Option<NumberParam> {
+    pub(super) fn is_number_generic(&self, ty: SourceType) -> Option<NumberParam> {
         let SourceType::Generic { index } = ty else {
             return None;
         };

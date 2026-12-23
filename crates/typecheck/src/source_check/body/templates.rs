@@ -88,6 +88,12 @@ impl<'a> Checker<'a> {
         self.proof.call_info.push((key, info));
     }
 
+    /// Whether different worlds settled `expression` differently.
+    pub(in crate::source_check) fn settled_differently(&self, expression: &Expression) -> bool {
+        let key = (expression.span_id, self.proof.receiver_schema);
+        matches!(self.function_info.get(&key), Some(None))
+    }
+
     /// What the checker settled at `span`: in this world, else in the others, which reach the
     /// paths this one does not. Worlds that settled it differently say nothing.
     pub(super) fn info_of(&self, span: SpanId) -> Option<&CallInfo> {

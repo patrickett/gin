@@ -1000,20 +1000,28 @@ impl<'a> Checker<'a> {
             self.recording_mutated.push(name);
             self.recording_output_types.push(ty);
         }
-        let root = match self.recording_result {
-            Some(result)
-                if self.proof.result_borrow.is_some()
-                    && !matches!(result, SourceType::Array { .. })
-                    && !matches!(written.value, Expr::Block(_)) =>
-            {
-                self.record_lent(written, parameter_count, 0, &mut expressions, &mut scope)?
+        let block = matches!(written.value, Expr::Block(_));
+        let root = if !block && !self.recording_mutated.is_empty() {
+            // A value written straight as the body also hands back the `mut` parameters.
+            self.record_only_exit(written, parameter_count, &mut expressions, &mut scope)?
+        } else {
+            let root = match self.recording_result {
+                Some(result)
+                    if self.proof.result_borrow.is_some()
+                        && !matches!(result, SourceType::Array { .. })
+                        && !block =>
+                {
+                    self.record_lent(written, parameter_count, 0, &mut expressions, &mut scope)?
+                }
+                _ => self.record_expr(written, parameter_count, 0, &mut expressions, &mut scope)?,
+            };
+            // A value written straight as the body is returned, so it converts like a return.
+            match self.recording_result {
+                Some(result) if !block => {
+                    self.record_result(written, root, result, &mut expressions)?
+                }
+                _ => root,
             }
-            _ => self.record_expr(written, parameter_count, 0, &mut expressions, &mut scope)?,
-        };
-        // A value written straight as the body is returned, so it converts like a return.
-        let root = match (&written.value, self.recording_result) {
-            (Expr::Block(_), _) | (_, None) => root,
-            (_, Some(result)) => self.record_result(written, root, result, &mut expressions)?,
         };
         let outputs = match self.recording_outputs.take() {
             Some(outputs) => outputs,
@@ -5000,6 +5008,30 @@ impl<'a> Checker<'a> {
             ty,
             CheckedSourceBodyKind::Block { statements, result },
         ))
+    }
+
+    /// A body that is one value: a block that leaves with it.
+    fn record_only_exit(
+        &mut self,
+        written: &'a Expression,
+        parameter_count: usize,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &mut Scope<'a>,
+    ) -> Option<u32> {
+        let span = written.span_id;
+        let mut statements = Vec::new();
+        self.record_exit(
+            Some(written),
+            span,
+            (parameter_count, 0),
+            arena,
+            scope,
+            &mut statements,
+        )?;
+        let result = *statements.last()?;
+        let ty = arena[result as usize].ty;
+        let kind = CheckedSourceBodyKind::Block { statements, result };
+        Some(push(arena, span, ty, kind))
     }
 
     /// One way out of the function: `written` is the value it leaves with, or nothing.

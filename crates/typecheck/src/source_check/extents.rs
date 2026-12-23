@@ -176,17 +176,78 @@ impl<'a> Checker<'a> {
         };
         let wanted = &self.module.instances[wanted as usize];
         let held = &self.module.instances[held as usize];
-        let CheckedSourceInstanceHead::Array { extent } = wanted.head else {
-            return Ok(value);
-        };
-        if held.head != CheckedSourceInstanceHead::Slice || held.arguments != wanted.arguments {
+        if held.head != CheckedSourceInstanceHead::Slice || held.arguments[0] != wanted.arguments[0]
+        {
             return Ok(value);
         }
-        let extent = I256::from(extent);
-        if self.view_length(value)? == Some((extent, extent)) {
+        let fits = match wanted.head {
+            CheckedSourceInstanceHead::Array { extent } => {
+                let extent = I256::from(extent);
+                self.view_length(value)? == Some((extent, extent))
+            }
+            CheckedSourceInstanceHead::Sized => {
+                let number = wanted.arguments[1];
+                self.is_as_long_as(value, number)?
+            }
+            _ => false,
+        };
+        if fits {
             value.ty = expected;
         }
         Ok(value)
+    }
+
+    /// Whether the view `value` is proved to be as long as the number parameter `number`.
+    fn is_as_long_as(&mut self, value: Value, number: SourceType) -> Result<bool> {
+        let Some(length) = self
+            .is_number_generic(number)
+            .and_then(|number| number.value)
+        else {
+            return Ok(false);
+        };
+        let extent = self.extent_of(value)?;
+        self.proves_equal(length, extent)
+    }
+
+    /// The type of `[element; n]` a view given for one is, where its length is known while
+    /// checking: the length it was sliced to, written with number parameters, or the number
+    /// parameter or the number it is proved to be.
+    pub(super) fn measured_view(
+        &mut self,
+        argument: &'a Expression,
+        value: Value,
+    ) -> Result<Option<SourceType>> {
+        let Some((lower, upper)) = self.view_length(value)? else {
+            return Ok(None);
+        };
+        let (element, _) = self.array_layout(value.ty)?;
+        let scope = self.generic_scope();
+        if let Expr::Select(select) = &argument.value
+            && let Some(length) = &select.length
+            && self.names_a_number(&length.value, &scope)
+        {
+            let detail = self.detail.take();
+            match self.length_type(&length.value, &scope) {
+                Ok(number) => return self.sized_array(element, number).map(Some),
+                Err(SourceCheckError::Budget) => return Err(SourceCheckError::Budget),
+                // Not a sum of number parameters: what is proved of it may still do.
+                Err(_) => self.detail = detail,
+            }
+        }
+        if lower == upper {
+            let number = SourceType::Integer { lower, upper };
+            return self.apply_sized(&[element, number]);
+        }
+        self.charge(self.proof.numbers.len() + 1)?;
+        for index in 0..self.proof.numbers.len() {
+            let number = SourceType::Generic {
+                index: self.proof.numbers[index].index,
+            };
+            if self.is_as_long_as(value, number)? {
+                return self.sized_array(element, number).map(Some);
+            }
+        }
+        Ok(None)
     }
 
     pub(super) fn extent_of(&mut self, value: Value) -> Result<Extent> {
@@ -269,7 +330,8 @@ impl<'a> Checker<'a> {
                     return Ok(true);
                 }
                 match length.identity {
-                    Some(own) => self.entails(BinaryOperator::Equal, own, identity),
+                    Some(own) => Ok(self.entails(BinaryOperator::Equal, own, identity)?
+                        || self.linear_entails(BinaryOperator::Equal, own, identity)?),
                     None => Ok(false),
                 }
             }
@@ -327,8 +389,12 @@ impl<'a> Checker<'a> {
             return Err(self.explain(SourceCheckError::Unproved, detail));
         }
         let zero = start.lower == I256::ZERO && start.upper == I256::ZERO;
-        let count = self.expression(&length.value)?;
-        let count = self.domain_number(count)?;
+        // `m - 1` is kept as what it is of `m`, so it can be proved to be a length written so.
+        let related = self.proof.relate_always;
+        self.proof.relate_always |= self.names_a_number(&length.value, &self.generic_scope());
+        let count = self.expression(&length.value);
+        self.proof.relate_always = related;
+        let count = self.domain_number(count?)?;
         self.scalar(count)?;
         let count = self.ensure_identity(count)?;
         let source = self.borrow_handle(&select.base, exclusive)?;
