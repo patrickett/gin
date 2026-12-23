@@ -1227,7 +1227,10 @@ impl Context<'_> {
                     let SourceType::Array { id: array } = expr.ty else {
                         return None;
                     };
-                    let element_ty = *self.file.instances.get(array as usize)?.arguments.first()?;
+                    let (element_ty, held) = self.element_in_memory(array)?;
+                    if held != elements.len() as u64 {
+                        return None;
+                    }
                     let (size, fields) = match self.memory_element(&element_ty) {
                         Some((bits, signed)) => (u64::from(bits / 8), vec![(0, bits, signed)]),
                         None => self.memory_record(&element_ty)?,
@@ -1244,6 +1247,9 @@ impl Context<'_> {
                     for (index, element) in elements.iter().enumerate() {
                         let value = values.get(*element as usize)?.clone()?;
                         let given = &body.expressions[*element as usize].ty;
+                        if matches!(given, SourceType::Array { .. }) {
+                            return None;
+                        }
                         let kinds = self.kinds(given)?;
                         let stored: Vec<_> = value.split(", ").collect();
                         if stored.len() != fields.len() || kinds.len() != fields.len() {
@@ -1277,7 +1283,7 @@ impl Context<'_> {
                     let SourceType::Array { id: array } = expr.ty else {
                         return None;
                     };
-                    let element = *self.file.instances.get(array as usize)?.arguments.first()?;
+                    let (element, _) = self.element_in_memory(array)?;
                     let (address, start) =
                         self.address_operands(body, (*base, *start), id, values, ops)?;
                     let (size, _) = typecheck::layout_in_file(self.file, element)?;

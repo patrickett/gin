@@ -705,7 +705,7 @@ impl<'a> Checker<'a> {
         {
             return Ok(true);
         }
-        self.is_place(argument)
+        Ok(self.is_place(argument)? || self.is_row(argument)?)
     }
 
     /// Within one call a local may be lent shared to several parameters, but never lent
@@ -758,6 +758,18 @@ impl<'a> Checker<'a> {
         let Expr::Select(select) = &argument.value else {
             return Ok(place_path(argument).map(|path| (path, None)));
         };
+        // Of an element of a row, the row counts: `grid.[1]` of `grid.[1].[0]`.
+        let mut select = select;
+        loop {
+            let mut base = &select.base;
+            while let Expr::Group(inner) = &base.value {
+                base = inner;
+            }
+            match &base.value {
+                Expr::Select(outer) => select = outer,
+                _ => break,
+            }
+        }
         let Some(path) = place_path(&select.base) else {
             return Ok(None);
         };

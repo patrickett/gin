@@ -284,6 +284,14 @@ impl<'a> Checker<'a> {
         self.scalar(index)?;
         if let Some(name) = self.nonlocal_name(&select.base)? {
             let array = self.bare_value(name, None)?;
+            // A row of a constant is copied, as the whole constant is.
+            let (row, _) = self.array_layout(array.ty)?;
+            if self.is_plain_array(row) {
+                let extent = self.extent_of(array)?;
+                if index.lower >= I256::ZERO && self.proves_below(index, extent)? {
+                    return self.fresh_value(row);
+                }
+            }
             return self.element_at(array, index);
         }
         // A variable index, or a base that is a field path, is a bounds-proved read of a

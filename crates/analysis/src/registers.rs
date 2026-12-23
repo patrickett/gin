@@ -143,12 +143,12 @@ impl Facts<'_> {
         let CheckedSourceInstanceHead::Array { extent } = instance.head else {
             return None;
         };
-        let element = instance.arguments.first()?;
-        let bytes = match self.memory_element(element) {
+        let (element, row) = typecheck::flat_element(self.file, *instance.arguments.first()?)?;
+        let bytes = match self.memory_element(&element) {
             Some((bits, _)) => u64::from(bits / 8),
-            None => typecheck::record_layout_in_file(self.file, *element)?.size,
+            None => typecheck::record_layout_in_file(self.file, element)?.size,
         };
-        Some((bytes, extent))
+        Some((bytes, extent.checked_mul(row)?))
     }
 
     /// The owned arrays a value of `ty` holds, by the register that holds each one's address and

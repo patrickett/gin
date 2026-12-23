@@ -223,7 +223,7 @@ impl<'a> Checker<'a> {
                         .collect();
                     Self::argument_context(argument, self.substitute(template, &known)?)
                 } else {
-                    None
+                    self.written_rows(argument, template)?
                 };
                 let place = passing.borrows() && self.is_lent_place(argument)?;
                 if place {
@@ -316,6 +316,28 @@ impl<'a> Checker<'a> {
         let value = self.view_as(value, result)?;
         values.push(self.attach_result_loans(&interface, &expressions, &actual, value)?);
         Ok(())
+    }
+
+    /// `['hi', 'yo']` given for `[[Byte; 2]; n]`: an array of as many rows as are written.
+    fn written_rows(
+        &mut self,
+        argument: &'a Expression,
+        template: SourceType,
+    ) -> Result<Option<SourceType>> {
+        let (Expr::Array(array), SourceType::Array { id }) = (&argument.value, template) else {
+            return Ok(None);
+        };
+        let row = self.module.instances[id as usize].arguments[0];
+        if array.length.is_some() || self.flat_element(row).is_none_or(|(leaf, _)| leaf == row) {
+            return Ok(None);
+        }
+        let mut mentioned = Vec::new();
+        self.mentioned_generics(row, &mut mentioned)?;
+        if !mentioned.is_empty() {
+            return Ok(None);
+        }
+        let extent = u32::try_from(array.elements.len()).map_err(|_| SourceCheckError::Budget)?;
+        self.array_type(row, extent).map(Some)
     }
 
     /// The numbers inferred for a generic type's parameters lie within the ranges it declares.

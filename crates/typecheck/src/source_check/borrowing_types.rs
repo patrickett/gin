@@ -158,10 +158,10 @@ impl<'a> Checker<'a> {
         matches!(
             instance.head,
             CheckedSourceInstanceHead::Array { .. } | CheckedSourceInstanceHead::Sized
-        ) && instance
-            .arguments
-            .first()
-            .is_some_and(|element| self.capability_of(*element) == Capability::Unrestricted)
+        ) && instance.arguments.first().is_some_and(|element| {
+            self.capability_of(*element) == Capability::Unrestricted
+                || self.is_plain_array(*element)
+        })
     }
 
     /// Whether values of `ty` are views: a record that borrows (itself, or through a field that

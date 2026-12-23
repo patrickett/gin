@@ -4023,6 +4023,7 @@ impl<'a> Checker<'a> {
                 self.group_syntax(expression, inner)?;
                 self.project_place_at(inner, path)
             }
+            Expr::Select(select) => self.row_place(expression, select, path),
             _ => Err(SourceCheckError::Unsupported),
         }
     }
@@ -4174,6 +4175,9 @@ impl<'a> Checker<'a> {
                     Expr::Select(select) if select.length.is_some() => {
                         values.push(self.slice_handle(expression, select, exclusive)?);
                     }
+                    Expr::Select(select) => {
+                        values.push(self.element_handle(expression, select, exclusive)?);
+                    }
                     _ => values.push(self.borrow_place(expression, exclusive)?),
                 }
             }
@@ -4188,7 +4192,13 @@ impl<'a> Checker<'a> {
                 self.lend(expression, expected, exclusive, pending)?;
             }
             EvalTask::Look(expression) => {
-                let array = self.borrow_place(expression, false)?;
+                let array = if matches!(expression.value, Expr::Select(_)) {
+                    let row = self.project_place(expression)?;
+                    self.note_array(expression, row.ty);
+                    row
+                } else {
+                    self.borrow_place(expression, false)?
+                };
                 values.push(self.fresh_value(array.ty)?);
             }
             EvalTask::LentCall(expression, exclusive) => self.lent_call(expression, exclusive)?,

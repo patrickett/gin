@@ -218,7 +218,13 @@ impl<'a> Checker<'a> {
             return Ok(true);
         }
         let place = match &expression.value {
-            Expr::Select(select) => self.is_place(&select.base)? || self.is_static(&select.base)?,
+            Expr::Select(select) => {
+                let base = match &select.length {
+                    None => rows::whole_array(&select.base),
+                    Some(_) => &select.base,
+                };
+                self.is_place(base)? || self.is_static(base)? || self.is_row(&select.base)?
+            }
             _ => self.is_place(expression)?,
         };
         if place {
@@ -490,16 +496,22 @@ impl<'a> Checker<'a> {
         let index = self.domain_number(index)?;
         let index = self.scalar_facts(index)?;
         self.scalar(index)?;
-        let array = self.project_place(&select.base)?;
+        let array = if self.is_static(&select.base)? {
+            self.static_handle(&select.base, None, exclusive)?
+        } else {
+            self.project_place(&select.base)?
+        };
         let SourceType::Array { id } = array.ty else {
             return Err(SourceCheckError::Unsupported);
         };
-        let dynamic = matches!(
-            self.module.instances[id as usize].head,
-            CheckedSourceInstanceHead::Slice | CheckedSourceInstanceHead::Sized
-        ) || array
-            .owner
-            .is_some_and(|owner| self.proof.owners[owner].passing.borrows());
+        let row = matches!(self.array_layout(array.ty)?.0, SourceType::Array { .. });
+        let dynamic =
+            row || matches!(
+                self.module.instances[id as usize].head,
+                CheckedSourceInstanceHead::Slice | CheckedSourceInstanceHead::Sized
+            ) || array
+                .owner
+                .is_some_and(|owner| self.proof.owners[owner].passing.borrows());
         if !dynamic {
             return Err(SourceCheckError::Unsupported);
         }
@@ -513,6 +525,13 @@ impl<'a> Checker<'a> {
         let Some(handle) = source.borrow else {
             return Err(SourceCheckError::Unsupported);
         };
+        if row {
+            if exclusive {
+                self.forget_array(&select.base)?;
+            }
+            // The recorder lends the row where it lives, not a copy of it.
+            self.note_array(expression, element);
+        }
         let mut value = self.fresh_value(element)?;
         if let Some(owner) = value.owner {
             // The element lives in the lent array, not here: nothing for the body to end,

@@ -701,6 +701,9 @@ impl eval::BodyResolver for TableBodies<'_> {
     }
 }
 
+/// The most elements a row moved or copied one by one may have.
+const COPIED_ROW_MAX: u32 = 4096;
+
 fn push_integer(arena: &mut Vec<CheckedSourceBodyExpr>, span: SpanId, value: I256) -> u32 {
     let ty = SourceType::Integer {
         lower: value,
@@ -1177,26 +1180,11 @@ impl<'a> Checker<'a> {
             // of its first element, so the read is a typed load at `i`. The bound is the
             // checker's claim, as for `load`. An array held inline is not an address: declined.
             Expr::Select(select) if select.length.is_none() => {
-                let base =
-                    self.record_expr(&select.base, parameter_count, depth + 1, arena, scope)?;
-                self.keep_static(&select.base, base, arena, scope);
-                let SourceType::Array { id } = arena[base as usize].ty else {
-                    return None;
-                };
-                let instance = self.module.instances.get(id as usize)?;
-                // A borrowed array, or an owned one of a length known now or once the instance
-                // is made (held at an address too).
-                if !matches!(
-                    instance.head,
-                    CheckedSourceInstanceHead::Slice
-                        | CheckedSourceInstanceHead::Array { .. }
-                        | CheckedSourceInstanceHead::Sized
-                ) {
-                    return None;
+                let (base, index, element) =
+                    self.record_element(select, parameter_count, depth, arena, scope)?;
+                if matches!(element, SourceType::Array { .. }) {
+                    return self.record_row(span, (base, index), element, arena);
                 }
-                let element = *instance.arguments.first()?;
-                let index =
-                    self.record_expr(&select.index, parameter_count, depth + 1, arena, scope)?;
                 Some(push(
                     arena,
                     span,
@@ -1687,6 +1675,7 @@ impl<'a> Checker<'a> {
                 if array.elements.len() == 1
                     && (array.length.is_some() || self.info_of(span).is_none()) =>
             {
+                let made = arena.len();
                 let element =
                     self.record_expr(&array.elements[0], parameter_count, depth + 1, arena, scope)?;
                 // As long as a number parameter: the checker said which.
@@ -1732,6 +1721,18 @@ impl<'a> Checker<'a> {
                         (element, self.array_type(element_ty, count).ok()?)
                     }
                 };
+                let (element, count) =
+                    match (&arena[element as usize].ty, &arena[element as usize].kind) {
+                        (
+                            SourceType::Array { .. },
+                            CheckedSourceBodyKind::RepeatArray {
+                                element: value,
+                                count: row,
+                            },
+                        ) if element as usize >= made => (*value, count.checked_mul(*row)?),
+                        (SourceType::Array { .. }, _) => return None,
+                        _ => (element, count),
+                    };
                 Some(push(
                     arena,
                     span,
@@ -1752,9 +1753,11 @@ impl<'a> Checker<'a> {
                 let element_ty = *self.module.instances[id as usize].arguments.first()?;
                 let mut elements = Vec::with_capacity(array.elements.len());
                 for element in &array.elements {
+                    let made = arena.len();
                     let node =
                         self.record_expr(element, parameter_count, depth + 1, arena, scope)?;
-                    elements.push(self.coerce(node, element_ty, element.span_id, arena)?);
+                    let node = self.coerce(node, element_ty, element.span_id, arena)?;
+                    self.push_flat(node, made, element.span_id, arena, &mut elements)?;
                 }
                 Some(push(
                     arena,
@@ -2805,6 +2808,187 @@ impl<'a> Checker<'a> {
         Some(())
     }
 
+    /// The array `base.[index]` is an element of, the element's place in it, and its type. Of an
+    /// array of arrays that is the outermost, and the place counts elements of every row before.
+    fn record_element(
+        &mut self,
+        select: &'a SelectExpression,
+        parameter_count: usize,
+        depth: usize,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &mut Scope<'a>,
+    ) -> Option<(u32, u32, SourceType)> {
+        if depth > RECORD_DEPTH_MAX {
+            return None;
+        }
+        let mut inner = &select.base;
+        while let Expr::Group(group) = &inner.value {
+            inner = group;
+        }
+        let outer = match &inner.value {
+            Expr::Select(outer) if outer.length.is_none() => {
+                Some(self.record_element(outer, parameter_count, depth + 1, arena, scope)?)
+            }
+            _ => None,
+        };
+        let (base, ty) = match outer {
+            Some((base, _, row)) => (base, row),
+            None => {
+                let base =
+                    self.record_expr(&select.base, parameter_count, depth + 1, arena, scope)?;
+                self.keep_static(&select.base, base, arena, scope);
+                (base, arena[base as usize].ty)
+            }
+        };
+        let SourceType::Array { id } = ty else {
+            return None;
+        };
+        // A borrowed array, or an owned one of a length known now or once the instance is made
+        // (held at an address too).
+        let instance = self.module.instances.get(id as usize)?;
+        let head = instance.head;
+        let element = *instance.arguments.first()?;
+        if !matches!(
+            head,
+            CheckedSourceInstanceHead::Slice
+                | CheckedSourceInstanceHead::Array { .. }
+                | CheckedSourceInstanceHead::Sized
+        ) {
+            return None;
+        }
+        let index = self.record_expr(&select.index, parameter_count, depth + 1, arena, scope)?;
+        let Some((_, before, _)) = outer else {
+            return Some((base, index, element));
+        };
+        let CheckedSourceInstanceHead::Array { extent } = head else {
+            return None;
+        };
+        let span = select.index.span_id;
+        let before = self.scaled(before, extent, span, arena)?;
+        let index = self.read_number(index, span, arena)?;
+        let start = arena.len();
+        let index = record_arithmetic(CheckedArithmetic::Add, span, start, (before, index), arena)?;
+        Some((base, index, element))
+    }
+
+    /// `index` times `count`, small enough to be an address.
+    fn scaled(
+        &mut self,
+        index: u32,
+        count: u32,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        let index = self.read_number(index, span, arena)?;
+        let start = arena.len();
+        let count = push_integer(arena, span, count.into());
+        record_arithmetic(
+            CheckedArithmetic::Multiply,
+            span,
+            start,
+            (index, count),
+            arena,
+        )
+    }
+
+    fn moved_on(
+        &mut self,
+        index: u32,
+        by: usize,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        let start = arena.len();
+        let by = push_integer(arena, span, I256::from(by as u64));
+        record_arithmetic(CheckedArithmetic::Add, span, start, (index, by), arena)
+    }
+
+    /// The row at `index` of an array of arrays: where a borrow is declared, the row where it
+    /// lives; anywhere else it is moved out, and what is written to its old place later must not
+    /// reach it, so it is copied.
+    fn record_row(
+        &mut self,
+        span: SpanId,
+        (base, index): (u32, u32),
+        row: SourceType,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        let lent = self.info_of(span).is_some_and(|info| info.result == row);
+        let (leaf, count) = self.flat_element(row)?;
+        let start = self.scaled(index, count, span, arena)?;
+        if lent {
+            return Some(push(
+                arena,
+                span,
+                row,
+                CheckedSourceBodyKind::SubArray { base, start },
+            ));
+        }
+        if count > COPIED_ROW_MAX {
+            return None;
+        }
+        let mut elements = Vec::with_capacity(count as usize);
+        for at in 0..count {
+            let index = self.moved_on(start, at as usize, span, arena)?;
+            elements.push(push(
+                arena,
+                span,
+                leaf,
+                CheckedSourceBodyKind::Load {
+                    pointer: base,
+                    index,
+                },
+            ));
+        }
+        Some(push(
+            arena,
+            span,
+            row,
+            CheckedSourceBodyKind::ArrayLiteral { elements },
+        ))
+    }
+
+    /// `node` as an element of an array literal: itself, or each element of the row it is. One
+    /// recorded before the arena held `made` nodes may have been written since, so it is read.
+    fn push_flat(
+        &self,
+        node: u32,
+        made: usize,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        elements: &mut Vec<u32>,
+    ) -> Option<()> {
+        let ty = arena[node as usize].ty;
+        let SourceType::Array { .. } = ty else {
+            elements.push(node);
+            return Some(());
+        };
+        if let CheckedSourceBodyKind::ArrayLiteral { elements: row }
+        | CheckedSourceBodyKind::StaticArray { elements: row } = &arena[node as usize].kind
+            && node as usize >= made
+        {
+            elements.extend(row);
+            return Some(());
+        }
+        let (leaf, count) = self.flat_element(ty)?;
+        if count > COPIED_ROW_MAX {
+            return None;
+        }
+        for at in 0..count {
+            let index = push_integer(arena, span, at.into());
+            elements.push(push(
+                arena,
+                span,
+                leaf,
+                CheckedSourceBodyKind::Load {
+                    pointer: node,
+                    index,
+                },
+            ));
+        }
+        Some(())
+    }
+
     /// `values.[i]` lent `mut`: the element was read for the call, and what the call hands
     /// back is stored where it was read from.
     fn record_element_handed_back(
@@ -2971,14 +3155,25 @@ impl<'a> Checker<'a> {
                 let CheckedSourceInstanceHead::Array { extent } = instance.head else {
                     return None;
                 };
+                let element = *instance.arguments.first()?;
+                let (leaf, row) = self.flat_element(element)?;
+                // What a recorded body made is flat; what the checker worked out has rows.
+                let flat =
+                    leaf != element && !matches!(values.first(), Some(eval::Evaluated::Array(_)));
+                let (element, extent) = if flat {
+                    (leaf, extent.checked_mul(row)?)
+                } else {
+                    (element, extent)
+                };
                 if extent as usize != values.len() {
                     return None;
                 }
-                let element = *instance.arguments.first()?;
-                let elements = values
-                    .iter()
-                    .map(|value| self.push_value(value, element, span, arena))
-                    .collect::<Option<Vec<_>>>()?;
+                let mut elements = Vec::with_capacity(values.len());
+                for value in values {
+                    let made = arena.len();
+                    let node = self.push_value(value, element, span, arena)?;
+                    self.push_flat(node, made, span, arena, &mut elements)?;
+                }
                 Some(push(
                     arena,
                     span,
@@ -7239,26 +7434,34 @@ impl<'a> Checker<'a> {
             && select.length.is_none()
             && assign.compound.is_none()
         {
-            let base = self.record_expr(&select.base, parameter_count, depth + 1, arena, scope)?;
-            let SourceType::Array { id } = arena[base as usize].ty else {
-                return None;
-            };
-            let instance = self.module.instances.get(id as usize)?;
-            if !matches!(
-                instance.head,
-                CheckedSourceInstanceHead::Slice
-                    | CheckedSourceInstanceHead::Array { .. }
-                    | CheckedSourceInstanceHead::Sized
-            ) {
-                return None;
-            }
-            let element = *instance.arguments.first()?;
-            let index =
-                self.record_expr(&select.index, parameter_count, depth + 1, arena, scope)?;
+            let (base, index, element) =
+                self.record_element(select, parameter_count, depth, arena, scope)?;
+            let made = arena.len();
             let value =
                 self.record_expr(&assign.value, parameter_count, depth + 1, arena, scope)?;
             let value = self.coerce(value, element, assign.value.span_id, arena)?;
             self.recording_effects = true;
+            if matches!(element, SourceType::Array { .. }) {
+                // A whole row: each of its elements in turn.
+                let span = assign.place.span_id;
+                let mut parts = Vec::new();
+                self.push_flat(value, made, span, arena, &mut parts)?;
+                let index = self.scaled(index, parts.len() as u32, span, arena)?;
+                for (at, value) in parts.into_iter().enumerate() {
+                    let index = self.moved_on(index, at, span, arena)?;
+                    push(
+                        arena,
+                        span,
+                        SourceType::Unit,
+                        CheckedSourceBodyKind::Store {
+                            pointer: base,
+                            index,
+                            value,
+                        },
+                    );
+                }
+                return Some(());
+            }
             push(
                 arena,
                 assign.place.span_id,

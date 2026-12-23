@@ -15,6 +15,18 @@ impl Context<'_> {
         Some((size, fields))
     }
 
+    /// What the array instance `array` holds in memory, one after another, and how many: the
+    /// elements of its rows when it is an array of arrays. A length not known here is 0.
+    pub(crate) fn element_in_memory(&self, array: u32) -> Option<(SourceType, u64)> {
+        let instance = self.file.instances.get(array as usize)?;
+        let (element, row) = typecheck::flat_element(self.file, *instance.arguments.first()?)?;
+        let extent = match instance.head {
+            CheckedSourceInstanceHead::Array { extent } => u64::from(extent),
+            _ => 0,
+        };
+        Some((element, extent * u64::from(row)))
+    }
+
     /// The memory of an array of `elements`, each number known: its bytes as the target reads them.
     pub(crate) fn static_bytes(
         &self,
@@ -22,7 +34,7 @@ impl Context<'_> {
         array: u32,
         elements: &[u32],
     ) -> Option<Vec<u8>> {
-        let element = *self.file.instances.get(array as usize)?.arguments.first()?;
+        let element = self.element_in_memory(array)?.0;
         let (size, fields) = match self.memory_element(&element) {
             Some((bits, signed)) => (u64::from(bits / 8), vec![(0, bits, signed)]),
             None => self.memory_record(&element)?,

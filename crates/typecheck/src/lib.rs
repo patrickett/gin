@@ -13,6 +13,7 @@ pub use source_check::regions;
 
 pub use interface_codec::{Expectation as ArtifactExpectation, ModuleId};
 pub use model::Limits;
+pub use source_check::flat_element;
 pub use source_check::{
     AggregateKind, ArtifactError, ArtifactIdentity, ArtifactReader, BodyDecline, BodyResolver,
     BorrowKind, Borrowing, Capability, CheckedArithmetic, CheckedSourceAggregate,

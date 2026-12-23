@@ -54,6 +54,14 @@ impl<'a> Checker<'a> {
         if select.length.is_some() || !self.is_place(&select.base)? {
             return Ok(None);
         }
+        // An array an element was moved out of is one held here, not memory at an address.
+        if let Expr::Name(name) = &select.base.value
+            && let Some(index) = self.local_position(name)?
+            && let Some(owner) = self.proof.names[index].1.owner
+            && !self.proof.owners[owner].moved.is_empty()
+        {
+            return Ok(None);
+        }
         let view = self.project_place(&select.base)?;
         let raw = view
             .borrow

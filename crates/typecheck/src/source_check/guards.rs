@@ -381,6 +381,13 @@ impl<'a> Checker<'a> {
     fn place_type(&self, expression: &Expression) -> Option<SourceType> {
         match &expression.value {
             Expr::Group(inner) => self.place_type(inner),
+            Expr::Select(select) if select.length.is_none() => {
+                let SourceType::Array { id } = self.place_type(&select.base)? else {
+                    return None;
+                };
+                let instance = self.module.instances.get(id as usize)?;
+                instance.arguments.first().copied()
+            }
             Expr::Name(name) => {
                 let local = self
                     .proof

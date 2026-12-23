@@ -693,7 +693,7 @@ impl<'a> Checker<'a> {
                 return Err(self.explain(SourceCheckError::Immutable, detail));
             }
             let element = *actual.get(position).ok_or(SourceCheckError::Malformed)?;
-            if self.holds_linear(element) {
+            if self.holds_linear(element) && !self.is_plain_array(element.ty) {
                 let detail = "an element that must be ended is not lent `mut`; take it out of \
                               the array and put it back"
                     .to_owned();
@@ -709,10 +709,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             self.record_write(root, fields)?;
-            let array = self.project_place(&select.base)?;
-            if let Some(owner) = array.owner {
-                self.forget_contents(owner);
-            }
+            self.forget_array(&select.base)?;
         }
         Ok(())
     }

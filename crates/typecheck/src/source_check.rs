@@ -54,6 +54,7 @@ mod raw_pointers;
 mod reconstruction;
 pub mod regions;
 mod returns;
+mod rows;
 mod scalars;
 mod schema_annotations;
 mod schema_syntax;
@@ -94,6 +95,7 @@ pub use modules::{
     CheckedSourceModule, check_module, check_module_diagnostic, check_module_files,
     check_module_files_diagnostic,
 };
+pub use rows::flat_element;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceCheckError {
