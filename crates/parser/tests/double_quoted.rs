@@ -3,6 +3,12 @@
 //! decided.
 use ast::{Expr, Item, LiteralKind, SourceFile};
 
+fn declares(file: &SourceFile, name: &str) -> bool {
+    file.items
+        .iter()
+        .any(|item| matches!(&item.value, Item::Binding(binding) if binding.name.value == name))
+}
+
 fn value(file: &SourceFile) -> &ast::Expression {
     let Item::Binding(binding) = &file.items[0].value else {
         panic!("binding")
@@ -56,12 +62,7 @@ fn an_unterminated_string_is_a_lexical_error_that_stops_at_the_line() {
     let source = "note: \"never closed\nlater: 1\n";
     let output = parser::parse(source).unwrap();
     assert!(output.has_errors());
-    assert!(
-        output
-            .file
-            .declaration_outline()
-            .any(|entry| entry.name == "later")
-    );
+    assert!(declares(&output.file, "later"));
 }
 
 #[test]

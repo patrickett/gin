@@ -342,7 +342,7 @@ impl<'a> Checker<'a> {
         Ok(value)
     }
 
-    /// The exact integer `root` denotes.
+    /// The exact integer `root` denotes. Closed expressions only: no local facts or calls.
     pub(super) fn constant_expression(&mut self, root: &'a Expression) -> Result<I256> {
         self.charge(1)?;
         let mut tasks = vec![(root, false)];
@@ -368,7 +368,11 @@ impl<'a> Checker<'a> {
                     self.child(expression.span_id, operator.span_id)?;
                     self.child(expression.span_id, operand.span_id)?;
                     self.token(operator.span_id, "-")?;
-                    if visited {
+                    if matches!(operand.value, Expr::Literal(LiteralKind::Integer)) {
+                        // Signed as one literal: the least number has no positive twin.
+                        let text = self.span(operand.span_id)?;
+                        values.push(self.integer(text, true)?);
+                    } else if visited {
                         let value = values.pop().ok_or(SourceCheckError::Malformed)?;
                         values.push(value.checked_neg().ok_or(SourceCheckError::Overflow)?);
                     } else {
@@ -385,7 +389,7 @@ impl<'a> Checker<'a> {
                     self.child(expression.span_id, left.span_id)?;
                     self.child(expression.span_id, operator.span_id)?;
                     self.child(expression.span_id, right.span_id)?;
-                    self.token(operator.span_id, binary_symbol(operator.value)?)?;
+                    self.token(operator.span_id, operator.value.symbol())?;
                     if visited {
                         let right = values.pop().ok_or(SourceCheckError::Malformed)?;
                         let left = values.pop().ok_or(SourceCheckError::Malformed)?;
@@ -491,7 +495,7 @@ impl<'a> Checker<'a> {
         self.explain(SourceCheckError::Unsupported, detail)
     }
 
-    fn constant_binary(
+    pub(super) fn constant_binary(
         &mut self,
         operator: BinaryOperator,
         left: I256,
@@ -517,24 +521,11 @@ impl<'a> Checker<'a> {
             eval::Exact::Overflow => {
                 let detail = format!(
                     "`{left} {} {right}` has no exact value here",
-                    binary_symbol(operator).unwrap_or("?")
+                    operator.symbol()
                 );
                 Err(self.explain(overflow, detail))
             }
             eval::Exact::NotArithmetic => Err(SourceCheckError::Unsupported),
         }
     }
-}
-
-fn binary_symbol(operator: BinaryOperator) -> Result<&'static str> {
-    Ok(match operator {
-        BinaryOperator::Add => "+",
-        BinaryOperator::Subtract => "-",
-        BinaryOperator::Multiply => "*",
-        BinaryOperator::Divide => "/",
-        BinaryOperator::Remainder => "%",
-        BinaryOperator::ShiftLeft => "<<",
-        BinaryOperator::ShiftRight => ">>",
-        _ => return Err(SourceCheckError::Unsupported),
-    })
 }

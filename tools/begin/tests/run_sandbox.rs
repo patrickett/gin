@@ -10,7 +10,7 @@ fn run_compiles_into_package_target_and_executes_new_entry_in_sandbox() {
         source.path().join("mod.flask"),
         format!(
             "#settings\nmodule: 'app'\nversion: 1.0.0\ntarget: '{}'\n\n{}",
-            test_fixtures::host_target_triple(),
+            flask::Triple::host().to_string(),
             support::DEPENDENCIES
         ),
     )

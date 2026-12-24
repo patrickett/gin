@@ -81,7 +81,7 @@ fn collect(path: &Path, found: &mut Vec<PathBuf>, errors: &mut Vec<String>) {
             .unwrap_or_default();
         let linked = std::fs::symlink_metadata(&entry).is_ok_and(|m| m.file_type().is_symlink());
         if entry.is_dir() {
-            if !name.starts_with('.') && name != "target" && !linked {
+            if !name.starts_with('.') && !linked {
                 collect(&entry, found, errors);
             }
         } else if entry

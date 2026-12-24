@@ -28,7 +28,7 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        let count = self.array_constant(&length.value)?;
+        let count = self.constant_expression(&length.value)?;
         if count < I256::ZERO {
             return Err(SourceCheckError::Type);
         }

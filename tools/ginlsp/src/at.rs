@@ -2,7 +2,7 @@
 //! marker, a `when`, the doc comment above a declaration. Everything here reads `ast` nodes by
 //! their spans; nothing reads the source text to find its way.
 
-use ast::{Expr, Expression, FieldAttribute, Item, SourceFile, SyntaxNode, SyntaxNodeKind};
+use ast::{Expr, Expression, SourceFile, SyntaxNode, SyntaxNodeKind};
 
 /// The name node at a position, and what surrounds it in the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,39 +54,21 @@ fn expression<'a>(node: &SyntaxNode<'a>) -> Option<&'a Expression> {
     }
 }
 
-fn is_name(kind: &SyntaxNodeKind<'_>) -> bool {
-    matches!(
-        kind,
-        SyntaxNodeKind::Name(_)
-            | SyntaxNodeKind::PatternBinder(_)
-            | SyntaxNodeKind::PatternSelector(_)
-            | SyntaxNodeKind::ResultBinder(_)
-            | SyntaxNodeKind::LoopBinder(_)
-    )
-}
-
 /// The name under (or ending at) `offset`. A position at the edge of a name may land on the
 /// empty delimiter beside it, so the neighbouring offsets are asked too.
 pub fn named_at(file: &SourceFile, offset: usize) -> Option<Named> {
     let candidates = [Some(offset), offset.checked_sub(1), offset.checked_add(1)];
-    let found = candidates.into_iter().flatten().find_map(|candidate| {
-        let found = file
-            .text
-            .is_char_boundary(candidate)
-            .then(|| file.node_at_offset(candidate))??;
-        let touches = found.node.span.start() <= offset && offset <= found.node.span.end();
-        (is_name(&found.node.kind) && touches).then_some(found)
+    let (mut ancestors, found, name) = candidates.into_iter().flatten().find_map(|candidate| {
+        let mut path = file.nodes_at(candidate);
+        let found = path.pop()?;
+        let SyntaxNodeKind::Name(name) = found.kind else {
+            return None;
+        };
+        let touches = found.span.start() <= offset && offset <= found.span.end();
+        touches.then_some((path, found, name))
     })?;
-    let name: &str = match found.node.kind {
-        SyntaxNodeKind::Name(name) => name,
-        SyntaxNodeKind::PatternBinder(name)
-        | SyntaxNodeKind::PatternSelector(name)
-        | SyntaxNodeKind::ResultBinder(name)
-        | SyntaxNodeKind::LoopBinder(name) => &name.value,
-        _ => return None,
-    };
-    let (start, end) = (found.node.span.start(), found.node.span.end());
-    let parent = found.ancestors.last().and_then(expression);
+    let (start, end) = (found.span.start(), found.span.end());
+    let parent = ancestors.last().and_then(expression);
     let qualifier = parent.and_then(|parent| match parent.value() {
         Expr::Member { base, name } if span_of(file, name.span_id).0 == start => {
             match base.value() {
@@ -96,8 +78,8 @@ pub fn named_at(file: &SourceFile, offset: usize) -> Option<Named> {
         }
         _ => None,
     });
-    let path = parent.and_then(|parent| path_of(file, parent, &found.ancestors, start));
-    let binding = found.ancestors.last().and_then(|owner| match owner.kind {
+    let path = parent.and_then(|parent| path_of(file, parent, &ancestors, start));
+    let binding = ancestors.pop().and_then(|owner| match owner.kind {
         SyntaxNodeKind::Binding(binding) if span_of(file, binding.name.span_id).0 == start => {
             Some((owner.span.start(), owner.span.end()))
         }
@@ -171,38 +153,23 @@ fn chain(
 
 /// The start of the `when` keyword under `offset`.
 pub fn when_at(file: &SourceFile, offset: usize) -> Option<(usize, usize)> {
-    let found = file.node_at_offset(offset)?;
-    matches!(found.node.kind, SyntaxNodeKind::WhenKeyword)
-        .then(|| (found.node.span.start(), found.node.span.end()))
+    let found = file.nodes_at(offset).pop()?;
+    matches!(found.kind, SyntaxNodeKind::WhenKeyword)
+        .then(|| (found.span.start(), found.span.end()))
 }
 
 /// The marker (`#entry`, `#wrap`, `#infix('+')`, ...) written at `offset`.
 pub fn marker_at(file: &SourceFile, offset: usize) -> Option<Marker> {
-    let found = file.node_at_offset(offset)?;
-    std::iter::once(&found.node)
-        .chain(found.ancestors.iter().rev())
-        .find_map(|node| {
-            let name = match node.kind {
-                SyntaxNodeKind::Item(item) => match item.value() {
-                    Item::Entry => "entry",
-                    Item::Unchecked => "unchecked",
-                    Item::Wrap => "wrap",
-                    Item::Unrestricted => "unrestricted",
-                    _ => return None,
-                },
-                SyntaxNodeKind::FieldAttribute(attribute) => match attribute.value() {
-                    FieldAttribute::Infix { .. } => "infix",
-                    FieldAttribute::Inline { .. } => "inline",
-                    FieldAttribute::Unchecked { .. } => "unchecked",
-                },
-                _ => return None,
-            };
-            Some(Marker {
-                name,
-                start: node.span.start(),
-                end: node.span.end(),
-            })
+    file.nodes_at(offset).iter().rev().find_map(|node| {
+        let SyntaxNodeKind::Marker(name) = node.kind else {
+            return None;
+        };
+        Some(Marker {
+            name,
+            start: node.span.start(),
+            end: node.span.end(),
         })
+    })
 }
 
 /// The text a node's span covers: the one place a span is turned back into written text.

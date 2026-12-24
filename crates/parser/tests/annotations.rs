@@ -1,7 +1,64 @@
 use ast::{
-    Annotation, AnnotationKeyword, BinaryOperator, Binding, DomainBase, DomainKeyword, Expr, Item,
-    RefinementPredicate, SourceFile, SpanId, Statement, SyntaxNodeKind, TypeBody, TypeMember,
+    Annotation, BinaryOperator, Binding, DomainBase, Expr, Item, RefinementPredicate, SourceFile,
+    SpanId, Statement, SyntaxNodeKind, TypeBody, TypeMember,
 };
+
+/// Names of the bindings and types whose source contains `span`, outermost first.
+fn owners(file: &ast::SourceFile, span: ast::Span) -> Vec<&str> {
+    file.syntax_nodes()
+        .into_iter()
+        .filter(|(node, _)| node.span.start() <= span.start() && span.end() <= node.span.end())
+        .filter_map(|(node, _)| match node.kind {
+            SyntaxNodeKind::Binding(binding) => Some(binding.name.value.as_str()),
+            SyntaxNodeKind::TypeDeclaration(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn assert_written(file: &ast::SourceFile, span: ast::SpanId, text: &str, start: usize) {
+    let span = file.span_table.get(span);
+    assert_eq!(span.extract(&file.text), text);
+    assert_eq!(span.start(), start);
+}
+
+fn assert_binding_at_first(file: &ast::SourceFile, name: &str) {
+    let start = file.text.find(name).unwrap();
+    assert!(
+        file.syntax_nodes().iter().any(|(node, _)| matches!(
+            node.kind,
+            SyntaxNodeKind::Binding(binding) if binding.name.value == name
+                && file.span_table.get(binding.name.span_id).start() == start
+                && file.span_table.get(binding.name.span_id).extract(&file.text) == name
+        )),
+        "{}",
+        file.text
+    );
+}
+
+fn assert_missing_at(file: &ast::SourceFile, offset: usize) {
+    assert!(
+        file.syntax_nodes().iter().any(|(node, _)| matches!(
+            node.kind,
+            SyntaxNodeKind::Expression(expression) if expression.value == Expr::Missing
+                && node.span.start() == offset
+                && node.span.end() == offset
+        )),
+        "{}",
+        file.text
+    );
+}
+
+fn item_names(file: &ast::SourceFile) -> Vec<&str> {
+    file.items
+        .iter()
+        .filter_map(|item| match &item.value {
+            Item::Binding(binding) => Some(binding.name.value.as_str()),
+            Item::Type(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
 
 fn binding(file: &SourceFile, index: usize) -> &Binding {
     let Item::Binding(binding) = &file.items[index].value else {
@@ -195,33 +252,36 @@ fn generic_and_nonreceiver_method_parameters_use_parameter_annotations() {
 fn query_keywords_keep_exact_spelling_annotation_ancestors_and_owner() {
     let source = "--- hé 🦀\nf(x in 0 to max where < max) is >= 0 and < max: return x\n";
     let file = parser::parse_strict(source).unwrap();
-    for (offset, _) in source.match_indices("is ") {
-        let hit = file.node_at_offset(offset).unwrap();
-        assert!(matches!(
-            hit.node.kind,
-            SyntaxNodeKind::AnnotationKeyword(AnnotationKeyword::Is)
-        ));
-        assert_eq!(hit.node.span.extract(source), "is");
-        assert_eq!(hit.declarations.last().unwrap().name, "f");
-        assert!(
-            hit.ancestors
-                .iter()
-                .any(|node| matches!(node.kind, SyntaxNodeKind::Annotation(_)))
-        );
-    }
-    for (word, expected) in [
-        ("in", DomainKeyword::In),
-        ("to", DomainKeyword::To),
-        ("and", DomainKeyword::And),
+    let function = binding(&file, 0);
+    let Annotation::Predicate {
+        is_keyword,
+        refinements,
+        ..
+    } = &function.annotation.as_ref().unwrap().value
+    else {
+        panic!("predicate return annotation");
+    };
+    assert_written(&file, *is_keyword, "is", source.find("is ").unwrap());
+    assert_eq!(owners(&file, file.span_table.get(*is_keyword)), ["f"]);
+    let parameter = &function.parameters.as_ref().unwrap().value[0].value;
+    let Annotation::Domain { domain, .. } = &parameter.annotation.as_ref().unwrap().value else {
+        panic!("domain parameter annotation");
+    };
+    let DomainBase::Range { to_keyword, .. } = &domain.value.base.value else {
+        panic!("range domain");
+    };
+    for (word, keyword) in [
+        ("in", domain.value.in_keyword.unwrap()),
+        ("to", *to_keyword),
+        ("and", refinements[0].value.joiner),
     ] {
-        for (offset, _) in source.match_indices(&format!(" {word} ")) {
-            let hit = file.node_at_offset(offset + 1).unwrap();
-            assert!(
-                matches!(hit.node.kind, SyntaxNodeKind::DomainKeyword(found) if found == expected)
-            );
-            assert_eq!(hit.node.span.extract(source), word);
-            assert_eq!(hit.declarations.last().unwrap().name, "f");
-        }
+        let offsets: Vec<_> = source
+            .match_indices(&format!(" {word} "))
+            .map(|(offset, _)| offset + 1)
+            .collect();
+        assert_eq!(offsets.len(), 1);
+        assert_written(&file, keyword, word, offsets[0]);
+        assert_eq!(owners(&file, file.span_table.get(keyword)), ["f"]);
     }
 }
 
@@ -244,25 +304,10 @@ fn missing_operands_with_real_closing_parentheses_preserve_later_declarations() 
                 .annotation
                 .is_some()
         );
-        let hit = output
-            .file
-            .node_at_offset(source.find(')').unwrap())
-            .unwrap();
-        assert!(
-            matches!(
-                hit.node.kind,
-                SyntaxNodeKind::Expression(expression) if expression.value == Expr::Missing
-            ),
-            "{source}: {hit:?}"
-        );
-        assert!(hit.node.span.is_empty());
-        assert_eq!(hit.declarations.last().unwrap().name, "f");
-        let names: Vec<_> = output
-            .file
-            .declaration_outline()
-            .map(|entry| entry.name)
-            .collect();
-        assert_eq!(names, ["f", "Later", "last"]);
+        let close = source.find(')').unwrap();
+        assert_missing_at(&output.file, close);
+        assert_eq!(owners(&output.file, ast::Span::new(close, close)), ["f"]);
+        assert_eq!(item_names(&output.file), ["f", "Later", "last"]);
     }
 }
 
@@ -280,12 +325,10 @@ fn missing_value_and_return_annotation_operands_do_not_consume_later_declaration
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors(), "{source}");
         assert!(binding(&output.file, 0).annotation.is_some());
-        let names: Vec<_> = output
-            .file
-            .declaration_outline()
-            .map(|entry| entry.name)
-            .collect();
-        assert_eq!(names, [header.split([' ', '(']).next().unwrap(), "later"]);
+        assert_eq!(
+            item_names(&output.file),
+            [header.split([' ', '(']).next().unwrap(), "later"]
+        );
         assert!(parser::parse_strict(&source).is_err());
     }
 }
@@ -294,14 +337,20 @@ fn missing_value_and_return_annotation_operands_do_not_consume_later_declaration
 fn local_annotation_queries_keep_both_declaration_owners() {
     let source = "--- hé 🦀\nmain:\n    local is >= 0 and < max: 1\n    return local\n";
     let file = parser::parse_strict(source).unwrap();
-    let hit = file.node_at_offset(source.find("is ").unwrap()).unwrap();
-    assert!(matches!(
-        hit.node.kind,
-        SyntaxNodeKind::AnnotationKeyword(AnnotationKeyword::Is)
-    ));
-    let names: Vec<_> = hit.declarations.iter().map(|entry| entry.name).collect();
-    assert_eq!(names, ["main", "local"]);
-    assert_eq!(hit.node.span.extract(source), "is");
+    let Expr::Block(block) = &binding(&file, 0).value.as_ref().unwrap().expression.value else {
+        panic!("function body");
+    };
+    let Statement::Binding(local) = &block.statements[0].value else {
+        panic!("local annotation");
+    };
+    let Annotation::Predicate { is_keyword, .. } = &local.annotation.as_ref().unwrap().value else {
+        panic!("local predicate");
+    };
+    assert_written(&file, *is_keyword, "is", source.find("is ").unwrap());
+    assert_eq!(
+        owners(&file, file.span_table.get(*is_keyword)),
+        ["main", "local"]
+    );
 }
 
 #[test]
@@ -317,11 +366,7 @@ fn unsupported_header_shapes_do_not_swallow_later_items() {
         let source = format!("{header}\nlater := 2\n");
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors(), "{source}");
-        let hit = output
-            .file
-            .node_at_offset(source.find("later").unwrap())
-            .unwrap();
-        assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("later")));
+        assert_binding_at_first(&output.file, "later");
     }
 }
 
@@ -359,24 +404,16 @@ fn trailing_layout_keeps_header_holes_at_eof_without_consuming_the_body_dedent()
             };
             let output = parser::parse(&source).unwrap();
             assert!(output.has_errors());
-            let hit = output.file.node_at_offset(source.len()).unwrap();
-            assert!(
-                matches!(
-                    hit.node.kind,
-                    SyntaxNodeKind::Expression(expression) if expression.value == Expr::Missing
-                ),
-                "{source}: {hit:?}"
-            );
-            assert_eq!(hit.node.span.start(), source.len());
-            assert_eq!(hit.node.span.end(), source.len());
+            assert_missing_at(&output.file, source.len());
+            let owners = owners(&output.file, ast::Span::new(source.len(), source.len()));
             let expected = if header.starts_with("f(") {
                 "f"
             } else {
                 "value"
             };
-            assert_eq!(hit.declarations.last().unwrap().name, expected);
+            assert_eq!(*owners.last().unwrap(), expected);
             if enclosing_body {
-                assert_eq!(hit.declarations[0].name, "main");
+                assert_eq!(owners[0], "main");
             }
         }
     }
@@ -392,11 +429,7 @@ fn root_disjunctions_cannot_be_silently_folded_into_a_header_component() {
         let source = format!("{header}\nlater := 2\n");
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors());
-        let hit = output
-            .file
-            .node_at_offset(source.find("later").unwrap())
-            .unwrap();
-        assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("later")));
+        assert_binding_at_first(&output.file, "later");
     }
     let source = "value is (self < max or flag): 1\n";
     assert!(parser::parse_strict(source).is_ok());
@@ -490,7 +523,17 @@ fn many_parameter_refinements_remain_flat_and_source_ordered() {
     };
     assert_eq!(refinements.len(), 2_000);
     assert_eq!(file, file.clone());
-    let hit = file.node_at_offset(source.rfind("limit").unwrap()).unwrap();
-    assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("limit")));
-    assert_eq!(hit.declarations.last().unwrap().name, "f");
+    let RefinementPredicate::ImplicitComparison { right, .. } =
+        &refinements.last().unwrap().value.predicate.value
+    else {
+        panic!("last clause");
+    };
+    assert_eq!(right.value, Expr::Name("limit".into()));
+    assert_written(
+        &file,
+        right.span_id,
+        "limit",
+        source.rfind("limit").unwrap(),
+    );
+    assert_eq!(owners(&file, file.span_table.get(right.span_id)), ["f"]);
 }

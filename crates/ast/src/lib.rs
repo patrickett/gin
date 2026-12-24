@@ -25,7 +25,6 @@ mod collection;
 mod domain;
 mod expr;
 mod item;
-mod query;
 mod symbols;
 mod trivia;
 mod type_prefix;
@@ -51,14 +50,11 @@ pub use item::{
     FieldAttribute, Item, Parameter, ResultAlternative, TypeBody, TypeDeclaration, TypeMember,
 };
 pub use lexer::{Token as SourceToken, TokenKind as SourceTokenKind};
-pub use query::{
-    AnnotationKeyword, CollectionPunctuation, Declaration, DeclarationKind, DomainKeyword,
-    GroupDelimiter, LoopKeyword, NodeAtOffset, SyntaxNode, SyntaxNodeKind,
-};
 pub use span::{Span, SpanId, SpanTable, Spanned};
 pub use symbols::{FileSymbols, FileSymbolsBuilder, Symbol};
 pub use trivia::{Edit, Leaf, Leaves, Trivia, TriviaKind};
 pub use type_prefix::{GroupPath, ParameterConvention, PrefixedType, TypePrefixKind};
+pub use visit::{SyntaxNode, SyntaxNodeKind};
 
 /// An identifier's spelling and its own source location, without a resolved target.
 pub type Name = Spanned<String>;

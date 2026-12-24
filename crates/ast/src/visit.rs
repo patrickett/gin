@@ -1,315 +1,422 @@
-//! Every expression of a file, outermost first, for a pass that rewrites some of them.
+//! The one walk over a file's syntax, for reading it and for rewriting its expressions.
+
+use std::fmt;
 
 use crate::{
     Annotation, Argument, Binding, Block, ClauseItem, Contract, DestructurePattern, DomainBase,
-    ElseBranch, Expr, Expression, Item, LoopExpression, MatchPattern, Parameter, PatternFields,
-    Refinement, RefinementPredicate, SourceFile, Spanned, Statement, TypeBody, TypeDomain,
-    TypeMember, VariantPattern,
+    Expr, Expression, FieldAttribute, Item, LoopExpression, MatchArm, MatchPattern, Name,
+    Parameter, PatternFields, Refinement, RefinementPredicate, SourceFile, Span, SpanId, SpanTable,
+    Spanned, Statement, TypeBody, TypeDeclaration, TypeDomain, TypeMember, VariantPattern,
 };
 
-impl SourceFile {
-    /// Calls `visit` on each expression, then walks into what the expression holds afterwards:
-    /// an expression `visit` replaces is walked as it now is.
-    pub fn visit_expressions_mut(&mut self, visit: &mut impl FnMut(&mut Expression)) {
-        for item in &mut self.items {
-            match &mut item.value {
-                Item::Destructure(destructure) => {
-                    pattern(&mut destructure.pattern.value, visit);
-                    expression(&mut destructure.value, visit);
-                }
-                Item::Binding(binding) => self::binding(binding, visit),
-                Item::Type(declaration) => {
-                    parameters(&mut declaration.parameters, visit);
-                    match &mut declaration.body.value {
-                        TypeBody::Is(root) => expression(root, visit),
-                        TypeBody::Domain(domain) => self::domain(&mut domain.value, visit),
-                        TypeBody::Has(members) => {
-                            for member in members {
-                                match &mut member.value {
-                                    TypeMember::Binding(binding) => self::binding(binding, visit),
-                                    TypeMember::ProvisionApplied(applied) => {
-                                        expression(applied, visit);
+/// A borrowed syntax node and its resolved range in the file.
+#[derive(Debug, Clone, Copy)]
+pub struct SyntaxNode<'syntax> {
+    pub kind: SyntaxNodeKind<'syntax>,
+    pub span: Span,
+}
+
+/// The nodes that hold scopes and names. Everything else is reached through their fields.
+#[derive(Clone, Copy)]
+pub enum SyntaxNodeKind<'syntax> {
+    Expression(&'syntax Expression),
+    Binding(&'syntax Binding),
+    TypeDeclaration(&'syntax TypeDeclaration),
+    Statement(&'syntax Spanned<Statement>),
+    MatchArm(&'syntax Spanned<MatchArm>),
+    /// A name as written: of a declaration, binder, member, label or group.
+    Name(&'syntax str),
+    WhenKeyword,
+    /// `#entry`, `#wrap`, `#infix(..)` and the like, by the word after the `#`.
+    Marker(&'static str),
+}
+
+/// Names the kind alone: printing a node must not dump every body under it.
+impl fmt::Debug for SyntaxNodeKind<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Expression(_) => "Expression",
+            Self::Binding(_) => "Binding",
+            Self::TypeDeclaration(_) => "TypeDeclaration",
+            Self::Statement(_) => "Statement",
+            Self::MatchArm(_) => "MatchArm",
+            Self::Name(_) => "Name",
+            Self::WhenKeyword => "WhenKeyword",
+            Self::Marker(_) => "Marker",
+        })
+    }
+}
+
+macro_rules! walk {
+    ($($m:tt)?) => {
+        fn file(&mut self, items: &'a $($m)? [Spanned<Item>]) {
+            for item in items {
+                match &$($m)? item.value {
+                    Item::Destructure(destructure) => {
+                        self.destructure(&$($m)? destructure.pattern.value);
+                        self.expression(&$($m)? destructure.value);
+                    }
+                    Item::Binding(binding) => self.binding(binding, item.span_id),
+                    Item::Type(declaration) => {
+                        let outer = self.enter_type(declaration, item.span_id);
+                        self.leaf_name(&$($m)? declaration.name);
+                        self.parameters(&$($m)? declaration.parameters);
+                        match &$($m)? declaration.body.value {
+                            TypeBody::Is(root) => self.expression(root),
+                            TypeBody::Domain(domain) => self.domain(&$($m)? domain.value),
+                            TypeBody::Has(members) => {
+                                for member in members {
+                                    match &$($m)? member.value {
+                                        TypeMember::Binding(binding) => {
+                                            self.binding(binding, member.span_id);
+                                        }
+                                        TypeMember::ProvisionApplied(applied) => {
+                                            self.expression(applied);
+                                        }
+                                        TypeMember::Provision(_) | TypeMember::Error => {}
                                     }
-                                    TypeMember::Provision(_) | TypeMember::Error => {}
                                 }
                             }
                         }
+                        self.leave(outer);
+                    }
+                    Item::Expression(root) => self.expression(root),
+                    Item::Entry => self.leaf_marker("entry", item.span_id),
+                    Item::Unchecked => self.leaf_marker("unchecked", item.span_id),
+                    Item::Wrap => self.leaf_marker("wrap", item.span_id),
+                    Item::Unrestricted => self.leaf_marker("unrestricted", item.span_id),
+                    Item::Error => {}
+                }
+            }
+        }
+
+        fn binding(&mut self, binding: &'a $($m)? Binding, span: SpanId) {
+            let outer = self.enter_binding(binding, span);
+            for attribute in &$($m)? binding.attributes {
+                let word = match attribute.value {
+                    FieldAttribute::Infix { .. } => "infix",
+                    FieldAttribute::Inline { .. } => "inline",
+                    FieldAttribute::Unchecked { .. } => "unchecked",
+                };
+                self.leaf_marker(word, attribute.span_id);
+            }
+            self.leaf_name(&$($m)? binding.name);
+            if let Some(name) = &$($m)? binding.result_binder {
+                self.leaf_name(name);
+            }
+            self.parameters(&$($m)? binding.parameters);
+            if let Some(annotation) = &$($m)? binding.annotation {
+                self.annotation(&$($m)? annotation.value);
+            }
+            if let Some(contract) = &$($m)? binding.contract {
+                self.contract(&$($m)? contract.value);
+            }
+            for alternative in &$($m)? binding.alternatives {
+                self.annotation(&$($m)? alternative.value.annotation.value);
+                if let Some(contract) = &$($m)? alternative.value.contract {
+                    self.contract(&$($m)? contract.value);
+                }
+            }
+            for extra in &$($m)? binding.extra_results {
+                self.leaf_name(&$($m)? extra.value.name);
+                self.annotation(&$($m)? extra.value.annotation.value);
+            }
+            if let Some(value) = &$($m)? binding.value {
+                self.expression(&$($m)? value.expression);
+            }
+            self.leave(outer);
+        }
+
+        fn parameters(&mut self, parameters: &'a $($m)? Option<Spanned<Vec<Spanned<Parameter>>>>) {
+            if let Some(parameters) = parameters {
+                self.parameter_list(&$($m)? parameters.value);
+            }
+        }
+
+        fn parameter_list(&mut self, parameters: &'a $($m)? [Spanned<Parameter>]) {
+            for parameter in parameters {
+                self.leaf_name(&$($m)? parameter.value.name);
+                if let Some(convention) = &$($m)? parameter.value.convention {
+                    if let Some(group) = &$($m)? convention.value.group {
+                        for component in &$($m)? group.value.components {
+                            self.leaf_name(component);
+                        }
                     }
                 }
-                Item::Expression(root) => expression(root, visit),
-                Item::Entry | Item::Unchecked | Item::Wrap | Item::Unrestricted | Item::Error => {}
-            }
-        }
-    }
-}
-
-type Visit<'v, F> = &'v mut F;
-
-fn binding<F: FnMut(&mut Expression)>(binding: &mut Binding, visit: Visit<'_, F>) {
-    parameters(&mut binding.parameters, visit);
-    if let Some(annotation) = &mut binding.annotation {
-        self::annotation(&mut annotation.value, visit);
-    }
-    if let Some(contract) = &mut binding.contract {
-        self::contract(&mut contract.value, visit);
-    }
-    for alternative in &mut binding.alternatives {
-        self::annotation(&mut alternative.value.annotation.value, visit);
-        if let Some(contract) = &mut alternative.value.contract {
-            self::contract(&mut contract.value, visit);
-        }
-    }
-    for extra in &mut binding.extra_results {
-        self::annotation(&mut extra.value.annotation.value, visit);
-    }
-    if let Some(value) = &mut binding.value {
-        expression(&mut value.expression, visit);
-    }
-}
-
-fn parameters<F: FnMut(&mut Expression)>(
-    parameters: &mut Option<Spanned<Vec<Spanned<Parameter>>>>,
-    visit: Visit<'_, F>,
-) {
-    if let Some(parameters) = parameters {
-        parameter_list(&mut parameters.value, visit);
-    }
-}
-
-fn parameter_list<F: FnMut(&mut Expression)>(
-    parameters: &mut [Spanned<Parameter>],
-    visit: Visit<'_, F>,
-) {
-    for parameter in parameters {
-        if let Some(annotation) = &mut parameter.value.annotation {
-            self::annotation(&mut annotation.value, visit);
-        }
-        if let Some(default) = &mut parameter.value.default {
-            expression(default, visit);
-        }
-    }
-}
-
-fn annotation<F: FnMut(&mut Expression)>(annotation: &mut Annotation, visit: Visit<'_, F>) {
-    match annotation {
-        Annotation::Expression(root) => expression(root, visit),
-        Annotation::Domain { domain, .. } => self::domain(&mut domain.value, visit),
-        Annotation::Refined { base, refinements } => {
-            if let Some(base) = base {
-                expression(base, visit);
-            }
-            self::refinements(refinements, visit);
-        }
-        Annotation::Bound { bound, .. } => expression(bound, visit),
-        Annotation::Predicate {
-            predicate,
-            refinements,
-            ..
-        } => {
-            self::predicate(&mut predicate.value, visit);
-            self::refinements(refinements, visit);
-        }
-    }
-}
-
-fn domain<F: FnMut(&mut Expression)>(domain: &mut TypeDomain, visit: Visit<'_, F>) {
-    match &mut domain.base.value {
-        DomainBase::Expression(root) => expression(root, visit),
-        DomainBase::Range { lower, upper, .. } => {
-            expression(lower, visit);
-            expression(upper, visit);
-        }
-    }
-    refinements(&mut domain.refinements, visit);
-}
-
-fn refinements<F: FnMut(&mut Expression)>(
-    refinements: &mut [Spanned<Refinement>],
-    visit: Visit<'_, F>,
-) {
-    for refinement in refinements {
-        predicate(&mut refinement.value.predicate.value, visit);
-    }
-}
-
-fn predicate<F: FnMut(&mut Expression)>(predicate: &mut RefinementPredicate, visit: Visit<'_, F>) {
-    match predicate {
-        RefinementPredicate::Expression(root) => expression(root, visit),
-        RefinementPredicate::ImplicitComparison { right, .. } => expression(right, visit),
-        RefinementPredicate::ImplicitDomain(domain) => self::domain(&mut domain.value, visit),
-    }
-}
-
-fn contract<F: FnMut(&mut Expression)>(contract: &mut Contract, visit: Visit<'_, F>) {
-    for item in &mut contract.items {
-        match &mut item.value {
-            ClauseItem::Transition(transition) => {
-                expression(&mut transition.place, visit);
-                expression(&mut transition.value, visit);
-            }
-            ClauseItem::Claim(claim) => predicate(claim, visit),
-        }
-    }
-}
-
-fn block<F: FnMut(&mut Expression)>(block: &mut Block, visit: Visit<'_, F>) {
-    for statement in &mut block.statements {
-        match &mut statement.value {
-            Statement::Binding(binding) => self::binding(binding, visit),
-            Statement::Assign(assign) => {
-                expression(&mut assign.place, visit);
-                expression(&mut assign.value, visit);
-            }
-            Statement::Destructure(destructure) => {
-                pattern(&mut destructure.pattern.value, visit);
-                expression(&mut destructure.value, visit);
-            }
-            Statement::Expression(root) => expression(root, visit),
-            Statement::Return(statement) => {
-                if let Some(value) = &mut statement.value {
-                    expression(value, visit);
+                if let Some(annotation) = &$($m)? parameter.value.annotation {
+                    self.annotation(&$($m)? annotation.value);
+                }
+                if let Some(default) = &$($m)? parameter.value.default {
+                    self.expression(default);
                 }
             }
-            Statement::When(when) => {
-                expression(&mut when.condition, visit);
-                self::block(&mut when.then_block.value, visit);
-                else_branch(&mut when.else_branch, visit);
-            }
-            Statement::WhenIs(when) => {
-                expression(&mut when.subject, visit);
-                match_pattern(&mut when.pattern.value, visit);
-                self::block(&mut when.then_block.value, visit);
-                else_branch(&mut when.else_branch, visit);
-            }
-            Statement::Error => {}
         }
-    }
-}
 
-fn else_branch<F: FnMut(&mut Expression)>(branch: &mut Option<ElseBranch>, visit: Visit<'_, F>) {
-    if let Some(branch) = branch {
-        block(&mut branch.block.value, visit);
-    }
-}
-
-fn pattern<F: FnMut(&mut Expression)>(pattern: &mut DestructurePattern, visit: Visit<'_, F>) {
-    match pattern {
-        DestructurePattern::Case(variant) => variant_pattern(variant, visit),
-        DestructurePattern::Fields(fields) | DestructurePattern::Ends(fields) => {
-            pattern_fields(fields, visit);
+        fn annotation(&mut self, annotation: &'a $($m)? Annotation) {
+            match annotation {
+                Annotation::Expression(root) => self.expression(root),
+                Annotation::Domain { domain, .. } => self.domain(&$($m)? domain.value),
+                Annotation::Refined { base, refinements } => {
+                    if let Some(base) = base {
+                        self.expression(base);
+                    }
+                    self.refinements(refinements);
+                }
+                Annotation::Bound { bound, .. } => self.expression(bound),
+                Annotation::Predicate {
+                    predicate,
+                    refinements,
+                    ..
+                } => {
+                    self.predicate(&$($m)? predicate.value);
+                    self.refinements(refinements);
+                }
+            }
         }
-    }
-}
 
-fn variant_pattern<F: FnMut(&mut Expression)>(pattern: &mut VariantPattern, visit: Visit<'_, F>) {
-    if let Some(qualifier) = &mut pattern.qualifier {
-        expression(qualifier, visit);
-    }
-    if let Some(fields) = &mut pattern.fields {
-        pattern_fields(fields, visit);
-    }
-}
+        fn domain(&mut self, domain: &'a $($m)? TypeDomain) {
+            match &$($m)? domain.base.value {
+                DomainBase::Expression(root) => self.expression(root),
+                DomainBase::Range { lower, upper, .. } => {
+                    self.expression(lower);
+                    self.expression(upper);
+                }
+            }
+            self.refinements(&$($m)? domain.refinements);
+        }
 
-fn pattern_fields<F: FnMut(&mut Expression)>(fields: &mut PatternFields, visit: Visit<'_, F>) {
-    for inner in fields.nested.iter_mut().flatten() {
-        variant_pattern(&mut inner.value, visit);
-    }
-}
+        fn refinements(&mut self, refinements: &'a $($m)? [Spanned<Refinement>]) {
+            for refinement in refinements {
+                self.predicate(&$($m)? refinement.value.predicate.value);
+            }
+        }
 
-fn match_pattern<F: FnMut(&mut Expression)>(pattern: &mut MatchPattern, visit: Visit<'_, F>) {
-    match pattern {
-        MatchPattern::Variant(variant) => variant_pattern(variant, visit),
-        MatchPattern::Integer(root) | MatchPattern::Text(root) => expression(root, visit),
-        MatchPattern::Domain { domain, .. } => expression(domain, visit),
-        MatchPattern::Else { .. } => {}
-    }
-}
+        fn predicate(&mut self, predicate: &'a $($m)? RefinementPredicate) {
+            match predicate {
+                RefinementPredicate::Expression(root) => self.expression(root),
+                RefinementPredicate::ImplicitComparison { right, .. } => self.expression(right),
+                RefinementPredicate::ImplicitDomain(domain) => self.domain(&$($m)? domain.value),
+            }
+        }
 
-fn expression<F: FnMut(&mut Expression)>(root: &mut Expression, visit: Visit<'_, F>) {
-    visit(root);
-    match &mut root.value {
-        Expr::Name(_) | Expr::Literal(_) | Expr::Query { .. } | Expr::Hole | Expr::Missing => {}
-        Expr::PrefixedType(prefixed) => expression(&mut prefixed.target, visit),
-        Expr::Member { base, .. } | Expr::IncompleteMember { base } => expression(base, visit),
+        fn contract(&mut self, contract: &'a $($m)? Contract) {
+            for item in &$($m)? contract.items {
+                match &$($m)? item.value {
+                    ClauseItem::Transition(transition) => {
+                        self.expression(&$($m)? transition.place);
+                        self.expression(&$($m)? transition.value);
+                    }
+                    ClauseItem::Claim(claim) => self.predicate(claim),
+                }
+            }
+        }
+
+        fn block(&mut self, block: &'a $($m)? Block) {
+            for statement in &$($m)? block.statements {
+                let outer = self.enter_statement(statement);
+                let span = statement.span_id;
+                match &$($m)? statement.value {
+                    Statement::Binding(binding) => self.binding(binding, span),
+                    Statement::Assign(assign) => {
+                        self.expression(&$($m)? assign.place);
+                        self.expression(&$($m)? assign.value);
+                    }
+                    Statement::Destructure(destructure) => {
+                        self.destructure(&$($m)? destructure.pattern.value);
+                        self.expression(&$($m)? destructure.value);
+                    }
+                    Statement::Expression(root) => self.expression(root),
+                    Statement::Return(statement) => {
+                        if let Some(value) = &$($m)? statement.value {
+                            self.expression(value);
+                        }
+                    }
+                    Statement::When(when) => {
+                        self.leaf_when(when.when_keyword);
+                        self.expression(&$($m)? when.condition);
+                        self.block(&$($m)? when.then_block.value);
+                        if let Some(branch) = &$($m)? when.else_branch {
+                            self.block(&$($m)? branch.block.value);
+                        }
+                    }
+                    Statement::WhenIs(when) => {
+                        self.leaf_when(when.when_keyword);
+                        self.expression(&$($m)? when.subject);
+                        self.match_pattern(&$($m)? when.pattern.value);
+                        self.block(&$($m)? when.then_block.value);
+                        if let Some(branch) = &$($m)? when.else_branch {
+                            self.block(&$($m)? branch.block.value);
+                        }
+                    }
+                    Statement::Error => {}
+                }
+                self.leave(outer);
+            }
+        }
+
+        fn destructure(&mut self, pattern: &'a $($m)? DestructurePattern) {
+            match pattern {
+                DestructurePattern::Case(variant) => self.variant_pattern(variant),
+                DestructurePattern::Fields(fields) | DestructurePattern::Ends(fields) => {
+                    self.pattern_fields(fields);
+                }
+            }
+        }
+
+        fn variant_pattern(&mut self, pattern: &'a $($m)? VariantPattern) {
+            self.leaf_name(&$($m)? pattern.constructor);
+            if let Some(qualifier) = &$($m)? pattern.qualifier {
+                self.expression(qualifier);
+            }
+            if let Some(fields) = &$($m)? pattern.fields {
+                self.pattern_fields(fields);
+            }
+        }
+
+        fn pattern_fields(&mut self, fields: &'a $($m)? PatternFields) {
+            // A pattern written in place of a binder is a pattern of its own.
+            for (at, binder) in (&$($m)? fields.binders.value).into_iter().enumerate() {
+                if fields.nested.get(at).is_none_or(Option::is_none) {
+                    self.leaf_name(binder);
+                }
+            }
+            for selector in &$($m)? fields.selectors {
+                if let Some(selector) = selector {
+                    self.leaf_name(selector);
+                }
+            }
+            for nested in &$($m)? fields.nested {
+                if let Some(inner) = nested {
+                    self.variant_pattern(&$($m)? inner.value);
+                }
+            }
+        }
+
+        fn match_pattern(&mut self, pattern: &'a $($m)? MatchPattern) {
+            match pattern {
+                MatchPattern::Variant(variant) => self.variant_pattern(variant),
+                MatchPattern::Integer(root) | MatchPattern::Text(root) => self.expression(root),
+                MatchPattern::Domain { binder, domain, .. } => {
+                    if let Some(binder) = binder {
+                        self.leaf_name(binder);
+                    }
+                    self.expression(domain);
+                }
+                MatchPattern::Else { .. } => {}
+            }
+        }
+
+        fn expression(&mut self, root: &'a $($m)? Expression) {
+            let outer = self.enter_expression(root);
+            let span = root.span_id;
+            match &$($m)? root.value {
+        Expr::Literal(_) | Expr::Hole | Expr::Missing => {}
+        Expr::Name(name) => self.leaf_text(name, span),
+        Expr::Query { name, .. } => self.leaf_name(name),
+        Expr::PrefixedType(prefixed) => {
+            if let Some(group) = &$($m)? prefixed.group {
+                for component in &$($m)? group.value.components {
+                    self.leaf_name(component);
+                }
+            }
+            self.expression(&$($m)? prefixed.target);
+        }
+        Expr::Member { base, name } => {
+            self.expression(base);
+            self.leaf_name(name);
+        }
+        Expr::IncompleteMember { base } => self.expression(base),
         Expr::Call { callee, arguments } => {
-            expression(callee, visit);
-            for argument in &mut arguments.value {
-                match &mut argument.value {
-                    Argument::Positional(value) | Argument::Named { value, .. } => {
-                        expression(value, visit);
+            self.expression(callee);
+            for argument in &$($m)? arguments.value {
+                match &$($m)? argument.value {
+                    Argument::Positional(value) => self.expression(value),
+                    Argument::Named { name, value } => {
+                        self.leaf_name(name);
+                        self.expression(value);
                     }
-                    Argument::Typed { annotation, .. } => expression(annotation, visit),
+                    Argument::Typed { name, annotation } => {
+                        self.leaf_name(name);
+                        self.expression(annotation);
+                    }
                 }
             }
         }
-        Expr::Unary { operand, .. } => expression(operand, visit),
+        Expr::Unary { operand, .. } => self.expression(operand),
         Expr::Binary { left, right, .. } => {
-            expression(left, visit);
-            expression(right, visit);
+            self.expression(left);
+            self.expression(right);
         }
-        Expr::Case { name, .. } => expression(name, visit),
-        Expr::Within { range, .. } => expression(range, visit),
+        Expr::Case { name, .. } => self.expression(name),
+        Expr::Within { range, .. } => self.expression(range),
         Expr::IsTest(test) => {
-            expression(&mut test.subject, visit);
-            match_pattern(&mut test.pattern.value, visit);
+            self.expression(&$($m)? test.subject);
+            self.match_pattern(&$($m)? test.pattern.value);
         }
-        Expr::Bind(binding) => self::binding(binding, visit),
+        Expr::Bind(binding) => self.binding(binding, span),
         Expr::Cast { value, target, .. } => {
-            expression(value, visit);
-            expression(target, visit);
+            self.expression(value);
+            self.expression(target);
         }
         Expr::FunctionType { parameters, result } => {
-            parameter_list(&mut parameters.value, visit);
+            self.parameter_list(&$($m)? parameters.value);
             if let Some(result) = result {
-                annotation(&mut result.value, visit);
+                self.annotation(&$($m)? result.value);
             }
         }
-        Expr::Group(inner) => expression(inner, visit),
-        Expr::Block(inner) => block(inner, visit),
+        Expr::Group(inner) => self.expression(inner),
+        Expr::Block(inner) => self.block(inner),
         Expr::Array(array) => {
-            for element in &mut array.elements {
-                expression(element, visit);
+            for label in &$($m)? array.labels {
+                if let Some(label) = label {
+                    self.leaf_name(label);
+                }
             }
-            if let Some(length) = &mut array.length {
-                expression(&mut length.value, visit);
+            for element in &$($m)? array.elements {
+                self.expression(element);
+            }
+            if let Some(length) = &$($m)? array.length {
+                self.expression(&$($m)? length.value);
             }
         }
         Expr::Sequence(sequence) => {
-            for element in &mut sequence.elements {
-                expression(element, visit);
+            for element in &$($m)? sequence.elements {
+                self.expression(element);
             }
         }
         Expr::Repeat(repeat) => {
-            expression(&mut repeat.value, visit);
-            expression(&mut repeat.length, visit);
+            self.expression(&$($m)? repeat.value);
+            self.expression(&$($m)? repeat.length);
         }
         Expr::Select(select) => {
-            expression(&mut select.base, visit);
-            expression(&mut select.index, visit);
-            if let Some(length) = &mut select.length {
-                expression(&mut length.value, visit);
+            self.expression(&$($m)? select.base);
+            self.expression(&$($m)? select.index);
+            if let Some(length) = &$($m)? select.length {
+                self.expression(&$($m)? length.value);
             }
         }
         Expr::NumericSelect(select) => {
-            expression(&mut select.base, visit);
-            expression(&mut select.index, visit);
+            self.expression(&$($m)? select.base);
+            self.expression(&$($m)? select.index);
         }
         Expr::Range { start, end, .. } => {
-            expression(start, visit);
-            expression(end, visit);
+            self.expression(start);
+            self.expression(end);
         }
-        Expr::Loop(looped) => match &mut **looped {
+        Expr::Loop(looped) => match &$($m)? **looped {
             LoopExpression::For {
+                binder,
                 iterable,
                 invariant,
                 body,
                 ..
             } => {
-                expression(iterable, visit);
+                self.leaf_name(binder);
+                self.expression(iterable);
                 if let Some(invariant) = invariant {
-                    expression(&mut invariant.condition, visit);
+                    self.expression(&$($m)? invariant.condition);
                 }
-                expression(body, visit);
+                self.expression(body);
             }
             LoopExpression::While {
                 condition,
@@ -317,34 +424,177 @@ fn expression<F: FnMut(&mut Expression)>(root: &mut Expression, visit: Visit<'_,
                 body,
                 ..
             } => {
-                expression(condition, visit);
+                self.expression(condition);
                 if let Some(invariant) = invariant {
-                    expression(&mut invariant.condition, visit);
+                    self.expression(&$($m)? invariant.condition);
                 }
-                expression(body, visit);
+                self.expression(body);
             }
         },
         Expr::Match(case) => {
-            expression(&mut case.subject, visit);
-            for arm in &mut case.arms.value {
-                match_pattern(&mut arm.value.pattern.value, visit);
-                if let Some(guard) = &mut arm.value.guard {
-                    expression(&mut guard.condition, visit);
+            self.leaf_when(case.when_keyword);
+            self.expression(&$($m)? case.subject);
+            for arm in &$($m)? case.arms.value {
+                    let outer = self.enter_arm(arm);
+                    self.match_pattern(&$($m)? arm.value.pattern.value);
+                    if let Some(guard) = &$($m)? arm.value.guard {
+                        self.expression(&$($m)? guard.condition);
+                    }
+                    self.expression(&$($m)? arm.value.body);
+                    self.leave(outer);
                 }
-                expression(&mut arm.value.body, visit);
             }
-        }
-        Expr::Conditional(case) => {
-            expression(&mut case.condition, visit);
-            expression(&mut case.then_branch, visit);
-            expression(&mut case.else_branch, visit);
+            Expr::Conditional(case) => {
+            self.leaf_when(case.when_keyword);
+            self.expression(&$($m)? case.condition);
+            self.expression(&$($m)? case.then_branch);
+            self.expression(&$($m)? case.else_branch);
         }
         Expr::Chain(chain) => {
-            for arm in &mut chain.arms {
-                expression(&mut arm.value.condition, visit);
-                expression(&mut arm.value.value, visit);
+            self.leaf_when(chain.when_keyword);
+            for arm in &$($m)? chain.arms {
+                self.expression(&$($m)? arm.value.condition);
+                self.expression(&$($m)? arm.value.value);
             }
-            expression(&mut chain.otherwise, visit);
+            self.expression(&$($m)? chain.otherwise);
         }
+    }
+            self.leave(outer);
+        }
+    };
+}
+
+struct Read<'a> {
+    spans: &'a SpanTable,
+    nodes: Vec<(SyntaxNode<'a>, Option<usize>)>,
+    parent: Option<usize>,
+}
+
+impl<'a> Read<'a> {
+    fn enter(&mut self, kind: SyntaxNodeKind<'a>, span: SpanId) -> Option<usize> {
+        let span = self.spans.get(span);
+        self.nodes.push((SyntaxNode { kind, span }, self.parent));
+        self.parent.replace(self.nodes.len() - 1)
+    }
+
+    fn leave(&mut self, outer: Option<usize>) {
+        self.parent = outer;
+    }
+
+    fn enter_expression(&mut self, node: &'a Expression) -> Option<usize> {
+        self.enter(SyntaxNodeKind::Expression(node), node.span_id)
+    }
+
+    fn enter_binding(&mut self, node: &'a Binding, span: SpanId) -> Option<usize> {
+        self.enter(SyntaxNodeKind::Binding(node), span)
+    }
+
+    fn enter_type(&mut self, node: &'a TypeDeclaration, span: SpanId) -> Option<usize> {
+        self.enter(SyntaxNodeKind::TypeDeclaration(node), span)
+    }
+
+    fn enter_statement(&mut self, node: &'a Spanned<Statement>) -> Option<usize> {
+        self.enter(SyntaxNodeKind::Statement(node), node.span_id)
+    }
+
+    fn enter_arm(&mut self, node: &'a Spanned<MatchArm>) -> Option<usize> {
+        self.enter(SyntaxNodeKind::MatchArm(node), node.span_id)
+    }
+
+    fn leaf(&mut self, kind: SyntaxNodeKind<'a>, span: SpanId) {
+        let outer = self.enter(kind, span);
+        self.leave(outer);
+    }
+
+    fn leaf_name(&mut self, name: &'a Name) {
+        self.leaf(SyntaxNodeKind::Name(&name.value), name.span_id);
+    }
+
+    /// The name an expression is, a node of its own inside it.
+    fn leaf_text(&mut self, name: &'a str, span: SpanId) {
+        self.leaf(SyntaxNodeKind::Name(name), span);
+    }
+
+    fn leaf_when(&mut self, span: SpanId) {
+        self.leaf(SyntaxNodeKind::WhenKeyword, span);
+    }
+
+    fn leaf_marker(&mut self, word: &'static str, span: SpanId) {
+        self.leaf(SyntaxNodeKind::Marker(word), span);
+    }
+
+    walk!();
+}
+
+struct Rewrite<'v, F>(&'v mut F);
+
+impl<'a, F: FnMut(&mut Expression)> Rewrite<'_, F> {
+    fn enter_expression(&mut self, node: &mut Expression) {
+        (self.0)(node);
+    }
+
+    fn enter_binding(&mut self, _: &mut Binding, _: SpanId) {}
+    fn enter_type(&mut self, _: &mut TypeDeclaration, _: SpanId) {}
+    fn enter_statement(&mut self, _: &mut Spanned<Statement>) {}
+    fn enter_arm(&mut self, _: &mut Spanned<MatchArm>) {}
+    fn leave(&mut self, _: ()) {}
+    fn leaf_name(&mut self, _: &mut Name) {}
+    fn leaf_text(&mut self, _: &mut str, _: SpanId) {}
+    fn leaf_when(&mut self, _: SpanId) {}
+    fn leaf_marker(&mut self, _: &'static str, _: SpanId) {}
+
+    walk!(mut);
+}
+
+impl SourceFile {
+    /// Every [`SyntaxNode`] of the file in source order, each paired with the index of the
+    /// nearest one holding it.
+    pub fn syntax_nodes(&self) -> Vec<(SyntaxNode<'_>, Option<usize>)> {
+        let mut read = Read {
+            spans: &self.span_table,
+            nodes: Vec::new(),
+            parent: None,
+        };
+        read.file(&self.items);
+        read.nodes
+    }
+
+    /// The deepest node touching the byte `offset`, last, after the nodes that hold it. Syntax
+    /// ending at `offset` counts before whitespace and at the end of the file, and an empty
+    /// recovery node wins at its own position.
+    pub fn nodes_at(&self, offset: usize) -> Vec<SyntaxNode<'_>> {
+        let nodes = self.syntax_nodes();
+        let end_touch = self
+            .text
+            .as_bytes()
+            .get(offset)
+            .is_none_or(u8::is_ascii_whitespace);
+        let mut depths: Vec<usize> = Vec::with_capacity(nodes.len());
+        let mut best: Option<(bool, usize, usize)> = None;
+        for (index, (node, parent)) in nodes.iter().enumerate() {
+            let depth = parent.map_or(0, |parent| depths[parent] + 1);
+            depths.push(depth);
+            let span = node.span;
+            let touches = span.contains(offset) || span.end() == offset;
+            let eligible = span.is_empty() || span.contains(offset) || end_touch;
+            let rank = (span.is_empty(), depth);
+            if touches && eligible && best.is_none_or(|(e, d, _)| rank > (e, d)) {
+                best = Some((span.is_empty(), depth, index));
+            }
+        }
+        let mut path = Vec::new();
+        let mut next = best.map(|(_, _, index)| index);
+        while let Some(index) = next {
+            path.push(nodes[index].0);
+            next = nodes[index].1;
+        }
+        path.reverse();
+        path
+    }
+
+    /// Calls `visit` on each expression, then walks into what the expression holds afterwards:
+    /// an expression `visit` replaces is walked as it now is.
+    pub fn visit_expressions_mut(&mut self, visit: &mut impl FnMut(&mut Expression)) {
+        Rewrite(visit).file(&mut self.items);
     }
 }

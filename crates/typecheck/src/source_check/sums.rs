@@ -4836,8 +4836,8 @@ pub(super) struct NumberSet {
 /// how many cases that level's union has.
 type CasePath = Vec<(usize, usize, usize)>;
 
-pub(super) const NUMBER_CASE: &str = "#number";
-pub(super) const NUMBER_SUFFIX: &str = ".#number";
+pub const NUMBER_CASE: &str = "#number";
+pub const NUMBER_SUFFIX: &str = ".#number";
 
 /// The layout of a number case: one unnamed field of the merged range, once it is known.
 fn number_schema(name: String, range: Option<SourceType>) -> CheckedSourceAggregate {

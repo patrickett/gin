@@ -1,4 +1,4 @@
-use diagnostic::code::{SymbolCode, TypeCode};
+use diagnostic::code::SourceCheckCode;
 use std::path::Path;
 
 use diagnostic::{Category, Diagnostic, DiagnosticCode, DiagnosticPathExt, Span};
@@ -21,17 +21,17 @@ fn normalize_diagnostic_path_makes_relative_paths_absolute() {
 
 #[test]
 fn builder_basics() {
-    let diag = Diagnostic::new(SymbolCode::Unknown, "test message")
+    let diag = Diagnostic::new(SourceCheckCode::Type, "test message")
         .with_arg("key", "val")
         .with_help("helpful text")
         .at_span(Span::new(5, 10));
 
     assert_eq!(
         diag.code,
-        DiagnosticCode::Type(TypeCode::Symbol(SymbolCode::Unknown))
+        DiagnosticCode::SourceCheck(SourceCheckCode::Type)
     );
-    assert_eq!(diag.error_code(), "type-unknown-symbol");
-    assert_eq!(diag.code.to_string(), "type-unknown-symbol");
+    assert_eq!(diag.error_code(), "source-check-type");
+    assert_eq!(diag.code.to_string(), "source-check-type");
     assert_eq!(diag.message, "test message");
     assert_eq!(diag.arg("key"), Some("val"));
     assert_eq!(diag.help.as_deref(), Some("helpful text"));
@@ -40,7 +40,7 @@ fn builder_basics() {
 
 #[test]
 fn with_category_sets_category() {
-    let diag = Diagnostic::new(TypeCode::Mismatch, "y").with_category(Category::Warn);
+    let diag = Diagnostic::new(SourceCheckCode::Type, "y").with_category(Category::Warn);
     assert_eq!(diag.category, Category::Warn);
 }
 
@@ -73,59 +73,9 @@ fn diagnostic_codes_have_unique_kebab_case_slugs() {
     }
 }
 
-#[test]
-fn nested_codes_keep_their_public_strings() {
-    use diagnostic::code::{ExpectedSyntaxCode, ImportCode, IntegerCode};
-
-    for (code, slug) in [
-        (
-            DiagnosticCode::from(IntegerCode::LiteralOutOfRange),
-            "type-integer-literal-out-of-range",
-        ),
-        (
-            DiagnosticCode::from(ExpectedSyntaxCode::Token),
-            "parse-expected-token",
-        ),
-        (
-            DiagnosticCode::from(ImportCode::ModuleNotFound),
-            "use-module-not-found",
-        ),
-    ] {
-        assert_eq!(code.slug(), slug);
-        assert_eq!(code.to_string(), slug);
-    }
-    assert_eq!(
-        IntegerCode::LiteralOutOfRange.to_string(),
-        "type-integer-literal-out-of-range"
-    );
-}
-
-#[test]
-fn prefixes_and_names_compose_through_parent_enums() {
-    use diagnostic::code::{Code, MemberCode, Prefix};
-
-    let member = MemberCode::ArgumentsRequired;
-    let parent = TypeCode::from(member);
-    let flaw = DiagnosticCode::from(parent);
-    assert_eq!(member.prefix(), "type");
-    assert_eq!(member.name(), "member-requires-arguments");
-    assert_eq!(flaw.prefix(), member.prefix());
-    assert_eq!(flaw.name(), member.name());
-    assert_eq!(flaw.to_string(), "type-member-requires-arguments");
-}
-
-#[test]
-fn legacy_codes_without_prefixes_have_no_leading_separator() {
-    use diagnostic::code::{CodegenCode, Prefix};
-
-    let code = DiagnosticCode::from(CodegenCode::SumPayloadArityMismatch);
-    assert_eq!(code.prefix(), "");
-    assert_eq!(code.to_string(), "sum-payload-arity-mismatch");
-    assert_eq!(DiagnosticCode::UnfilledHole.to_string(), "unfilled-hole");
-}
-
 mod category_from_code {
-    use diagnostic::code::{Code, LexCode, SourceCheckCode};
+    use super::SourceCheckCode;
+    use diagnostic::code::{Code, LexCode};
     use diagnostic::{Category, Diagnostic, DiagnosticCode};
 
     #[test]

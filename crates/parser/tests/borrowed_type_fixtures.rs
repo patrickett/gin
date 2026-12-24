@@ -1,7 +1,7 @@
 //! Small source-only slices, not claims that the complete legacy fixtures parse.
-use ast::{Annotation, Convention, Expr, Item, SyntaxNodeKind, TypeBody, TypePrefixKind};
+use ast::{Annotation, Convention, Expr, Item, TypeBody, TypePrefixKind};
 
-const BOX_STORAGE: &str = include_str!("../../test-fixtures/fixtures/box_storage_core_box.gin");
+const BOX_STORAGE: &str = include_str!("fixtures/box_storage_core_box.gin");
 
 #[test]
 fn box_storage_fixture_preserves_ordinary_parameter_conventions() {
@@ -48,11 +48,7 @@ fn box_storage_fixture_preserves_ordinary_parameter_conventions() {
             }
         );
         assert_eq!(file.span_table.get(convention.span_id), keyword);
-        for offset in keyword.start()..keyword.end() {
-            let hit = file.node_at_offset(offset).unwrap();
-            assert!(matches!(hit.node.kind, SyntaxNodeKind::Convention(_)));
-            assert_eq!(hit.node.span, keyword);
-        }
+        assert_eq!(keyword.start(), source.find('(').unwrap() + "(value ".len());
     }
 }
 
@@ -81,7 +77,7 @@ fn codegen_alias_snippets_preserve_written_borrowed_types() {
             file.span_table.get(expression.span_id).extract(source),
             format!("ref {target}")
         );
-        check_keyword_role(&file, source.find("ref").unwrap(), false);
+        assert_keyword(&file, borrowed.keyword.span_id, source.find("ref").unwrap());
     }
 }
 
@@ -120,29 +116,34 @@ fn ownership_grouped_header_preserves_distinct_keyword_roles() {
                 .extract(source),
             "}"
         );
-        for delimiter in [group.value.open, group.value.close.unwrap()] {
-            let span = file.span_table.get(delimiter);
-            let hit = file.node_at_offset(span.start()).unwrap();
-            assert_eq!(hit.node.span, span);
-            assert!(matches!(hit.node.kind, SyntaxNodeKind::GroupDelimiter(_)));
-            assert!(hit.ancestors.iter().any(|ancestor| {
-                matches!(ancestor.kind, SyntaxNodeKind::GroupPath(_))
-                    && ancestor.span == file.span_table.get(group.span_id)
-            }));
-        }
-        let component = &group.value.components[0];
-        let span = file.span_table.get(component.span_id);
-        let hit = file.node_at_offset(span.start()).unwrap();
-        assert_eq!(hit.node.span, span);
-        assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("r")));
+        let whole = file.span_table.get(group.span_id);
+        assert_eq!(file.span_table.get(group.value.open).start(), whole.start());
+        assert_eq!(
+            file.span_table.get(group.value.close.unwrap()).end(),
+            whole.end()
+        );
+        let span = file.span_table.get(group.value.components[0].span_id);
+        assert_eq!(span.extract(source), "r");
+        assert_eq!(span.start(), whole.start() + 1);
+    }
+    let groups: Vec<_> = source.match_indices('{').map(|(at, _)| at).collect();
+    assert_eq!(groups.len(), 2);
+    for (group, offset) in [
+        convention.value.group.as_ref().unwrap(),
+        borrowed.group.as_ref().unwrap(),
+    ]
+    .into_iter()
+    .zip(groups)
+    {
+        assert_eq!(file.span_table.get(group.span_id).start(), offset);
     }
     let offsets: Vec<_> = source
         .match_indices("ref")
         .map(|(offset, _)| offset)
         .collect();
     assert_eq!(offsets.len(), 2);
-    check_keyword_role(&file, offsets[0], true);
-    check_keyword_role(&file, offsets[1], false);
+    assert_keyword(&file, convention.value.keyword.span_id, offsets[0]);
+    assert_keyword(&file, borrowed.keyword.span_id, offsets[1]);
 }
 
 #[test]
@@ -161,28 +162,40 @@ fn header_only_wrapper_preserves_nested_borrowed_types() {
     let Annotation::Expression(expression) = &parameter.annotation.as_ref().unwrap().value else {
         panic!("expected parameter annotation");
     };
-    assert!(matches!(&expression.value, Expr::PrefixedType(value)
-            if value.keyword.value == TypePrefixKind::Mut));
-    for (index, (offset, _)) in source.match_indices("ref").enumerate() {
-        check_keyword_role(&file, offset, index == 0);
-    }
-    for (offset, _) in source.match_indices("mut") {
-        check_keyword_role(&file, offset, false);
-    }
+    let Expr::PrefixedType(inner) = &expression.value else {
+        panic!("expected nested prefix");
+    };
+    assert_eq!(inner.keyword.value, TypePrefixKind::Mut);
+    let Annotation::Expression(result) = &binding.annotation.as_ref().unwrap().value else {
+        panic!("expected return annotation");
+    };
+    let Expr::PrefixedType(outer) = &result.value else {
+        panic!("expected borrowed result");
+    };
+    assert_eq!(outer.keyword.value, TypePrefixKind::Ref);
+    let Expr::Call { arguments, .. } = &outer.target.value else {
+        panic!("expected type call");
+    };
+    let ast::Argument::Positional(argument) = &arguments.value[0].value else {
+        panic!("expected positional type argument");
+    };
+    let Expr::PrefixedType(argument) = &argument.value else {
+        panic!("expected borrowed argument");
+    };
+    assert_eq!(argument.keyword.value, TypePrefixKind::Mut);
+    let refs: Vec<_> = source.match_indices("ref").map(|(at, _)| at).collect();
+    let muts: Vec<_> = source.match_indices("mut").map(|(at, _)| at).collect();
+    assert_eq!((refs.len(), muts.len()), (2, 2));
+    let convention = parameter.convention.as_ref().unwrap();
+    assert_keyword(&file, convention.value.keyword.span_id, refs[0]);
+    assert_keyword(&file, outer.keyword.span_id, refs[1]);
+    assert_keyword(&file, inner.keyword.span_id, muts[0]);
+    assert_keyword(&file, argument.keyword.span_id, muts[1]);
 }
 
-fn check_keyword_role(file: &ast::SourceFile, start: usize, convention: bool) {
-    for offset in start..start + 3 {
-        let hit = file.node_at_offset(offset).unwrap();
-        assert_eq!(hit.node.span.start(), start);
-        assert_eq!(hit.node.span.end(), start + 3);
-        if convention {
-            assert!(matches!(hit.node.kind, SyntaxNodeKind::Convention(_)));
-        } else {
-            assert!(matches!(
-                hit.node.kind,
-                SyntaxNodeKind::TypePrefixKeyword(_)
-            ));
-        }
-    }
+fn assert_keyword(file: &ast::SourceFile, keyword: ast::SpanId, start: usize) {
+    let span = file.span_table.get(keyword);
+    assert_eq!(span.start(), start);
+    assert_eq!(span.end(), start + 3);
+    assert_eq!(span.extract(&file.text), &file.text[start..start + 3]);
 }

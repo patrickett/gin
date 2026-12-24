@@ -16,7 +16,7 @@ fn local_runtime_named_definition_builds_and_runs_without_runtime_injection() {
         let executable = directory.path().join(format!("program-{profile}"));
         let compilation = Command::new(env!("CARGO_BIN_EXE_ginc"))
             .args(["--emit", "exe", "--profile", profile, "--target"])
-            .arg(test_fixtures::host_target_triple())
+            .arg(flask::Triple::host().to_string())
             .arg("--output")
             .arg(&executable)
             .arg(directory.path())

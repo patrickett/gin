@@ -32,71 +32,137 @@ use super::*;
 /// The largest size or alignment a type parameter's query may be.
 const UNKNOWN_MAX: i64 = 1 << 62;
 
-impl<'a> Checker<'a> {
-    /// `(size, alignment)` of a type with no parameters left to find, or `None` when this
-    /// checker does not define the layout of its kind.
-    pub(super) fn layout_of(&mut self, ty: SourceType) -> Result<Option<(I256, I256)>> {
-        self.charge(4)?;
-        match ty {
-            SourceType::Unit => Ok(Some((I256::ZERO, I256::ONE))),
-            SourceType::Integer { lower, upper } => {
-                let bytes = I256::from(bytes_for(lower, upper));
-                Ok(Some((bytes, bytes)))
-            }
-            SourceType::Aggregate { id } => {
-                let instance = self.module.instances[id as usize].clone();
-                let schema = instance.schema();
-                if let Some((lower, upper)) = self.domain_bounds_of(ty) {
-                    return self.layout_of(SourceType::Integer { lower, upper });
-                }
-                let fields: Vec<SourceType> = self.module.layouts[schema]
-                    .schema
-                    .fields
-                    .iter()
-                    .map(|field| field.ty)
-                    .collect();
-                let mut placed = Vec::with_capacity(fields.len());
-                for field in fields {
-                    let field = self.substitute(field, &instance.arguments)?;
-                    let Some((size, alignment)) = self.layout_of(field)? else {
-                        return Ok(None);
-                    };
-                    let (Some(size), Some(alignment)) = (size.to_u64(), alignment.to_u64()) else {
-                        return Ok(None);
-                    };
-                    placed.push((size, alignment));
-                }
-                let record = place_fields(&placed);
-                Ok(Some((
-                    I256::from(record.size),
-                    I256::from(record.alignment),
-                )))
-            }
-            SourceType::Sum { .. } => Ok(self
-                .sum_layout_of(ty)?
-                .map(|sum| (I256::from(sum.size), I256::from(sum.alignment)))),
-            _ => Ok(None),
-        }
+/// How deep sums and records may nest inside one layout.
+const LAYOUT_DEPTH_MAX: usize = 32;
+
+/// What a nominal type is made of.
+enum Nominal {
+    /// A domain: the number it holds.
+    Number(SourceType),
+    /// A record: its fields, with the instance's arguments.
+    Fields(Vec<SourceType>),
+}
+
+/// Where the layout walk reads types from: the module being checked, or an instantiated file.
+trait Types {
+    type Stop;
+
+    /// Accounts for one more type visited.
+    fn visit(&mut self) -> std::result::Result<(), Self::Stop> {
+        Ok(())
     }
 
-    /// The memory layout of the sum `ty`, or `None` when a member's layout is not defined.
-    pub(super) fn sum_layout_of(&mut self, ty: SourceType) -> Result<Option<SumMemoryLayout>> {
-        Ok(self.sum_members_of(ty)?.map(|members| sum_layout(&members)))
-    }
+    /// What the aggregate `ty` is made of, when this source defines it.
+    fn nominal(&mut self, ty: SourceType) -> std::result::Result<Option<Nominal>, Self::Stop>;
 
-    /// The shape and value of each member of the sum `ty`, or `None` when a member's layout is
-    /// not defined.
-    fn sum_members_of(
+    /// The members of the sum `ty` in the order its layout numbers them, each with the value it
+    /// stands for, if it has one.
+    fn members(
         &mut self,
         ty: SourceType,
-    ) -> Result<Option<Vec<(Shape, Option<MemberTag>)>>> {
+    ) -> std::result::Result<Option<Vec<(SourceType, Option<MemberTag>)>>, Self::Stop>;
+}
+
+/// What layout needs of `ty`: its size and alignment, and where its numbers' ranges are. `None`
+/// where no layout is defined (arrays).
+fn shape<T: Types>(
+    types: &mut T,
+    ty: SourceType,
+    depth: usize,
+) -> std::result::Result<Option<Shape>, T::Stop> {
+    types.visit()?;
+    if depth > LAYOUT_DEPTH_MAX {
+        return Ok(None);
+    }
+    Ok(match ty {
+        SourceType::Unit => Some(Shape::Opaque {
+            size: 0,
+            alignment: 1,
+        }),
+        SourceType::Integer { lower, upper } => Some(Shape::number(lower, upper)),
+        SourceType::Aggregate { .. } => match types.nominal(ty)? {
+            None => None,
+            Some(Nominal::Number(number)) => shape(types, number, depth + 1)?,
+            Some(Nominal::Fields(fields)) => shapes(types, &fields, depth + 1)?.map(Shape::Record),
+        },
+        SourceType::Sum { .. } => {
+            placed_members(types, ty, depth + 1)?.map(|members| union_shape(&members))
+        }
+        _ => None,
+    })
+}
+
+fn shapes<T: Types>(
+    types: &mut T,
+    of: &[SourceType],
+    depth: usize,
+) -> std::result::Result<Option<Vec<Shape>>, T::Stop> {
+    let mut shapes = Vec::with_capacity(of.len());
+    for &ty in of {
+        let Some(found) = shape(types, ty, depth)? else {
+            return Ok(None);
+        };
+        shapes.push(found);
+    }
+    Ok(Some(shapes))
+}
+
+/// The shape and value of each member of the sum `ty`, or `None` when a member's layout is not
+/// defined.
+fn placed_members<T: Types>(
+    types: &mut T,
+    ty: SourceType,
+    depth: usize,
+) -> std::result::Result<Option<Vec<(Shape, Option<MemberTag>)>>, T::Stop> {
+    let Some(members) = types.members(ty)? else {
+        return Ok(None);
+    };
+    let mut placed = Vec::with_capacity(members.len());
+    for (member, tag) in members {
+        let Some(found) = shape(types, member, depth)? else {
+            return Ok(None);
+        };
+        placed.push((found, tag));
+    }
+    Ok(Some(placed))
+}
+
+impl Types for Checker<'_> {
+    type Stop = SourceCheckError;
+
+    fn visit(&mut self) -> Result<()> {
+        self.charge(4)
+    }
+
+    fn nominal(&mut self, ty: SourceType) -> Result<Option<Nominal>> {
+        if let Some((lower, upper)) = self.domain_bounds_of(ty) {
+            return Ok(Some(Nominal::Number(SourceType::Integer { lower, upper })));
+        }
+        let SourceType::Aggregate { id } = ty else {
+            return Ok(None);
+        };
+        let instance = self.module.instances[id as usize].clone();
+        let declared: Vec<SourceType> = self.module.layouts[instance.schema()]
+            .schema
+            .fields
+            .iter()
+            .map(|field| field.ty)
+            .collect();
+        let mut fields = Vec::with_capacity(declared.len());
+        for field in declared {
+            fields.push(self.substitute(field, &instance.arguments)?);
+        }
+        Ok(Some(Nominal::Fields(fields)))
+    }
+
+    fn members(&mut self, ty: SourceType) -> Result<Option<Vec<(SourceType, Option<MemberTag>)>>> {
         let SourceType::Sum { id } = ty else {
             return Ok(None);
         };
         let arguments = self.module.instances[id as usize].arguments.clone();
         let members = self.recorded_variants(ty);
         self.charge(members.len() + 1)?;
-        let mut placed = Vec::with_capacity(members.len());
+        let mut tagged = Vec::with_capacity(members.len());
         for member in members {
             // A member of a generic sum not yet made with this instance's arguments (`.Full(element)`
             // of `Slot(Small)`) is made with them now; a concrete one is unchanged.
@@ -105,50 +171,82 @@ impl<'a> Checker<'a> {
             } else {
                 self.substitute(member, &arguments)?
             };
-            let Some(shape) = self.shape_of(member)? else {
-                return Ok(None);
-            };
-            placed.push((shape, self.member_tag(member)));
+            tagged.push((member, self.member_tag(member)));
         }
-        Ok(Some(placed))
+        Ok(Some(tagged))
+    }
+}
+
+/// An instantiated file, which holds every type it needs already made.
+struct FileTypes<'a>(&'a CheckedSourceFile);
+
+impl Types for FileTypes<'_> {
+    type Stop = std::convert::Infallible;
+
+    fn nominal(&mut self, ty: SourceType) -> std::result::Result<Option<Nominal>, Self::Stop> {
+        Ok(file_nominal(self.0, ty))
     }
 
-    /// What layout needs of `ty`: its size and alignment, and where its numbers' ranges are.
-    fn shape_of(&mut self, ty: SourceType) -> Result<Option<Shape>> {
-        self.charge(4)?;
-        match ty {
-            SourceType::Integer { lower, upper } => Ok(Some(Shape::number(lower, upper))),
-            SourceType::Aggregate { id } => {
-                if let Some((lower, upper)) = self.domain_bounds_of(ty) {
-                    return Ok(Some(Shape::number(lower, upper)));
-                }
-                let instance = self.module.instances[id as usize].clone();
-                let fields: Vec<SourceType> = self.module.layouts[instance.schema()]
-                    .schema
-                    .fields
-                    .iter()
-                    .map(|field| field.ty)
-                    .collect();
-                let mut shapes = Vec::with_capacity(fields.len());
-                for field in fields {
-                    let field = self.substitute(field, &instance.arguments)?;
-                    let Some(shape) = self.shape_of(field)? else {
-                        return Ok(None);
-                    };
-                    shapes.push(shape);
-                }
-                Ok(Some(Shape::Record(shapes)))
-            }
-            SourceType::Sum { .. } => Ok(self
-                .sum_members_of(ty)?
-                .map(|members| union_shape(&members))),
-            _ => Ok(self.layout_of(ty)?.and_then(|(size, alignment)| {
-                Some(Shape::Opaque {
-                    size: size.to_u64()?,
-                    alignment: alignment.to_u64()?,
-                })
-            })),
-        }
+    fn members(
+        &mut self,
+        ty: SourceType,
+    ) -> std::result::Result<Option<Vec<(SourceType, Option<MemberTag>)>>, Self::Stop> {
+        Ok(sum_members_in_file(self.0, ty).map(|members| {
+            members
+                .into_iter()
+                .map(|member| (member, file_member_tag(self.0, member)))
+                .collect()
+        }))
+    }
+}
+
+fn file_aggregate(
+    file: &CheckedSourceFile,
+    ty: SourceType,
+) -> Option<(&CheckedSourceAggregate, &[SourceType])> {
+    let SourceType::Aggregate { id } = ty else {
+        return None;
+    };
+    let instance = file.instances.get(id as usize)?;
+    let CheckedSourceInstanceHead::Nominal { schema } = instance.head else {
+        return None;
+    };
+    Some((file.aggregates.get(schema as usize)?, &instance.arguments))
+}
+
+fn file_nominal(file: &CheckedSourceFile, ty: SourceType) -> Option<Nominal> {
+    let (aggregate, arguments) = file_aggregate(file, ty)?;
+    let made = |ty: SourceType| substitute_in_file(file, ty, arguments);
+    if aggregate.kind == AggregateKind::Domain {
+        return Some(Nominal::Number(made(aggregate.fields.first()?.ty)?));
+    }
+    let fields = aggregate.fields.iter().map(|field| made(field.ty));
+    Some(Nominal::Fields(fields.collect::<Option<_>>()?))
+}
+
+fn file_member_tag(file: &CheckedSourceFile, member: SourceType) -> Option<MemberTag> {
+    match file_aggregate(file, member)?.0.discriminant {
+        Some(Discriminant::Integer(value)) => Some(MemberTag::Value(value)),
+        _ => None,
+    }
+}
+
+/// The result of a walk that cannot stop early.
+fn found<T>(walked: std::result::Result<T, std::convert::Infallible>) -> T {
+    match walked {
+        Ok(value) => value,
+        Err(never) => match never {},
+    }
+}
+
+impl Checker<'_> {
+    /// `(size, alignment)` of a type with no parameters left to find, or `None` when this
+    /// checker does not define the layout of its kind.
+    pub(super) fn layout_of(&mut self, ty: SourceType) -> Result<Option<(I256, I256)>> {
+        Ok(shape(self, ty, 0)?.map(|shape| {
+            let (size, alignment) = shape.place();
+            (I256::from(size), I256::from(alignment))
+        }))
     }
 
     /// The integer value a member stands for, if it has one: one written (`.Fine = 0`), or the
@@ -205,34 +303,10 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// `(size, alignment)` in bytes of a type of an instantiated file, by the same rule as
-/// `layout_of`: a domain takes the fewest whole bytes its range needs, a record as
-/// [`record_layout_in_file`], a sum as [`sum_layout_in_file`]. `None` where the checker defines
-/// no layout (arrays).
+/// `(size, alignment)` in bytes of a type of an instantiated file, by the same rule as the
+/// checker's. `None` where no layout is defined.
 pub fn layout_in_file(file: &CheckedSourceFile, ty: SourceType) -> Option<(u64, u64)> {
-    match ty {
-        SourceType::Unit => Some((0, 1)),
-        SourceType::Integer { lower, upper } => {
-            let bytes = u64::from(bytes_for(lower, upper));
-            Some((bytes, bytes))
-        }
-        SourceType::Aggregate { id } => {
-            let CheckedSourceInstanceHead::Nominal { schema } =
-                file.instances.get(id as usize)?.head
-            else {
-                return None;
-            };
-            let aggregate = file.aggregates.get(schema as usize)?;
-            if aggregate.kind == AggregateKind::Domain {
-                let arguments = &file.instances.get(id as usize)?.arguments;
-                let number = substitute_in_file(file, aggregate.fields.first()?.ty, arguments)?;
-                return layout_in_file(file, number);
-            }
-            record_layout_in_file(file, ty).map(|record| (record.size, record.alignment))
-        }
-        SourceType::Sum { .. } => sum_layout_in_file(file, ty).map(|sum| (sum.size, sum.alignment)),
-        _ => None,
-    }
+    Some(found(shape(&mut FileTypes(file), ty, 0))?.place())
 }
 
 /// Where each field of the record `ty` of an instantiated file sits, in the order the record
@@ -241,30 +315,21 @@ pub fn record_layout_in_file(
     file: &CheckedSourceFile,
     ty: SourceType,
 ) -> Option<RecordMemoryLayout> {
-    let SourceType::Aggregate { id } = ty else {
-        return None;
-    };
-    let CheckedSourceInstanceHead::Nominal { schema } = file.instances.get(id as usize)?.head
-    else {
-        return None;
-    };
-    let arguments = &file.instances.get(id as usize)?.arguments;
-    let aggregate = file.aggregates.get(schema as usize)?;
-    if aggregate.kind != AggregateKind::Record {
+    if file_aggregate(file, ty)?.0.kind != AggregateKind::Record {
         return None;
     }
-    let placed: Option<Vec<(u64, u64)>> = aggregate
-        .fields
-        .iter()
-        .map(|field| layout_in_file(file, substitute_in_file(file, field.ty, arguments)?))
-        .collect();
-    Some(place_fields(&placed?))
+    let Some(Nominal::Fields(fields)) = file_nominal(file, ty) else {
+        return None;
+    };
+    let fields = found(shapes(&mut FileTypes(file), &fields, 1))?;
+    Some(Shape::record(&fields))
 }
 
-/// The memory layout of the sum `ty` of an instantiated file, by the same rule as the checker's;
-/// `None` when `ty` is not a sum, is not instantiated, or a member's layout is not defined.
+/// The memory layout of the sum `ty` of an instantiated file; `None` when `ty` is not a sum, is
+/// not instantiated, or a member's layout is not defined.
 pub fn sum_layout_in_file(file: &CheckedSourceFile, ty: SourceType) -> Option<SumMemoryLayout> {
-    Some(sum_layout(&file_sum_placed(file, ty, 0)?))
+    let members = found(placed_members(&mut FileTypes(file), ty, 0))?;
+    Some(sum_layout(&members))
 }
 
 /// The members of the sum `ty` of an instantiated file, in the order its layout numbers them:
@@ -274,36 +339,6 @@ pub fn sum_members_in_file(file: &CheckedSourceFile, ty: SourceType) -> Option<V
     file_sum_members(file, ty, &mut members, 0)?;
     Some(members)
 }
-
-/// [`Checker::sum_members_of`] for a sum of an instantiated file.
-fn file_sum_placed(
-    file: &CheckedSourceFile,
-    ty: SourceType,
-    depth: usize,
-) -> Option<Vec<(Shape, Option<MemberTag>)>> {
-    let mut members = Vec::new();
-    file_sum_members(file, ty, &mut members, depth)?;
-    let mut placed = Vec::with_capacity(members.len());
-    for member in members {
-        let tag = match member {
-            SourceType::Aggregate { id } => match file.instances.get(id as usize)?.head {
-                CheckedSourceInstanceHead::Nominal { schema } => {
-                    match &file.aggregates.get(schema as usize)?.discriminant {
-                        Some(Discriminant::Integer(value)) => Some(MemberTag::Value(*value)),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            },
-            _ => None,
-        };
-        placed.push((shape_in_file(file, member, depth + 1)?, tag));
-    }
-    Some(placed)
-}
-
-/// How deep sums and records may nest inside one layout.
-const LAYOUT_DEPTH_MAX: usize = 32;
 
 /// The members of the sum `ty`, a member that is itself a sum standing for its own members.
 fn file_sum_members(
@@ -373,39 +408,6 @@ fn substitute_in_file(
         SourceType::Aggregate { .. } => SourceType::Aggregate { id: found },
         _ => SourceType::Sum { id: found },
     })
-}
-
-/// [`Checker::shape_of`] for a type of an instantiated file.
-fn shape_in_file(file: &CheckedSourceFile, ty: SourceType, depth: usize) -> Option<Shape> {
-    if depth > LAYOUT_DEPTH_MAX {
-        return None;
-    }
-    match ty {
-        SourceType::Integer { lower, upper } => Some(Shape::number(lower, upper)),
-        SourceType::Aggregate { id } => {
-            let CheckedSourceInstanceHead::Nominal { schema } =
-                file.instances.get(id as usize)?.head
-            else {
-                return None;
-            };
-            let arguments = &file.instances.get(id as usize)?.arguments;
-            let aggregate = file.aggregates.get(schema as usize)?;
-            let field = |ty: SourceType| substitute_in_file(file, ty, arguments);
-            if aggregate.kind == AggregateKind::Domain {
-                return shape_in_file(file, field(aggregate.fields.first()?.ty)?, depth + 1);
-            }
-            let mut shapes = Vec::with_capacity(aggregate.fields.len());
-            for declared in &aggregate.fields {
-                shapes.push(shape_in_file(file, field(declared.ty)?, depth + 1)?);
-            }
-            Some(Shape::Record(shapes))
-        }
-        SourceType::Sum { .. } => Some(union_shape(&file_sum_placed(file, ty, depth + 1)?)),
-        _ => {
-            let (size, alignment) = layout_in_file(file, ty)?;
-            Some(Shape::Opaque { size, alignment })
-        }
-    }
 }
 
 /// How the members of a sum are told apart in memory.

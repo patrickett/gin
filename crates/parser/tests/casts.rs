@@ -1,5 +1,6 @@
 use ast::{
-    Annotation, BinaryOperator, Expr, Expression, Item, SourceFile, SyntaxNodeKind, TypePrefixKind,
+    Annotation, BinaryOperator, Expr, Expression, Item, SourceFile, Statement, SyntaxNodeKind,
+    TypeBody, TypeMember, TypePrefixKind,
 };
 use parser::{ParseFailure, ParseLimit, ParseLimits, ParseOptions};
 
@@ -15,6 +16,21 @@ fn cast(expression: &Expression) -> (&Expression, &Expression) {
         panic!("cast: {expression:?}");
     };
     (value, target)
+}
+
+/// A top-level `later` binding named exactly where the source writes it.
+fn assert_later_survives(file: &SourceFile) {
+    let offset = file.text.find("later").unwrap();
+    assert!(
+        file.items
+            .iter()
+            .any(|item| matches!(&item.value, Item::Binding(binding)
+            if binding.name.value == "later"
+                && file.span_table.get(binding.name.span_id).start() == offset
+                && file.span_table.get(binding.name.span_id).extract(&file.text) == "later")),
+        "{}",
+        file.text
+    );
 }
 
 #[test]
@@ -39,11 +55,19 @@ fn library_pointer_annotations_and_raw_casts_are_source_syntax_not_authority() {
     assert_eq!(callee.value, Expr::Name("Pointer".into()));
     assert_eq!(arguments.value.len(), 1);
     assert_eq!(binding.result_binder.as_ref().unwrap().value, "result");
-    let keyword = source.find("as Outer").unwrap();
-    let hit = file.node_at_offset(keyword).unwrap();
-    assert!(matches!(hit.node.kind, SyntaxNodeKind::AsKeyword));
-    assert_eq!(hit.node.span.extract(source), "as");
-    assert_eq!(hit.declarations[0].name, "convert");
+    let Expr::Block(block) = &value(&file).value else {
+        panic!("body");
+    };
+    let Statement::Return(returned) = &block.statements[0].value else {
+        panic!("return");
+    };
+    let Expr::Cast { as_keyword, .. } = &returned.value.as_ref().unwrap().value else {
+        panic!("cast");
+    };
+    let keyword = file.span_table.get(*as_keyword);
+    assert_eq!(keyword.start(), source.find("as Outer").unwrap());
+    assert_eq!(keyword.extract(source), "as");
+    assert_eq!(binding.name.value, "convert");
 }
 
 #[test]
@@ -125,14 +149,7 @@ fn cast_syntax_does_not_enable_other_value_operations_or_leak_type_context() {
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors(), "{source}");
         assert!(parser::parse_strict(&source).is_err(), "{source}");
-        let hit = output
-            .file
-            .node_at_offset(source.find("later").unwrap())
-            .unwrap();
-        assert!(
-            matches!(hit.node.kind, SyntaxNodeKind::Name("later")),
-            "{source}"
-        );
+        assert_later_survives(&output.file);
     }
 }
 
@@ -147,24 +164,24 @@ fn missing_cast_targets_retain_missing_nodes_and_later_declarations() {
         let source = format!("{source}\nlater: 2\n");
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors(), "{source}");
-        let hit = output
-            .file
-            .node_at_offset(source.find("later").unwrap())
-            .unwrap();
-        assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("later")));
+        assert_later_survives(&output.file);
         let insertion = source.find('\n').unwrap();
         let offset = if source.as_bytes()[insertion - 1] == b')' {
             source.find([',', ')']).unwrap()
         } else {
             insertion
         };
-        let hit = output.file.node_at_offset(offset).unwrap();
         assert!(
-            matches!(hit.node.kind,
-            SyntaxNodeKind::Expression(expression) if expression.value == Expr::Missing),
-            "{source}: {hit:?}"
+            output
+                .file
+                .syntax_nodes()
+                .iter()
+                .any(|(node, _)| matches!(node.kind,
+                SyntaxNodeKind::Expression(expression) if expression.value == Expr::Missing)
+                    && node.span.start() == offset
+                    && node.span.is_empty()),
+            "{source}"
         );
-        assert!(hit.node.span.is_empty());
     }
 }
 
@@ -173,13 +190,23 @@ fn unfinished_calls_do_not_swallow_borrow_annotated_declarations() {
     let source = "Holder has\n    broken: f(\n    field ref Outer\n)\n    next Int\nlater: 2\n";
     let output = parser::parse(source).unwrap();
     assert!(output.has_errors());
-    let hit = output
-        .file
-        .node_at_offset(source.find("field").unwrap())
-        .unwrap();
-    assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("field")));
-    let owners: Vec<_> = hit.declarations.iter().map(|entry| entry.name).collect();
-    assert_eq!(owners, ["Holder", "field"]);
+    let Item::Type(holder) = &output.file.items[0].value else {
+        panic!("type");
+    };
+    assert_eq!(holder.name.value, "Holder");
+    let TypeBody::Has(members) = &holder.body.value else {
+        panic!("members");
+    };
+    let field = members
+        .iter()
+        .find_map(|member| match &member.value {
+            TypeMember::Binding(binding) if binding.name.value == "field" => Some(binding),
+            _ => None,
+        })
+        .expect("`field` is a member of `Holder`");
+    let name = output.file.span_table.get(field.name.span_id);
+    assert_eq!(name.start(), source.find("field").unwrap());
+    assert_eq!(name.extract(source), "field");
 }
 
 #[test]
@@ -193,18 +220,10 @@ fn malformed_cast_and_prefix_combinations_make_bounded_progress() {
                 for diagnostic in &output.diagnostics {
                     assert!(source.get(diagnostic.span.to_range()).is_some());
                 }
-                for offset in 0..=source.len() {
-                    let hit = output.file.node_at_offset(offset).unwrap();
-                    assert!(source.get(hit.node.span.to_range()).is_some());
+                for (node, _) in output.file.syntax_nodes() {
+                    assert!(source.get(node.span.to_range()).is_some());
                 }
-                let hit = output
-                    .file
-                    .node_at_offset(source.find("later").unwrap())
-                    .unwrap();
-                assert!(
-                    matches!(hit.node.kind, SyntaxNodeKind::Name("later")),
-                    "{source}"
-                );
+                assert_later_survives(&output.file);
             }
         }
     }
@@ -314,10 +333,15 @@ fn unchecked(expression: &Expression) -> &Expression {
 fn unchecked_written_as_a_call_parses_as_a_query_call() {
     let file = parser::parse_strict("raw: #unchecked(address as Byte)\n").unwrap();
     cast(unchecked(value(&file)));
-    let hit = file
-        .node_at_offset(file.text.find("unchecked").unwrap())
-        .unwrap();
-    assert_eq!(hit.node.span.extract(&file.text), "unchecked");
+    let Expr::Call { callee, .. } = &value(&file).value else {
+        panic!("call");
+    };
+    let Expr::Query { name, .. } = &callee.value else {
+        panic!("query");
+    };
+    let written = file.span_table.get(name.span_id);
+    assert_eq!(written.start(), file.text.find("unchecked").unwrap());
+    assert_eq!(written.extract(&file.text), "unchecked");
 
     // A marker inside a call argument stays with its own operation.
     let file = parser::parse_strict("p: f(#unchecked(a as Byte), b)\n").unwrap();

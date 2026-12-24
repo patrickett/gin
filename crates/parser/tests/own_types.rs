@@ -3,13 +3,69 @@ use ast::{
     SourceFile, SyntaxNodeKind, TypeBody, TypeMember, TypePrefixKind,
 };
 
+/// Names of the bindings and types whose source contains `span`, outermost first.
+fn owners(file: &ast::SourceFile, span: ast::Span) -> Vec<&str> {
+    file.syntax_nodes()
+        .into_iter()
+        .filter(|(node, _)| node.span.start() <= span.start() && span.end() <= node.span.end())
+        .filter_map(|(node, _)| match node.kind {
+            SyntaxNodeKind::Binding(binding) => Some(binding.name.value.as_str()),
+            SyntaxNodeKind::TypeDeclaration(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn assert_written(file: &ast::SourceFile, span: ast::SpanId, text: &str, start: usize) {
+    let span = file.span_table.get(span);
+    assert_eq!(span.extract(&file.text), text);
+    assert_eq!(span.start(), start);
+}
+
+fn assert_binding_at_first(file: &ast::SourceFile, name: &str) {
+    let start = file.text.find(name).unwrap();
+    assert!(
+        file.syntax_nodes().iter().any(|(node, _)| matches!(
+            node.kind,
+            SyntaxNodeKind::Binding(binding) if binding.name.value == name
+                && file.span_table.get(binding.name.span_id).start() == start
+                && file.span_table.get(binding.name.span_id).extract(&file.text) == name
+        )),
+        "{}",
+        file.text
+    );
+}
+
+fn assert_missing_at(file: &ast::SourceFile, offset: usize) {
+    assert!(
+        file.syntax_nodes().iter().any(|(node, _)| matches!(
+            node.kind,
+            SyntaxNodeKind::Expression(expression) if expression.value == Expr::Missing
+                && node.span.start() == offset
+                && node.span.end() == offset
+        )),
+        "{}",
+        file.text
+    );
+}
+
+fn item_names(file: &ast::SourceFile) -> Vec<&str> {
+    file.items
+        .iter()
+        .filter_map(|item| match &item.value {
+            Item::Binding(binding) => Some(binding.name.value.as_str()),
+            Item::Type(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn own_is_a_type_prefix_in_aliases_without_initialization_inference() {
     let source = "StorageOf(element) is own element\n";
     let file = parser::parse_strict(source).expect("a written owning-storage type");
     assert_eq!(file.text.as_ref(), source);
-    let names: Vec<_> = file.declaration_outline().map(|entry| entry.name).collect();
-    assert_eq!(names, ["StorageOf"]);
+    assert_eq!(item_names(&file), ["StorageOf"]);
     let Item::Type(declaration) = &file.items[0].value else {
         panic!("type alias");
     };
@@ -108,22 +164,18 @@ fn fields_and_storage_types_keep_own_separate_from_header_conventions() {
             .value,
         TypePrefixKind::Own
     );
-    check_field_and_parameter_queries(&file, source);
-}
-
-fn check_field_and_parameter_queries(file: &SourceFile, source: &str) {
-    let hit = file
-        .node_at_offset(source.find("own element").unwrap())
-        .unwrap();
-    assert!(
-        matches!(hit.node.kind, SyntaxNodeKind::TypePrefixKeyword(keyword)
-        if keyword.value == TypePrefixKind::Own)
+    assert_written(
+        &file,
+        type_prefix(expression_annotation(address)).keyword.span_id,
+        "own",
+        source.find("own element").unwrap(),
     );
-    let hit = file
-        .node_at_offset(source.find("own Item").unwrap())
-        .unwrap();
-    assert!(matches!(hit.node.kind, SyntaxNodeKind::Convention(keyword)
-        if keyword.value == Convention::Own));
+    assert_written(
+        &file,
+        ordinary.convention.as_ref().unwrap().value.keyword.span_id,
+        "own",
+        source.find("own Item").unwrap(),
+    );
 }
 
 #[test]
@@ -190,16 +242,9 @@ fn incomplete_own_types_keep_missing_targets_and_declaration_owners() {
     ] {
         let output = parser::parse(source).unwrap();
         assert!(output.has_errors());
-        let hit = output.file.node_at_offset(source.len()).unwrap();
-        assert!(
-            matches!(
-                hit.node.kind,
-                SyntaxNodeKind::Expression(expression) if expression.value == Expr::Missing
-            ),
-            "{source}: {hit:?}"
-        );
-        assert_eq!(hit.node.span.start(), source.len());
-        assert_eq!(hit.declarations.last().unwrap().name, owner);
+        assert_missing_at(&output.file, source.len());
+        let end = ast::Span::new(source.len(), source.len());
+        assert_eq!(*owners(&output.file, end).last().unwrap(), owner);
     }
     let source = "take(storage own own, next Item): return next\nlater := 2\n";
     let output = parser::parse(source).unwrap();
@@ -229,34 +274,30 @@ fn owning_prefix_groups_diagnose_but_retain_source_structure() {
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors());
         assert!(parser::parse_strict(&source).is_err());
-        let hit = output
+        let offset = source.rfind("own").unwrap();
+        let prefix = output
             .file
-            .node_at_offset(source.rfind("own").unwrap())
-            .unwrap();
-        assert!(
-            matches!(hit.node.kind, SyntaxNodeKind::TypePrefixKeyword(keyword)
-            if keyword.value == TypePrefixKind::Own)
-        );
-        let prefix = hit
-            .ancestors
-            .iter()
-            .find_map(|node| match node.kind {
+            .syntax_nodes()
+            .into_iter()
+            .find_map(|(node, _)| match node.kind {
                 SyntaxNodeKind::Expression(expression) => match &expression.value {
-                    Expr::PrefixedType(prefix) => Some(prefix),
+                    Expr::PrefixedType(prefix)
+                        if output.file.span_table.get(prefix.keyword.span_id).start() == offset =>
+                    {
+                        Some(prefix)
+                    }
                     _ => None,
                 },
                 _ => None,
             })
-            .unwrap();
+            .expect(&source);
+        assert_eq!(prefix.keyword.value, TypePrefixKind::Own);
+        assert_written(&output.file, prefix.keyword.span_id, "own", offset);
         assert_eq!(prefix.target.value, Expr::Name("Item".into()));
         let group = prefix.group.as_ref().unwrap();
         assert_eq!(group.value.components[0].value, "origin");
         assert!(group.value.close.is_some());
-        let later = output
-            .file
-            .node_at_offset(source.find("later").unwrap())
-            .unwrap();
-        assert!(matches!(later.node.kind, SyntaxNodeKind::Name("later")));
+        assert_binding_at_first(&output.file, "later");
     }
 }
 
@@ -280,14 +321,7 @@ fn own_does_not_expand_value_predicate_or_domain_syntax() {
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors(), "{source}");
         assert!(parser::parse_strict(&source).is_err(), "{source}");
-        let hit = output
-            .file
-            .node_at_offset(source.find("later").unwrap())
-            .unwrap();
-        assert!(
-            matches!(hit.node.kind, SyntaxNodeKind::Name("later")),
-            "{source}: {hit:?}"
-        );
+        assert_binding_at_first(&output.file, "later");
     }
 }
 
@@ -309,10 +343,5 @@ fn owning_type_parameters_and_local_declarations_keep_their_layout() {
     let source = "broken := f(\nnext own Item: value\nlast := 2\n)\n";
     let output = parser::parse(source).unwrap();
     assert!(output.has_errors());
-    let names: Vec<_> = output
-        .file
-        .declaration_outline()
-        .map(|entry| entry.name)
-        .collect();
-    assert_eq!(names, ["broken", "next", "last"]);
+    assert_eq!(item_names(&output.file), ["broken", "next", "last"]);
 }

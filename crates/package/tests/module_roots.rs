@@ -38,12 +38,12 @@ fn segments(parts: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn modules_are_found_in_sorted_order_skipping_target_hidden_and_package_folders() {
+fn modules_are_found_in_sorted_order_skipping_hidden_and_package_folders() {
     let (_root, package) = package(&[
         ("b/x.gin", ONE),
         ("a/y.gin", ONE),
         ("a/deeper/z.gin", ONE),
-        ("target/debug/skip.gin", ONE),
+        ("target/t.gin", ONE),
         (".hidden/skip.gin", ONE),
         ("empty/readme.txt", "not source"),
         (
@@ -59,7 +59,8 @@ fn modules_are_found_in_sorted_order_skipping_target_hidden_and_package_folders(
         [
             segments(&["a"]),
             segments(&["a", "deeper"]),
-            segments(&["b"])
+            segments(&["b"]),
+            segments(&["target"])
         ]
     );
     assert!(!package.has_sources_at(&[]));

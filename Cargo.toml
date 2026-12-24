@@ -22,7 +22,6 @@ default-members = [
 members = [
     "crates/compiler-profile",
     "editors/tree-sitter-gin",
-    "crates/test-fixtures",
     "tools/begin",
     "crates/flask",
     "crates/ast",
@@ -40,7 +39,6 @@ members = [
     "crates/typecheck",
     "crates/analysis",
     "crates/lower",
-    "crates/interface",
     "crates/interface-codec",
 ]
 resolver = "3"
@@ -73,9 +71,7 @@ span = { path = "crates/span" }
 diagnostic = { path = "crates/diagnostic" }
 backend = { path = "crates/backend" }
 ginfmt = { path = "tools/ginfmt" }
-interface = { path = "crates/interface" }
 interface-codec = { path = "crates/interface-codec" }
-test-fixtures = { path = "crates/test-fixtures" }
 thiserror = "2.0.11"
 dirs = "6"
 sha2 = "0.10"

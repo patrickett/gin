@@ -3,6 +3,7 @@
 //! An action is offered only when its edit leaves text that still parses; anything the edit
 //! would break is left to the author.
 
+use ginfmt::INDENT;
 use std::collections::HashMap;
 
 use ast::SyntaxNodeKind;
@@ -178,19 +179,17 @@ fn includes(wanted: &CodeActionKind, kind: &CodeActionKind) -> bool {
 /// the chain would not parse where the conditional is (inside brackets, say).
 pub fn nested_when_to_chain(text: &str, offset: usize) -> Option<(usize, usize, String)> {
     let file = parser::parse_strict(text).ok()?;
-    let found = file.node_at_offset(offset)?;
-    let (outer, span) = found
-        .ancestors
-        .iter()
-        .chain(std::iter::once(&found.node))
-        .find_map(|node| match node.kind {
-            SyntaxNodeKind::Conditional(case)
-                if matches!(case.else_branch.value, Expr::Conditional(_)) =>
-            {
-                Some((case, node.span))
-            }
-            _ => None,
-        })?;
+    let (outer, span) = file.syntax_nodes().iter().find_map(|(node, _)| {
+        let SyntaxNodeKind::Expression(expression) = node.kind else {
+            return None;
+        };
+        let Expr::Conditional(case) = &expression.value else {
+            return None;
+        };
+        let around = node.span.start() <= offset && offset <= node.span.end();
+        (around && matches!(case.else_branch.value, Expr::Conditional(_)))
+            .then_some((case.as_ref(), node.span))
+    })?;
     let leaves = file.leaves()?;
     let node = leaves.within(span);
     if leaves.has_comment_within(node.clone()) {
@@ -237,13 +236,11 @@ pub fn nested_when_to_chain(text: &str, offset: usize) -> Option<(usize, usize, 
         .then_some((start, end, edit.text))
 }
 
-const INDENT: usize = 4;
-
 fn is_chain_at(file: &SourceFile, start: usize, arms: usize) -> bool {
-    file.node_at_offset(start).is_some_and(|found| {
-        found.ancestors.iter().chain(std::iter::once(&found.node)).any(|node| {
-            matches!(node.kind, SyntaxNodeKind::Chain(chain) if node.span.start() == start && chain.arms.len() == arms)
-        })
+    file.syntax_nodes().iter().any(|(node, _)| {
+        node.span.start() == start
+            && matches!(node.kind, SyntaxNodeKind::Expression(expression)
+                if matches!(&expression.value, Expr::Chain(chain) if chain.arms.len() == arms))
     })
 }
 

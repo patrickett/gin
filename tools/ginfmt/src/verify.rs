@@ -122,7 +122,9 @@ pub fn check_semantics(before: &SourceFile, after: &SourceFile) -> Result<(), St
 fn token_stream_without_comments(file: &SourceFile) -> Vec<String> {
     file.tokens
         .iter()
-        .filter(|t| t.kind != TokenKind::Newline && t.kind != TokenKind::Comma && !is_comment(t.kind))
+        .filter(|t| {
+            t.kind != TokenKind::Newline && t.kind != TokenKind::Comma && !is_comment(t.kind)
+        })
         .map(|t| spelling(file, t))
         .collect()
 }

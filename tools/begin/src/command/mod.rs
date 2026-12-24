@@ -7,7 +7,6 @@ use crate::command::{
     init::begin_init,
     new::{NewArgs, begin_new},
     run::begin_run,
-    version::{VersionCommand, version},
 };
 use clap::*;
 use flask::FlaskConfig;
@@ -39,7 +38,6 @@ mod init;
 mod new;
 mod registry;
 mod run;
-mod version;
 
 #[derive(Subcommand, Debug)]
 pub enum BeginCommand {
@@ -65,7 +63,7 @@ pub enum BeginCommand {
     Build {
         path: Option<PathBuf>,
         watch: Option<bool>,
-        /// Show compilation phase durations and cache outcome.
+        /// Show compilation phase durations.
         #[arg(long)]
         timings: bool,
         /// Build optimized code.
@@ -119,9 +117,6 @@ pub enum BeginCommand {
         #[arg(long)]
         allow_network: bool,
     },
-
-    #[command(subcommand, alias = "v")]
-    Version(VersionCommand),
     // TODO: begin info {pkg}
     //     - list info for the package
     //     - optionally show dependencies
@@ -138,7 +133,6 @@ impl BeginCommand {
                 | BeginCommand::Init
                 | BeginCommand::New(_)
                 | BeginCommand::Format
-                | BeginCommand::Version(_)
                 | BeginCommand::Update { .. }
                 | BeginCommand::Fetch { .. }
         )
@@ -178,7 +172,6 @@ impl BeginCommand {
             }
             BeginCommand::Init => begin_init(),
             BeginCommand::New(args) => begin_new(args.clone()),
-            BeginCommand::Version(cmd) => version(cmd),
             BeginCommand::Update { .. } | BeginCommand::Fetch { .. } => {
                 let update = matches!(self, BeginCommand::Update { .. });
                 let offline = matches!(self, BeginCommand::Fetch { offline: true });
@@ -254,7 +247,6 @@ impl BeginCommand {
             | BeginCommand::Init
             | BeginCommand::New(_)
             | BeginCommand::Format
-            | BeginCommand::Version(_)
             | BeginCommand::Update { .. }
             | BeginCommand::Fetch { .. } => {
                 unreachable!("commands without preloaded config are dispatched in `run`")

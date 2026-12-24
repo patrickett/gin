@@ -185,25 +185,10 @@ impl<'a> Checker<'a> {
     }
 
     fn schema_operator_syntax(&mut self, operator: &Spanned<BinaryOperator>) -> Result<()> {
-        let text = match operator.value {
-            BinaryOperator::Add => "+",
-            BinaryOperator::Subtract => "-",
-            BinaryOperator::Multiply => "*",
-            BinaryOperator::Divide => "/",
-            BinaryOperator::Remainder => "%",
-            BinaryOperator::Equal => "=",
-            BinaryOperator::Less => "<",
-            BinaryOperator::LessOrEqual => "<=",
-            BinaryOperator::Greater => ">",
-            BinaryOperator::GreaterOrEqual => ">=",
-            BinaryOperator::BitAnd => "&",
-            BinaryOperator::BitOr => "|",
-            BinaryOperator::BitXor => "^",
-            BinaryOperator::ShiftLeft => "<<",
-            BinaryOperator::ShiftRight => ">>",
-            BinaryOperator::And => return self.keyword(operator.span_id, "and"),
-            BinaryOperator::Or => return self.keyword(operator.span_id, "or"),
-        };
+        let text = operator.value.symbol();
+        if matches!(operator.value, BinaryOperator::And | BinaryOperator::Or) {
+            return self.keyword(operator.span_id, text);
+        }
         self.token(operator.span_id, text)
     }
 

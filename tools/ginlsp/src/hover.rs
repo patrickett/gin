@@ -20,7 +20,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use crate::analysis::{package_root, without_flawed};
 use crate::at::{Marker, doc_comment, marker_at, named_at, when_at, written};
 use crate::position::LineIndex;
 
@@ -154,15 +153,23 @@ fn variant(syntax: &SourceFile, arm: &Expression) -> Option<Variant> {
 
 impl HoverState {
     pub fn new(file: &str, text: &str) -> Self {
-        let original = check_text(file, text);
+        let mut original = check_text(file, text);
         let syntax = parser::parse(text).ok().map(|output| output.file);
         let decls = syntax.as_ref().map(declarations).unwrap_or_default();
         let unions = syntax
             .as_ref()
             .map(|s| unions(s, &decls))
             .unwrap_or_default();
-        let blanked = (original.module.is_none() && !original.decls.is_empty())
-            .then(|| without_flawed(file, text, &original));
+        let blanked = original.recovered.take().map(|(source, module)| Checked {
+            file: file.to_owned(),
+            source,
+            decls: original.decls.clone(),
+            flaws: Vec::new(),
+            warnings: Vec::new(),
+            module: Some(module),
+            recovered: None,
+            holes: Vec::new(),
+        });
         let inspections = inspection_cache(blanked.as_ref().unwrap_or(&original), &decls);
         Self {
             original,
@@ -250,7 +257,7 @@ fn module_path(file: &Path) -> String {
         file.file_stem()
             .map_or_else(|| "main".to_owned(), |s| s.to_string_lossy().into_owned())
     };
-    let Some(root) = package_root(file) else {
+    let Some(root) = flask::FlaskConfig::package_root(file) else {
         return stem();
     };
     let name = ::package::Package::open(&root).map_or_else(
@@ -292,12 +299,10 @@ fn in_comment(syntax: &SourceFile, offset: usize) -> bool {
 }
 
 fn in_string(syntax: &SourceFile, offset: usize) -> bool {
-    syntax.node_at_offset(offset).is_some_and(|found| {
-        std::iter::once(found.node).chain(found.ancestors).any(|node| {
-            matches!(node.kind, SyntaxNodeKind::Expression(e) if matches!(e.value(), Expr::Literal(LiteralKind::String)))
-                && node.span.start() < offset
-                && offset < node.span.end()
-        })
+    syntax.syntax_nodes().iter().any(|(node, _)| {
+        matches!(node.kind, SyntaxNodeKind::Expression(e) if matches!(e.value(), Expr::Literal(LiteralKind::String)))
+            && node.span.start() < offset
+            && offset < node.span.end()
     })
 }
 

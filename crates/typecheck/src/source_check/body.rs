@@ -86,18 +86,7 @@ impl CheckedArithmetic {
 
     /// The source spelling of the operator.
     pub fn symbol(self) -> &'static str {
-        match self {
-            Self::Add => "+",
-            Self::Subtract => "-",
-            Self::Multiply => "*",
-            Self::Divide => "/",
-            Self::Remainder => "%",
-            Self::BitAnd => "&",
-            Self::BitOr => "|",
-            Self::BitXor => "^",
-            Self::ShiftLeft => "<<",
-            Self::ShiftRight => ">>",
-        }
+        self.binary().symbol()
     }
 
     /// The source operator, which [`eval::exact_binary`] defines.

@@ -238,19 +238,11 @@ impl Package {
     pub fn has_sources_at(&self, segments: &[String]) -> bool {
         let mut directory = self.root.clone();
         directory.extend(segments);
-        std::fs::read_dir(directory).is_ok_and(|entries| {
-            entries.filter_map(Result::ok).any(|entry| {
-                let path = entry.path();
-                path.is_file()
-                    && path
-                        .extension()
-                        .is_some_and(|ext| ext == crate::SOURCE_EXTENSION)
-            })
-        })
+        crate::source_files(&directory).is_ok_and(|files| !files.is_empty())
     }
 
     /// Every folder module below the root that has `.gin` files, in sorted order, as folder
-    /// segments. Folders named `target`, hidden folders and folders with a manifest of their
+    /// segments. Hidden folders and folders with a manifest of their
     /// own, which are packages such as a dependency kept inside this one, are not modules. At
     /// most `max` are returned; more is an error.
     pub fn module_segments(&self, max: u32) -> Result<Vec<Vec<String>>, GraphError> {
@@ -281,7 +273,6 @@ impl Package {
                 let path = entry.path();
                 if path.is_dir()
                     && !name.starts_with('.')
-                    && name != "target"
                     && !path.join(flask::MANIFEST_NAME).is_file()
                 {
                     children.push(name);

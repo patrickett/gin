@@ -6,8 +6,9 @@ fn unresolved_runtime_symbol_is_not_synthesized() {
     let object = directory.path().join("runtime caller.o");
     let executable = directory.path().join("runtime caller");
     let compiler = NativeCompiler::default();
-    let (emitted, diagnostics) = compiler.native_from_mlir_text(
-        r#"module {
+    let (emitted, diagnostics) = compiler.native_from_mlir_texts(
+        &[(
+            r#"module {
             func.func private @runtime_print_int(i64) -> i64
             func.func @main() -> i32 {
                 %value = arith.constant 17 : i64
@@ -16,14 +17,17 @@ fn unresolved_runtime_symbol_is_not_synthesized() {
                 return %status : i32
             }
         }"#,
-        &object,
+            &object,
+        )],
         Profile::Debug,
+        false,
         None,
     );
     assert!(emitted, "{diagnostics:?}");
     assert!(object.is_file());
 
-    let (linked, diagnostics) = NativeCompiler::link_executable(&object, &executable, None);
+    let (linked, diagnostics) =
+        NativeCompiler::link_executables(&[&object], &executable, None, None);
     assert!(!linked, "an unresolved runtime symbol must fail to link");
     assert!(!diagnostics.is_empty());
     let message = format!("{diagnostics:?}");
@@ -37,8 +41,9 @@ fn self_contained_main_links_and_runs() {
     let object = directory.path().join("standalone main.o");
     let executable = directory.path().join("standalone main");
     let compiler = NativeCompiler::default();
-    let (emitted, diagnostics) = compiler.native_from_mlir_text(
-        r#"module {
+    let (emitted, diagnostics) = compiler.native_from_mlir_texts(
+        &[(
+            r#"module {
             llvm.linker_options ["-lSystem"]
             func.func private @exit(i32)
             func.func @main() -> i32 {
@@ -47,8 +52,10 @@ fn self_contained_main_links_and_runs() {
                 return %status : i32
             }
         }"#,
-        &object,
+            &object,
+        )],
         Profile::Debug,
+        false,
         None,
     );
     assert!(emitted, "{diagnostics:?}");

@@ -6,6 +6,25 @@ use ast::{
     SyntaxNodeKind,
 };
 
+fn assert_declares(file: &SourceFile, name: &str, offset: usize) {
+    assert!(
+        file.items
+            .iter()
+            .any(|item| matches!(&item.value, Item::Binding(binding)
+        if written(file, binding.name.span_id) == (offset, name)))
+    );
+}
+fn missing_at(file: &SourceFile, offset: usize) -> bool {
+    file.syntax_nodes().iter().any(|(node, _)| {
+        matches!(node.kind, SyntaxNodeKind::Expression(expression)
+            if expression.value == Expr::Missing)
+            && node.span.to_range() == (offset..offset)
+    })
+}
+fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
+    (file.span_table.get(span).start(), text(file, span))
+}
+
 fn claims(file: &SourceFile, item: usize) -> Vec<&ast::Expression> {
     let Item::Binding(binding) = &file.items[item].value else {
         panic!("source binding");
@@ -89,21 +108,26 @@ fn claim_keyword_and_expressions_keep_written_order_and_owners() {
         "    return inner(value)\n",
     );
     let file = parser::parse_strict(source).unwrap();
-    for (offset, expected) in source
-        .match_indices("where")
-        .zip([vec!["outer"], vec!["outer", "inner"]])
-    {
-        let hit = file.node_at_offset(offset.0).unwrap();
-        assert!(matches!(hit.node.kind, SyntaxNodeKind::WhereKeyword));
-        assert_eq!(format!("{:?}", hit.node.kind), "WhereKeyword");
-        assert!(
-            hit.ancestors
-                .iter()
-                .any(|node| matches!(node.kind, SyntaxNodeKind::Contract(_)))
-        );
-        let owners: Vec<_> = hit.declarations.iter().map(|owner| owner.name).collect();
-        assert_eq!(owners, expected);
-    }
+    let Item::Binding(outer) = &file.items[0].value else {
+        panic!("outer");
+    };
+    let Expr::Block(body) = &outer.value.as_ref().unwrap().expression.value else {
+        panic!("body");
+    };
+    let Statement::Binding(inner) = &body.statements[0].value else {
+        panic!("inner");
+    };
+    assert_eq!([&outer.name.value, &inner.name.value], ["outer", "inner"]);
+    let keywords: Vec<_> = [outer, inner]
+        .iter()
+        .map(|binding| {
+            written(
+                &file,
+                binding.contract.as_ref().unwrap().value.where_keyword,
+            )
+        })
+        .collect();
+    assert_eq!(keywords, source.match_indices("where").collect::<Vec<_>>());
 }
 
 #[test]
@@ -115,14 +139,7 @@ fn missing_claims_recover_without_dropping_where_or_absorbing_a_later_item() {
             panic!("binding");
         };
         assert!(binding.contract.is_some(), "{source}");
-        let hit = output.file.node_at_offset(source.len()).unwrap();
-        assert!(
-            matches!(hit.node.kind, SyntaxNodeKind::Expression(expression)
-            if expression.value == Expr::Missing),
-            "{source}"
-        );
-        assert_eq!(hit.node.span.start(), source.len());
-        assert_eq!(hit.node.span.end(), source.len());
+        assert!(missing_at(&output.file, source.len()), "{source}");
     }
     let source = "main Int where\nlater := 2\n";
     let output = parser::parse(source).unwrap();
@@ -131,11 +148,7 @@ fn missing_claims_recover_without_dropping_where_or_absorbing_a_later_item() {
         panic!("binding");
     };
     assert!(binding.contract.is_some());
-    let hit = output
-        .file
-        .node_at_offset(source.find("later").unwrap())
-        .unwrap();
-    assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("later")));
+    assert_declares(&output.file, "later", source.find("later").unwrap());
 }
 
 #[test]
@@ -149,14 +162,7 @@ fn unsupported_proof_and_outcome_forms_fail_closed_in_this_slice() {
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors(), "{source}");
         assert!(parser::parse_strict(&source).is_err(), "{source}");
-        let hit = output
-            .file
-            .node_at_offset(source.find("later").unwrap())
-            .unwrap();
-        assert!(
-            matches!(hit.node.kind, SyntaxNodeKind::Name("later")),
-            "{source}"
-        );
+        assert_declares(&output.file, "later", source.find("later").unwrap());
     }
 }
 

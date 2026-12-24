@@ -76,9 +76,16 @@ pub(super) fn collect<'a>(file: &SourceFile, nodes: &Nodes<'a>) -> Vec<Local<'a>
                     pattern(variant, Span::new(start, node.span.end()), &mut locals);
                 }
             }
-            Kind::Loop(LoopExpression::For {
-                binder, iterable, ..
-            }) => {
+            Kind::Expression(expression) => {
+                let Expr::Loop(looped) = &expression.value else {
+                    continue;
+                };
+                let LoopExpression::For {
+                    binder, iterable, ..
+                } = looped.as_ref()
+                else {
+                    continue;
+                };
                 let start = file.span_table.get(iterable.span_id).end();
                 locals.push(Local {
                     name: &binder.value,

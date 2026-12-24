@@ -23,6 +23,7 @@ mod constants;
 mod contracts;
 mod declarations;
 mod diagnostics;
+mod display;
 mod drain_loops;
 mod element_writes;
 mod eval;
@@ -64,6 +65,8 @@ mod skipped_arms;
 mod state;
 mod summaries;
 mod sums;
+pub use display::show_type;
+pub use sums::{NUMBER_CASE, NUMBER_SUFFIX};
 mod symbols;
 #[cfg(test)]
 mod tests;
@@ -1016,15 +1019,14 @@ impl<'a> Checker<'a> {
     }
 
     fn comparison(&mut self, operator: &Spanned<BinaryOperator>) -> Result<()> {
-        let expected = match operator.value {
-            BinaryOperator::Equal => "=",
-            BinaryOperator::Less => "<",
-            BinaryOperator::LessOrEqual => "<=",
-            BinaryOperator::Greater => ">",
-            BinaryOperator::GreaterOrEqual => ">=",
-            BinaryOperator::And => "and",
-            _ => return Err(SourceCheckError::Unsupported),
-        };
+        use BinaryOperator as B;
+        if !matches!(
+            operator.value,
+            B::Equal | B::Less | B::LessOrEqual | B::Greater | B::GreaterOrEqual | B::And
+        ) {
+            return Err(SourceCheckError::Unsupported);
+        }
+        let expected = operator.value.symbol();
         self.token(operator.span_id, expected)
     }
 

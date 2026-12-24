@@ -1,8 +1,35 @@
 //! Source representation only: none of these assertions establish checked ownership or privacy.
 use ast::{
-    Annotation, Argument, DeclarationKind, DomainBase, Expr, Item, RefinementPredicate, Statement,
-    SyntaxNodeKind, TypeBody, TypeMember,
+    Annotation, Argument, Binding, DomainBase, Expr, Item, RefinementPredicate, SourceFile, SpanId,
+    Statement, TypeBody, TypeMember,
 };
+
+fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
+    let span = file.span_table.get(span);
+    (span.start(), span.extract(&file.text))
+}
+fn body(binding: &Binding) -> &[ast::Spanned<Statement>] {
+    let Expr::Block(block) = &binding.value.as_ref().unwrap().expression.value else {
+        panic!("body");
+    };
+    &block.statements
+}
+fn local(statement: &ast::Spanned<Statement>) -> &Binding {
+    let Statement::Binding(binding) = &statement.value else {
+        panic!("local binding");
+    };
+    binding
+}
+fn outline(file: &SourceFile) -> Vec<&str> {
+    file.items
+        .iter()
+        .filter_map(|item| match &item.value {
+            Item::Binding(binding) => Some(binding.name.value.as_str()),
+            Item::Type(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
 
 const WINDOW: &str = concat!(
     "--- hé 🦀\n",
@@ -37,7 +64,7 @@ fn actual_window_and_unrelated_names_retain_raw_source_roles() {
             .replace("element", "content"),
     ] {
         let file = parser::parse_strict(&source).unwrap();
-        assert_eq!(file.declaration_outline().count(), 4);
+        assert_eq!(outline(&file).len(), 4);
         let Item::Type(declaration) = &file.items[0].value else {
             panic!("aggregate");
         };
@@ -88,29 +115,20 @@ fn actual_window_and_unrelated_names_retain_raw_source_roles() {
                 .as_ref()
                 .unwrap();
             assert_eq!(fields.binders.value.len(), 3);
+            let item_span = file.span_table.get(item.span_id);
             for binder in &fields.binders.value {
                 let span = file.span_table.get(binder.span_id);
-                let hit = file.node_at_offset(span.start()).unwrap();
-                assert!(matches!(hit.node.kind, SyntaxNodeKind::PatternBinder(_)));
-                assert_eq!(hit.node.span, span);
-                assert_eq!(
-                    hit.declarations.last().unwrap().kind,
-                    DeclarationKind::PatternBinder
-                );
-                assert_eq!(hit.declarations.last().unwrap().name, binder.value);
-                assert_eq!(hit.declarations[0].name, function.name.value);
+                assert_eq!(span.extract(&source), binder.value);
+                assert!(item_span.to_range().contains(&span.start()));
             }
-            for delimiter in [fields.open, fields.close] {
-                let span = file.span_table.get(delimiter);
-                let hit = file.node_at_offset(span.start()).unwrap();
-                assert!(matches!(hit.node.kind, SyntaxNodeKind::PatternDelimiter(_)));
-                assert_eq!(hit.node.span, span);
+            for (delimiter, spelling) in [(fields.open, "("), (fields.close, ")")] {
+                assert_eq!(written(&file, delimiter).1, spelling);
             }
-            assert_eq!(file.span_table.get(pattern.keyword).extract(&source), "is");
-            let rhs_span = file.span_table.get(pattern.value.span_id);
-            let hit = file.node_at_offset(rhs_span.start()).unwrap();
-            assert!(matches!(hit.node.kind, SyntaxNodeKind::Name(_)));
-            assert_eq!(hit.declarations.len(), 1);
+            assert_eq!(written(&file, pattern.keyword).1, "is");
+            let Expr::Name(subject) = &pattern.value.value else {
+                panic!("named subject");
+            };
+            assert_eq!(written(&file, pattern.value.span_id).1, subject);
         }
         let Item::Binding(make) = &file.items[1].value else {
             panic!("constructor body");
@@ -138,8 +156,8 @@ fn every_utf8_edit_prefix_and_modified_delimiter_remains_queryable() {
     for end in (0..=WINDOW.len()).filter(|end| WINDOW.is_char_boundary(*end)) {
         let source = &WINDOW[..end];
         let output = parser::parse(source).unwrap();
-        for offset in (0..=source.len()).filter(|offset| source.is_char_boundary(*offset)) {
-            assert!(output.file.node_at_offset(offset).is_some());
+        for (node, _) in output.file.syntax_nodes() {
+            assert!(source.get(node.span.to_range()).is_some());
         }
     }
     for source in [
@@ -154,15 +172,10 @@ fn every_utf8_edit_prefix_and_modified_delimiter_remains_queryable() {
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors());
         assert!(parser::parse_strict(&source).is_err());
-        for offset in (0..=source.len()).filter(|offset| source.is_char_boundary(*offset)) {
-            assert!(output.file.node_at_offset(offset).is_some());
+        for (node, _) in output.file.syntax_nodes() {
+            assert!(source.get(node.span.to_range()).is_some());
         }
-        assert!(
-            output
-                .file
-                .declaration_outline()
-                .any(|item| item.name == "take_window")
-        );
+        assert!(outline(&output.file).contains(&"take_window"));
     }
 }
 
@@ -179,37 +192,29 @@ fn sequential_patterns_in_nested_bodies_keep_local_ancestry_and_source_order() {
         "later := 1\n",
     );
     let file = parser::parse_strict(source).unwrap();
+    assert_eq!(outline(&file), ["outer", "later"]);
+    let Item::Binding(outer) = &file.items[0].value else {
+        panic!("outer");
+    };
+    let inner = local(&body(outer)[0]);
+    assert_eq!([&outer.name.value, &inner.name.value], ["outer", "inner"]);
+    let case = |statement: &ast::Spanned<Statement>| {
+        let Statement::Destructure(pattern) = &statement.value else {
+            panic!("pattern");
+        };
+        pattern.pattern.value.case().unwrap().clone()
+    };
+    let envelope = case(&body(inner)[1]);
     assert_eq!(
-        file.declaration_outline()
-            .map(|entry| entry.name)
-            .collect::<Vec<_>>(),
-        ["outer", "later"]
+        written(&file, envelope.constructor.span_id),
+        (source.find("Envelope").unwrap(), "Envelope")
     );
-    let hit = file
-        .node_at_offset(source.find("Envelope").unwrap())
-        .unwrap();
-    assert_eq!(
-        hit.declarations
-            .iter()
-            .map(|entry| entry.name)
-            .collect::<Vec<_>>(),
-        ["outer", "inner"]
-    );
+    let binder = &envelope.fields.as_ref().unwrap().binders.value[0];
     let offset = source.find("Envelope(payload)").unwrap() + "Envelope(".len();
-    let hit = file.node_at_offset(offset).unwrap();
+    assert_eq!(written(&file, binder.span_id), (offset, "payload"));
+    let marker = case(&body(outer)[1]);
     assert_eq!(
-        hit.declarations
-            .iter()
-            .map(|entry| entry.name)
-            .collect::<Vec<_>>(),
-        ["outer", "inner", "payload"]
-    );
-    let hit = file.node_at_offset(source.find("Marker").unwrap()).unwrap();
-    assert_eq!(
-        hit.declarations
-            .iter()
-            .map(|entry| entry.name)
-            .collect::<Vec<_>>(),
-        ["outer"]
+        written(&file, marker.constructor.span_id),
+        (source.find("Marker").unwrap(), "Marker")
     );
 }

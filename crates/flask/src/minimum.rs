@@ -19,11 +19,6 @@ pub struct MinimumRequirement {
 }
 
 impl MinimumRequirement {
-    pub fn from_legacy(alias: &str, text: &str) -> Result<Self, ResolutionError> {
-        let requirement =
-            semver::VersionReq::parse(text).map_err(|e| ResolutionError(e.to_string()))?;
-        legacy_minimum(alias, &requirement)
-    }
     pub fn parse(alias: &str, text: &str) -> Result<Self, ResolutionError> {
         let (name, version) = text.split_once('@').unwrap_or((alias, text));
         let requirement = Self {
@@ -58,19 +53,6 @@ impl MinimumRequirement {
         } else {
             format!("{}@{}", self.name, self.version)
         }
-    }
-}
-
-impl PackageResolution {
-    pub fn minimum_key(&self, requirement: &MinimumRequirement) -> Option<&String> {
-        let prefix = format!("{}@{}.", requirement.name, requirement.version.major);
-        self.packages
-            .range(prefix.clone()..)
-            .next()
-            .filter(|(key, package)| {
-                key.starts_with(&prefix) && package.version >= requirement.version
-            })
-            .map(|(key, _)| key)
     }
 }
 
@@ -237,7 +219,7 @@ impl Registry {
     }
 }
 
-pub(crate) fn legacy_minimum(
+fn legacy_minimum(
     name: &str,
     requirement: &semver::VersionReq,
 ) -> Result<MinimumRequirement, ResolutionError> {

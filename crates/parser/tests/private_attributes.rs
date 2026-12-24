@@ -1,4 +1,9 @@
-use ast::{FieldAttribute, Item, SyntaxNodeKind, TypeBody, TypeMember};
+use ast::{FieldAttribute, Item, SourceFile, SpanId, TypeBody, TypeMember};
+
+fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
+    let span = file.span_table.get(span);
+    (span.start(), span.extract(&file.text))
+}
 
 #[test]
 fn private_attribute_is_a_parse_error() {
@@ -106,13 +111,14 @@ fn attributed_method_recovers_after_an_unfinished_type_application() {
     };
     assert_eq!(method.name.value, "peek");
     assert_eq!(method.attributes.len(), 1);
-    let hit = output
-        .file
-        .node_at_offset(source.find("#inline").unwrap() + 1)
-        .unwrap();
-    assert!(matches!(hit.node.kind, SyntaxNodeKind::InlineKeyword));
-    assert_eq!(hit.declarations[0].name, "Thing");
-    assert_eq!(hit.declarations[1].name, "peek");
+    let FieldAttribute::Inline { keyword, .. } = method.attributes[0].value else {
+        panic!("inline attribute");
+    };
+    assert_eq!(
+        written(&output.file, keyword),
+        (source.find("#inline").unwrap() + 1, "inline")
+    );
+    assert_eq!(declaration.name.value, "Thing");
     let Item::Binding(later) = &output.file.items[1].value else {
         panic!("later");
     };
@@ -168,12 +174,30 @@ fn dangling_attribute_commas_are_rejected() {
 fn an_unchecked_method_marker_is_its_own_keyword() {
     let source = "Thing has\n    #unchecked\n    poke(self ref) Int: return 1\n    #inline\n    peek(self ref) Int: return 1\n";
     let file = parser::parse_strict(source).unwrap();
-    let at = |word: &str| {
-        file.node_at_offset(source.find(word).unwrap() + 1)
-            .unwrap()
-            .node
-            .kind
+    let Item::Type(declaration) = &file.items[0].value else {
+        panic!("type")
     };
-    assert!(matches!(at("unchecked"), SyntaxNodeKind::UncheckedKeyword));
-    assert!(matches!(at("inline"), SyntaxNodeKind::InlineKeyword));
+    let TypeBody::Has(members) = &declaration.body.value else {
+        panic!("members")
+    };
+    let attribute = |index: usize| {
+        let TypeMember::Binding(method) = &members[index].value else {
+            panic!("method")
+        };
+        method.attributes[0].value
+    };
+    let FieldAttribute::Unchecked { keyword, .. } = attribute(0) else {
+        panic!("unchecked");
+    };
+    assert_eq!(
+        written(&file, keyword),
+        (source.find("unchecked").unwrap(), "unchecked")
+    );
+    let FieldAttribute::Inline { keyword, .. } = attribute(1) else {
+        panic!("inline");
+    };
+    assert_eq!(
+        written(&file, keyword),
+        (source.find("inline").unwrap(), "inline")
+    );
 }

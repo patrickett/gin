@@ -93,8 +93,10 @@ pub(super) fn qualify(files: &[SourceFile], module: &str, modules: &[&str]) -> Q
         .collect();
     for (index, file) in files.iter().enumerate() {
         let mentioned = file.tokens.iter().any(|token| {
-            matches!(token.kind, ast::SourceTokenKind::Id | ast::SourceTokenKind::Tag)
-                && first_names.contains(&file.text_of(token.span))
+            matches!(
+                token.kind,
+                ast::SourceTokenKind::Id | ast::SourceTokenKind::Tag
+            ) && first_names.contains(&file.text_of(token.span))
         });
         if !mentioned {
             continue;

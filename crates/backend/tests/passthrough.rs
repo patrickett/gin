@@ -29,7 +29,8 @@ fn a_text_that_spells_the_passthrough_attribute_keeps_its_bytes() {
     let directory = tempfile::tempdir().unwrap();
     let object = directory.path().join("text.o");
     let compiler = NativeCompiler::default();
-    let (ok, diagnostics) = compiler.native_from_mlir_text(&module, &object, Profile::Debug, None);
+    let (ok, diagnostics) =
+        compiler.native_from_mlir_texts(&[(&module, &object)], Profile::Debug, false, None);
     assert!(ok, "{diagnostics:?}");
     let program = directory.path().join("program");
     let (linked, diagnostics) = NativeCompiler::link_executables(&[&object], &program, None, None);

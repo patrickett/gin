@@ -1,9 +1,29 @@
 //! Single-result source guarantees; no resolution, proof truth, or export inference.
 
 use ast::{
-    Annotation, Binding, ClauseItem, Expr, Item, RefinementPredicate, SourceFile, Statement,
-    SyntaxNodeKind, TypeBody, TypeMember,
+    Annotation, Binding, ClauseItem, Expr, Item, RefinementPredicate, SourceFile, SpanId,
+    Statement, SyntaxNodeKind, TypeBody, TypeMember,
 };
+
+fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
+    let span = file.span_table.get(span);
+    (span.start(), span.extract(&file.text))
+}
+fn assert_declares(file: &SourceFile, name: &str, offset: usize) {
+    assert!(
+        file.items
+            .iter()
+            .any(|item| matches!(&item.value, Item::Binding(binding)
+        if written(file, binding.name.span_id) == (offset, name)))
+    );
+}
+fn missing_at(file: &SourceFile, offset: usize) -> bool {
+    file.syntax_nodes().iter().any(|(node, _)| {
+        matches!(node.kind, SyntaxNodeKind::Expression(expression)
+            if expression.value == Expr::Missing)
+            && node.span.to_range() == (offset..offset)
+    })
+}
 
 fn binding(file: &SourceFile, index: usize) -> &Binding {
     let Item::Binding(binding) = &file.items[index].value else {
@@ -144,37 +164,37 @@ fn result_binder_and_header_keyword_queries_do_not_create_body_declarations() {
     let file = parser::parse_strict(source).unwrap();
     let function = binding(&file, 0);
     let name = function.result_binder.as_ref().unwrap();
-    let span = file.span_table.get(name.span_id);
-    let hit = file.node_at_offset(span.start()).unwrap();
-    assert!(
-        matches!(hit.node.kind, SyntaxNodeKind::ResultBinder(found) if found.value == "result")
+    assert_eq!(name.value, "result");
+    assert_eq!(
+        written(&file, name.span_id),
+        (source.find("result").unwrap(), "result")
     );
-    assert_eq!(hit.node.span, span);
-    assert_eq!(format!("{:?}", hit.node.kind), "ResultBinder");
-    assert_eq!(hit.declarations.last().unwrap().name, "f");
-    let reference = file
-        .node_at_offset(source.rfind("result").unwrap())
-        .unwrap();
-    assert!(matches!(
-        reference.node.kind,
-        SyntaxNodeKind::Name("result")
-    ));
+    assert_eq!(function.name.value, "f");
     let clause = function.contract.as_ref().unwrap();
-    let hit = file
-        .node_at_offset(file.span_table.get(clause.value.where_keyword).start())
-        .unwrap();
-    assert!(matches!(hit.node.kind, SyntaxNodeKind::WhereKeyword));
-    assert!(
-        hit.ancestors
-            .iter()
-            .any(|node| matches!(node.kind, SyntaxNodeKind::Contract(_)))
+    let ClauseItem::Claim(RefinementPredicate::Expression(claim)) = &clause.value.items[0].value
+    else {
+        panic!("written claim");
+    };
+    let Expr::Binary { left, .. } = &claim.value else {
+        panic!("comparison");
+    };
+    assert_eq!(left.value, Expr::Name("result".into()));
+    assert_eq!(
+        written(&file, left.span_id),
+        (source.rfind("result").unwrap(), "result")
     );
     assert_eq!(
-        file.declaration_outline()
-            .map(|declaration| declaration.name)
-            .collect::<Vec<_>>(),
-        ["f"]
+        written(&file, clause.value.where_keyword),
+        (source.find("where").unwrap(), "where")
     );
+    assert_eq!(file.items.len(), 1);
+    assert!(function.value.as_ref().is_some_and(|value| !matches!(
+        &value.expression.value,
+        Expr::Block(block) if block
+            .statements
+            .iter()
+            .any(|statement| matches!(statement.value, Statement::Binding(_)))
+    )));
 }
 
 #[test]
@@ -185,11 +205,7 @@ fn missing_header_claims_and_method_separators_preserve_their_owners() {
         let function = binding(&output.file, 0);
         assert_eq!(function.result_binder.as_ref().unwrap().value, "result");
         assert!(function.contract.is_some());
-        let hit = output.file.node_at_offset(source.len()).unwrap();
-        assert!(
-            matches!(hit.node.kind, SyntaxNodeKind::Expression(expression)
-            if expression.value == Expr::Missing)
-        );
+        assert!(missing_at(&output.file, source.len()), "{source}");
     }
     let source = "Thing has\n    first() result Int where result > 0\n    next Int\nlater := 2\n";
     let file = parser::parse_strict(source).unwrap();
@@ -253,11 +269,7 @@ fn logical_or_requires_grouping_and_outcome_rows_are_not_flattened() {
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors(), "{source}");
         assert!(parser::parse_strict(&source).is_err(), "{source}");
-        let hit = output
-            .file
-            .node_at_offset(source.find("later").unwrap())
-            .unwrap();
-        assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("later")));
+        assert_declares(&output.file, "later", source.find("later").unwrap());
     }
 }
 

@@ -134,8 +134,14 @@ fn field_and_receiver_subject_forms_remain_distinct() {
         panic!("bare-and receiver has no fabricated type");
     };
     explicit_comparison(&refinements[0].value.predicate.value, "self");
-    let offset = file.span_table.get(refinements[0].value.joiner).start();
-    let hit = file.node_at_offset(offset).unwrap();
-    let owners: Vec<_> = hit.declarations.iter().map(|owner| owner.name).collect();
-    assert_eq!(owners, ["State", "inspect"]);
+    let joiner = refinements[0].value.joiner;
+    keyword(&file, joiner, "where");
+    assert_eq!(
+        file.span_table.get(joiner).start(),
+        SOURCE.find("where self.initialized").unwrap()
+    );
+    assert_eq!(
+        [&declaration.name.value, &method.name.value],
+        ["State", "inspect"]
+    );
 }

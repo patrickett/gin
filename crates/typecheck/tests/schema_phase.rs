@@ -238,7 +238,8 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // (4611, 16) -> (4614, 16), 2026-12-20: each statement is followed by a task that ends the
         // locals holding loans that nothing after it reads (`liveness.rs`), one unit of work each.
         // (4566, 16) -> (4538, 16), 2026-12-22: gaps and keywords are read as tokens, so no bytes are charged for them.
-        ("schemas", parse(SCHEMAS), &[][..], (4538, 16)),
+        // (4538, 16) -> (4527, 16), 2026-12-24: array lengths are worked out by `constant_expression`.
+        ("schemas", parse(SCHEMAS), &[][..], (4527, 16)),
         // 2262 -> 2313: an importer copies the library's accessors (G4) and reads a plain
         // accessor of an imported type as its field.
         // 2313 -> 2264, 2026-11-04: the imported library has two fewer schemas (see "schemas").
