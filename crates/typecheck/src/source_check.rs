@@ -656,6 +656,8 @@ struct Checker<'a> {
     /// The decline and the folded calls of the function being checked, kept until it is published.
     recorded_decline: Option<BodyDecline>,
     recorded_folds: Vec<CheckedSourceCallee>,
+    /// The calls written as statements, whose results nothing reads.
+    discarded_calls: std::collections::HashSet<SpanId>,
     recording_folds: Vec<CheckedSourceCallee>,
     /// Compile-time queries (`#size(T)`, `#alignment(T)`) the checker
     /// settled to one number, by the expression's span, for the recorder to emit as constants.
@@ -782,6 +784,7 @@ impl<'a> Checker<'a> {
             recording_at: None,
             recorded_decline: None,
             recorded_folds: Vec::new(),
+            discarded_calls: std::collections::HashSet::new(),
             recording_folds: Vec::new(),
             query_values: Vec::new(),
             target: limits.target.clone(),

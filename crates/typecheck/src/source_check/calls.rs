@@ -603,7 +603,12 @@ impl<'a> Checker<'a> {
             self.note_call(expression, written, result);
             let value = match known {
                 Some(exact) => exact,
-                None => self.apply_outcomes(&interface.summaries, &actual, &types)?,
+                None => self.apply_call_outcomes(
+                    expression.span_id,
+                    &interface.summaries,
+                    &actual,
+                    &types,
+                )?,
             };
             // A member's transitions are worked out from the values before the call.
             let mut transitions = Vec::new();

@@ -3871,6 +3871,7 @@ impl<'a> Checker<'a> {
                 }
                 Statement::Expression(value) => {
                     self.child(statement.span_id, value.span_id)?;
+                    self.discarded_calls.insert(value.span_id);
                     pending.push(EvalTask::Discard(statement.span_id));
                     pending.push(EvalTask::Expression(value, None, false));
                 }

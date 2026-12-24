@@ -329,7 +329,8 @@ impl<'a> Checker<'a> {
             );
             return Err(self.explain(SourceCheckError::Type, detail));
         }
-        let value = self.apply_outcomes(&interface.summaries, &actual, &types)?;
+        let value =
+            self.apply_call_outcomes(expression.span_id, &interface.summaries, &actual, &types)?;
         self.apply_effects(
             interface.effects.as_deref(),
             &expressions,
