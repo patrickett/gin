@@ -1598,11 +1598,11 @@ impl<'a> Checker<'a> {
 
     /// Allow `::` to reassign `name`, which was just bound.
     pub(super) fn mark_assignable(&mut self, name: &'a str) {
-        self.proof.assignable.push(name);
+        self.proof.assignable.insert(name);
     }
 
     fn insert(&mut self, name: &'a str, mut value: Value) -> Result<()> {
-        self.proof.assignable.retain(|other| *other != name);
+        self.proof.assignable.remove(name);
         self.charge(name.len() + 2)?;
         // `_` names nothing, so any number of values are bound to it.
         if name != "_" && self.proof.names.contains(name) {

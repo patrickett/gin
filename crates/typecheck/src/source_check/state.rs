@@ -219,7 +219,7 @@ pub(super) struct ProofState<'a> {
     pub(super) names: Names<'a>,
     /// Names in scope that `::` may reassign: `mut` parameters and `:` locals. Rebinding a
     /// name through `insert` clears any stale entry, so scope exit cannot leak mutability.
-    pub(super) assignable: Vec<&'a str>,
+    pub(super) assignable: std::collections::HashSet<&'a str>,
     pub(super) generics: Vec<&'a str>,
     pub(super) owners: Vec<aggregates::Owner>,
     /// Whether a handle has taken a loan in this body, so that loan checks can be skipped.
