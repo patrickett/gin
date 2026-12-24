@@ -126,11 +126,7 @@ fn explicit_results_and_fields_fail_at_end_and_recover() {
 
 #[test]
 fn end_restrictions_remain_separate_from_annotation_type_prefixes() {
-    for (spelling, kind) in [
-        ("own", TypePrefixKind::Own),
-        ("ref", TypePrefixKind::Ref),
-        ("mut", TypePrefixKind::Mut),
-    ] {
+    for (spelling, kind) in [("ref", TypePrefixKind::Ref), ("mut", TypePrefixKind::Mut)] {
         let source = format!(
             "forward(tx end {spelling} Item) Item: return tx\n\
              root end {spelling} Item: make()\n\
@@ -184,11 +180,11 @@ fn end_restrictions_remain_separate_from_annotation_type_prefixes() {
 fn malformed_restrictions_never_become_successful_annotations() {
     for header in [
         "tx end end Transaction",
-        "tx own end Transaction",
+        "tx mut end Transaction",
         "tx end{group} Transaction",
         "tx end{ Transaction",
         "f(tx end end Transaction)",
-        "f(tx own end Transaction)",
+        "f(tx mut end Transaction)",
         "f(tx ref end Transaction)",
         "f(tx mut end Transaction)",
         "f(tx ref{group} end Transaction)",

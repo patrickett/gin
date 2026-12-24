@@ -187,3 +187,30 @@ fn a_view_of_a_local_array_cannot_be_returned() {
         SourceCheckError::BorrowEscape,
     );
 }
+
+#[test]
+fn a_written_index_is_proved_against_a_length_that_is_only_a_number() {
+    let byte = "#unrestricted\nByte is in 0 to 255\n";
+    for (body, proved) in [
+        ("f(n in 0 to 9, b mut [Byte; n]):\n    b.[3] :: 7\n", false),
+        ("f(n in 4 to 9, b mut [Byte; n]):\n    b.[3] :: 7\n", true),
+        (
+            "f(n in 0 to 9, b ref [Byte; n]) in 0 to 255: b.[3]\n",
+            false,
+        ),
+        ("f(n in 4 to 9, b ref [Byte; n]) in 0 to 255: b.[3]\n", true),
+        (
+            "f(n in 0 to 9, b ref [Byte; n]) in 0 to 255:\n    when n > 3 return b.[3]\n    0\n",
+            true,
+        ),
+    ] {
+        let source = parser::parse_strict(&format!("{byte}{body}")).unwrap();
+        let checked = check_file(&source, Limits::default()).map(|_| ());
+        let expected = if proved {
+            Ok(())
+        } else {
+            Err(SourceCheckError::Unproved)
+        };
+        assert_eq!(checked, expected, "{body}");
+    }
+}

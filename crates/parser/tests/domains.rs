@@ -276,7 +276,6 @@ fn aliases_and_unions_do_not_become_domains_or_refinement_metadata() {
     for source in [
         "Thing has value is in Byte: 1\n",
         "f(self is in Byte): return self\n",
-        "Thing has value own{arena} Int\n",
         "T is in 0 to 9 and has Trait\n",
         "T is in 0 to 9 to 10\n",
     ] {

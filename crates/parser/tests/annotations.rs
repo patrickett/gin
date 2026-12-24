@@ -357,9 +357,8 @@ fn local_annotation_queries_keep_both_declaration_owners() {
 fn unsupported_header_shapes_do_not_swallow_later_items() {
     for header in [
         "f(x Int: 1): return x",
-        "Thing has value own{arena} Int",
         "Thing has method(self ref mut): return self",
-        "Thing has method(self) Int: return own Int",
+        "Thing has method(self) Int: return mut Int",
         "f(ref x Int): return x",
         "f(x is >= 0\n    and < max): return x",
     ] {

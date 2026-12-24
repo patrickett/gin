@@ -174,7 +174,7 @@ fn type_prefixes_nest_without_collapsing_and_follow_postfix_precedence() {
         "Nested is ref{outer} mut{inner} Box(ref{argument} Item).Member\n",
         "Union is ref First or mut Second\n",
         "Grouped is ref (First or mut Second)\n",
-        "Thing has field own ref Item, method(self ref, value own mut Item) ref mut Item\n",
+        "Thing has field mut ref Item, method(self ref, value mut mut Item) ref mut Item\n",
     );
     let file = parser::parse_strict(source).unwrap();
     let Item::Type(declaration) = &file.items[0].value else {
@@ -247,9 +247,7 @@ fn group_paths_preserve_spacing_and_missing_parts_without_resolving_them() {
         "f(x ref{root.Self} Item): return x",
         "f(x ref{root..part} Item): return x",
         "f(x ref{root.} Item): return x",
-        "f(x own{root} Item): return x",
         "Alias is ref @{root} Item",
-        "Alias is own{root} Item",
     ] {
         let source = format!("{bad}\nlater := 2\n");
         let output = parser::parse(&source).unwrap();

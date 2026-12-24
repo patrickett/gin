@@ -253,6 +253,7 @@ impl<'a> Checker<'a> {
         if index < I256::ZERO || index >= I256::from(extent) {
             return Err(SourceCheckError::Type);
         }
+        self.within_length(value, index)?;
         let slot = index.as_u32();
         let owner = value.owner.ok_or(SourceCheckError::Type)?;
         self.charge(self.proof.owners[owner].moved.len() + 1)?;

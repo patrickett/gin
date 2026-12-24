@@ -143,7 +143,6 @@ fn cast_syntax_does_not_enable_other_value_operations_or_leak_type_context() {
         "value: new Outer",
         "value: unsafe address",
         "T is @Outer to limit",
-        "value: a as own{arena} Outer",
     ] {
         let source = format!("{source}\nlater: 2\n");
         let output = parser::parse(&source).unwrap();
@@ -247,14 +246,6 @@ fn casts_and_prefixes_obey_depth_and_diagnostic_budgets() {
                 ..Default::default()
             },
             ParseLimit::ExpressionDepth,
-        ),
-        (
-            "value: a as own{group}",
-            ParseLimits {
-                diagnostics_max: 1,
-                ..Default::default()
-            },
-            ParseLimit::Diagnostics,
         ),
     ] {
         let failure = parser::parse_with_options(

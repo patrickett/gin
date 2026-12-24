@@ -1,6 +1,6 @@
 core.memory use Address
 core.os.arm64 use Word
-core.os.macho use import
+core.os.macho use Byte, import
 
 --- What the system answers: its value, or with `failed` 1, the error number.
 #unrestricted
@@ -24,14 +24,10 @@ Process has
     environment Address
 
     --- The program as the system started it.
-    #unchecked
     begin Process:
-        count_place: libsystem_argument_count_place()
-        arguments_place: libsystem_arguments_place()
-        environment_place: libsystem_environment_place()
-        counts := count_place as ref [ArgumentCount; 1]
-        argument_places := arguments_place as ref [Address; 1]
-        environment_places := environment_place as ref [Address; 1]
+        counts := libsystem_argument_count()
+        argument_places := libsystem_arguments()
+        environment_places := libsystem_environment()
         count in domain of ArgumentCount: counts.[0]
         Process(
             count: count as Word,
@@ -48,35 +44,37 @@ Process has
 #unchecked
 exit: import('core.os.darwin.exit', 'exit', '-lSystem') as (status Word)
 
---- `_NSGetArgc` of libSystem: where the program's argument count is.
+--- `_NSGetArgc` of libSystem: the program's argument count.
 #unchecked
-libsystem_argument_count_place: import(
-    'core.os.darwin.libsystem_argument_count_place'
+libsystem_argument_count: import(
+    'core.os.darwin.libsystem_argument_count'
     '_NSGetArgc'
     '-lSystem'
-) as () Address
+) as () ref [ArgumentCount; 1]
 
---- `_NSGetArgv` of libSystem: where the address of the program's arguments is.
+--- `_NSGetArgv` of libSystem: the address of the program's arguments.
 #unchecked
-libsystem_arguments_place: import(
-    'core.os.darwin.libsystem_arguments_place'
+libsystem_arguments: import(
+    'core.os.darwin.libsystem_arguments'
     '_NSGetArgv'
     '-lSystem'
-) as () Address
+) as () ref [Address; 1]
 
---- `_NSGetEnviron` of libSystem: where the address of the program's environment is.
+--- `_NSGetEnviron` of libSystem: the address of the program's environment.
 #unchecked
-libsystem_environment_place: import(
-    'core.os.darwin.libsystem_environment_place'
+libsystem_environment: import(
+    'core.os.darwin.libsystem_environment'
     '_NSGetEnviron'
     '-lSystem'
-) as () Address
+) as () ref [Address; 1]
 
---- Writes `length` bytes from `address` to `file`: how many went.
-write(file Word, address Word, length Word) Answer: answer(libsystem_write(file, address, length))
+--- Writes the first `length` bytes of `bytes` to `file`: how many went.
+write(n in 1 to 1048576, file Word, bytes ref [Byte; n], length Word where <= n) Answer:
+    answer(libsystem_write(file, bytes, length))
 
---- Reads up to `length` bytes from `file` to `address`: how many came.
-read(file Word, address Word, length Word) Answer: answer(libsystem_read(file, address, length))
+--- Reads up to `length` bytes from `file` into `bytes`: how many came.
+read(n in 1 to 1048576, file Word, bytes mut [Byte; n], length Word where <= n) Answer:
+    answer(libsystem_read(file, bytes, length))
 
 --- Moves `file` to `offset` from where `whence` says: where it is now.
 seek(file Word, offset Word, whence Word) Answer: answer(libsystem_seek(file, offset, whence))
@@ -91,11 +89,9 @@ unmap(address Word, length Word) Answer:
     answer(when status = 0xFFFFFFFF then 18446744073709551615 else status)
 
 --- What a function of libSystem that gives -1 when it fails answers: the error number then.
-#unchecked
 answer(result Word) Answer:
     when result = 18446744073709551615
-        place: libsystem_error_place()
-        numbers := place as ref [ErrorNumber; 1]
+        numbers := libsystem_error()
         number in domain of ErrorNumber: numbers.[0]
         return Answer(value: number as Word, failed: 1)
     Answer(value: result, failed: 0)
@@ -103,12 +99,12 @@ answer(result Word) Answer:
 --- `write` of libSystem: how many bytes went, or -1.
 #unchecked
 libsystem_write: import('core.os.darwin.libsystem_write', 'write', '-lSystem')
-    as (file Word, address Word, length Word) Word
+    as (n in 1 to 1048576, file Word, bytes ref [Byte; n], length Word where <= n) Word
 
 --- `read` of libSystem: how many bytes came, or -1.
 #unchecked
 libsystem_read: import('core.os.darwin.libsystem_read', 'read', '-lSystem')
-    as (file Word, address Word, length Word) Word
+    as (n in 1 to 1048576, file Word, bytes mut [Byte; n], length Word where <= n) Word
 
 --- `lseek` of libSystem: where the file is now, or -1.
 #unchecked
@@ -128,10 +124,10 @@ libsystem_unmap: import(
     '-lSystem'
 ) as (address Word, length Word) Word
 
---- `__error` of libSystem: where this thread's error number is.
+--- `__error` of libSystem: this thread's error number.
 #unchecked
-libsystem_error_place: import(
-    'core.os.darwin.libsystem_error_place'
+libsystem_error: import(
+    'core.os.darwin.libsystem_error'
     '__error'
     '-lSystem'
-) as () Address
+) as () ref [ErrorNumber; 1]

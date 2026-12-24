@@ -54,17 +54,13 @@ fn own_type(binding: &Binding) -> &ast::PrefixedType {
     let Expr::PrefixedType(prefix) = &expression.value else {
         panic!("written type prefix");
     };
-    assert_eq!(prefix.keyword.value, TypePrefixKind::Own);
+    assert_eq!(prefix.keyword.value, TypePrefixKind::Mut);
     prefix
 }
 
 #[test]
 fn every_written_convention_is_a_suffix_not_an_inferred_receiver_mode() {
-    for (word, expected) in [
-        ("ref", Convention::Ref),
-        ("mut", Convention::Mut),
-        ("own", Convention::Own),
-    ] {
+    for (word, expected) in [("ref", Convention::Ref), ("mut", Convention::Mut)] {
         let source = format!(
             "Thing has method(self {word}, other {word} Byte): return other\n\
              ordinary(value {word}): return value\n\
@@ -117,8 +113,8 @@ fn every_written_convention_is_a_suffix_not_an_inferred_receiver_mode() {
 fn type_prefix_and_parameter_keywords_have_distinct_query_roles_and_owners() {
     let source = concat!(
         "--- café 🦀\nThing has\n",
-        "    field own Box(Int)\n",
-        "    method(self ref Byte, value mut Byte, moved own Byte) Byte: return value\n",
+        "    field mut Box(Int)\n",
+        "    method(self ref Byte, value mut Byte, moved mut Byte) Byte: return value\n",
         "ordinary Byte: 1\n",
     );
     let file = parser::parse_strict(source).unwrap();
@@ -126,19 +122,19 @@ fn type_prefix_and_parameter_keywords_have_distinct_query_roles_and_owners() {
     let field = declarations[0];
     assert!(field.parameters.is_none());
     let keyword = own_type(field).keyword.span_id;
-    assert_eq!(file.span_table.get(keyword).extract(source), "own");
+    assert_eq!(file.span_table.get(keyword).extract(source), "mut");
     assert_eq!(
         written(&file, keyword),
-        (source.find("own").unwrap(), "own")
+        (source.find("mut").unwrap(), "mut")
     );
     assert_eq!([type_name(&file), &field.name.value], ["Thing", "field"]);
     let method = declarations[1];
     assert_eq!([type_name(&file), &method.name.value], ["Thing", "method"]);
     let parameters = &method.parameters.as_ref().unwrap().value;
-    for (index, (word, expected)) in [
-        ("ref", Convention::Ref),
-        ("mut", Convention::Mut),
-        ("own Byte", Convention::Own),
+    for (index, (parameter, word, expected)) in [
+        ("self ", "ref", Convention::Ref),
+        ("value ", "mut", Convention::Mut),
+        ("moved ", "mut", Convention::Mut),
     ]
     .into_iter()
     .enumerate()
@@ -148,7 +144,7 @@ fn type_prefix_and_parameter_keywords_have_distinct_query_roles_and_owners() {
         assert_eq!(keyword.value, expected);
         assert_eq!(
             written(&file, keyword.span_id),
-            (source.find(word).unwrap(), word.split(' ').next().unwrap())
+            (source.find(parameter).unwrap() + parameter.len(), word)
         );
     }
     assert!(binding(&file, 1).annotation.is_some());
@@ -179,7 +175,7 @@ fn fields_receivers_and_method_returns_reuse_all_four_annotation_forms() {
             _ => annotation.to_owned(),
         };
         let field_annotation = match expected {
-            "expression" | "refined" => format!("own {claimed}"),
+            "expression" | "refined" => format!("mut {claimed}"),
             _ => claimed.clone(),
         };
         let source = format!(
@@ -266,13 +262,13 @@ fn file_annotation_text(file: &SourceFile, span: ast::SpanId) -> &str {
 fn multiline_separators_and_nested_bodies_preserve_member_boundaries() {
     let source = concat!(
         "Thing has\n",
-        "    field own Box(Int)\n",
-        "    method(\n        self ref\n        value own in Byte,\n",
+        "    field mut Box(Int)\n",
+        "    method(\n        self ref\n        value mut in Byte,\n",
         "        other mut Int\n    ) in Byte:\n",
         "        local(x ref Int) Int:\n",
         "            return x\n",
         "        return local(value)\n",
-        "    next own Int\n",
+        "    next mut Int\n",
         "later := 2\n",
     );
     let file = parser::parse_strict(source).unwrap();
@@ -298,14 +294,13 @@ fn malformed_and_deferred_conventions_are_diagnosed_without_losing_later_source(
     for header in [
         "f(ref value Byte): return value",
         "f(mut value Byte): return value",
-        "f(value own{arena} Byte): return value",
         "Thing has method(self ref mut): return self",
-        "Thing has field own",
-        "Thing has field own in Byte",
-        "Thing has field own is >= 0",
-        "Thing has field own is in Byte",
-        "value := own Byte",
-        "f(value own Byte: 1): return value",
+        "Thing has field mut",
+        "Thing has field mut in Byte",
+        "Thing has field mut is >= 0",
+        "Thing has field mut is in Byte",
+        "value := mut Byte",
+        "f(value mut Byte: 1): return value",
         "Thing has Trait and\n    field Int",
         "Thing has qualified.method(self): return self",
     ] {
@@ -319,7 +314,7 @@ fn malformed_and_deferred_conventions_are_diagnosed_without_losing_later_source(
 
 #[test]
 fn owned_field_missing_annotation_is_a_hole_not_a_fabricated_type() {
-    let source = "Thing has\n    field own\n    next Int\nlater := 2\n";
+    let source = "Thing has\n    field mut\n    next Int\nlater := 2\n";
     let output = parser::parse(source).unwrap();
     assert!(output.has_errors());
     let declarations = members(&output.file, 0);
@@ -334,11 +329,11 @@ fn owned_field_missing_annotation_is_a_hole_not_a_fabricated_type() {
 
 #[test]
 fn unannotated_defaults_keep_their_written_convention() {
-    let file = parser::parse_strict("f(value own: 1): return value\n").unwrap();
+    let file = parser::parse_strict("f(value mut: 1): return value\n").unwrap();
     let parameter = &binding(&file, 0).parameters.as_ref().unwrap().value[0].value;
     assert_eq!(
         parameter.convention.as_ref().unwrap().value.keyword.value,
-        Convention::Own
+        Convention::Mut
     );
     assert!(parameter.annotation.is_none());
     assert!(parameter.default.is_some());
@@ -368,7 +363,7 @@ fn bare_and_constraints_preserve_absent_bases_without_fabricating_self_or_is() {
         let written = file_annotation_text(&file, annotation.span_id);
         assert!(written.starts_with("where ") || written.starts_with("and "));
     }
-    let source = "Thing has value own where > 0\n";
+    let source = "Thing has value mut where > 0\n";
     let output = parser::parse(source).unwrap();
     assert!(output.has_errors());
     assert!(parser::parse_strict(source).is_err());
@@ -379,9 +374,9 @@ fn bare_and_constraints_preserve_absent_bases_without_fabricating_self_or_is() {
         panic!("owned field retains missing base and constraint");
     };
     let Expr::PrefixedType(prefix) = &base.as_ref().unwrap().value else {
-        panic!("own type retains its missing target");
+        panic!("mut type retains its missing target");
     };
-    assert_eq!(prefix.keyword.value, TypePrefixKind::Own);
+    assert_eq!(prefix.keyword.value, TypePrefixKind::Mut);
     assert_eq!(prefix.target.value, Expr::Missing);
     assert!(output.file.span_table.get(prefix.target.span_id).is_empty());
     assert_eq!(refinements.len(), 1);
@@ -401,7 +396,7 @@ fn member_annotations_and_bad_modes_obey_resource_budgets() {
             ParseLimit::ExpressionDepth,
         ),
         (
-            "f(x ref mut): return x\ng(y own own): return y\n",
+            "f(x ref mut): return x\ng(y mut mut): return y\n",
             ParseLimits {
                 diagnostics_max: 1,
                 ..Default::default()
@@ -409,7 +404,7 @@ fn member_annotations_and_bad_modes_obey_resource_budgets() {
             ParseLimit::Diagnostics,
         ),
         (
-            "Thing has field own Byte\n",
+            "Thing has field mut Byte\n",
             ParseLimits {
                 tokens_max: 3,
                 ..Default::default()
@@ -458,7 +453,7 @@ fn bare_constraints_do_not_reclassify_ordinary_boolean_expression_statements() {
 
 #[test]
 fn missing_owned_annotations_keep_eof_and_inline_member_boundaries() {
-    let source = "Thing has\n    field own\n        -- hé 🦀\n        ";
+    let source = "Thing has\n    field mut\n        -- hé 🦀\n        ";
     let output = parser::parse(source).unwrap();
     assert!(output.has_errors());
     let field = members(&output.file, 0)[0];
@@ -469,7 +464,7 @@ fn missing_owned_annotations_keep_eof_and_inline_member_boundaries() {
         output.file.span_table.get(target.span_id).to_range(),
         source.len()..source.len()
     );
-    let source = "Thing has field own, next Int\nlater := 2\n";
+    let source = "Thing has field mut, next Int\nlater := 2\n";
     let output = parser::parse(source).unwrap();
     assert!(output.has_errors());
     let fields = members(&output.file, 0);
@@ -484,7 +479,7 @@ fn missing_call_delimiters_do_not_swallow_a_following_owned_field() {
 Thing has
     method(self ref):
         value := f(
-    field own Box(Int)
+    field mut Box(Int)
     next where > 0
 later := 2
 ";
@@ -500,7 +495,7 @@ later := 2
     assert_eq!(fields[2].name.value, "next");
     assert_eq!(
         written(&output.file, own_type(fields[1]).keyword.span_id),
-        (source.find("own").unwrap(), "own")
+        (source.find("mut").unwrap(), "mut")
     );
 }
 
@@ -509,7 +504,7 @@ fn a_later_orphan_close_cannot_hide_an_owned_member_or_close_its_has_scope() {
     let source = "\
 Thing has
     broken := f(
-    field own Int
+    field mut Int
 )
     next Int
 later := 1
@@ -549,10 +544,10 @@ later := 1
     let Expr::PrefixedType(prefix) = &annotation.value else {
         panic!("written type prefix");
     };
-    assert_eq!(prefix.keyword.value, TypePrefixKind::Own);
+    assert_eq!(prefix.keyword.value, TypePrefixKind::Mut);
     assert_eq!(
         written(&output.file, prefix.keyword.span_id),
-        (source.find("own").unwrap(), "own")
+        (source.find("mut").unwrap(), "mut")
     );
     assert_eq!(binding(&output.file, 1).name.value, "later");
 }
@@ -560,15 +555,15 @@ later := 1
 #[test]
 fn balanced_parameter_conventions_are_not_recovered_as_owned_fields() {
     for source in [
-        "read(\nvalue own Int\n) Int: return value\n",
-        "Thing has\n    read(\n    value own Int\n    ) Int\n",
+        "read(\nvalue mut Int\n) Int: return value\n",
+        "Thing has\n    read(\n    value mut Int\n    ) Int\n",
         concat!(
-            "Thing has first(\nvalue own Int\n) Int, ",
-            "second(\nvalue own Int\n) Int\n",
+            "Thing has first(\nvalue mut Int\n) Int, ",
+            "second(\nvalue mut Int\n) Int\n",
         ),
         concat!(
-            "Thing(element) has first(\nvalue own element\n) element, ",
-            "second(\nvalue own element\n) element\n",
+            "Thing(element) has first(\nvalue mut element\n) element, ",
+            "second(\nvalue mut element\n) element\n",
         ),
     ] {
         let file = parser::parse_strict(source).expect(source);
@@ -585,6 +580,6 @@ fn balanced_parameter_conventions_are_not_recovered_as_owned_fields() {
                 written(&file, convention.value.keyword.span_id)
             })
             .collect();
-        assert_eq!(keywords, source.match_indices("own").collect::<Vec<_>>());
+        assert_eq!(keywords, source.match_indices("mut").collect::<Vec<_>>());
     }
 }

@@ -1587,7 +1587,6 @@ impl<'a> Checker<'a> {
             Convention::Ref => (calls::Passing::Ref, "ref"),
             Convention::Mut => (calls::Passing::Mut, "mut"),
             Convention::End => (calls::Passing::End, "end"),
-            Convention::Own => return Err(SourceCheckError::Unsupported),
         };
         self.keyword(keyword.span_id, text)?;
         Ok(passing)

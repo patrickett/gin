@@ -357,16 +357,16 @@ fn annotation_edit_prefixes_preserve_spans_order_and_query_containment() {
 fn convention_and_member_edit_prefixes_preserve_order_and_utf8_containment() {
     for source in [
         concat!(
-            "--- hé 🦀\nThing(element own Type) has\n",
-            "    field own Box(Int)\n",
+            "--- hé 🦀\nThing(element mut Type) has\n",
+            "    field mut Box(Int)\n",
             "    read(self ref in Byte, value mut Int where > 0) is >= 0:\n",
-            "        local(x own): return x\n",
+            "        local(x mut): return x\n",
             "        return local(value)\nnext := 2\n",
         ),
-        "Thing has field own in 0 to max and < max, read(self mut is >= 0) in Byte\n",
-        "Thing has field own\nnext := 2\n",
+        "Thing has field mut in 0 to max and < max, read(self mut is >= 0) in Byte\n",
+        "Thing has field mut\nnext := 2\n",
         "Thing has value where > 0, method(self mut where self.count > 0) and > 0\n",
-        "Thing has value own where > 0\nnext := 2\n",
+        "Thing has value mut where > 0\nnext := 2\n",
         "Thing has method(self ref mut Byte): return self\nnext := 2\n",
     ] {
         let output = parser::parse(source).unwrap();
@@ -391,12 +391,12 @@ fn borrowed_headers_and_groups_preserve_every_utf8_edit_prefix() {
         "--- hé 🦀\nAlias is ref{arena.Items} Box(mut{arena.inner} Item)\n",
         "--- hé 🦀\nf(x ref{arena.Items} mut{other} Item) ref{arena} (mut Item)\n",
         "Thing has\n    value ref{arena} Item\n    read(self mut{arena}) ref Item\n",
-        "--- hé 🦀\nAlias is own Box(own Item)\n",
+        "--- hé 🦀\nAlias is mut Box(mut Item)\n",
         concat!(
-            "--- hé 🦀\nf(x own own Item) own own (ref Item):\n",
-            "    local own own Item: x\n    return local\n",
+            "--- hé 🦀\nf(x mut mut Item) mut mut (ref Item):\n",
+            "    local mut mut Item: x\n    return local\n",
         ),
-        "--- hé 🦀\nThing has field own Box(own Item), read(self) own own Item\n",
+        "--- hé 🦀\nThing has field mut Box(mut Item), read(self) mut mut Item\n",
     ] {
         check_file(&parser::parse_strict(source).expect(source));
         check_borrowed_prefixes(source);
@@ -413,10 +413,8 @@ fn borrowed_headers_and_groups_preserve_every_utf8_edit_prefix() {
         "Alias is ref{arena.mut} Item",
         "f(x ref{arena",
         "f(x ref mut)",
-        "f(x own{arena} Item)",
-        "Alias is own",
-        "Alias is own{arena} Item",
-        "f(x own own)",
+        "Alias is mut",
+        "f(x mut mut)",
     ] {
         let output = parser::parse(source).expect(source);
         assert!(output.has_errors(), "{source}");
@@ -429,15 +427,14 @@ fn borrowed_headers_and_groups_preserve_every_utf8_edit_prefix() {
 fn binding_conventions_preserve_every_utf8_edit_prefix() {
     for source in [
         concat!(
-            "--- hé 🦀\nmake own Transaction:\n",
-            "    tx own: Transaction.new('hé')\n    return tx\n",
-            "Thing has\n    field own Item\n    method() own own Item: return field\n",
-            "qualifier own\nfunction() own\nlater := 2\n",
+            "--- hé 🦀\nmake mut Transaction:\n",
+            "    tx mut: Transaction.new('hé')\n    return tx\n",
+            "Thing has\n    field mut Item\n    method() mut mut Item: return field\n",
+            "qualifier mut\nfunction() mut\nlater := 2\n",
         ),
-        "value own own",
-        "method() own own\nlater := 2\n",
-        "Thing has method() own own, field own Item\nlater := 2\n",
-        "value own{arena} Item\nlater := 2\n",
+        "value mut mut",
+        "method() mut mut\nlater := 2\n",
+        "Thing has method() mut mut, field mut Item\nlater := 2\n",
     ] {
         check_borrowed_prefixes(source);
     }
@@ -915,7 +912,6 @@ fn check_binding<'a>(
     }
     if let Some(convention) = &binding.convention {
         let spelling = match convention.value {
-            ast::BindingConvention::Own => "own",
             ast::BindingConvention::End => "end",
         };
         check_keyword(file, span, convention.span_id, spelling);
@@ -956,7 +952,6 @@ fn check_parameters<'a>(
             let spelling = match keyword.value {
                 Convention::Ref => "ref",
                 Convention::Mut => "mut",
-                Convention::Own => "own",
                 Convention::End => "end",
             };
             check_keyword(file, convention.span_id, keyword.span_id, spelling);
@@ -1636,7 +1631,6 @@ fn check_type_prefix<'a>(
     let spelling = match prefix.keyword.value {
         TypePrefixKind::Ref => "ref",
         TypePrefixKind::Mut => "mut",
-        TypePrefixKind::Own => "own",
     };
     check_keyword(file, span, prefix.keyword.span_id, spelling);
     let mut siblings = vec![prefix.keyword.span_id];

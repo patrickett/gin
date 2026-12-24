@@ -114,6 +114,7 @@ impl<'a> Checker<'a> {
         if index < I256::ZERO || index >= I256::from(extent) {
             return Err(SourceCheckError::Type);
         }
+        self.within_length(array, index)?;
         let slot = index.as_u32();
         let owner = array.owner.ok_or(SourceCheckError::Type)?;
         let element = self.position_type(array.ty, slot)?;

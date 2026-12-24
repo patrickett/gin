@@ -191,7 +191,6 @@ fn unsupported_type_forms_are_diagnosed_not_reinterpreted() {
         "Thing has\n    Trait.method: return 1\n",
         "Box(Element) has value Element\n",
         "Box(self) has\n",
-        "Thing has value own{arena} Int\n",
     ] {
         let output = parser::parse(source).unwrap();
         assert!(output.has_errors(), "{source}");

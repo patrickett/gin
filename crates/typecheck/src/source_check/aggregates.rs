@@ -1787,9 +1787,29 @@ impl<'a> Checker<'a> {
         self.evaluate_from(EvalTask::Expression(root, expected, false), expected)
     }
 
+    /// A literal lends and moves nothing, so a long list of them need not look at the values
+    /// before it.
+    fn is_literal(task: &EvalTask<'a>) -> bool {
+        matches!(task, EvalTask::Expression(expression, _, _)
+            if matches!(expression.value, Expr::Literal(_)))
+    }
+
     /// The value `root` leaves once it and everything it schedules have run.
     pub(super) fn evaluate_from(
         &mut self,
+        root: EvalTask<'a>,
+        expected: Option<SourceType>,
+    ) -> Result<Value> {
+        let outer = self.proof.unnamed.len();
+        let value = self.evaluate_within(outer, root, expected);
+        self.proof.unnamed.truncate(outer);
+        value
+    }
+
+    /// [`Self::evaluate_from`] inside expressions that hold the first `outer` unnamed values.
+    fn evaluate_within(
+        &mut self,
+        outer: usize,
         root: EvalTask<'a>,
         expected: Option<SourceType>,
     ) -> Result<Value> {
@@ -1798,6 +1818,9 @@ impl<'a> Checker<'a> {
         let mut values = Vec::new();
         while let Some(task) = pending.pop() {
             self.charge(1)?;
+            if !Self::is_literal(&task) {
+                self.hold_unnamed(outer, &values)?;
+            }
             if self.proof.returned {
                 // A `return` ran: the path ends with its value. Tasks are dropped down to the
                 // end of a hypothetical check, if one is open: that check is a detached world
@@ -1959,6 +1982,13 @@ impl<'a> Checker<'a> {
                     if visited {
                         let right_value = values.pop().ok_or(SourceCheckError::Malformed)?;
                         let left_value = values.pop().ok_or(SourceCheckError::Malformed)?;
+                        if let Some((_, passing)) = &plan {
+                            self.give_arguments(
+                                &[(left, SourceType::Unit), (right, SourceType::Unit)],
+                                passing,
+                                &[left_value, right_value],
+                            )?;
+                        }
                         // An open domain with no operator of its own is the number it holds.
                         let open = (infix.arithmetic().is_some() || infix.is_integer_operation())
                             && matches!(left_value.ty, SourceType::Aggregate { .. })

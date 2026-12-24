@@ -576,6 +576,7 @@ impl<'a> Checker<'a> {
                 return Err(SourceCheckError::Malformed);
             }
             let mut actual = values.split_off(values.len() - expressions.len());
+            self.give_arguments(&expressions, &passing, &actual)?;
             for (((argument, template), value), passing) in
                 expressions.iter().zip(&mut actual).zip(&passing)
             {
