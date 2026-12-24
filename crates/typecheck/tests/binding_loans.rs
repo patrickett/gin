@@ -215,7 +215,7 @@ fn a_record_that_holds_a_loan_is_a_value_replaced_whole() {
     refused(&text, SourceCheckError::Immutable);
     let text = function(
         "go(n in 0 to 9)",
-        "y: 3 as Count\nz: 4 as Count\nw: View(data: y)\nw is View(_)\nw :: View(data: z)\nw is View(_)",
+        "y: 3 as Count\nz: 4 as Count\nw: View(data: y)\nw is View(...)\nw :: View(data: z)\nw is View(...)",
     );
     accepted(&text);
 }

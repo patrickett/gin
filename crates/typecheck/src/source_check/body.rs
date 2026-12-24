@@ -3916,11 +3916,11 @@ impl<'a> Checker<'a> {
     /// Uncharged form of `pattern_order`: the field each binder of a pattern takes.
     fn recorded_pattern_order(&self, schema: usize, fields: &PatternFields) -> Option<Vec<usize>> {
         let count = fields.binders.value.len();
-        if fields.selectors.iter().all(Option::is_none) {
+        if fields.rest.is_none() && fields.selectors.iter().all(Option::is_none) {
             return Some((0..count).collect());
         }
         let declared = &self.module.layouts[schema].schema.fields;
-        if count != declared.len() {
+        if count > declared.len() || (fields.rest.is_none() && count != declared.len()) {
             return None;
         }
         let mut order = Vec::with_capacity(count);
@@ -3948,7 +3948,7 @@ impl<'a> Checker<'a> {
         let Some(fields) = fields else {
             return Some(());
         };
-        if fields.binders.value.len() != types.len() {
+        if fields.rest.is_none() && fields.binders.value.len() != types.len() {
             return None;
         }
         let order = self.recorded_pattern_order(schema, fields)?;
@@ -4277,9 +4277,7 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 let locals = scope.len();
-                if let Some(binder) = binder
-                    && binder.value != "_"
-                {
+                if let Some(binder) = binder {
                     let (lower, upper) = self.number_range_of(number_case)?;
                     let ty = SourceType::Integer { lower, upper };
                     let node = match &arena[subject as usize].kind {
@@ -5253,10 +5251,8 @@ impl<'a> Checker<'a> {
                         return None;
                     }
                     for (name, end) in [(lower_name, lower), (upper_name, upper)] {
-                        if name.value != "_" {
-                            let node = push_integer(arena, name.span_id, end);
-                            scope.push((name.value.as_str(), node));
-                        }
+                        let node = push_integer(arena, name.span_id, end);
+                        scope.push((name.value.as_str(), node));
                     }
                 }
                 Statement::Destructure(pattern) => {

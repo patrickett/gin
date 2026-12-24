@@ -24,46 +24,46 @@ fn run(tail: &str) -> Result<(), SourceCheckError> {
 
 #[test]
 fn an_exhaustive_nested_match_is_accepted() {
-    let full = "f(r Outcome) in 0 to 3: return when r is\n    .Value(_) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(.Fragmented) then 2\n";
+    let full = "f(r Outcome) in 0 to 3: return when r is\n    .Value(...) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(.Fragmented) then 2\n";
     assert_eq!(run(full), Ok(()));
     // Arms of one variant need not be adjacent, and a binder of the outer variant's other fields works.
-    let apart = "f(r Outcome) in 0 to 3: return when r is\n    .Flaw(.OutOfMemory) then 1\n    .Value(_) then 0\n    .Flaw(.Fragmented) then 2\n";
+    let apart = "f(r Outcome) in 0 to 3: return when r is\n    .Flaw(.OutOfMemory) then 1\n    .Value(...) then 0\n    .Flaw(.Fragmented) then 2\n";
     assert_eq!(run(apart), Ok(()));
 }
 
 #[test]
 fn a_missing_inner_variant_is_refused() {
-    let missing = "f(r Outcome) in 0 to 3: return when r is\n    .Value(_) then 0\n    .Flaw(.OutOfMemory) then 1\n";
+    let missing = "f(r Outcome) in 0 to 3: return when r is\n    .Value(...) then 0\n    .Flaw(.OutOfMemory) then 1\n";
     assert_eq!(run(missing), Err(SourceCheckError::Type));
 }
 
 #[test]
 fn a_duplicate_inner_variant_is_refused() {
-    let twice = "f(r Outcome) in 0 to 3: return when r is\n    .Value(_) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(.OutOfMemory) then 2\n    .Flaw(.Fragmented) then 2\n";
+    let twice = "f(r Outcome) in 0 to 3: return when r is\n    .Value(...) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(.OutOfMemory) then 2\n    .Flaw(.Fragmented) then 2\n";
     assert_eq!(run(twice), Err(SourceCheckError::Duplicate));
 }
 
 #[test]
 fn a_wrong_inner_variant_name_is_refused() {
-    let wrong = "f(r Outcome) in 0 to 3: return when r is\n    .Value(_) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(Nonexistent) then 2\n";
+    let wrong = "f(r Outcome) in 0 to 3: return when r is\n    .Value(...) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(Nonexistent) then 2\n";
     assert!(run(wrong).is_err());
     // Nesting inside a variant that holds no union.
-    let plain = "f(r Outcome) in 0 to 3: return when r is\n    .Value(.OutOfMemory) then 0\n    .Flaw(_) then 1\n";
+    let plain = "f(r Outcome) in 0 to 3: return when r is\n    .Value(.OutOfMemory) then 0\n    .Flaw(...) then 1\n";
     assert_eq!(run(plain), Err(SourceCheckError::Type));
 }
 
 #[test]
 fn a_whole_payload_arm_beside_nested_arms_is_refused() {
-    let both = "f(r Outcome) in 0 to 3: return when r is\n    .Value(_) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(other) then 2\n";
+    let both = "f(r Outcome) in 0 to 3: return when r is\n    .Value(...) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(other) then 2\n";
     assert!(run(both).is_err());
 }
 
 #[test]
 fn a_guarded_nested_arm_needs_an_unguarded_one() {
     // A guarded nested arm does not cover its inner variant.
-    let guarded = "f(r Outcome) in 0 to 3: return when r is\n    .Value(_) then 0\n    .Flaw(.OutOfMemory) and 1 = 1 then 1\n    .Flaw(.Fragmented) then 2\n";
+    let guarded = "f(r Outcome) in 0 to 3: return when r is\n    .Value(...) then 0\n    .Flaw(.OutOfMemory) and 1 = 1 then 1\n    .Flaw(.Fragmented) then 2\n";
     assert_eq!(run(guarded), Err(SourceCheckError::Type));
-    let fallback = "f(r Outcome, n in 0 to 9) in 0 to 3: return when r is\n    .Value(_) then 0\n    .Flaw(.OutOfMemory) and n > 4 then 1\n    .Flaw(.OutOfMemory) then 3\n    .Flaw(.Fragmented) then 2\n";
+    let fallback = "f(r Outcome, n in 0 to 9) in 0 to 3: return when r is\n    .Value(...) then 0\n    .Flaw(.OutOfMemory) and n > 4 then 1\n    .Flaw(.OutOfMemory) then 3\n    .Flaw(.Fragmented) then 2\n";
     assert_eq!(run(fallback), Ok(()));
     // The guard is checked: a false claim in the guarded arm's body is still found.
     let bad = fallback.replace("and n > 4 then 1", "and n > 4 then missing");
@@ -104,7 +104,7 @@ fn a_nested_match_works_across_modules() {
     let library: CheckedSourceModule =
         check_module("lib.outcome", &library_file, &[], Limits::default())
             .unwrap_or_else(|e| panic!("{e:?}"));
-    let client = "lib.outcome use Outcome, classify\n\nrank(n in 0 to 9) in 0 to 3: return when classify(n) is\n    .Value(_) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(.Fragmented) then 2\n";
+    let client = "lib.outcome use Outcome, classify\n\nrank(n in 0 to 9) in 0 to 3: return when classify(n) is\n    .Value(...) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(.Fragmented) then 2\n";
     let file = parser::parse_strict(client).unwrap();
     check_module("app.client", &file, &[&library], Limits::default())
         .unwrap_or_else(|e| panic!("{e:?}"));
@@ -118,10 +118,10 @@ fn a_nested_match_works_across_modules() {
 
 #[test]
 fn a_subject_fixed_by_construction_still_checks_every_arm() {
-    let ok = "f() in 0 to 3:\n    r Outcome: .Flaw(.Fragmented)\n    return when r is\n        .Value(_) then 0\n        .Flaw(.OutOfMemory) then 1\n        .Flaw(.Fragmented) then 2\n";
+    let ok = "f() in 0 to 3:\n    r Outcome: .Flaw(.Fragmented)\n    return when r is\n        .Value(...) then 0\n        .Flaw(.OutOfMemory) then 1\n        .Flaw(.Fragmented) then 2\n";
     assert_eq!(run(ok), Ok(()));
     // An arm no world selects is still checked: its body is wrong.
-    let bad = "f() in 0 to 3:\n    r Outcome: .Flaw(.Fragmented)\n    return when r is\n        .Value(_) then 0\n        .Flaw(.OutOfMemory) then missing\n        .Flaw(.Fragmented) then 2\n";
+    let bad = "f() in 0 to 3:\n    r Outcome: .Flaw(.Fragmented)\n    return when r is\n        .Value(...) then 0\n        .Flaw(.OutOfMemory) then missing\n        .Flaw(.Fragmented) then 2\n";
     assert!(run(bad).is_err());
 }
 
@@ -136,7 +136,7 @@ Pair(element) is .First(Step(element)) or .Second
 
 g(p Pair(Code)) in 0 to 2: return when p is
     .Second then 0
-    .First(.Yield(_)) then 1
+    .First(.Yield(...)) then 1
     .First(.Done) then 2
 ";
     assert_eq!(run(source), Ok(()));
@@ -184,12 +184,12 @@ Outcome is .Value(Code) or .Flaw(code Code, error AllocError)
     };
     let arms = |flaw: &str, frag: &str| {
         format!(
-            "f(r Outcome) in 0 to 9: return when r is\n    .Value(_) then 0\n    {flaw} then 1\n    {frag} then c\n"
+            "f(r Outcome) in 0 to 9: return when r is\n    .Value(...) then 0\n    {flaw} then 1\n    {frag} then c\n"
         )
     };
     assert_eq!(
         check(&arms(
-            ".Flaw(_: code, .OutOfMemory: error)",
+            ".Flaw(.OutOfMemory: error, ...)",
             ".Flaw(c: code, .Fragmented: error)"
         )),
         Ok(())
@@ -197,7 +197,7 @@ Outcome is .Value(Code) or .Flaw(code Code, error AllocError)
     // Either order of the labels.
     assert_eq!(
         check(&arms(
-            ".Flaw(.OutOfMemory: error, _: code)",
+            ".Flaw(.OutOfMemory: error, ...)",
             ".Flaw(.Fragmented: error, c: code)"
         )),
         Ok(())
@@ -205,21 +205,21 @@ Outcome is .Value(Code) or .Flaw(code Code, error AllocError)
     // Negative controls: an unknown field label, a field named twice, a missing inner variant.
     assert_eq!(
         check(&arms(
-            ".Flaw(_: code, .OutOfMemory: missing)",
+            ".Flaw(.OutOfMemory: missing, ...)",
             ".Flaw(c: code, .Fragmented: error)"
         )),
         Err(SourceCheckError::Type)
     );
     assert_eq!(
         check(&arms(
-            ".Flaw(_: error, .OutOfMemory: error)",
+            ".Flaw(x: error, .OutOfMemory: error)",
             ".Flaw(c: code, .Fragmented: error)"
         )),
         Err(SourceCheckError::Duplicate)
     );
     assert_eq!(
         check(
-            "f(r Outcome) in 0 to 9: return when r is\n    .Value(_) then 0\n    .Flaw(_: code, .OutOfMemory: error) then 1\n"
+            "f(r Outcome) in 0 to 9: return when r is\n    .Value(...) then 0\n    .Flaw(.OutOfMemory: error, ...) then 1\n"
         ),
         Err(SourceCheckError::Type)
     );
@@ -265,14 +265,11 @@ fn field_first_is_a_construction_and_pattern_first_is_a_pattern() {
         Ok(())
     );
     // In a pattern the pattern comes first.
-    let arms = "read(s Step) in 0 to 9: return when s is\n    .Pending then 0\n    .Done(.Empty: value, _: tag) then 1\n    .Done(.Full(v): value, _: tag) then v\n";
+    let arms = "read(s Step) in 0 to 9: return when s is\n    .Pending then 0\n    .Done(.Empty: value, ...) then 1\n    .Done(.Full(v): value, ...) then v\n";
     assert_eq!(slots(arms), Ok(()));
     let text = format!(
         "{SLOTS}{}",
-        arms.replace(
-            ".Done(.Full(v): value, _: tag)",
-            ".Done(value: .Full(v), _: tag)"
-        )
+        arms.replace(".Done(.Full(v): value, ...)", ".Done(value: .Full(v), ...)")
     );
     let message = format!("{:?}", parser::parse_strict(&text).unwrap_err());
     assert!(

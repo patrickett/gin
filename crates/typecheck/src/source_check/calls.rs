@@ -531,6 +531,9 @@ impl<'a> Checker<'a> {
     ) -> Result<()> {
         let interface = self.function_interface(function)?;
         if !visited {
+            if self.discarded_calls.contains(&expression.span_id) {
+                self.called_statements.insert(expression.span_id);
+            }
             self.note_lent_call(expression.span_id, interface.result_borrow)?;
             self.note_borrowed_result(expression.span_id, interface.result_borrow)?;
         }

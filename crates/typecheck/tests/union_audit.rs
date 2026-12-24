@@ -33,7 +33,7 @@ fn outcome(arms: &str) -> String {
     format!("{HEAD}f(r Outcome, n in 0 to 9) in 0 to 9: return when r is\n{arms}")
 }
 
-const FULL: &str = "    .Value(_) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(.Fragmented) then 2\n    .Other(_) then 3\n";
+const FULL: &str = "    .Value(...) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(.Fragmented) then 2\n    .Other(...) then 3\n";
 
 #[test]
 fn nested_negative_controls_name_their_reason() {
@@ -65,7 +65,7 @@ fn nested_negative_controls_name_their_reason() {
     // Another outer variant holding the same inner union is covered separately.
     assert_eq!(
         code(&outcome(&FULL.replace(
-            "    .Other(_) then 3\n",
+            "    .Other(...) then 3\n",
             "    .Other(.OutOfMemory) then 3\n"
         ))),
         SourceCheckError::Type
@@ -114,7 +114,7 @@ fn nested_patterns_stay_out_of_destructures_and_one_line_tests() {
     // Negative control: the flat spelling of the same one-line test parses and checks.
     assert_eq!(
         run(&format!(
-            "{HEAD}h(r Outcome) in 0 to 1: return when r is .Flaw(_) then 1 else 0\n"
+            "{HEAD}h(r Outcome) in 0 to 1: return when r is .Flaw(...) then 1 else 0\n"
         )),
         Ok(())
     );
@@ -124,7 +124,7 @@ fn nested_patterns_stay_out_of_destructures_and_one_line_tests() {
 fn the_documented_limits_of_a_nested_pattern_are_refused_or_unsupported() {
     let pair = format!("{HEAD}Pair is .Both(a AllocError, b AllocError) or .None\n");
     // Arms of one variant must nest at the same field.
-    let (error, message) = run(&format!("{pair}g(p Pair) in 0 to 3: return when p is\n    .None then 0\n    .Both(.OutOfMemory: a, _: b) then 1\n    .Both(_: a, .Fragmented: b) then 2\n")).unwrap_err();
+    let (error, message) = run(&format!("{pair}g(p Pair) in 0 to 3: return when p is\n    .None then 0\n    .Both(.OutOfMemory: a, ...) then 1\n    .Both(x: a, .Fragmented: b) then 2\n")).unwrap_err();
     assert_eq!(error, SourceCheckError::Unsupported);
     assert!(message.contains("same place"), "{message}");
     // One nested position per pattern: two inner variants in one arm are refused. Today this is
@@ -139,7 +139,7 @@ fn the_documented_limits_of_a_nested_pattern_are_refused_or_unsupported() {
     // Negative control: nesting in one position only is accepted.
     assert_eq!(
         run(&format!(
-            "{pair}g(p Pair) in 0 to 3: return when p is\n    .None then 0\n    .Both(.OutOfMemory: a, _: b) then 1\n    .Both(.Fragmented: a, _: b) then 2\n"
+            "{pair}g(p Pair) in 0 to 3: return when p is\n    .None then 0\n    .Both(.OutOfMemory: a, ...) then 1\n    .Both(.Fragmented: a, ...) then 2\n"
         )),
         Ok(())
     );
@@ -172,7 +172,7 @@ fn a_linear_payload_in_a_nested_pattern_is_consumed_exactly_once_by_every_arm() 
     assert_eq!(code(&take(&fallback_leaks)), SourceCheckError::Unconsumed);
     // A wildcard does not consume the linear payload either.
     assert_eq!(
-        code(&take("    .Inside(.Some(_)) then 2\n")),
+        code(&take("    .Inside(.Some(...)) then 2\n")),
         SourceCheckError::Unconsumed
     );
 }
@@ -188,7 +188,7 @@ fn a_guarded_nested_arm_over_an_imported_union_needs_its_fallback() {
             .unwrap_or_else(|e| panic!("{e:?}"));
     let client = |arms: &str| {
         format!(
-            "lib.outcome use Outcome, classify\n\nrank(n in 0 to 9) in 0 to 9: return when classify(n) is\n    .Value(v) then v\n{arms}    .Other(_) then 3\n"
+            "lib.outcome use Outcome, classify\n\nrank(n in 0 to 9) in 0 to 9: return when classify(n) is\n    .Value(v) then v\n{arms}    .Other(...) then 3\n"
         )
     };
     let check = |text: &str| {
@@ -329,7 +329,7 @@ fn a_guarded_nested_arm_after_its_unguarded_arm_is_refused_like_a_flat_one() {
     assert_eq!(code(flat), SourceCheckError::Duplicate);
     assert_eq!(
         code(&outcome(
-            "    .Value(_) then 0\n    .Flaw(.OutOfMemory) then 4\n    .Flaw(.OutOfMemory) and n > 3 then 1\n    .Flaw(.Fragmented) then 2\n    .Other(_) then 3\n"
+            "    .Value(...) then 0\n    .Flaw(.OutOfMemory) then 4\n    .Flaw(.OutOfMemory) and n > 3 then 1\n    .Flaw(.Fragmented) then 2\n    .Other(...) then 3\n"
         )),
         SourceCheckError::Duplicate
     );
@@ -339,10 +339,10 @@ fn a_guarded_nested_arm_after_its_unguarded_arm_is_refused_like_a_flat_one() {
 fn a_guarded_arm_not_next_to_its_fallback_is_refused_flat_and_nested() {
     // Decided 2026-11-05 (B2): a guarded arm sits directly before the unguarded fallback of its
     // member. The checker refuses every other order, so lowering never sees one.
-    let apart = "    .Value(_) then 0\n    .Flaw(.OutOfMemory) and n > 3 then 1\n    .Other(_) then 3\n    .Flaw(.OutOfMemory) then 4\n    .Flaw(.Fragmented) then 2\n";
+    let apart = "    .Value(...) then 0\n    .Flaw(.OutOfMemory) and n > 3 then 1\n    .Other(...) then 3\n    .Flaw(.OutOfMemory) then 4\n    .Flaw(.Fragmented) then 2\n";
     assert_eq!(code(&outcome(apart)), SourceCheckError::Duplicate);
     // Negative control: the adjacent order checks.
-    let adjacent = "    .Value(_) then 0\n    .Flaw(.OutOfMemory) and n > 3 then 1\n    .Flaw(.OutOfMemory) then 4\n    .Flaw(.Fragmented) then 2\n    .Other(_) then 3\n";
+    let adjacent = "    .Value(...) then 0\n    .Flaw(.OutOfMemory) and n > 3 then 1\n    .Flaw(.OutOfMemory) then 4\n    .Flaw(.Fragmented) then 2\n    .Other(...) then 3\n";
     assert_eq!(run(&outcome(adjacent)), Ok(()));
     // Flat: a guarded arm separated from its fallback by another variant.
     let flat = "#unrestricted\nCode is in 0 to 9\n\n#unrestricted\nO is .Done or .Failure(Code)\n\nf(o O) in 0 to 2: when o is\n    .Failure(c) and c < 5 then 1\n    .Done then 0\n    .Failure(c) then 2\n";

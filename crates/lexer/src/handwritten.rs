@@ -61,11 +61,11 @@ impl<'src> Lexer<'src> {
                 self.pos += 1;
             }
         }
-        TokenKind::from_keyword(&self.source[start..self.pos]).unwrap_or(if tag {
-            TokenKind::Tag
-        } else {
-            TokenKind::Id
-        })
+        let word = &self.source[start..self.pos];
+        if word == "_" {
+            return TokenKind::Underscore;
+        }
+        TokenKind::from_keyword(word).unwrap_or(if tag { TokenKind::Tag } else { TokenKind::Id })
     }
 
     /// The preceding byte is a digit; underscores must separate digits.

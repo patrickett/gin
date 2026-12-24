@@ -658,6 +658,8 @@ struct Checker<'a> {
     recorded_folds: Vec<CheckedSourceCallee>,
     /// The calls written as statements, whose results nothing reads.
     discarded_calls: std::collections::HashSet<SpanId>,
+    /// The statements among those that call a function.
+    called_statements: std::collections::HashSet<SpanId>,
     recording_folds: Vec<CheckedSourceCallee>,
     /// Compile-time queries (`#size(T)`, `#alignment(T)`) the checker
     /// settled to one number, by the expression's span, for the recorder to emit as constants.
@@ -785,6 +787,7 @@ impl<'a> Checker<'a> {
             recorded_decline: None,
             recorded_folds: Vec::new(),
             discarded_calls: std::collections::HashSet::new(),
+            called_statements: std::collections::HashSet::new(),
             recording_folds: Vec::new(),
             query_values: Vec::new(),
             target: limits.target.clone(),
@@ -1604,8 +1607,7 @@ impl<'a> Checker<'a> {
     fn insert(&mut self, name: &'a str, mut value: Value) -> Result<()> {
         self.proof.assignable.remove(name);
         self.charge(name.len() + 2)?;
-        // `_` names nothing, so any number of values are bound to it.
-        if name != "_" && self.proof.names.contains(name) {
+        if self.proof.names.contains(name) {
             return Err(SourceCheckError::Duplicate);
         }
         if self.proof.generics.contains(&name) {
@@ -2007,9 +2009,6 @@ impl<'a> Checker<'a> {
     }
 
     fn local_position(&mut self, name: &str) -> Result<Option<usize>> {
-        if name == "_" {
-            return Ok(None);
-        }
         self.charge(name.len() + 1)?;
         Ok(self.proof.names.position(name))
     }

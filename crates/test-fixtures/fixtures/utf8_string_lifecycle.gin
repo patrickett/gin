@@ -26,7 +26,7 @@ main:
     copy_attempt: text.copy
     duplicate: when copy_attempt is
         Copied(value) then value.take
-        AllocError(_)
+        AllocError(...)
             failed CopyResult(String): copy_attempt
             failed.release
             text.release
@@ -71,7 +71,7 @@ main:
     concat_attempt: text.concat(duplicate)
     combined: when concat_attempt is
         Copied(value) then value.take
-        AllocError(_)
+        AllocError(...)
             failed CopyResult(String): concat_attempt
             failed.release
             text.release

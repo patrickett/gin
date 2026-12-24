@@ -424,6 +424,7 @@ impl Cursor<'_, '_> {
             binders,
             selectors: vec![None, None],
             nested: vec![None, None],
+            rest: None,
             close,
         };
         Ok(self.node(DestructurePattern::Ends(fields), open, close))
@@ -467,6 +468,7 @@ impl Cursor<'_, '_> {
             binders,
             selectors,
             nested,
+            rest: None,
             close,
         })
     }
@@ -620,6 +622,7 @@ impl Cursor<'_, '_> {
         let mut selectors = Vec::new();
         let mut inner: Vec<Option<Box<Spanned<VariantPattern>>>> = Vec::new();
         let mut binder_required = true;
+        let mut rest = None;
         for _ in self.position..=self.tokens.len() {
             self.checkpoint()?;
             match self.current() {
@@ -629,6 +632,13 @@ impl Cursor<'_, '_> {
                     binder_required = true;
                 }
                 Some(Token::ParenClose) => break,
+                Some(Token::Infer) if binder_required && !named && rest.is_none() => {
+                    rest = Some(self.advance()?.span_id);
+                    binder_required = false;
+                }
+                _ if rest.is_some() && self.current() != Some(Token::Newline) => {
+                    return Err(self.error("`...` ends a pattern: nothing may follow it"));
+                }
                 Some(Token::Id | Token::Tag)
                     if binder_required && (named || self.current() == Some(Token::Id)) =>
                 {
@@ -700,6 +710,7 @@ impl Cursor<'_, '_> {
             binders,
             selectors,
             nested: inner,
+            rest,
             close,
         })
     }

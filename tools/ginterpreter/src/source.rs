@@ -142,7 +142,6 @@ fn locals(file: &SourceFile, binding: &Binding) -> Vec<(usize, LocalInfo)> {
                         .iter()
                         .zip(&fields.selectors)
                         .enumerate()
-                        .filter(|(_, (binder, _))| binder.value != "_")
                         .map(|(index, (binder, selector))| {
                             // Once one part is labelled, a bare part names its field.
                             let labelled = fields.selectors.iter().any(Option::is_some);

@@ -23,7 +23,7 @@ const CODE: &str = "#unrestricted\nCode is in 0 to 9\n\n";
 #[test]
 fn a_header_declares_its_own_variants_and_the_caller_matches_them() {
     accepts(&format!(
-        "{CODE}check(n in 0 to 9) .Fine or .Failed(Code):\n    when n < 5\n        return .Fine\n    return .Failed(n as Code)\n\nrank(n in 0 to 9) in 0 to 1: when check(n) is\n    .Fine then 0\n    .Failed(_) then 1\n"
+        "{CODE}check(n in 0 to 9) .Fine or .Failed(Code):\n    when n < 5\n        return .Fine\n    return .Failed(n as Code)\n\nrank(n in 0 to 9) in 0 to 1: when check(n) is\n    .Fine then 0\n    .Failed(...) then 1\n"
     ));
 }
 
@@ -150,7 +150,7 @@ demo.checks use check
 
 rank(n in 0 to 9) in 0 to 1: when check(n) is
     .Fine then 0
-    .Failed(_) then 1
+    .Failed(...) then 1
 ";
     module("app.client", client, &[&library]).unwrap_or_else(|e| panic!("{e:?}"));
     // Negative control: a variant the function does not declare.
@@ -168,7 +168,7 @@ demo.checks use check
 
 rank(n in 0 to 9) in 0 to 1:
     got: check(n)
-    when got is .Failed(_)
+    when got is .Failed(...)
         return 1
     return 0
 ";
@@ -208,7 +208,7 @@ check(n in 0 to 9) .Fine where (n < 5) or .Failed(Code) where (n >= 5):
 #[test]
 fn each_variants_claims_are_proved_at_its_own_return() {
     accepts(&format!(
-        "{CLAIMED}use_it(n in 0 to 9) in 0 to 1: when check(n) is\n    .Fine then 0\n    .Failed(_) then 1\n"
+        "{CLAIMED}use_it(n in 0 to 9) in 0 to 1: when check(n) is\n    .Fine then 0\n    .Failed(...) then 1\n"
     ));
     // Negative controls: a claim that is false where its variant is returned is refused, for
     // either variant.
@@ -361,11 +361,11 @@ fn a_first_payload_may_be_given_without_its_label() {
 fn the_caller_assumes_a_claim_over_an_input_in_the_matching_arm() {
     let checks = CLAIMED.to_string();
     accepts(&format!(
-        "{checks}low(n in 0 to 9) in 0 to 4: when check(n) is\n    .Fine then n\n    .Failed(_) then 0\n"
+        "{checks}low(n in 0 to 9) in 0 to 4: when check(n) is\n    .Fine then n\n    .Failed(...) then 0\n"
     ));
     // Negative control: in the other arm the claim of `Fine` is not assumed.
     assert!(run(&format!(
-        "{checks}low(n in 0 to 9) in 0 to 4: when check(n) is\n    .Fine then 0\n    .Failed(_) then n\n"
+        "{checks}low(n in 0 to 9) in 0 to 4: when check(n) is\n    .Fine then 0\n    .Failed(...) then n\n"
     ))
     .is_err());
 }
@@ -402,7 +402,7 @@ Plain has Maker
 
 rank(kind has Maker, m kind, n in 0 to 9) in 0 to 1: when m.make(n) is
     .Fine then 0
-    .Failed(_) then 1
+    .Failed(...) then 1
 
 #entry
 main in 0 to 1:
@@ -425,7 +425,7 @@ Maker has
 
 rank(kind has Maker, m kind, n in 0 to 9) in 0 to 1: when m.make(n) is
     .Fine then 0
-    .Failed(_) then 1
+    .Failed(...) then 1
 ";
     accepts(text);
 }
@@ -480,7 +480,7 @@ Plain has Maker
         return .Made(value)
 
 use_it(p Plain, flag in 0 to 1) in 0 to 1: when p.make(Code, 3 as Code) is
-    .Made(_) then 0
+    .Made(...) then 0
     .Empty then 1
 ";
     accepts(text);
@@ -493,7 +493,7 @@ use_it(p Plain, flag in 0 to 1) in 0 to 1: when p.make(Code, 3 as Code) is
 fn a_provider_in_another_module_matches_the_traits_variants() {
     let library = module(
         "demo.maker",
-        "#unrestricted\nCode is in 0 to 9\n\nMaker has\n    make(self, n in 0 to 9) .Fine or .Failed(Code)\n\nrank(kind has Maker, m kind, n in 0 to 9) in 0 to 1: when m.make(n) is\n    .Fine then 0\n    .Failed(_) then 1\n",
+        "#unrestricted\nCode is in 0 to 9\n\nMaker has\n    make(self, n in 0 to 9) .Fine or .Failed(Code)\n\nrank(kind has Maker, m kind, n in 0 to 9) in 0 to 1: when m.make(n) is\n    .Fine then 0\n    .Failed(...) then 1\n",
         &[],
     )
     .expect("library");

@@ -136,9 +136,7 @@ impl<'a> Checker<'a> {
         };
         for (name, end) in [lower, upper].into_iter().zip(ends) {
             let name = self.name(name)?;
-            if name != "_" {
-                self.insert(name, end)?;
-            }
+            self.insert(name, end)?;
         }
         Ok(())
     }

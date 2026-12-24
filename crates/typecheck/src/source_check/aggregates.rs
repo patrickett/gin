@@ -67,7 +67,7 @@ pub(super) enum EvalTask<'a> {
     LoopNext(Box<loops::Frame<'a>>),
     LoopEnd(Box<loops::Iteration<'a>>),
     /// Drop the value of the expression statement at this span.
-    Discard(SpanId),
+    Discard(SpanId, SpanId),
     Local(&'a Binding, SpanId),
     Bind(&'a Binding, Option<SourceType>),
     /// `(name in Domain: value)`: the value, viewed in the domain; the name is not kept.

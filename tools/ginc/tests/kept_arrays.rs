@@ -588,15 +588,5 @@ start(n in 0 to 9) in 0 to 255: find(n)
 ",
             [9, 5, 5],
         ),
-        (
-            r"f(n in 0 to 9) in 0 to 9: n
-#entry
-start(n in 0 to 9) in 0 to 255:
-    _ := f(n)
-    _ := f(n)
-    1
-",
-            [1, 1, 1],
-        ),
     ]);
 }

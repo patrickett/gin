@@ -2619,9 +2619,6 @@ impl<'a> Checker<'a> {
             return Ok(());
         };
         let name = self.name(binder)?;
-        if name == "_" {
-            return Ok(());
-        }
         let child = self.scalar_facts(child)?;
         self.insert(name, child)
     }
@@ -2711,9 +2708,8 @@ impl<'a> Checker<'a> {
         let names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
         let case = &pattern.constructor.value;
         let detail = format!(
-            "`{case}` has fields: name them, `{case}({})`, or drop them, `{case}({})`",
-            names.join(", "),
-            vec!["_"; names.len()].join(", ")
+            "`{case}` has fields: name them, `{case}({})`, or drop them, `{case}(...)`",
+            names.join(", ")
         );
         Err(self.explain(SourceCheckError::Unconsumed, detail))
     }
@@ -2729,29 +2725,26 @@ impl<'a> Checker<'a> {
         self.release(value)?;
         {
             let owner = value.owner.ok_or(SourceCheckError::Type)?;
-            if fields.binders.value.len() != self.proof.owners[owner].children.len() {
+            let count = fields.binders.value.len();
+            let children = self.proof.owners[owner].children.len();
+            if count > children || (fields.rest.is_none() && count != children) {
                 return Err(SourceCheckError::Type);
             }
             let schema = self.module.instances[id as usize].schema();
             let order = self.pattern_order(schema, fields)?;
+            if fields.rest.is_some() {
+                self.charge(children)?;
+                for index in 0..children {
+                    if !order.contains(&index) {
+                        self.drop_field(schema, index, self.proof.owners[owner].children[index])?;
+                    }
+                }
+            }
             for (index, binder) in fields.binders.value.iter().enumerate() {
                 let name = self.name(binder)?;
                 let child = self.proof.owners[owner].children[order[index]];
                 if let Some(Some(inner)) = fields.nested.get(index) {
                     self.bind_nested(inner, child)?;
-                    continue;
-                }
-                if name == "_" {
-                    // A field that is dropped must be droppable: a linear value is never
-                    // silently discarded.
-                    let owed = child.borrow.is_none()
-                        && child.owner.is_some_and(|owner| {
-                            let owner = &self.proof.owners[owner];
-                            !owner.unrestricted && !owner.droppable
-                        });
-                    if owed {
-                        return Err(SourceCheckError::Unconsumed);
-                    }
                     continue;
                 }
                 self.insert(name, child)?;
@@ -2760,20 +2753,36 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// For each binder of a pattern, the index of the field it takes. Positional when no binder
-    /// names a field; otherwise a binder names its field (`binder: field`, or a bare `field`)
-    /// and every field is named exactly once.
+    /// A field `...` passes over must be droppable: a linear value is never silently discarded.
+    fn drop_field(&mut self, schema: usize, index: usize, child: Value) -> Result<()> {
+        let owed = child.borrow.is_none()
+            && child.owner.is_some_and(|owner| {
+                let owner = &self.proof.owners[owner];
+                !owner.unrestricted && !owner.droppable
+            });
+        if !owed {
+            return Ok(());
+        }
+        let field = &self.module.layouts[schema].schema.fields[index];
+        let detail = format!(
+            "`...` would drop `{}`, which must be consumed: name it",
+            field.name
+        );
+        Err(self.explain(SourceCheckError::Unconsumed, detail))
+    }
+
     pub(super) fn pattern_order(
         &mut self,
         schema: usize,
         fields: &PatternFields,
     ) -> Result<Vec<usize>> {
         let count = fields.binders.value.len();
-        if fields.selectors.iter().all(Option::is_none) {
+        if fields.rest.is_none() && fields.selectors.iter().all(Option::is_none) {
             return Ok((0..count).collect());
         }
+        let by_name = fields.rest.is_some();
         let declared = &self.module.layouts[schema].schema.fields;
-        if count != declared.len() {
+        if count > declared.len() || (!by_name && count != declared.len()) {
             return Err(SourceCheckError::Type);
         }
         let mut order = Vec::with_capacity(count);
@@ -2792,6 +2801,10 @@ impl<'a> Checker<'a> {
                     ),
                     Some(_) => format!(
                         "`{name}` is no field of `{}`, which has {fields}",
+                        schema.name
+                    ),
+                    None if by_name => format!(
+                        "`{name}` is no field of `{}`, which has {fields}: a pattern with `...` takes fields by name, so label it, `{name}: field`",
                         schema.name
                     ),
                     // Once one part is labelled, a bare part names the field it takes.
@@ -2882,8 +2895,7 @@ impl<'a> Checker<'a> {
                 }
                 let name = self.name(binder)?;
                 self.charge_product(names.len(), name.len() + 1)?;
-                // `_` discards its field, so any number may stand in one pattern.
-                if name != "_" && names.contains(&name) {
+                if names.contains(&name) {
                     return Err(SourceCheckError::Duplicate);
                 }
                 names.push(name);
@@ -2893,13 +2905,16 @@ impl<'a> Checker<'a> {
             0
         };
         // `Vacant` with no parentheses binds nothing: it narrows the subject to the member,
-        // whatever fields the member has. With parentheses every field is named.
-        if pattern.fields.is_some() && binders != self.module.layouts[schema].schema.fields.len() {
+        // whatever fields the member has. With parentheses every field is named or `...` ends it.
+        let count = self.module.layouts[schema].schema.fields.len();
+        if let Some(fields) = &pattern.fields
+            && (binders > count || (fields.rest.is_none() && binders != count))
+        {
             let schema = &self.module.layouts[schema].schema;
             let fields = schema.fields.iter().map(|field| field.name.as_str());
             let fields = fields.collect::<Vec<_>>().join(", ");
             let detail = format!(
-                "`{}` has {fields}: a pattern names every field, or drops one with `_`",
+                "`{}` has {fields}: a pattern names every field, or ends with `...`",
                 schema.name
             );
             return Err(self.explain(SourceCheckError::Type, detail));
@@ -3872,7 +3887,7 @@ impl<'a> Checker<'a> {
                 Statement::Expression(value) => {
                     self.child(statement.span_id, value.span_id)?;
                     self.discarded_calls.insert(value.span_id);
-                    pending.push(EvalTask::Discard(statement.span_id));
+                    pending.push(EvalTask::Discard(statement.span_id, value.span_id));
                     pending.push(EvalTask::Expression(value, None, false));
                 }
                 Statement::WhenIs(when) => {
@@ -4117,11 +4132,12 @@ impl<'a> Checker<'a> {
                 let children = values.split_off(values.len() - count);
                 values.push(self.sequence_pack(children, expected)?);
             }
-            EvalTask::Discard(statement) => {
+            EvalTask::Discard(statement, expression) => {
                 let value = values.pop().ok_or(SourceCheckError::Malformed)?;
-                if value.ty != SourceType::Unit {
+                // A call is written for what it does; its linear result is still owed below.
+                if value.ty != SourceType::Unit && !self.called_statements.contains(&expression) {
                     let detail = format!(
-                        "`{}` is not used; bind it to `_` to drop it",
+                        "`{}` is not used",
                         self.text_of(statement).unwrap_or_default()
                     );
                     self.note(SourceCheckNoteKind::UnusedValue, statement, detail);
@@ -4291,9 +4307,7 @@ impl<'a> Checker<'a> {
                 let rebindable = source.is_some_and(|name| self.proof.assignable.contains(&name));
                 if rebindable && let Some(fields) = pattern.value.fields() {
                     for binder in &fields.binders.value {
-                        if binder.value != "_" {
-                            self.mark_assignable(&binder.value);
-                        }
+                        self.mark_assignable(&binder.value);
                     }
                 }
             }
@@ -4416,12 +4430,10 @@ impl<'a> Checker<'a> {
                         && let Some(binder) = fields.binders.value.first()
                     {
                         let name = self.name(binder)?;
-                        if name != "_" {
-                            let mut value = subject;
-                            value.sum = Some(id);
-                            self.insert(name, value)?;
-                            kept = true;
-                        }
+                        let mut value = subject;
+                        value.sum = Some(id);
+                        self.insert(name, value)?;
+                        kept = true;
                     }
                     // An arm that names no binder ends the value, as unpacking one does.
                     if !kept {

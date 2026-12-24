@@ -634,7 +634,7 @@ fn workspace_symbols_search_the_roots_and_overlay_open_buffers() {
 
 #[test]
 fn a_nested_pattern_checks_clean_and_a_missing_inner_arm_is_reported() {
-    let good = "#unrestricted\nAllocError is .OutOfMemory or .Fragmented\n\n#unrestricted\nCode is in 0 to 9\n\nOutcome is .Value(Code) or .Flaw(AllocError)\n\nf(r Outcome) in 0 to 3: when r is\n    .Value(_) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(.Fragmented) then 2\n";
+    let good = "#unrestricted\nAllocError is .OutOfMemory or .Fragmented\n\n#unrestricted\nCode is in 0 to 9\n\nOutcome is .Value(Code) or .Flaw(AllocError)\n\nf(r Outcome) in 0 to 3: when r is\n    .Value(...) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(.Fragmented) then 2\n";
     let (_dir, uri) = temp_file("nested.gin", good);
     let mut client = Client::initialized(&[]);
     client.open(&uri, good);
@@ -648,7 +648,7 @@ fn a_nested_pattern_checks_clean_and_a_missing_inner_arm_is_reported() {
 
 #[test]
 fn a_labeled_nested_pattern_checks_clean() {
-    let good = "#unrestricted\nAllocError is .OutOfMemory or .Fragmented\n\n#unrestricted\nCode is in 0 to 9\n\nOutcome is .Value(Code) or .Flaw(code Code, error AllocError)\n\nf(r Outcome) in 0 to 9: when r is\n    .Value(_) then 0\n    .Flaw(_: code, .OutOfMemory: error) then 1\n    .Flaw(c: code, .Fragmented: error) then c\n";
+    let good = "#unrestricted\nAllocError is .OutOfMemory or .Fragmented\n\n#unrestricted\nCode is in 0 to 9\n\nOutcome is .Value(Code) or .Flaw(code Code, error AllocError)\n\nf(r Outcome) in 0 to 9: when r is\n    .Value(...) then 0\n    .Flaw(.OutOfMemory: error, ...) then 1\n    .Flaw(c: code, .Fragmented: error) then c\n";
     let (_dir, uri) = temp_file("labeled.gin", good);
     let mut client = Client::initialized(&[]);
     client.open(&uri, good);
@@ -667,18 +667,21 @@ fn a_labeled_nested_pattern_checks_clean() {
 fn a_guarded_nested_arm_needs_its_fallback_and_the_field_first_label_is_reported() {
     let types = "#unrestricted\nAllocError is .OutOfMemory or .Fragmented\n\n#unrestricted\nCode is in 0 to 9\n\nOutcome is .Value(Code) or .Flaw(code Code, error AllocError)\n\n";
     let good = format!(
-        "{types}f(r Outcome, n in 0 to 9) in 0 to 9: when r is\n    .Value(_) then 0\n    .Flaw(_: code, .OutOfMemory: error) and n > 4 then 5\n    .Flaw(_: code, .OutOfMemory: error) then 1\n    .Flaw(c: code, .Fragmented: error) then c\n"
+        "{types}f(r Outcome, n in 0 to 9) in 0 to 9: when r is\n    .Value(...) then 0\n    .Flaw(.OutOfMemory: error, ...) and n > 4 then 5\n    .Flaw(.OutOfMemory: error, ...) then 1\n    .Flaw(c: code, .Fragmented: error) then c\n"
     );
     let (_dir, uri) = temp_file("guarded.gin", &good);
     let mut client = Client::initialized(&[]);
     client.open(&uri, &good);
     assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());
     // Negative control 1: the guarded arm alone does not cover `OutOfMemory`.
-    let alone = good.replace("    .Flaw(_: code, .OutOfMemory: error) then 1\n", "");
+    let alone = good.replace("    .Flaw(.OutOfMemory: error, ...) then 1\n", "");
     client.change(&uri, 2, &alone);
     assert!(!client.diagnostics(&uri).is_empty());
     // Negative control 2: the field-first label is a parse error that says why.
-    let field_first = good.replace(".OutOfMemory: error) and", "error: .OutOfMemory) and");
+    let field_first = good.replace(
+        ".OutOfMemory: error, ...) and",
+        "error: .OutOfMemory, ...) and",
+    );
     client.change(&uri, 3, &field_first);
     let reported = client.diagnostics(&uri);
     assert!(
@@ -785,8 +788,9 @@ fn a_nested_when_offers_a_rewrite_to_a_chain() {
 #[test]
 fn a_part_taken_apart_with_is_hovers_and_goes_to_its_binder() {
     let types = "#unrestricted\nByte is in 0 to 255\n#unrestricted\nFlag is in 0 to 1\nPair has\n    left Byte\n    right Flag\n\n";
-    let by_place =
-        format!("{types}get(p Pair, k Byte) Byte:\n    p is Pair(a, _)\n    total : k\n    a\n");
+    let by_place = format!(
+        "{types}get(p Pair, k Byte) Byte:\n    p is Pair(a: left, ...)\n    total : k\n    a\n"
+    );
     let by_label = format!(
         "{types}get(p Pair) Byte:\n    p is Pair(b: right, left)\n    total : b\n    left\n"
     );

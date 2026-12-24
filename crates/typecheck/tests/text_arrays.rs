@@ -271,13 +271,3 @@ fn an_array_compared_stays_where_it_is() {
     let body = "f(n in 0 to 9) Byte:\n    a [Byte; 2]: [n, 2]\n    when a = 'hi'\n        return 1\n    a.[0] :: 3\n    a.[0]\n";
     assert_eq!(check(body), Ok(()));
 }
-
-#[test]
-fn an_underscore_names_nothing() {
-    let f = |tail: &str| format!("f(n in 0 to 9) in 0 to 9:\n    _ := n\n    _ := n\n    {tail}\n");
-    assert_eq!(check(&f("n")), Ok(()));
-    assert_eq!(refused(&f("_")).0, SourceCheckError::UnknownName);
-    let linear =
-        "Held has\n    n in 0 to 9\nf(n in 0 to 9) in 0 to 9:\n    _ := Held(n: n)\n    n\n";
-    assert_eq!(refused(linear).0, SourceCheckError::Unconsumed);
-}

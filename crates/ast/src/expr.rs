@@ -361,6 +361,8 @@ pub struct PatternFields {
     /// the inner constructor's name, kept so spans and text agree). Only a case arm's pattern
     /// has any; same length as `binders`.
     pub nested: Vec<Option<Box<Spanned<VariantPattern>>>>,
+    /// `...`: the fields no binder takes end here. The binders then name their fields.
+    pub rest: Option<SpanId>,
     pub close: SpanId,
 }
 

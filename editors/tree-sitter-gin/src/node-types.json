@@ -204,6 +204,10 @@
           "named": true
         },
         {
+          "type": "rest_pattern",
+          "named": true
+        },
+        {
           "type": "self_expression",
           "named": true
         },
@@ -2177,6 +2181,10 @@
       "types": [
         {
           "type": "field_binder",
+          "named": true
+        },
+        {
+          "type": "rest_pattern",
           "named": true
         }
       ]
@@ -8610,6 +8618,10 @@
   {
     "type": "ref",
     "named": false
+  },
+  {
+    "type": "rest_pattern",
+    "named": true
   },
   {
     "type": "return",

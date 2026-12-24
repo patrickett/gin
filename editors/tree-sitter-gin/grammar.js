@@ -440,7 +440,10 @@ module.exports = grammar({
       ),
     )),
 
-    field_binders: ($) => seq(open($), optional(nlist($, $.field_binder)), ")"),
+    field_binders: ($) => seq(open($), optional(nlist($, choice($.field_binder, $.rest_pattern))), ")"),
+
+    // `...` ends a pattern: the fields not named.
+    rest_pattern: ($) => "...",
 
     bare_binders: ($) => seq($.field_binder, repeat(seq(",", $.field_binder))),
 
@@ -702,7 +705,7 @@ module.exports = grammar({
     // `(Empty) := core.memory.slot`, and continues no call.
     argument_list: ($) => seq(
       call_open($),
-      optional(nlist($, choice($.named_argument, $._expression))),
+      optional(nlist($, choice($.named_argument, $._expression, $.rest_pattern))),
       ")",
     ),
 

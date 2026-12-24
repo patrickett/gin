@@ -259,6 +259,11 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
     }
 
     pub fn error(&self, message: &str) -> ParseError {
+        let message = if self.current() == Some(Token::Underscore) {
+            "`_` is not a name: bind a name, or end a pattern with `...`"
+        } else {
+            message
+        };
         ParseError::Syntax(
             Diagnostic::new(SyntaxCode::UnexpectedToken, message).at_span(self.current_span()),
         )
