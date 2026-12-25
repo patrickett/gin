@@ -66,6 +66,8 @@ pub(super) struct ModuleState<'a> {
     pub(super) hidden_results: Vec<((usize, Option<usize>), SourceType, Vec<SourceType>)>,
     /// The layouts of the variants of those sums: their first payload may be given unlabeled.
     pub(super) hidden_variants: Vec<usize>,
+    /// What the arithmetic rules were asked before. See `linear.rs`.
+    pub(super) projections: linear::Projections,
     /// The function marked by `#entry`, as an index into `functions`.
     pub(super) entry: Option<usize>,
     /// This module's nominal origin, shared by every layout it makes (declared or not), even

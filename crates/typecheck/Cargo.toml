@@ -13,6 +13,7 @@ ast = { workspace = true }
 parser = { workspace = true }
 i256 = { workspace = true }
 num-traits = { workspace = true }
+rustc-hash = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

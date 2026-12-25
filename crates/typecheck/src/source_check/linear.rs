@@ -34,6 +34,8 @@ use num_traits::ToPrimitive;
 const VARIABLES_MAX: usize = 160;
 /// How many inequalities elimination may hold at once.
 const ROWS_MAX: usize = 4000;
+/// Most answers of the elimination kept at once.
+const PROJECTIONS_MAX: usize = 1024;
 
 /// `result = left + right` (`subtract` false) or `left - right` (true), or `left * right`
 /// (`multiply`): a product is not linear unless one factor is a constant, so it gives elimination
@@ -64,9 +66,15 @@ pub(super) enum Operand {
     Constant(i128),
 }
 
+/// The least and the greatest a number may be, where there is one.
+type Interval = (Option<i128>, Option<i128>);
+
+/// What the rows asked about said of the variable asked for.
+pub(super) type Projections = rustc_hash::FxHashMap<(usize, Vec<Row>), Option<Interval>>;
+
 /// `sum(coefficients[i] * x_i) <= bound`.
-#[derive(Clone)]
-struct Row {
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct Row {
     coefficients: Vec<i128>,
     bound: i128,
 }
@@ -370,13 +378,25 @@ impl<'a> Checker<'a> {
         Ok(Some((variables, rows)))
     }
 
+    /// [`Self::eliminate`], or its answer when it was asked the same before: a body is checked once
+    /// per world and once more to be recorded, and its rows name no identity.
+    fn project(&mut self, rows: Vec<Row>, target: usize) -> Result<Option<Interval>> {
+        let question = (target, rows);
+        if let Some(answer) = self.module.projections.get(&question).copied() {
+            self.charge(question.1.len() / 16 + 1)?;
+            return Ok(answer);
+        }
+        let answer = self.eliminate(question.1.clone(), target)?;
+        if self.module.projections.len() >= PROJECTIONS_MAX {
+            self.module.projections.clear();
+        }
+        self.module.projections.insert(question, answer);
+        Ok(answer)
+    }
+
     /// The tightest interval for variable `target` that the rows imply, by eliminating every
     /// other variable. `None` when elimination gave up or the rows contradict each other.
-    fn project(
-        &mut self,
-        mut rows: Vec<Row>,
-        target: usize,
-    ) -> Result<Option<(Option<i128>, Option<i128>)>> {
+    fn eliminate(&mut self, mut rows: Vec<Row>, target: usize) -> Result<Option<Interval>> {
         let width = rows.first().map_or(0, |row| row.coefficients.len());
         let mut remaining: Vec<usize> = (0..width).filter(|v| *v != target).collect();
         rows = Self::merge_rows(rows);
@@ -435,7 +455,12 @@ impl<'a> Checker<'a> {
                     rest.push(combined);
                 }
             }
-            rows = Self::merge_rows(rest);
+            // What is left of sorted rows is sorted.
+            rows = if positive.is_empty() || negative.is_empty() {
+                rest
+            } else {
+                Self::merge_rows(rest)
+            };
         }
         let (mut lower, mut upper): (Option<i128>, Option<i128>) = (None, None);
         for row in &rows {
@@ -465,26 +490,22 @@ impl<'a> Checker<'a> {
     fn substitute_equalities(mut rows: Vec<Row>, target: usize, width: usize) -> Vec<Row> {
         loop {
             let mut found: Option<(usize, usize, usize)> = None;
-            'search: for i in 0..rows.len() {
-                for j in (i + 1)..rows.len() {
-                    let (a, b) = (&rows[i], &rows[j]);
-                    if a.bound.checked_add(b.bound) != Some(0) {
-                        continue;
-                    }
-                    if !a
-                        .coefficients
-                        .iter()
-                        .zip(&b.coefficients)
-                        .all(|(x, y)| x.checked_neg() == Some(*y))
-                    {
-                        continue;
-                    }
-                    if let Some(v) =
-                        (0..width).find(|v| *v != target && a.coefficients[*v].abs() == 1)
-                    {
-                        found = Some((i, j, v));
-                        break 'search;
-                    }
+            for (i, a) in rows.iter().enumerate() {
+                let opposite = a.coefficients.iter().map(|c| c.wrapping_neg());
+                let Ok(j) = rows
+                    .binary_search_by(|row| row.coefficients.iter().copied().cmp(opposite.clone()))
+                else {
+                    continue;
+                };
+                if j <= i || a.bound.checked_add(rows[j].bound) != Some(0) {
+                    continue;
+                }
+                if let Some(v) = (0..width)
+                    .find(|v| *v != target && a.coefficients[*v].unsigned_abs() == 1)
+                    .filter(|_| !a.coefficients.contains(&i128::MIN))
+                {
+                    found = Some((i, j, v));
+                    break;
                 }
             }
             let Some((i, j, v)) = found else {
@@ -492,49 +513,47 @@ impl<'a> Checker<'a> {
             };
             let equation = rows[i].clone();
             let e_v = equation.coefficients[v];
-            let mut next = Vec::with_capacity(rows.len());
-            let mut overflow = false;
+            let mut replacements = Vec::new();
             for (index, row) in rows.iter().enumerate() {
-                if index == i || index == j {
-                    continue;
-                }
                 let c = row.coefficients[v];
-                if c == 0 {
-                    next.push(row.clone());
+                if index == i || index == j || c == 0 {
                     continue;
                 }
                 // row - (c / e_v) * equation, which removes `v`.
                 let factor = c * e_v;
-                let mut replaced = row.clone();
-                for k in 0..width {
-                    match equation.coefficients[k]
-                        .checked_mul(factor)
-                        .and_then(|x| row.coefficients[k].checked_sub(x))
-                    {
-                        Some(value) => replaced.coefficients[k] = value,
-                        None => overflow = true,
-                    }
-                }
-                match equation
-                    .bound
-                    .checked_mul(factor)
-                    .and_then(|x| row.bound.checked_sub(x))
-                {
-                    Some(bound) => replaced.bound = bound,
-                    None => overflow = true,
-                }
-                next.push(replaced);
+                let less =
+                    |of: i128, by: i128| by.checked_mul(factor).and_then(|x| of.checked_sub(x));
+                let coefficients = row
+                    .coefficients
+                    .iter()
+                    .zip(&equation.coefficients)
+                    .map(|(of, by)| less(*of, *by))
+                    .collect();
+                let (Some(coefficients), Some(bound)) =
+                    (coefficients, less(row.bound, equation.bound))
+                else {
+                    return rows;
+                };
+                replacements.push((
+                    index,
+                    Row {
+                        coefficients,
+                        bound,
+                    },
+                ));
             }
-            if overflow {
-                return rows;
+            for (index, row) in replacements {
+                rows[index] = row;
             }
-            rows = Self::merge_rows(next);
+            rows.remove(j);
+            rows.remove(i);
+            rows = Self::merge_rows(rows);
         }
     }
 
     /// Rows with the same coefficients collapse to the one with the smallest bound.
     fn merge_rows(mut rows: Vec<Row>) -> Vec<Row> {
-        rows.sort_by(|a, b| {
+        rows.sort_unstable_by(|a, b| {
             a.coefficients
                 .cmp(&b.coefficients)
                 .then(a.bound.cmp(&b.bound))
