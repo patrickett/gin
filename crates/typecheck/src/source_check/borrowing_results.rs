@@ -178,10 +178,10 @@ impl<'a> Checker<'a> {
                     }
                 }
                 _ => {
-                    self.charge(self.proof.lent_leaves.len())?;
-                    if !self.proof.lent_leaves.contains(&(next.span_id, exclusive)) {
-                        self.proof.lent_leaves.push((next.span_id, exclusive));
-                    }
+                    self.proof
+                        .lent_leaves
+                        .entry(next.span_id)
+                        .or_insert(exclusive);
                 }
             }
         }
@@ -192,14 +192,8 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether `expression` is one of the values a declared borrow lends, and of which kind.
-    pub(super) fn lent_leaf(&mut self, span: SpanId) -> Result<Option<bool>> {
-        self.charge(self.proof.lent_leaves.len())?;
-        Ok(self
-            .proof
-            .lent_leaves
-            .iter()
-            .find(|(at, _)| *at == span)
-            .map(|(_, exclusive)| *exclusive))
+    pub(super) fn lent_leaf(&self, span: SpanId) -> Option<bool> {
+        self.proof.lent_leaves.get(&span).copied()
     }
 
     /// A value a declared borrow lends, reached: a place, a part of an array or one element of
@@ -429,7 +423,7 @@ impl<'a> Checker<'a> {
         span: SpanId,
         result_borrow: Option<BorrowKind>,
     ) -> Result<()> {
-        let Some(exclusive) = self.lent_leaf(span)? else {
+        let Some(exclusive) = self.lent_leaf(span) else {
             return Ok(());
         };
         match result_borrow {
@@ -475,12 +469,7 @@ impl<'a> Checker<'a> {
         select: &'a SelectExpression,
         exclusive: bool,
     ) -> Result<Value> {
-        self.child(expression.span_id, select.base.span_id)?;
-        self.child(expression.span_id, select.index.span_id)?;
-        for (span, token) in [(select.dot, "."), (select.open, "["), (select.close, "]")] {
-            self.child(expression.span_id, span)?;
-            self.token(span, token)?;
-        }
+        self.select_syntax(expression, select)?;
         let index = self.expression(&select.index)?;
         let index = self.domain_number(index)?;
         let index = self.scalar_facts(index)?;
@@ -512,7 +501,7 @@ impl<'a> Checker<'a> {
         if let Some(owner) = value.owner {
             // The element lives in the lent array, not here: nothing for the body to end,
             // and callers get a fresh stand-in of its type.
-            self.proof.owners[owner].drained = true;
+            self.proof.owners[owner].owed.drained = true;
             self.proof.owners[owner].passing = if exclusive {
                 calls::Passing::Mut
             } else {
@@ -604,7 +593,7 @@ impl<'a> Checker<'a> {
         if let (Some(kind), Some(owner)) = (interface.result_borrow, result.owner)
             && !actual.iter().any(|argument| argument.owner == Some(owner))
         {
-            self.proof.owners[owner].live = false;
+            self.proof.owners[owner].owed.live = false;
             self.proof.owners[owner].passing = match kind {
                 BorrowKind::Shared => calls::Passing::Ref,
                 BorrowKind::Exclusive => calls::Passing::Mut,
@@ -635,7 +624,9 @@ impl<'a> Checker<'a> {
                 take(*handle, &mut loans);
             }
             // A shared view needs no second hold on its own slot; an exclusive one does.
-            if (inner.is_empty() || exclusive_inner) && self.is_place(expression)? {
+            let lent =
+                self.is_place(expression)? || self.is_lent_element(expression, source.exclusive)?;
+            if (inner.is_empty() || exclusive_inner) && lent {
                 let lent = self.borrow_handle(expression, source.exclusive)?;
                 if let Some(handle) = lent.borrow {
                     take(handle, &mut loans);

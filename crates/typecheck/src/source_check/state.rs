@@ -66,6 +66,8 @@ pub(super) struct ModuleState<'a> {
     pub(super) hidden_results: Vec<((usize, Option<usize>), SourceType, Vec<SourceType>)>,
     /// The layouts of the variants of those sums: their first payload may be given unlabeled.
     pub(super) hidden_variants: Vec<usize>,
+    /// What the arguments being worked out lend and write. See `element_loans.rs`.
+    pub(super) lending: element_loans::Lending<'a>,
     /// What the arithmetic rules were asked before. See `linear.rs`.
     pub(super) projections: linear::Projections,
     /// The function marked by `#entry`, as an index into `functions`.
@@ -330,7 +332,7 @@ pub(super) struct ProofState<'a> {
     pub(super) result_sources: Vec<borrowing_results::ResultSource>,
     /// The values a declared borrow lends (a result, a binding or a field): each value the
     /// expression given may end in, and whether the borrow is `mut`.
-    pub(super) lent_leaves: Vec<(SpanId, bool)>,
+    pub(super) lent_leaves: std::collections::HashMap<SpanId, bool>,
     /// The calls among those values whose result is a borrow the declaration may hand on.
     pub(super) lent_calls: Vec<SpanId>,
     /// The calls whose result is a borrow, and its kind: a binding given one holds it.

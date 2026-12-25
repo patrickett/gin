@@ -31,12 +31,7 @@ impl<'a> Checker<'a> {
         let guards = self.proof.integer_guards.clone();
         let assignable = self.proof.assignable.clone();
         let owners_before = self.proof.owners.len();
-        let entry: Vec<(bool, usize, bool)> = self
-            .proof
-            .owners
-            .iter()
-            .map(|owner| (owner.live, owner.moved.len(), owner.drained))
-            .collect();
+        let entry = self.obligations();
         self.charge(names.len() + entry.len())?;
 
         let item = self.fresh_value(element)?;
@@ -61,7 +56,7 @@ impl<'a> Checker<'a> {
         self.proof.keep_lengths();
         self.proof.integer_guards = guards;
         self.proof.assignable = assignable;
-        self.proof.owners[owner].drained = true;
+        self.proof.owners[owner].owed.drained = true;
         self.release(array)?;
         self.forget_loop_state()
     }

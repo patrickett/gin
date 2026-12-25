@@ -139,21 +139,25 @@ fn shared_work_and_flow_boundaries_are_characterized_before_state_moves() {
         // (6529, 135) -> (6521, 135), 2026-12-19: an index is worked out by the evaluator that works out
         // every other value, not by the one for claims.
         // (6521, 135) -> (6536, 135), 2026-12-20: a task after each statement ends unread loans (see "scalars").
-        ("worlds", WORLDS, &[][..], (6536, 135)),
+        // (6536, 135) -> (6528, 135), 2026-12-23: a name that nothing in the body binds is known not to be a
+        // local without searching the scopes (`calls.rs`, `Scopes`).
+        ("worlds", WORLDS, &[][..], (6528, 135)),
         // 2226 -> 2227: a constant stored by a transition is given an identity (one charge).
         // (2280, 12) -> (2294, 12), 2026-11-28: a summary records the ranges of a record argument's numbers.
         // (2294, 12) -> (2143, 12), 2026-12-13: intervals and facts by identity (see "scalars").
         // (2143, 12) -> (2113, 12), 2026-12-17: shared scopes in the call graph (see "scalars").
         // (2113, 12) -> (2126, 12), 2026-12-17: locals by name (see "scalars").
         // (2126, 12) -> (2130, 12), 2026-12-20: a task after each statement ends unread loans (see "scalars").
-        ("integers", INTEGERS, &[][..], (2130, 12)),
+        // (2130, 12) -> (2129, 12), 2026-12-23: names nothing binds (see "worlds").
+        ("integers", INTEGERS, &[][..], (2129, 12)),
         // (2460, 19) -> (2466, 19), 2026-11-28: a summary records the ranges of a record argument's numbers.
         // (2466, 19) -> (2386, 19), 2026-12-13: intervals and facts by identity (see "scalars").
         // (2386, 19) -> (2341, 19), 2026-12-17: shared scopes in the call graph (see "scalars").
         // (2341, 19) -> (2381, 19), 2026-12-17: locals by name (see "scalars").
         // (2381, 19) -> (2364, 19), 2026-12-19: merged with `lib.ops use Add`, names taken from a module.
         // (2364, 19) -> (2367, 19), 2026-12-20: a task after each statement ends unread loans (see "scalars").
-        ("imports", CLIENT, &[&dependency][..], (2367, 19)),
+        // (2367, 19) -> (2361, 19), 2026-12-23: names nothing binds (see "worlds").
+        ("imports", CLIENT, &[&dependency][..], (2361, 19)),
     ];
     for (name, text, dependencies, expected) in cases {
         let work = minimum(text, dependencies, false);

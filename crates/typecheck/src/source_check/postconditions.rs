@@ -692,13 +692,7 @@ impl<'a> Checker<'a> {
                 );
                 return Err(self.explain(SourceCheckError::Immutable, detail));
             }
-            let element = *actual.get(position).ok_or(SourceCheckError::Malformed)?;
-            if self.holds_linear(element) {
-                let detail = "an element that must be ended is not lent `mut`; take it out of \
-                              the array and put it back"
-                    .to_owned();
-                return Err(self.explain(SourceCheckError::Unsupported, detail));
-            }
+            let lent = *actual.get(position).ok_or(SourceCheckError::Malformed)?;
             let kept = effects.is_some_and(|effects| {
                 effects.iter().all(|effect| {
                     let (Effect::Set(path, _) | Effect::Forgotten(path)) = effect;
@@ -709,6 +703,10 @@ impl<'a> Checker<'a> {
                 continue;
             }
             self.record_write(root, fields)?;
+            // Other slots may be moved out, so only the one lent is forgotten when it is known.
+            if self.forget_slot(&select.base, lent)? {
+                continue;
+            }
             let array = self.project_place(&select.base)?;
             if let Some(owner) = array.owner {
                 self.forget_contents(owner);

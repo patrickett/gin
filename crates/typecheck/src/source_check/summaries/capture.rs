@@ -210,7 +210,7 @@ impl Inputs {
                 SourceType::Aggregate { .. }
                     if self.values[index]
                         .owner
-                        .is_some_and(|owner| checker.proof.owners[owner].drained) =>
+                        .is_some_and(|owner| checker.proof.owners[owner].owed.drained) =>
                 {
                     Disposition::Ended
                 }
@@ -218,7 +218,7 @@ impl Inputs {
                 SourceType::Array { .. } | SourceType::Sequence { .. }
                     if self.values[index]
                         .owner
-                        .is_some_and(|owner| checker.proof.owners[owner].drained) =>
+                        .is_some_and(|owner| checker.proof.owners[owner].owed.drained) =>
                 {
                     Disposition::Unpacked
                 }
@@ -229,7 +229,7 @@ impl Inputs {
                 SourceType::Generic { .. }
                     if self.values[index]
                         .owner
-                        .is_some_and(|owner| checker.proof.owners[owner].drained) =>
+                        .is_some_and(|owner| checker.proof.owners[owner].owed.drained) =>
                 {
                     Disposition::Ended
                 }
@@ -282,13 +282,13 @@ impl OutputCapture {
             && matches!(value.ty, SourceType::Generic { .. })
             && value
                 .owner
-                .is_some_and(|owner| checker.proof.owners[owner].drained);
+                .is_some_and(|owner| checker.proof.owners[owner].owed.drained);
         if input.is_none() {
             // Nothing can invent a value of an unknown type, except the machine: a
             // result of a function with no body is marked as coming from it.
             let produced = value
                 .owner
-                .is_some_and(|owner| checker.proof.owners[owner].drained);
+                .is_some_and(|owner| checker.proof.owners[owner].owed.drained);
             if matches!(value.ty, SourceType::Generic { .. }) && !produced {
                 return Err(SourceCheckError::Unconsumed);
             }

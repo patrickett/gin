@@ -4173,8 +4173,12 @@ impl<'a> Checker<'a> {
                     Expr::Select(select) if select.length.is_some() => {
                         values.push(self.slice_handle(expression, select, exclusive)?);
                     }
+                    Expr::Select(select) => {
+                        values.push(self.lend_element(expression, select, exclusive)?);
+                    }
                     _ => values.push(self.borrow_place(expression, exclusive)?),
                 }
+                self.note_lent(expression, exclusive)?;
             }
             EvalTask::Handle(expression, exclusive) => {
                 values.push(self.field_handle(expression, exclusive)?);
@@ -4466,7 +4470,7 @@ impl<'a> Checker<'a> {
         self.charge(self.proof.owners.len() - state.owners.len())?;
         if self.proof.owners[state.owners.len()..]
             .iter()
-            .any(|owner| owner.live)
+            .any(|owner| owner.owed.live)
         {
             return Err(SourceCheckError::Unconsumed);
         }
@@ -4486,7 +4490,7 @@ impl<'a> Checker<'a> {
             self.charge(
                 self.proof.owners[index].children.len()
                     + self.proof.owners[index].slots.len()
-                    + self.proof.owners[index].moved.len(),
+                    + self.proof.owners[index].owed.moved.len(),
             )?;
         }
         Ok(self.proof.validation_snapshot())
@@ -4505,7 +4509,10 @@ mod tests {
         let array = checker.input_value(ty).unwrap();
         checker.array_child(array, 1).unwrap();
         checker.insert("array", array).unwrap();
-        checker.proof.owners[array.owner.unwrap()].moved.push(1);
+        checker.proof.owners[array.owner.unwrap()]
+            .owed
+            .moved
+            .push(1);
         let scalar = checker
             .fresh_value(Value::integer(I256::ZERO, I256::ONE).ty)
             .unwrap();
@@ -4551,7 +4558,7 @@ mod tests {
         assert_eq!(state.names.len(), 2);
         assert_eq!(state.owners[0].children.len(), 1);
         assert_eq!(state.owners[0].slots, [1]);
-        assert_eq!(state.owners[0].moved, [1]);
+        assert_eq!(state.owners[0].owed.moved, [1]);
         assert_eq!(state.next_identity, identity);
     }
 
@@ -4566,8 +4573,8 @@ mod tests {
         checker.proof.names.clear();
         checker.proof.owners[0].children.clear();
         checker.proof.owners[0].slots.clear();
-        checker.proof.owners[0].moved.clear();
-        checker.proof.owners[0].live = false;
+        checker.proof.owners[0].owed.moved.clear();
+        checker.proof.owners[0].owed.live = false;
         checker.proof.facts.clear();
         checker.proof.scalars.clear();
         checker.proof.integer_guards.clear();
@@ -4591,10 +4598,10 @@ mod tests {
         assert_eq!(checker.proof.names[0].0, "array");
         assert_eq!(checker.proof.names[1].1.identity, number_identity);
         assert_eq!(checker.proof.owners.len(), 2);
-        assert!(checker.proof.owners[0].live);
+        assert!(checker.proof.owners[0].owed.live);
         assert_eq!(checker.proof.owners[0].children[0].identity, child_identity);
         assert_eq!(checker.proof.owners[0].slots, [1]);
-        assert_eq!(checker.proof.owners[0].moved, [1]);
+        assert_eq!(checker.proof.owners[0].owed.moved, [1]);
         assert_eq!(checker.proof.facts.len(), 1);
         assert_eq!(checker.proof.scalars.len(), 1);
         assert_eq!(checker.proof.integer_guards.len(), 1);

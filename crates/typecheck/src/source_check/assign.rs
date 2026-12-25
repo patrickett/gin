@@ -146,6 +146,7 @@ impl<'a> Checker<'a> {
 
     /// Store the evaluated `value` at the assignment's place.
     pub(super) fn assign(&mut self, assign: &'a AssignStatement, value: Value) -> Result<()> {
+        self.note_written(&assign.place)?;
         let (root, path) = split_place(&assign.place).ok_or(SourceCheckError::Malformed)?;
         let index = self
             .local_position(root)?
@@ -188,7 +189,7 @@ impl<'a> Checker<'a> {
                 && self.proof.owners[place].passing == calls::Passing::Mut
             {
                 self.proof.owners[filled].passing = calls::Passing::Mut;
-                self.proof.owners[filled].live = false;
+                self.proof.owners[filled].owed.live = false;
                 self.proof.owners[filled].stored = true;
             }
             if let Some(handle) = current.borrow
@@ -252,12 +253,12 @@ impl<'a> Checker<'a> {
         }
         self.proof.names[index].1.available = false;
         self.proof.names[loan.depth].1.available = false;
-        self.proof.owners[owner].live = false;
+        self.proof.owners[owner].owed.live = false;
         self.proof.owners[handle.owner].lent[handle.index as usize].emptied = Some(name.to_owned());
         let taken = self.clone_owner(owner)?;
         self.proof.owners[taken].passing = calls::Passing::Owner;
         if matches!(value.ty, SourceType::Generic { .. }) {
-            self.proof.owners[taken].drained = true;
+            self.proof.owners[taken].owed.drained = true;
         }
         Ok(Some(Value {
             owner: Some(taken),
@@ -306,7 +307,7 @@ impl<'a> Checker<'a> {
                     && !self.proof.owners[filled].unrestricted
                 {
                     self.proof.owners[filled].passing = calls::Passing::Mut;
-                    self.proof.owners[filled].live = false;
+                    self.proof.owners[filled].owed.live = false;
                     self.proof.owners[filled].stored = true;
                 }
                 self.proof.names[loan.depth].1 = placed;
@@ -336,7 +337,7 @@ impl<'a> Checker<'a> {
                 let owner = holder.owner.ok_or(SourceCheckError::Type)?;
                 if self.holds_linear(self.proof.owners[owner].children[at]) {
                     if let Some(filled) = stored.owner {
-                        self.proof.owners[filled].live = false;
+                        self.proof.owners[filled].owed.live = false;
                         if root.owner.is_some_and(|place| {
                             self.proof.owners[place].passing == calls::Passing::Mut
                         }) {
@@ -689,7 +690,7 @@ impl<'a> Checker<'a> {
         let record = &self.proof.owners[owner];
         if depth > DEPTH_MAX
             || !record.materialized
-            || !record.moved.is_empty()
+            || !record.owed.moved.is_empty()
             || record.active.is_some()
         {
             return false;
@@ -754,7 +755,7 @@ impl<'a> Checker<'a> {
         let owner = &mut self.proof.owners[owner];
         owner.children.clear();
         owner.slots.clear();
-        owner.moved.clear();
+        owner.owed.moved.clear();
         owner.materialized = false;
         owner.active = None;
     }

@@ -23,8 +23,8 @@ use std::collections::HashMap;
 /// The names read at or after the statements of one body, worked out once for all its worlds.
 #[derive(Default)]
 pub(super) struct Liveness<'a> {
-    /// The body worked out.
     body: Option<&'a Expression>,
+    worked_out: bool,
     /// By statement: the names it, or a statement after it, may read. Sorted.
     before: HashMap<*const Spanned<Statement>, Rc<[&'a str]>>,
     /// By block: the names a statement after it may read. Sorted.
@@ -32,12 +32,22 @@ pub(super) struct Liveness<'a> {
 }
 
 impl<'a> Liveness<'a> {
-    /// Work out what each statement of `body` may read, unless that is done already.
+    /// The body whose statements are asked about from here on.
     pub(super) fn prepare(&mut self, body: &'a Expression) {
-        if self.body.is_some_and(|done| std::ptr::eq(done, body)) {
+        if self.body.is_some_and(|known| std::ptr::eq(known, body)) {
             return;
         }
         self.body = Some(body);
+        self.worked_out = false;
+    }
+
+    /// Work out what each statement of the body may read, unless that is done already. A body
+    /// that takes no loan never asks.
+    fn work_out(&mut self) {
+        let Some(body) = self.body.filter(|_| !self.worked_out) else {
+            return;
+        };
+        self.worked_out = true;
         self.before.clear();
         self.after.clear();
         match &body.value {
@@ -189,10 +199,15 @@ fn names<'a>(start: Vec<Part<'a>>, mut declared: Vec<&'a str>) -> Vec<&'a str> {
 /// The names in `left` or `right`, both sorted, sorted.
 fn joined<'a>(left: &[&'a str], right: &[&'a str]) -> Vec<&'a str> {
     let mut all = Vec::with_capacity(left.len() + right.len());
-    all.extend_from_slice(left);
-    all.extend_from_slice(right);
-    all.sort_unstable();
-    all.dedup();
+    let (mut l, mut r) = (0, 0);
+    while l < left.len() && r < right.len() {
+        let order = left[l].cmp(right[r]);
+        all.push(if order.is_le() { left[l] } else { right[r] });
+        l += usize::from(order.is_le());
+        r += usize::from(order.is_ge());
+    }
+    all.extend_from_slice(&left[l..]);
+    all.extend_from_slice(&right[r..]);
     all
 }
 
@@ -399,7 +414,7 @@ fn parts<'a>(expression: &'a Expression, parts: &mut Vec<Part<'a>>) {
 
 /// Whether `value` owes an ending of its own: one it holds rather than borrows.
 pub(super) fn owes(owners: &[aggregates::Owner], value: Value) -> bool {
-    value.borrow.is_none() && value.owner.is_some_and(|owner| owners[owner].live)
+    value.borrow.is_none() && value.owner.is_some_and(|owner| owners[owner].owed.live)
 }
 
 impl<'a> Checker<'a> {
@@ -411,6 +426,7 @@ impl<'a> Checker<'a> {
         if !self.proof.loaned {
             return Ok(());
         }
+        self.liveness.work_out();
         let Some(live) = self
             .liveness
             .before
@@ -429,6 +445,7 @@ impl<'a> Checker<'a> {
         if !self.proof.loaned {
             return Ok(Vec::new());
         }
+        self.liveness.work_out();
         let Some(live) = self.liveness.after.get(&std::ptr::from_ref(block)).cloned() else {
             return Ok(Vec::new());
         };
@@ -447,22 +464,30 @@ impl<'a> Checker<'a> {
             .filter(|role| matches!(role, calls::Parameter::Value(_)))
             .count();
         let count = self.proof.names.len();
-        self.charge(count.saturating_sub(first) + 1)?;
+        // Most locals are passed over by a flag, which is far less than a unit of work.
+        self.charge(count.saturating_sub(first) / 16 + 1)?;
         let mut ended: Vec<(LoanRef, Value)> = Vec::new();
         let mut retired = Vec::new();
         for index in (first..count).rev() {
             let (name, value) = self.proof.names[index];
+            let emptied = value
+                .borrow
+                .and_then(|handle| self.loan_of(handle))
+                .is_some_and(|loan| loan.emptied.as_deref() == Some(name));
+            let kept = !value.available
+                || value.borrow.is_none() && value.owner.is_none()
+                || owes(&self.proof.owners, value);
+            if kept && !emptied {
+                continue;
+            }
+            self.charge(1)?;
             if live.binary_search(&name).is_ok() {
                 continue;
             }
-            if let Some(handle) = value.borrow
-                && self
-                    .loan_of(handle)
-                    .is_some_and(|loan| loan.emptied.as_deref() == Some(name))
-            {
+            if emptied {
                 return Err(self.still_empty(name));
             }
-            if !value.available || owes(&self.proof.owners, value) || self.borrowed(value)? {
+            if self.borrowed(value)? {
                 continue;
             }
             let held = self.held_handles(value)?;
@@ -491,41 +516,25 @@ impl<'a> Checker<'a> {
         let Some(owner) = value.owner.filter(|_| value.borrow.is_none()) else {
             return Ok(false);
         };
-        let count = self.proof.owners[owner].lent.len();
-        for index in 0..count {
-            let loan = LoanRef {
-                owner,
-                index: u32::try_from(index).map_err(|_| SourceCheckError::Budget)?,
-            };
-            if self.loan_is_live(loan)? {
-                return Ok(true);
-            }
+        if self.proof.owners[owner].lent.is_empty() {
+            return Ok(false);
         }
-        Ok(false)
+        let held = self.held_now()?;
+        Ok(held.loans().any(|loan| loan.owner == owner))
     }
 
     /// Each handle `value` holds, itself or inside it, with the value held there.
     fn held_handles(&mut self, value: Value) -> Result<Vec<(LoanRef, Value)>> {
-        let mut found = Vec::new();
-        let mut pending = vec![value];
-        let mut seen: Vec<usize> = Vec::new();
-        while let Some(next) = pending.pop() {
-            self.charge(1)?;
-            if let Some(handle) = next.borrow {
-                found.push((handle, next));
-                continue;
-            }
-            let Some(owner) = next.owner else {
-                continue;
-            };
-            if seen.contains(&owner) {
-                continue;
-            }
-            seen.push(owner);
-            self.charge(self.proof.owners[owner].children.len())?;
-            pending.extend(self.proof.owners[owner].children.iter().copied());
+        if let Some(handle) = value.borrow {
+            return Ok(vec![(handle, value)]);
         }
-        Ok(found)
+        let held = self.held_in(value)?;
+        let children = held
+            .owners()
+            .flat_map(|owner| &self.proof.owners[owner].children);
+        Ok(children
+            .filter_map(|child| Some((child.borrow?, *child)))
+            .collect())
     }
 
     /// A loan whose holders may not each hold what its place holds: when it ends, what the place
@@ -551,7 +560,7 @@ impl<'a> Checker<'a> {
         if !loan.exclusive || loan.raw {
             return Ok(());
         }
-        if self.loan_is_live(handle)? {
+        if self.held_now()?.loan(handle) {
             self.blur(handle);
             return Ok(());
         }
@@ -560,7 +569,7 @@ impl<'a> Checker<'a> {
             let Some(other) = self.loan_of(*tied).cloned() else {
                 continue;
             };
-            if other.exclusive && !other.raw && !self.loan_is_live(*tied)? {
+            if other.exclusive && !other.raw && !self.held_now()?.loan(*tied) {
                 self.put_back(&other, None)?;
             }
         }

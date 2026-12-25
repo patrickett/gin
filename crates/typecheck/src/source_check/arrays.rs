@@ -263,18 +263,27 @@ impl<'a> Checker<'a> {
         }
     }
 
-    pub(super) fn array_select(
+    pub(super) fn select_syntax(
         &mut self,
         expression: &'a Expression,
         select: &'a SelectExpression,
-        index: Value,
-    ) -> Result<Value> {
+    ) -> Result<()> {
         self.child(expression.span_id, select.base.span_id)?;
         self.child(expression.span_id, select.index.span_id)?;
         for (span, token) in [(select.dot, "."), (select.open, "["), (select.close, "]")] {
             self.child(expression.span_id, span)?;
             self.token(span, token)?;
         }
+        Ok(())
+    }
+
+    pub(super) fn array_select(
+        &mut self,
+        expression: &'a Expression,
+        select: &'a SelectExpression,
+        index: Value,
+    ) -> Result<Value> {
+        self.select_syntax(expression, select)?;
         if select.length.is_some() {
             return Err(SourceCheckError::Unsupported);
         }
@@ -298,7 +307,7 @@ impl<'a> Checker<'a> {
         {
             return self.dynamic_select(select, index);
         }
-        self.position_of(value, index.lower)
+        self.position_of(&select.base, value, index.lower)
     }
 
     /// `base` when it names a module constant rather than a local. A local costs nothing here.
@@ -318,19 +327,18 @@ impl<'a> Checker<'a> {
 
     pub(super) fn position_select(&mut self, base: &'a Expression, index: I256) -> Result<Value> {
         let value = self.array_local(base)?;
-        self.position_of(value, index)
+        self.position_of(base, value, index)
     }
 
-    fn position_of(&mut self, value: Value, index: I256) -> Result<Value> {
+    fn position_of(&mut self, base: &Expression, value: Value, index: I256) -> Result<Value> {
         let extent = self.position_count(value.ty)?;
         if index < I256::ZERO || index >= I256::from(extent) {
             return Err(SourceCheckError::Type);
         }
         let slot = index.as_u32();
         let owner = value.owner.ok_or(SourceCheckError::Type)?;
-        self.charge(self.proof.owners[owner].moved.len() + 1)?;
-        let position = self.proof.owners[owner].moved.binary_search(&slot);
-        if position.is_ok() {
+        self.charge(self.proof.owners[owner].owed.moved.len() + 1)?;
+        if self.proof.owners[owner].owed.is_moved(slot) {
             return Err(SourceCheckError::UseAfterMove);
         }
         let child = self.array_child(value, slot)?;
@@ -339,15 +347,14 @@ impl<'a> Checker<'a> {
             .owner
             .is_some_and(|held| !self.proof.owners[held].unrestricted)
         {
-            self.charge_flow()?;
-            self.proof.owners[owner]
-                .moved
-                .insert(position.unwrap_err(), slot);
-            if self.proof.owners[owner].moved.len() == extent as usize {
-                assert!(extent > 0);
-                self.proof.owners[owner].drained = true;
-                self.proof.owners[owner].live = false;
+            // Whoever lent the array still owes what it holds.
+            if value.borrow.is_some() || self.proof.owners[owner].passing.borrows() {
+                return Err(SourceCheckError::MoveOutOfBorrow);
             }
+            let name = element_writes::indexed_root(base).map_or("the array", |(name, _)| name);
+            self.move_guard(value, name)?;
+            self.charge_flow()?;
+            self.proof.owners[owner].owed.take(slot, extent);
         }
         self.scalar_facts(child)
     }
@@ -384,7 +391,7 @@ impl<'a> Checker<'a> {
         ) {
             let owner = value.owner.ok_or(SourceCheckError::Type)?;
             self.charge(1)?;
-            if !self.proof.owners[owner].moved.is_empty() {
+            if !self.proof.owners[owner].owed.moved.is_empty() {
                 return Err(SourceCheckError::UseAfterMove);
             }
         }
@@ -467,8 +474,13 @@ mod tests {
         let again = checker.array_child(value, 0).unwrap();
         assert_eq!(first.identity, again.identity);
         assert_eq!(first.integer_domain, Some((I256::ONE, I256::from(2))));
-        assert!(!checker.proof.owners[value.owner.unwrap()].drained);
-        assert!(checker.proof.owners[value.owner.unwrap()].moved.is_empty());
+        assert!(!checker.proof.owners[value.owner.unwrap()].owed.drained);
+        assert!(
+            checker.proof.owners[value.owner.unwrap()]
+                .owed
+                .moved
+                .is_empty()
+        );
     }
 
     #[test]

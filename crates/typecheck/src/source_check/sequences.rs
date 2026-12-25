@@ -661,7 +661,7 @@ mod tests {
         let owned_child = checker.array_child(sequence, 1).unwrap();
         assert_eq!(owned_child.owner, owned.owner);
         assert_eq!(owned_child.identity, owned.identity);
-        assert!(!checker.proof.owners[sequence.owner.unwrap()].drained);
+        assert!(!checker.proof.owners[sequence.owner.unwrap()].owed.drained);
     }
 
     #[test]
@@ -696,9 +696,9 @@ mod tests {
             Err(SourceCheckError::UseAfterMove)
         );
         let owner = root.owner.unwrap();
-        assert_eq!(checker.proof.owners[owner].moved, [1]);
-        assert!(!checker.proof.owners[owner].drained);
-        assert!(checker.proof.owners[owner].live);
+        assert_eq!(checker.proof.owners[owner].owed.moved, [1]);
+        assert!(!checker.proof.owners[owner].owed.drained);
+        assert!(checker.proof.owners[owner].owed.live);
     }
 
     #[test]

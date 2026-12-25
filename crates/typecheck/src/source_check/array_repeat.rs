@@ -67,8 +67,9 @@ impl<'a> Checker<'a> {
         let ty = self.array_type(element, extent)?;
         let value = self.fresh_value(ty)?;
         let owner = value.owner.ok_or(SourceCheckError::Type)?;
-        self.proof.owners[owner].drained =
-            extent == 0 || self.capability_of(element) == Capability::Unrestricted;
+        if extent == 0 || self.capability_of(element) == Capability::Unrestricted {
+            self.proof.owners[owner].owed.drained = true;
+        }
         self.obligate(owner);
         values.push(value);
         Ok(())
@@ -117,7 +118,7 @@ impl<'a> Checker<'a> {
         let value = self.fresh_value(ty)?;
         let owner = value.owner.ok_or(SourceCheckError::Type)?;
         self.bind_sized_extent(owner, ty);
-        self.proof.owners[owner].drained = true;
+        self.proof.owners[owner].owed.drained = true;
         self.obligate(owner);
         values.push(value);
         Ok(())

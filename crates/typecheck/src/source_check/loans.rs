@@ -91,58 +91,6 @@ impl<'a> Checker<'a> {
             .get(loan.index as usize)
     }
 
-    /// Whether some available name holds a handle for `target`, directly or inside a value.
-    pub(super) fn loan_is_live(&mut self, target: LoanRef) -> Result<bool> {
-        self.charge(self.proof.names.len() + 1)?;
-        let mut pending: Vec<Value> = self
-            .proof
-            .names
-            .iter()
-            .filter(|(_, value)| value.available)
-            .map(|(_, value)| *value)
-            .collect();
-        let mut seen: Vec<usize> = Vec::new();
-        let mut held: Vec<LoanRef> = Vec::new();
-        while let Some(value) = pending.pop() {
-            self.charge(1)?;
-            if value.borrow == Some(target) {
-                return Ok(true);
-            }
-            if let Some(handle) = value.borrow
-                && !held.contains(&handle)
-            {
-                held.push(handle);
-            }
-            // A handle's owner is the source's own, which holds no handles of its own kind.
-            if value.borrow.is_some() {
-                continue;
-            }
-            let Some(owner) = value.owner else {
-                continue;
-            };
-            if seen.contains(&owner) {
-                continue;
-            }
-            seen.push(owner);
-            self.charge(self.proof.owners[owner].children.len())?;
-            pending.extend(self.proof.owners[owner].children.iter().copied());
-        }
-        // A loan tied to a held one is held with it.
-        while let Some(handle) = held.pop() {
-            self.charge(1)?;
-            let tied = self.loan_of(handle).map(|loan| loan.tied.clone());
-            for next in tied.unwrap_or_default() {
-                if next == target {
-                    return Ok(true);
-                }
-                if !held.contains(&next) {
-                    held.push(next);
-                }
-            }
-        }
-        Ok(false)
-    }
-
     /// A view of memory from `start` up to `end` is being made. Every other view made from an
     /// address that is still held must be proved to lie wholly before or after it, unless both
     /// only read. `memory` is `None` when the ends of the new view could not be worked out.
@@ -166,6 +114,7 @@ impl<'a> Checker<'a> {
         exclusive: bool,
         memory: Option<(Value, Value)>,
     ) -> Result<()> {
+        let held = self.held_now()?;
         for owner in 0..self.proof.owners.len() {
             for index in 0..self.proof.owners[owner].lent.len() {
                 self.charge(1)?;
@@ -177,7 +126,7 @@ impl<'a> Checker<'a> {
                 if target == made || !other.raw || !(exclusive || other.exclusive) {
                     continue;
                 }
-                if !self.loan_is_live(target)? {
+                if !held.loan(target) {
                     continue;
                 }
                 let apart = match (memory, other.memory) {
@@ -198,7 +147,9 @@ impl<'a> Checker<'a> {
 
     /// The live loans on `owner` that overlap the place at `path` below it.
     fn held_at(&mut self, owner: usize, path: &[String]) -> Result<Held> {
+        let now = self.held_now()?;
         let count = self.proof.owners[owner].lent.len();
+        self.charge(count)?;
         let mut held = Held::default();
         for index in 0..count {
             let target = LoanRef {
@@ -216,7 +167,7 @@ impl<'a> Checker<'a> {
             } else {
                 &held.shared
             };
-            if slot.is_some() || !self.loan_is_live(target)? {
+            if slot.is_some() || !now.loan(target) {
                 continue;
             }
             if loan.exclusive {
@@ -478,40 +429,7 @@ impl<'a> Checker<'a> {
 
     /// The loans held by `value`, itself or inside it.
     pub(super) fn handles_in(&mut self, value: Value) -> Result<Vec<LoanRef>> {
-        let mut found = Vec::new();
-        let mut pending = vec![value];
-        let mut seen: Vec<usize> = Vec::new();
-        while let Some(next) = pending.pop() {
-            self.charge(1)?;
-            if let Some(handle) = next.borrow {
-                found.push(handle);
-                continue;
-            }
-            let Some(owner) = next.owner else {
-                continue;
-            };
-            if seen.contains(&owner) {
-                continue;
-            }
-            seen.push(owner);
-            self.charge(self.proof.owners[owner].children.len())?;
-            pending.extend(self.proof.owners[owner].children.iter().copied());
-        }
-        let mut next = 0;
-        while next < found.len() {
-            self.charge(1)?;
-            let tied = self
-                .loan_of(found[next])
-                .map(|loan| loan.tied.clone())
-                .unwrap_or_default();
-            for handle in tied {
-                if !found.contains(&handle) {
-                    found.push(handle);
-                }
-            }
-            next += 1;
-        }
-        Ok(found)
+        Ok(self.held_in(value)?.loans().collect())
     }
 
     /// A value leaves the function: it may not hold a loan on something the function owns.
@@ -687,7 +605,7 @@ impl<'a> Checker<'a> {
             let SourceType::Aggregate { id } = next.ty else {
                 return Err(SourceCheckError::Unsupported);
             };
-            if record.active.is_some() || !record.moved.is_empty() {
+            if record.active.is_some() || !record.owed.moved.is_empty() {
                 return Err(SourceCheckError::Unsupported);
             }
             self.materialize_children(next)?;
@@ -797,12 +715,17 @@ impl<'a> Checker<'a> {
     /// again on `to`, tied to the loan its holder holds.
     pub(super) fn carry_loans(&mut self, from: usize, to: usize) -> Result<()> {
         let count = self.proof.owners[from].lent.len();
+        if count == 0 {
+            return Ok(());
+        }
+        let now = self.held_now()?;
+        self.charge(count)?;
         for index in 0..count {
             let held = LoanRef {
                 owner: from,
                 index: u32::try_from(index).map_err(|_| SourceCheckError::Budget)?,
             };
-            if !self.loan_is_live(held)? {
+            if !now.loan(held) {
                 continue;
             }
             let loan = Loan {

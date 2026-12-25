@@ -32,6 +32,7 @@ impl<'a> Checker<'a> {
         let Expr::Select(select) = &assign.place.value else {
             return Err(SourceCheckError::Unsupported);
         };
+        self.note_written(&assign.place)?;
         if select.length.is_some() {
             // A slice is a view, not an element.
             return Err(SourceCheckError::Unsupported);
@@ -49,15 +50,17 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Immutable);
         }
         // A linear value written into memory viewed from an address: the slot is taken to be
-        // empty, so the write ends nothing. Nothing here can prove that.
-        if let Some(element) = self.raw_linear_element(&assign.place)? {
+        // empty, so the write ends nothing. Nothing here can prove that. An array the function
+        // owns is no such view, and asking would read all of it, a moved slot too.
+        let owned = held.borrow.is_none() && matches!(select.base.value, Expr::Name(_));
+        if !owned && let Some(element) = self.raw_linear_element(&assign.place)? {
             self.raw_slot(&assign.place)?;
             self.require_acceptance(assign.place.span_id, "moving a linear value into memory")?;
             let value = self.evaluate(&assign.value, Some(element))?;
             let value = self.view_as(value, element)?;
             // The value is handed to the memory, as an argument is handed to an instruction.
             if let Some(owner) = value.owner {
-                self.proof.owners[owner].drained = true;
+                self.proof.owners[owner].owed.drained = true;
             }
             self.release(value)?;
             return self.record_write(root, fields);
@@ -110,28 +113,29 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Type);
         }
         let slot = index.as_u32();
-        let owner = array.owner.ok_or(SourceCheckError::Type)?;
         let element = self.position_type(array.ty, slot)?;
-        let old = self.array_child(array, slot)?;
-        let taken = self.proof.owners[owner].moved.binary_search(&slot);
-        // A slot still holding a linear element would be overwritten, which drops it.
-        if taken.is_err() && self.holds_linear(old) {
-            return Err(SourceCheckError::OverwriteLinear);
-        }
         let value = self.evaluate(&assign.value, Some(element))?;
         let value = self.view_as(value, element)?;
-        if let Some(held) = value.owner {
-            self.obligate(held);
+        // Making the value may have moved the slot out, or the whole array.
+        let array = self.array_local(&select.base)?;
+        let owner = array.owner.ok_or(SourceCheckError::Type)?;
+        let old = self.array_child(array, slot)?;
+        let taken = self.proof.owners[owner].owed.is_moved(slot);
+        // A slot still holding a linear element would be overwritten, which drops it.
+        if !taken && self.holds_linear(old) {
+            return Err(SourceCheckError::OverwriteLinear);
         }
+        // The array owes the value from here, as one built around it does.
+        self.release(value)?;
         self.record_write(root, Vec::new())?;
         let at = self.proof.owners[owner]
             .slots
             .binary_search(&slot)
             .map_err(|_| SourceCheckError::Malformed)?;
         self.proof.owners[owner].children[at] = value;
-        if let Ok(position) = self.proof.owners[owner].moved.binary_search(&slot) {
-            self.proof.owners[owner].moved.remove(position);
-            self.proof.owners[owner].drained = false;
+        if taken {
+            self.proof.owners[owner].owed.refill(slot);
+            self.obligate(owner);
         }
         Ok(())
     }

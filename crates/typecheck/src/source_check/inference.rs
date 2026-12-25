@@ -225,7 +225,7 @@ impl<'a> Checker<'a> {
                 } else {
                     None
                 };
-                let place = passing.borrows() && self.is_lent_place(argument)?;
+                let place = self.is_lent_place(argument, passing)?;
                 if place {
                     pending.push(EvalTask::Borrow(argument, passing == Passing::Mut));
                 } else {
@@ -238,6 +238,7 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Malformed);
         }
         let mut actual = values.split_off(values.len() - expressions.len());
+        self.still_lent(&expressions, &passing, &actual)?;
         // Arguments first: they are what the call is given.
         for (position, ((_, template), value)) in expressions.iter().zip(&actual).enumerate() {
             let mut ty = value

@@ -452,13 +452,11 @@ impl<'a> Checker<'a> {
         let [x, y] = [&join.owners[0][owner], &join.owners[1][owner]];
         self.charge(1 + x.slots.len() + y.slots.len())?;
         let array = matches!(ty, SourceType::Array { .. });
-        let same = x.live == y.live
+        let same = x.owed == y.owed
             && x.passing == y.passing
             && x.unrestricted == y.unrestricted
             && x.droppable == y.droppable
-            && x.moved == y.moved
             && (array || x.slots == y.slots)
-            && x.drained == y.drained
             && x.stored == y.stored;
         if !same {
             return Err(SourceCheckError::Unsupported);
@@ -481,7 +479,7 @@ impl<'a> Checker<'a> {
             })
         };
         let active = if x.active == y.active { y.active } else { None };
-        let (live, moved, drained, stored) = (y.live, y.moved.clone(), y.drained, y.stored);
+        let (owed, stored) = (y.owed.clone(), y.stored);
         if let Some((slots, pairs)) = joined {
             let materialized = x.materialized
                 && y.materialized
@@ -513,9 +511,7 @@ impl<'a> Checker<'a> {
             self.proof.owners[owner].active = active;
         }
         let record = &mut self.proof.owners[owner];
-        record.live = live;
-        record.moved = moved;
-        record.drained = drained;
+        record.owed = owed;
         record.stored = stored;
         Ok(())
     }
@@ -546,13 +542,11 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Unsupported);
         }
         let [x, y] = [&join.owners[0][pair[0]], &join.owners[1][pair[1]]];
-        let same = x.live == y.live
+        let same = x.owed == y.owed
             && x.passing == y.passing
             && x.unrestricted == y.unrestricted
             && x.droppable == y.droppable
-            && x.drained == y.drained
-            && x.moved.is_empty()
-            && y.moved.is_empty()
+            && x.owed.moved.is_empty()
             && x.slots == y.slots;
         if !same {
             return Err(SourceCheckError::Unsupported);
@@ -576,15 +570,13 @@ impl<'a> Checker<'a> {
             Vec::new()
         };
         let template = Owner {
-            live: y.live,
+            owed: y.owed.clone(),
             unrestricted: y.unrestricted,
             passing: y.passing,
             children: Vec::new(),
             slots: y.slots.clone(),
-            moved: Vec::new(),
             active: if x.active == y.active { y.active } else { None },
             materialized: shaped,
-            drained: y.drained,
             stored: x.stored || y.stored,
             lent: Vec::new(),
             droppable: y.droppable,
@@ -823,7 +815,7 @@ impl<'a> Checker<'a> {
             let owners = &join.owners[side];
             self.charge(owners.len())?;
             let left = (join.before..owners.len())
-                .any(|owner| owners[owner].live && !join.reached[side][owner]);
+                .any(|owner| owners[owner].owed.live && !join.reached[side][owner]);
             if left {
                 return Err(SourceCheckError::Unconsumed);
             }
@@ -835,49 +827,37 @@ impl<'a> Checker<'a> {
             let [x, y] = [&join.owners[0][owner], &join.owners[1][owner]];
             let reached = [join.reached[0][owner], join.reached[1][owner]];
             if reached[0] || reached[1] {
-                if (!reached[0] && x.live) || (!reached[1] && y.live) {
+                if (!reached[0] && x.owed.live) || (!reached[1] && y.owed.live) {
                     return Err(SourceCheckError::Unconsumed);
                 }
                 if join.loaned[owner] {
                     return Err(SourceCheckError::Unsupported);
                 }
-                self.proof.owners[owner].live = false;
+                self.proof.owners[owner].owed.live = false;
                 continue;
             }
-            let same = x.live == y.live
-                && x.moved == y.moved
-                && x.slots == y.slots
-                && x.drained == y.drained
-                && x.stored == y.stored;
+            let same = x.owed == y.owed && x.slots == y.slots && x.stored == y.stored;
             let original = &self.proof.owners[owner];
             let changed = !(same_contents(original, x) && same_contents(original, y));
             let forgettable = forgettable(&self.proof.owners, owner, JOIN_DEPTH)
                 && forgettable(&join.owners[0], owner, JOIN_DEPTH)
                 && forgettable(&join.owners[1], owner, JOIN_DEPTH);
             if !same || changed && !forgettable {
-                if join.dropped[owner] && !x.live && !y.live {
-                    self.proof.owners[owner].live = false;
+                if join.dropped.owner(owner) && !x.owed.live && !y.owed.live {
+                    self.proof.owners[owner].owed.live = false;
                     continue;
                 }
                 return Err(SourceCheckError::Unsupported);
             }
-            let (live, moved, slots, drained, stored) = (
-                y.live,
-                y.moved.clone(),
-                y.slots.clone(),
-                y.drained,
-                y.stored,
-            );
+            let (owed, slots, stored) = (y.owed.clone(), y.slots.clone(), y.stored);
             if changed {
                 let active = self.proof.owners[owner].active;
                 self.forget_contents(owner);
                 self.proof.owners[owner].active = active;
             }
             let record = &mut self.proof.owners[owner];
-            record.live = live;
-            record.moved = moved;
+            record.owed = owed;
             record.slots = slots;
-            record.drained = drained;
             record.stored = stored;
         }
         Ok(())
@@ -890,36 +870,20 @@ impl<'a> Checker<'a> {
         &mut self,
         before: &ValidationState<'a>,
         ends: [&[(&'a str, Value)]; 2],
-    ) -> Result<Vec<bool>> {
-        let mut dropped = vec![false; before.owners.len()];
-        let mut pending: Vec<Value> = before
+    ) -> Result<holding::Held> {
+        let left = before
             .names
             .iter()
             .zip(ends[0].iter().zip(ends[1]))
             .filter(|((_, value), ((_, then), (_, otherwise)))| {
                 value.available && !then.available && !otherwise.available
             })
-            .map(|((_, value), _)| *value)
-            .collect();
-        while let Some(value) = pending.pop() {
-            self.charge(1)?;
-            let own = value.borrow.is_none_or(|loan| {
-                before
-                    .owners
-                    .get(loan.owner)
-                    .and_then(|owner| owner.lent.get(loan.index as usize))
-                    .is_some_and(|loan| loan.raw)
-            });
-            let Some(owner) = value.owner.filter(|&owner| own && owner < dropped.len()) else {
-                continue;
-            };
-            if dropped[owner] {
-                continue;
-            }
-            dropped[owner] = true;
-            pending.extend(before.owners[owner].children.iter().copied());
+            .map(|((_, value), _)| value);
+        holding::Holding {
+            owners: &before.owners,
+            through: |loan| loan.raw,
         }
-        Ok(dropped)
+        .reach(left, &mut self.remaining)
     }
 
     /// Drop what the branches declared: locals bound inside them end with the statement.
@@ -951,7 +915,7 @@ struct Join<'a> {
     /// Owners of the branch point a loan the join keeps is on.
     loaned: Vec<bool>,
     /// Owners of the branch point that no local reaches after the join (`dropped_owners`).
-    dropped: Vec<bool>,
+    dropped: holding::Held,
     /// The owner made for each pair of owners, one from each end, that hold one value.
     pairs: Vec<([usize; 2], usize)>,
 }
@@ -1043,7 +1007,7 @@ fn forgettable(owners: &[Owner], owner: usize, depth: u32) -> bool {
     let Some(record) = owners.get(owner) else {
         return false;
     };
-    record.moved.is_empty()
+    record.owed.moved.is_empty()
         && record
             .children
             .iter()
@@ -1054,7 +1018,7 @@ fn forgettable_value(owners: &[Owner], value: Value, depth: u32) -> bool {
     value.borrow.is_none()
         && value.owner.is_none_or(|inner| {
             depth > 0
-                && owners.get(inner).is_some_and(|inner| !inner.live)
+                && owners.get(inner).is_some_and(|inner| !inner.owed.live)
                 && forgettable(owners, inner, depth - 1)
         })
 }

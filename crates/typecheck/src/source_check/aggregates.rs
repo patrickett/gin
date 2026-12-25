@@ -29,7 +29,9 @@ struct Markers {
 
 #[derive(Clone)]
 pub(super) struct Owner {
-    pub(super) live: bool,
+    /// Whether it must still be ended, whether all it held went elsewhere (an array has no
+    /// ending of its own until every slot moved), and which slots did.
+    pub(super) owed: obligation::Obligation,
     /// Unrestricted values carry no obligation: they are never live and never move.
     pub(super) unrestricted: bool,
     /// How the value was passed in. A `ref` or `mut` borrow leaves responsibility with
@@ -38,13 +40,10 @@ pub(super) struct Owner {
     pub(super) children: Vec<Value>,
     /// Sorted original array slots parallel to children; records remain dense.
     pub(super) slots: Vec<u32>,
-    pub(super) moved: Vec<u32>,
     /// The active nominal type is shared by all aliases of this owner.
     pub(super) active: Option<SourceType>,
     /// Empty records and uninspected records must remain distinguishable.
     pub(super) materialized: bool,
-    /// Arrays have no independent ending authority until every owned slot moved.
-    pub(super) drained: bool,
     /// Put into a place someone else holds exclusively, which now owes its ending.
     pub(super) stored: bool,
     /// Loans taken on this owner by handles (`loans.rs`). Cloned with the owner, so branch
@@ -1245,15 +1244,13 @@ impl<'a> Checker<'a> {
             let unrestricted = self.capability_of(ty) == Capability::Unrestricted;
             let droppable = self.is_view(ty) || self.is_plain_array(ty);
             self.proof.owners.push(Owner {
-                live: false,
+                owed: obligation::Obligation::default(),
                 unrestricted,
                 passing: calls::Passing::Owner,
                 children: Vec::new(),
                 slots: Vec::new(),
-                moved: Vec::new(),
                 active: None,
                 materialized: false,
-                drained: false,
                 stored: false,
                 lent: Vec::new(),
                 droppable,
@@ -1311,7 +1308,7 @@ impl<'a> Checker<'a> {
             });
             if carries && self.capability_of(variants[selected]) == Capability::Unrestricted {
                 self.proof.owners[owner].unrestricted = true;
-                self.proof.owners[owner].live = false;
+                self.proof.owners[owner].owed.live = false;
             }
         }
         Ok(value)
@@ -1366,7 +1363,7 @@ impl<'a> Checker<'a> {
     /// Start an ownership obligation; unrestricted owners never have one.
     pub(super) fn obligate(&mut self, owner: usize) {
         let owner = &mut self.proof.owners[owner];
-        owner.live = !owner.unrestricted && !owner.passing.borrows() && !owner.droppable;
+        owner.owed.live = !owner.unrestricted && !owner.passing.borrows() && !owner.droppable;
     }
 
     /// A short name for `ty` in a message: the nominal type's name, else its general kind.
@@ -1534,7 +1531,7 @@ impl<'a> Checker<'a> {
         self.charge(1)?;
         if let Some(owner) = value.owner {
             self.charge_flow()?;
-            self.proof.owners[owner].live = false;
+            self.proof.owners[owner].owed.live = false;
         }
         Ok(())
     }
@@ -1840,7 +1837,7 @@ impl<'a> Checker<'a> {
                 return Err(self.bracketed_borrow(prefix, &scope));
             }
             if !visited
-                && let Some(exclusive) = self.lent_leaf(expression.span_id)?
+                && let Some(exclusive) = self.lent_leaf(expression.span_id)
                 && self.lend_leaf(expression, exclusive, &mut pending, &mut values)?
             {
                 continue;

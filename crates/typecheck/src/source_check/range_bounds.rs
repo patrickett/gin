@@ -119,9 +119,9 @@ impl<'a> Checker<'a> {
                     // The compiler makes it, as the machine makes a bodiless function's result, and
                     // an end of a range is a number: free to copy and to leave unused.
                     if let Some(owner) = end.owner {
-                        self.proof.owners[owner].drained = true;
+                        self.proof.owners[owner].owed.drained = true;
                         self.proof.owners[owner].unrestricted = true;
-                        self.proof.owners[owner].live = false;
+                        self.proof.owners[owner].owed.live = false;
                     }
                 }
                 ends

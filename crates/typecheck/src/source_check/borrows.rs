@@ -121,7 +121,7 @@ impl<'a> Checker<'a> {
         if matches!(element, SourceType::Generic { .. })
             && let Some(owner) = value.owner
         {
-            self.proof.owners[owner].drained = true;
+            self.proof.owners[owner].owed.drained = true;
         }
         Ok(value)
     }

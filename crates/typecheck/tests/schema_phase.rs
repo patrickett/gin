@@ -256,7 +256,9 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // (2254, 7) -> (2285, 7), 2026-12-17: locals by name (see "schemas").
         // (2285, 7) -> (2268, 7), 2026-12-19: merged with `lib.ops use Add`, names taken from a module.
         // (2268, 7) -> (2269, 7), 2026-12-20: a task after each statement ends unread loans (see "schemas").
-        ("client", parse(CLIENT), &[&library][..], (2271, 7)),
+        // (2271, 7) -> (2267, 7), 2026-12-23: a name that nothing in the body binds is known not to be a
+        // local without searching the scopes (`calls.rs`, `Scopes`).
+        ("client", parse(CLIENT), &[&library][..], (2267, 7)),
     ] {
         let work = minimum(&source, dependencies, false, None);
         let flow = minimum(&source, dependencies, true, None);

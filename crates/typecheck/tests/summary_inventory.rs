@@ -274,7 +274,9 @@ fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
         // every other value, not by the one for claims.
         // (3732, 30) -> (3738, 30), 2026-12-20: each statement is followed by a task that ends the
         // locals holding loans that nothing after it reads (`liveness.rs`), one unit of work each.
-        ("origins", ORIGIN_CLIENT, &library, (3738, 30)),
+        // (3738, 30) -> (3723, 30), 2026-12-23: a name that nothing in the body binds is known not to be a
+        // local without searching the scopes (`calls.rs`, `Scopes`).
+        ("origins", ORIGIN_CLIENT, &library, (3723, 30)),
         // re-pinned 2026-11-04 ((7755, 58) -> (7765, 58)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // 2026-11-21: guards 7188 -> 7189: the library's generic union keeps its own cases.
         // (7223, 58) -> (7327, 58), 2026-11-28: a summary records the ranges of a record argument's numbers.
@@ -283,7 +285,8 @@ fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
         // (6674, 58) -> (6603, 58), 2026-12-17: locals by name (see "origins").
         // (6603, 58) -> (6581, 58), 2026-12-19: merged with `lib.ops use Add`, names taken from a module.
         // (6581, 58) -> (6585, 58), 2026-12-20: a task after each statement ends unread loans (see "origins").
-        ("guards", GUARD_CLIENT, &guards, (6585, 58)),
+        // (6585, 58) -> (6575, 58), 2026-12-23: names nothing binds (see "origins").
+        ("guards", GUARD_CLIENT, &guards, (6575, 58)),
         // re-pinned 2026-11-04 ((2667, 27) -> (2408, 27)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // re-pinned 2026-11-21 ((2458, 27) -> (2585, 35)): the fixture reads its values out of an
         // address view (`address as ref [T; 1]`), the only way to reach memory from a number.
@@ -296,7 +299,8 @@ fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
         // (2558, 35) -> (2632, 35), 2026-12-20: a view of memory takes a loan of its own beside the
         // read of the place its address is in (`extents.rs`, `view_handle`).
         // (2632, 35) -> (2638, 35), 2026-12-20: a task after each statement ends unread loans (see "origins").
-        ("fresh", FRESH_CLIENT, &fresh, (2638, 35)),
+        // (2638, 35) -> (2634, 35), 2026-12-23: names nothing binds (see "origins").
+        ("fresh", FRESH_CLIENT, &fresh, (2634, 35)),
         // re-pinned 2026-11-04 ((2686, 26) -> (2198, 23)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // (2164, 23) -> (2165, 23), 2026-11-28: a summary records the ranges of a record argument's numbers.
         // (2165, 23) -> (1997, 23), 2026-12-13: intervals and facts by identity (see "origins").

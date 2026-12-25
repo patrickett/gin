@@ -24,10 +24,12 @@ mod contracts;
 mod declarations;
 mod diagnostics;
 mod drain_loops;
+mod element_loans;
 mod element_writes;
 mod eval;
 mod extents;
 mod guards;
+mod holding;
 mod homes;
 mod imported_traits;
 mod imports;
@@ -46,6 +48,7 @@ mod modular;
 mod module_imports;
 mod modules;
 mod numbers;
+mod obligation;
 mod open_numbers;
 mod postconditions;
 mod provisions;
@@ -1199,7 +1202,7 @@ impl<'a> Checker<'a> {
         if let Some(name) = emptied {
             return Err(self.still_empty(&name));
         }
-        if self.proof.owners.iter().any(|owner| owner.live) {
+        if self.proof.owners.iter().any(|owner| owner.owed.live) {
             return Err(SourceCheckError::Unconsumed);
         }
         self.proof.names.truncate(parameter_count);
@@ -1317,7 +1320,7 @@ impl<'a> Checker<'a> {
         for value in inputs {
             self.release(value)?;
             if let Some(owner) = value.owner {
-                self.proof.owners[owner].drained = true;
+                self.proof.owners[owner].owed.drained = true;
             }
         }
         let inputs = self.summary_inputs()?;
@@ -1331,7 +1334,7 @@ impl<'a> Checker<'a> {
             let returned = self.input_value(member)?;
             self.release(returned)?;
             if let Some(owner) = returned.owner {
-                self.proof.owners[owner].drained = true;
+                self.proof.owners[owner].owed.drained = true;
             }
             let summary = self.summarize(&inputs, Some(returned))?;
             if index == 0 {
@@ -1964,14 +1967,14 @@ impl<'a> Checker<'a> {
                     return Err(SourceCheckError::UseAfterMove);
                 }
                 self.proof.names[index].1.available = false;
-                self.proof.owners[owner].live = false;
+                self.proof.owners[owner].owed.live = false;
                 // What leaves an exclusive borrow is owned by whoever took it: the borrowed
                 // place keeps its own record, empty, and the value gets a fresh obligation.
                 if self.proof.owners[owner].passing == calls::Passing::Mut {
                     let taken = self.clone_owner(owner)?;
                     self.proof.owners[taken].passing = calls::Passing::Owner;
                     if matches!(value.ty, SourceType::Generic { .. }) {
-                        self.proof.owners[taken].drained = true;
+                        self.proof.owners[taken].owed.drained = true;
                     }
                     return self.scalar_facts(Value {
                         owner: Some(taken),
