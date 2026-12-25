@@ -6,6 +6,7 @@
 //! a [`Resolved`] source, the interpreter over checked [`Modules`].
 
 mod error;
+mod handover;
 mod interp;
 mod source;
 mod types;
