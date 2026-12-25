@@ -15,6 +15,7 @@ num-traits = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+ast-build = { workspace = true }
 parser = { workspace = true }
 criterion = { workspace = true }
 

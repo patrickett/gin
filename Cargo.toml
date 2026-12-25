@@ -2,6 +2,7 @@
 default-members = [
     "crates/flask",
     "crates/ast",
+    "crates/ast-build",
     "crates/lexer",
     "crates/parser",
     "crates/package",
@@ -26,6 +27,7 @@ members = [
     "tools/begin",
     "crates/flask",
     "crates/ast",
+    "crates/ast-build",
     "crates/lexer",
     "crates/parser",
     "crates/package",
@@ -66,6 +68,7 @@ ginc = { path = "tools/ginc" }
 analysis = { path = "crates/analysis" }
 lower = { path = "crates/lower" }
 ast = { path = "crates/ast" }
+ast-build = { path = "crates/ast-build" }
 lexer = { path = "crates/lexer" }
 parser = { path = "crates/parser" }
 package = { path = "crates/package" }
