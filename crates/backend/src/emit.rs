@@ -2,15 +2,15 @@ use diagnostic::Diagnostic;
 use diagnostic::code::CodegenCode;
 use melior::{
     Context,
-    dialect::DialectRegistry,
+    dialect::DialectHandle,
     ir::{
         Module,
         operation::{OperationLike, OperationMutLike, WalkOrder, WalkResult},
     },
-    pass, utility,
+    pass,
 };
 use std::cell::OnceCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 use strum::Display;
@@ -84,7 +84,7 @@ impl std::str::FromStr for Profile {
 /// A native compiler that owns an MLIR context and manages the compilation pipeline.
 pub struct NativeCompiler {
     context: Context,
-    mlir_translate: OnceCell<String>,
+    mlir_translate: OnceCell<PathBuf>,
 }
 
 /// Backend timings for the MLIR->object pipeline.
@@ -304,8 +304,10 @@ impl NativeCompiler {
 
         // SCF (structured control flow) must be lowered to CF first
         pm.add_pass(pass::conversion::create_scf_to_control_flow());
-        // Then lower arith, func, cf, and remaining ops to LLVM
-        pm.add_pass(pass::conversion::create_to_llvm());
+        // Then lower arith, cf and func to LLVM
+        pm.add_pass(pass::conversion::create_arith_to_llvm());
+        pm.add_pass(pass::conversion::create_control_flow_to_llvm());
+        pm.add_pass(pass::conversion::create_func_to_llvm());
         // Clean up any unrealized casts left over
         pm.add_pass(pass::conversion::create_reconcile_unrealized_casts());
 
@@ -331,15 +333,21 @@ impl NativeCompiler {
         })
     }
 
-    /// Create a fully-initialized MLIR context with all dialects and LLVM translations.
+    /// An MLIR context that knows the dialects the lowering writes and those they pass through.
+    /// Every other dialect would be linked into the compiler and loaded for each context.
     pub fn create_context() -> Context {
         let context = Context::new();
 
-        let registry = DialectRegistry::new();
-        utility::register_all_dialects(&registry);
-        context.append_dialect_registry(&registry);
-        context.load_all_available_dialects();
-        utility::register_all_llvm_translations(&context);
+        for dialect in [
+            DialectHandle::arith(),
+            DialectHandle::cf(),
+            DialectHandle::func(),
+            DialectHandle::llvm(),
+            DialectHandle::scf(),
+        ] {
+            dialect.register_dialect(&context);
+            dialect.load_dialect(&context);
+        }
 
         context
     }
@@ -424,18 +432,16 @@ impl NativeCompiler {
     }
 
     /// Find an LLVM/MLIR tool on PATH or in common Homebrew locations.
-    pub(crate) fn find_tool(name: &str, symptoms: &mut Vec<Diagnostic>) -> Option<String> {
-        if let Ok(output) = Command::new(name).arg("--help").output()
-            && output.status.success()
-        {
-            return Some(name.to_string());
-        }
-
-        for prefix in &["/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin"] {
-            let path = format!("{prefix}/{name}");
-            if Path::new(&path).exists() {
-                return Some(path);
-            }
+    pub(crate) fn find_tool(name: &str, symptoms: &mut Vec<Diagnostic>) -> Option<PathBuf> {
+        // Looked up, not run: starting one of these tools takes longer than its work on a module.
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let homebrew = ["/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin"];
+        let found = std::env::split_paths(&path)
+            .chain(homebrew.map(PathBuf::from))
+            .map(|directory| directory.join(name))
+            .find(|tool| is_executable(tool));
+        if let Some(tool) = found {
+            return Some(tool);
         }
 
         symptoms.push(codegen_internal(format!(
@@ -500,9 +506,9 @@ impl NativeCompiler {
         target: Option<&str>,
         symptoms: &mut Vec<Diagnostic>,
     ) -> bool {
-        static OPT: OnceLock<Option<String>> = OnceLock::new();
-        static LLC: OnceLock<Option<String>> = OnceLock::new();
-        let mut tool = |cell: &'static OnceLock<Option<String>>, name: &str| {
+        static OPT: OnceLock<Option<PathBuf>> = OnceLock::new();
+        static LLC: OnceLock<Option<PathBuf>> = OnceLock::new();
+        let mut tool = |cell: &'static OnceLock<Option<PathBuf>>, name: &str| {
             let found = cell.get_or_init(|| Self::find_tool(name, &mut Vec::new()));
             if found.is_none() {
                 Self::find_tool(name, symptoms);
@@ -565,9 +571,15 @@ impl NativeCompiler {
     }
 }
 
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
+}
+
 /// What `llc` compiles for when it is given no target: this machine, with the version of the
 /// operating system it runs.
-fn default_triple(llc: &str) -> Option<&'static str> {
+fn default_triple(llc: &Path) -> Option<&'static str> {
     static DEFAULT: OnceLock<Option<String>> = OnceLock::new();
     DEFAULT
         .get_or_init(|| {

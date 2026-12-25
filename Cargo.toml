@@ -90,6 +90,12 @@ derive_more = { version = "2.1", features = [
 ] }
 i256 = { version = "0.2", features = ["num-traits"] }
 num-traits = "0.2"
+rustc-hash = "2.1"
 target-lexicon = "0.13"
 semver = "1"
 criterion = "0.5"
+
+# Drops the unused parts of melior before linking: they mention LLVM's code generators for every
+# machine, which would all be linked in and set up each time the compiler starts.
+[profile.release]
+lto = "thin"

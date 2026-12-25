@@ -75,13 +75,9 @@ fn modules_share_bounded_translator_batches() {
     assert!(compilation.status.success(), "{compilation:?}");
     assert_eq!(Command::new(executable).status().unwrap().code(), Some(23));
     let calls = std::fs::read_to_string(log).unwrap();
-    assert_eq!(calls.lines().filter(|line| *line == "--help").count(), 1);
     assert_eq!(
-        calls
-            .lines()
-            .filter(|line| *line == "--mlir-to-llvmir")
-            .count(),
-        2
+        calls.lines().collect::<Vec<_>>(),
+        ["--mlir-to-llvmir", "--mlir-to-llvmir"]
     );
 }
 
