@@ -221,7 +221,7 @@ impl PackageHover {
         let mut card = declared(&file.written(), name)?;
         let decl = file.decls.iter().find(|d| d.name == name)?;
         card.container = Some(self.program.as_ref()[index].name().to_owned());
-        card.docs = doc_comment(&file.syntax.text, decl.start);
+        card.docs = doc_comment(&file.syntax, decl.start);
         Some(card)
     }
 

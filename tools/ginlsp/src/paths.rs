@@ -1,68 +1,97 @@
 //! A path into a package as written, `lib.util.five` or `app.math.Box`: its names and the one
-//! under the cursor. Only the text is read; whether the first name is a package's, and what
+//! under the cursor. Only the tree is read; whether the first name is a package's, and what
 //! the others name, is for hover and go-to-definition to decide.
 
-use crate::hover::word_at;
+use ast::{Expr, Expression, SourceFile, SyntaxNodeKind};
 
-/// The dotted names around byte `offset`, each by its byte range, and the index of the one
-/// that contains `offset`. `None` off a name, for one name alone, and for names that follow an
-/// expression (`f().lib.util`), which are fields and not a path.
-pub fn path_at(text: &str, offset: usize) -> Option<(Vec<(usize, usize)>, usize)> {
-    let (start, end) = word_at(text, offset)?;
-    let mut names = vec![(start, end)];
-    while let Some(before) = text[..names[0].0].strip_suffix('.') {
-        let (head, tail) = word_at(before, before.len())?;
-        if tail != before.len() {
-            return None;
-        }
-        names.insert(0, (head, tail));
-    }
-    let at = names.len() - 1;
-    let mut right = end;
-    while text[right..].starts_with('.') {
-        let Some((head, tail)) = word_at(text, right + 1).filter(|&(head, _)| head == right + 1)
-        else {
-            break;
-        };
-        names.push((head, tail));
-        right = tail;
-    }
-    (names.len() >= 2).then_some((names, at))
+/// The names of the path at byte `offset` up to and including the one under it. `None` off a
+/// name, for one name alone, and for names that follow an expression (`f().lib.util`), which
+/// are fields and not a path.
+pub fn written_path(file: &SourceFile, offset: usize) -> Option<Vec<&str>> {
+    path_touching(file, offset).or_else(|| {
+        let before = file.text.get(..offset)?.char_indices().next_back()?.0;
+        path_touching(file, before)
+    })
 }
 
-/// The names of the path at `offset` up to and including the one under it.
-pub fn written_path(text: &str, offset: usize) -> Option<Vec<&str>> {
-    let (names, at) = path_at(text, offset)?;
-    Some(
-        names[..=at]
-            .iter()
-            .map(|&(start, end)| &text[start..end])
-            .collect(),
-    )
+fn path_touching(file: &SourceFile, offset: usize) -> Option<Vec<&str>> {
+    let found = file.node_at_offset(offset)?;
+    if !matches!(found.node.kind, SyntaxNodeKind::Name(_)) {
+        return None;
+    }
+    let mut members = found.ancestors.iter().rev().filter_map(|node| {
+        let SyntaxNodeKind::Expression(expression) = node.kind else {
+            return None;
+        };
+        Some(expression)
+    });
+    let under = members.next()?;
+    let path = names(under)?;
+    let continues = members.next().is_some_and(|outer| {
+        matches!(&outer.value, Expr::Member { base, .. } | Expr::IncompleteMember { base }
+            if std::ptr::eq(&raw const **base, under))
+    });
+    (path.len() >= 2 || continues).then_some(path)
+}
+
+fn names(expression: &Expression) -> Option<Vec<&str>> {
+    match &expression.value {
+        Expr::Name(name) => Some(vec![name]),
+        Expr::Member { base, name } => {
+            let mut path = names(base)?;
+            path.push(&name.value);
+            Some(path)
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn path_at(text: &str, offset: usize) -> Option<Vec<String>> {
+        let file = parser::parse(text).unwrap().file;
+        written_path(&file, offset).map(|path| path.into_iter().map(str::to_owned).collect())
+    }
+
     #[test]
     fn the_names_before_the_cursor_and_the_one_under_it() {
-        let text = "run() in 0 to 9: app.math.double(lib.util.five())";
-        let at = |name: &str| text.find(name).unwrap() + 1;
-        assert_eq!(
-            written_path(text, at("double")),
-            Some(vec!["app", "math", "double"])
-        );
-        assert_eq!(written_path(text, at("math")), Some(vec!["app", "math"]));
-        assert_eq!(written_path(text, at("lib")), Some(vec!["lib"]));
-        assert_eq!(path_at(text, at("lib")).unwrap().0.len(), 3);
-        assert_eq!(written_path(text, at("run")), None);
+        let text = "run() in 0 to 9: app.math.double(lib.util.five())\n";
+        let path = |name: &str| {
+            let start = text.find(name).unwrap();
+            let found = path_at(text, start);
+            for offset in start..=start + name.len() {
+                assert_eq!(path_at(text, offset), found, "{name} at {offset}");
+            }
+            found.map(|path| path.join("."))
+        };
+        assert_eq!(path("double").as_deref(), Some("app.math.double"));
+        assert_eq!(path("math").as_deref(), Some("app.math"));
+        assert_eq!(path("lib").as_deref(), Some("lib"));
+        assert_eq!(path("five").as_deref(), Some("lib.util.five"));
+        assert_eq!(path("run"), None);
+    }
+
+    #[test]
+    fn a_path_over_two_lines_is_one_path_and_one_in_a_comment_is_none() {
+        let text = "f(): app.math\n    .double() -- app.math.half\n";
+        let at = |name: &str| path_at(text, text.find(name).unwrap());
+        assert_eq!(at("double").unwrap(), ["app", "math", "double"]);
+        assert_eq!(at("half"), None);
+    }
+
+    #[test]
+    fn an_unfinished_path_and_an_import_are_paths() {
+        let text = "f(): app.math.\n";
+        assert_eq!(path_at(text, 10).unwrap(), ["app", "math"]);
+        let text = "app.math use double\n";
+        assert_eq!(path_at(text, 5).unwrap(), ["app", "math"]);
     }
 
     #[test]
     fn fields_of_an_expression_and_dot_cases_are_no_path() {
-        assert_eq!(written_path("x: f().lib.util", 12), None);
-        assert_eq!(written_path("x: .Overflow", 5), None);
-        assert_eq!(written_path("x: 0..lib", 8), None);
+        assert_eq!(path_at("x: f().lib.util\n", 12), None);
+        assert_eq!(path_at("x: .Overflow\n", 5), None);
     }
 }

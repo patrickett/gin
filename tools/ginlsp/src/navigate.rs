@@ -89,8 +89,13 @@ fn module_dir<S: AsRef<str>>(from: &Path, module: &[S]) -> Option<PathBuf> {
 
 /// Where the path into a package at `offset` leads, `lib.util.five` or `app.math`: the
 /// declaration it names, a file of this module, or the first file of a module.
-fn path_definition(path: &Path, text: &str, offset: usize, read: Read<'_>) -> Option<Location> {
-    let names = crate::paths::written_path(text, offset)?;
+fn path_definition(
+    path: &Path,
+    file: &SourceFile,
+    offset: usize,
+    read: Read<'_>,
+) -> Option<Location> {
+    let names = crate::paths::written_path(file, offset)?;
     let (head, rest) = names.split_first()?;
     let mut dir = package_dir(path, head)?;
     let mut taken = 0;
@@ -126,12 +131,12 @@ fn path_definition(path: &Path, text: &str, offset: usize, read: Read<'_>) -> Op
 /// The declaration of the name at `offset` in `path`'s text: in the same file, in the other files
 /// of its module, through a `use` of its module, or by its path; a parameter or local first.
 pub fn definition(path: &Path, text: &str, offset: usize, read: Read<'_>) -> Option<Location> {
-    if let Some(found) = path_definition(path, text, offset, read) {
+    let file = parse(text)?;
+    if let Some(found) = path_definition(path, &file, offset, read) {
         return Some(found);
     }
     let (start, end) = crate::hover::word_at(text, offset)?;
     let word = &text[start..end];
-    let file = parse(text)?;
     let decls = ginterpreter::source::declarations(&file);
     if let Some((_, params, locals)) = crate::hover::enclosing_scope(&decls, offset) {
         let local = crate::hover::local_before(locals, word, offset).map(|l| l.at);
