@@ -198,7 +198,7 @@ impl Checker<'_> {
         facts: Vec<SourceFact>,
     ) {
         let span = self.span_of(context);
-        let located = !span.is_empty() && self.text_of(context).is_some();
+        let located = self.is_located(context);
         self.note_located(
             kind,
             located.then(|| (span, context.file() as usize)),
@@ -254,7 +254,7 @@ impl Checker<'_> {
             .filter(|(kind, _)| *kind == error)
             .map(|(_, text)| text.clone());
         let span = self.span_of(context);
-        if !span.is_empty() && self.text_of(context).is_some() {
+        if self.is_located(context) {
             failure.span = Some(span);
             failure.file = Some(context.file() as usize);
             // The last expression visited, if it is inside the construct reported.

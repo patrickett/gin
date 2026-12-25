@@ -37,10 +37,11 @@ impl Cursor<'_, '_> {
         let depth = base.depth + 1;
         self.check_expression_depth(depth)?;
         let start = base.expression.span_id;
+        let spelling = self.spans.get(index).extract(self.source).to_owned();
         let expression = Expr::NumericSelect(Box::new(NumericSelectExpression {
             base: base.expression,
             dot,
-            index: Spanned::new(Expr::Literal(LiteralKind::Integer), index),
+            index: Spanned::new(Expr::Literal(LiteralKind::Integer, spelling), index),
         }));
         frame.values.push(Value {
             expression: self.node(expression, start, index),

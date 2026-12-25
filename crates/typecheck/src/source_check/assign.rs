@@ -76,8 +76,6 @@ impl<'a> Checker<'a> {
     pub(super) fn place_declared_type(&mut self, place: &'a Expression) -> Result<SourceType> {
         match &place.value {
             Expr::Name(name) => {
-                self.span(place.span_id)?;
-                self.token(place.span_id, name)?;
                 let index = self
                     .local_position(name)?
                     .ok_or(SourceCheckError::UnknownName)?;
@@ -90,9 +88,6 @@ impl<'a> Checker<'a> {
                 })
             }
             Expr::Member { base, name } => {
-                self.span(place.span_id)?;
-                self.child(place.span_id, base.span_id)?;
-                self.child(place.span_id, name.span_id)?;
                 self.name(name)?;
                 // Only the place below the base is read, so a loan on another field is no obstacle.
                 let parent = self.project_place_at(base, &sums::place_fields(place))?;
@@ -105,10 +100,7 @@ impl<'a> Checker<'a> {
                 let index = self.field_index(id, &name.value)?;
                 Ok(self.instance_fields(id)?[index])
             }
-            Expr::Group(inner) => {
-                self.group_syntax(place, inner)?;
-                self.place_declared_type(inner)
-            }
+            Expr::Group(inner) => self.place_declared_type(inner),
             _ => Err(SourceCheckError::Unsupported),
         }
     }

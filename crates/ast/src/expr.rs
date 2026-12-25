@@ -14,8 +14,8 @@ pub enum Expr {
     Name(String),
     /// Written type-position syntax, not a value borrow or a convention.
     PrefixedType(PrefixedType),
-    /// The enclosing expression span retains the original spelling.
-    Literal(LiteralKind),
+    /// The spelling as written, quotes and escapes included; decoding belongs later.
+    Literal(LiteralKind, String),
     Member {
         base: Box<Expression>,
         name: Name,

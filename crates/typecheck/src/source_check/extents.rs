@@ -35,13 +35,10 @@ impl<'a> Checker<'a> {
     /// What the text `expression` says: a literal's contents, or for `#target` the triple the
     /// program is compiled for.
     pub(super) fn written_text(&mut self, expression: &'a Expression) -> Result<Cow<'a, str>> {
-        let Expr::Query { hash, name } = &expression.value else {
-            let written = self.span(expression.span_id)?;
+        let Expr::Query { name, .. } = &expression.value else {
+            let written = literal_spelling(expression)?;
             return self.text_contents(written);
         };
-        self.child(expression.span_id, *hash)?;
-        self.child(expression.span_id, name.span_id)?;
-        self.token(*hash, "#")?;
         self.name(name)?;
         self.charge(self.target.len() + 1)?;
         Ok(Cow::Owned(self.target.clone()))
@@ -93,8 +90,6 @@ impl<'a> Checker<'a> {
         let Some(position) = siblings.iter().position(|other| *other == name) else {
             return Ok(None);
         };
-        self.array_syntax(ty, array)?;
-        self.token(length.value.span_id, name)?;
         if array.elements.len() != 1 {
             return Err(SourceCheckError::Type);
         }
@@ -364,23 +359,13 @@ impl<'a> Checker<'a> {
     /// `n` elements. The loan is on the whole of `base`'s root.
     pub(super) fn slice_handle(
         &mut self,
-        expression: &'a Expression,
         select: &'a SelectExpression,
         exclusive: bool,
     ) -> Result<Value> {
-        self.child(expression.span_id, select.base.span_id)?;
-        self.child(expression.span_id, select.index.span_id)?;
-        for (span, token) in [(select.dot, "."), (select.open, "["), (select.close, "]")] {
-            self.child(expression.span_id, span)?;
-            self.token(span, token)?;
-        }
         let length = select
             .length
             .as_ref()
             .ok_or(SourceCheckError::Unsupported)?;
-        self.child(expression.span_id, length.separator)?;
-        self.child(expression.span_id, length.value.span_id)?;
-        self.token(length.separator, ";")?;
         let start = self.expression(&select.index)?;
         let start = self.domain_number(start)?;
         self.scalar(start)?;
@@ -513,18 +498,10 @@ impl<'a> Checker<'a> {
         {
             return Ok(None);
         }
-        let Expr::Cast { as_keyword, .. } = &expression.value else {
+        let Expr::Cast { .. } = &expression.value else {
             return Ok(None);
         };
-        self.cast_syntax(expression, value, *as_keyword, target)?;
         let exclusive = prefixed.keyword.value == TypePrefixKind::Mut;
-        self.keyword(
-            prefixed.keyword.span_id,
-            if exclusive { "mut" } else { "ref" },
-        )?;
-        self.child(target.span_id, prefixed.keyword.span_id)?;
-        self.child(target.span_id, prefixed.target.span_id)?;
-        self.array_syntax(&prefixed.target, array)?;
         self.charge(4)?;
         self.require_acceptance(expression.span_id, "viewing an address as an array")?;
         if !self.is_place(value)? {
@@ -705,7 +682,7 @@ impl<'a> Checker<'a> {
         literal: &'a Expression,
         expected: SourceType,
     ) -> Result<Value> {
-        let text = self.span(literal.span_id)?;
+        let text = self.quoted(literal);
         let contents = self.written_text(literal)?;
         self.charge(contents.len() + 1)?;
         let (element, extent) = self.array_layout(expected)?;
@@ -805,7 +782,7 @@ impl<'a> Checker<'a> {
 /// Whether `expression` is a text: a literal, or `#target`, which stands for one.
 pub(super) fn is_text(expression: &Expression) -> bool {
     match &expression.value {
-        Expr::Literal(LiteralKind::String) => true,
+        Expr::Literal(LiteralKind::String, _) => true,
         Expr::Query { name, .. } => name.value == "target",
         _ => false,
     }

@@ -347,7 +347,10 @@ fn numeric_projection_chains_have_exact_spans_without_changing_raw_float_tokens(
         };
         assert_eq!(spelling(&file, select.dot), ".");
         assert_eq!(spelling(&file, select.index.span_id), digit);
-        assert_eq!(select.index.value, Expr::Literal(LiteralKind::Integer));
+        assert!(matches!(
+            select.index.value,
+            Expr::Literal(LiteralKind::Integer, _)
+        ));
         assert_eq!(
             file.span_table.get(chain.span_id).end(),
             file.span_table.get(select.index.span_id).end(),
@@ -356,11 +359,17 @@ fn numeric_projection_chains_have_exact_spans_without_changing_raw_float_tokens(
     }
     assert_eq!(spelling(&file, chain.span_id), "data");
     assert!(matches!(value(&file, 1).value, Expr::Select(_)));
-    assert_eq!(value(&file, 2).value, Expr::Literal(LiteralKind::Float));
+    assert!(matches!(
+        value(&file, 2).value,
+        Expr::Literal(LiteralKind::Float, _)
+    ));
     let Expr::Select(select) = &value(&file, 3).value else {
         panic!("bracket selection")
     };
-    assert_eq!(select.index.value, Expr::Literal(LiteralKind::Float));
+    assert!(matches!(
+        select.index.value,
+        Expr::Literal(LiteralKind::Float, _)
+    ));
 }
 
 #[test]
@@ -390,7 +399,7 @@ fn sequence_and_projection_queries_borrow_written_nodes_and_punctuation() {
         assert_eq!(hit.node.span.extract(source), digit);
         assert!(matches!(
             hit.node.kind, SyntaxNodeKind::Expression(expression)
-                if expression.value == Expr::Literal(LiteralKind::Integer)
+                if matches!(expression.value, Expr::Literal(LiteralKind::Integer, _))
         ));
         assert!(
             hit.ancestors

@@ -8,7 +8,12 @@ fn located<T>(spans: &mut SpanTable, value: T, start: usize, end: usize) -> Span
 fn collection_views_borrow_original_nodes_and_keep_written_recovery() {
     let text = "['hé'].[0;]";
     let mut spans = SpanTable::new();
-    let literal = located(&mut spans, Expr::Literal(LiteralKind::String), 1, 6);
+    let literal = located(
+        &mut spans,
+        Expr::Literal(LiteralKind::String, "'hé'".into()),
+        1,
+        6,
+    );
     let array = ArrayExpression {
         open: spans.insert(Span::new(0, 1)),
         elements: vec![literal],
@@ -18,7 +23,12 @@ fn collection_views_borrow_original_nodes_and_keep_written_recovery() {
         close: spans.insert(Span::new(6, 7)),
     };
     let base = located(&mut spans, Expr::Array(Box::new(array)), 0, 7);
-    let index = located(&mut spans, Expr::Literal(LiteralKind::Integer), 9, 10);
+    let index = located(
+        &mut spans,
+        Expr::Literal(LiteralKind::Integer, "0".into()),
+        9,
+        10,
+    );
     let missing = located(&mut spans, Expr::Missing, 11, 11);
     let select = SelectExpression {
         base,
@@ -78,8 +88,18 @@ fn collection_views_borrow_original_nodes_and_keep_written_recovery() {
 fn raw_loop_binder_and_range_queries_do_not_create_outline_declarations() {
     let text = "for i in 0 to 1 do\n    x";
     let mut spans = SpanTable::new();
-    let start = located(&mut spans, Expr::Literal(LiteralKind::Integer), 9, 10);
-    let end = located(&mut spans, Expr::Literal(LiteralKind::Integer), 14, 15);
+    let start = located(
+        &mut spans,
+        Expr::Literal(LiteralKind::Integer, "0".into()),
+        9,
+        10,
+    );
+    let end = located(
+        &mut spans,
+        Expr::Literal(LiteralKind::Integer, "1".into()),
+        14,
+        15,
+    );
     let to_keyword = spans.insert(Span::new(11, 13));
     let iterable = located(
         &mut spans,

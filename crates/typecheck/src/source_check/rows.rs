@@ -88,16 +88,9 @@ impl<'a> Checker<'a> {
     /// The row `base.[index]` as a place: an array of which only the length is known.
     pub(super) fn row_place(
         &mut self,
-        expression: &'a Expression,
         select: &'a SelectExpression,
         path: &[String],
     ) -> Result<Value> {
-        self.child(expression.span_id, select.base.span_id)?;
-        self.child(expression.span_id, select.index.span_id)?;
-        for (span, token) in [(select.dot, "."), (select.open, "["), (select.close, "]")] {
-            self.child(expression.span_id, span)?;
-            self.token(span, token)?;
-        }
         if select.length.is_some() {
             return Err(SourceCheckError::Unsupported);
         }

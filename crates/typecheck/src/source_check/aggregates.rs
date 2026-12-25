@@ -68,14 +68,14 @@ pub(super) enum EvalTask<'a> {
     LoopEnd(Box<loops::Iteration<'a>>),
     /// Drop the value of the expression statement at this span.
     Discard(SpanId),
-    Local(&'a Binding, SpanId),
+    Local(&'a Binding),
     Bind(&'a Binding, Option<SourceType>),
     /// `(name in Domain: value)`: the value, viewed in the domain; the name is not kept.
     BindView(&'a Binding, Option<SourceType>),
     /// The pattern, and the local taken apart when the value is one.
     Destructure(&'a Spanned<DestructurePattern>, Option<&'a str>),
     /// `range is lower to upper`: bind the two ends of the range.
-    RangeEnds(&'a DestructureStatement, SpanId),
+    RangeEnds(&'a DestructureStatement),
     Scope(state::Names<'a>, Vec<&'a str>),
     Arm(&'a MatchArm, Value, Option<SourceType>),
     /// A detached check of an arm no world selects: the arm, the variant its pattern names, the
@@ -170,14 +170,12 @@ impl<'a> Checker<'a> {
     /// `#unrestricted` must likewise precede a non-generic domain or record, else it is an
     /// `UnrestrictedTarget` flaw. The two markers may appear in either order.
     fn collect_item(&mut self, item: &'a Spanned<Item>, pending: &mut Markers) -> Result<()> {
-        self.span(item.span_id)?;
         let marker = match item.value {
-            Item::Wrap => Some((&mut pending.wrap, "#wrap")),
-            Item::Unrestricted => Some((&mut pending.unrestricted, "#unrestricted")),
+            Item::Wrap => Some(&mut pending.wrap),
+            Item::Unrestricted => Some(&mut pending.unrestricted),
             _ => None,
         };
-        if let Some((slot, text)) = marker {
-            self.token(item.span_id, text)?;
+        if let Some(slot) = marker {
             if slot.replace(item.span_id).is_some() {
                 return Err(SourceCheckError::Duplicate);
             }
@@ -194,7 +192,6 @@ impl<'a> Checker<'a> {
                 Ok(())
             };
         };
-        self.child(item.span_id, declaration.name.span_id)?;
         let name = self.name(&declaration.name)?;
         let symbol = self.name_symbol(declaration.name.span_id, name)?;
         let count = self.items_named(symbol)?;
@@ -228,17 +225,11 @@ impl<'a> Checker<'a> {
             if unrestricted {
                 return Err(SourceCheckError::UnrestrictedTarget);
             }
-            self.child(item.span_id, declaration.body.span_id)?;
             return self.declare_alias(declaration, item.span_id);
         }
         if count != 1 && !(count == 2 && (members_of.is_some() || has_partner)) {
             return Err(SourceCheckError::Duplicate);
         }
-        self.child(item.span_id, declaration.body.span_id)?;
-        if let Some(parameters) = &declaration.parameters {
-            self.child(item.span_id, parameters.span_id)?;
-        }
-        self.declaration_syntax(item.span_id, declaration)?;
         if let Some(schema) = members_of {
             if wrap || unrestricted {
                 return Err(SourceCheckError::UnrestrictedTarget);
@@ -268,18 +259,6 @@ impl<'a> Checker<'a> {
         }
         if !matches!(declaration.body.value, TypeBody::Has(_) | TypeBody::Is(_)) {
             return Err(SourceCheckError::Unsupported);
-        }
-        let body = self.span(declaration.body.span_id)?;
-        let keyword = if matches!(declaration.body.value, TypeBody::Has(_)) {
-            "has"
-        } else {
-            "is"
-        };
-        if !body
-            .strip_prefix(keyword)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-        {
-            return Err(SourceCheckError::Malformed);
         }
         self.charge(1)?;
         if self.is_trait(declaration) {
@@ -346,13 +325,6 @@ impl<'a> Checker<'a> {
         // different arguments are different types of the same range.
         if domain.in_keyword.is_none() {
             return Err(SourceCheckError::Unsupported);
-        }
-        let body = self.span(declaration.body.span_id)?;
-        if !body
-            .strip_prefix("is")
-            .is_some_and(|rest| rest.starts_with(char::is_whitespace))
-        {
-            return Err(SourceCheckError::Malformed);
         }
         self.charge(1)?;
         // Every named domain is a distinct nominal type of its own, copyable only by
@@ -568,7 +540,7 @@ impl<'a> Checker<'a> {
                 continue;
             };
             for member in members {
-                let Some((name, _, _)) = Self::provision_parts(member) else {
+                let Some((name, _)) = Self::provision_parts(member) else {
                     continue;
                 };
                 let declaration = self.trait_named(name)?.0;
@@ -667,14 +639,11 @@ impl<'a> Checker<'a> {
         self.proof.bounds.clear();
         self.proof.numbers.clear();
         if let Some(parameters) = &self.module.schemas[schema].parameters {
-            self.span(parameters.span_id)?;
             self.charge(parameters.value.len())?;
             if parameters.value.len() > self.parameters_max as usize {
                 return Err(SourceCheckError::Budget);
             }
             for parameter in &parameters.value {
-                self.child(parameters.span_id, parameter.span_id)?;
-                self.child(parameter.span_id, parameter.name.span_id)?;
                 let name = self.name(&parameter.name)?;
                 // `element has Release` is allowed: the bound is read where methods use it.
                 let bounded = matches!(
@@ -698,12 +667,6 @@ impl<'a> Checker<'a> {
                         value: None,
                     });
                 }
-                if let Some(annotation) = &parameter.annotation {
-                    self.child(parameter.span_id, annotation.span_id)?;
-                }
-                if let Some(default) = &parameter.default {
-                    self.child(parameter.span_id, default.span_id)?;
-                }
                 // Inside the declaration the parameter provides what it is bounded by.
                 if let Some(Annotation::Bound { bound, .. }) =
                     parameter.annotation.as_ref().map(|a| &a.value)
@@ -726,15 +689,12 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn metatype(&mut self, annotation: &'a Spanned<Annotation>) -> Result<bool> {
-        self.span(annotation.span_id)?;
         let Annotation::Expression(expression) = &annotation.value else {
             return Ok(false);
         };
-        self.child(annotation.span_id, expression.span_id)?;
         let Expr::Name(name) = &expression.value else {
             return Ok(false);
         };
-        self.span(expression.span_id)?;
         if name != "Type" {
             return Ok(false);
         }
@@ -743,11 +703,7 @@ impl<'a> Checker<'a> {
             || self.proof.generics.contains(&"Type")
             || self.lookup_symbol("Type", false)?.is_some()
             || self.lookup_symbol("Type", true)?.is_some();
-        if shadowed {
-            return Ok(false);
-        }
-        self.token(expression.span_id, "Type")?;
-        Ok(true)
+        Ok(!shadowed)
     }
 
     pub(super) fn annotation_type(
@@ -788,35 +744,26 @@ impl<'a> Checker<'a> {
         annotation: &'a Spanned<Annotation>,
         scope: &[(&'a str, SourceType)],
     ) -> Result<SourceType> {
-        self.span(annotation.span_id)?;
         match &annotation.value {
-            Annotation::Expression(expression) => {
-                self.child(annotation.span_id, expression.span_id)?;
-                match self.resolve_type(expression, scope) {
-                    Err(SourceCheckError::UnknownName) => {
-                        let detail =
-                            "a name in this type annotation is not defined or imported".to_owned();
-                        Err(self.explain(SourceCheckError::Unsupported, detail))
-                    }
-                    other => other,
+            Annotation::Expression(expression) => match self.resolve_type(expression, scope) {
+                Err(SourceCheckError::UnknownName) => {
+                    let detail =
+                        "a name in this type annotation is not defined or imported".to_owned();
+                    Err(self.explain(SourceCheckError::Unsupported, detail))
                 }
-            }
+                other => other,
+            },
             Annotation::Domain { .. } => Ok(self.bounds(annotation)?.ty),
             Annotation::Refined {
                 base: Some(base), ..
-            } => {
-                let end = base.span_id;
-                let start = annotation.span_id;
-                self.child(start, end)?;
-                match self.resolve_type(base, scope) {
-                    Err(SourceCheckError::UnknownName) => {
-                        let detail =
-                            "a name in this type annotation is not defined or imported".to_owned();
-                        Err(self.explain(SourceCheckError::Unsupported, detail))
-                    }
-                    other => other,
+            } => match self.resolve_type(base, scope) {
+                Err(SourceCheckError::UnknownName) => {
+                    let detail =
+                        "a name in this type annotation is not defined or imported".to_owned();
+                    Err(self.explain(SourceCheckError::Unsupported, detail))
                 }
-            }
+                other => other,
+            },
             _ => Err(SourceCheckError::Unsupported),
         }
     }
@@ -838,15 +785,12 @@ impl<'a> Checker<'a> {
             if depth > 64 {
                 return Err(SourceCheckError::Budget);
             }
-            self.span(expression.span_id)?;
             match &expression.value {
                 Expr::Group(child) => {
-                    self.group_syntax(expression, child)?;
                     self.charge(1)?;
                     tasks.push((child, false, depth + 1));
                 }
                 Expr::Sequence(sequence) => {
-                    self.sequence_syntax(expression, sequence)?;
                     let count = sequence.elements.len();
                     if visited {
                         if values.len() < count {
@@ -862,10 +806,10 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                Expr::Array(array) if self.symbolic_extent(expression, array, scope)?.is_some() => {
+                Expr::Array(array) if self.symbolic_extent(array, scope)?.is_some() => {
                     // `[element; capacity]` with `capacity` a number parameter.
                     let number = self
-                        .symbolic_extent(expression, array, scope)?
+                        .symbolic_extent(array, scope)?
                         .ok_or(SourceCheckError::Malformed)?;
                     if visited {
                         let element = values.pop().ok_or(SourceCheckError::Malformed)?;
@@ -877,7 +821,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Expr::Array(array) => {
-                    let extent = self.array_type_extent(expression, array)?;
+                    let extent = self.array_type_extent(array)?;
                     if visited {
                         let element = values.pop().ok_or(SourceCheckError::Malformed)?;
                         values.push(self.array_type(element, extent)?);
@@ -888,7 +832,6 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Expr::Name(name) => {
-                    self.token(expression.span_id, name)?;
                     self.charge_product(scope.len(), name.len() + 1)?;
                     if let Some((_, ty)) = scope.iter().find(|(other, _)| *other == name) {
                         values.push(*ty);
@@ -916,8 +859,6 @@ impl<'a> Checker<'a> {
                     name: variant,
                 } => {
                     // `Union.Variant`: the variant a union declared or references.
-                    self.child(expression.span_id, base.span_id)?;
-                    self.child(expression.span_id, variant.span_id)?;
                     // `Maybe(Point).None`: the case of that instance of the union.
                     if matches!(base.value, Expr::Call { .. }) {
                         let variant = self.name(variant)?;
@@ -928,18 +869,14 @@ impl<'a> Checker<'a> {
                     let Expr::Name(union) = &base.value else {
                         return Err(SourceCheckError::Unsupported);
                     };
-                    self.token(base.span_id, union)?;
                     let variant = self.name(variant)?;
                     let schema = self.schema(union)?;
                     values.push(self.qualified_variant(schema, variant)?);
                 }
                 Expr::Call { callee, arguments } => {
-                    self.child(expression.span_id, callee.span_id)?;
-                    self.child(expression.span_id, arguments.span_id)?;
                     let Expr::Name(name) = &callee.value else {
                         return Err(SourceCheckError::Type);
                     };
-                    self.token(callee.span_id, name)?;
                     self.charge_product(scope.len(), name.len() + 1)?;
                     if scope.iter().any(|(other, _)| *other == name) {
                         return Err(SourceCheckError::Type);
@@ -965,7 +902,6 @@ impl<'a> Checker<'a> {
                 }
                 // A range where a type argument goes: `Range(domain of Byte)`, `Range(1 to 9)`.
                 Expr::Unary { operator, operand } if operator.value == UnaryOperator::DomainOf => {
-                    self.child(expression.span_id, operand.span_id)?;
                     if visited {
                         let ty = values.pop().ok_or(SourceCheckError::Malformed)?;
                         values.push(self.domain_type(ty)?);
@@ -975,13 +911,9 @@ impl<'a> Checker<'a> {
                         tasks.push((operand, false, depth + 1));
                     }
                 }
-                Expr::Range {
-                    start,
-                    to_keyword,
-                    end,
-                } => values.push(self.range_type(expression, start, *to_keyword, end)?),
+                Expr::Range { start, end, .. } => values.push(self.range_type(start, end)?),
                 // A number where a type argument goes: `ArrayView(Byte, 16)`.
-                Expr::Literal(LiteralKind::Integer) | Expr::Unary { .. } => {
+                Expr::Literal(LiteralKind::Integer, _) | Expr::Unary { .. } => {
                     values.push(self.number_argument(expression)?);
                 }
                 // TODO(array-of-loans): `xs [mut T; n]: [y, ...]` lends each element's place as
@@ -1014,11 +946,9 @@ impl<'a> Checker<'a> {
         self.charge(arguments.value.len() + 1)?;
         tasks.push((expression, true, depth));
         for argument in arguments.value.iter().rev() {
-            self.child(arguments.span_id, argument.span_id)?;
             let Argument::Positional(value) = &argument.value else {
                 return Err(SourceCheckError::Type);
             };
-            self.child(argument.span_id, value.span_id)?;
             tasks.push((value, false, depth + 1));
         }
         Ok(())
@@ -1587,13 +1517,8 @@ impl<'a> Checker<'a> {
     pub(super) fn destructure_tasks(
         &mut self,
         pattern: &'a DestructureStatement,
-        parent: SpanId,
         pending: &mut Vec<EvalTask<'a>>,
     ) -> Result<()> {
-        self.child(parent, pattern.value.span_id)?;
-        self.child(parent, pattern.keyword)?;
-        self.token(pattern.keyword, "is")?;
-        self.child(parent, pattern.pattern.span_id)?;
         let range = match &pattern.subject().value {
             Expr::Unary { operator, .. } => operator.value == UnaryOperator::DomainOf,
             Expr::Range { .. } => true,
@@ -1633,7 +1558,7 @@ impl<'a> Checker<'a> {
         if guards::variant_test(&case.condition).is_none()
             && (several || chains::mentions_variant(&case.condition))
         {
-            return self.compound_conditional(expression, case, expected, pending);
+            return self.compound_conditional(case, expected, pending);
         }
         if let Some((negated, test)) = guards::variant_test(&case.condition) {
             return self.variant_conditional(
@@ -1647,12 +1572,6 @@ impl<'a> Checker<'a> {
         };
         let relation = leaf.relation;
         if !visited {
-            self.child(expression.span_id, case.condition.span_id)?;
-            self.child(expression.span_id, case.then_branch.span_id)?;
-            self.child(expression.span_id, case.else_branch.span_id)?;
-            self.token(case.when_keyword, "when")?;
-            self.token(case.then_keyword, "then")?;
-            self.token(case.else_keyword, "else")?;
             self.condition_syntax(&case.condition)?;
             self.charge(3)?;
             pending.push(EvalTask::Expression(expression, expected, true));
@@ -1834,7 +1753,6 @@ impl<'a> Checker<'a> {
                     continue;
                 }
             };
-            self.span(expression.span_id)?;
             self.culprit = Some(expression.span_id);
             if let Expr::PrefixedType(prefix) = &expression.value
                 && Self::is_borrow_prefix(prefix)
@@ -1879,7 +1797,7 @@ impl<'a> Checker<'a> {
                 }
                 Expr::Call { callee, arguments } if matches!(&callee.value, Expr::Query { name, .. } if matches!(name.value.as_str(), "size" | "alignment")) =>
                 {
-                    let value = self.bound_query(expression, callee, arguments)?;
+                    let value = self.bound_query(callee, arguments)?;
                     // A query that is one number is a constant to whoever records the body. One
                     // over a type parameter (`#size(element)` in `List(element)`) is one number only in the
                     // world checked here, not in every instance, so it is not.
@@ -1899,12 +1817,7 @@ impl<'a> Checker<'a> {
                 Expr::Member { base, .. } if matches!(base.value, Expr::Query { .. }) => {
                     return Err(SourceCheckError::Unsupported);
                 }
-                Expr::Cast {
-                    value,
-                    as_keyword,
-                    target,
-                } => {
-                    self.cast_syntax(expression, value, *as_keyword, target)?;
+                Expr::Cast { value, target, .. } => {
                     if visited {
                         let value = values.pop().ok_or(SourceCheckError::Malformed)?;
                         let target = self.cast_target(target)?;
@@ -1928,7 +1841,6 @@ impl<'a> Checker<'a> {
                     )?;
                 }
                 Expr::Sequence(sequence) => {
-                    self.sequence_syntax(expression, sequence)?;
                     self.sequence_tasks(&sequence.elements, expected, &mut pending)?;
                 }
                 Expr::Array(array) => {
@@ -1951,10 +1863,6 @@ impl<'a> Checker<'a> {
                 } if self.dispatches(left, operator.value)? => {
                     let infix =
                         InfixOperator::from_binary(operator.value).expect("guarded infix operator");
-                    self.child(expression.span_id, left.span_id)?;
-                    self.child(expression.span_id, operator.span_id)?;
-                    self.child(expression.span_id, right.span_id)?;
-                    self.token(operator.span_id, infix.symbol())?;
                     let plan = self.operator_plan(left, infix)?;
                     if visited {
                         let right_value = values.pop().ok_or(SourceCheckError::Malformed)?;
@@ -2046,7 +1954,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 // `'active'` where a union of text cases is expected: that case.
-                Expr::Literal(LiteralKind::String)
+                Expr::Literal(LiteralKind::String, _)
                     if let Some(ty) = self.text_case(expression, expected)? =>
                 {
                     self.note_construct(expression, ty);
@@ -2058,7 +1966,6 @@ impl<'a> Checker<'a> {
                 }
                 // `.Name`: a case of the expected type, never a name in scope.
                 Expr::Case { name, .. } => {
-                    self.child(expression.span_id, name.span_id)?;
                     self.dotted_use = true;
                     let value = self.bare_value(name, expected);
                     self.dotted_use = false;
@@ -2074,14 +1981,12 @@ impl<'a> Checker<'a> {
                 }
                 Expr::Name(name) if self.number_value(name).is_some() => {
                     // A number type parameter read as a value, inside a method of its type.
-                    self.token(expression.span_id, name)?;
                     let number = self.number_value(name).ok_or(SourceCheckError::Malformed)?;
                     values.push(self.scalar_facts(number)?);
                 }
                 Expr::Name(name) if self.constant_in_scope(name)? => {
                     // A module constant read as a value: the number it evaluated to.
-                    self.token(expression.span_id, name)?;
-                    let number = self.local(name, name, expression.span_id)?;
+                    let number = self.local(name, expression.span_id)?;
                     values.push(number);
                 }
                 Expr::Name(name) if !self.proof.names.contains(name) => {
@@ -2105,25 +2010,20 @@ impl<'a> Checker<'a> {
                         let subject = values.pop().ok_or(SourceCheckError::Malformed)?;
                         self.match_tasks(case, subject, expected, &mut pending)?;
                     } else {
-                        self.child(expression.span_id, case.when_keyword)?;
-                        self.child(expression.span_id, case.is_keyword)?;
-                        self.child(expression.span_id, case.subject.span_id)?;
-                        self.child(expression.span_id, case.arms.span_id)?;
                         self.charge(2)?;
                         pending.push(EvalTask::Expression(expression, expected, true));
                         pending.push(self.look(&case.subject));
                     }
                 }
                 Expr::Block(block) => {
-                    self.block_tasks(expression, block, expected, &mut pending)?;
+                    self.block_tasks(block, expected, &mut pending)?;
                 }
                 Expr::Group(child) => {
-                    self.group_syntax(expression, child)?;
                     self.charge(1)?;
                     pending.push(EvalTask::Expression(child, expected, false));
                 }
                 Expr::Bind(binding) => {
-                    let (declared, loan) = self.local_type(binding, expression.span_id)?;
+                    let (declared, loan) = self.local_type(binding)?;
                     self.charge(1)?;
                     let value = &binding
                         .value
@@ -2137,7 +2037,7 @@ impl<'a> Checker<'a> {
                 Expr::Member { base, name }
                     if name.value == "value" && self.discriminant_union(base).is_some() =>
                 {
-                    values.push(self.discriminant_value(expression, base, name)?);
+                    values.push(self.discriminant_value(base, name)?);
                 }
                 Expr::Member { .. } if self.bound_target(expression)?.is_some() => {
                     // `value.release` on a value of a bounded type parameter.
@@ -2186,8 +2086,6 @@ impl<'a> Checker<'a> {
                 Expr::Member { base, name } if !self.is_place(expression)? => {
                     // The base is computed, not a place: its field cannot be named safely
                     // yet, but a field nobody may name is reported as private first.
-                    self.child(expression.span_id, base.span_id)?;
-                    self.child(expression.span_id, name.span_id)?;
                     self.name(name)?;
                     if visited {
                         let base = values.pop().ok_or(SourceCheckError::Malformed)?;
@@ -2223,21 +2121,12 @@ impl<'a> Checker<'a> {
                             .to_owned();
                         return Err(self.explain(SourceCheckError::MissingAcceptance, detail));
                     } else if let Some(element) = self.raw_linear_element(operand)? {
-                        self.keyword(operator.span_id, "deref")?;
-                        self.child(expression.span_id, operator.span_id)?;
-                        self.child(expression.span_id, operand.span_id)?;
                         values.push(self.take_out(expression.span_id, operand, element)?);
                     } else if self.proof.in_copy && self.is_place(operand)? {
                         // In a type's own `copy` the receiver is read in place, not moved.
-                        self.keyword(operator.span_id, "deref")?;
-                        self.child(expression.span_id, operator.span_id)?;
-                        self.child(expression.span_id, operand.span_id)?;
                         let borrowed = self.project_place(operand)?;
                         values.push(self.copy_out(borrowed)?);
                     } else {
-                        self.keyword(operator.span_id, "deref")?;
-                        self.child(expression.span_id, operator.span_id)?;
-                        self.child(expression.span_id, operand.span_id)?;
                         self.charge(2)?;
                         pending.push(EvalTask::Expression(expression, expected, true));
                         pending.push(EvalTask::Expression(operand, None, false));
@@ -2247,7 +2136,7 @@ impl<'a> Checker<'a> {
                 Expr::Select(select) if select.length.is_none() => {
                     if visited {
                         let index = values.pop().ok_or(SourceCheckError::Malformed)?;
-                        values.push(self.array_select(expression, select, index)?);
+                        values.push(self.array_select(select, index)?);
                     } else {
                         self.charge(2)?;
                         pending.push(EvalTask::Expression(expression, expected, true));
@@ -2283,11 +2172,8 @@ impl<'a> Checker<'a> {
         let Expr::Call { callee, arguments } = &expression.value else {
             unreachable!("evaluate_call is scheduled only for calls");
         };
-        self.child(expression.span_id, callee.span_id)?;
-        self.child(expression.span_id, arguments.span_id)?;
         // `.Name(...)`: a case of the expected type built with its payload, never a call.
         if let Expr::Case { name, .. } = &callee.value {
-            self.child(callee.span_id, name.span_id)?;
             self.dotted_use = true;
             let tasks = self.construct_tasks(
                 expression, name, arguments, expected, visited, pending, values,
@@ -2398,13 +2284,13 @@ impl<'a> Checker<'a> {
         }
         // `element.release(value)` names the type; `value.release()` is a value of that type;
         // `self.inner.release` is a field whose type is the parameter.
-        let (index, receiver, head) = match &base.value {
+        let (index, receiver) = match &base.value {
             Expr::Name(head) => match self.local_position(head)? {
                 Some(position) => {
                     let SourceType::Generic { index } = self.proof.names[position].1.ty else {
                         return Ok(None);
                     };
-                    (index as usize, Some(&**base), Some(head))
+                    (index as usize, Some(&**base))
                 }
                 None => {
                     let Some(index) = self
@@ -2415,7 +2301,7 @@ impl<'a> Checker<'a> {
                     else {
                         return Ok(None);
                     };
-                    (index, None, Some(head))
+                    (index, None)
                 }
             },
             Expr::Member { base: owner, .. } if !self.names_union(owner)? => {
@@ -2427,7 +2313,7 @@ impl<'a> Checker<'a> {
                 let SourceType::Generic { index } = field.ty else {
                     return Ok(None);
                 };
-                (index as usize, Some(&**base), None)
+                (index as usize, Some(&**base))
             }
             _ => return Ok(None),
         };
@@ -2447,11 +2333,6 @@ impl<'a> Checker<'a> {
             let Some(function) = self.named_method(trait_name, name)? else {
                 continue;
             };
-            self.child(callee.span_id, base.span_id)?;
-            self.child(callee.span_id, name.span_id)?;
-            if let Some(head) = head {
-                self.token(base.span_id, head)?;
-            }
             self.name(name)?;
             let scope: Vec<_> = self
                 .proof
@@ -2543,7 +2424,6 @@ impl<'a> Checker<'a> {
             }
             return Ok((schema, Some(ty)));
         };
-        self.token(callee.span_id, name)?;
         self.check_constructor_scope(name)?;
         // Inside a type's methods, `Self(...)` builds the receiver type itself.
         if name == "Self"
@@ -2768,7 +2648,6 @@ impl<'a> Checker<'a> {
         let mut seen = vec![false; count];
         let mut resolved = Vec::new();
         for (position, argument) in arguments.value.iter().enumerate() {
-            self.child(arguments.span_id, argument.span_id)?;
             let (index, value) = self.constructor_argument(schema, argument, position)?;
             if seen[index] {
                 return Err(SourceCheckError::Type);
@@ -2786,15 +2665,10 @@ impl<'a> Checker<'a> {
         position: usize,
     ) -> Result<(usize, &'a Expression)> {
         let (name, value) = match &argument.value {
-            Argument::Named { name, value } => {
-                self.child(argument.span_id, name.span_id)?;
-                self.child(argument.span_id, value.span_id)?;
-                (self.name(name)?, value)
-            }
+            Argument::Named { name, value } => (self.name(name)?, value),
             // `name Type` declares a field; it is not a value.
             Argument::Typed { .. } => return Err(SourceCheckError::Type),
             Argument::Positional(value) => {
-                self.child(argument.span_id, value.span_id)?;
                 // The one payload of a variant a union declares needs no label.
                 let fields = &self.module.layouts[schema].schema.fields;
                 if fields.len() == 1 && fields[0].name.is_empty() {
@@ -2807,7 +2681,6 @@ impl<'a> Checker<'a> {
                 let Expr::Name(name) = &value.value else {
                     return Err(SourceCheckError::Type);
                 };
-                self.token(value.span_id, name)?;
                 (name.as_str(), value)
             }
         };

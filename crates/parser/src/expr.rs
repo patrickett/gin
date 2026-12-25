@@ -1035,14 +1035,18 @@ impl Cursor<'_, '_> {
         Ok(false)
     }
 
+    pub(crate) fn current_spelling(&self) -> String {
+        self.current_span().extract(self.source).to_owned()
+    }
+
     fn parse_atom(&mut self) -> ParseResult<Value> {
         let expression = match self.current() {
             Some(Token::Id | Token::Tag | Token::SelfInstance | Token::SelfTag) => {
-                Expr::Name(self.current_span().extract(self.source).to_owned())
+                Expr::Name(self.current_spelling())
             }
-            Some(Token::Int) => Expr::Literal(LiteralKind::Integer),
-            Some(Token::Float) => Expr::Literal(LiteralKind::Float),
-            Some(Token::String) => Expr::Literal(LiteralKind::String),
+            Some(Token::Int) => Expr::Literal(LiteralKind::Integer, self.current_spelling()),
+            Some(Token::Float) => Expr::Literal(LiteralKind::Float, self.current_spelling()),
+            Some(Token::String) => Expr::Literal(LiteralKind::String, self.current_spelling()),
             None
             | Some(
                 Token::Newline

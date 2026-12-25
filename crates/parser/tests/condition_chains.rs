@@ -147,7 +147,7 @@ fn an_arm_without_then_is_a_diagnostic_and_later_arms_survive() {
     let chain = chain(&local.value.as_ref().unwrap().expression);
     assert_eq!(chain.arms.len(), 2);
     assert!(matches!(chain.arms[0].value.value.value, Expr::Missing));
-    assert!(matches!(chain.otherwise.value, Expr::Literal(_)));
+    assert!(matches!(chain.otherwise.value, Expr::Literal(..)));
     assert_eq!(body(&output.file).statements.len(), 3);
 }
 

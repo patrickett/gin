@@ -10,12 +10,12 @@ workspace = true
 [dependencies]
 interface-codec = { workspace = true }
 ast = { workspace = true }
-parser = { workspace = true }
 i256 = { workspace = true }
 num-traits = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+parser = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]

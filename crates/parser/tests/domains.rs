@@ -82,7 +82,7 @@ fn abbreviated_comparisons_do_not_invent_a_self_expression() {
             panic!("source omits the subject");
         };
         assert_eq!(operator.value, expected);
-        assert!(matches!(right.value, Expr::Literal(_) | Expr::Name(_)));
+        assert!(matches!(right.value, Expr::Literal(..) | Expr::Name(_)));
     }
 }
 

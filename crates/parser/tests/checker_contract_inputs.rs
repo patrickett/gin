@@ -88,7 +88,10 @@ fn parameter_and_result_conditions_are_consumable_without_reparsing_text() {
         panic!("result subject remains implicit");
     };
     assert_eq!(operator.value, BinaryOperator::GreaterOrEqual);
-    assert_eq!(right.value, Expr::Literal(LiteralKind::Integer));
+    assert!(matches!(
+        right.value,
+        Expr::Literal(LiteralKind::Integer, _)
+    ));
     keyword(&file, operator.span_id, ">=");
     keyword(&file, right.span_id, "0"); // Literal spelling, not predicate reconstruction.
 }

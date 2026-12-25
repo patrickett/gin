@@ -1388,7 +1388,7 @@ fn artifact_nodes(
         .iter()
         .map(|(name, ty)| Node::record(ALIAS, vec![Node::text(name), sig.ty(*ty)]))
         .collect();
-    let mut traits: Vec<&imported_traits::TraitSource> = module.traits.iter().collect();
+    let mut traits: Vec<&imported_traits::ExportedTrait> = module.traits.iter().collect();
     traits.sort_by(|a, b| a.name.cmp(&b.name));
     let mut trait_nodes = Vec::new();
     for source in traits {
@@ -1409,7 +1409,7 @@ fn artifact_nodes(
             TRAIT,
             vec![
                 Node::text(&source.name),
-                Node::text(&source.text),
+                Node::List(source.declaration.to_vec()),
                 Node::List(names),
             ],
         ));
@@ -1909,9 +1909,11 @@ impl ArtifactReader {
                 let fields = record(node, TRAIT_NAME, 2)?;
                 Ok((string(&fields[0])?, build.lookup(&item_key(&fields[1])?)?))
             })?;
-            Ok(imported_traits::TraitSource {
+            let declaration = list(&fields[1])?;
+            syntax_nodes::read(declaration, 0).ok_or(shape("trait declaration"))?;
+            Ok(imported_traits::ExportedTrait {
                 name: string(&fields[0])?,
-                text: Arc::from(string(&fields[1])?),
+                declaration: Arc::from(declaration),
                 names,
             })
         })?;

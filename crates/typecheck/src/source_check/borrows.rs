@@ -79,12 +79,6 @@ impl<'a> Checker<'a> {
         let Expr::Select(select) = &place.value else {
             return Err(SourceCheckError::Malformed);
         };
-        self.child(place.span_id, select.base.span_id)?;
-        self.child(place.span_id, select.index.span_id)?;
-        for (span, token) in [(select.dot, "."), (select.open, "["), (select.close, "]")] {
-            self.child(place.span_id, span)?;
-            self.token(span, token)?;
-        }
         let index = self.expression(&select.index)?;
         let index = self.domain_number(index)?;
         let index = self.scalar_facts(index)?;

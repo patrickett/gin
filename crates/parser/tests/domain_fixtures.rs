@@ -93,7 +93,7 @@ fn original_signed_int_declaration_keeps_sign_separate_from_digits() {
         file.span_table.get(operand.span_id).extract(source),
         "9223372036854775808"
     );
-    assert!(matches!(operand.value, Expr::Literal(_)));
+    assert!(matches!(operand.value, Expr::Literal(..)));
     let hit = file.node_at_offset(source.find('-').unwrap()).unwrap();
     assert_eq!(hit.node.span.extract(source), "-");
     assert_eq!(hit.declarations[0].name, "Int");

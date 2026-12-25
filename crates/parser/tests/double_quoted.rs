@@ -19,7 +19,10 @@ fn a_double_quoted_run_is_one_string_literal() {
     let source = "architecture: \"aarch64\"\n";
     let file = parser::parse_strict(source).unwrap();
     let literal = value(&file);
-    assert_eq!(literal.value, Expr::Literal(LiteralKind::String));
+    assert!(matches!(
+        literal.value,
+        Expr::Literal(LiteralKind::String, _)
+    ));
     assert_eq!(text(source, &file, literal), "\"aarch64\"");
 }
 

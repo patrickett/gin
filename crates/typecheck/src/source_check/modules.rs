@@ -24,7 +24,7 @@ pub struct CheckedSourceModule {
     pub(super) aliases: Vec<(String, SourceType)>,
     pub(super) homes: homes::Homes,
     /// The declarations of the traits this module defines, for importers that name them.
-    pub(super) traits: Vec<imported_traits::TraitSource>,
+    pub(super) traits: Vec<imported_traits::ExportedTrait>,
     /// Inline nullary accessors of this module's types and its dependencies': (type, method,
     /// field), so a claim in an importer can name `x.initialized_count` (see `numbers.rs`).
     pub(super) accessors: Vec<(String, String, String)>,
@@ -165,6 +165,7 @@ pub(super) fn check(
         if failure.file.is_some_and(|file| file >= files.len()) {
             failure.file = None;
             failure.span = None;
+            failure.culprit = None;
         }
         failure
     })
@@ -197,7 +198,6 @@ fn check_files(
     if item_count > limits.definitions_max as usize {
         return Err(SourceCheckError::Budget.into());
     }
-    checker.file_syntax()?;
     let roots: std::collections::HashSet<&str> = roots.iter().copied().collect();
     checker.file_visibility(name, files.len(), &qualified.through_files, &roots)?;
     checker.collect()?;
@@ -508,7 +508,6 @@ mod tests {
         let mut checker = Checker::new_module(&files, limits.clone());
         checker.intern_files().unwrap();
         checker.module_names("app", &[]).unwrap();
-        checker.file_syntax().unwrap();
         checker
             .file_visibility("", 1, &[], &Default::default())
             .unwrap();

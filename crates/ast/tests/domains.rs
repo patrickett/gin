@@ -13,7 +13,12 @@ fn range_file(with_in: bool) -> SourceFile {
     };
     let mut spans = SpanTable::new();
     let operator = located(&mut spans, UnaryOperator::Negate, source, "-");
-    let operand = located(&mut spans, Expr::Literal(LiteralKind::Integer), source, "1");
+    let operand = located(
+        &mut spans,
+        Expr::Literal(LiteralKind::Integer, "1".into()),
+        source,
+        "1",
+    );
     let lower = located(
         &mut spans,
         Expr::Unary {
@@ -23,7 +28,12 @@ fn range_file(with_in: bool) -> SourceFile {
         source,
         "-1",
     );
-    let upper = located(&mut spans, Expr::Literal(LiteralKind::Integer), source, "9");
+    let upper = located(
+        &mut spans,
+        Expr::Literal(LiteralKind::Integer, "9".into()),
+        source,
+        "9",
+    );
     let to_keyword = located(&mut spans, (), source, "to").span_id;
     let base = located(
         &mut spans,

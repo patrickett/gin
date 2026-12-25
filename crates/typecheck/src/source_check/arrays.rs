@@ -22,12 +22,7 @@ impl<'a> Checker<'a> {
         Ok((instance.arguments[0], extent))
     }
 
-    pub(super) fn array_type_extent(
-        &mut self,
-        expression: &'a Expression,
-        array: &'a ArrayExpression,
-    ) -> Result<u32> {
-        self.array_syntax(expression, array)?;
+    pub(super) fn array_type_extent(&mut self, array: &'a ArrayExpression) -> Result<u32> {
         if array.elements.len() != 1 {
             return Err(SourceCheckError::Type);
         }
@@ -42,31 +37,6 @@ impl<'a> Checker<'a> {
         Ok(number.as_u32())
     }
 
-    pub(super) fn array_syntax(
-        &mut self,
-        expression: &'a Expression,
-        array: &'a ArrayExpression,
-    ) -> Result<()> {
-        self.child(expression.span_id, array.open)?;
-        self.child(expression.span_id, array.close)?;
-        self.token(array.open, "[")?;
-        self.token(array.close, "]")?;
-        self.charge(array.elements.len() + array.separators.len())?;
-        for element in &array.elements {
-            self.child(expression.span_id, element.span_id)?;
-        }
-        for separator in &array.separators {
-            self.child(expression.span_id, *separator)?;
-            self.token(*separator, ",")?;
-        }
-        if let Some(length) = &array.length {
-            self.child(expression.span_id, length.separator)?;
-            self.child(expression.span_id, length.value.span_id)?;
-            self.token(length.separator, ";")?;
-        }
-        Ok(())
-    }
-
     /// Closed integer expressions only: no local facts or calls enter type caching.
     pub(super) fn array_constant(&mut self, root: &'a Expression) -> Result<I256> {
         self.charge(1)?;
@@ -76,7 +46,6 @@ impl<'a> Checker<'a> {
             self.charge(1)?;
             match &expression.value {
                 Expr::Group(child) => {
-                    self.group_syntax(expression, child)?;
                     tasks.push((child, false));
                 }
                 Expr::Binary {
@@ -84,9 +53,6 @@ impl<'a> Checker<'a> {
                     operator,
                     right,
                 } => {
-                    self.child(expression.span_id, left.span_id)?;
-                    self.child(expression.span_id, right.span_id)?;
-                    self.child(expression.span_id, operator.span_id)?;
                     if visited {
                         let right = values.pop().ok_or(SourceCheckError::Malformed)?;
                         let left = values.pop().ok_or(SourceCheckError::Malformed)?;
@@ -99,11 +65,9 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Expr::Unary { operator, operand } => {
-                    self.child(expression.span_id, operand.span_id)?;
-                    self.child(expression.span_id, operator.span_id)?;
-                    self.token(operator.span_id, "-")?;
-                    if matches!(operand.value, Expr::Literal(LiteralKind::Integer)) {
-                        let text = self.span(operand.span_id)?;
+                    self.unary(operator, UnaryOperator::Negate)?;
+                    if matches!(operand.value, Expr::Literal(LiteralKind::Integer, _)) {
+                        let text = literal_spelling(operand)?;
                         values.push(self.integer(text, true)?);
                     } else if visited {
                         let value: I256 = values.pop().ok_or(SourceCheckError::Malformed)?;
@@ -114,13 +78,12 @@ impl<'a> Checker<'a> {
                         tasks.push((operand, false));
                     }
                 }
-                Expr::Literal(LiteralKind::Integer) => {
-                    let text = self.span(expression.span_id)?;
+                Expr::Literal(LiteralKind::Integer, _) => {
+                    let text = literal_spelling(expression)?;
                     values.push(self.integer(text, false)?);
                 }
                 // A module constant is closed too: the number it evaluated to.
                 Expr::Name(name) => {
-                    self.token(expression.span_id, name)?;
                     values.push(self.constant_number(name, expression.span_id)?);
                 }
                 _ => return Err(SourceCheckError::Unsupported),
@@ -136,15 +99,14 @@ impl<'a> Checker<'a> {
         left: I256,
         right: I256,
     ) -> Result<I256> {
-        let (token, value) = match operator.value {
-            BinaryOperator::Add => ("+", left.checked_add(right)),
-            BinaryOperator::Subtract => ("-", left.checked_sub(right)),
-            BinaryOperator::Multiply => ("*", left.checked_mul(right)),
-            BinaryOperator::Divide => ("/", left.checked_div(right)),
-            BinaryOperator::Remainder => ("%", left.checked_rem(right)),
+        let value = match operator.value {
+            BinaryOperator::Add => left.checked_add(right),
+            BinaryOperator::Subtract => left.checked_sub(right),
+            BinaryOperator::Multiply => left.checked_mul(right),
+            BinaryOperator::Divide => left.checked_div(right),
+            BinaryOperator::Remainder => left.checked_rem(right),
             _ => return Err(SourceCheckError::Unsupported),
         };
-        self.token(operator.span_id, token)?;
         value.ok_or(SourceCheckError::Overflow)
     }
 
@@ -157,7 +119,6 @@ impl<'a> Checker<'a> {
         tasks: &mut Vec<EvalTask<'a>>,
         values: &mut Vec<Value>,
     ) -> Result<()> {
-        self.array_syntax(expression, array)?;
         if array.labels.iter().any(Option::is_some) {
             return self.labeled_tasks(expression, array, expected, visited, tasks, values);
         }
@@ -265,16 +226,9 @@ impl<'a> Checker<'a> {
 
     pub(super) fn array_select(
         &mut self,
-        expression: &'a Expression,
         select: &'a SelectExpression,
         index: Value,
     ) -> Result<Value> {
-        self.child(expression.span_id, select.base.span_id)?;
-        self.child(expression.span_id, select.index.span_id)?;
-        for (span, token) in [(select.dot, "."), (select.open, "["), (select.close, "]")] {
-            self.child(expression.span_id, span)?;
-            self.token(span, token)?;
-        }
         if select.length.is_some() {
             return Err(SourceCheckError::Unsupported);
         }
@@ -365,14 +319,12 @@ impl<'a> Checker<'a> {
         loop {
             self.charge(1)?;
             if let Expr::Group(child) = &expression.value {
-                self.group_syntax(expression, child)?;
                 expression = child;
                 continue;
             }
             let Expr::Name(name) = &expression.value else {
                 return Err(SourceCheckError::Unsupported);
             };
-            self.token(expression.span_id, name)?;
             let index = self
                 .local_position(name)?
                 .ok_or(SourceCheckError::UnknownName)?;
@@ -530,7 +482,7 @@ mod tests {
         source.text = text.into();
         let end = source.text.len();
         let mut deep = Spanned::new(
-            Expr::Literal(LiteralKind::Integer),
+            Expr::Literal(LiteralKind::Integer, "0".to_owned()),
             source.span_table.insert_range(literal..literal + 1),
         );
         for level in (0..depth).rev() {
@@ -607,7 +559,7 @@ mod tests {
                     pending.push(select.base);
                     pending.push(select.index);
                 }
-                Expr::Name(_) | Expr::Literal(_) => {}
+                Expr::Name(_) | Expr::Literal(..) => {}
                 _ => unreachable!(),
             }
         }

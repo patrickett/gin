@@ -979,10 +979,10 @@ fn check_binding<'a>(
                 hash,
                 keyword,
                 open,
-                operator,
+                ref operator,
                 close,
             } => {
-                for part in [hash, keyword, open, operator, close] {
+                for part in [hash, keyword, open, operator.span_id, close] {
                     contained(file, attribute.span_id, part);
                 }
             }
@@ -1508,7 +1508,7 @@ fn check_expression<'a>(
             work.push(Work::Expression(span, operand));
         }
         Expr::Name(name) => assert_eq!(check_span(file, span).extract(&file.text), name),
-        Expr::Literal(_) | Expr::Hole => {}
+        Expr::Literal(..) | Expr::Hole => {}
         Expr::Missing => assert!(check_span(file, span).is_empty()),
         Expr::IncompleteMember { base } => work.push(Work::Expression(span, base)),
         Expr::Member { base, name } => {
@@ -1622,10 +1622,10 @@ fn check_expression<'a>(
                     ast::MatchPattern::Integer(expression) => {
                         assert_eq!(pattern.span_id, expression.span_id);
                         match &expression.value {
-                            Expr::Literal(ast::LiteralKind::Integer) => {}
+                            Expr::Literal(ast::LiteralKind::Integer, _) => {}
                             Expr::Unary { operand, .. } => assert!(matches!(
                                 operand.value,
-                                Expr::Literal(ast::LiteralKind::Integer)
+                                Expr::Literal(ast::LiteralKind::Integer, _)
                             )),
                             _ => panic!("integer pattern must retain literal syntax"),
                         }

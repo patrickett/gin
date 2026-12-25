@@ -102,14 +102,6 @@ impl<'a> Checker<'a> {
                     return Err(SourceCheckError::Unsupported);
                 }
             }
-            self.keyword(when.when_keyword, "when")?;
-            self.child(span, when.condition.span_id)?;
-            self.child(span, when.then_block.span_id)?;
-            if let Some(branch) = &when.else_branch {
-                self.keyword(branch.else_keyword, "else")?;
-                self.child(span, branch.else_keyword)?;
-                self.child(span, branch.block.span_id)?;
-            }
             self.condition_syntax(&when.condition)?;
             self.charge(3)?;
             pending.push(EvalTask::Join(when, span, visited));
@@ -145,13 +137,7 @@ impl<'a> Checker<'a> {
                 pending.push(next);
                 return Ok(());
             }
-            self.statement_tasks(
-                when.then_block.span_id,
-                &when.then_block.value.statements,
-                None,
-                usize::MAX,
-                pending,
-            )?;
+            self.statement_tasks(&when.then_block.value.statements, None, usize::MAX, pending)?;
             Ok(())
         } else {
             self.join_else_phase(frame, pending)
@@ -192,13 +178,7 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         if let Some(branch) = &when.else_branch {
-            self.statement_tasks(
-                branch.block.span_id,
-                &branch.block.value.statements,
-                None,
-                usize::MAX,
-                pending,
-            )?;
+            self.statement_tasks(&branch.block.value.statements, None, usize::MAX, pending)?;
         }
         Ok(())
     }

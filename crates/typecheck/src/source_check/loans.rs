@@ -407,7 +407,7 @@ impl<'a> Checker<'a> {
         if let Expr::Select(select) = &expression.value
             && select.length.is_some()
         {
-            return self.slice_handle(expression, select, exclusive);
+            return self.slice_handle(select, exclusive);
         }
         if let Expr::Select(select) = &expression.value {
             return self.element_handle(expression, select, exclusive);
@@ -642,10 +642,9 @@ impl<'a> Checker<'a> {
     ) -> Result<Value> {
         let mut written = expression;
         while let Expr::Group(inner) = &written.value {
-            self.group_syntax(written, inner)?;
             written = inner;
         }
-        let source = self.text_of(written.span_id).unwrap_or_default();
+        let source = self.quoted(written);
         if exclusive && extents::is_text(written) {
             let detail = "a text literal is a value, not a place, so there is nothing to lend `mut`: bind it to a name first".to_owned();
             return Err(self.explain(SourceCheckError::Type, detail));
@@ -671,7 +670,7 @@ impl<'a> Checker<'a> {
         self.proof.owners[owner].passing = calls::Passing::Ref;
         self.proof.owners[owner].lent.push(Loan {
             origin: LoanOrigin::Static,
-            ..Loan::temporary(source)
+            ..Loan::temporary(&source)
         });
         Ok(Value {
             borrow: Some(LoanRef { owner, index }),
@@ -690,16 +689,11 @@ impl<'a> Checker<'a> {
         exclusive: bool,
     ) -> Result<Value> {
         self.charge(2)?;
-        self.span(expression.span_id)?;
         let kind = if exclusive { "`mut`" } else { "`ref`" };
         match &expression.value {
-            Expr::Group(inner) => {
-                self.group_syntax(expression, inner)?;
-                self.field_handle(inner, expected, exclusive)
-            }
+            Expr::Group(inner) => self.field_handle(inner, expected, exclusive),
             _ if self.is_static(expression)? => self.static_handle(expression, expected, exclusive),
             Expr::Name(name) => {
-                self.token(expression.span_id, name)?;
                 let index = self
                     .local_position(name)?
                     .ok_or(SourceCheckError::UnknownName)?;

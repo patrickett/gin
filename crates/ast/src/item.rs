@@ -85,7 +85,7 @@ pub struct ResultAlternative {
 }
 
 /// A written field attribute, without visibility or applicability semantics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FieldAttribute {
     /// `#infix('+')` on a method: the written operator string and its punctuation. Which
     /// operators exist, and whether the method fits, is checked later.
@@ -93,7 +93,7 @@ pub enum FieldAttribute {
         hash: SpanId,
         keyword: SpanId,
         open: SpanId,
-        operator: SpanId,
+        operator: Name,
         close: SpanId,
     },
     /// `#inline` on a method: a hint that its body may be placed at its calls. The compiler

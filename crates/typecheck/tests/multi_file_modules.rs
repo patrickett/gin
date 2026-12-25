@@ -185,3 +185,19 @@ fn a_local_named_like_a_sibling_function_needs_no_import() {
     )
     .expect("the parameter five is not the sibling's function five");
 }
+
+#[test]
+fn a_module_path_reads_the_same_however_it_is_spaced() {
+    let library = parser::parse_strict("seven() in 0 to 9: return 7\n").unwrap();
+    let library = check_module_files("core.lib", &[library], &[], Limits::default()).unwrap();
+    for path in [
+        "core.lib.seven()",
+        "core.lib .seven()",
+        "core. lib.seven()",
+        "core.lib\n    .seven()",
+    ] {
+        let client = parser::parse_strict(&format!("f() in 0 to 9: return {path}\n")).unwrap();
+        check_module_files("app", &[client], &[&library], Limits::default())
+            .unwrap_or_else(|error| panic!("{path:?}: {error:?}"));
+    }
+}

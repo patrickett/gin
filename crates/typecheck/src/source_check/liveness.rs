@@ -282,7 +282,7 @@ fn variant_parts<'a>(pattern: &'a VariantPattern, parts: &mut Vec<Part<'a>>) {
 fn parts<'a>(expression: &'a Expression, parts: &mut Vec<Part<'a>>) {
     match &expression.value {
         Expr::Name(_)
-        | Expr::Literal(_)
+        | Expr::Literal(..)
         | Expr::Query { .. }
         | Expr::Case { .. }
         | Expr::FunctionType { .. }

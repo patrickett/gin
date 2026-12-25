@@ -356,8 +356,9 @@ impl<'a> Checker<'a> {
                     // `in 0 to 3`: a range, one of the union's numbers.
                     Expr::Within { .. } if listed => self.declare_number_case(schema),
                     // `'active'`: a case that carries nothing, named and valued by its text.
-                    Expr::Literal(LiteralKind::String) => {
-                        let name = self.span(context).map_err(|e| self.failure(e, context))?;
+                    Expr::Literal(LiteralKind::String, _) => {
+                        let name =
+                            literal_spelling(expression).map_err(|e| self.failure(e, context))?;
                         let value = self
                             .discriminant_literal(expression)
                             .map_err(|error| self.failure(error, context))?;
@@ -534,8 +535,8 @@ impl<'a> Checker<'a> {
             let written = members
                 .iter()
                 .filter_map(Self::provision_parts)
-                .find(|(name, _, _)| *name == declaration.name.value)
-                .map(|(_, _, arguments)| arguments);
+                .find(|(name, _)| *name == declaration.name.value)
+                .map(|(_, arguments)| arguments);
             let Some(written) =
                 written.filter(|arguments| arguments.len() == trait_parameters.len())
             else {
@@ -1480,10 +1481,7 @@ impl<'a> Checker<'a> {
     /// The refusal for an `or` member that is a type expression rather than a variant: a type
     /// applied to several arguments, a field, a prefixed type.
     fn wrap_advice(&mut self, expression: &'a Expression) -> SourceCheckError {
-        let written = self
-            .text_of(expression.span_id)
-            .unwrap_or("Type")
-            .to_owned();
+        let written = self.quoted(expression);
         let head = match &expression.value {
             Expr::Call { callee, .. } => match &callee.value {
                 Expr::Name(name) => name.clone(),
@@ -1500,19 +1498,19 @@ impl<'a> Checker<'a> {
     /// The literal of `Variant = literal`: an integer (possibly negative) or a text.
     fn discriminant_literal(&mut self, written: &'a Expression) -> Result<Discriminant> {
         match &written.value {
-            Expr::Literal(LiteralKind::Integer) => {
-                let text = self.span(written.span_id)?;
+            Expr::Literal(LiteralKind::Integer, _) => {
+                let text = literal_spelling(written)?;
                 Ok(Discriminant::Integer(self.integer(text, false)?))
             }
             Expr::Unary { operator, operand }
                 if operator.value == UnaryOperator::Negate
-                    && matches!(operand.value, Expr::Literal(LiteralKind::Integer)) =>
+                    && matches!(operand.value, Expr::Literal(LiteralKind::Integer, _)) =>
             {
-                let text = self.span(operand.span_id)?;
+                let text = literal_spelling(operand)?;
                 Ok(Discriminant::Integer(self.integer(text, true)?))
             }
-            Expr::Literal(LiteralKind::String) => {
-                let text = self.span(written.span_id)?;
+            Expr::Literal(LiteralKind::String, _) => {
+                let text = literal_spelling(written)?;
                 let contents = self.text_contents(text)?;
                 self.charge(contents.len() + 1)?;
                 Ok(Discriminant::Text(contents.into_owned()))
@@ -1810,7 +1808,6 @@ impl<'a> Checker<'a> {
         let TypeBody::Is(root) = &self.module.schemas[schema].body.value else {
             return Ok(Vec::new());
         };
-        self.child(self.module.schemas[schema].body.span_id, root.span_id)?;
         let listed = matches!(&root.value, Expr::Binary { operator, .. } if operator.value == BinaryOperator::Or);
         let mut pending = vec![root];
         let mut variants = Vec::new();
@@ -1823,10 +1820,6 @@ impl<'a> Checker<'a> {
                     operator,
                     right,
                 } if operator.value == BinaryOperator::Or => {
-                    self.child(expression.span_id, left.span_id)?;
-                    self.child(expression.span_id, right.span_id)?;
-                    self.child(expression.span_id, operator.span_id)?;
-                    self.token(operator.span_id, "or")?;
                     self.charge(2)?;
                     pending.push(right);
                     pending.push(left);
@@ -1854,10 +1847,6 @@ impl<'a> Checker<'a> {
                         .is_some_and(|name| self.own_variant(schema, name).is_some()) =>
                 {
                     let name = spelled(left).expect("matched above");
-                    self.child(expression.span_id, left.span_id)?;
-                    self.child(expression.span_id, operator.span_id)?;
-                    self.child(expression.span_id, right.span_id)?;
-                    self.token(operator.span_id, "=")?;
                     let layout = self.own_variant(schema, name).expect("checked above");
                     variants.push(self.instance(layout, Vec::new())?);
                 }
@@ -1868,22 +1857,18 @@ impl<'a> Checker<'a> {
                 {
                     let name = spelled(callee).expect("matched above");
                     let layout = self.own_variant(schema, name).expect("checked above");
-                    self.child(expression.span_id, callee.span_id)?;
-                    self.child(expression.span_id, arguments.span_id)?;
                     let generic = scope.iter().map(|(_, ty)| *ty).collect::<Vec<_>>();
                     variants.push(self.instance(layout, generic)?);
                 }
                 // `'active'`: the case its text named when it was declared.
-                Expr::Literal(LiteralKind::String) => {
-                    let name = self.span(expression.span_id)?;
+                Expr::Literal(LiteralKind::String, _) => {
+                    let name = literal_spelling(expression)?;
                     let layout = self
                         .own_variant(schema, name)
                         .ok_or(SourceCheckError::Malformed)?;
                     variants.push(self.instance(layout, Vec::new())?);
                 }
                 Expr::Within { in_keyword, range } if listed => {
-                    self.child(expression.span_id, *in_keyword)?;
-                    self.child(expression.span_id, range.span_id)?;
                     ranges.push(self.written_range(range, scope)?);
                 }
                 _ => {
@@ -2626,12 +2611,7 @@ impl<'a> Checker<'a> {
         self.insert(name, child)
     }
 
-    pub(super) fn bind_pattern(
-        &mut self,
-        pattern: &'a VariantPattern,
-        span: SpanId,
-        value: Value,
-    ) -> Result<()> {
+    pub(super) fn bind_pattern(&mut self, pattern: &'a VariantPattern, value: Value) -> Result<()> {
         let value = self.inspect_value(value)?;
         self.apply_claims(value)?;
         // A value checked on its own, as an unselected arm is, carries no sum: its own type
@@ -2642,7 +2622,7 @@ impl<'a> Checker<'a> {
             Some(id) => self.sum_variants(id)?,
             None => vec![value.ty],
         };
-        let case = self.pattern_case(pattern, span, &variants, value.sum)?;
+        let case = self.pattern_case(pattern, &variants, value.sum)?;
         let SourceType::Aggregate { id } = value.ty else {
             return Err(SourceCheckError::Type);
         };
@@ -2672,12 +2652,11 @@ impl<'a> Checker<'a> {
     pub(super) fn bind_destructure(
         &mut self,
         pattern: &'a DestructurePattern,
-        span: SpanId,
         value: Value,
     ) -> Result<()> {
         let fields = match pattern {
             DestructurePattern::Case(pattern) => {
-                self.bind_pattern(pattern, span, value)?;
+                self.bind_pattern(pattern, value)?;
                 return self.fields_named(pattern, value);
             }
             DestructurePattern::Fields(fields) => fields,
@@ -2848,10 +2827,8 @@ impl<'a> Checker<'a> {
     pub(super) fn pattern_schema(
         &mut self,
         pattern: &'a VariantPattern,
-        span: SpanId,
         variants: &[SourceType],
     ) -> Result<usize> {
-        self.child(span, pattern.constructor.span_id)?;
         let name = self.name(&pattern.constructor)?;
         self.check_constructor_scope(name)?;
         // Among the subject's own variants, so `Red` means the variant of its union.
@@ -2867,17 +2844,10 @@ impl<'a> Checker<'a> {
             self.schema_access(schema)?;
         }
         let binders = if let Some(fields) = &pattern.fields {
-            self.child(span, fields.open)?;
-            self.child(span, fields.close)?;
-            self.child(span, fields.binders.span_id)?;
-            self.token(fields.open, "(")?;
-            self.token(fields.close, ")")?;
             self.charge(fields.binders.value.len())?;
             let mut names = Vec::new();
             for binder in &fields.binders.value {
-                self.child(fields.binders.span_id, binder.span_id)?;
                 if let Some(selector) = &fields.selectors[names.len()] {
-                    self.child(fields.binders.span_id, selector.span_id)?;
                     self.name(selector)?;
                 }
                 let name = self.name(binder)?;
@@ -2912,25 +2882,22 @@ impl<'a> Checker<'a> {
     pub(super) fn pattern_case(
         &mut self,
         pattern: &'a VariantPattern,
-        span: SpanId,
         variants: &[SourceType],
         sum: Option<u32>,
     ) -> Result<SourceType> {
-        let schema = self.pattern_schema(pattern, span, variants)?;
-        self.case_of(pattern, span, schema, variants, sum)
+        let schema = self.pattern_schema(pattern, variants)?;
+        self.case_of(pattern, schema, variants, sum)
     }
 
     fn case_of(
         &mut self,
         pattern: &'a VariantPattern,
-        span: SpanId,
         schema: usize,
         variants: &[SourceType],
         sum: Option<u32>,
     ) -> Result<SourceType> {
         self.charge(variants.len() + 1)?;
         if let Some(qualifier) = &pattern.qualifier {
-            self.child(span, qualifier.span_id)?;
             self.charge(self.proof.generics.len())?;
             let scope = self.generic_scope();
             let union = self.resolve_type(qualifier, &scope)?;
@@ -3007,8 +2974,7 @@ impl<'a> Checker<'a> {
                 return Err(self.explain(SourceCheckError::Type, detail));
             };
             let inner_variants = self.sum_variants(payload)?;
-            let inner_case =
-                self.pattern_case(&inner.value, inner.span_id, &inner_variants, Some(payload))?;
+            let inner_case = self.pattern_case(&inner.value, &inner_variants, Some(payload))?;
             let SourceType::Aggregate { id: inner_id } = inner_case else {
                 return Err(SourceCheckError::Type);
             };
@@ -3092,13 +3058,13 @@ impl<'a> Checker<'a> {
         let mut child = self.owner_view(child)?;
         if let SourceType::Sum { id } = child.ty {
             let variants = self.sum_variants(id)?;
-            let case = self.pattern_case(&inner.value, inner.span_id, &variants, Some(id))?;
+            let case = self.pattern_case(&inner.value, &variants, Some(id))?;
             let owner = child.owner.ok_or(SourceCheckError::Type)?;
             self.proof.owners[owner].active = Some(case);
             child.ty = case;
             child.sum = child.sum.or(Some(id));
         }
-        self.bind_pattern(&inner.value, inner.span_id, child)
+        self.bind_pattern(&inner.value, child)
     }
 
     pub(super) fn match_arm(
@@ -3106,8 +3072,6 @@ impl<'a> Checker<'a> {
         expression: &'a MatchExpression,
         subject: Value,
     ) -> Result<Vec<&'a MatchArm>> {
-        self.token(expression.when_keyword, "when")?;
-        self.token(expression.is_keyword, "is")?;
         let variants = if let Some(id) = subject.sum {
             self.sum_variants(id)?
         } else {
@@ -3139,14 +3103,9 @@ impl<'a> Checker<'a> {
         self.else_arm_case = None;
         let last = expression.arms.value.len().saturating_sub(1);
         for (position, arm) in expression.arms.value.iter().enumerate() {
-            self.child(expression.arms.span_id, arm.span_id)?;
-            self.child(arm.span_id, arm.pattern.span_id)?;
             // `else value`: every case no arm before it took. It is the last arm, has no `then`,
             // and must take something.
-            if let MatchPattern::Else { else_keyword } = &arm.pattern.value {
-                self.child(arm.span_id, *else_keyword)?;
-                self.token(*else_keyword, "else")?;
-                self.child(arm.span_id, arm.body.span_id)?;
+            if let MatchPattern::Else { .. } = &arm.pattern.value {
                 if position != last {
                     let detail = "`else` is the last arm: it takes every case not named before it"
                         .to_owned();
@@ -3186,13 +3145,6 @@ impl<'a> Checker<'a> {
             }
             // A guard does not cover its member: only an arm without one counts below.
             let guarded = arm.guard.is_some();
-            if let Some(guard) = &arm.guard {
-                self.child(arm.span_id, guard.and_keyword)?;
-                self.keyword(guard.and_keyword, "and")?;
-                self.child(arm.span_id, guard.condition.span_id)?;
-            }
-            self.arm_then(arm.span_id, arm.then_keyword)?;
-            self.child(arm.span_id, arm.body.span_id)?;
             // `n in 0 to 255`: the number case of a union that holds numbers.
             if let MatchPattern::Domain { domain, .. } = &arm.pattern.value {
                 let (schema, range) = self.number_arm(domain, &variants)?;
@@ -3287,7 +3239,7 @@ impl<'a> Checker<'a> {
                 );
                 return Err(self.explain(SourceCheckError::Type, detail));
             }
-            let schema = self.pattern_case(pattern, arm.pattern.span_id, &variants, subject.sum)?;
+            let schema = self.pattern_case(pattern, &variants, subject.sum)?;
             self.charge(heads.len() + seen.len() + 1)?;
             if !heads.contains(&schema) {
                 return Err(SourceCheckError::Type);
@@ -3611,28 +3563,20 @@ impl<'a> Checker<'a> {
         pending: &mut Vec<aggregates::EvalTask<'a>>,
     ) -> Result<()> {
         use aggregates::EvalTask;
-        self.token(case.when_keyword, "when")?;
-        self.token(case.is_keyword, "is")?;
         let arms = &case.arms.value;
         let mut seen: Vec<Cow<'_, str>> = Vec::new();
         for (position, arm) in arms.iter().enumerate() {
-            self.child(case.arms.span_id, arm.span_id)?;
-            self.child(arm.span_id, arm.pattern.span_id)?;
-            self.child(arm.span_id, arm.body.span_id)?;
             self.charge(seen.len() + 1)?;
             match &arm.pattern.value {
                 MatchPattern::Text(literal) => {
-                    self.arm_then(arm.span_id, arm.then_keyword)?;
-                    let written = self.span(literal.span_id)?;
+                    let written = literal_spelling(literal)?;
                     let text = self.text_contents(written)?;
                     if seen.contains(&text) {
                         return Err(SourceCheckError::Duplicate);
                     }
                     seen.push(text);
                 }
-                MatchPattern::Else { else_keyword } => {
-                    self.child(arm.span_id, *else_keyword)?;
-                    self.token(*else_keyword, "else")?;
+                MatchPattern::Else { .. } => {
                     // The default is the last arm and the only one.
                     if position + 1 != arms.len() {
                         return Err(SourceCheckError::Type);
@@ -3661,7 +3605,7 @@ impl<'a> Checker<'a> {
             let mut taken = None;
             for (position, arm) in arms.iter().enumerate() {
                 let matches = match &arm.pattern.value {
-                    MatchPattern::Text(literal) => quoted(self.span(literal.span_id)?)
+                    MatchPattern::Text(literal) => quoted(literal_spelling(literal)?)
                         .is_some_and(|text| text.bytes().map(I256::from).eq(known.iter().copied())),
                     _ => false,
                 };
@@ -3710,7 +3654,7 @@ impl<'a> Checker<'a> {
         if !variants.iter().any(|ty| text_case(self, ty)) {
             return Ok(None);
         }
-        let written = self.span(expression.span_id)?;
+        let written = literal_spelling(expression)?;
         let contents = self.text_contents(written)?;
         self.charge(variants.len())?;
         let named: Vec<SourceType> = variants
@@ -3764,13 +3708,11 @@ impl<'a> Checker<'a> {
 
     pub(super) fn block_tasks(
         &mut self,
-        expression: &'a Expression,
         block: &'a Block,
         expected: Option<SourceType>,
         pending: &mut Vec<aggregates::EvalTask<'a>>,
     ) -> Result<()> {
         use aggregates::EvalTask;
-        self.block_syntax(expression, block)?;
         self.charge(block.statements.len())?;
         let base = pending.len();
         let returns = block.statements.last().is_some_and(|s| {
@@ -3786,29 +3728,20 @@ impl<'a> Checker<'a> {
             && let Statement::Expression(value) = &last.value
             && expected.is_some_and(|ty| ty != SourceType::Unit)
         {
-            self.child(expression.span_id, last.span_id)?;
-            self.child(last.span_id, value.span_id)?;
             pending.push(EvalTask::Expression(value, expected, false));
             pending.push(EvalTask::Retire(last));
-            return self.statement_tasks(expression.span_id, rest, expected, base, pending);
+            return self.statement_tasks(rest, expected, base, pending);
         }
         if !returns {
             pending.push(EvalTask::Unit);
         }
-        self.statement_tasks(
-            expression.span_id,
-            &block.statements,
-            expected,
-            base,
-            pending,
-        )
+        self.statement_tasks(&block.statements, expected, base, pending)
     }
 
     /// Queue `statements` so the first runs first. `base` is the length of `pending` when the
     /// function's own block began; it is zero only there.
     pub(super) fn statement_tasks(
         &mut self,
-        parent: SpanId,
         statements: &'a [Spanned<Statement>],
         expected: Option<SourceType>,
         base: usize,
@@ -3822,7 +3755,6 @@ impl<'a> Checker<'a> {
             expected
         };
         for (index, statement) in statements.iter().enumerate().rev() {
-            self.child(parent, statement.span_id)?;
             match &statement.value {
                 Statement::Return(ret) => {
                     if index + 1 != statements.len() {
@@ -3833,32 +3765,20 @@ impl<'a> Checker<'a> {
                     if self.proof.loop_depth > 0 || base != 0 {
                         pending.push(EvalTask::Returned);
                     }
-                    self.return_tasks(ret, statement.span_id, expected, pending)?;
+                    self.return_tasks(ret, expected, pending)?;
                 }
-                Statement::Binding(local) => {
-                    pending.push(EvalTask::Local(local, statement.span_id))
-                }
+                Statement::Binding(local) => pending.push(EvalTask::Local(local)),
                 Statement::Destructure(pattern) if pattern.ends().is_some() => {
-                    pending.push(EvalTask::RangeEnds(pattern, statement.span_id));
+                    pending.push(EvalTask::RangeEnds(pattern));
                 }
                 Statement::Destructure(pattern) => {
-                    self.destructure_tasks(pattern, statement.span_id, pending)?;
+                    self.destructure_tasks(pattern, pending)?;
                 }
                 Statement::Assign(assign) => {
-                    self.child(statement.span_id, assign.place.span_id)?;
-                    if let Some(compound) = &assign.compound {
-                        self.child(statement.span_id, compound.span_id)?;
-                    }
-                    self.child(statement.span_id, assign.operator)?;
-                    self.child(statement.span_id, assign.value.span_id)?;
-                    match &assign.compound {
-                        Some(compound) => {
-                            let infix = InfixOperator::from_binary(compound.value)
-                                .ok_or(SourceCheckError::Malformed)?;
-                            self.token(compound.span_id, infix.symbol())?;
-                            self.token(assign.operator, ":")?;
-                        }
-                        None => self.token(assign.operator, "::")?,
+                    if let Some(compound) = &assign.compound
+                        && InfixOperator::from_binary(compound.value).is_none()
+                    {
+                        return Err(SourceCheckError::Malformed);
                     }
                     pending.push(EvalTask::AssignStart(assign));
                 }
@@ -3866,11 +3786,9 @@ impl<'a> Checker<'a> {
                     if index + 1 == statements.len() && self.is_tail(statements, base) =>
                 {
                     // The last expression of a function's body is its result.
-                    self.child(statement.span_id, value.span_id)?;
                     pending.push(Self::lend_task(value, expected, self.proof.result_borrow));
                 }
                 Statement::Expression(value) => {
-                    self.child(statement.span_id, value.span_id)?;
                     pending.push(EvalTask::Discard(statement.span_id));
                     pending.push(EvalTask::Expression(value, None, false));
                 }
@@ -3943,31 +3861,6 @@ impl<'a> Checker<'a> {
             )
     }
 
-    /// Public AST nodes cannot omit written statements or disguise a return as an expression.
-    pub(super) fn block_syntax(
-        &mut self,
-        expression: &'a Expression,
-        block: &'a Block,
-    ) -> Result<()> {
-        self.span(expression.span_id)?;
-        let range = self.range_of(expression.span_id);
-        let mut cursor = range.start;
-        self.charge(block.statements.len())?;
-        for statement in &block.statements {
-            self.child(expression.span_id, statement.span_id)?;
-            let written = self.range_of(statement.span_id);
-            self.syntax_trivia(written.file, cursor, written.start)?;
-            if let Statement::Expression(child) = &statement.value {
-                self.child(statement.span_id, child.span_id)?;
-                let child = self.range_of(child.span_id);
-                self.syntax_trivia(child.file, written.start, child.start)?;
-                self.syntax_trivia(child.file, child.end, written.end)?;
-            }
-            cursor = written.end;
-        }
-        self.syntax_trivia(range.file, cursor, range.end)
-    }
-
     /// A local named as a place: its current value, without moving it, reading the place at
     /// `path` below the local, so a loan on another field of it does not conflict.
     pub(super) fn local_place_at(
@@ -3978,8 +3871,6 @@ impl<'a> Checker<'a> {
         let Expr::Name(name) = &expression.value else {
             return Err(SourceCheckError::Malformed);
         };
-        self.span(expression.span_id)?;
-        self.token(expression.span_id, name)?;
         let index = self
             .local_position(name)?
             .ok_or(SourceCheckError::UnknownName)?;
@@ -4011,19 +3902,13 @@ impl<'a> Checker<'a> {
         match &expression.value {
             Expr::Name(_) => self.local_place_at(expression, path),
             Expr::Member { base, name } => {
-                self.span(expression.span_id)?;
-                self.child(expression.span_id, base.span_id)?;
-                self.child(expression.span_id, name.span_id)?;
                 self.name(name)?;
                 let parent = self.project_place_at(base, path)?;
                 let child = self.projection_value(parent, name)?;
                 self.scalar_facts(child)
             }
-            Expr::Group(inner) => {
-                self.group_syntax(expression, inner)?;
-                self.project_place_at(inner, path)
-            }
-            Expr::Select(select) => self.row_place(expression, select, path),
+            Expr::Group(inner) => self.project_place_at(inner, path),
+            Expr::Select(select) => self.row_place(select, path),
             _ => Err(SourceCheckError::Unsupported),
         }
     }
@@ -4121,7 +4006,7 @@ impl<'a> Checker<'a> {
                 if value.ty != SourceType::Unit {
                     let detail = format!(
                         "`{}` is not used; bind it to `_` to drop it",
-                        self.text_of(statement).unwrap_or_default()
+                        self.text_of(statement).unwrap_or("this value")
                     );
                     self.note(SourceCheckNoteKind::UnusedValue, statement, detail);
                 }
@@ -4173,7 +4058,7 @@ impl<'a> Checker<'a> {
                 }
                 match &expression.value {
                     Expr::Select(select) if select.length.is_some() => {
-                        values.push(self.slice_handle(expression, select, exclusive)?);
+                        values.push(self.slice_handle(select, exclusive)?);
                     }
                     Expr::Select(select) => {
                         values.push(self.element_handle(expression, select, exclusive)?);
@@ -4231,8 +4116,8 @@ impl<'a> Checker<'a> {
             EvalTask::Guard(when, span, expected, base, stage) => {
                 self.guard_tasks(when, span, expected, base, stage, pending, values)?;
             }
-            EvalTask::Local(local, parent) => {
-                let (expected, loan) = self.local_type(local, parent)?;
+            EvalTask::Local(local) => {
+                let (expected, loan) = self.local_type(local)?;
                 pending.push(EvalTask::Bind(local, expected));
                 let value = &local
                     .value
@@ -4253,7 +4138,7 @@ impl<'a> Checker<'a> {
                     && let Some(kind) = self.given_borrow(&bound.expression, value)?
                 {
                     let (name, operator) = (&local.name.value, bound.operator.value);
-                    self.bound_as_borrow(name, kind, operator, None, bound.expression.span_id)?;
+                    self.bound_as_borrow(name, kind, operator, None, &bound.expression)?;
                 }
                 let value = self.own_copy(value)?;
                 let name = self.name(&local.name)?;
@@ -4276,10 +4161,10 @@ impl<'a> Checker<'a> {
                 }
                 values.push(value);
             }
-            EvalTask::RangeEnds(pattern, parent) => self.range_ends(pattern, parent)?,
+            EvalTask::RangeEnds(pattern) => self.range_ends(pattern)?,
             EvalTask::Destructure(pattern, source) => {
                 let value = values.pop().ok_or(SourceCheckError::Malformed)?;
-                self.bind_destructure(&pattern.value, pattern.span_id, value)?;
+                self.bind_destructure(&pattern.value, value)?;
                 // The parts of a value keep the mutability of the binding it was taken from:
                 // `p: Pair(…)` gives rebindable `x` and `y` in `p is Pair(x, y)`; `p := Pair(…)`,
                 // a plain parameter or a call's result gives fixed ones. Every part could be
@@ -4428,11 +4313,11 @@ impl<'a> Checker<'a> {
                         self.release(subject)?;
                     }
                 } else {
-                    self.bind_pattern(pattern, arm.pattern.span_id, subject)?;
+                    self.bind_pattern(pattern, subject)?;
                 }
             }
             MatchPattern::Integer(pattern) => {
-                let number = self.integer_pattern(pattern, arm.pattern.span_id)?;
+                let number = self.integer_pattern(pattern)?;
                 self.guard_integer(subject, number)?;
             }
             // `n in 0 to 255` takes the number case of a union that holds numbers.
@@ -4764,12 +4649,9 @@ impl<'a> Checker<'a> {
     /// `base.value`: the active variant's literal, as an integer or a text.
     pub(super) fn discriminant_value(
         &mut self,
-        expression: &'a Expression,
         base: &'a Expression,
         name: &'a Name,
     ) -> Result<Value> {
-        self.child(expression.span_id, base.span_id)?;
-        self.child(expression.span_id, name.span_id)?;
         self.name(name)?;
         self.charge(2)?;
         let held = if self.is_place(base)? {

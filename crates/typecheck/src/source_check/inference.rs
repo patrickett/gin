@@ -68,8 +68,6 @@ impl<'a> Checker<'a> {
         let (SourceType::Aggregate { id } | SourceType::Sum { id }) = ty else {
             return Err(SourceCheckError::Type);
         };
-        self.child(callee.span_id, base.span_id)?;
-        self.child(callee.span_id, name.span_id)?;
         self.name(name)?;
         let schema = self.module.instances[id as usize].schema();
         let owner = self.module.layouts[schema].schema.name.clone();
@@ -165,13 +163,9 @@ impl<'a> Checker<'a> {
         }
         let mut supplied: Vec<&'a Expression> = receiver.into_iter().collect();
         for argument in list {
-            if let Some(arguments) = arguments {
-                self.child(arguments.span_id, argument.span_id)?;
-            }
             let Argument::Positional(value) = &argument.value else {
                 return Err(SourceCheckError::Type);
             };
-            self.child(argument.span_id, value.span_id)?;
             supplied.push(value);
         }
         let mut supplied = supplied.into_iter();

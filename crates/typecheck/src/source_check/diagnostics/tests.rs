@@ -175,19 +175,6 @@ fn invalid_context_ranges_are_never_published() {
             checker.failure(SourceCheckError::Malformed, context).span,
             None
         );
-        let mut malformed = source.clone();
-        malformed.items[0].span_id = context;
-        assert_eq!(
-            check_file_diagnostic(&malformed, crate::Limits::default()),
-            Err(SourceCheckFailure {
-                error: SourceCheckError::Malformed,
-                span: None,
-                file: None,
-                detail: None,
-                culprit: None,
-                facts: Vec::new(),
-            }),
-        );
     }
 }
 
@@ -196,11 +183,11 @@ fn caught_errors_cannot_leave_context_for_a_later_failure() {
     let source = parser::parse_strict("first(): return\nsecond(): return\n").unwrap();
     let mut checker = Checker::new(&source, crate::Limits::default());
     let ignored = checker
-        .span(SpanId::INVALID)
+        .local("missing", SpanId::INVALID)
         .map_err(|error| checker.failure(error, source.items[0].span_id));
     assert!(ignored.is_err());
     let later = checker
-        .local("absent", "absent", source.items[1].span_id)
+        .local("absent", source.items[1].span_id)
         .map_err(|error| checker.failure(error, source.items[1].span_id));
     let failure = later.err().unwrap();
     assert_eq!(failure.error, SourceCheckError::UnknownName);

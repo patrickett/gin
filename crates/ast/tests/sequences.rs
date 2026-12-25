@@ -70,7 +70,11 @@ fn raw_sequence_and_numeric_select_views_borrow_nodes_without_brackets() {
     let select = NumericSelectExpression {
         base,
         dot: spans.insert(Span::new(4, 5)),
-        index: Spanned::with_range(&mut spans, Expr::Literal(LiteralKind::Integer), 5..6),
+        index: Spanned::with_range(
+            &mut spans,
+            Expr::Literal(LiteralKind::Integer, "0".into()),
+            5..6,
+        ),
     };
     let expression = Spanned::with_range(
         &mut spans,
@@ -113,7 +117,7 @@ fn raw_sequence_and_numeric_select_views_borrow_nodes_without_brackets() {
     );
     let hit = file.node_at_offset(5).unwrap();
     assert!(matches!(hit.node.kind, SyntaxNodeKind::Expression(index)
-        if index.value == Expr::Literal(LiteralKind::Integer)));
+        if matches!(index.value, Expr::Literal(LiteralKind::Integer, _))));
     assert!(
         hit.ancestors
             .iter()

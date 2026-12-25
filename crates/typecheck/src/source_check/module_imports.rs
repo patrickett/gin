@@ -70,7 +70,7 @@ pub(super) fn module_imports(file: &SourceFile) -> impl Iterator<Item = ModuleIm
 /// nothing taken apart first. Each such path becomes the one name `core.memory.carve`, which
 /// the dependency's declarations are known by here. A path through a file of this module,
 /// `core.memory.pointer.Address` in `core.memory`, becomes the one name
-/// `core.memory.pointer.Address`, which the declaration is also known by. The files are copied only when one of them writes such a path.
+/// `core.memory.pointer.Address`, which the declaration is also known by.
 pub(super) fn qualify(files: &[SourceFile], module: &str, modules: &[&str]) -> Qualified {
     let mut qualified = Qualified {
         files: None,
@@ -84,14 +84,10 @@ pub(super) fn qualify(files: &[SourceFile], module: &str, modules: &[&str]) -> Q
             _ => String::new(),
         })
         .collect();
+    if modules.is_empty() && own.iter().all(String::is_empty) {
+        return qualified;
+    }
     for (index, file) in files.iter().enumerate() {
-        let mentioned = modules
-            .iter()
-            .any(|module| file.text.contains(&format!("{module}.")))
-            || (!module.is_empty() && file.text.contains(&format!("{module}.")));
-        if !mentioned {
-            continue;
-        }
         let mut file = file.clone();
         let mut changed = false;
         file.visit_expressions_mut(&mut |expression| {

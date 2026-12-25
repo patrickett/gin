@@ -20,7 +20,7 @@ fn numeric_syntax_is_not_rejected_by_backend_ranges_or_float_scratch_limits() {
             panic!("source binding");
         };
         let expression = &binding.value.as_ref().unwrap().expression;
-        assert_eq!(expression.value, Expr::Literal(expected));
+        assert_eq!(expression.value, Expr::Literal(expected, spelling.into()));
         assert_eq!(
             output
                 .file
@@ -49,7 +49,7 @@ fn malformed_spelling_becomes_a_bounded_diagnostic_in_the_parser_adapter() {
         };
         assert_eq!(
             binding.value.as_ref().unwrap().expression.value,
-            Expr::Literal(expected)
+            Expr::Literal(expected, spelling.into())
         );
         assert!(parser::parse_strict(&source).is_err());
     }
@@ -75,7 +75,10 @@ fn unterminated_string_preserves_its_binding_under_a_single_diagnostic_budget() 
         panic!("unterminated literal must not discard its binding");
     };
     let expression = &binding.value.as_ref().unwrap().expression;
-    assert_eq!(expression.value, Expr::Literal(LiteralKind::String));
+    assert!(matches!(
+        expression.value,
+        Expr::Literal(LiteralKind::String, _)
+    ));
     assert_eq!(
         output
             .file

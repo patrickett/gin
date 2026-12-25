@@ -28,47 +28,23 @@ impl<'a> Checker<'a> {
 
     /// The operator a method's `#infix('op')` names. The method must be a receiver method
     /// taking exactly one operand, and the operator one of the binary operators a type may define.
-    pub(super) fn infix_operator(
-        &mut self,
-        method: &'a Binding,
-        parent: SpanId,
-    ) -> Result<Option<InfixOperator>> {
+    pub(super) fn infix_operator(&mut self, method: &'a Binding) -> Result<Option<InfixOperator>> {
         let mut operator = None;
         for attribute in &method.attributes {
             let FieldAttribute::Infix {
-                hash,
-                keyword,
-                open,
-                operator: written,
-                close,
-            } = attribute.value
+                operator: written, ..
+            } = &attribute.value
             else {
                 // `#inline` is a hint the checker has nothing to say about.
-                if let FieldAttribute::Inline { hash, keyword } = attribute.value {
-                    self.child(parent, attribute.span_id)?;
-                    self.child(attribute.span_id, hash)?;
-                    self.child(attribute.span_id, keyword)?;
-                    self.token(hash, "#")?;
-                    self.token(keyword, "inline")?;
+                if let FieldAttribute::Inline { .. } = attribute.value {
                     continue;
                 }
-                if let FieldAttribute::Unchecked { hash, keyword } = attribute.value {
-                    self.child(parent, attribute.span_id)?;
-                    self.child(attribute.span_id, hash)?;
-                    self.child(attribute.span_id, keyword)?;
-                    self.token(hash, "#")?;
-                    self.token(keyword, "unchecked")?;
+                if let FieldAttribute::Unchecked { .. } = attribute.value {
                     continue;
                 }
                 return Err(SourceCheckError::Unsupported);
             };
-            self.child(parent, attribute.span_id)?;
-            for (part, text) in [(hash, "#"), (keyword, "infix"), (open, "("), (close, ")")] {
-                self.child(attribute.span_id, part)?;
-                self.token(part, text)?;
-            }
-            self.child(attribute.span_id, written)?;
-            let spelled = self.span(written)?;
+            let spelled = written.value.as_str();
             let found = spelled
                 .strip_prefix('\'')
                 .and_then(|text| text.strip_suffix('\''))
@@ -224,7 +200,6 @@ impl<'a> Checker<'a> {
     ) -> Result<()> {
         match &item.value {
             Item::Unchecked => {
-                self.token(item.span_id, "#unchecked")?;
                 if self.unchecked_pending.replace(item.span_id).is_some() {
                     return Err(SourceCheckError::Duplicate);
                 }
@@ -276,7 +251,7 @@ impl<'a> Checker<'a> {
                 if schema.is_some() {
                     self.module.schema_cursor += 1;
                 }
-                self.method_declarations(item, declaration, schema, bindings)?
+                self.method_declarations(declaration, schema, bindings)?
             }
             Item::Binding(binding)
                 if constants::is_constant(binding)
@@ -288,7 +263,7 @@ impl<'a> Checker<'a> {
                 self.declare_constant(binding, item.span_id)?
             }
             Item::Binding(binding) => {
-                self.binding_spans(binding, item.span_id)?;
+                self.binding_spans(binding)?;
                 self.unique_symbol(&binding.name.value)?;
                 self.charge(binding.name.value.len() + 2)?;
                 self.module
@@ -334,7 +309,6 @@ impl<'a> Checker<'a> {
     /// except those the type writes itself. Only by-value `self` is supported.
     fn method_declarations(
         &mut self,
-        item: &'a Spanned<Item>,
         declaration: &'a TypeDeclaration,
         schema: Option<usize>,
         bindings: &mut Vec<FunctionDeclaration<'a>>,
@@ -353,7 +327,6 @@ impl<'a> Checker<'a> {
         {
             // A trait's bodies are checked where a type provides them, but its member
             // headers are validated where it is declared.
-            self.child(item.span_id, declaration.body.span_id)?;
             self.fields_of(declaration)?;
             self.trait_closure(declaration)?;
             for member in members {
@@ -367,9 +340,8 @@ impl<'a> Checker<'a> {
                     );
                     return Err(self.explain(SourceCheckError::MethodReceiver, detail));
                 }
-                self.child(item.span_id, member.span_id)?;
-                self.binding_spans(method, member.span_id)?;
-                self.infix_operator(method, member.span_id)?;
+                self.binding_spans(method)?;
+                self.infix_operator(method)?;
                 // A method with no body is the signature a call through a bound reads.
                 if method.value.is_none() {
                     let name = format!("{}.{}", declaration.name.value, method.name.value);
@@ -398,7 +370,6 @@ impl<'a> Checker<'a> {
         if self.paired_schema(&declaration.name.value).is_some() {
             // A domain's or union's members are methods only: a domain's single field is
             // hidden and a union has none.
-            self.child(item.span_id, declaration.body.span_id)?;
             if !self.fields_of(declaration)?.is_empty() {
                 return Err(SourceCheckError::Unsupported);
             }
@@ -422,7 +393,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 self.register_method(
-                    (item.span_id, member.span_id),
+                    member.span_id,
                     (declaration, members, receiver),
                     method,
                     inherited,
@@ -433,7 +404,6 @@ impl<'a> Checker<'a> {
         }
         for (provided, _) in provisions {
             let name = provided.name.value.as_str();
-            let (_, trait_span) = self.trait_named(name)?;
             let TypeBody::Has(trait_members) = &provided.body.value else {
                 return Err(SourceCheckError::Malformed);
             };
@@ -458,7 +428,7 @@ impl<'a> Checker<'a> {
                     let inherits = !method.alternatives.is_empty()
                         && sums::writes_no_result(own_method)
                         && !sums::contracted(method);
-                    if !inherits && self.contract_text(method) != self.contract_text(own_method) {
+                    if !inherits && !same_claims(method, own_method) {
                         if !method.alternatives.is_empty() && sums::writes_no_result(own_method) {
                             let detail = format!(
                                 "`{}.{}` has `where` claims in its trait's result: write the result and its claims",
@@ -483,7 +453,7 @@ impl<'a> Checker<'a> {
                     return Err(self.explain(SourceCheckError::MissingBody, detail));
                 }
                 self.register_method(
-                    (trait_span, trait_member.span_id),
+                    trait_member.span_id,
                     (declaration, members, receiver),
                     method,
                     (None, Vec::new()),
@@ -501,7 +471,7 @@ impl<'a> Checker<'a> {
     #[allow(clippy::too_many_arguments)] // one declaration, threaded explicitly
     fn register_method(
         &mut self,
-        (parent, member_span): (SpanId, SpanId),
+        member_span: SpanId,
         (declaration, members, receiver): (&'a TypeDeclaration, &'a [Spanned<TypeMember>], usize),
         method: &'a Binding,
         inherited: (Option<InfixOperator>, Vec<TraitResult<'a>>),
@@ -518,8 +488,7 @@ impl<'a> Checker<'a> {
             );
             return Err(self.explain(SourceCheckError::MethodReceiver, detail));
         }
-        self.child(parent, member_span)?;
-        self.binding_spans(method, member_span)?;
+        self.binding_spans(method)?;
         // Fields and methods share one member namespace.
         self.charge_product(members.len(), method.name.value.len() + 1)?;
         let clash = members.iter().any(|other| {
@@ -533,7 +502,7 @@ impl<'a> Checker<'a> {
         let name = format!("{}.{}", declaration.name.value, method.name.value);
         self.unique_symbol(&name)?;
         self.charge(name.len() + 2)?;
-        let infix = match self.infix_operator(method, member_span)? {
+        let infix = match self.infix_operator(method)? {
             Some(operator) => Some(operator),
             None => inherited,
         };
@@ -626,11 +595,7 @@ impl<'a> Checker<'a> {
         let Some(value) = &ret.value else {
             return;
         };
-        if matches!(value.value, Expr::Hole)
-            || !self
-                .text_of(last.span_id)
-                .is_some_and(|text| text.starts_with("return"))
-        {
+        if matches!(value.value, Expr::Hole) {
             return;
         }
         let start = self.span_of(last.span_id).start();
@@ -646,24 +611,28 @@ impl<'a> Checker<'a> {
             Vec::new(),
         );
     }
+}
 
-    /// The written `where` claims of a function and of each result variant, spacing collapsed.
-    fn contract_text(&self, binding: &Binding) -> Vec<String> {
-        let text = |contract: Option<&Spanned<Contract>>| {
-            contract
-                .and_then(|contract| self.text_of(contract.span_id))
-                .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
-                .unwrap_or_default()
-        };
-        std::iter::once(text(binding.contract.as_ref()))
+/// Whether two headers write the same `where` claims, in the function's result and in each
+/// result variant.
+fn same_claims(left: &Binding, right: &Binding) -> bool {
+    fn contracts(binding: &Binding) -> Vec<Option<&Spanned<Contract>>> {
+        std::iter::once(binding.contract.as_ref())
             .chain(
                 binding
                     .alternatives
                     .iter()
-                    .map(|alt| text(alt.value.contract.as_ref())),
+                    .map(|alternative| alternative.value.contract.as_ref()),
             )
             .collect()
     }
+    let (left, right) = (contracts(left), contracts(right));
+    left.len() == right.len()
+        && left.into_iter().zip(right).all(|pair| match pair {
+            (None, None) => true,
+            (Some(left), Some(right)) => ast::same_contract(&left.value, &right.value),
+            _ => false,
+        })
 }
 
 /// Whether the first written parameter of `method` is the bare receiver `self`.

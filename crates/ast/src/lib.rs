@@ -10,7 +10,7 @@
 //!   source provenance, not node identity or a key for semantic facts.
 //! - Names, explicit calls, and named arguments have different representations.
 //! - Annotations retain written header roles, never resolved types.
-//! - Literal values are not decoded or evaluated; their spelling is in the source.
+//! - Literal values are not decoded or evaluated; a literal holds its spelling.
 //! - Grouping and explicit returns survive; there is no desugaring here.
 //! - Recovery is explicit: missing expressions have zero-width spans; rejected
 //!   source uses error items/statements, never a semantic placeholder.
@@ -26,6 +26,7 @@ mod domain;
 mod expr;
 mod item;
 mod query;
+mod shape;
 mod symbols;
 mod type_prefix;
 mod visit;
@@ -53,6 +54,7 @@ pub use query::{
     AnnotationKeyword, CollectionPunctuation, Declaration, DeclarationKind, DomainKeyword,
     GroupDelimiter, LoopKeyword, NodeAtOffset, SyntaxNode, SyntaxNodeKind,
 };
+pub use shape::same_contract;
 pub use span::{Span, SpanId, SpanTable, Spanned};
 pub use symbols::{FileSymbols, FileSymbolsBuilder, Symbol};
 pub use type_prefix::{GroupPath, ParameterConvention, PrefixedType, TypePrefixKind};
@@ -84,6 +86,26 @@ pub struct SourceFile {
     /// `core/memory/pointer.gin`, which another file of the module names as `core.memory.pointer`.
     /// `None` for text that was not read from a module's directory.
     pub name: Option<String>,
+}
+
+impl SourceFile {
+    /// Whether the tree was read from text. A tree built directly has none: its spans order and
+    /// nest its nodes, and there is nothing written to hold them against.
+    #[must_use]
+    pub fn is_written(&self) -> bool {
+        !self.text.is_empty()
+    }
+
+    /// Where the file ends: the end of its text, or of its last item when it has none.
+    #[must_use]
+    pub fn end_offset(&self) -> usize {
+        if self.is_written() {
+            return self.text.len();
+        }
+        self.items
+            .last()
+            .map_or(0, |item| self.span_table.get(item.span_id).end())
+    }
 }
 
 /// Comment spelling comes from its span, including the comment introducer.

@@ -93,9 +93,6 @@ impl<'a> Checker<'a> {
                 else {
                     return Ok(None);
                 };
-                self.child(expression.span_id, left.span_id)?;
-                self.child(expression.span_id, operator.span_id)?;
-                self.child(expression.span_id, right.span_id)?;
                 let left = self.contract_term(left, names)?;
                 let right = self.contract_term(right, names)?;
                 Ok(Some(Term::Arithmetic(
@@ -117,8 +114,6 @@ impl<'a> Checker<'a> {
                 let Argument::Positional(written) = &argument.value else {
                     return Err(SourceCheckError::Type);
                 };
-                self.child(expression.span_id, callee.span_id)?;
-                self.child(expression.span_id, arguments.span_id)?;
                 let scope = self.generic_scope();
                 let ty = self.resolve_type(written, &scope)?;
                 let alignment = name.value == "alignment";

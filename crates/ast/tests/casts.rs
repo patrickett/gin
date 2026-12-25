@@ -7,7 +7,11 @@ fn file(missing: bool) -> SourceFile {
         "'hé' as ref Outer"
     };
     let mut spans = SpanTable::new();
-    let value = Spanned::with_range(&mut spans, Expr::Literal(LiteralKind::String), 0..5);
+    let value = Spanned::with_range(
+        &mut spans,
+        Expr::Literal(LiteralKind::String, "'hé'".into()),
+        0..5,
+    );
     let as_keyword = spans.insert_range(6..8);
     let keyword = Spanned::with_range(&mut spans, TypePrefixKind::Ref, 9..12);
     let target = if missing {

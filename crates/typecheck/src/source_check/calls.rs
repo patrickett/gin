@@ -299,7 +299,6 @@ impl<'a> Checker<'a> {
         let Expr::Name(name) = &callee.value else {
             return Ok(None);
         };
-        self.token(callee.span_id, name)?;
         let function = self.lookup_symbol(name, true)?;
         if function.is_some() {
             self.charge(self.proof.generics.len())?;
@@ -372,7 +371,6 @@ impl<'a> Checker<'a> {
                 } else {
                     return Ok(None);
                 };
-                self.token(base.span_id, head)?;
                 (schema, receiver)
             }
             // `Union.Variant.method`: the receiver is a variant written out, and the method
@@ -411,8 +409,6 @@ impl<'a> Checker<'a> {
             }
             _ => return Ok(None),
         };
-        self.child(callee.span_id, base.span_id)?;
-        self.child(callee.span_id, name.span_id)?;
         self.name(name)?;
         let owner = self.module.layouts[schema].schema.name.clone();
         let mut found = self.layout_method(schema, name)?;
@@ -786,10 +782,10 @@ impl<'a> Checker<'a> {
 
     /// The number an integer literal is written as.
     fn written_number(&mut self, expression: &'a Expression) -> Result<Option<I256>> {
-        if !matches!(expression.value, Expr::Literal(LiteralKind::Integer)) {
+        if !matches!(expression.value, Expr::Literal(LiteralKind::Integer, _)) {
             return Ok(None);
         }
-        let text = self.span(expression.span_id)?;
+        let text = literal_spelling(expression)?;
         self.integer(text, false).map(Some)
     }
 
@@ -827,13 +823,9 @@ impl<'a> Checker<'a> {
         // The receiver, when present, is the first supplied argument.
         let mut supplied: Vec<&'a Expression> = receiver.into_iter().collect();
         for argument in list {
-            if let Some(arguments) = arguments {
-                self.child(arguments.span_id, argument.span_id)?;
-            }
             let Argument::Positional(expression) = &argument.value else {
                 return Err(SourceCheckError::Type);
             };
-            self.child(argument.span_id, expression.span_id)?;
             supplied.push(expression);
         }
         for (parameter, expression) in interface

@@ -98,7 +98,6 @@ impl<'a> Checker<'a> {
                 let Expr::Name(name) = &expression.value else {
                     return Err(SourceCheckError::Unsupported);
                 };
-                self.token(expression.span_id, name)?;
                 let schema = self
                     .lookup_symbol(name, false)?
                     .ok_or(SourceCheckError::Unsupported)?;
@@ -206,7 +205,6 @@ impl<'a> Checker<'a> {
     /// parameter that length is given (`length_number`).
     pub(super) fn symbolic_extent(
         &mut self,
-        expression: &'a Expression,
         array: &'a ArrayExpression,
         scope: &[(&'a str, SourceType)],
     ) -> Result<Option<SourceType>> {
@@ -216,7 +214,6 @@ impl<'a> Checker<'a> {
         if !self.names_a_number(&length.value, scope) {
             return Ok(None);
         }
-        self.array_syntax(expression, array)?;
         if array.elements.len() != 1 {
             return Err(SourceCheckError::Type);
         }
@@ -253,7 +250,6 @@ impl<'a> Checker<'a> {
         if let Expr::Name(name) = &expression.value
             && let Some((_, index)) = numbers.iter().find(|(other, _)| other == name)
         {
-            self.token(expression.span_id, name)?;
             return Ok(SourceType::Generic { index: *index });
         }
         let term = self.length_term(expression, &numbers)?;
@@ -275,7 +271,6 @@ impl<'a> Checker<'a> {
             self.charge(1)?;
             match &expression.value {
                 Expr::Group(child) => {
-                    self.group_syntax(expression, child)?;
                     tasks.push((child, false));
                 }
                 Expr::Binary {
@@ -284,9 +279,6 @@ impl<'a> Checker<'a> {
                     right,
                 } => {
                     if !visited {
-                        self.child(expression.span_id, left.span_id)?;
-                        self.child(expression.span_id, right.span_id)?;
-                        self.child(expression.span_id, operator.span_id)?;
                         self.charge(3)?;
                         tasks.push((expression, true));
                         tasks.push((right, false));
@@ -296,16 +288,9 @@ impl<'a> Checker<'a> {
                     let right = values.pop().ok_or(SourceCheckError::Malformed)?;
                     let left = values.pop().ok_or(SourceCheckError::Malformed)?;
                     let combined = match operator.value {
-                        BinaryOperator::Add => {
-                            self.token(operator.span_id, "+")?;
-                            add_lengths(&left, &right, I256::ONE)
-                        }
-                        BinaryOperator::Subtract => {
-                            self.token(operator.span_id, "-")?;
-                            add_lengths(&left, &right, -I256::ONE)
-                        }
+                        BinaryOperator::Add => add_lengths(&left, &right, I256::ONE),
+                        BinaryOperator::Subtract => add_lengths(&left, &right, -I256::ONE),
                         BinaryOperator::Multiply => {
-                            self.token(operator.span_id, "*")?;
                             match (left.terms.is_empty(), right.terms.is_empty()) {
                                 (true, _) => scale_length(&right, left.constant),
                                 (_, true) => scale_length(&left, right.constant),
@@ -319,7 +304,6 @@ impl<'a> Checker<'a> {
                             if left.terms.is_empty() && right.terms.is_empty() =>
                         {
                             let divide = operator.value == BinaryOperator::Divide;
-                            self.token(operator.span_id, if divide { "/" } else { "%" })?;
                             let value = if divide {
                                 left.constant.checked_div(right.constant)
                             } else {
@@ -337,9 +321,7 @@ impl<'a> Checker<'a> {
                 }
                 Expr::Unary { operator, operand } => {
                     if !visited {
-                        self.child(expression.span_id, operand.span_id)?;
-                        self.child(expression.span_id, operator.span_id)?;
-                        self.token(operator.span_id, "-")?;
+                        self.unary(operator, UnaryOperator::Negate)?;
                         tasks.push((expression, true));
                         tasks.push((operand, false));
                         continue;
@@ -348,12 +330,11 @@ impl<'a> Checker<'a> {
                     let negated = scale_length(&value, -I256::ONE);
                     values.push(negated.ok_or(SourceCheckError::Overflow)?);
                 }
-                Expr::Literal(LiteralKind::Integer) => {
-                    let text = self.span(expression.span_id)?;
+                Expr::Literal(LiteralKind::Integer, _) => {
+                    let text = literal_spelling(expression)?;
                     values.push(constant(self.integer(text, false)?));
                 }
                 Expr::Name(name) => {
-                    self.token(expression.span_id, name)?;
                     if let Some((_, index)) = numbers.iter().find(|(other, _)| other == name) {
                         values.push(Length {
                             constant: I256::ZERO,
@@ -896,9 +877,6 @@ impl<'a> Checker<'a> {
         else {
             return Err(SourceCheckError::Unsupported);
         };
-        self.child(relation.span_id, left.span_id)?;
-        self.child(relation.span_id, right.span_id)?;
-        self.child(relation.span_id, operator.span_id)?;
         self.comparison(operator)?;
         // `address % 4096 = 0`: the parameter is a multiple of the modulus.
         if operator.value == BinaryOperator::Equal
@@ -911,8 +889,6 @@ impl<'a> Checker<'a> {
             && let Expr::Name(name) = &inner.value
             && self.constant_expression(right)? == I256::ZERO
         {
-            self.child(left.span_id, inner.span_id)?;
-            self.token(inner.span_id, name)?;
             let slot = names
                 .iter()
                 .position(|other| *other == name)
@@ -947,7 +923,7 @@ impl<'a> Checker<'a> {
                 slot,
                 field,
                 deeper,
-            } = self.path_term(left, base, field, names)?
+            } = self.path_term(base, field, names)?
             else {
                 return Err(SourceCheckError::Malformed);
             };
@@ -983,7 +959,6 @@ impl<'a> Checker<'a> {
         let Expr::Name(name) = &left.value else {
             return Err(SourceCheckError::Unsupported);
         };
-        self.token(left.span_id, name)?;
         let slot = names
             .iter()
             .position(|other| *other == name)
@@ -1004,13 +979,10 @@ impl<'a> Checker<'a> {
     /// the type the parameter was just given.
     pub(super) fn path_term(
         &mut self,
-        expression: &'a Expression,
         base: &'a Expression,
         field: &'a Name,
         names: &[&str],
     ) -> Result<Term> {
-        self.child(expression.span_id, base.span_id)?;
-        self.child(expression.span_id, field.span_id)?;
         self.name(field)?;
         // `self.storage.length`: the path to `storage`, then `length` in its type.
         if let Expr::Member {
@@ -1022,7 +994,7 @@ impl<'a> Checker<'a> {
                 slot,
                 field: first,
                 mut deeper,
-            } = self.path_term(base, inner, inner_field, names)?
+            } = self.path_term(inner, inner_field, names)?
             else {
                 return Err(SourceCheckError::Malformed);
             };
@@ -1038,7 +1010,6 @@ impl<'a> Checker<'a> {
         let Expr::Name(root) = &base.value else {
             return Err(SourceCheckError::Unsupported);
         };
-        self.token(base.span_id, root)?;
         let Some(slot) = names.iter().position(|other| *other == root) else {
             self.culprit = Some(base.span_id);
             return Err(SourceCheckError::UnknownName);

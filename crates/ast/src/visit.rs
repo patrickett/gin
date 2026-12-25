@@ -228,7 +228,7 @@ fn match_pattern<F: FnMut(&mut Expression)>(pattern: &mut MatchPattern, visit: V
 fn expression<F: FnMut(&mut Expression)>(root: &mut Expression, visit: Visit<'_, F>) {
     visit(root);
     match &mut root.value {
-        Expr::Name(_) | Expr::Literal(_) | Expr::Query { .. } | Expr::Hole | Expr::Missing => {}
+        Expr::Name(_) | Expr::Literal(..) | Expr::Query { .. } | Expr::Hole | Expr::Missing => {}
         Expr::PrefixedType(prefixed) => expression(&mut prefixed.target, visit),
         Expr::Member { base, .. } | Expr::IncompleteMember { base } => expression(base, visit),
         Expr::Call { callee, arguments } => {

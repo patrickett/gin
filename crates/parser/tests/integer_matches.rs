@@ -40,7 +40,10 @@ fn two_slot_selector_retains_integer_arms_without_semantic_metadata() {
         let MatchPattern::Integer(expression) = &arm.value.pattern.value else {
             panic!("integer pattern")
         };
-        assert_eq!(expression.value, Expr::Literal(LiteralKind::Integer));
+        assert!(matches!(
+            expression.value,
+            Expr::Literal(LiteralKind::Integer, _)
+        ));
         assert_eq!(expression.span_id, arm.value.pattern.span_id);
         assert_eq!(
             file.span_table.get(expression.span_id).extract(source),
@@ -94,7 +97,7 @@ fn mixed_patterns_keep_unbounded_spelling_sign_spans_and_nominal_forms() {
         let start = source.find(spelling).unwrap();
         assert_eq!(span.to_range(), start..start + spelling.len());
         let literal = match &expression.value {
-            Expr::Literal(LiteralKind::Integer) => expression,
+            Expr::Literal(LiteralKind::Integer, _) => expression,
             Expr::Unary { operator, operand } => {
                 assert_eq!(operator.value, UnaryOperator::Negate);
                 let sign = file.span_table.get(operator.span_id);
@@ -106,7 +109,10 @@ fn mixed_patterns_keep_unbounded_spelling_sign_spans_and_nominal_forms() {
             }
             other => panic!("literal or unary literal: {other:?}"),
         };
-        assert_eq!(literal.value, Expr::Literal(LiteralKind::Integer));
+        assert!(matches!(
+            literal.value,
+            Expr::Literal(LiteralKind::Integer, _)
+        ));
         let literal_span = file.span_table.get(literal.span_id);
         assert_eq!(
             literal_span.extract(source),

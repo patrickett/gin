@@ -207,5 +207,15 @@ Outer has
             "{base}    next(self mut) n in 0 to 9 where n >= 0: return 1\nmain(): return\n"
         );
         assert_eq!(check(&other), Err(SourceCheckError::Type));
+        // The claims are compared as syntax: neither their spacing nor having text matters.
+        let respaced =
+            format!("{base}    next(self mut) n in 0 to 9 where n=1: return 1\nmain(): return\n");
+        assert_eq!(check(&respaced), Ok(()));
+        let mut tree = parser::parse_strict(&other).expect("strict fixture");
+        tree.text = "".into();
+        assert_eq!(
+            typecheck::check_file(&tree, typecheck::Limits::default()).map(|_| ()),
+            Err(SourceCheckError::Type)
+        );
     }
 }

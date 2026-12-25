@@ -1,5 +1,5 @@
 //! Pre-refactor characterization of schema staging, error precedence and quotas.
-use ast::{Item, SourceFile, TypeBody, TypeMember};
+use ast::SourceFile;
 use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_module};
 
 const SCHEMAS: &str = "\
@@ -237,7 +237,8 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // them all (`state.rs`, `Names`).
         // (4611, 16) -> (4614, 16), 2026-12-20: each statement is followed by a task that ends the
         // locals holding loans that nothing after it reads (`liveness.rs`), one unit of work each.
-        ("schemas", parse(SCHEMAS), &[][..], (4566, 16)),
+        // 2026-12-23: every case here costs less: the tree is no longer compared with its text.
+        ("schemas", parse(SCHEMAS), &[][..], (2615, 16)),
         // 2262 -> 2313: an importer copies the library's accessors (G4) and reads a plain
         // accessor of an imported type as its field.
         // 2313 -> 2264, 2026-11-04: the imported library has two fewer schemas (see "schemas").
@@ -256,7 +257,7 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // (2254, 7) -> (2285, 7), 2026-12-17: locals by name (see "schemas").
         // (2285, 7) -> (2268, 7), 2026-12-19: merged with `lib.ops use Add`, names taken from a module.
         // (2268, 7) -> (2269, 7), 2026-12-20: a task after each statement ends unread loans (see "schemas").
-        ("client", parse(CLIENT), &[&library][..], (2271, 7)),
+        ("client", parse(CLIENT), &[&library][..], (1973, 7)),
     ] {
         let work = minimum(&source, dependencies, false, None);
         let flow = minimum(&source, dependencies, true, None);
@@ -280,19 +281,19 @@ fn schema_error_budget_thresholds_are_frozen() {
             "constraint",
             BAD_CONSTRAINT.to_owned(),
             SourceCheckError::UnknownName,
-            374,
+            123,
         ),
         (
             "type_before_constraint",
             format!("{BAD_CONSTRAINT}Box(element) has value element\nLate has value Box()\n"),
             SourceCheckError::Type,
-            533,
+            249,
         ),
         (
             "duplicate_before_constraint",
             format!("{BAD_CONSTRAINT}Late has value in 0 to 16, value in 0 to 16\n"),
             SourceCheckError::Duplicate,
-            435,
+            174,
         ),
     ] {
         let source = parse(&text);

@@ -33,9 +33,9 @@ fn variants(
                 panic!("variant name: {left:?}")
             };
             let (kind, negative) = match &right.value {
-                Expr::Literal(kind) => (*kind, false),
+                Expr::Literal(kind, _) => (*kind, false),
                 Expr::Unary { operand, .. } => match &operand.value {
-                    Expr::Literal(kind) => (*kind, true),
+                    Expr::Literal(kind, _) => (*kind, true),
                     other => panic!("literal: {other:?}"),
                 },
                 other => panic!("literal: {other:?}"),

@@ -1078,7 +1078,7 @@ impl<'a> Checker<'a> {
         at: SpanId,
     ) -> BodyDecline {
         let span = self.span_of(at);
-        let located = !span.is_empty() && self.text_of(at).is_some();
+        let located = self.is_located(at);
         BodyDecline {
             kind,
             construct: construct.into(),
@@ -1775,7 +1775,7 @@ impl<'a> Checker<'a> {
                 ))
             }
             // A text where the checker found one of a union's text cases: that case.
-            Expr::Literal(LiteralKind::String)
+            Expr::Literal(LiteralKind::String, _)
                 if let Some(info) = self.info_of(span)
                     && let SourceType::Aggregate { id } = info.result =>
             {
@@ -1810,8 +1810,8 @@ impl<'a> Checker<'a> {
                     CheckedSourceBodyKind::ArrayLiteral { elements },
                 ))
             }
-            Expr::Literal(LiteralKind::Integer) => {
-                let text = self.literal_text(span)?;
+            Expr::Literal(LiteralKind::Integer, _) => {
+                let text = literal_spelling(expression).ok()?;
                 let value = decode_integer_accumulator(text).ok()?.checked_neg()?;
                 let ty = SourceType::Integer {
                     lower: value,
@@ -1822,9 +1822,9 @@ impl<'a> Checker<'a> {
             // `-5`: a negative literal is the number itself (the literal accumulates negatively).
             Expr::Unary { operator, operand }
                 if operator.value == UnaryOperator::Negate
-                    && matches!(operand.value, Expr::Literal(LiteralKind::Integer)) =>
+                    && matches!(operand.value, Expr::Literal(LiteralKind::Integer, _)) =>
             {
-                let value = decode_integer_accumulator(self.literal_text(operand.span_id)?).ok()?;
+                let value = decode_integer_accumulator(literal_spelling(operand).ok()?).ok()?;
                 Some(push_integer(arena, span, value))
             }
             _ => None,
@@ -3970,7 +3970,7 @@ impl<'a> Checker<'a> {
                 self.record_expr(&arm.value.body, parameter_count, depth + 1, arena, scope)?;
             return (*scope == kept).then_some(body);
         };
-        let contents = quoted(self.literal_text(literal.span_id)?)?;
+        let contents = quoted(literal_spelling(literal).ok()?)?;
         let text = self.push_text(&contents, span, arena)?;
         let test = self.arrays_equal(subject, text, span, arena)?;
         let test = ExitTest::Compare {
@@ -4154,7 +4154,7 @@ impl<'a> Checker<'a> {
             for arm in &case.arms.value {
                 let chosen = match &arm.value.pattern.value {
                     MatchPattern::Text(literal) => {
-                        let text = quoted(self.literal_text(literal.span_id)?)?;
+                        let text = quoted(literal_spelling(literal).ok()?)?;
                         text.bytes().map(I256::from).eq(known.iter().copied())
                     }
                     MatchPattern::Else { .. } => true,
@@ -4334,7 +4334,7 @@ impl<'a> Checker<'a> {
                 if arm.value.guard.is_some() || !pending.is_empty() {
                     return None;
                 }
-                let written = self.literal_text(literal.span_id)?;
+                let written = literal_spelling(literal).ok()?;
                 let text = crate::Discriminant::Text(quoted(written)?.into_owned());
                 let suffix = format!(".{written}");
                 let cases = arm_cases
@@ -7924,9 +7924,7 @@ impl<'a> Checker<'a> {
                 matches!(element, SourceType::Integer { .. })
                     || self.domain_bounds_of(*element).is_some()
             });
-            let empty = self
-                .text_of(body.span_id)
-                .is_some_and(|text| text.trim() == "()");
+            let empty = is_unit(body);
             if !numbers || !empty {
                 return None;
             }
@@ -8604,15 +8602,23 @@ impl<'a> Checker<'a> {
     }
 
     /// What the text `expression` says, already read by the checker.
-    fn recorded_text(&self, expression: &Expression) -> Option<Cow<'a, str>> {
+    fn recorded_text(&self, expression: &'a Expression) -> Option<Cow<'a, str>> {
         match &expression.value {
             Expr::Query { .. } => Some(Cow::Owned(self.target.clone())),
-            _ => quoted(self.literal_text(expression.span_id)?),
+            _ => quoted(literal_spelling(expression).ok()?),
         }
     }
+}
 
-    pub(super) fn literal_text(&self, span: SpanId) -> Option<&'a str> {
-        self.text_of(span)
+/// Whether `expression` is `()`, alone or as the one line of a block.
+fn is_unit(expression: &Expression) -> bool {
+    match &expression.value {
+        Expr::Sequence(sequence) => sequence.elements.is_empty(),
+        Expr::Block(block) => matches!(
+            block.statements.as_slice(),
+            [Spanned { value: Statement::Expression(only), .. }] if is_unit(only)
+        ),
+        _ => false,
     }
 }
 
@@ -8649,7 +8655,7 @@ fn describe_construct(expression: &Expression) -> (DeclineKind, String) {
         }
         Expr::Query { .. } => (Form, "a compile-time query".to_owned()),
         Expr::Hole => (Form, "a `#todo` hole outside the returned value".to_owned()),
-        Expr::Literal(_) => (Form, "a literal".to_owned()),
+        Expr::Literal(..) => (Form, "a literal".to_owned()),
         Expr::Name(name) => (Form, format!("the name `{name}`")),
         _ => (Form, "an expression form".to_owned()),
     }

@@ -71,7 +71,11 @@ impl Cursor<'_, '_> {
         }
         // A text literal arm, for a case over an array of numbers.
         if self.current() == Some(Token::String) {
-            let literal = Spanned::new(Expr::Literal(LiteralKind::String), self.advance()?.span_id);
+            let spelling = self.current_spelling();
+            let literal = Spanned::new(
+                Expr::Literal(LiteralKind::String, spelling),
+                self.advance()?.span_id,
+            );
             let span = literal.span_id;
             return Ok((Spanned::new(MatchPattern::Text(literal), span), 1));
         }
@@ -89,7 +93,11 @@ impl Cursor<'_, '_> {
             };
             return Err(self.error(message));
         }
-        let literal = Spanned::new(Expr::Literal(LiteralKind::Integer), self.advance()?.span_id);
+        let spelling = self.current_spelling();
+        let literal = Spanned::new(
+            Expr::Literal(LiteralKind::Integer, spelling),
+            self.advance()?.span_id,
+        );
         let expression = if let Some(operator) = operator {
             let start = operator.span_id;
             let end = literal.span_id;

@@ -108,23 +108,36 @@ fn exact_work_threshold_is_fail_closed() {
 }
 
 #[test]
-fn malformed_manual_nodes_fail_without_panics() {
-    let pristine = parser::parse_strict("f() in 0 to 0: return 0\n").unwrap();
-    for invalid in [ast::SpanId::INVALID, ast::SpanId::new(99999)] {
-        let mut source = pristine.clone();
-        source.items[0].span_id = invalid;
+fn a_tree_with_useless_spans_still_gets_its_answer() {
+    let useless = [
+        ast::Span::new(0, 0),
+        ast::Span::new(999, 1000),
+        ast::Span::new(4, 5), // Inside é.
+    ];
+    for (body, answer) in [("0", None), ("1", Some(SourceCheckError::Type))] {
+        let text = format!("-- é\nf() in 0 to 0: return {body}\n");
+        let pristine = parser::parse_strict(&text).unwrap();
+        for span in useless {
+            let mut source = pristine.clone();
+            source.items[0].span_id = source.span_table.insert(span);
+            assert_eq!(
+                check_file(&source, Limits::default()).err(),
+                answer,
+                "{span:?}"
+            );
+        }
+        let mut source = pristine;
+        source.items[0].span_id = ast::SpanId::INVALID; // Of no file, so of no module.
         assert_eq!(
             check_file(&source, Limits::default()),
             Err(SourceCheckError::Malformed)
         );
     }
-    let mut source = pristine.clone();
-    source.items[0].span_id = source.span_table.insert_range(999..1000);
-    assert_eq!(
-        check_file(&source, Limits::default()),
-        Err(SourceCheckError::Malformed)
-    );
-    let mut source = pristine;
+}
+
+#[test]
+fn a_function_without_a_body_is_refused() {
+    let mut source = parser::parse_strict("f() in 0 to 0: return 0\n").unwrap();
     let ast::Item::Binding(binding) = &mut source.items[0].value else {
         unreachable!()
     };
@@ -150,61 +163,32 @@ fn exposes_verified_domains() {
 
 #[test]
 fn rejects_malformed_literals_and_recovery_nodes() {
-    for spelling in ["_", "0x", "1_", "_1", "1__2", "0x_F", "0xGG"] {
-        // Replace only the body literal spelling, retaining a manually constructed integer node.
+    let returning = |value: ast::Expr| {
         let mut source = parser::parse_strict("f() in 0 to 0: return 0\n").unwrap();
-        let start = source.text.rfind('0').unwrap();
-        source.text = format!("{}{}\n", &source.text[..start], spelling).into();
-        let literal_span = source
-            .span_table
-            .insert_range(start..start + spelling.len());
-        let item_span = source.span_table.insert_range(0..source.text.len() - 1);
-        let body_span = source
-            .span_table
-            .insert_range(source.text.find("return").unwrap()..source.text.len() - 1);
-        source.items[0].span_id = item_span;
         let ast::Item::Binding(binding) = &mut source.items[0].value else {
             unreachable!()
         };
-        binding.value.as_mut().unwrap().expression.span_id = body_span;
         let ast::Expr::Block(block) = &mut binding.value.as_mut().unwrap().expression.value else {
             unreachable!()
         };
-        block.statements[0].span_id = body_span;
         let ast::Statement::Return(ret) = &mut block.statements[0].value else {
             unreachable!()
         };
-        ret.value.as_mut().unwrap().span_id = literal_span;
+        ret.value.as_mut().unwrap().value = value;
+        check_file(&source, Limits::default())
+    };
+    for spelling in ["_", "0x", "1_", "_1", "1__2", "0x_F", "0xGG"] {
         assert_eq!(
-            check_file(&source, Limits::default()),
+            returning(ast::Expr::Literal(
+                ast::LiteralKind::Integer,
+                spelling.to_owned()
+            )),
             Err(SourceCheckError::Malformed),
             "{spelling}"
         );
     }
-    let mut source = parser::parse_strict("f() in 0 to 0: return 0\n").unwrap();
-    let ast::Item::Binding(binding) = &mut source.items[0].value else {
-        unreachable!()
-    };
-    let ast::Expr::Block(block) = &mut binding.value.as_mut().unwrap().expression.value else {
-        unreachable!()
-    };
-    let ast::Statement::Return(ret) = &mut block.statements[0].value else {
-        unreachable!()
-    };
-    ret.value.as_mut().unwrap().value = ast::Expr::Missing;
     assert_eq!(
-        check_file(&source, Limits::default()),
+        returning(ast::Expr::Missing),
         Err(SourceCheckError::Unsupported)
-    );
-}
-
-#[test]
-fn invalid_utf8_boundary_is_not_sliced() {
-    let mut source = parser::parse_strict("-- hé\nf(): return\n").unwrap();
-    let start = source.text.find('é').unwrap();
-    source.items[0].span_id = source.span_table.insert_range(start..start + 1);
-    assert_eq!(
-        check_file(&source, Limits::default()),
-        Err(SourceCheckError::Malformed)
     );
 }

@@ -16,7 +16,10 @@ fn parses_a_binding_without_decoding_its_literal() {
     assert!(binding.annotation.is_none());
     let value = binding.value.as_ref().expect("written initializer");
     assert_eq!(value.operator.value, BindingOperator::ColonEquals);
-    assert_eq!(value.expression.value, Expr::Literal(LiteralKind::Integer));
+    assert!(matches!(
+        value.expression.value,
+        Expr::Literal(LiteralKind::Integer, _)
+    ));
     assert_eq!(text(&file, &value.expression), "0x2a");
     assert_eq!(text(&file, &file.items[0]), "answer := 0x2a");
     assert_eq!(file.text.as_ref(), "answer := 0x2a\n");

@@ -38,10 +38,9 @@ impl<'a> Checker<'a> {
             };
             self.charge(members.len())?;
             for member in members.iter().rev() {
-                let Some((name, span, arguments)) = Self::provision_parts(member) else {
+                let Some((name, arguments)) = Self::provision_parts(member) else {
                     continue;
                 };
-                self.token(span, name)?;
                 let component = self.trait_named(name)?.0;
                 if !arguments.is_empty()
                     || component
@@ -67,13 +66,9 @@ impl<'a> Checker<'a> {
     ) -> Result<Vec<(&'a TypeDeclaration, &'a [Spanned<Argument>])>> {
         let mut provisions: Vec<(&'a TypeDeclaration, &'a [Spanned<Argument>])> = Vec::new();
         for member in members {
-            let Some((name, span, arguments)) = Self::provision_parts(member) else {
+            let Some((name, arguments)) = Self::provision_parts(member) else {
                 continue;
             };
-            self.token(span, name)?;
-            if let TypeMember::ProvisionApplied(applied) = &member.value {
-                self.child(member.span_id, applied.span_id)?;
-            }
             let root = self.trait_named(name)?.0;
             if root.parameters.as_ref().map_or(0, |p| p.value.len()) != arguments.len() {
                 return Err(SourceCheckError::Type);
@@ -116,9 +111,9 @@ impl<'a> Checker<'a> {
     /// `Add(MemorySizeResult)`.
     pub(super) fn provision_parts(
         member: &'a Spanned<TypeMember>,
-    ) -> Option<(&'a str, SpanId, &'a [Spanned<Argument>])> {
+    ) -> Option<(&'a str, &'a [Spanned<Argument>])> {
         match &member.value {
-            TypeMember::Provision(name) => Some((name.value.as_str(), name.span_id, &[])),
+            TypeMember::Provision(name) => Some((name.value.as_str(), &[])),
             TypeMember::ProvisionApplied(expression) => {
                 let Expr::Call { callee, arguments } = &expression.value else {
                     return None;
@@ -126,7 +121,7 @@ impl<'a> Checker<'a> {
                 let Expr::Name(name) = &callee.value else {
                     return None;
                 };
-                Some((name.as_str(), callee.span_id, arguments.value.as_slice()))
+                Some((name.as_str(), arguments.value.as_slice()))
             }
             _ => None,
         }
@@ -152,7 +147,7 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 if operator.is_none() {
-                    operator = self.infix_operator(candidate, trait_member.span_id)?;
+                    operator = self.infix_operator(candidate)?;
                 }
                 if let Some(result) = self.trait_result_argument(provided, candidate, arguments)? {
                     self.charge(1)?;

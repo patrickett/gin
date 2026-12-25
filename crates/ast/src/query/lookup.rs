@@ -72,7 +72,7 @@ impl<'syntax> Lookup<'syntax> {
         assert!(u32::try_from(file.text.len()).is_ok());
         let node = SyntaxNode {
             kind: Kind::File,
-            span: Span::new(0, file.text.len()),
+            span: Span::new(0, file.end_offset()),
         };
         let end_touch = file
             .text
@@ -110,7 +110,7 @@ impl<'syntax> Lookup<'syntax> {
         assert!(id.is_valid());
         let span = self.file.span_table.get(id);
         let enclosing = self.records[parent].node.span;
-        assert!(self.file.text.get(span.to_range()).is_some());
+        assert!(!self.file.is_written() || self.file.text.get(span.to_range()).is_some());
         assert!(enclosing.start() <= span.start());
         assert!(span.end() <= enclosing.end());
         // End-touching ancestors must be visited even when they cannot themselves
@@ -198,7 +198,7 @@ impl<'syntax> Lookup<'syntax> {
                 } => {
                     self.add(index, Kind::AttributeHash, *hash);
                     self.add(index, Kind::InfixKeyword, *keyword);
-                    self.add(index, Kind::InfixOperator, *operator);
+                    self.add(index, Kind::InfixOperator, operator.span_id);
                 }
                 crate::FieldAttribute::Inline { hash, keyword } => {
                     self.add(index, Kind::AttributeHash, *hash);
@@ -244,6 +244,9 @@ impl<'syntax> Lookup<'syntax> {
                 crate::MatchPattern::Else { .. } => {}
             },
             Kind::VariantPattern(pattern) => {
+                if let Some(qualifier) = &pattern.qualifier {
+                    self.expression(index, qualifier);
+                }
                 self.name(index, &pattern.constructor);
                 if let Some(fields) = &pattern.fields {
                     self.add(
@@ -407,7 +410,8 @@ impl<'syntax> Lookup<'syntax> {
                 TypeMember::Binding(binding) => {
                     self.add(index, Kind::Binding(binding), member.span_id);
                 }
-                TypeMember::Provision(_) | TypeMember::Error => {}
+                TypeMember::Provision(name) => self.name(index, name),
+                TypeMember::Error => {}
                 TypeMember::ProvisionApplied(expression) => self.expression(index, expression),
             },
             Kind::Name(_)
@@ -617,6 +621,11 @@ impl<'syntax> Lookup<'syntax> {
             Expr::Match(case) => self.add(index, Kind::Match(case), expression.span_id),
             Expr::IsTest(test) => {
                 self.expression(index, &test.subject);
+                self.add(
+                    index,
+                    Kind::MatchPattern(&test.pattern),
+                    test.pattern.span_id,
+                );
             }
             Expr::Conditional(case) => {
                 self.add(index, Kind::Conditional(case), expression.span_id);
@@ -636,7 +645,7 @@ impl<'syntax> Lookup<'syntax> {
                     self.add(index, Kind::Annotation(result), result.span_id);
                 }
             }
-            Expr::Literal(_) | Expr::Hole | Expr::Missing => {}
+            Expr::Literal(..) | Expr::Hole | Expr::Missing => {}
         }
     }
 
@@ -682,6 +691,11 @@ impl<'syntax> Lookup<'syntax> {
             }
             Statement::WhenIs(when) => {
                 self.expression(index, &when.subject);
+                self.add(
+                    index,
+                    Kind::MatchPattern(&when.pattern),
+                    when.pattern.span_id,
+                );
                 let else_block = when.else_branch.iter().map(|branch| &branch.block);
                 for block in std::iter::once(&when.then_block).chain(else_block) {
                     for statement in &block.value.statements {

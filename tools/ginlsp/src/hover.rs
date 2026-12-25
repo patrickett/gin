@@ -318,7 +318,7 @@ fn in_comment(syntax: &SourceFile, offset: usize) -> bool {
 fn in_string(syntax: &SourceFile, offset: usize) -> bool {
     syntax.node_at_offset(offset).is_some_and(|found| {
         std::iter::once(found.node).chain(found.ancestors).any(|node| {
-            matches!(node.kind, SyntaxNodeKind::Expression(e) if matches!(e.value(), Expr::Literal(LiteralKind::String)))
+            matches!(node.kind, SyntaxNodeKind::Expression(e) if matches!(e.value(), Expr::Literal(LiteralKind::String, _)))
                 && node.span.start() < offset
                 && offset < node.span.end()
         })
