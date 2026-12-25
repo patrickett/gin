@@ -21,6 +21,7 @@ fn analysis(flaws: Vec<Flaw>, warnings: Vec<Flaw>) -> Analysis {
             file: "root".into(),
             source: Arc::from(""),
             decls: Vec::new(),
+            names: Vec::new(),
             flaws,
             warnings,
             module: None,

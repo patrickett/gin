@@ -1,5 +1,6 @@
 //! Checking a source text or a package into structured flaws, warnings and holes.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use typecheck::{
 };
 
 use crate::flaw::{Flaw, Located, construct_at, fact_json, fact_text, from_diagnostic, param_json};
-use crate::source::{Decl, ParamInfo, declarations};
+use crate::source::{Decl, ParamInfo, declarations, written_names};
 
 pub use package::blank_source_range;
 
@@ -24,6 +25,8 @@ pub struct Checked {
     pub file: String,
     pub source: Arc<str>,
     pub decls: Vec<Decl>,
+    /// Beside each declaration, the names written in it.
+    pub names: Vec<BTreeSet<String>>,
     pub flaws: Vec<Flaw>,
     pub warnings: Vec<Flaw>,
     /// Present only when the whole text checked.
@@ -135,6 +138,7 @@ pub fn check_text(file: &str, text: &str) -> Checked {
                 file: file.to_owned(),
                 source,
                 decls: Vec::new(),
+                names: Vec::new(),
                 flaws,
                 warnings: Vec::new(),
                 module: None,
@@ -143,6 +147,7 @@ pub fn check_text(file: &str, text: &str) -> Checked {
         }
     };
     let decls = declarations(&parsed);
+    let names = written_names(&parsed, &decls);
     let recovery = package::check_recovering(
         "main",
         std::slice::from_ref(&parsed),
@@ -186,6 +191,7 @@ pub fn check_text(file: &str, text: &str) -> Checked {
         file: file.to_owned(),
         source,
         decls,
+        names,
         flaws,
         warnings,
         module,
@@ -219,6 +225,7 @@ fn checked_of(name: &str, flaws: Vec<Flaw>, warnings: Vec<Flaw>, holes: Vec<Hole
         file: name.to_owned(),
         source: Arc::from(""),
         decls: Vec::new(),
+        names: Vec::new(),
         flaws,
         warnings,
         module: None,

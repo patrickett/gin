@@ -408,6 +408,18 @@ fn the_image_shows_what_uses_what_and_what_a_change_would_affect() {
 }
 
 #[test]
+fn a_type_uses_the_names_in_its_tree_and_not_the_words_of_its_comments() {
+    let r = session(&[
+        declare("base() in 0 to 9: return 5\n#unrestricted\nDigit is in 0 to 9\n"),
+        declare("#unrestricted\nPoint has\n    x Digit\n    -- no base here\n    y Digit\n"),
+        json!({"id":"m","op":"$image"}),
+    ]);
+    let definitions = r[2]["data"]["definitions"].as_array().unwrap();
+    let point = definitions.iter().find(|d| d["name"] == "Point").unwrap();
+    assert_eq!(point["uses"], json!([{"key":"type Digit","via":"text"}]));
+}
+
+#[test]
 fn derived_state_is_kept_for_definitions_a_declare_did_not_touch() {
     let r = session(&[
         declare("base() in 0 to 9: return 4\n"),
