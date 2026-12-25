@@ -258,9 +258,7 @@ fn supports_bare_returns_holes_and_eof_without_a_final_newline() {
 
 #[test]
 fn parses_real_operator_fixture_functions_without_the_old_ast() {
-    let fixture = include_str!(
-        "../../test-fixtures/fixtures/ordinary_integer_literal_infix_declarations.gin"
-    );
+    let fixture = include_str!("fixtures/ordinary_integer_literal_infix_declarations.gin");
     let start = fixture
         .find("add(a Word, b Word) Word: return b\n")
         .unwrap();

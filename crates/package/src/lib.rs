@@ -6,7 +6,9 @@
 //! ready for `typecheck::check_module_files`.
 
 mod check;
+mod diagnose;
 mod graph;
+mod limits;
 mod recover;
 
 use std::collections::BTreeMap;
@@ -19,7 +21,11 @@ use diagnostic::Diagnostic;
 use flask::{DependencyKind, FlaskConfig, MANIFEST_NAME};
 
 pub use check::{CheckedPackage, FlawKind, ModuleFlaw, PackageError, PackageReport};
+pub use diagnose::{
+    fact_claim, failure_details, failure_diagnostic, failure_message, note_code, note_diagnostic,
+};
 pub use graph::{GraphError, GraphLimits, PackageGraph};
+pub use limits::{file_limits, package_limits};
 pub use recover::{
     DeclRange, ModuleRecovery, REMOVALS_MODULE_MAX, REMOVALS_PACKAGE_MAX, Recovered, Removal,
     blank_source_range, check_recovering, declaration_ranges,
@@ -92,7 +98,7 @@ pub enum LoadError {
 pub enum DependencyRoot {
     /// A package in this directory.
     Path(PathBuf),
-    /// A kind this loader does not resolve (`"registry"` or `"git"`).
+    /// A kind this loader does not resolve (`"registry"`).
     Unsupported(&'static str),
 }
 
@@ -163,9 +169,6 @@ impl Package {
                 let root = match &dependency.kind {
                     DependencyKind::Path { path } => DependencyRoot::Path(root.join(path)),
                     DependencyKind::Version { .. } => DependencyRoot::Unsupported("registry"),
-                    DependencyKind::Git { .. } => DependencyRoot::Unsupported("git"),
-                    // A kind added later is unsupported until this loader learns it.
-                    _ => DependencyRoot::Unsupported("unknown"),
                 };
                 (name.clone(), root)
             })
@@ -203,6 +206,11 @@ impl Package {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The manifest's target or else the host.
+    pub fn triple(&self) -> &flask::Triple {
+        &self.target
     }
 
     /// What a check of this package reads as `#target` when no one says otherwise: the manifest's
@@ -346,50 +354,50 @@ fn plain_segment(segment: &str) -> bool {
     !segment.is_empty() && segment != "." && segment != ".." && !segment.contains(['/', '\\', '\0'])
 }
 
+/// Immediate `.gin` files of `directory`, sorted: the files of one folder module.
+pub fn source_files(directory: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    for entry in fs::read_dir(directory)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == SOURCE_EXTENSION) && path.is_file() {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
 /// Immediate `.gin` files of `directory`, sorted, with the file-count limit enforced.
 fn source_paths(
     directory: &Path,
     module: &str,
     limits: PackageLimits,
 ) -> Result<Vec<PathBuf>, LoadError> {
-    let read = |error: std::io::Error| LoadError::Read {
+    let paths = source_files(directory).map_err(|error| LoadError::Read {
         path: directory.to_owned(),
         message: error.to_string(),
-    };
-    let mut paths = Vec::new();
-    let mut folders = Vec::new();
-    for entry in fs::read_dir(directory).map_err(read)? {
-        let path = entry.map_err(read)?.path();
-        if path.is_dir() {
-            folders.push(path);
-            continue;
-        }
-        let is_source = path.extension().is_some_and(|ext| ext == SOURCE_EXTENSION);
-        if is_source && path.is_file() {
-            paths.push(path);
-            if paths.len() > limits.files_max as usize {
-                return Err(LoadError::TooManyFiles {
-                    module: module.to_owned(),
-                    count: paths.len(),
-                    max: limits.files_max,
-                });
-            }
-        }
+    })?;
+    if paths.len() > limits.files_max as usize {
+        return Err(LoadError::TooManyFiles {
+            module: module.to_owned(),
+            count: paths.len(),
+            max: limits.files_max,
+        });
     }
     if paths.is_empty() {
         return Err(LoadError::NoSourceFiles {
             module: module.to_owned(),
         });
     }
-    paths.sort();
     for file in &paths {
         let stem = file.file_stem();
-        if let Some(folder) = folders.iter().find(|folder| folder.file_name() == stem) {
+        let folder = directory.join(stem.expect("a source file has a name"));
+        if folder.is_dir() {
             let stem = stem.expect("a source file has a name").to_string_lossy();
             return Err(LoadError::FileAndFolder {
                 module: format!("{module}.{stem}"),
                 file: file.clone(),
-                folder: folder.clone(),
+                folder,
             });
         }
     }

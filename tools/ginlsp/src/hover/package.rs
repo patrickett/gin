@@ -10,8 +10,8 @@ use interpreter::Program;
 use serde_json::Value as Json;
 use typecheck::CheckedSourceModule;
 
-use super::{Card, Union, Written, declared, doc_comment, inspect_card, unions};
-use crate::analysis::package_root;
+use super::{Card, Union, Written, declared, inspect_card, unions};
+use crate::at::doc_comment;
 
 pub(super) struct PackageHover {
     program: Program,
@@ -52,8 +52,7 @@ impl FileSource {
 
     fn written(&self) -> Written<'_> {
         Written {
-            text: &self.syntax.text,
-            syntax: Some(&self.syntax),
+            syntax: &self.syntax,
             decls: &self.decls,
             unions: &self.unions,
         }
@@ -67,7 +66,7 @@ impl PackageHover {
         buffers: &BTreeMap<PathBuf, String>,
     ) -> Option<(Checked, Self)> {
         let path = Path::new(file);
-        let root = package_root(path)?;
+        let root = flask::FlaskConfig::package_root(path)?;
         let segments: Vec<_> = path
             .parent()?
             .strip_prefix(&root)
@@ -80,12 +79,7 @@ impl PackageHover {
         let package = package::Package::open(&root)
             .ok()?
             .with_overlay(Arc::new(overlay));
-        let defaults = typecheck::Limits::default();
-        let limits = typecheck::Limits {
-            work_max: defaults.work_max * 10,
-            target: package.target_triple(),
-            ..defaults
-        };
+        let limits = package::package_limits(package.target_triple());
         let report = package
             .check_at_collecting(&segments, Default::default(), limits.clone())
             .ok()?;
@@ -295,7 +289,7 @@ impl PackageHover {
                     file.and_then(|f| f.unions.iter().find(|u| u.name == name).map(|u| (f, u)));
                 let mut card = inspect_card(json);
                 if let Some((file, union)) = union.filter(|_| json["kind"] == "type") {
-                    card.definition = union.definition(&file.syntax.text);
+                    card.definition = union.definition(&file.syntax);
                 }
                 card
             });

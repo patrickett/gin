@@ -6,11 +6,13 @@
 
 pub mod actions;
 pub mod analysis;
+pub mod at;
 pub mod diagnostics;
 pub mod hover;
 pub mod navigate;
 pub mod paths;
 pub mod position;
+pub mod query;
 pub mod server;
 pub mod symbols;
 pub mod transport;

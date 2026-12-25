@@ -1,8 +1,7 @@
 use crate::FlaskConfig;
 use std::{
-    fs::File,
     io::Write,
-    ops::{Deref, DerefMut},
+    ops::Deref,
     path::{Path, PathBuf},
     sync::{Arc, RwLock},
 };
@@ -41,41 +40,7 @@ impl Deref for FlaskConfigReadGuard<'_> {
     }
 }
 
-#[derive(Debug)]
-pub struct FlaskConfigWriteGuard<'a> {
-    guard: std::sync::RwLockWriteGuard<'a, FlaskConfigHandleInner>,
-}
-
-impl Deref for FlaskConfigWriteGuard<'_> {
-    type Target = FlaskConfigHandleInner;
-
-    fn deref(&self) -> &Self::Target {
-        &self.guard
-    }
-}
-
-impl DerefMut for FlaskConfigWriteGuard<'_> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.guard
-    }
-}
-
 impl FlaskConfigHandle {
-    pub fn update_version(&self, expected: &str, next: &str) -> Result<(), ConfigError> {
-        semver::Version::parse(next).map_err(|e| {
-            ConfigError::Io(std::io::Error::new(std::io::ErrorKind::InvalidInput, e))
-        })?;
-        if self.read().config.version != expected {
-            return Err(ConfigError::Io(std::io::Error::other(
-                "manifest version changed during compilation",
-            )));
-        }
-        let (path, raw, _) = self.read_unmodified_config()?;
-        let updated = crate::manifest::set_entry(&raw, "#settings", "version", next)
-            .map_err(|e| ConfigError::Io(std::io::Error::other(e)))?;
-        self.persist_update(&path, &raw, &updated)
-    }
-
     fn persist_update(&self, path: &Path, raw: &str, updated: &str) -> Result<(), ConfigError> {
         let next = FlaskConfig::parse_manifest(updated)
             .map_err(|e| ConfigError::Io(std::io::Error::other(e)))?;
@@ -95,7 +60,10 @@ impl FlaskConfigHandle {
             )));
         }
         tmp.persist(path).map_err(|e| ConfigError::Io(e.error))?;
-        self.write().config = next;
+        self.inner
+            .write()
+            .expect("FlaskConfig RwLock should not be poisoned")
+            .config = next;
         Ok(())
     }
 
@@ -120,15 +88,6 @@ impl FlaskConfigHandle {
         }
     }
 
-    pub fn write(&self) -> FlaskConfigWriteGuard<'_> {
-        FlaskConfigWriteGuard {
-            guard: self
-                .inner
-                .write()
-                .expect("FlaskConfig RwLock should not be poisoned"),
-        }
-    }
-
     pub fn source_dir(&self) -> PathBuf {
         self.inner
             .read()
@@ -137,47 +96,24 @@ impl FlaskConfigHandle {
             .clone()
     }
 
-    pub fn save(&self) -> Result<(), ConfigError> {
-        let config = self.read().config.clone();
-        let manifest = config
-            .format_manifest()
-            .map_err(|e| ConfigError::Io(std::io::Error::other(e)))?;
-        let path = FlaskConfig::manifest_path(&self.source_dir());
-        if path.exists() {
-            let raw = std::fs::read_to_string(&path).map_err(ConfigError::Io)?;
-            return self.persist_update(&path, &raw, &manifest);
-        }
-        let mut file = File::create(path).map_err(ConfigError::Io)?;
-        file.write_all(manifest.as_bytes())
-            .map_err(ConfigError::Io)?;
-        Ok(())
-    }
-
-    fn read_unmodified_config(&self) -> Result<(PathBuf, String, FlaskConfig), ConfigError> {
+    fn read_unmodified_config(&self) -> Result<(PathBuf, String), ConfigError> {
         let path = FlaskConfig::manifest_path(&self.source_dir());
         let raw = std::fs::read_to_string(&path).map_err(ConfigError::Io)?;
         let current = FlaskConfig::parse_manifest(&raw)
             .map_err(|e| ConfigError::Io(std::io::Error::other(e)))?;
-        if serde_json::to_value(&current).unwrap()
-            != serde_json::to_value(&self.read().config).unwrap()
-        {
+        if current != self.read().config {
             return Err(ConfigError::Io(std::io::Error::other(
                 "manifest changed during operation",
             )));
         }
-        Ok((path, raw, current))
+        Ok((path, raw))
     }
 
     pub fn update_minimums(
         &self,
         requirements: &std::collections::BTreeMap<String, crate::MinimumRequirement>,
     ) -> Result<(), ConfigError> {
-        let (path, raw, current) = self.read_unmodified_config()?;
-        if !current.minimum_version_selection {
-            return Err(ConfigError::Io(std::io::Error::other(
-                "minimum edits require mod.flask",
-            )));
-        }
+        let (path, raw) = self.read_unmodified_config()?;
         let mut updated = raw.clone();
         for (alias, requirement) in requirements {
             requirement
@@ -195,7 +131,7 @@ impl FlaskConfigHandle {
     }
 
     pub fn add_path(&self, alias: &str, dependency: &str) -> Result<(), ConfigError> {
-        let (path, raw, _) = self.read_unmodified_config()?;
+        let (path, raw) = self.read_unmodified_config()?;
         let value = serde_json::to_string(dependency).expect("strings serialize");
         let updated = crate::manifest::set_entry(&raw, "#dependencies", alias, &value)
             .map_err(|e| ConfigError::Io(std::io::Error::other(e)))?;

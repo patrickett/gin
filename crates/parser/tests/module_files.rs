@@ -4,7 +4,7 @@ use parser::{
     parse_strict_file,
 };
 
-const TEXT: &str = "Small is in 0 to 255\nidentity(value own Small) Small: value\n";
+const TEXT: &str = "Small is in 0 to 255\nidentity(value Small) Small: value\n";
 
 #[test]
 fn file_zero_parses_identically_to_plain_parsing() {

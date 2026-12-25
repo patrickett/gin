@@ -202,13 +202,13 @@ fn a_mut_parameter_comes_back_in_the_outcome() {
 
 #[test]
 fn a_generic_function_runs_with_the_types_it_is_applied_to() {
-    use interpreter::RtType;
+    use interpreter::ConcreteType;
     let source =
         "#unrestricted\nWord has value in 0 to 255\n\nid(element, x element) element: return x\n";
     let source = source.to_owned();
     with_big_stack(move || {
         let program = Program::from_source(&source).unwrap();
-        let word = RtType::Nominal {
+        let word = ConcreteType::Nominal {
             home: "main".into(),
             name: "Word".into(),
             args: vec![],

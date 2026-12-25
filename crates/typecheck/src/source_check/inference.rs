@@ -232,6 +232,7 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Malformed);
         }
         let mut actual = values.split_off(values.len() - expressions.len());
+        self.give_arguments(&expressions, &passing, &actual)?;
         let mut measured = false;
         // Arguments first: they are what the call is given.
         for (position, ((argument, template), value)) in expressions.iter().zip(&actual).enumerate()
@@ -323,7 +324,8 @@ impl<'a> Checker<'a> {
             );
             return Err(self.explain(SourceCheckError::Type, detail));
         }
-        let value = self.apply_outcomes(&interface.summaries, &actual, &types)?;
+        let value =
+            self.apply_call_outcomes(expression.span_id, &interface.summaries, &actual, &types)?;
         self.apply_effects(
             interface.effects.as_deref(),
             &expressions,

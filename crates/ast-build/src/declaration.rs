@@ -272,7 +272,6 @@ fn parameters(writer: &mut Writer, parameters: &[Param]) -> Spanned<Vec<Spanned<
                             writer.token(match convention {
                                 Convention::Ref => "ref",
                                 Convention::Mut => "mut",
-                                Convention::Own => "own",
                                 Convention::End => "end",
                             });
                             convention
@@ -653,6 +652,7 @@ impl Source {
     pub fn tree(&self) -> SourceFile {
         SourceFile {
             text: "".into(),
+            tokens: Vec::new(),
             symbols: ast::FileSymbols::default(),
             ..self.written()
         }

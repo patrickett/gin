@@ -9,18 +9,41 @@ use std::collections::HashSet;
 use ast::{SourceFile, TypeBody, TypeMember};
 use lexer::TokenKind as K;
 
-use crate::scan::{Tok, scan};
 use crate::wrap::{self, Cell};
 use crate::{Align, Options};
 
 /// Columns per nesting level. `modules/` uses 4 throughout.
 pub const INDENT: usize = 4;
 
-struct Line {
+/// A token of the tree's source file, by byte range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Tok {
+    pub kind: K,
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Tok {
+    pub fn text<'a>(&self, source: &'a str) -> &'a str {
+        &source[self.start..self.end]
+    }
+
+    pub fn is_comment(&self) -> bool {
+        is_comment(self.kind)
+    }
+}
+
+pub(crate) fn is_comment(kind: K) -> bool {
+    matches!(kind, K::Comment | K::DocComment | K::ModuleDocComment)
+}
+
+pub(crate) struct Line {
+    /// Byte offset where the line begins.
+    pub start: usize,
     /// Original indentation in columns (a tab counts 4, as in the parser's layout).
-    column: usize,
+    pub column: usize,
     /// Code and comment tokens of this line; no `Newline`.
-    tokens: Vec<Tok>,
+    pub tokens: Vec<Tok>,
 }
 
 impl Line {
@@ -33,31 +56,48 @@ impl Line {
     }
 }
 
-fn split_lines(source: &str, tokens: &[Tok]) -> Vec<Line> {
+pub(crate) fn tokens_of(file: &SourceFile) -> Vec<Tok> {
+    file.tokens
+        .iter()
+        .map(|token| Tok {
+            kind: token.kind,
+            start: token.span.start(),
+            end: token.span.end(),
+        })
+        .collect()
+}
+
+pub(crate) fn split_lines(file: &SourceFile, tokens: &[Tok]) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut current: Vec<Tok> = Vec::new();
+    let mut line_start = 0;
     for token in tokens {
         if token.kind == K::Newline {
-            lines.push(finish(source, std::mem::take(&mut current)));
+            lines.push(finish(file, line_start, std::mem::take(&mut current)));
+            line_start = token.end;
         } else {
             current.push(*token);
         }
     }
     if !current.is_empty() {
-        lines.push(finish(source, current));
+        lines.push(finish(file, line_start, current));
     }
     lines
 }
 
-fn finish(source: &str, tokens: Vec<Tok>) -> Line {
+/// A line that starts at byte `line_start`: only blanks lie between that and its first token.
+fn finish(file: &SourceFile, line_start: usize, tokens: Vec<Tok>) -> Line {
     let column = tokens.first().map_or(0, |first| {
-        let line_start = source[..first.start].rfind('\n').map_or(0, |at| at + 1);
-        source[line_start..first.start]
+        file.text_of(ast::Span::new(line_start, first.start))
             .bytes()
             .map(|byte| if byte == b'\t' { 4 } else { 1 })
             .sum()
     });
-    Line { column, tokens }
+    Line {
+        start: line_start,
+        column,
+        tokens,
+    }
 }
 
 /// Maps original line columns to canonical ones: a line deeper than the nearest enclosing line
@@ -165,6 +205,9 @@ fn space_before(tokens: &[Tok], index: usize) -> bool {
     }
     if matches!(prev.kind, K::ParenOpen | K::BracketOpen | K::Dot) {
         return false;
+    }
+    if prev.kind == K::Comma && next.kind == K::Infer {
+        return true;
     }
     if as_written(prev.kind) || as_written(next.kind) {
         return !adjacent;
@@ -377,8 +420,8 @@ fn align_branches(lines: &[Line], placed: &mut [usize], built: &[Option<Vec<Cell
 
 /// Print `source`, which must use `\n` line endings and parse to `file`.
 pub fn print(source: &str, file: &SourceFile, options: Options) -> String {
-    let tokens = scan(source);
-    let lines = split_lines(source, &tokens);
+    let tokens = tokens_of(file);
+    let lines = split_lines(file, &tokens);
     let fields = field_lines(file);
     let mut indents = Indents::new();
     // New indentation of every line, decided in order because it depends on the lines above.

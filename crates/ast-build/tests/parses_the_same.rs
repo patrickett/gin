@@ -12,7 +12,7 @@ fn same(source: &Source) {
     let parsed = parser::parse_strict(&built.text)
         .unwrap_or_else(|flaws| panic!("{}\n{flaws:?}", built.text));
     assert!(
-        outline(&built) == outline(&parsed),
+        outline(&built) == outline(&parsed) && built.tokens == parsed.tokens,
         "{}\nbuilt {}\nparsed {}",
         built.text,
         outline(&built),
@@ -178,7 +178,7 @@ fn cases_and_loops() {
 fn nested_patterns_and_results_of_several_cases() {
     let n = || name("c").dot("n");
     let arms = [
-        on("Value").with("_").then(0),
+        on("Value").passing_the_rest().then(0),
         on("Flaw")
             .with_field("c", "code")
             .with_field(on("Deep").with(on("Low")), "error")

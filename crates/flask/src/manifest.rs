@@ -37,7 +37,6 @@ impl FlaskConfig {
             return Err(ManifestError::new(1, "manifest exceeds 1 MiB"));
         }
         let mut config = Self::new(String::new(), String::new());
-        config.minimum_version_selection = true;
         let mut section = None;
         let mut sections = HashSet::new();
         let mut keys = HashSet::new();
@@ -111,11 +110,7 @@ impl FlaskConfig {
             }
             "description" => self.description = Some(manifest_string(value)?),
             "repository" => self.repository = Some(manifest_string(value)?),
-            "bugs" => {
-                self.bugs = Some(crate::config::BugInfo {
-                    url: Some(manifest_string(value)?),
-                })
-            }
+            "bugs" => self.bugs = Some(manifest_string(value)?),
             "authors" => {
                 self.authors = manifest_strings(value)?
                     .into_iter()
@@ -149,46 +144,6 @@ impl FlaskConfig {
         self.dependencies
             .insert(alias.to_owned(), Dependency::new(kind));
         Ok(())
-    }
-
-    pub fn format_manifest(&self) -> Result<String, ManifestError> {
-        let quote = |value: &str| serde_json::to_string(value).expect("strings serialize");
-        let mut raw = format!(
-            "#settings\nmodule: {}\nversion: {}\n",
-            quote(&self.name),
-            self.version
-        );
-        if let Some(target) = &self.target {
-            raw.push_str(&format!("target: {}\n", quote(target)));
-        }
-        if let Some(description) = &self.description {
-            raw.push_str(&format!("description: {}\n", quote(description)));
-        }
-        let metadata = serde_json::to_value(self).expect("configuration serializes");
-        for key in ["authors", "repository", "keywords", "license", "funding"] {
-            let value = &metadata[key];
-            if !value.is_null()
-                && !(key == "authors" && value.as_array().is_some_and(Vec::is_empty))
-            {
-                raw.push_str(&format!("{key}: {value}\n"));
-            }
-        }
-        if let Some(url) = self.bugs.as_ref().and_then(|bugs| bugs.url.as_ref()) {
-            raw.push_str(&format!("bugs: {}\n", quote(url)));
-        }
-        raw.push_str("\n#dependencies\n");
-        let mut dependencies: Vec<_> = self.dependencies.iter().collect();
-        dependencies.sort_by_key(|(alias, _)| *alias);
-        for (alias, dependency) in dependencies {
-            let value = match &dependency.kind {
-                DependencyKind::Version { version } => version.clone(),
-                DependencyKind::Path { path } => quote(path),
-                _ => return Err(ManifestError::new(1, "unsupported dependency kind")),
-            };
-            raw.push_str(&format!("{alias}: {value}\n"));
-        }
-        Self::parse_manifest(&raw)?;
-        Ok(raw)
     }
 
     pub fn manifest_path(root: &Path) -> PathBuf {

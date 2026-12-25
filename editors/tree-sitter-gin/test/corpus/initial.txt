@@ -546,7 +546,7 @@ List(x, length PointerSize: ?, capacity PointerSize: ?, storage StorageIdentity:
 ownership modifiers and expressions
 ================================================================================
 
-drop(value own Entity): return value
+drop(value Entity): return value
 inspect(value ref Entity, output mut Entity): return update(value, output)
 main: drop(value)
 

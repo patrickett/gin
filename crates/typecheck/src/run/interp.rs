@@ -23,7 +23,8 @@ use std::sync::Arc;
 
 use i256::I256;
 
-use super::{Error, Modules, RtType, Source, Tag, Value};
+use super::{Error, Modules, Source, Tag, Value};
+use crate::ConcreteType;
 use crate::source_check::{
     CheckedSourceBody, CheckedSourceBodyKind as Kind, CheckedSourceModule, MatchRegion, SourceType,
     apply, compare, regions, wrap_into,
@@ -70,7 +71,7 @@ struct Frame<'p, S: Source<'p>> {
     name: &'p str,
     body: &'p CheckedSourceBody,
     arguments: Vec<Value<S::Tag>>,
-    env: Rc<Vec<RtType>>,
+    env: Rc<Vec<ConcreteType>>,
     values: Vec<Option<Value<S::Tag>>>,
     /// For a `Call` node: the `mut` parameters after the call.
     outs: Vec<Option<Vec<Value<S::Tag>>>>,
@@ -118,7 +119,7 @@ impl<'p> Interpreter<'p, Modules<'p>> {
     pub fn call(
         &mut self,
         name: &str,
-        types: &[RtType],
+        types: &[ConcreteType],
         arguments: &[Value],
     ) -> Result<Outcome, Error> {
         let (root, module) = self.source.root();
@@ -174,7 +175,7 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
         at: S::At,
         name: &'p str,
         body: &'p CheckedSourceBody,
-        types: Vec<RtType>,
+        types: Vec<ConcreteType>,
         arguments: Vec<Value<S::Tag>>,
     ) -> Frame<'p, S> {
         let count = body.expressions.len();
@@ -206,7 +207,7 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
     pub fn invoke(
         &mut self,
         at: S::At,
-        mut types: Vec<RtType>,
+        mut types: Vec<ConcreteType>,
         arguments: Vec<Value<S::Tag>>,
     ) -> Result<Outcome<S::Tag>, Error> {
         let Some(function) = self.source.info(at) else {
@@ -226,13 +227,15 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
         }
         for length in &body.lengths {
             let number = length.value(|index| match types.get(index as usize) {
-                Some(RtType::Integer(SourceType::Integer { lower, upper })) if lower == upper => {
+                Some(ConcreteType::Integer(SourceType::Integer { lower, upper }))
+                    if lower == upper =>
+                {
                     Some(*lower)
                 }
                 _ => None,
             });
-            types.push(number.map_or(RtType::Unit, |number| {
-                RtType::Integer(SourceType::Integer {
+            types.push(number.map_or(ConcreteType::Unit, |number| {
+                ConcreteType::Integer(SourceType::Integer {
                     lower: number,
                     upper: number,
                 })
@@ -374,7 +377,7 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
     /// The number the type parameter `generic` of the running function stands for.
     fn number(frame: &Frame<'p, S>, node: u32, generic: u32) -> Result<I256, Error> {
         match frame.env.get(generic as usize) {
-            Some(RtType::Integer(SourceType::Integer { lower, upper })) if lower == upper => {
+            Some(ConcreteType::Integer(SourceType::Integer { lower, upper })) if lower == upper => {
                 Ok(*lower)
             }
             _ => Err(Self::inconsistent(
@@ -702,7 +705,7 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                 let found = given.and_then(|given| self.source.bound_method(given, method));
                 let Some((provider, implicit)) = found else {
                     return Err(Error::BoundNotSatisfied {
-                        ty: given.map_or("?".to_owned(), RtType::spell),
+                        ty: given.map_or("?".to_owned(), ConcreteType::spell),
                         method: method.clone(),
                     });
                 };

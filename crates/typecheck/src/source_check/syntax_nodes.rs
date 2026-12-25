@@ -42,6 +42,7 @@ pub(super) fn read(nodes: &[Node], slot: u32) -> Option<SourceFile> {
     }
     Some(SourceFile {
         text: Arc::from(""),
+        tokens: Vec::new(),
         span_table: reader.places,
         items: vec![declaration.map(|declaration| Item::Type(Box::new(declaration)))],
         comments: Vec::new(),
@@ -320,7 +321,7 @@ structs! {
     MatchArm { pattern, guard, then_keyword, body }
     Guard { and_keyword, condition }
     VariantPattern { qualifier, dot, constructor, fields }
-    PatternFields { open, binders, selectors, nested, close }
+    PatternFields { open, binders, selectors, nested, rest, close }
     ArrayExpression { open, elements, labels, separators, length, close }
     ArrayLength { separator, value }
     SequenceExpression { delimiters, elements, separators }
@@ -338,9 +339,9 @@ enums! {
         2 Inline { hash, keyword },
         3 Unchecked { hash, keyword },
     }
-    BindingConvention { 1 Own, 2 End }
-    Convention { 1 Ref, 2 Mut, 3 Own, 4 End }
-    TypePrefixKind { 1 Ref, 2 Mut, 3 Own }
+    BindingConvention { 1 End }
+    Convention { 1 Ref, 2 Mut, 3 End }
+    TypePrefixKind { 1 Ref, 2 Mut }
     BindingOperator { 1 Colon, 2 ColonEquals }
     Annotation {
         1 Expression(root),

@@ -22,7 +22,7 @@ fn check(body: &str) -> Result<(), (SourceCheckError, String)> {
 
 #[test]
 fn the_last_line_takes_the_value_apart_too() {
-    check("end(t Token):\n    t is Token(_)\n").unwrap();
+    check("end(t Token):\n    t is Token(...)\n").unwrap();
     check("end(t Token):\n    t is Token(n)\n    return\n").unwrap();
     check("end(d Done):\n    d is Done\n").unwrap();
 }
@@ -41,7 +41,7 @@ fn a_case_with_fields_names_them_or_drops_them() {
     let (error, detail) = check("end(t Token):\n    t is Token\n").unwrap_err();
     assert_eq!(error, SourceCheckError::Unconsumed);
     assert!(detail.contains("`Token(n)`"), "{detail}");
-    assert!(detail.contains("`Token(_)`"), "{detail}");
+    assert!(detail.contains("`Token(...)`"), "{detail}");
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn a_bare_part_beside_a_labelled_one_names_its_field() {
     let pair = "Pair has\n    left Byte\n    right S\n";
     let check_pair = |body: &str| check(&format!("{pair}{body}"));
     let (error, detail) =
-        check_pair("get(p Pair) Byte:\n    p is Pair(a, _: right)\n    a\n").unwrap_err();
+        check_pair("get(p Pair) Byte:\n    p is Pair(a, ...)\n    a\n").unwrap_err();
     assert_eq!(error, SourceCheckError::Type);
     assert!(
         detail.contains("`a` is no field of `Pair`, which has left, right"),
@@ -72,7 +72,7 @@ fn a_bare_part_beside_a_labelled_one_names_its_field() {
     );
     assert!(detail.contains("`a: field`"), "{detail}");
     let (_, detail) =
-        check_pair("get(p Pair) Byte:\n    p is Pair(a: middle, _: right)\n    a\n").unwrap_err();
+        check_pair("get(p Pair) Byte:\n    p is Pair(a: middle, ...)\n    a\n").unwrap_err();
     assert!(
         detail.contains("`middle` is no field of `Pair`"),
         "{detail}"
@@ -81,8 +81,8 @@ fn a_bare_part_beside_a_labelled_one_names_its_field() {
     assert!(detail.contains("`Pair` has left, right"), "{detail}");
     // The field written first, where the new name goes, says to swap them, here and in an arm.
     for body in [
-        "get(p Pair) Byte:\n    p is Pair(left: a, _: right)\n    a\n",
-        "get(p Pair) Byte: when p is\n    Pair(left: a, _: right) then a\n",
+        "get(p Pair) Byte:\n    p is Pair(left: a, ...)\n    a\n",
+        "get(p Pair) Byte: when p is\n    Pair(left: a, ...) then a\n",
     ] {
         let (error, detail) = check_pair(body).unwrap_err();
         assert_eq!(error, SourceCheckError::Type);
@@ -91,7 +91,16 @@ fn a_bare_part_beside_a_labelled_one_names_its_field() {
             "{detail}"
         );
     }
-    check_pair("get(p Pair) Byte:\n    p is Pair(a: left, _: right)\n    a\n").unwrap();
-    check_pair("get(p Pair) Byte:\n    p is Pair(left, _: right)\n    left\n").unwrap();
-    check_pair("get(p Pair) Byte:\n    p is Pair(a, _)\n    a\n").unwrap();
+    check_pair("get(p Pair) Byte:\n    p is Pair(a: left, ...)\n    a\n").unwrap();
+    check_pair("get(p Pair) Byte:\n    p is Pair(left, ...)\n    left\n").unwrap();
+    check_pair("get(p Pair) Byte:\n    p is Pair(a: left, ...)\n    a\n").unwrap();
+}
+
+#[test]
+fn a_pattern_ending_in_a_rest_marker_takes_fields_by_name() {
+    let pair = "#unrestricted\nFlag is in 0 to 1\nPair has\n    left Byte\n    right Flag\n\n";
+    check(&format!(
+        "{pair}get(p Pair) Flag:\n    p is Pair(right, ...)\n    right\n"
+    ))
+    .unwrap();
 }

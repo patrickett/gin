@@ -1,11 +1,29 @@
 use ast::{
-    DeclarationKind, DomainBase, DomainKeyword, Expr, Item, RefinementPredicate, SourceFile,
-    SyntaxNodeKind, TypeBody, TypeDomain,
+    DomainBase, Expr, Item, RefinementPredicate, SourceFile, SyntaxNodeKind, TypeBody, TypeDomain,
 };
 
-const INT: &str = include_str!("../../test-fixtures/fixtures/int_prelude.gin");
-const BYTE: &str = include_str!("../../test-fixtures/fixtures/byte_prelude.gin");
-const HEAP: &str = include_str!("../../test-fixtures/fixtures/box_storage_heap_backend.gin");
+const INT: &str = include_str!("fixtures/int_prelude.gin");
+const BYTE: &str = include_str!("fixtures/byte_prelude.gin");
+const HEAP: &str = include_str!("fixtures/box_storage_heap_backend.gin");
+
+/// Names of the bindings and types whose source contains `span`, outermost first.
+fn owners(file: &ast::SourceFile, span: ast::Span) -> Vec<&str> {
+    file.syntax_nodes()
+        .into_iter()
+        .filter(|(node, _)| node.span.start() <= span.start() && span.end() <= node.span.end())
+        .filter_map(|(node, _)| match node.kind {
+            SyntaxNodeKind::Binding(binding) => Some(binding.name.value.as_str()),
+            SyntaxNodeKind::TypeDeclaration(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn assert_written(file: &ast::SourceFile, span: ast::SpanId, text: &str, start: usize) {
+    let span = file.span_table.get(span);
+    assert_eq!(span.extract(&file.text), text);
+    assert_eq!(span.start(), start);
+}
 
 fn domain(file: &SourceFile) -> &TypeDomain {
     let Item::Type(declaration) = &file.items[0].value else {
@@ -48,25 +66,38 @@ fn check_range<'a>(file: &'a SourceFile, lower_text: &str, upper_text: &str) -> 
 
 fn check_queries(file: &SourceFile, name: &str) {
     let source = file.text.as_ref();
-    for (word, keyword) in [
-        ("in", DomainKeyword::In),
-        ("to", DomainKeyword::To),
-        ("and", DomainKeyword::And),
+    let domain = domain(file);
+    let DomainBase::Range { to_keyword, .. } = &domain.base.value else {
+        panic!("written range");
+    };
+    let joiners = domain.refinements.iter().map(|clause| clause.value.joiner);
+    for (word, keywords) in [
+        ("in", vec![domain.in_keyword.unwrap()]),
+        ("to", vec![*to_keyword]),
+        ("and", joiners.collect()),
     ] {
-        for (offset, _) in source.match_indices(&format!(" {word} ")) {
-            let hit = file.node_at_offset(offset + 1).unwrap();
-            assert!(
-                matches!(hit.node.kind, SyntaxNodeKind::DomainKeyword(found) if found == keyword)
-            );
-            assert_eq!(hit.node.span.extract(source), word);
-            assert_eq!(hit.declarations[0].name, name);
+        let offsets: Vec<_> = source
+            .match_indices(&format!(" {word} "))
+            .map(|(offset, _)| offset + 1)
+            .collect();
+        assert_eq!(offsets.len(), keywords.len());
+        for (keyword, offset) in keywords.into_iter().zip(offsets) {
+            assert_written(file, keyword, word, offset);
+            assert_eq!(owners(file, file.span_table.get(keyword)), [name]);
         }
     }
-    let entry = file.declaration_outline().next().unwrap();
-    assert_eq!(entry.kind, DeclarationKind::Type);
-    assert_eq!(entry.name, name);
-    assert_eq!(entry.name_span.extract(source), name);
-    assert_eq!(entry.span.extract(source), source.lines().next().unwrap());
+    let item = &file.items[0];
+    let Item::Type(declaration) = &item.value else {
+        panic!("type item first");
+    };
+    assert_eq!(declaration.name.value, name);
+    assert_written(
+        file,
+        declaration.name.span_id,
+        name,
+        source.find(name).unwrap(),
+    );
+    assert_written(file, item.span_id, source.lines().next().unwrap(), 0);
 }
 
 #[test]
@@ -94,9 +125,11 @@ fn original_signed_int_declaration_keeps_sign_separate_from_digits() {
         "9223372036854775808"
     );
     assert!(matches!(operand.value, Expr::Literal(..)));
-    let hit = file.node_at_offset(source.find('-').unwrap()).unwrap();
-    assert_eq!(hit.node.span.extract(source), "-");
-    assert_eq!(hit.declarations[0].name, "Int");
+    assert_written(&file, operator.span_id, "-", source.find('-').unwrap());
+    assert_eq!(
+        owners(&file, file.span_table.get(operator.span_id)),
+        ["Int"]
+    );
     check_queries(&file, "Int");
 }
 
@@ -107,17 +140,17 @@ fn complete_byte_prelude_keeps_domain_and_extension_outline() {
     assert_eq!(file.items.len(), 2);
     assert!(check_range(&file, "0", "255").refinements.is_empty());
     check_queries(&file, "Byte");
-    let outline: Vec<_> = file
-        .declaration_outline()
-        .map(|entry| (entry.name, entry.kind))
+    let types: Vec<_> = file
+        .items
+        .iter()
+        .map(|item| {
+            let Item::Type(declaration) = &item.value else {
+                panic!("only types");
+            };
+            declaration.name.value.as_str()
+        })
         .collect();
-    assert_eq!(
-        outline,
-        [
-            ("Byte", DeclarationKind::Type),
-            ("Byte", DeclarationKind::Type)
-        ]
-    );
+    assert_eq!(types, ["Byte", "Byte"]);
 }
 
 #[test]
@@ -167,7 +200,10 @@ fn original_mapped_address_retains_written_alignment_predicate() {
     assert_eq!(file.span_table.get(operator.span_id).extract(source), "%");
     assert_eq!(file.span_table.get(right.span_id).extract(source), "4096");
     check_queries(&file, "MappedAddress");
-    let hit = file.node_at_offset(source.find("self").unwrap()).unwrap();
-    assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("self")));
-    assert_eq!(hit.declarations[0].name, "MappedAddress");
+    assert!(matches!(&left.value, Expr::Name(name) if name == "self"));
+    assert_written(&file, left.span_id, "self", source.find("self").unwrap());
+    assert_eq!(
+        owners(&file, file.span_table.get(left.span_id)),
+        ["MappedAddress"]
+    );
 }

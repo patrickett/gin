@@ -281,7 +281,8 @@ impl<'a> Checker<'a> {
     }
 
     /// A place lent where `mut` is declared must be one `::` could assign: its root is a `:`
-    /// local or a `mut` parameter (`require_assignable`).
+    /// local or a `mut` parameter (`require_assignable`). A `mut` field taken out by a pattern is
+    /// lent on too: the name is fixed, but what it holds is the borrow itself.
     pub(super) fn lendable_mut(&mut self, place: &'a Expression) -> Result<()> {
         let mut root = place;
         loop {
@@ -309,6 +310,9 @@ impl<'a> Checker<'a> {
             .iter()
             .filter(|role| matches!(role, calls::Parameter::Value(_)))
             .count();
+        if index >= parameters && self.holds_mut_borrow(self.proof.names[index].1) {
+            return Ok(());
+        }
         let held = if index < parameters {
             format!("`{name}` is a parameter that is not `mut`")
         } else {
@@ -329,6 +333,16 @@ impl<'a> Checker<'a> {
         };
         self.culprit = Some(place.span_id);
         Err(self.explain(SourceCheckError::Immutable, detail))
+    }
+
+    /// Whether `value` is itself a `mut` borrow, not a value that holds one.
+    fn holds_mut_borrow(&self, value: Value) -> bool {
+        match value.borrow {
+            Some(handle) => self.loan_of(handle).is_some_and(|loan| loan.exclusive),
+            None => value
+                .owner
+                .is_some_and(|owner| self.proof.owners[owner].passing == calls::Passing::Mut),
+        }
     }
 
     /// A call whose result is a borrow is remembered, so a binding given it holds that borrow.

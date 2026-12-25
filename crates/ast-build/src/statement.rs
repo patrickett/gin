@@ -179,7 +179,7 @@ pub fn take<const N: usize>(value: impl Into<E>, constructor: &str, binders: [&s
                 qualifier: None,
                 dot: None,
                 constructor: writer.name(&constructor),
-                fields: Some(fields(writer, &binders)),
+                fields: Some(fields(writer, &binders, false)),
             })
         });
         Statement::Destructure(DestructureStatement {
@@ -216,10 +216,12 @@ impl From<Pattern> for Taken {
     }
 }
 
-fn fields(writer: &mut Writer, written: &[Binder]) -> PatternFields {
+/// The fields a pattern takes, and whether `...` passes over the others.
+fn fields(writer: &mut Writer, written: &[Binder], passes: bool) -> PatternFields {
     let mut selectors = Vec::with_capacity(written.len());
     let mut nested = Vec::with_capacity(written.len());
     let mut delimiters = None;
+    let mut rest = None;
     let binders = writer.node(|writer| {
         let open = writer.token("(");
         let binders = writer.separated(written, |writer, binder| {
@@ -242,6 +244,13 @@ fn fields(writer: &mut Writer, written: &[Binder]) -> PatternFields {
             }));
             name
         });
+        if passes {
+            if !written.is_empty() {
+                writer.token(",");
+                writer.space();
+            }
+            rest = Some(writer.token("..."));
+        }
         delimiters = Some((open, writer.token(")")));
         binders
     });
@@ -251,6 +260,7 @@ fn fields(writer: &mut Writer, written: &[Binder]) -> PatternFields {
         binders,
         selectors,
         nested,
+        rest,
         close,
     }
 }
@@ -426,6 +436,7 @@ pub(crate) fn block_value(writer: &mut Writer, statements: &[S]) -> Expression {
 pub struct Pattern {
     constructor: String,
     binders: Vec<Binder>,
+    passes: bool,
 }
 
 #[derive(Clone)]
@@ -454,6 +465,7 @@ pub fn on(constructor: &str) -> Pattern {
     Pattern {
         constructor: constructor.to_owned(),
         binders: Vec::new(),
+        passes: false,
     }
 }
 
@@ -481,6 +493,13 @@ impl Pattern {
 
     fn binder(mut self, taken: Taken, field: Option<String>) -> Self {
         self.binders.push(Binder { taken, field });
+        self
+    }
+
+    /// `...`, for the fields no binder takes
+    #[must_use]
+    pub fn passing_the_rest(mut self) -> Self {
+        self.passes = true;
         self
     }
 
@@ -518,7 +537,8 @@ impl Pattern {
             qualifier: None,
             dot: Some(writer.token(".")),
             constructor: writer.name(&self.constructor),
-            fields: (!self.binders.is_empty()).then(|| fields(writer, &self.binders)),
+            fields: (self.passes || !self.binders.is_empty())
+                .then(|| fields(writer, &self.binders, self.passes)),
         }
     }
 }

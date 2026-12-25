@@ -6,11 +6,10 @@ fn main() {
     std::io::stdin().read_to_string(&mut source).unwrap();
     let formatted = print_unverified(&source, Options::default()).unwrap();
     print!("{formatted}");
-    eprintln!(
-        "semantics {:?}",
-        verify::check_semantics(&source, &formatted)
-    );
-    eprintln!("comments {:?}", verify::check_comments(&source, &formatted));
+    let tree = |text: &str| parser::parse(text).expect("parses within budget").file;
+    let (before, after) = (tree(&source), tree(&formatted));
+    eprintln!("semantics {:?}", verify::check_semantics(&before, &after));
+    eprintln!("comments {:?}", verify::check_comments(&before, &after));
     let again = print_unverified(&formatted, Options::default()).map_err(|error| error.to_string());
     eprintln!(
         "stable {}",

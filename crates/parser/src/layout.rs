@@ -14,6 +14,8 @@ mod recovery;
 pub(crate) struct Normalized {
     pub tokens: Vec<Spanned<Token>>,
     pub statement_starts: Vec<bool>,
+    /// Lines that dedent to a column no enclosing block opened at.
+    pub misaligned: Vec<ast::SpanId>,
 }
 
 impl Normalized {
@@ -22,6 +24,7 @@ impl Normalized {
         mut statement_starts: Vec<bool>,
         depth: usize,
         end: ast::SpanId,
+        misaligned: Vec<ast::SpanId>,
     ) -> Self {
         assert!(depth > 0, "root indentation always exists");
         assert_eq!(tokens.len(), statement_starts.len());
@@ -33,6 +36,7 @@ impl Normalized {
         Self {
             tokens,
             statement_starts,
+            misaligned,
         }
     }
 }
@@ -47,6 +51,7 @@ pub(crate) fn normalize(
     let mut result = Vec::with_capacity(tokens.len());
     let mut statement_starts = Vec::with_capacity(tokens.len());
     let mut indents = vec![0];
+    let mut misaligned = Vec::new();
     let mut opens = Vec::new();
     let mut owner_indent = 0;
     let mut line_indent = 0;
@@ -168,6 +173,7 @@ pub(crate) fn normalize(
                         spans,
                         &mut indents,
                         &mut result,
+                        &mut misaligned,
                         options,
                     )?;
                     arm_levels.resize(indents.len(), arms);
@@ -220,7 +226,13 @@ pub(crate) fn normalize(
     }
     let end = spans.insert(Span::new(source.len(), source.len()));
     let depth = indents.len();
-    Ok(Normalized::finish(result, statement_starts, depth, end))
+    Ok(Normalized::finish(
+        result,
+        statement_starts,
+        depth,
+        end,
+        misaligned,
+    ))
 }
 
 /// Index unmatched opens as well as matched pairs once, so malformed declaration
@@ -337,6 +349,7 @@ fn update_indent(
     spans: &mut SpanTable,
     indents: &mut Vec<usize>,
     result: &mut Vec<Spanned<Token>>,
+    misaligned: &mut Vec<ast::SpanId>,
     options: ParseOptions<'_>,
 ) -> Result<(), ParseFailure> {
     let start = spans.get(token.span_id).start();
@@ -360,6 +373,9 @@ fn update_indent(
             indents.pop();
             let boundary = spans.insert(Span::new(start, start));
             result.push(Spanned::new(Token::Dedent, boundary));
+        }
+        if indents.last().is_some_and(|block| *block != indent) {
+            misaligned.push(token.span_id);
         }
     }
     assert!(!indents.is_empty());
@@ -389,7 +405,7 @@ mod tests {
 
     /// Every token a `has` member line can begin with. A new member form that begins
     /// with a token joining expressions would make an indented line read two ways.
-    const MEMBER_STARTS: [Token; 9] = [
+    const MEMBER_STARTS: [Token; 8] = [
         Token::Id,
         Token::Tag,
         Token::SelfTag,
@@ -398,7 +414,6 @@ mod tests {
         Token::Pound,
         Token::Ref,
         Token::Mut,
-        Token::Own,
     ];
 
     #[test]

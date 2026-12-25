@@ -8,8 +8,8 @@ use diagnostic::Diagnostic;
 use package::{FlawKind, LoadedModule, ModuleFlaw, PackageGraph, PackageReport, Removal};
 use serde_json::{Value, json};
 use typecheck::{
-    CheckedSourceBodyKind, CheckedSourceFile, CheckedSourceModule, Limits, SourceCheckFailure,
-    SourceCheckNote, SourceCheckNoteKind, SourceFact, SourceType,
+    CheckedSourceBodyKind, CheckedSourceFile, CheckedSourceModule, SourceCheckFailure,
+    SourceCheckNote, SourceCheckNoteKind, SourceFact, SourceType, show_type,
 };
 
 use crate::flaw::{Flaw, Located, construct_at, fact_json, fact_text, from_diagnostic, param_json};
@@ -31,6 +31,9 @@ pub struct Checked {
     pub warnings: Vec<Flaw>,
     /// Present only when the whole text checked.
     pub module: Option<CheckedSourceModule>,
+    /// What did check of a text with flaws: the text with the flawed declarations blanked
+    /// (offsets unchanged) and its module.
+    pub recovered: Option<(Arc<str>, CheckedSourceModule)>,
     /// Holes found in what did check (all of it, when `module` is present).
     pub holes: Vec<HoleInfo>,
 }
@@ -80,25 +83,16 @@ impl HoleInfo {
     }
 }
 
-fn limits(target: String) -> Limits {
-    let defaults = Limits::default();
-    Limits {
-        work_max: defaults.work_max * 10,
-        target,
-        ..defaults
-    }
-}
-
 pub fn check_failure_flaw(
     failure: &SourceCheckFailure,
     file: &str,
     source: &Arc<str>,
     decls: &[Decl],
 ) -> Flaw {
-    // The diagnostic itself is `ginc`'s, the one `--check-new` prints. The JSON keeps the
+    // The diagnostic itself is the one `ginc` prints. The JSON keeps the
     // enclosing construct as `span` and the exact expression as `culprit`.
-    let shared = ginc::failure_diagnostic(failure);
-    let (_, general) = ginc::failure_details(failure.error);
+    let shared = package::failure_diagnostic(failure);
+    let (_, general) = package::failure_details(failure.error);
     let mut by_construct = Diagnostic::new(shared.code, shared.message.as_str());
     if let Some(span) = failure.span {
         by_construct = by_construct.at_span(span);
@@ -114,7 +108,7 @@ pub fn check_failure_flaw(
 }
 
 fn note_flaw(note: &SourceCheckNote, file: &str, source: &Arc<str>, decls: &[Decl]) -> Flaw {
-    let shared = ginc::note_diagnostic(note);
+    let shared = package::note_diagnostic(note);
     let mut flaw = from_diagnostic("check", &shared, file, source, decls);
     flaw.proved = (!note.facts.is_empty()).then(|| note.facts.clone());
     flaw.diagnostic = shared;
@@ -142,6 +136,7 @@ pub fn check_text(file: &str, text: &str) -> Checked {
                 flaws,
                 warnings: Vec::new(),
                 module: None,
+                recovered: None,
                 holes: Vec::new(),
             };
         }
@@ -153,7 +148,7 @@ pub fn check_text(file: &str, text: &str) -> Checked {
         std::slice::from_ref(&parsed),
         &[],
         &[],
-        limits(package::host_target()),
+        package::file_limits(package::host_target()),
         package::REMOVALS_MODULE_MAX,
         &[],
     );
@@ -172,6 +167,7 @@ pub fn check_text(file: &str, text: &str) -> Checked {
         .collect();
     let mut warnings = Vec::new();
     let mut module = None;
+    let mut recovered = None;
     let mut holes = Vec::new();
     if let Some(checked) = recovery.checked {
         warnings = checked
@@ -181,8 +177,9 @@ pub fn check_text(file: &str, text: &str) -> Checked {
             .map(|n| note_flaw(n, file, &source, &decls))
             .collect();
         holes = holes_of(&checked, &[(file.to_owned(), Arc::clone(&source))]);
-        if recovery.removed.is_empty() {
-            module = Some(checked);
+        match recovery.blanked {
+            Some(files) => recovered = Some((Arc::clone(&files[0].text), checked)),
+            None => module = Some(checked),
         }
     }
     flaws.sort_by_key(Flaw::sort_key);
@@ -195,6 +192,7 @@ pub fn check_text(file: &str, text: &str) -> Checked {
         flaws,
         warnings,
         module,
+        recovered,
         holes,
     }
 }
@@ -204,9 +202,7 @@ pub fn check_text(file: &str, text: &str) -> Checked {
 pub fn check_package(path: &Path) -> Checked {
     let name = path.display().to_string();
     match package::Package::open(path) {
-        Ok(package) => {
-            check_opened_package(&name, &package, &|p| std::fs::read_to_string(p).ok()).0
-        }
+        Ok(package) => check_opened_package(&name, &package).0,
         Err(error) => check_package_unopened(&name, error.to_string()),
     }
 }
@@ -229,6 +225,7 @@ fn checked_of(name: &str, flaws: Vec<Flaw>, warnings: Vec<Flaw>, holes: Vec<Hole
         flaws,
         warnings,
         module: None,
+        recovered: None,
         holes,
     }
 }
@@ -247,19 +244,20 @@ fn unlocated(name: &str, code: &str, message: String) -> Flaw {
 /// Check an opened package and report all of it: every flaw of every module, each located in
 /// its own file with the declarations set aside before it; every warning and hole of every
 /// module that checked, recovered modules included. Flaws read their text from the files the
-/// package loaded, which already honour its overlay, so `_read` is not consulted; it stays so
-/// callers keep their shape. Also returns the files the package loaded, empty when loading
+/// package loaded, which already honour its overlay. Also returns the files the package loaded, empty when loading
 /// itself failed.
-pub fn check_opened_package(
-    name: &str,
-    package: &package::Package,
-    _read: &dyn Fn(&Path) -> Option<String>,
-) -> (Checked, Vec<PathBuf>) {
+pub fn check_opened_package(name: &str, package: &package::Package) -> (Checked, Vec<PathBuf>) {
     let graph_limits = package::GraphLimits::default();
     let report = if package.has_sources_at(&[]) {
-        package.check_collecting(graph_limits, limits(package.target_triple()))
+        package.check_collecting(
+            graph_limits,
+            package::package_limits(package.target_triple()),
+        )
     } else {
-        package.check_all_collecting(graph_limits, limits(package.target_triple()))
+        package.check_all_collecting(
+            graph_limits,
+            package::package_limits(package.target_triple()),
+        )
     };
     match report {
         Ok(report) => {
@@ -369,69 +367,14 @@ fn flaw_of(name: &str, graph: &PackageGraph, flaw: &ModuleFlaw) -> Vec<Flaw> {
     }
 }
 
-/// The path to show for a package argument that might be a file.
-pub fn is_package(path: &Path) -> bool {
-    path.is_dir()
-}
-
 pub fn read_text(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
-}
-
-pub fn path_of(text: &str) -> PathBuf {
-    PathBuf::from(text)
 }
 
 // ---------------------------------------------------------------------------------------
 // types and holes
 
-/// A type as source would write it, as far as the checked file knows it.
-pub fn show_type(file: &CheckedSourceFile, ty: SourceType, type_parameters: &[String]) -> String {
-    let all = |ids: &[SourceType]| {
-        ids.iter()
-            .map(|t| show_type(file, *t, type_parameters))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    match ty {
-        SourceType::Unit => "()".to_owned(),
-        SourceType::Integer { lower, upper } => format!("{lower} to {upper}"),
-        SourceType::Generic { index } => type_parameters
-            .get(index as usize)
-            .cloned()
-            .unwrap_or_else(|| format!("type parameter {index}")),
-        SourceType::Aggregate { id }
-        | SourceType::Sum { id }
-        | SourceType::Array { id }
-        | SourceType::Sequence { id } => {
-            use typecheck::CheckedSourceInstanceHead as Head;
-            let Some(instance) = file.instances.get(id as usize) else {
-                return "?".to_owned();
-            };
-            match instance.head {
-                Head::Nominal { schema } => {
-                    let name = file
-                        .aggregates
-                        .get(schema as usize)
-                        .map_or("?", |a| a.name.as_str());
-                    if instance.arguments.is_empty() {
-                        name.to_owned()
-                    } else {
-                        format!("{name}({})", all(&instance.arguments))
-                    }
-                }
-                Head::Array { extent } => format!("[{}; {extent}]", all(&instance.arguments)),
-                Head::Slice | Head::Sized => format!(
-                    "[{}; n]",
-                    all(&instance.arguments[..1.min(instance.arguments.len())])
-                ),
-                Head::Sequence => format!("seq({})", all(&instance.arguments)),
-            }
-        }
-    }
-}
-
-fn signature(file: &CheckedSourceFile, index: usize) -> String {
+pub(crate) fn signature(file: &CheckedSourceFile, index: usize) -> String {
     let f = &file.functions[index];
     let params = f
         .parameters

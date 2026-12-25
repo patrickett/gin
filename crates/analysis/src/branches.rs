@@ -2,7 +2,7 @@
 //! hold, from the checker's ranges.
 
 use num_traits::ToPrimitive;
-use typecheck::{CheckedArithmetic, CheckedSourceBody, CheckedSourceBodyKind, SourceType};
+use typecheck::{CheckedSourceBody, CheckedSourceBodyKind, SourceType};
 
 /// The two arms of choice `id` as node ranges, each lowered in its own branch so that only the
 /// arm taken runs, as in Rust (LLVM turns a branch whose arms are cheap back into a select).
@@ -215,14 +215,7 @@ pub fn evaluate_with(
             right,
         } => {
             let (left, right) = (at(*left)?, at(*right)?);
-            match operator {
-                CheckedArithmetic::Add => left.checked_add(right),
-                CheckedArithmetic::Subtract => left.checked_sub(right),
-                CheckedArithmetic::Multiply => left.checked_mul(right),
-                CheckedArithmetic::Divide => left.checked_div(right),
-                CheckedArithmetic::Remainder => left.checked_rem(right),
-                _ => None,
-            }
+            typecheck::apply(*operator, left.into(), right.into())?.to_i128()
         }
         CheckedSourceBodyKind::Select {
             comparison,
@@ -242,14 +235,6 @@ pub fn evaluate_with(
     }
 }
 
-pub fn holds(comparison: typecheck::InfixOperator, left: i128, right: i128) -> Option<bool> {
-    use typecheck::InfixOperator as Op;
-    Some(match comparison {
-        Op::Equal => left == right,
-        Op::Less => left < right,
-        Op::LessOrEqual => left <= right,
-        Op::Greater => left > right,
-        Op::GreaterOrEqual => left >= right,
-        _ => return None,
-    })
+fn holds(comparison: typecheck::InfixOperator, left: i128, right: i128) -> Option<bool> {
+    typecheck::compare(comparison, left.into(), right.into())
 }

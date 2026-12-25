@@ -782,22 +782,6 @@
             }
           },
           {
-            "type": "CHOICE",
-            "members": [
-              {
-                "type": "FIELD",
-                "name": "modifier",
-                "content": {
-                  "type": "STRING",
-                  "value": "own"
-                }
-              },
-              {
-                "type": "BLANK"
-              }
-            ]
-          },
-          {
             "type": "FIELD",
             "name": "type",
             "content": {
@@ -2839,10 +2823,6 @@
                         "members": [
                           {
                             "type": "STRING",
-                            "value": "own"
-                          },
-                          {
-                            "type": "STRING",
                             "value": "ref"
                           },
                           {
@@ -3617,8 +3597,17 @@
               "type": "SEQ",
               "members": [
                 {
-                  "type": "SYMBOL",
-                  "name": "field_binder"
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "SYMBOL",
+                      "name": "field_binder"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "rest_pattern"
+                    }
+                  ]
                 },
                 {
                   "type": "REPEAT",
@@ -3639,8 +3628,17 @@
                         ]
                       },
                       {
-                        "type": "SYMBOL",
-                        "name": "field_binder"
+                        "type": "CHOICE",
+                        "members": [
+                          {
+                            "type": "SYMBOL",
+                            "name": "field_binder"
+                          },
+                          {
+                            "type": "SYMBOL",
+                            "name": "rest_pattern"
+                          }
+                        ]
                       }
                     ]
                   }
@@ -3678,6 +3676,10 @@
           "value": ")"
         }
       ]
+    },
+    "rest_pattern": {
+      "type": "STRING",
+      "value": "..."
     },
     "bare_binders": {
       "type": "SEQ",
@@ -6666,6 +6668,10 @@
                     {
                       "type": "SYMBOL",
                       "name": "_expression"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "rest_pattern"
                     }
                   ]
                 },
@@ -6697,6 +6703,10 @@
                           {
                             "type": "SYMBOL",
                             "name": "_expression"
+                          },
+                          {
+                            "type": "SYMBOL",
+                            "name": "rest_pattern"
                           }
                         ]
                       }
@@ -7828,10 +7838,6 @@
       {
         "type": "STRING",
         "value": "mut"
-      },
-      {
-        "type": "STRING",
-        "value": "own"
       },
       {
         "type": "STRING",

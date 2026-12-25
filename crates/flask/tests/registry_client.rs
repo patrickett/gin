@@ -67,7 +67,6 @@ impl Fixture {
                 name: "http".into(),
                 version: Version::new(1, 0, 0),
                 archive_sha256: digest,
-                interface_sha256: "b".repeat(64),
                 published_at: 0,
                 dependencies: BTreeMap::new(),
                 minimum_dependencies: Some(BTreeMap::new()),
@@ -319,7 +318,6 @@ fn add_minimum(f: &mut Fixture, name: &str, version: &str, dependencies: &str) {
             name: name.into(),
             version: version.clone(),
             archive_sha256: digest.clone(),
-            interface_sha256: "b".repeat(64),
             published_at: 0,
             dependencies: BTreeMap::new(),
             minimum_dependencies: Some(config.registry_minimum_requirements().unwrap()),
@@ -345,14 +343,13 @@ fn signed_minimum_fetch_and_offline_reconstruction_need_no_project_resolution() 
         "#settings\nmodule: 'app'\nversion: 0.1.0\n#dependencies\nhttp: 1.0.0\njson: 1.0.0\n",
     )
     .unwrap();
-    let before = serde_json::to_value(&f.config).unwrap();
+    let before = f.config.clone();
     f.client.fetch(&f.config, 310_000, true).unwrap();
     let selected = f.client.verify_cached(&f.config, 310_000).unwrap();
     assert_eq!(selected.direct["http"], "http@1.2.0");
     assert_eq!(selected.packages.len(), 3);
     assert!(!f.home.path().join("cache/deps/http@1.0.0").exists());
-    assert_eq!(serde_json::to_value(&f.config).unwrap(), before);
-    assert!(f.config.resolution.is_none());
+    assert_eq!(f.config, before);
     add_minimum(&mut f, "http", "1.9.0", "");
     f.publish(3);
     f.client.fetch(&f.config, 310_000, true).unwrap();
@@ -417,44 +414,6 @@ fn minimum_security_block_fails_without_choosing_a_newer_release() {
     let update = f.client.update(&f.config, 310_000).unwrap();
     assert_eq!(update.direct["http"], "http@1.1.0");
     let next = f.config.with_minimum_floors(&update).unwrap();
-    assert!(next.resolution.is_none());
     f.client.fetch(&next, 310_000, false).unwrap();
     assert_eq!(f.client.verify_cached(&next, 310_000).unwrap(), update);
-}
-
-#[test]
-fn minimum_publication_binds_manifest_archive_and_compiled_interface() {
-    let bytes = minimum_archive("http", "1.0.0", "json: 1.0.0\n");
-    let compiled = interface::PublicInterface::from_subject_and_declarations(
-        interface::PackageInstanceId {
-            package: "http".into(),
-            version: "1.0.0".into(),
-            source: "flasks.io".into(),
-            instance: "http".into(),
-        },
-        vec![],
-    );
-    let mut release = Release {
-        name: "http".into(),
-        version: Version::new(1, 0, 0),
-        archive_sha256: format!("{:x}", Sha256::digest(&bytes)),
-        interface_sha256: format!("{:x}", Sha256::digest(compiled.canonical_bytes())),
-        published_at: 0,
-        dependencies: BTreeMap::new(),
-        minimum_dependencies: Some(BTreeMap::new()),
-    };
-    let mut registry = Registry::default();
-    assert!(
-        registry
-            .publish(release.clone(), &bytes, &compiled, None)
-            .is_err()
-    );
-    release.minimum_dependencies = Some(BTreeMap::from([(
-        "json".into(),
-        flask::MinimumRequirement::parse("json", "1.0.0").unwrap(),
-    )]));
-    registry
-        .publish(release.clone(), &bytes, &compiled, None)
-        .unwrap();
-    assert!(registry.publish(release, &bytes, &compiled, None).is_err());
 }

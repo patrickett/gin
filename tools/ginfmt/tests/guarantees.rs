@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::Input;
+use common::{Input, tree};
 use ginfmt::verify::{check_comments, check_idempotent, check_semantics, comments};
 use ginfmt::{Options, format, print_unverified};
 
@@ -98,10 +98,10 @@ fn corpus_is_large_and_not_vacuous() {
         kinds("crates/"),
         inputs.iter().filter(|i| i.name.contains('~')).count()
     );
-    let total_comments: usize = inputs.iter().map(|i| comments(&i.text).len()).sum();
+    let total_comments: usize = inputs.iter().map(|i| comments(&tree(&i.text)).len()).sum();
     let trailing: usize = inputs
         .iter()
-        .map(|i| comments(&i.text).iter().filter(|c| c.2).count())
+        .map(|i| comments(&tree(&i.text)).iter().filter(|c| c.2).count())
         .sum();
     assert!(total_comments > 200, "{total_comments} comments");
     assert!(trailing > 50, "{trailing} trailing comments");
@@ -141,7 +141,7 @@ fn a_control_a_printer_that_grows_its_output_is_not_idempotent() {
 fn b_formatted_source_has_the_same_ast_ignoring_spans_and_trivia() {
     for input in corpus() {
         let ordered = ginfmt::with_token_rewrites(&input.text).unwrap();
-        check_semantics(&ordered, &fmt(&input.text))
+        check_semantics(&tree(&ordered), &tree(&fmt(&input.text)))
             .unwrap_or_else(|e| panic!("{}: {e}", input.name));
     }
 }
@@ -150,7 +150,7 @@ fn b_formatted_source_has_the_same_ast_ignoring_spans_and_trivia() {
 fn b_control_a_printer_that_changes_a_token_changes_the_ast() {
     let source = "sum(a Int, b Int) Int: return a + b\n";
     let broken = fmt(source).replace('+', "-");
-    let error = check_semantics(source, &broken).unwrap_err();
+    let error = check_semantics(&tree(&source), &tree(&broken)).unwrap_err();
     assert!(error.contains("different tokens"), "{error}");
 }
 
@@ -161,17 +161,17 @@ fn b_control_a_printer_that_loses_a_block_changes_the_ast_alone() {
     let formatted = fmt(source);
     let broken = formatted.replace("\n    second: 2", "\nsecond: 2");
     assert_eq!(
-        ginfmt::verify::token_stream(&formatted),
-        ginfmt::verify::token_stream(&broken)
+        ginfmt::verify::token_stream(&tree(&formatted)),
+        ginfmt::verify::token_stream(&tree(&broken))
     );
-    let error = check_semantics(source, &broken).unwrap_err();
+    let error = check_semantics(&tree(&source), &tree(&broken)).unwrap_err();
     assert!(error.contains("different AST"), "{error}");
 }
 
 #[test]
 fn b_control_a_printer_that_breaks_the_syntax_is_rejected() {
     let source = "run:\n    return 0\n";
-    let error = check_semantics(source, "run:\nreturn 0 +\n").unwrap_err();
+    let error = check_semantics(&tree(&source), &tree("run:\nreturn 0 +\n")).unwrap_err();
     assert!(
         error.contains("does not parse") || error.contains("different"),
         "{error}"
@@ -184,7 +184,7 @@ fn b_control_a_printer_that_breaks_the_syntax_is_rejected() {
 fn c_comments_are_neither_lost_nor_reordered_nor_moved_among_the_code() {
     for input in corpus() {
         let ordered = ginfmt::with_token_rewrites(&input.text).unwrap();
-        check_comments(&ordered, &fmt(&input.text))
+        check_comments(&tree(&ordered), &tree(&fmt(&input.text)))
             .unwrap_or_else(|e| panic!("{}: {e}", input.name));
     }
 }
@@ -203,7 +203,7 @@ run: -- trailing
 fn c_control_dropping_a_comment_is_caught() {
     let broken = fmt(COMMENTED).replace("    -- inside\n", "");
     assert!(
-        check_comments(COMMENTED, &broken)
+        check_comments(&tree(&COMMENTED), &tree(&broken))
             .unwrap_err()
             .contains("comments became")
     );
@@ -217,7 +217,7 @@ fn c_control_reordering_two_comments_is_caught() {
         .replace("-- inside", "-- first")
         .replace("-- @@", "-- inside");
     assert!(
-        check_comments(COMMENTED, &broken)
+        check_comments(&tree(&COMMENTED), &tree(&broken))
             .unwrap_err()
             .contains("changed")
     );
@@ -229,9 +229,9 @@ fn c_control_moving_a_comment_past_code_is_caught() {
         "print_int(1) -- after call\n",
         "print_int(1)\n-- after call\n",
     );
-    assert!(check_comments(COMMENTED, &broken).is_err());
+    assert!(check_comments(&tree(&COMMENTED), &tree(&broken)).is_err());
     let broken = fmt(COMMENTED).replace("run: -- trailing\n", "-- trailing\nrun:\n");
-    assert!(check_comments(COMMENTED, &broken).is_err());
+    assert!(check_comments(&tree(&COMMENTED), &tree(&broken)).is_err());
 }
 
 #[test]
@@ -414,8 +414,8 @@ fn w_long_variants_wrap_to_the_width_and_keep_all_guarantees() {
             code_over.is_empty(),
             "{name}: lines {code_over:?} still over {WIDTH}:\n{text}"
         );
-        check_semantics(&source, &text).unwrap();
-        check_comments(&source, &text).unwrap();
+        check_semantics(&tree(&source), &tree(&text)).unwrap();
+        check_comments(&tree(&source), &tree(&text)).unwrap();
         check_idempotent(&fmt, &source).unwrap();
         assert_ne!(text, source, "{name}");
     }
@@ -432,7 +432,7 @@ fn w_long_variants_scrambled_and_indented_deeper_still_wrap() {
                     .all(|&n| text.lines().nth(n - 1).unwrap().contains(" -- ")),
                 "{name}:\n{text}"
             );
-            check_semantics(&scrambled, &text).unwrap();
+            check_semantics(&tree(&scrambled), &tree(&text)).unwrap();
             check_idempotent(&fmt, &scrambled).unwrap();
         }
     }
@@ -443,7 +443,7 @@ fn w_nothing_the_wrapper_could_still_break_is_left_long_in_the_corpus() {
     let mut left_long = 0;
     for input in corpus() {
         let text = fmt(&input.text);
-        let breakable = ginfmt::breakable_lines(&text, WIDTH);
+        let breakable = ginfmt::breakable_lines(&tree(&text), WIDTH);
         assert!(
             breakable.is_empty(),
             "{}: lines {breakable:?} could still be broken",
@@ -468,7 +468,7 @@ fn w_control_a_printer_that_does_not_wrap_is_caught_by_the_width_check() {
     )
     .unwrap();
     assert!(!over(&unwrapped).is_empty());
-    assert!(!ginfmt::breakable_lines(&unwrapped, WIDTH).is_empty());
+    assert!(!ginfmt::breakable_lines(&tree(&unwrapped), WIDTH).is_empty());
     assert!(over(&fmt(&source)).is_empty());
 }
 
@@ -481,7 +481,7 @@ fn w_control_a_wrapper_that_changes_the_ast_is_caught() {
     let broken = good
         .replace("\n        then ", "\nthen ")
         .replace("\n        else ", "\nelse ");
-    assert!(check_semantics(source, &broken).is_err());
+    assert!(check_semantics(&tree(&source), &tree(&broken)).is_err());
     // Dropping an argument while wrapping.
     let args = names(9, "argument").join(", ");
     let source = format!("run:\n    result: compute({args})\n    return result\n");
@@ -492,7 +492,7 @@ fn w_control_a_wrapper_that_changes_the_ast_is_caught() {
         .map(|l| format!("{l}\n"))
         .collect();
     assert!(
-        check_semantics(&source, &broken)
+        check_semantics(&tree(&source), &tree(&broken))
             .unwrap_err()
             .contains("different tokens")
     );
@@ -502,5 +502,5 @@ fn w_control_a_wrapper_that_changes_the_ast_is_caught() {
         "    )\n        argument_8_with_a_longish_name",
         1,
     );
-    assert!(check_semantics(&source, &broken).is_err());
+    assert!(check_semantics(&tree(&source), &tree(&broken)).is_err());
 }

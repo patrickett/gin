@@ -8,7 +8,6 @@
 mod imports;
 mod parens;
 pub(crate) mod print;
-mod scan;
 mod wrap;
 pub use wrap::{Cell, breakable_lines};
 pub mod cli;
@@ -103,26 +102,24 @@ pub fn format_detailed(source: &str, options: Options) -> Result<(String, bool),
 /// These are the only changes made to the tokens.
 fn rewritten(source: &str) -> Result<(String, ast::SourceFile), FormatError> {
     let (source, file) = ordered(source)?;
-    Ok(parens::strip(&source, &file).unwrap_or((source, file)))
+    Ok(parens::strip(&file).unwrap_or((source, file)))
 }
 
 /// The source with its imports in order, parsed: the same names must be imported from the
 /// same places, and nothing else may differ.
 fn ordered(source: &str) -> Result<(String, ast::SourceFile), FormatError> {
     let file = parse(source)?;
-    let sorted = imports::sort(source, &file);
+    let sorted = imports::sort(&file);
     if sorted == source {
         return Ok((sorted, file));
     }
     let unverified = |why: &str| FormatError::Unverified(why.to_owned());
     let after = verify::parse_clean(&sorted)
         .map_err(|why| FormatError::Unverified(format!("ordered imports do not parse: {why}")))?;
-    if imports::imported(source, &file) != imports::imported(&sorted, &after) {
+    if imports::imported(&file) != imports::imported(&after) {
         return Err(unverified("ordering the imports changed what is imported"));
     }
-    if verify::fingerprint_besides_imports(source, &file)
-        != verify::fingerprint_besides_imports(&sorted, &after)
-    {
+    if verify::fingerprint_besides_imports(&file) != verify::fingerprint_besides_imports(&after) {
         return Err(unverified("ordering the imports changed other code"));
     }
     Ok((sorted, after))
@@ -143,8 +140,8 @@ fn verified(source: &str, options: Options) -> Result<String, FormatError> {
     let unverified = |why: String| FormatError::Unverified(why);
     let second = verify::parse_clean(&output)
         .map_err(|why| unverified(format!("output does not parse: {why}")))?;
-    verify::check_parsed_semantics(source, &first, &output, &second).map_err(unverified)?;
-    verify::check_comments(source, &output).map_err(unverified)?;
+    verify::check_semantics(&first, &second).map_err(unverified)?;
+    verify::check_comments(&first, &second).map_err(unverified)?;
     let again = print::print(&output, &second, options);
     if again != output {
         return Err(FormatError::Unverified(

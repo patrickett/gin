@@ -2,8 +2,8 @@
 //! These nominal declarations supply no automatic owner, default, or initialization facts.
 
 use ast::{
-    Annotation, Argument, Binding, Expr, Expression, Item, SourceFile, Statement, SyntaxNodeKind,
-    TypeBody, TypeMember, TypePrefixKind,
+    Annotation, Argument, Binding, Expr, Expression, Item, SourceFile, SpanId, Statement, TypeBody,
+    TypeMember, TypePrefixKind,
 };
 
 fn expression_shape(expression: &Expression, renamed: &str) -> Vec<String> {
@@ -156,13 +156,38 @@ forward(value {name}(Item)) {name}(Item): return value
     )
 }
 
-fn assert_query(file: &SourceFile, offset: usize, name: &str, owners: &[&str]) {
-    let hit = file.node_at_offset(offset).unwrap();
-    assert!(matches!(hit.node.kind, SyntaxNodeKind::Name(found) if found == name));
-    assert_eq!(hit.node.span.to_range(), offset..offset + name.len());
-    assert_eq!(hit.node.span.extract(&file.text), name);
-    let actual: Vec<_> = hit.declarations.iter().map(|owner| owner.name).collect();
-    assert_eq!(actual, owners);
+fn assert_written(file: &SourceFile, span: SpanId, offset: usize, name: &str) {
+    let span = file.span_table.get(span);
+    assert_eq!(span.to_range(), offset..offset + name.len());
+    assert_eq!(span.extract(&file.text), name);
+}
+
+fn binding(file: &SourceFile, index: usize) -> &Binding {
+    let Item::Binding(binding) = &file.items[index].value else {
+        panic!("ordinary binding");
+    };
+    binding
+}
+
+fn callee<'a>(binding: &'a Binding, name: &str) -> &'a Expression {
+    let Annotation::Expression(expression) = &binding.annotation.as_ref().unwrap().value else {
+        panic!("written annotation");
+    };
+    let Expr::Call { callee, .. } = &expression.value else {
+        panic!("type application");
+    };
+    assert_eq!(callee.value, Expr::Name(name.into()));
+    callee
+}
+
+fn returned(binding: &Binding) -> &Expression {
+    let Expr::Block(block) = &binding.value.as_ref().unwrap().expression.value else {
+        panic!("body");
+    };
+    let Statement::Return(returned) = &block.statements[0].value else {
+        panic!("return");
+    };
+    returned.value.as_ref().unwrap()
 }
 
 #[test]
@@ -178,26 +203,40 @@ fn nominal_library_surface_is_name_neutral_with_exact_byte_queries() {
         let source = library_source(name, comment);
         let file = parser::parse_strict(&source).unwrap();
         assert_eq!(file_shape(&file, name), expected);
-        assert_query(&file, source.find(name).unwrap(), name, &[name]);
-        assert_query(
-            &file,
-            source.find("memory").unwrap(),
-            "memory",
-            &[name, "memory"],
+        let Item::Type(declaration) = &file.items[0].value else {
+            panic!("type");
+        };
+        let TypeBody::Has(members) = &declaration.body.value else {
+            panic!("members");
+        };
+        let member = |index: usize| {
+            let TypeMember::Binding(member) = &members[index].value else {
+                panic!("member");
+            };
+            member
+        };
+        let (memory, read) = (member(0), member(3));
+        let forward = binding(&file, 1);
+        assert_eq!(declaration.name.value, name);
+        assert_eq!(
+            [&memory.name.value, &read.name.value, &forward.name.value],
+            ["memory", "read", "forward"]
         );
-        assert_query(
-            &file,
-            source.find("MemoryToken").unwrap(),
+        let at = |offset: Option<usize>, span: SpanId, text: &str| {
+            assert_written(&file, span, offset.unwrap(), text);
+        };
+        at(source.find(name), declaration.name.span_id, name);
+        at(source.find("memory"), memory.name.span_id, "memory");
+        at(
+            source.find("MemoryToken"),
+            callee(memory, "MemoryToken").span_id,
             "MemoryToken",
-            &[name, "memory"],
         );
-        assert_query(
-            &file,
-            source.rfind("initialized").unwrap(),
-            "initialized",
-            &[name, "read"],
-        );
-        assert_query(&file, source.rfind(name).unwrap(), name, &["forward"]);
+        let Expr::Member { name: field, .. } = &returned(read).value else {
+            panic!("member access");
+        };
+        at(source.rfind("initialized"), field.span_id, "initialized");
+        at(source.rfind(name), callee(forward, name).span_id, name);
     }
     let changed = library_source("Region", "plain").replace("MemoryToken", "OtherToken");
     let changed = parser::parse_strict(&changed).unwrap();
@@ -256,7 +295,15 @@ fn composed_type_calls_and_prefixes_are_written_shapes_not_inferred_conventions(
                 annotation_shape(&parameter.annotation.as_ref().unwrap().value, name),
                 ["name:Alias"]
             );
-            assert_query(&file, source.rfind("value").unwrap(), "value", &["forward"]);
+            assert_eq!(binding.name.value, "forward");
+            let value = returned(binding);
+            assert_eq!(value.value, Expr::Name("value".into()));
+            assert_written(
+                &file,
+                value.span_id,
+                source.rfind("value").unwrap(),
+                "value",
+            );
         }
     }
 }

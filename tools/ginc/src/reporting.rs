@@ -1,6 +1,4 @@
 use clap::ValueEnum;
-#[cfg(test)]
-use diagnostic::code::SymbolCode;
 use diagnostic::{Category, Diagnostic, DiagnosticPathExt, Span};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -282,7 +280,8 @@ mod tests {
             max_errors: Some(0),
             ..Default::default()
         });
-        let d = Diagnostic::new(SymbolCode::Unknown, "unknown symbol").at_span(Span::new(1, 2));
+        let d = Diagnostic::new(diagnostic::code::SourceCheckCode::Type, "unknown symbol")
+            .at_span(Span::new(1, 2));
         assert!(reporter.emit(
             Path::new("/virtual/a.gin"),
             "abc",
@@ -294,7 +293,8 @@ mod tests {
             "abc",
             &[
                 d.at_span(Span::new(2, 3)),
-                Diagnostic::new(SymbolCode::Unknown, "another symbol").at_span(Span::new(1, 2)),
+                Diagnostic::new(diagnostic::code::SourceCheckCode::Type, "another symbol")
+                    .at_span(Span::new(1, 2)),
             ],
         );
         assert_eq!(reporter.errors, 4);

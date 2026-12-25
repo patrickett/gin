@@ -14,7 +14,7 @@ version: 0.1.0
 target: "{}"
 
 {}"#,
-            test_fixtures::host_target_triple(),
+            flask::Triple::host().to_string(),
             support::DEPENDENCIES
         ),
     )
@@ -75,7 +75,7 @@ fn build_executes_new_entry_at_package_profile_output() {
         dir.path().join("mod.flask"),
         format!(
             "#settings\nmodule: 'app'\nversion: 1.0.0\ntarget: '{}'\n\n{}",
-            test_fixtures::host_target_triple(),
+            flask::Triple::host().to_string(),
             support::DEPENDENCIES
         ),
     )

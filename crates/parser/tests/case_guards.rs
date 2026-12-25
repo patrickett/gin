@@ -1,7 +1,11 @@
 //! Guards on case arms: `pattern and condition then value`.
-use ast::{
-    Expr, Expression, Item, MatchExpression, MatchPattern, SourceFile, Statement, SyntaxNodeKind,
-};
+use ast::{Expr, Expression, Item, MatchExpression, MatchPattern, SourceFile, Statement};
+
+fn declares(file: &SourceFile, name: &str) -> bool {
+    file.items
+        .iter()
+        .any(|item| matches!(&item.value, Item::Binding(binding) if binding.name.value == name))
+}
 
 fn returned(file: &SourceFile) -> &Expression {
     let Item::Binding(binding) = &file.items[0].value else {
@@ -78,16 +82,26 @@ f(a Attempt) Outcome:
 }
 
 #[test]
-fn the_guard_keyword_and_condition_are_query_nodes() {
+fn the_guard_keyword_and_condition_keep_their_positions() {
     let file = parser::parse_strict(GUARDED).unwrap();
-    let and = file
-        .node_at_offset(GUARDED.find(" and ").unwrap() + 1)
-        .unwrap();
-    assert!(matches!(and.node.kind, SyntaxNodeKind::AndKeyword));
-    let condition = file
-        .node_at_offset(GUARDED.find("count.as_num").unwrap())
-        .unwrap();
-    assert!(matches!(condition.node.kind, SyntaxNodeKind::Name(_)));
+    let guard = case(returned(&file)).arms.value[0]
+        .value
+        .guard
+        .as_ref()
+        .expect("guard");
+    let and = file.span_table.get(guard.and_keyword);
+    assert_eq!(and.start(), GUARDED.find(" and ").unwrap() + 1);
+    assert_eq!(and.extract(GUARDED), "and");
+    let Expr::Binary { left, .. } = &guard.condition.value else {
+        panic!("comparison")
+    };
+    let Expr::Member { base, .. } = &left.value else {
+        panic!("member")
+    };
+    assert!(matches!(base.value, Expr::Name(_)));
+    let count = file.span_table.get(base.span_id);
+    assert_eq!(count.start(), GUARDED.find("count.as_num").unwrap());
+    assert_eq!(count.extract(GUARDED), "count");
 }
 
 #[test]
@@ -100,12 +114,7 @@ later := 2
 ";
     let output = parser::parse(source).unwrap();
     assert!(output.has_errors());
-    assert!(
-        output
-            .file
-            .declaration_outline()
-            .any(|entry| entry.name == "later")
-    );
+    assert!(declares(&output.file, "later"));
 }
 
 #[test]

@@ -47,7 +47,7 @@ fn answer(source: &Source) -> Result<(), SourceCheckError> {
 }
 
 fn value() -> Arm {
-    on("Value").with("_").then(0)
+    on("Value").passing_the_rest().then(0)
 }
 
 fn flaw(error: &str) -> Pattern {
@@ -114,7 +114,7 @@ fn a_wrong_inner_variant_name_is_refused() {
     // Nesting inside a variant that holds no union.
     let plain = [
         on("Value").with(on("OutOfMemory")).then(0),
-        on("Flaw").with("_").then(1),
+        on("Flaw").passing_the_rest().then(1),
     ];
     assert_eq!(matching(plain), Err(SourceCheckError::Type));
 }
@@ -209,7 +209,7 @@ fn a_nested_match_works_across_modules() {
     let library: CheckedSourceModule =
         check_module("lib.outcome", &library_file, &[], Limits::default())
             .unwrap_or_else(|e| panic!("{e:?}"));
-    let client = "lib.outcome use Outcome, classify\n\nrank(n in 0 to 9) in 0 to 3: return when classify(n) is\n    .Value(_) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(.Fragmented) then 2\n";
+    let client = "lib.outcome use Outcome, classify\n\nrank(n in 0 to 9) in 0 to 3: return when classify(n) is\n    .Value(...) then 0\n    .Flaw(.OutOfMemory) then 1\n    .Flaw(.Fragmented) then 2\n";
     let file = parser::parse_strict(client).unwrap();
     check_module("app.client", &file, &[&library], Limits::default())
         .unwrap_or_else(|e| panic!("{e:?}"));
@@ -250,7 +250,7 @@ Pair(element) is .First(Step(element)) or .Second
 
 g(p Pair(Code)) in 0 to 2: return when p is
     .Second then 0
-    .First(.Yield(_)) then 1
+    .First(.Yield(...)) then 1
     .First(.Done) then 2
 ";
     assert_eq!(run(source), Ok(()));
@@ -287,12 +287,12 @@ Outcome is .Value(Code) or .Flaw(code Code, error AllocError)
     };
     let arms = |flaw: &str, frag: &str| {
         format!(
-            "f(r Outcome) in 0 to 9: return when r is\n    .Value(_) then 0\n    {flaw} then 1\n    {frag} then c\n"
+            "f(r Outcome) in 0 to 9: return when r is\n    .Value(...) then 0\n    {flaw} then 1\n    {frag} then c\n"
         )
     };
     assert_eq!(
         check(&arms(
-            ".Flaw(_: code, .OutOfMemory: error)",
+            ".Flaw(.OutOfMemory: error, ...)",
             ".Flaw(c: code, .Fragmented: error)"
         )),
         Ok(())
@@ -300,7 +300,7 @@ Outcome is .Value(Code) or .Flaw(code Code, error AllocError)
     // Either order of the labels.
     assert_eq!(
         check(&arms(
-            ".Flaw(.OutOfMemory: error, _: code)",
+            ".Flaw(.OutOfMemory: error, ...)",
             ".Flaw(.Fragmented: error, c: code)"
         )),
         Ok(())
@@ -308,21 +308,21 @@ Outcome is .Value(Code) or .Flaw(code Code, error AllocError)
     // Negative controls: an unknown field label, a field named twice, a missing inner variant.
     assert_eq!(
         check(&arms(
-            ".Flaw(_: code, .OutOfMemory: missing)",
+            ".Flaw(.OutOfMemory: missing, ...)",
             ".Flaw(c: code, .Fragmented: error)"
         )),
         Err(SourceCheckError::Type)
     );
     assert_eq!(
         check(&arms(
-            ".Flaw(_: error, .OutOfMemory: error)",
+            ".Flaw(x: error, .OutOfMemory: error)",
             ".Flaw(c: code, .Fragmented: error)"
         )),
         Err(SourceCheckError::Duplicate)
     );
     assert_eq!(
         check(
-            "f(r Outcome) in 0 to 9: return when r is\n    .Value(_) then 0\n    .Flaw(_: code, .OutOfMemory: error) then 1\n"
+            "f(r Outcome) in 0 to 9: return when r is\n    .Value(...) then 0\n    .Flaw(.OutOfMemory: error, ...) then 1\n"
         ),
         Err(SourceCheckError::Type)
     );
@@ -368,14 +368,11 @@ fn field_first_is_a_construction_and_pattern_first_is_a_pattern() {
         Ok(())
     );
     // In a pattern the pattern comes first.
-    let arms = "read(s Step) in 0 to 9: return when s is\n    .Pending then 0\n    .Done(.Empty: value, _: tag) then 1\n    .Done(.Full(v): value, _: tag) then v\n";
+    let arms = "read(s Step) in 0 to 9: return when s is\n    .Pending then 0\n    .Done(.Empty: value, ...) then 1\n    .Done(.Full(v): value, ...) then v\n";
     assert_eq!(slots(arms), Ok(()));
     let text = format!(
         "{SLOTS}{}",
-        arms.replace(
-            ".Done(.Full(v): value, _: tag)",
-            ".Done(value: .Full(v), _: tag)"
-        )
+        arms.replace(".Done(.Full(v): value, ...)", ".Done(value: .Full(v), ...)")
     );
     let message = format!("{:?}", parser::parse_strict(&text).unwrap_err());
     assert!(

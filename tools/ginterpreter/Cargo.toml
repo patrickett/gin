@@ -19,7 +19,6 @@ doc = false
 clap = { workspace = true }
 diagnostic = { workspace = true }
 analysis = { workspace = true }
-ginc = { workspace = true }
 i256 = { workspace = true }
 interpreter = { path = "../../crates/interpreter" }
 package = { path = "../../crates/package" }

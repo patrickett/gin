@@ -1,5 +1,35 @@
 use ast::{Expr, Item, SourceFile, SyntaxNodeKind, TypeBody, TypeMember};
 
+/// Names of the bindings and types whose source contains `span`, outermost first.
+fn owners(file: &ast::SourceFile, span: ast::Span) -> Vec<&str> {
+    file.syntax_nodes()
+        .into_iter()
+        .filter(|(node, _)| node.span.start() <= span.start() && span.end() <= node.span.end())
+        .filter_map(|(node, _)| match node.kind {
+            SyntaxNodeKind::Binding(binding) => Some(binding.name.value.as_str()),
+            SyntaxNodeKind::TypeDeclaration(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn assert_written(file: &ast::SourceFile, span: ast::SpanId, text: &str, start: usize) {
+    let span = file.span_table.get(span);
+    assert_eq!(span.extract(&file.text), text);
+    assert_eq!(span.start(), start);
+}
+
+fn item_names(file: &ast::SourceFile) -> Vec<&str> {
+    file.items
+        .iter()
+        .filter_map(|item| match &item.value {
+            Item::Binding(binding) => Some(binding.name.value.as_str()),
+            Item::Type(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn declaration(file: &SourceFile, index: usize) -> &ast::TypeDeclaration {
     let Item::Type(declaration) = &file.items[index].value else {
         panic!("expected type declaration: {:?}", file.items[index]);
@@ -35,13 +65,26 @@ Point has
     assert!(matches!(expression.value, Expr::Binary { .. }));
     assert_eq!(members(&file, 1).len(), 2);
     assert_eq!(members(&file, 3).len(), 3);
-    let outline: Vec<_> = file.declaration_outline().map(|entry| entry.name).collect();
-    assert_eq!(outline, ["Outcome", "Point", "Point"]);
-    let hit = file
-        .node_at_offset(source.find("local :=").unwrap())
-        .unwrap();
-    let owners: Vec<_> = hit.declarations.iter().map(|entry| entry.name).collect();
-    assert_eq!(owners, ["Point", "read", "local"]);
+    assert_eq!(item_names(&file), ["Outcome", "Point", "Point"]);
+    let TypeMember::Binding(read) = &members(&file, 3)[1].value else {
+        panic!("method");
+    };
+    let Expr::Block(block) = &read.value.as_ref().unwrap().expression.value else {
+        panic!("method body");
+    };
+    let ast::Statement::Binding(local) = &block.statements[0].value else {
+        panic!("local");
+    };
+    assert_written(
+        &file,
+        local.name.span_id,
+        "local",
+        source.find("local :=").unwrap(),
+    );
+    assert_eq!(
+        owners(&file, file.span_table.get(local.name.span_id)),
+        ["Point", "read", "local"]
+    );
 }
 
 #[test]
@@ -65,7 +108,7 @@ fn is_composition_remains_a_written_expression_not_assembled_trait_metadata() {
         file.span_table.get(operator.span_id).extract(&file.text),
         "and"
     );
-    assert_eq!(file.declaration_outline().count(), 1);
+    assert_eq!(item_names(&file), ["InOut"]);
 }
 
 #[test]
@@ -136,12 +179,7 @@ later := 2
         panic!("incomplete alias stays a declaration");
     };
     assert_eq!(expression.value, Expr::Missing);
-    let outline: Vec<_> = output
-        .file
-        .declaration_outline()
-        .map(|entry| entry.name)
-        .collect();
-    assert_eq!(outline, ["Thing", "Alias", "later"]);
+    assert_eq!(item_names(&output.file), ["Thing", "Alias", "later"]);
     assert!(parser::parse_strict(source).is_err());
 }
 
@@ -153,7 +191,6 @@ fn unsupported_type_forms_are_diagnosed_not_reinterpreted() {
         "Thing has\n    Trait.method: return 1\n",
         "Box(Element) has value Element\n",
         "Box(self) has\n",
-        "Thing has value own{arena} Int\n",
     ] {
         let output = parser::parse(source).unwrap();
         assert!(output.has_errors(), "{source}");
@@ -177,17 +214,13 @@ Box(element) has
         }
         let prefix = &source[..end];
         let output = parser::parse(prefix).expect("bounded edit");
-        for offset in 0..=end {
-            let hit = output.file.node_at_offset(offset);
-            if !prefix.is_char_boundary(offset) {
-                assert!(hit.is_none());
-                continue;
-            }
-            let hit = hit.unwrap();
-            assert!(prefix.get(hit.node.span.to_range()).is_some());
-            for ancestor in hit.ancestors {
-                assert!(ancestor.span.start() <= hit.node.span.start());
-                assert!(hit.node.span.end() <= ancestor.span.end());
+        let nodes = output.file.syntax_nodes();
+        for (node, parent) in &nodes {
+            assert!(prefix.get(node.span.to_range()).is_some());
+            if let Some(parent) = parent {
+                let ancestor = nodes[*parent].0.span;
+                assert!(ancestor.start() <= node.span.start());
+                assert!(node.span.end() <= ancestor.end());
             }
         }
         for diagnostic in &output.diagnostics {
@@ -214,30 +247,31 @@ last := 2
         panic!("next member survives");
     };
     assert_eq!(next.name.value, "next");
-    let outline: Vec<_> = output
-        .file
-        .declaration_outline()
-        .map(|entry| entry.name)
-        .collect();
-    assert_eq!(outline, ["Thing", "last"]);
+    assert_eq!(item_names(&output.file), ["Thing", "last"]);
 }
 
 #[test]
 fn has_keyword_and_rejected_member_have_syntax_views() {
     let source = "Thing has\n    *bad\n";
     let output = parser::parse(source).unwrap();
-    let keyword = output
-        .file
-        .node_at_offset(source.find("has").unwrap())
-        .unwrap();
-    assert!(matches!(keyword.node.kind, SyntaxNodeKind::TypeBody(_)));
-    let error = output
-        .file
-        .node_at_offset(source.find("*bad").unwrap())
-        .unwrap();
-    assert!(matches!(
-        error.node.kind,
-        SyntaxNodeKind::TypeMember(member) if member.value == TypeMember::Error
-    ));
-    assert_eq!(error.declarations[0].name, "Thing");
+    let body = &declaration(&output.file, 0).body;
+    assert!(matches!(body.value, TypeBody::Has(_)));
+    assert_written(
+        &output.file,
+        body.span_id,
+        "has\n    *bad",
+        source.find("has").unwrap(),
+    );
+    let error = &members(&output.file, 0)[0];
+    assert_eq!(error.value, TypeMember::Error);
+    assert_written(
+        &output.file,
+        error.span_id,
+        "*bad",
+        source.find("*bad").unwrap(),
+    );
+    assert_eq!(
+        owners(&output.file, output.file.span_table.get(error.span_id)),
+        ["Thing"]
+    );
 }

@@ -1,9 +1,8 @@
 use std::cell::Cell;
 
 use ast::{
-    Annotation, Argument, Binding, CollectionPunctuation, Expr, Expression, Item, LiteralKind,
-    ReturnStatement, SequenceDelimiters, SourceFile, SpanId, Statement, SyntaxNodeKind, TypeBody,
-    TypeMember,
+    Annotation, Argument, Binding, Expr, Expression, Item, LiteralKind, ReturnStatement,
+    SequenceDelimiters, SourceFile, SpanId, Statement, SyntaxNodeKind, TypeBody, TypeMember,
 };
 use lexer::{Lexer, TokenKind};
 use parser::{ParseFailure, ParseLimit, ParseLimits, ParseOptions, parse_with_options};
@@ -31,14 +30,29 @@ fn annotation(binding: &Binding) -> &Expression {
 }
 
 fn returned_at(file: &SourceFile, offset: usize) -> &ReturnStatement {
-    let hit = file.node_at_offset(offset).unwrap();
-    let SyntaxNodeKind::Statement(statement) = hit.node.kind else {
-        panic!("return statement")
-    };
-    let Statement::Return(returned) = &statement.value else {
-        panic!("return")
-    };
-    returned
+    file.syntax_nodes()
+        .into_iter()
+        .find_map(|(node, _)| match node.kind {
+            SyntaxNodeKind::Statement(statement) if node.span.start() == offset => {
+                match &statement.value {
+                    Statement::Return(returned) => Some(returned),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .expect("return statement")
+}
+
+fn outline(file: &SourceFile) -> Vec<&str> {
+    file.items
+        .iter()
+        .filter_map(|item| match &item.value {
+            Item::Binding(binding) => Some(binding.name.value.as_str()),
+            Item::Type(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
@@ -194,14 +208,9 @@ fn return_sequence_forms_are_equivalent_in_every_statement_context() {
                 matches!(sequence.delimiters, SequenceDelimiters::Bare),
                 !written.starts_with('('),
             );
-            let comma = file.span_table.get(sequence.separators[0]).start();
-            let hit = file.node_at_offset(comma).unwrap();
-            assert!(matches!(
-                hit.node.kind,
-                SyntaxNodeKind::CollectionPunctuation(CollectionPunctuation::Comma)
-            ));
-            assert!(hit.ancestors.iter().any(|node| matches!(node.kind,
-                SyntaxNodeKind::Sequence(found) if std::ptr::eq(found, sequence.as_ref()))));
+            let comma = file.span_table.get(sequence.separators[0]);
+            let whole = file.span_table.get(value.span_id);
+            assert!(whole.start() < comma.start() && comma.end() < whole.end());
         }
     }
 }
@@ -305,10 +314,7 @@ fn incomplete_bare_return_sequences_retain_values_commas_and_later_items() {
             let output = parser::parse(&source).unwrap();
             assert!(output.has_errors(), "{source}");
             assert!(parser::parse_strict(&source).is_err());
-            assert_eq!(
-                output.file.declaration_outline().last().unwrap().name,
-                "later"
-            );
+            assert_eq!(outline(&output.file).last(), Some(&"later"));
             let returned = returned_at(&output.file, source.find("return").unwrap());
             let value = returned.value.as_ref().unwrap();
             let Expr::Sequence(sequence) = &value.value else {
@@ -373,38 +379,35 @@ fn numeric_projection_chains_have_exact_spans_without_changing_raw_float_tokens(
 }
 
 #[test]
-fn sequence_and_projection_queries_borrow_written_nodes_and_punctuation() {
+fn sequences_and_projections_keep_written_punctuation_spans() {
     let source = "--- hé 🦀\nvalue: ('hé🦀', source.0.1)\n";
     let file = parser::parse_strict(source).unwrap();
     let Expr::Sequence(sequence) = &value(&file, 0).value else {
         panic!("sequence")
     };
-    for (offset, punctuation) in [
-        (source.find('(').unwrap(), CollectionPunctuation::Open),
-        (source.find(',').unwrap(), CollectionPunctuation::Comma),
-        (source.find(')').unwrap(), CollectionPunctuation::Close),
-        (source.find(".0").unwrap(), CollectionPunctuation::Dot),
-        (source.find(".1").unwrap(), CollectionPunctuation::Dot),
-    ] {
-        let hit = file.node_at_offset(offset).unwrap();
-        assert!(matches!(
-            hit.node.kind, SyntaxNodeKind::CollectionPunctuation(found) if found == punctuation
-        ));
-        assert!(hit.ancestors.iter().any(|node| matches!(
-            node.kind, SyntaxNodeKind::Sequence(found) if std::ptr::eq(found, sequence.as_ref())
-        )));
-    }
-    for digit in ["0", "1"] {
-        let hit = file.node_at_offset(source.find(digit).unwrap()).unwrap();
-        assert_eq!(hit.node.span.extract(source), digit);
-        assert!(matches!(
-            hit.node.kind, SyntaxNodeKind::Expression(expression)
-                if matches!(expression.value, Expr::Literal(LiteralKind::Integer, _))
-        ));
-        assert!(
-            hit.ancestors
-                .iter()
-                .any(|node| matches!(node.kind, SyntaxNodeKind::NumericSelect(_)))
+    let written = |span: SpanId, spelled: &str, offset: usize| {
+        assert_eq!(spelling(&file, span), spelled);
+        assert_eq!(file.span_table.get(span).start(), offset, "{spelled}");
+    };
+    let at = |spelled: &str| source.find(spelled).unwrap();
+    let SequenceDelimiters::Parenthesized { open, close } = sequence.delimiters else {
+        panic!("written parentheses")
+    };
+    written(open, "(", at("("));
+    written(sequence.separators[0], ",", at(","));
+    written(close, ")", at(")"));
+    let Expr::NumericSelect(outer) = &sequence.elements[1].value else {
+        panic!("numeric projection")
+    };
+    let Expr::NumericSelect(inner) = &outer.base.value else {
+        panic!("numeric projection")
+    };
+    for (select, digit) in [(inner, "0"), (outer, "1")] {
+        written(select.dot, ".", at(&format!(".{digit}")));
+        written(select.index.span_id, digit, at(digit));
+        assert_eq!(
+            select.index.value,
+            Expr::Literal(LiteralKind::Integer, digit.to_owned())
         );
     }
 }
@@ -429,13 +432,7 @@ fn multiline_sequences_require_commas_and_keep_later_declarations_on_error() {
         let output = parser::parse(&source).unwrap();
         assert!(!output.diagnostics.is_empty(), "{bad}");
         assert!(parser::parse_strict(&source).is_err(), "{bad}");
-        assert!(
-            output
-                .file
-                .declaration_outline()
-                .any(|declaration| declaration.name == "later"),
-            "{bad}"
-        );
+        assert!(outline(&output.file).contains(&"later"), "{bad}");
     }
     for source in [
         "value: (a,\nlater: 2\n",
@@ -444,12 +441,7 @@ fn multiline_sequences_require_commas_and_keep_later_declarations_on_error() {
     ] {
         let output = parser::parse(source).unwrap();
         assert!(!output.diagnostics.is_empty());
-        assert!(
-            output
-                .file
-                .declaration_outline()
-                .any(|declaration| declaration.name == "later")
-        );
+        assert!(outline(&output.file).contains(&"later"));
     }
 }
 
@@ -464,10 +456,7 @@ fn unfinished_sequence_elements_are_retained_and_diagnosed() {
         let output = parser::parse(source).unwrap();
         assert!(!output.diagnostics.is_empty(), "{source}");
         assert!(parser::parse_strict(source).is_err(), "{source}");
-        assert_eq!(
-            output.file.declaration_outline().last().unwrap().name,
-            "later"
-        );
+        assert_eq!(outline(&output.file).last(), Some(&"later"));
         let elements = match &value(&output.file, 0).value {
             Expr::Sequence(sequence) => &sequence.elements,
             Expr::Array(array) => &array.elements,

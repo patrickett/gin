@@ -488,3 +488,30 @@ run(n in 0 to 1) in 0 to 255:
         assert!(said.contains(reason), "{source}\n{said}");
     }
 }
+
+#[test]
+fn a_record_s_bytes_are_cut_in_two_and_both_written() {
+    check(&[(
+        r"Bytes has
+    n in 8 to 100
+    data mut [Byte; n]
+Two has
+    a mut [Byte; 4]
+    b mut [Byte; 4]
+cut(whole Bytes) Two:
+    whole is Bytes(n, data)
+    Two(a: data.[0; 4], b: data.[4; 4])
+set(d mut [Byte; 4], v Byte):
+    d.[1] :: v
+    return
+run(n in 0 to 1) in 0 to 255:
+    x [Byte; 8]: [0; 8]
+    halves: cut(Bytes(n: 8, data: x.[0; 8]))
+    halves is Two(a, b)
+    set(a, 5)
+    set(b, 9)
+    x.[n * 4 + 1]
+",
+        [5, 9],
+    )]);
+}

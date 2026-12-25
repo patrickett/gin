@@ -27,7 +27,7 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Type);
         }
         let length = array.length.as_ref().ok_or(SourceCheckError::Unsupported)?;
-        let number = self.array_constant(&length.value)?;
+        let number = self.constant_expression(&length.value)?;
         if number < I256::ZERO {
             return Err(SourceCheckError::Type);
         }
@@ -35,79 +35,6 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Budget);
         }
         Ok(number.as_u32())
-    }
-
-    /// Closed integer expressions only: no local facts or calls enter type caching.
-    pub(super) fn array_constant(&mut self, root: &'a Expression) -> Result<I256> {
-        self.charge(1)?;
-        let mut tasks = vec![(root, false)];
-        let mut values = Vec::new();
-        while let Some((expression, visited)) = tasks.pop() {
-            self.charge(1)?;
-            match &expression.value {
-                Expr::Group(child) => {
-                    tasks.push((child, false));
-                }
-                Expr::Binary {
-                    left,
-                    operator,
-                    right,
-                } => {
-                    if visited {
-                        let right = values.pop().ok_or(SourceCheckError::Malformed)?;
-                        let left = values.pop().ok_or(SourceCheckError::Malformed)?;
-                        values.push(self.array_constant_binary(operator, left, right)?);
-                    } else {
-                        self.charge(3)?;
-                        tasks.push((expression, true));
-                        tasks.push((right, false));
-                        tasks.push((left, false));
-                    }
-                }
-                Expr::Unary { operator, operand } => {
-                    self.unary(operator, UnaryOperator::Negate)?;
-                    if matches!(operand.value, Expr::Literal(LiteralKind::Integer, _)) {
-                        let text = literal_spelling(operand)?;
-                        values.push(self.integer(text, true)?);
-                    } else if visited {
-                        let value: I256 = values.pop().ok_or(SourceCheckError::Malformed)?;
-                        values.push(value.checked_neg().ok_or(SourceCheckError::Overflow)?);
-                    } else {
-                        self.charge(2)?;
-                        tasks.push((expression, true));
-                        tasks.push((operand, false));
-                    }
-                }
-                Expr::Literal(LiteralKind::Integer, _) => {
-                    let text = literal_spelling(expression)?;
-                    values.push(self.integer(text, false)?);
-                }
-                // A module constant is closed too: the number it evaluated to.
-                Expr::Name(name) => {
-                    values.push(self.constant_number(name, expression.span_id)?);
-                }
-                _ => return Err(SourceCheckError::Unsupported),
-            }
-        }
-        assert_eq!(values.len(), 1);
-        values.pop().ok_or(SourceCheckError::Malformed)
-    }
-
-    fn array_constant_binary(
-        &mut self,
-        operator: &Spanned<BinaryOperator>,
-        left: I256,
-        right: I256,
-    ) -> Result<I256> {
-        let value = match operator.value {
-            BinaryOperator::Add => left.checked_add(right),
-            BinaryOperator::Subtract => left.checked_sub(right),
-            BinaryOperator::Multiply => left.checked_mul(right),
-            BinaryOperator::Divide => left.checked_div(right),
-            BinaryOperator::Remainder => left.checked_rem(right),
-            _ => return Err(SourceCheckError::Unsupported),
-        };
-        value.ok_or(SourceCheckError::Overflow)
     }
 
     pub(super) fn array_tasks(
@@ -288,6 +215,7 @@ impl<'a> Checker<'a> {
         if index < I256::ZERO || index >= I256::from(extent) {
             return Err(SourceCheckError::Type);
         }
+        self.within_length(value, index)?;
         let slot = index.as_u32();
         let owner = value.owner.ok_or(SourceCheckError::Type)?;
         self.charge(self.proof.owners[owner].moved.len() + 1)?;

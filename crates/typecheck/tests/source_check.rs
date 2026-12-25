@@ -48,7 +48,6 @@ fn whole_file_rejects_unsupported_items_and_written_features() {
     for text in [
         "Window is 0 to 16\n",
         "f(value: 0) in 0 to 16:\n  return value\n",
-        "f(value own Int) in 0 to 16:\n  return value\n",
         "f(value end Int) in 0 to 16:\n  return value\n",
         "f() Int: return 0\n",
     ] {

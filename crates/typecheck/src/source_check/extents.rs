@@ -289,6 +289,26 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// An index known exactly, into an array whose length is a number of the value and not of its
+    /// type: that number has to be proved above it.
+    pub(super) fn within_length(&mut self, array: Value, index: I256) -> Result<()> {
+        let SourceType::Array { id } = array.ty else {
+            return Ok(());
+        };
+        if matches!(
+            self.module.instances[id as usize].head,
+            CheckedSourceInstanceHead::Array { .. }
+        ) {
+            return Ok(());
+        }
+        let extent = self.extent_of(array)?;
+        if self.proves_below(Value::integer(index, index), extent)? {
+            return Ok(());
+        }
+        let detail = "cannot prove the index is within the array".to_owned();
+        Err(self.explain(SourceCheckError::Unproved, detail))
+    }
+
     /// Whether `number <= extent` is known.
     fn proves_at_most(&mut self, number: Value, extent: Extent) -> Result<bool> {
         let number = self.scalar_facts(number)?;
@@ -382,14 +402,6 @@ impl<'a> Checker<'a> {
         let count = self.domain_number(count?)?;
         self.scalar(count)?;
         let count = self.ensure_identity(count)?;
-        let source = self.borrow_handle(&select.base, exclusive)?;
-        let Some(handle) = source.borrow else {
-            return Err(SourceCheckError::Unsupported);
-        };
-        let SourceType::Array { .. } = source.ty else {
-            return Err(SourceCheckError::Type);
-        };
-        let extent = self.extent_of(source)?;
         let count = self.scalar_facts(count)?;
         // The sub-view ends inside the array: `start + count <= extent`, related to its operands.
         let reach = if zero {
@@ -401,6 +413,14 @@ impl<'a> Checker<'a> {
             self.proof.relate_always = false;
             self.ensure_identity(sum?)?
         };
+        let source = self.lend_part(&select.base, exclusive, (start, reach))?;
+        let Some(handle) = source.borrow else {
+            return Err(SourceCheckError::Unsupported);
+        };
+        let SourceType::Array { .. } = source.ty else {
+            return Err(SourceCheckError::Type);
+        };
+        let extent = self.extent_of(source)?;
         if count.lower < I256::ZERO || !self.proves_at_most(reach, extent)? {
             let detail = "cannot prove the slice length is within the array".to_owned();
             return Err(self.explain(SourceCheckError::Unproved, detail));
@@ -417,6 +437,21 @@ impl<'a> Checker<'a> {
         };
         value.borrow = Some(handle);
         Ok(value)
+    }
+
+    /// Lend `base` for the elements of `part` only. Of a part of a part, the inner one counts: it
+    /// is the one written in terms of the array the loan is on.
+    pub(super) fn lend_part(
+        &mut self,
+        base: &'a Expression,
+        exclusive: bool,
+        part: (Value, Value),
+    ) -> Result<Value> {
+        self.proof.part = Some(part);
+        self.proof.lent_part = Some(part);
+        let source = self.borrow_handle(base, exclusive);
+        self.proof.part = None;
+        source
     }
 
     /// `base.[index]` on a borrowed or sliced array: a read of one element, accepted when

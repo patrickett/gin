@@ -128,8 +128,6 @@ fn a_receiver_is_owned_unless_it_borrows_or_ends() {
     }
     // `end` is an owner that must also end the value, so a body that drops it is refused.
     assert_eq!(passed(Convention::End), Err(SourceCheckError::Unconsumed));
-    // The legacy `own` transfer marker has no meaning here.
-    assert_eq!(passed(Convention::Own), Err(SourceCheckError::Unsupported));
 }
 
 #[test]

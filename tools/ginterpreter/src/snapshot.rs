@@ -210,7 +210,6 @@ impl Session {
         self.decls = declarations;
         self.cache = cache;
         self.revision = body["revision"].as_u64().unwrap_or(0) + 1;
-        self.last_flaws.clear();
         let count = self.decls.len();
         self.current = Some(checked);
         json!({"restored": true, "declarations": count, "kept": kept, "dropped": dropped, "changed": changed,

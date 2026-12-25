@@ -12,6 +12,12 @@ fn value(file: &SourceFile, index: usize) -> &Expression {
     &binding.value.as_ref().unwrap().expression
 }
 
+fn declares(file: &SourceFile, name: &str) -> bool {
+    file.items
+        .iter()
+        .any(|item| matches!(&item.value, Item::Binding(binding) if binding.name.value == name))
+}
+
 fn case(expression: &Expression) -> &MatchExpression {
     let Expr::Match(case) = &expression.value else {
         panic!("case: {expression:#?}")
@@ -102,9 +108,7 @@ fn mixed_patterns_keep_unbounded_spelling_sign_spans_and_nominal_forms() {
                 assert_eq!(operator.value, UnaryOperator::Negate);
                 let sign = file.span_table.get(operator.span_id);
                 assert_eq!(sign.to_range(), start..start + 1);
-                let hit = file.node_at_offset(start).unwrap();
-                assert!(matches!(hit.node.kind, SyntaxNodeKind::UnaryOperator(_)));
-                assert_eq!(hit.node.span, sign);
+                assert_eq!(sign.extract(source), "-");
                 operand
             }
             other => panic!("literal or unary literal: {other:?}"),
@@ -118,20 +122,25 @@ fn mixed_patterns_keep_unbounded_spelling_sign_spans_and_nominal_forms() {
             literal_span.extract(source),
             spelling.trim_start_matches('-').trim_start()
         );
-        for offset in literal_span.to_range() {
-            let hit = file.node_at_offset(offset).unwrap();
-            assert!(matches!(
-                hit.node.kind,
-                SyntaxNodeKind::Expression(node) if std::ptr::eq(node, literal)
-            ));
-            assert_eq!(hit.node.span, literal_span);
-            assert!(hit.ancestors.iter().any(|node| matches!(
-                node.kind,
-                SyntaxNodeKind::MatchPattern(node) if std::ptr::eq(node, pattern)
-            )));
-            assert_eq!(hit.declarations.len(), 1);
-            assert_eq!(hit.declarations[0].name, "inspect");
+        assert!(span.start() <= literal_span.start() && literal_span.end() <= span.end());
+        let nodes = file.syntax_nodes();
+        let at = nodes
+            .iter()
+            .position(|(node, _)| {
+                matches!(node.kind, SyntaxNodeKind::Expression(found) if std::ptr::eq(found, literal))
+            })
+            .expect("literal is a syntax node");
+        assert_eq!(nodes[at].0.span, literal_span);
+        assert!(nodes.iter().all(|(_, parent)| *parent != Some(at)));
+        let mut owners = Vec::new();
+        let mut parent = nodes[at].1;
+        while let Some(index) = parent {
+            if let SyntaxNodeKind::Binding(binding) = nodes[index].0.kind {
+                owners.push(binding.name.value.as_str());
+            }
+            parent = nodes[index].1;
         }
+        assert_eq!(owners, ["inspect"]);
     }
     for (index, fields_present) in [(5, false), (6, true), (7, true)] {
         let pattern = &case.arms.value[index].value.pattern;
@@ -139,13 +148,12 @@ fn mixed_patterns_keep_unbounded_spelling_sign_spans_and_nominal_forms() {
             panic!("nominal pattern")
         };
         assert_eq!(variant.fields.is_some(), fields_present);
-        let hit = file
-            .node_at_offset(file.span_table.get(pattern.span_id).start())
-            .unwrap();
-        assert!(hit.ancestors.iter().any(|node| matches!(
-            node.kind,
-            SyntaxNodeKind::VariantPattern(node) if std::ptr::eq(node, variant)
-        )));
+        let constructor = file.span_table.get(variant.constructor.span_id);
+        assert_eq!(
+            constructor.start(),
+            file.span_table.get(pattern.span_id).start()
+        );
+        assert_eq!(constructor.extract(source), variant.constructor.value);
     }
     let Expr::Call { arguments, .. } = &case.arms.value[7].value.body.value else {
         panic!("ordinary argument syntax")
@@ -218,25 +226,14 @@ fn computed_and_malformed_signed_patterns_diagnose_and_preserve_later_declaratio
                 .any(|item| item.message.contains(diagnostic)),
             "{source}"
         );
-        assert!(
-            output
-                .file
-                .declaration_outline()
-                .any(|item| item.name == "later"),
-            "{source}"
-        );
+        assert!(declares(&output.file, "later"), "{source}");
         assert!(parser::parse_strict(&source).is_err(), "{source}");
     }
     for pattern in ["0", "-1"] {
         let source = format!("main:\n    {pattern} := index\nlater := 2\n");
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors());
-        assert!(
-            output
-                .file
-                .declaration_outline()
-                .any(|item| item.name == "later")
-        );
+        assert!(declares(&output.file, "later"));
     }
 }
 
@@ -262,16 +259,8 @@ fn malformed_numeric_pattern_punctuation_makes_progress_with_large_diagnostic_bu
                     },
                 )
                 .expect(&source);
-                assert!(
-                    output
-                        .file
-                        .declaration_outline()
-                        .any(|item| item.name == "later"),
-                    "{source}"
-                );
-                for offset in 0..=source.len() {
-                    output.file.node_at_offset(offset).unwrap();
-                }
+                assert!(declares(&output.file, "later"), "{source}");
+                output.file.syntax_nodes();
             }
         }
     }

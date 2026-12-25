@@ -1,10 +1,10 @@
 //! A parsed tree holds everything its source says, so its consumers never look at the text.
 use ast::{
     BinaryOperator, BindingOperator, Expr, Item, SourceFile, Span, SpanId, Spanned, Statement,
-    SyntaxNodeKind, UnaryOperator,
+    SyntaxNodeKind, TypeBody, UnaryOperator,
 };
-use lexer::{Lexer, TokenKind};
-use std::collections::{HashMap, HashSet};
+use lexer::TokenKind;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Every span the tree refers to, whatever field holds it.
@@ -38,20 +38,10 @@ fn unheld(file: &SourceFile) -> Vec<String> {
     let mut unheld = Vec::new();
     let mut returns = 0;
     let mut previous = None;
-    let mut lexer = Lexer::new(&file.text);
-    while let Some(token) = lexer.next_raw() {
+    for token in &file.tokens {
         use TokenKind as Kind;
         let marked = previous == Some(Kind::Pound);
         previous = Some(token.kind);
-        // The raw lexer reads a double-quoted text in pieces; the tree holds it as one literal.
-        if token.kind == Kind::FormatStringDelim
-            && let Some(literal) = referenced
-                .iter()
-                .find(|span| span.start() == token.span.start() && span.end() > token.span.end())
-        {
-            lexer.skip_to(literal.end());
-            continue;
-        }
         let held = match token.kind {
             Kind::Newline
             | Kind::Comment
@@ -99,18 +89,12 @@ fn unvisited(file: &SourceFile) -> Vec<String> {
         .collect();
     let mut unvisited = Vec::new();
     let mut marked = false;
-    let mut lexer = Lexer::new(&file.text);
-    while let Some(token) = lexer.next_raw() {
-        let named = matches!(token.kind, TokenKind::Id | TokenKind::Tag) && !marked;
+    for token in &file.tokens {
+        // `end` is a word of the language only where a convention may stand.
+        let named = matches!(token.kind, TokenKind::Id | TokenKind::Tag)
+            && !marked
+            && file.text_of(token.span) != "end";
         marked = token.kind == TokenKind::Pound;
-        if token.kind == TokenKind::FormatStringDelim
-            && let Some(literal) = visited
-                .iter()
-                .find(|span| span.start() == token.span.start() && span.end() > token.span.end())
-        {
-            lexer.skip_to(literal.end());
-            continue;
-        }
         if named && !visited.contains(&token.span) {
             unvisited.push(format!("unvisited {:?}", token.span.extract(&file.text)));
         }
@@ -118,86 +102,100 @@ fn unvisited(file: &SourceFile) -> Vec<String> {
     unvisited
 }
 
+/// Names, literals and operators that say something other than what is written at them.
 fn misspelled(file: &SourceFile) -> Vec<String> {
-    let mut misspelled = Vec::new();
+    let mut spellings: Vec<(&str, Span)> = Vec::new();
+    let place = |id| file.span_table.get(id);
     for (node, _) in file.syntax_nodes() {
-        let held = match node.kind {
-            SyntaxNodeKind::Name(name) => name,
-            SyntaxNodeKind::PatternBinder(name)
-            | SyntaxNodeKind::PatternSelector(name)
-            | SyntaxNodeKind::LoopBinder(name)
-            | SyntaxNodeKind::ResultBinder(name) => &name.value,
+        match node.kind {
+            SyntaxNodeKind::Name(name) => spellings.push((name, node.span)),
             SyntaxNodeKind::Expression(expression) => match &expression.value {
-                Expr::Name(name) => name,
-                Expr::Literal(_, spelling) => spelling,
-                _ => continue,
+                Expr::Literal(_, spelling) => spellings.push((spelling, node.span)),
+                Expr::Binary { operator, .. } => {
+                    spellings.push((operator.value.symbol(), place(operator.span_id)));
+                }
+                Expr::Unary { operator, .. } => {
+                    let symbol = match operator.value {
+                        UnaryOperator::Negate => "-",
+                        UnaryOperator::Not => "not",
+                        UnaryOperator::Deref => "deref",
+                        UnaryOperator::DomainOf => "domain of",
+                    };
+                    spellings.push((symbol, place(operator.span_id)));
+                }
+                _ => {}
             },
-            SyntaxNodeKind::BinaryOperator(operator) => binary(operator.value),
-            SyntaxNodeKind::UnaryOperator(operator) => match operator.value {
-                UnaryOperator::Negate => "-",
-                UnaryOperator::Not => "not",
-                UnaryOperator::Deref => "deref",
-                UnaryOperator::DomainOf => "domain of",
-            },
-            SyntaxNodeKind::BindingOperator(operator) => match operator.value {
-                BindingOperator::Colon => ":",
-                BindingOperator::ColonEquals => ":=",
-            },
-            _ => continue,
-        };
-        let written = node.span.extract(&file.text);
-        if held.split_whitespace().ne(written.split_whitespace()) {
-            misspelled.push(format!("{held:?} is written {written:?}"));
+            SyntaxNodeKind::Binding(binding) => {
+                if let Some(value) = &binding.value {
+                    let symbol = match value.operator.value {
+                        BindingOperator::Colon => ":",
+                        BindingOperator::ColonEquals => ":=",
+                    };
+                    spellings.push((symbol, place(value.operator.span_id)));
+                }
+            }
+            _ => {}
         }
     }
-    misspelled
-}
-
-fn binary(operator: BinaryOperator) -> &'static str {
-    match operator {
-        BinaryOperator::Add => "+",
-        BinaryOperator::Subtract => "-",
-        BinaryOperator::Multiply => "*",
-        BinaryOperator::Divide => "/",
-        BinaryOperator::Remainder => "%",
-        BinaryOperator::Equal => "=",
-        BinaryOperator::Less => "<",
-        BinaryOperator::LessOrEqual => "<=",
-        BinaryOperator::Greater => ">",
-        BinaryOperator::GreaterOrEqual => ">=",
-        BinaryOperator::BitAnd => "&",
-        BinaryOperator::BitOr => "|",
-        BinaryOperator::BitXor => "^",
-        BinaryOperator::ShiftLeft => "<<",
-        BinaryOperator::ShiftRight => ">>",
-        BinaryOperator::And => "and",
-        BinaryOperator::Or => "or",
-    }
+    spellings
+        .into_iter()
+        .map(|(held, span)| (held, file.text_of(span)))
+        .filter(|(held, written)| held.split_whitespace().ne(written.split_whitespace()))
+        .map(|(held, written)| format!("{held:?} is written {written:?}"))
+        .collect()
 }
 
 /// Items, members, statements, arms, parameters and arguments that overlap or come out of the
 /// order they are written in.
 fn disordered(file: &SourceFile) -> Vec<String> {
-    let mut ends: HashMap<usize, usize> = HashMap::new();
+    fn spans<T>(listed: &[Spanned<T>]) -> Vec<SpanId> {
+        listed.iter().map(|part| part.span_id).collect()
+    }
+    let mut lists = vec![spans(&file.items)];
+    for (node, _) in file.syntax_nodes() {
+        match node.kind {
+            SyntaxNodeKind::TypeDeclaration(declaration) => {
+                lists.extend(declaration.parameters.iter().map(|list| spans(&list.value)));
+                if let TypeBody::Has(members) = &declaration.body.value {
+                    lists.push(spans(members));
+                }
+            }
+            SyntaxNodeKind::Binding(binding) => {
+                lists.extend(binding.parameters.iter().map(|list| spans(&list.value)));
+            }
+            SyntaxNodeKind::Expression(expression) => match &expression.value {
+                Expr::Call { arguments, .. } => lists.push(spans(&arguments.value)),
+                Expr::FunctionType { parameters, .. } => lists.push(spans(&parameters.value)),
+                Expr::Match(case) => lists.push(spans(&case.arms.value)),
+                Expr::Block(block) => lists.push(spans(&block.statements)),
+                _ => {}
+            },
+            SyntaxNodeKind::Statement(statement) => match &statement.value {
+                Statement::When(when) => {
+                    lists.push(spans(&when.then_block.value.statements));
+                    let other = when.else_branch.iter();
+                    lists.extend(other.map(|other| spans(&other.block.value.statements)));
+                }
+                Statement::WhenIs(when) => {
+                    lists.push(spans(&when.then_block.value.statements));
+                    let other = when.else_branch.iter();
+                    lists.extend(other.map(|other| spans(&other.block.value.statements)));
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
     let mut disordered = Vec::new();
-    for (node, parent) in file.syntax_nodes() {
-        if !matches!(
-            node.kind,
-            SyntaxNodeKind::Item(_)
-                | SyntaxNodeKind::TypeMember(_)
-                | SyntaxNodeKind::Statement(_)
-                | SyntaxNodeKind::MatchArm(_)
-                | SyntaxNodeKind::Parameter(_)
-                | SyntaxNodeKind::Argument(_)
-        ) {
-            continue;
+    for list in lists {
+        let mut end = 0;
+        for id in list {
+            let span = file.span_table.get(id);
+            if span.start() < end {
+                disordered.push(format!("out of order {:?}", file.text_of(span)));
+            }
+            end = span.end();
         }
-        let parent = parent.expect("a listed node has a parent");
-        let end = ends.entry(parent).or_default();
-        if node.span.start() < *end {
-            disordered.push(format!("out of order {:?}", node.span.extract(&file.text)));
-        }
-        *end = node.span.end();
     }
     disordered
 }
@@ -281,7 +279,7 @@ fn the_rarer_forms_are_held_whole_too() {
         "f(p Point): p.[index]\n",
         "f(p Point): g(value: p, other: Word)\n",
         "f(p Point): p as Word\n",
-        "f(p own Box(Item), q mut Word) r Result where r < limit: p\n",
+        "f(p end Box(Item), q mut Word) r Result where r < limit: p\n",
         "lib.util use five, six: seven\n",
     ] {
         let file = parser::parse_strict(source).unwrap_or_else(|error| panic!("{source}{error:?}"));

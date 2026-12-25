@@ -834,7 +834,7 @@ impl Facts<'_> {
         let number = |ty: &SourceType| {
             self.schema_of(ty)
                 .and_then(|schema| self.file.aggregates.get(schema as usize))
-                .is_some_and(|aggregate| aggregate.name.ends_with(".#number"))
+                .is_some_and(|aggregate| aggregate.name.ends_with(typecheck::NUMBER_SUFFIX))
         };
         if number(case) {
             return cases.iter().find(|other| number(other)).copied();
@@ -1037,8 +1037,9 @@ impl Facts<'_> {
         range: SourceType,
     ) -> Option<SourceType> {
         let name = format!(
-            "{}.#number",
-            self.file.aggregates.get(self.schema_of(ty)? as usize)?.name
+            "{}{}",
+            self.file.aggregates.get(self.schema_of(ty)? as usize)?.name,
+            typecheck::NUMBER_SUFFIX
         );
         let layout = self
             .file
@@ -1269,8 +1270,8 @@ impl Facts<'_> {
             return value.to_i64();
         }
         // A number case is one shape in every union, so it is one tag in every union.
-        if aggregate.name.ends_with(".#number") {
-            return Some(mono::tag_hash("#number"));
+        if aggregate.name.ends_with(typecheck::NUMBER_SUFFIX) {
+            return Some(mono::tag_hash(typecheck::NUMBER_CASE));
         }
         let arguments = match case {
             SourceType::Aggregate { id } => &self.file.instances.get(*id as usize)?.arguments,
@@ -1280,44 +1281,10 @@ impl Facts<'_> {
         if !arguments.is_empty() {
             let mut parts = Vec::with_capacity(arguments.len());
             for argument in arguments {
-                parts.push(self.spell(argument)?);
+                parts.push(typecheck::ConcreteType::unhomed(self.file, *argument)?.spell());
             }
             spelled.push_str(&format!("({})", parts.join(", ")));
         }
         Some(mono::tag_hash(&spelled))
-    }
-
-    /// A concrete type spelled as [`mono::spell`] spells it.
-    pub fn spell(&self, ty: &SourceType) -> Option<String> {
-        let id = match ty {
-            SourceType::Unit => return Some("()".to_owned()),
-            SourceType::Integer { lower, upper } => return Some(format!("{lower} to {upper}")),
-            SourceType::Aggregate { id }
-            | SourceType::Sum { id }
-            | SourceType::Array { id }
-            | SourceType::Sequence { id } => *id,
-            _ => return None,
-        };
-        let instance = self.file.instances.get(id as usize)?;
-        let mut parts = Vec::with_capacity(instance.arguments.len());
-        for argument in &instance.arguments {
-            parts.push(self.spell(argument)?);
-        }
-        Some(match instance.head {
-            CheckedSourceInstanceHead::Nominal { schema } => {
-                let name = &self.file.aggregates.get(schema as usize)?.name;
-                if parts.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{name}({})", parts.join(", "))
-                }
-            }
-            CheckedSourceInstanceHead::Array { extent } => {
-                format!("[{}; {extent}]", parts.first()?)
-            }
-            CheckedSourceInstanceHead::Slice => format!("[{}]", parts.first()?),
-            CheckedSourceInstanceHead::Sequence => format!("({})", parts.join(", ")),
-            CheckedSourceInstanceHead::Sized => return None,
-        })
     }
 }

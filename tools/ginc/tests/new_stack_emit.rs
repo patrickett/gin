@@ -193,7 +193,6 @@ fn build_options_are_rejected_when_emitting_mlir() {
         &["--emit", "exe"],
         &["--profile", "release"],
         &["--target", "invalid-target"],
-        &["--no-cache"],
         &["--fast-llvm"],
     ];
     for options in options {

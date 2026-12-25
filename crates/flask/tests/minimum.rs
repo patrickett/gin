@@ -22,7 +22,6 @@ fn add(registry: &mut Registry, name: &str, version: &str, dependencies: &[(&str
             name: name.into(),
             version: version.clone(),
             archive_sha256: "a".repeat(64),
-            interface_sha256: "b".repeat(64),
             published_at: 0,
             dependencies: BTreeMap::new(),
             minimum_dependencies: Some(requirements(dependencies)),
@@ -152,7 +151,6 @@ fn missing_minima_and_incompatible_legacy_ranges_fail() {
             name: "old".into(),
             version: Version::new(1, 0, 0),
             archive_sha256: "a".repeat(64),
-            interface_sha256: "b".repeat(64),
             published_at: 0,
             dependencies: BTreeMap::from([(
                 "http".into(),
@@ -183,7 +181,6 @@ fn mixed_legacy_and_minimum_edges_preserve_aliases_and_cycles() {
         name: "old".into(),
         version: Version::new(1, 0, 0),
         archive_sha256: "a".repeat(64),
-        interface_sha256: "b".repeat(64),
         published_at: 0,
         dependencies: BTreeMap::from([(
             "http".into(),

@@ -87,14 +87,9 @@ pub const FOLD_DEPTH: usize = 32;
 /// `left <operator> right`, or `None` when the exact result does not fit the checker's
 /// integer width. Never wraps.
 pub fn apply(operator: CheckedArithmetic, left: I256, right: I256) -> Option<I256> {
-    match operator {
-        CheckedArithmetic::Add => left.checked_add(right),
-        CheckedArithmetic::Subtract => left.checked_sub(right),
-        CheckedArithmetic::Multiply => left.checked_mul(right),
-        other => match exact_binary(other.binary(), left, right) {
-            Exact::Value(value) => Some(value),
-            _ => None,
-        },
+    match exact_binary(operator.binary(), left, right) {
+        Exact::Value(value) => Some(value),
+        _ => None,
     }
 }
 

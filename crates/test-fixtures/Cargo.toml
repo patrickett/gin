@@ -1,9 +1,0 @@
-[package]
-name = "test-fixtures"
-version = "0.0.0"
-edition = "2024"
-publish = false
-
-[dependencies]
-flask = { workspace = true }
-target-lexicon = { workspace = true }

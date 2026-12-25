@@ -1,7 +1,32 @@
 use ast::{
-    Annotation, Binding, BindingConvention, Convention, Expr, Item, SourceFile, SyntaxNodeKind,
-    TypePrefixKind,
+    Annotation, Argument, Binding, BindingConvention, Convention, Expr, Item, SourceFile, SpanId,
+    Statement, TypeBody, TypeMember, TypePrefixKind,
 };
+
+fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
+    let span = file.span_table.get(span);
+    (span.start(), span.extract(&file.text))
+}
+fn locals(function: &Binding) -> Vec<&Binding> {
+    let Expr::Block(block) = &function.value.as_ref().unwrap().expression.value else {
+        panic!("body");
+    };
+    block
+        .statements
+        .iter()
+        .filter_map(|statement| match &statement.value {
+            Statement::Binding(binding) => Some(binding.as_ref()),
+            _ => None,
+        })
+        .collect()
+}
+fn declares_later(file: &SourceFile) -> bool {
+    file.items.iter().any(|item| match &item.value {
+        Item::Binding(binding) => binding.name.value == "later",
+        Item::Type(declaration) => declaration.name.value == "later",
+        _ => false,
+    })
+}
 
 fn binding(file: &SourceFile, index: usize) -> &Binding {
     let Item::Binding(binding) = &file.items[index].value else {
@@ -39,29 +64,24 @@ fn parameters_locals_and_neutral_headers_keep_written_end() {
         assert!(binding.result_binder.is_none());
         assert_eq!(binding.annotation.is_some(), index == 1);
     }
-    for (offset, _) in source.match_indices("end") {
-        for position in offset..offset + 3 {
-            let hit = file.node_at_offset(position).unwrap();
-            assert_eq!(hit.node.span.to_range(), offset..offset + 3);
-            assert!(
-                matches!(
-                    hit.node.kind,
-                    SyntaxNodeKind::Convention(keyword) if keyword.value == Convention::End
-                ) || matches!(
-                    hit.node.kind,
-                    SyntaxNodeKind::BindingConvention(keyword) if keyword.value == BindingConvention::End
-                )
-            );
-            assert!(!hit.declarations.is_empty());
-        }
+    let mut keywords = vec![written(&file, convention.value.keyword.span_id)];
+    let work = locals(binding(&file, 4));
+    for binding in (1..=3).map(|index| binding(&file, index)).chain(work) {
+        let convention = binding.convention.as_ref().unwrap();
+        assert_eq!(convention.value, BindingConvention::End);
+        keywords.push(written(&file, convention.span_id));
     }
-    let end = source.find("header end").unwrap() + "header end".len();
-    let hit = file.node_at_offset(end).unwrap();
-    assert_eq!(hit.node.span.extract(source), "end");
-    assert!(hit.ancestors.iter().any(|node| matches!(
-        node.kind, SyntaxNodeKind::Binding(binding)
-            if binding.name.value == "header" && node.span.extract(source) == "header end"
-    )));
+    assert_eq!(keywords, source.match_indices("end").collect::<Vec<_>>());
+    let header = binding(&file, 3);
+    assert_eq!(header.name.value, "header");
+    assert_eq!(written(&file, file.items[3].span_id).1, "header end");
+    let span = file
+        .span_table
+        .get(header.convention.as_ref().unwrap().span_id);
+    assert_eq!(
+        span.to_range().end,
+        source.find("header end").unwrap() + "header end".len()
+    );
 }
 
 #[test]
@@ -100,22 +120,13 @@ fn explicit_results_and_fields_fail_at_end_and_recover() {
             output.diagnostics[0].span.start(),
             source.find("end").unwrap()
         );
-        assert!(
-            output
-                .file
-                .declaration_outline()
-                .any(|entry| entry.name == "later")
-        );
+        assert!(declares_later(&output.file));
     }
 }
 
 #[test]
 fn end_restrictions_remain_separate_from_annotation_type_prefixes() {
-    for (spelling, kind) in [
-        ("own", TypePrefixKind::Own),
-        ("ref", TypePrefixKind::Ref),
-        ("mut", TypePrefixKind::Mut),
-    ] {
+    for (spelling, kind) in [("ref", TypePrefixKind::Ref), ("mut", TypePrefixKind::Mut)] {
         let source = format!(
             "forward(tx end {spelling} Item) Item: return tx\n\
              root end {spelling} Item: make()\n\
@@ -139,13 +150,29 @@ fn end_restrictions_remain_separate_from_annotation_type_prefixes() {
             };
             assert_eq!(prefix.keyword.value, kind);
         }
-        for (offset, _) in source.match_indices(&format!("{spelling} Item")) {
-            let hit = file.node_at_offset(offset).unwrap();
-            assert!(matches!(
-                hit.node.kind, SyntaxNodeKind::TypePrefixKeyword(keyword) if keyword.value == kind
-            ));
-            assert_eq!(hit.node.span.extract(&source), spelling);
-        }
+        let work = locals(binding(&file, 2));
+        let keywords: Vec<_> = [
+            parameter.annotation.as_ref().unwrap(),
+            binding(&file, 1).annotation.as_ref().unwrap(),
+            work[0].annotation.as_ref().unwrap(),
+        ]
+        .into_iter()
+        .map(|annotation| {
+            let Annotation::Expression(expression) = &annotation.value else {
+                panic!("type annotation");
+            };
+            let Expr::PrefixedType(prefix) = &expression.value else {
+                panic!("prefixed type");
+            };
+            assert_eq!(prefix.keyword.value, kind);
+            written(&file, prefix.keyword.span_id)
+        })
+        .collect();
+        let expected: Vec<_> = source
+            .match_indices(&format!("{spelling} Item"))
+            .map(|(offset, _)| (offset, spelling))
+            .collect();
+        assert_eq!(keywords, expected);
     }
 }
 
@@ -153,11 +180,11 @@ fn end_restrictions_remain_separate_from_annotation_type_prefixes() {
 fn malformed_restrictions_never_become_successful_annotations() {
     for header in [
         "tx end end Transaction",
-        "tx own end Transaction",
+        "tx mut end Transaction",
         "tx end{group} Transaction",
         "tx end{ Transaction",
         "f(tx end end Transaction)",
-        "f(tx own end Transaction)",
+        "f(tx mut end Transaction)",
         "f(tx ref end Transaction)",
         "f(tx mut end Transaction)",
         "f(tx ref{group} end Transaction)",
@@ -168,13 +195,7 @@ fn malformed_restrictions_never_become_successful_annotations() {
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors(), "{source}");
         assert!(parser::parse_strict(&source).is_err(), "{source}");
-        assert!(
-            output
-                .file
-                .declaration_outline()
-                .any(|entry| entry.name == "later"),
-            "{source}"
-        );
+        assert!(declares_later(&output.file), "{source}");
     }
 }
 
@@ -214,10 +235,61 @@ fn ordinary_end_identifiers_remain_names() {
             .convention
             .is_none()
     );
-    for (offset, _) in source.match_indices("end") {
-        assert!(matches!(
-            file.node_at_offset(offset).unwrap().node.kind,
-            SyntaxNodeKind::Name("end")
-        ));
+    let read = binding(&file, 1);
+    let returned = {
+        let Expr::Block(block) = &read.value.as_ref().unwrap().expression.value else {
+            panic!("body");
+        };
+        let Statement::Return(returned) = &block.statements[0].value else {
+            panic!("return");
+        };
+        returned.value.as_ref().unwrap()
+    };
+    let Expr::Call { callee, arguments } =
+        &binding(&file, 2).value.as_ref().unwrap().expression.value
+    else {
+        panic!("method call");
+    };
+    let Expr::Member { name: method, .. } = &callee.value else {
+        panic!("member");
+    };
+    let Argument::Positional(argument) = &arguments.value[0].value else {
+        panic!("positional argument");
+    };
+    let Expr::Call { arguments, .. } = &binding(&file, 3).value.as_ref().unwrap().expression.value
+    else {
+        panic!("named call");
+    };
+    let Argument::Named { name: named, .. } = &arguments.value[0].value else {
+        panic!("named argument");
+    };
+    let Item::Type(thing) = &file.items[4].value else {
+        panic!("type");
+    };
+    let TypeBody::Has(members) = &thing.body.value else {
+        panic!("members");
+    };
+    let TypeMember::Binding(field) = &members[0].value else {
+        panic!("field");
+    };
+    for expression in [returned, argument] {
+        assert_eq!(expression.value, Expr::Name("end".into()));
     }
+    let names = [
+        binding(&file, 0).name.span_id,
+        read.parameters.as_ref().unwrap().value[0]
+            .value
+            .name
+            .span_id,
+        returned.span_id,
+        method.span_id,
+        argument.span_id,
+        named.span_id,
+        field.name.span_id,
+    ]
+    .map(|span| written(&file, span));
+    assert_eq!(
+        names.to_vec(),
+        source.match_indices("end").collect::<Vec<_>>()
+    );
 }

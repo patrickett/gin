@@ -25,6 +25,7 @@ fn analysis(flaws: Vec<Flaw>, warnings: Vec<Flaw>) -> Analysis {
             flaws,
             warnings,
             module: None,
+            recovered: None,
             holes: Vec::new(),
         },
         loaded: Vec::new(),

@@ -268,7 +268,7 @@ fn a_view_written_in_a_loop_keeps_its_loan_and_its_place_forgets_what_was_writte
     refused(&viewed("0 to 0", "eat(y)\n"), SourceCheckError::Type);
     accepted(&viewed("0 to 9", "eat(y)\n"));
     accepted(&viewed("1 to 1", "w.data.n :: 1\neat(y)\n"));
-    accepted(&viewed("0 to 9", "w is View(_)\neat(y)\n"));
+    accepted(&viewed("0 to 9", "w is View(...)\neat(y)\n"));
     let message = refused(
         &viewed("1 to 1", "y.n :: 1\nw.data.n :: 9\neat(y)\n"),
         SourceCheckError::BorrowConflict,

@@ -86,18 +86,7 @@ impl CheckedArithmetic {
 
     /// The source spelling of the operator.
     pub fn symbol(self) -> &'static str {
-        match self {
-            Self::Add => "+",
-            Self::Subtract => "-",
-            Self::Multiply => "*",
-            Self::Divide => "/",
-            Self::Remainder => "%",
-            Self::BitAnd => "&",
-            Self::BitOr => "|",
-            Self::BitXor => "^",
-            Self::ShiftLeft => "<<",
-            Self::ShiftRight => ">>",
-        }
+        self.binary().symbol()
     }
 
     /// The source operator, which [`eval::exact_binary`] defines.
@@ -497,7 +486,55 @@ fn push(
 
 /// Names bound by locals and destructuring in the body being recorded, innermost last,
 /// each to the node holding its value.
-type Scope<'a> = Vec<(&'a str, u32)>;
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct Scope<'a> {
+    entries: Vec<(&'a str, u32)>,
+    /// Where each name is bound, the innermost last.
+    positions: std::collections::HashMap<&'a str, Vec<usize>>,
+}
+
+impl<'a> Scope<'a> {
+    fn push(&mut self, entry: (&'a str, u32)) {
+        self.positions
+            .entry(entry.0)
+            .or_default()
+            .push(self.entries.len());
+        self.entries.push(entry);
+    }
+
+    fn truncate(&mut self, length: usize) {
+        while self.entries.len() > length {
+            let (name, _) = self.entries.pop().expect("longer than the new length");
+            let bound = self.positions.get_mut(name).expect("indexed when pushed");
+            bound.pop();
+            if bound.is_empty() {
+                self.positions.remove(name);
+            }
+        }
+    }
+
+    /// The innermost binding of `name`.
+    fn position(&self, name: &str) -> Option<usize> {
+        self.positions.get(name)?.last().copied()
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        self.positions.contains_key(name)
+    }
+
+    /// Point the binding at `index` to another node. Its name stays.
+    fn set_node(&mut self, index: usize, node: u32) {
+        self.entries[index].1 = node;
+    }
+}
+
+impl<'a> std::ops::Deref for Scope<'a> {
+    type Target = [(&'a str, u32)];
+
+    fn deref(&self) -> &Self::Target {
+        &self.entries
+    }
+}
 
 /// Scope entries holding an ElementBorrow denote its place. A use reads it anew; a copy
 /// (a local of a type written without a loan) wraps the read in a value node, so the local
@@ -933,7 +970,7 @@ impl<'a> Checker<'a> {
             _ => &body.expression,
         };
         let mut expressions = Vec::new();
-        let mut scope = Vec::new();
+        let mut scope = Scope::default();
         self.recording_effects = false;
         self.recording_decline = None;
         self.recording_at = None;
@@ -1274,8 +1311,8 @@ impl<'a> Checker<'a> {
                 }
                 // A variant with no payload that the checker built over type arguments: its type
                 // says which of the several variants of that name it is.
-                if !scope.iter().any(|(local, _)| local == name)
-                    && !self.proof.names.contains(name)
+                if !self.proof.names.contains(name)
+                    && !scope.contains(name)
                     && let Some(schema) = self.variant_built_here(expression, name)
                     && self.module.layouts[schema].schema.fields.is_empty()
                 {
@@ -1597,7 +1634,7 @@ impl<'a> Checker<'a> {
             }
             Expr::Member { base, name }
                 if matches!(&base.value, Expr::Name(union)
-                    if !scope.iter().any(|(local, _)| *local == union)
+                    if !scope.contains(union)
                         && !self.proof.names.contains(union)
                         && self.recorded_qualified_variant(union, &name.value).is_some()) =>
             {
@@ -2202,7 +2239,7 @@ impl<'a> Checker<'a> {
         // `Union.Variant(value)`: the variant built with its payload.
         if let Expr::Member { base, name } = &callee.value
             && let Expr::Name(union) = &base.value
-            && !scope.iter().any(|(local, _)| *local == union)
+            && !scope.contains(union)
             && !self.proof.names.contains(union)
             && let Some(schema) = self.recorded_qualified_variant(union, &name.value)
             && !self.module.layouts[schema].schema.fields.is_empty()
@@ -2492,7 +2529,7 @@ impl<'a> Checker<'a> {
             }
             let local = match &root.value {
                 Expr::Name(head) => {
-                    scope.iter().any(|(local, _)| *local == head.as_str())
+                    scope.contains(head.as_str())
                         || self
                             .proof
                             .names
@@ -2558,7 +2595,7 @@ impl<'a> Checker<'a> {
         let Expr::Name(head) = &base.value else {
             return None;
         };
-        let local = scope.iter().any(|(local, _)| *local == head.as_str())
+        let local = scope.contains(head.as_str())
             || self
                 .proof
                 .names
@@ -2781,7 +2818,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let (root, path) = self.aliased_place(value, scope, arena)?;
-            let position = scope.iter().rposition(|(local, _)| *local == root)?;
+            let position = scope.position(root)?;
             let declared = arena[scope[position].1 as usize].ty;
             // A sum narrowed to a member is not a plain record: its registers differ.
             if matches!(declared, SourceType::Sum { .. }) && !matches!(ty, SourceType::Sum { .. }) {
@@ -3868,11 +3905,11 @@ impl<'a> Checker<'a> {
     /// Uncharged form of `pattern_order`: the field each binder of a pattern takes.
     fn recorded_pattern_order(&self, schema: usize, fields: &PatternFields) -> Option<Vec<usize>> {
         let count = fields.binders.value.len();
-        if fields.selectors.iter().all(Option::is_none) {
+        if fields.rest.is_none() && fields.selectors.iter().all(Option::is_none) {
             return Some((0..count).collect());
         }
         let declared = &self.module.layouts[schema].schema.fields;
-        if count != declared.len() {
+        if count > declared.len() || (fields.rest.is_none() && count != declared.len()) {
             return None;
         }
         let mut order = Vec::with_capacity(count);
@@ -3900,7 +3937,7 @@ impl<'a> Checker<'a> {
         let Some(fields) = fields else {
             return Some(());
         };
-        if fields.binders.value.len() != types.len() {
+        if fields.rest.is_none() && fields.binders.value.len() != types.len() {
             return None;
         }
         let order = self.recorded_pattern_order(schema, fields)?;
@@ -4229,9 +4266,7 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 let locals = scope.len();
-                if let Some(binder) = binder
-                    && binder.value != "_"
-                {
+                if let Some(binder) = binder {
                     let (lower, upper) = self.number_range_of(number_case)?;
                     let ty = SourceType::Integer { lower, upper };
                     let node = match &arena[subject as usize].kind {
@@ -4839,7 +4874,7 @@ impl<'a> Checker<'a> {
         parameter_count: usize,
         scope: &Scope<'a>,
     ) -> Option<(usize, Rc<calls::Function>)> {
-        if scope.iter().any(|(local, _)| *local == name)
+        if scope.contains(name)
             || self
                 .proof
                 .names
@@ -5205,10 +5240,8 @@ impl<'a> Checker<'a> {
                         return None;
                     }
                     for (name, end) in [(lower_name, lower), (upper_name, upper)] {
-                        if name.value != "_" {
-                            let node = push_integer(arena, name.span_id, end);
-                            scope.push((name.value.as_str(), node));
-                        }
+                        let node = push_integer(arena, name.span_id, end);
+                        scope.push((name.value.as_str(), node));
                     }
                 }
                 Statement::Destructure(pattern) => {
@@ -5469,8 +5502,8 @@ impl<'a> Checker<'a> {
     /// The positions in `scope` of the two values a loop that can `return` carries: whether it
     /// has returned, and what it returned.
     fn exit_state(scope: &Scope<'a>) -> Option<(usize, usize)> {
-        let done = scope.iter().rposition(|(name, _)| *name == "%done")?;
-        let ret = scope.iter().rposition(|(name, _)| *name == "%ret")?;
+        let done = scope.position("%done")?;
+        let ret = scope.position("%ret")?;
         Some((done, ret))
     }
 
@@ -6356,9 +6389,9 @@ impl<'a> Checker<'a> {
             let value = self.record_branch(block, parameter_count, depth, arena, &mut inside)?;
             self.recorded_arm((condition, 0, Part::Then), before);
             inside.truncate(kept);
-            inside[done_at].1 = push_integer(arena, span, I256::ONE);
+            inside.set_node(done_at, push_integer(arena, span, I256::ONE));
             if arena[value as usize].ty != SourceType::Unit {
-                inside[ret_at].1 = value;
+                inside.set_node(ret_at, value);
             }
             let mut found: Vec<usize> = (0..kept).filter(|&i| inside[i] != scope[i]).collect();
             let then_value = self.arm_bundle(None, &changed, &inside, scope, scope, span, arena)?;
@@ -6668,8 +6701,8 @@ impl<'a> Checker<'a> {
         // A local is narrowed where it stands, so an assignment in the arm reaches it; a parameter
         // (which is not in the scope) gets an entry of its own. The caller owns a scope it throws
         // away after the arm.
-        match scope.iter().rposition(|(local, _)| *local == name.as_str()) {
-            Some(position) => scope[position].1 = widened,
+        match scope.position(name.as_str()) {
+            Some(position) => scope.set_node(position, widened),
             None => scope.push((name.as_str(), widened)),
         }
     }
@@ -6835,25 +6868,26 @@ impl<'a> Checker<'a> {
         for index in 0..kept {
             // A local the arm did not assign is as it was before the arm narrowed it.
             if then_scope[index].1 == then_narrowed[index].1 {
-                then_scope[index].1 = scope[index].1;
+                then_scope.set_node(index, scope[index].1);
             }
             if else_scope[index].1 == else_narrowed[index].1 {
-                else_scope[index].1 = scope[index].1;
+                else_scope.set_node(index, scope[index].1);
             }
         }
         for index in 0..scope.len() {
             let (then_node, else_node) = (then_scope[index].1, else_scope[index].1);
             if then_node == else_node {
-                scope[index].1 = then_node;
+                scope.set_node(index, then_node);
                 continue;
             }
             let types = (arena[then_node as usize].ty, arena[else_node as usize].ty);
-            scope[index].1 = match types {
+            let node = match types {
                 (SourceType::Integer { .. }, SourceType::Integer { .. }) => {
                     self.select_node(&test, then_node, else_node, when.when_keyword, None, arena)?
                 }
                 _ => return None,
             };
+            scope.set_node(index, node);
         }
         Some(())
     }
@@ -7187,14 +7221,17 @@ impl<'a> Checker<'a> {
         for (part, &index) in changed.iter().enumerate() {
             let ty = arena[scope[index].1 as usize].ty;
             let index_of = u32::try_from(first + part).ok()?;
-            scope[index].1 = push(
-                arena,
-                span,
-                ty,
-                CheckedSourceBodyKind::Part {
-                    bundle: chosen,
-                    index: index_of,
-                },
+            scope.set_node(
+                index,
+                push(
+                    arena,
+                    span,
+                    ty,
+                    CheckedSourceBodyKind::Part {
+                        bundle: chosen,
+                        index: index_of,
+                    },
+                ),
             );
         }
         Some(())
@@ -7300,7 +7337,7 @@ impl<'a> Checker<'a> {
         if pattern.fields.is_none()
             && let Expr::Name(local) = &when.subject.value
             && matches!(subject_ty, SourceType::Sum { .. })
-            && let Some(position) = scope.iter().rposition(|(name, _)| *name == local.as_str())
+            && let Some(position) = scope.position(local.as_str())
             && let Some(member) = self.recorded_variants(subject_ty).into_iter().find(|variant| {
                 matches!(variant, SourceType::Aggregate { id } if self.module.instances[*id as usize].schema() == schema)
             })
@@ -7327,7 +7364,7 @@ impl<'a> Checker<'a> {
                 CheckedSourceBodyKind::Construct { schema: schema as u32, fields },
             );
             narrowed = Some((position, scope[position].1));
-            scope[position].1 = node;
+            scope.set_node(position, node);
         }
         let then_branch = self.record_branch(
             &when.then_block.value.statements,
@@ -7337,7 +7374,7 @@ impl<'a> Checker<'a> {
             scope,
         );
         if let Some((position, old)) = narrowed {
-            scope[position].1 = old;
+            scope.set_node(position, old);
         }
         let then_branch = then_branch?;
         scope.clone_from(&before);
@@ -7351,7 +7388,7 @@ impl<'a> Checker<'a> {
         if members.len() == 2
             && let Expr::Name(local) = &when.subject.value
             && matches!(subject_ty, SourceType::Sum { .. })
-            && let Some(position) = scope.iter().rposition(|(name, _)| *name == local.as_str())
+            && let Some(position) = scope.position(local.as_str())
             && let Some(other) = members.iter().copied().find(|member| *member != schema)
             && let Some(member) = self.recorded_variants(subject_ty).into_iter().find(|variant| {
                 matches!(variant, SourceType::Aggregate { id } if self.module.instances[*id as usize].schema() == other)
@@ -7375,11 +7412,11 @@ impl<'a> Checker<'a> {
                 CheckedSourceBodyKind::Construct { schema: other as u32, fields },
             );
             narrowed_rest = Some((position, scope[position].1));
-            scope[position].1 = node;
+            scope.set_node(position, node);
         }
         let else_branch = self.record_branch(rest, parameter_count, depth, arena, scope);
         if let Some((position, old)) = narrowed_rest {
-            scope[position].1 = old;
+            scope.set_node(position, old);
         }
         let else_branch = else_branch?;
         if known.is_some() {
@@ -7508,7 +7545,7 @@ impl<'a> Checker<'a> {
         }
         let (root, path) = self.aliased_place(&assign.place, scope, arena)?;
         // A `mut` parameter is a borrow of the caller's value: no recorded form yet.
-        let position = scope.iter().rposition(|(local, _)| *local == root)?;
+        let position = scope.position(root)?;
         let node = match &assign.compound {
             None => self.record_expr(&assign.value, parameter_count, depth + 1, arena, scope)?,
             Some(compound) => {
@@ -7763,7 +7800,7 @@ impl<'a> Checker<'a> {
                 },
             );
         } else {
-            scope[position].1 = new;
+            scope.set_node(position, new);
         }
     }
 
@@ -8053,7 +8090,7 @@ impl<'a> Checker<'a> {
                 ty,
                 CheckedSourceBodyKind::LoopCarried,
             );
-            scope[index].1 = placeholder;
+            scope.set_node(index, placeholder);
             carried.push(CheckedSourceLoopCarry {
                 placeholder,
                 initial,
@@ -8120,7 +8157,7 @@ impl<'a> Checker<'a> {
         );
         for (index, &position) in changed.iter().enumerate() {
             let ty = arena[carried[index].placeholder as usize].ty;
-            scope[position].1 = push(
+            let node = push(
                 arena,
                 expression.span_id,
                 ty,
@@ -8129,6 +8166,7 @@ impl<'a> Checker<'a> {
                     index: u32::try_from(index).ok()?,
                 },
             );
+            scope.set_node(position, node);
         }
         Some(looped)
     }
@@ -8226,7 +8264,7 @@ impl<'a> Checker<'a> {
                 ty,
                 CheckedSourceBodyKind::LoopCarried,
             );
-            scope[index].1 = placeholder;
+            scope.set_node(index, placeholder);
             carried.push(CheckedSourceLoopCarry {
                 placeholder,
                 initial,
@@ -8304,7 +8342,7 @@ impl<'a> Checker<'a> {
         );
         for (index, &position) in changed.iter().enumerate() {
             let ty = arena[carried[index].placeholder as usize].ty;
-            scope[position].1 = push(
+            let node = push(
                 arena,
                 expression.span_id,
                 ty,
@@ -8313,6 +8351,7 @@ impl<'a> Checker<'a> {
                     index: u32::try_from(index).ok()?,
                 },
             );
+            scope.set_node(position, node);
         }
         Some(looped)
     }
@@ -8550,16 +8589,15 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &Scope<'a>,
     ) -> Option<u32> {
-        if let Some((_, node)) = scope.iter().rev().find(|(local, _)| *local == name) {
+        if let Some(position) = scope.position(name) {
             // A borrowed element local keeps its place, not a snapshot. Reload on every
             // read, including after calls or writes through that borrow.
-            return Some(reload_place(*node, span, arena));
+            return Some(reload_place(scope[position].1, span, arena));
         }
         let Some(position) = self
             .proof
             .names
-            .iter()
-            .position(|(other, _)| *other == name)
+            .position(name)
             .filter(|position| *position < parameter_count)
         else {
             if let Some((generic, lower, upper)) = self.number_parameter(name) {

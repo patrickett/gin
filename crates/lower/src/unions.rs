@@ -258,7 +258,7 @@ impl Context<'_> {
         let number = |schema: Option<u32>| {
             schema
                 .and_then(|schema| self.file.aggregates.get(schema as usize))
-                .is_some_and(|aggregate| aggregate.name.ends_with(".#number"))
+                .is_some_and(|aggregate| aggregate.name.ends_with(typecheck::NUMBER_SUFFIX))
         };
         let holds = narrow.iter().all(|case| {
             let case = self.schema_of(case);
@@ -347,7 +347,7 @@ impl Context<'_> {
                 .aggregates
                 .get(schema as usize)?
                 .name
-                .ends_with(".#number")
+                .ends_with(typecheck::NUMBER_SUFFIX)
                 .then_some((schema, *variant))
         })?;
         let field = self.file.aggregates.get(member as usize)?.fields.first()?;

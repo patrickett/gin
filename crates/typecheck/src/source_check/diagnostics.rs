@@ -332,14 +332,14 @@ impl Checker<'_> {
             }
         }
         for (left, operator, right) in self.proof.facts.iter() {
-            let symbol = match operator {
-                BinaryOperator::Less => "<",
-                BinaryOperator::LessOrEqual => "<=",
-                BinaryOperator::Greater => ">",
-                BinaryOperator::GreaterOrEqual => ">=",
-                BinaryOperator::Equal => "=",
-                _ => continue,
-            };
+            use BinaryOperator as B;
+            if !matches!(
+                operator,
+                B::Less | B::LessOrEqual | B::Greater | B::GreaterOrEqual | B::Equal
+            ) {
+                continue;
+            }
+            let symbol = operator.symbol();
             if let (Some(left), Some(right)) = (name_of(*left), name_of(*right)) {
                 facts.push(SourceFact::Relation {
                     left,

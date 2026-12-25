@@ -3,6 +3,15 @@ use super::*;
 use aggregates::EvalTask;
 use contracts::{Layout, Origin};
 
+/// The tokens of a gap between two nodes, summarized.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct Gap {
+    pub commas: usize,
+    pub newline: bool,
+    /// The gap ends inside a `--` comment: its line break lies beyond the gap.
+    pub open_comment: bool,
+}
+
 impl<'a> Checker<'a> {
     pub(super) fn sequence_type(&mut self, elements: Vec<SourceType>) -> Result<SourceType> {
         self.intern_instance(CheckedSourceInstanceHead::Sequence, elements)

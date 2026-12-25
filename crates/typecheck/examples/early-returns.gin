@@ -12,7 +12,7 @@ choose(flag in 0 to 1) Small:
 
 numbers(flag in 0 to 1) Small: when flag = 0 return 2 else return 8
 
-end(flag in 0 to 1, value own Small):
+end(flag in 0 to 1, value Small):
     when flag = 0
         value.finish
         return

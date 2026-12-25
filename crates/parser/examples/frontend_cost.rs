@@ -13,9 +13,7 @@ fn main() {
     assert!((1..=10_000).contains(&samples));
     assert!((1..=100_000).contains(&iterations));
     let mut source = String::new();
-    let mut offsets = Vec::new();
     for index in 0..count {
-        offsets.push(source.len());
         writeln!(
             source,
             "function{index}(value in 0 to 255) in 0 to 255: return value"
@@ -27,14 +25,8 @@ fn main() {
     let token_count = lexer::Lexer::new(&source).count();
     for sample in 0..=samples {
         let start = Instant::now();
-        for iteration in 0..iterations {
+        for _ in 0..iterations {
             match operation {
-                "lookup" => {
-                    let index = (iteration * 97) % count;
-                    let hit = file.node_at_offset(black_box(offsets[index])).unwrap();
-                    assert_eq!(hit.node.span.start(), offsets[index]);
-                    black_box(hit);
-                }
                 "parse" => {
                     let parsed = parser::parse_strict(black_box(&source)).unwrap();
                     assert_eq!(parsed.items.len(), count);

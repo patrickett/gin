@@ -117,6 +117,17 @@ fn body_texts(file: &SourceFile) -> Vec<String> {
         .collect()
 }
 
+fn outline(file: &SourceFile) -> Vec<&str> {
+    file.items
+        .iter()
+        .filter_map(|item| match &item.value {
+            Item::Binding(binding) => Some(binding.name.value.as_str()),
+            Item::Type(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn every_unclosed_delimiter_is_a_flaw() {
     for case in all() {
@@ -138,8 +149,7 @@ fn a_following_declaration_is_recovered_at_top_level() {
         "y: (2 * x\n    - 3\nz: 1\n",
     ] {
         let output = parser::parse(source).unwrap();
-        let names: Vec<_> = output.file.declaration_outline().map(|e| e.name).collect();
-        assert_eq!(names, ["y", "z"], "{source:?}");
+        assert_eq!(outline(&output.file), ["y", "z"], "{source:?}");
     }
 }
 
@@ -198,8 +208,8 @@ fn the_line_after_an_unclosed_delimiter_is_not_swallowed() {
 fn the_binding_with_the_unclosed_delimiter_keeps_its_name() {
     for case in TOP_LEVEL {
         let output = parser::parse(case.source).unwrap();
-        let names: Vec<_> = output.file.declaration_outline().map(|e| e.name).collect();
-        assert_eq!(names.first().copied(), Some("y"), "{:?}", case.source);
+        let names = outline(&output.file);
+        assert_eq!(names.first(), Some(&"y"), "{:?}", case.source);
     }
 }
 

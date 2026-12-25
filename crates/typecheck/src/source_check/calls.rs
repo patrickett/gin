@@ -527,6 +527,9 @@ impl<'a> Checker<'a> {
     ) -> Result<()> {
         let interface = self.function_interface(function)?;
         if !visited {
+            if self.discarded_calls.contains(&expression.span_id) {
+                self.called_statements.insert(expression.span_id);
+            }
             self.note_lent_call(expression.span_id, interface.result_borrow)?;
             self.note_borrowed_result(expression.span_id, interface.result_borrow)?;
         }
@@ -569,6 +572,7 @@ impl<'a> Checker<'a> {
                 return Err(SourceCheckError::Malformed);
             }
             let mut actual = values.split_off(values.len() - expressions.len());
+            self.give_arguments(&expressions, &passing, &actual)?;
             for (((argument, template), value), passing) in
                 expressions.iter().zip(&mut actual).zip(&passing)
             {
@@ -599,7 +603,12 @@ impl<'a> Checker<'a> {
             self.note_call(expression, written, result);
             let value = match known {
                 Some(exact) => exact,
-                None => self.apply_outcomes(&interface.summaries, &actual, &types)?,
+                None => self.apply_call_outcomes(
+                    expression.span_id,
+                    &interface.summaries,
+                    &actual,
+                    &types,
+                )?,
             };
             // A member's transitions are worked out from the values before the call.
             let mut transitions = Vec::new();

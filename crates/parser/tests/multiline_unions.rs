@@ -1,7 +1,50 @@
 use ast::{Argument, BinaryOperator, Expr, Expression, Item, SourceFile, SyntaxNodeKind, TypeBody};
 use parser::{ParseFailure, ParseLimit, ParseLimits, ParseOptions, parse_with_options};
 
-const SUM_TYPES: &str = include_str!("../../test-fixtures/fixtures/type_sum_generic_payloads.gin");
+const SUM_TYPES: &str = include_str!("fixtures/type_sum_generic_payloads.gin");
+
+/// Names of the bindings and types whose source contains `span`, outermost first.
+fn owners(file: &ast::SourceFile, span: ast::Span) -> Vec<&str> {
+    file.syntax_nodes()
+        .into_iter()
+        .filter(|(node, _)| node.span.start() <= span.start() && span.end() <= node.span.end())
+        .filter_map(|(node, _)| match node.kind {
+            SyntaxNodeKind::Binding(binding) => Some(binding.name.value.as_str()),
+            SyntaxNodeKind::TypeDeclaration(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn assert_written(file: &ast::SourceFile, span: ast::SpanId, text: &str, start: usize) {
+    let span = file.span_table.get(span);
+    assert_eq!(span.extract(&file.text), text);
+    assert_eq!(span.start(), start);
+}
+
+fn assert_missing_at(file: &ast::SourceFile, offset: usize) {
+    assert!(
+        file.syntax_nodes().iter().any(|(node, _)| matches!(
+            node.kind,
+            SyntaxNodeKind::Expression(expression) if expression.value == Expr::Missing
+                && node.span.start() == offset
+                && node.span.end() == offset
+        )),
+        "{}",
+        file.text
+    );
+}
+
+fn item_names(file: &ast::SourceFile) -> Vec<&str> {
+    file.items
+        .iter()
+        .filter_map(|item| match &item.value {
+            Item::Binding(binding) => Some(binding.name.value.as_str()),
+            Item::Type(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
 
 fn body(file: &SourceFile, index: usize) -> &Expression {
     let Item::Type(declaration) = &file.items[index].value else {
@@ -160,39 +203,84 @@ later := 2
 ";
     let file = parser::parse_strict(source).expect("union followed by extension");
     assert_eq!(file.items.len(), 3);
-    let outline: Vec<_> = file.declaration_outline().collect();
-    assert_eq!(
-        outline.iter().map(|entry| entry.name).collect::<Vec<_>>(),
-        ["Choice", "Choice", "later"]
-    );
-    assert_eq!(
-        outline[0].span.extract(source),
-        "Choice is\n    First\n    or Box(Second)"
-    );
-    assert_eq!(outline[1].span.extract(source), "Choice has\n    value Int");
-    assert_eq!(outline[2].span.extract(source), "later := 2");
+    let names: Vec<_> = file
+        .items
+        .iter()
+        .map(|item| match &item.value {
+            Item::Binding(binding) => binding.name.value.as_str(),
+            Item::Type(declaration) => declaration.name.value.as_str(),
+            other => panic!("unexpected item: {other:?}"),
+        })
+        .collect();
+    assert_eq!(names, ["Choice", "Choice", "later"]);
+    for (item, written) in file.items.iter().zip([
+        "Choice is\n    First\n    or Box(Second)",
+        "Choice has\n    value Int",
+        "later := 2",
+    ]) {
+        assert_written(&file, item.span_id, written, source.find(written).unwrap());
+    }
     assert_eq!(
         file.span_table.get(body(&file, 0).span_id).extract(source),
         "First\n    or Box(Second)"
     );
-    for (spelling, owner) in [("Second", "Choice"), ("value", "value"), ("later", "later")] {
-        let offset = source.find(spelling).unwrap();
-        let hit = file.node_at_offset(offset).unwrap();
-        assert!(matches!(hit.node.kind, SyntaxNodeKind::Name(name) if name == spelling));
-        assert_eq!(hit.node.span.extract(source), spelling);
-        assert_eq!(hit.declarations.last().unwrap().name, owner);
-        for ancestor in hit.ancestors {
-            assert!(ancestor.span.start() <= hit.node.span.start());
-            assert!(hit.node.span.end() <= ancestor.span.end());
+    let Expr::Binary {
+        operator, right, ..
+    } = &body(&file, 0).value
+    else {
+        panic!("union");
+    };
+    let Expr::Call { arguments, .. } = &right.value else {
+        panic!("payload alternative");
+    };
+    let Argument::Positional(second) = &arguments.value[0].value else {
+        panic!("positional");
+    };
+    assert!(matches!(&second.value, Expr::Name(name) if name == "Second"));
+    let Item::Type(extension) = &file.items[1].value else {
+        panic!("extension");
+    };
+    let TypeBody::Has(members) = &extension.body.value else {
+        panic!("has");
+    };
+    let ast::TypeMember::Binding(value) = &members[0].value else {
+        panic!("field");
+    };
+    let Item::Binding(later) = &file.items[2].value else {
+        panic!("binding");
+    };
+    assert_eq!(value.name.value, "value");
+    assert_eq!(later.name.value, "later");
+    for (spelling, written, owner) in [
+        ("Second", second.span_id, "Choice"),
+        ("value", value.name.span_id, "value"),
+        ("later", later.name.span_id, "later"),
+    ] {
+        assert_written(&file, written, spelling, source.find(spelling).unwrap());
+        assert_eq!(
+            *owners(&file, file.span_table.get(written)).last().unwrap(),
+            owner
+        );
+    }
+    let nodes = file.syntax_nodes();
+    for (node, parent) in &nodes {
+        if let Some(parent) = parent {
+            let ancestor = nodes[*parent].0.span;
+            assert!(ancestor.start() <= node.span.start());
+            assert!(node.span.end() <= ancestor.end());
         }
     }
-    let operator = file.node_at_offset(source.find("or Box").unwrap()).unwrap();
-    assert!(matches!(
-        operator.node.kind,
-        SyntaxNodeKind::BinaryOperator(operator) if operator.value == BinaryOperator::Or
-    ));
-    assert_eq!(operator.node.span.extract(source), "or");
-    assert_eq!(operator.declarations.len(), 1);
+    assert_eq!(operator.value, BinaryOperator::Or);
+    assert_written(
+        &file,
+        operator.span_id,
+        "or",
+        source.find("or Box").unwrap(),
+    );
+    assert_eq!(
+        owners(&file, file.span_table.get(operator.span_id)),
+        ["Choice"]
+    );
 }
 
 #[test]
@@ -221,11 +309,7 @@ fn missing_alternatives_keep_the_type_hole_and_later_declarations() {
             let span = output.file.span_table.get(right.span_id);
             assert_eq!(span.start(), span.end());
             assert!(span.start() <= source.len());
-            let names: Vec<_> = output
-                .file
-                .declaration_outline()
-                .map(|entry| entry.name)
-                .collect();
+            let names = item_names(&output.file);
             if suffix.is_empty() {
                 assert_eq!(names, ["Choice"]);
             } else {
@@ -309,17 +393,11 @@ fn trailing_layout_keeps_the_missing_alternative_at_the_eof_cursor() {
     ] {
         let output = parser::parse(source).unwrap();
         assert!(output.has_errors());
-        let hit = output.file.node_at_offset(source.len()).unwrap();
-        assert!(
-            matches!(
-                hit.node.kind,
-                SyntaxNodeKind::Expression(expression) if expression.value == Expr::Missing
-            ),
-            "{source}: {hit:?}"
+        assert_missing_at(&output.file, source.len());
+        assert_eq!(
+            owners(&output.file, ast::Span::new(source.len(), source.len())),
+            ["Choice"]
         );
-        assert_eq!(hit.node.span.start(), source.len());
-        assert_eq!(hit.node.span.end(), source.len());
-        assert_eq!(hit.declarations[0].name, "Choice");
     }
 }
 

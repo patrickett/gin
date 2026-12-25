@@ -2,13 +2,69 @@ use ast::{
     Annotation, BinaryOperator, Convention, Expr, Item, SyntaxNodeKind, TypeBody, TypePrefixKind,
 };
 
+/// Names of the bindings and types whose source contains `span`, outermost first.
+fn owners(file: &ast::SourceFile, span: ast::Span) -> Vec<&str> {
+    file.syntax_nodes()
+        .into_iter()
+        .filter(|(node, _)| node.span.start() <= span.start() && span.end() <= node.span.end())
+        .filter_map(|(node, _)| match node.kind {
+            SyntaxNodeKind::Binding(binding) => Some(binding.name.value.as_str()),
+            SyntaxNodeKind::TypeDeclaration(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn assert_written(file: &ast::SourceFile, span: ast::SpanId, text: &str, start: usize) {
+    let span = file.span_table.get(span);
+    assert_eq!(span.extract(&file.text), text);
+    assert_eq!(span.start(), start);
+}
+
+fn assert_binding_at_first(file: &ast::SourceFile, name: &str) {
+    let start = file.text.find(name).unwrap();
+    assert!(
+        file.syntax_nodes().iter().any(|(node, _)| matches!(
+            node.kind,
+            SyntaxNodeKind::Binding(binding) if binding.name.value == name
+                && file.span_table.get(binding.name.span_id).start() == start
+                && file.span_table.get(binding.name.span_id).extract(&file.text) == name
+        )),
+        "{}",
+        file.text
+    );
+}
+
+fn assert_missing_at(file: &ast::SourceFile, offset: usize) {
+    assert!(
+        file.syntax_nodes().iter().any(|(node, _)| matches!(
+            node.kind,
+            SyntaxNodeKind::Expression(expression) if expression.value == Expr::Missing
+                && node.span.start() == offset
+                && node.span.end() == offset
+        )),
+        "{}",
+        file.text
+    );
+}
+
+fn item_names(file: &ast::SourceFile) -> Vec<&str> {
+    file.items
+        .iter()
+        .filter_map(|item| match &item.value {
+            Item::Binding(binding) => Some(binding.name.value.as_str()),
+            Item::Type(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn borrowed_alias_is_source_syntax_without_resolution_or_lowering() {
     let source = "RefItem is ref Item\n";
     let file = parser::parse_strict(source).expect("a written borrowed type alias");
     assert_eq!(file.text.as_ref(), source);
-    let names: Vec<_> = file.declaration_outline().map(|entry| entry.name).collect();
-    assert_eq!(names, ["RefItem"]);
+    assert_eq!(item_names(&file), ["RefItem"]);
 }
 
 #[test]
@@ -47,20 +103,18 @@ fn convention_and_type_groups_remain_distinct_written_roles() {
         .collect();
     assert_eq!(components, ["target", "items"]);
     assert_eq!(borrowed.target.value, Expr::Name("Item".into()));
-    let convention_hit = file
-        .node_at_offset(source.find("ref{slot}").unwrap())
-        .unwrap();
-    assert!(matches!(
-        convention_hit.node.kind,
-        SyntaxNodeKind::Convention(_)
-    ));
-    let type_hit = file
-        .node_at_offset(source.find("mut{target").unwrap())
-        .unwrap();
-    assert!(matches!(
-        type_hit.node.kind,
-        SyntaxNodeKind::TypePrefixKeyword(_)
-    ));
+    assert_written(
+        &file,
+        convention.value.keyword.span_id,
+        "ref",
+        source.find("ref{slot}").unwrap(),
+    );
+    assert_written(
+        &file,
+        borrowed.keyword.span_id,
+        "mut",
+        source.find("mut{target").unwrap(),
+    );
 }
 
 #[test]
@@ -80,14 +134,7 @@ fn borrowed_prefixes_do_not_expand_value_predicate_or_numeric_domain_grammar() {
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors(), "{source}");
         assert!(parser::parse_strict(&source).is_err(), "{source}");
-        let hit = output
-            .file
-            .node_at_offset(source.find("later").unwrap())
-            .unwrap();
-        assert!(
-            matches!(hit.node.kind, SyntaxNodeKind::Name("later")),
-            "{source}"
-        );
+        assert_binding_at_first(&output.file, "later");
     }
 }
 
@@ -101,18 +148,23 @@ fn orphan_closes_do_not_hide_borrowed_fields_after_unfinished_value_calls() {
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors());
         let offset = source.find("field").unwrap();
-        let hit = output.file.node_at_offset(offset).unwrap();
-        assert!(
-            matches!(hit.node.kind, SyntaxNodeKind::Name("field")),
-            "{source}: {hit:?}"
-        );
-        let owners: Vec<_> = hit.declarations.iter().map(|entry| entry.name).collect();
-        assert_eq!(owners, ["Thing", "field"]);
-        let later = output
+        let field = output
             .file
-            .node_at_offset(source.find("later").unwrap())
-            .unwrap();
-        assert!(matches!(later.node.kind, SyntaxNodeKind::Name("later")));
+            .syntax_nodes()
+            .into_iter()
+            .find_map(|(node, _)| match node.kind {
+                SyntaxNodeKind::Binding(binding) if binding.name.value == "field" => {
+                    Some(binding.name.span_id)
+                }
+                _ => None,
+            })
+            .expect(&source);
+        assert_written(&output.file, field, "field", offset);
+        assert_eq!(
+            owners(&output.file, output.file.span_table.get(field)),
+            ["Thing", "field"]
+        );
+        assert_binding_at_first(&output.file, "later");
     }
 }
 
@@ -122,7 +174,7 @@ fn type_prefixes_nest_without_collapsing_and_follow_postfix_precedence() {
         "Nested is ref{outer} mut{inner} Box(ref{argument} Item).Member\n",
         "Union is ref First or mut Second\n",
         "Grouped is ref (First or mut Second)\n",
-        "Thing has field own ref Item, method(self ref, value own mut Item) ref mut Item\n",
+        "Thing has field mut ref Item, method(self ref, value mut mut Item) ref mut Item\n",
     );
     let file = parser::parse_strict(source).unwrap();
     let Item::Type(declaration) = &file.items[0].value else {
@@ -195,21 +247,12 @@ fn group_paths_preserve_spacing_and_missing_parts_without_resolving_them() {
         "f(x ref{root.Self} Item): return x",
         "f(x ref{root..part} Item): return x",
         "f(x ref{root.} Item): return x",
-        "f(x own{root} Item): return x",
         "Alias is ref @{root} Item",
-        "Alias is own{root} Item",
     ] {
         let source = format!("{bad}\nlater := 2\n");
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors(), "{source}");
-        let hit = output
-            .file
-            .node_at_offset(source.find("later").unwrap())
-            .unwrap();
-        assert!(
-            matches!(hit.node.kind, SyntaxNodeKind::Name("later")),
-            "{source}: {hit:?}"
-        );
+        assert_binding_at_first(&output.file, "later");
     }
 }
 
@@ -223,28 +266,12 @@ fn missing_group_closes_stop_at_parameter_and_header_boundaries() {
     ] {
         let output = parser::parse(source).unwrap();
         assert!(output.has_errors(), "{source}");
-        let hit = output
-            .file
-            .node_at_offset(source.find("later").unwrap())
-            .unwrap();
-        assert!(
-            matches!(hit.node.kind, SyntaxNodeKind::Name("later")),
-            "{source}: {hit:?}"
-        );
+        assert_binding_at_first(&output.file, "later");
         assert!(parser::parse_strict(source).is_err());
     }
     for source in ["Alias is ref", "Alias is mut{group}", "f() ref{group}"] {
         let output = parser::parse(source).unwrap();
-        let hit = output.file.node_at_offset(source.len()).unwrap();
-        assert!(
-            matches!(
-                hit.node.kind,
-                SyntaxNodeKind::Expression(expression) if expression.value == Expr::Missing
-            ),
-            "{source}: {hit:?}"
-        );
-        assert_eq!(hit.node.span.start(), source.len());
-        assert_eq!(hit.node.span.end(), source.len());
+        assert_missing_at(&output.file, source.len());
     }
 }
 
@@ -278,14 +305,15 @@ fn reserved_group_words_are_retained_as_invalid_components_not_reinterpreted() {
         assert_eq!(components, path.split('.').collect::<Vec<_>>());
         assert_eq!(borrowed.target.value, Expr::Name("Item".into()));
         let word = group.value.components.last().unwrap();
-        let offset = output.file.span_table.get(word.span_id).start();
-        let hit = output.file.node_at_offset(offset).unwrap();
-        assert!(matches!(hit.node.kind, SyntaxNodeKind::Name(_)), "{hit:?}");
-        assert!(
-            hit.ancestors
-                .iter()
-                .any(|node| matches!(node.kind, SyntaxNodeKind::GroupPath(_)))
+        assert_written(
+            &output.file,
+            word.span_id,
+            path.rsplit('.').next().unwrap(),
+            source.find('}').unwrap() - word.value.len(),
         );
+        let group_span = output.file.span_table.get(group.span_id);
+        let word_span = output.file.span_table.get(word.span_id);
+        assert!(group_span.start() < word_span.start() && word_span.end() < group_span.end());
     }
     let output = parser::parse("f(x ref{g.when}) Item: return x\n").unwrap();
     assert!(output.has_errors());

@@ -13,22 +13,16 @@ compiler-profile = { workspace = true }
 diagnostic = { workspace = true }
 backend = { workspace = true }
 parser = { workspace = true }
-ast = { workspace = true }
 package = { path = "../../crates/package" }
 typecheck = { path = "../../crates/typecheck" }
 flask = { workspace = true }
 clap = { workspace = true }
 strum = { workspace = true }
 thiserror = { workspace = true }
-sha2 = { workspace = true }
 tempfile = "3"
 serde_json = { workspace = true }
 
-[target.'cfg(target_arch = "aarch64")'.dependencies]
-sha2 = { workspace = true, features = ["asm"] }
-
 [dev-dependencies]
-test-fixtures = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]

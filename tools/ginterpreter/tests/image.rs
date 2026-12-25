@@ -115,7 +115,7 @@ fn ginc() -> Option<PathBuf> {
 #[test]
 fn the_register_shape_of_a_payload_sum_is_what_the_lowering_emits() {
     let source = format!(
-        "{SHAPES}\nweigh(shape Shape) in 0 to 200:\n    return when shape is\n        .Single(_) then 1\n        .Pair(_, _) then 2\n"
+        "{SHAPES}\nweigh(shape Shape) in 0 to 200:\n    return when shape is\n        .Single(...) then 1\n        .Pair(...) then 2\n"
     );
     let reply = session(&[declare(&source), inspect("Shape")]);
     let total = reply[1]["data"]["layout"]["registers"]["sum"]["total_registers"]

@@ -71,6 +71,7 @@ impl Writer {
         let text: Arc<str> = self.text.into();
         SourceFile {
             symbols: self.symbols.finish(&text),
+            tokens: lexer::Lexer::new(&text).collect(),
             text,
             span_table: self.spans,
             items,

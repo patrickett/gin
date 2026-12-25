@@ -30,7 +30,7 @@ macro_rules! kinds {
 kinds! {
     Continue => "continue",
     Return => "return", Break => "break", Ref => "ref",
-    Mut => "mut", Own => "own", Deref => "deref", Domain => "domain",
+    Mut => "mut", Deref => "deref", Domain => "domain",
     Then => "then", Do => "do", To => "to", When => "when",
     Where => "where",
     Else => "else", SelfInstance => "self", For => "for", While => "while",
@@ -42,6 +42,7 @@ kinds! {
     ColonColon, ColonEq, ColonSemi, Comma, Comment, CurlyClose, CurlyOpen,
     Dedent, DocComment, ModuleDocComment, Dot, Eq, EqEq, Float,
     FormatStringDelim, Greater, GreaterEq, Id, Indent, Infer, Int, Less,
+    Underscore,
     LessEq, MalformedInt, MalformedFloat, Minus, Newline, NotEq,
     ParenClose, ParenOpen, Percent, Pipe, Plus, Pound, Question,
     ShiftLeft, ShiftRight, Slash, SlashOr, Star, String, Tag,

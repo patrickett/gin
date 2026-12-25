@@ -38,7 +38,7 @@ use sums::ValidationState;
 pub(super) struct JoinFrame<'a> {
     when: &'a WhenStatement,
     before: ValidationState<'a>,
-    assignable: Vec<&'a str>,
+    assignable: std::collections::HashSet<&'a str>,
     /// The state at the end of the then-block, once it has run.
     then_end: Option<ValidationState<'a>>,
     /// The comparison the branch learns from.

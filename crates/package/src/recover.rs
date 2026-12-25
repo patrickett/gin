@@ -52,6 +52,8 @@ pub struct ModuleRecovery {
     pub removed: Vec<Removal>,
     /// Why the module did not check, when it did not.
     pub stopped: Option<String>,
+    /// The files as last checked, when something was set aside from them.
+    pub blanked: Option<Vec<SourceFile>>,
 }
 
 /// Check the module `name` made of `files`, setting aside failing declarations as described in
@@ -78,6 +80,7 @@ pub fn check_recovering(
                     return ModuleRecovery {
                         checked: Some(checked),
                         failures,
+                        blanked: (!removed.is_empty()).then(|| parsed.into_owned()),
                         removed,
                         stopped: None,
                     };
@@ -131,6 +134,7 @@ fn stopped(failures: Vec<Recovered>, removed: Vec<Removal>, reason: String) -> M
         failures,
         removed,
         stopped: Some(reason),
+        blanked: None,
     }
 }
 
