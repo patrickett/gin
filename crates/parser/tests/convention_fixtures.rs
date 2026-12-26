@@ -1,14 +1,19 @@
 use ast::{
-    Annotation, Convention, Expr, Item, SourceFile, SyntaxNodeKind, TypeBody, TypeMember,
-    TypePrefixKind,
+    Annotation, Convention, Expr, Item, RefinementPredicate, SourceFile, SpanId, TypeBody,
+    TypeMember, TypePrefixKind,
 };
+
+fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
+    let span = file.span_table.get(span);
+    (span.start(), span.extract(&file.text))
+}
 
 const STORAGE: &str =
     include_str!("../../../editors/tree-sitter-gin/test/corpus/owning_storage.txt");
 const METHODS: &str =
     include_str!("../../../editors/tree-sitter-gin/test/corpus/record_methods.txt");
-const CORE_BOX: &str = include_str!("../../test-fixtures/fixtures/box_storage_core_box.gin");
-const GATHER: &str = include_str!("../../test-fixtures/fixtures/validated_gather_plan.gin");
+const CORE_BOX: &str = include_str!("fixtures/box_storage_core_box.gin");
+const GATHER: &str = include_str!("fixtures/validated_gather_plan.gin");
 const CURRENT: &str =
     include_str!("../../../editors/tree-sitter-gin/test/corpus/current_syntax.txt");
 
@@ -35,40 +40,36 @@ fn first_member(file: &SourceFile) -> &ast::Binding {
 }
 
 #[test]
-fn exact_owned_storage_snippet_preserves_field_and_passing_keyword_roles() {
+fn exact_storage_snippet_has_no_keyword_on_what_is_owned() {
     // An exact source block from the tree-sitter corpus, not its expected CST.
     // This does not claim the complete corpus file is Gin source.
     let source = concat!(
         "Allocation(x) has\n",
-        "    address own x\n",
+        "    address x\n",
         "    capacity Count(x)\n",
-        "    transfer(value own x) x: return value\n",
+        "    transfer(value x) x: return value\n",
     );
     assert!(STORAGE.contains(source));
     let file = parser::parse_strict(source).unwrap();
     let field = first_member(&file);
     assert!(field.parameters.is_none());
+    assert!(field.convention.is_none());
     let Annotation::Expression(expression) = &field.annotation.as_ref().unwrap().value else {
         panic!("written field annotation");
     };
-    let Expr::PrefixedType(prefix) = &expression.value else {
-        panic!("own type prefix");
+    assert_eq!(expression.value, Expr::Name("x".into()));
+    let Item::Type(declaration) = &file.items[0].value else {
+        panic!("allocation");
     };
-    assert_eq!(prefix.keyword.value, TypePrefixKind::Own);
-    assert_eq!(prefix.target.value, Expr::Name("x".into()));
-    let own = prefix.keyword.span_id;
-    assert_eq!(file.span_table.get(own).extract(source), "own");
-    let hit = file.node_at_offset(source.find("own").unwrap()).unwrap();
-    assert!(matches!(
-        hit.node.kind,
-        SyntaxNodeKind::TypePrefixKeyword(_)
-    ));
-    let hit = file.node_at_offset(source.rfind("own").unwrap()).unwrap();
-    assert!(matches!(
-        hit.node.kind,
-        SyntaxNodeKind::Convention(convention) if convention.value == Convention::Own
-    ));
-    assert_eq!(hit.declarations.last().unwrap().name, "transfer");
+    let TypeBody::Has(members) = &declaration.body.value else {
+        panic!("members");
+    };
+    let TypeMember::Binding(transfer) = &members[2].value else {
+        panic!("transfer");
+    };
+    assert_eq!(transfer.name.value, "transfer");
+    let value = &transfer.parameters.as_ref().unwrap().value[0].value;
+    assert!(value.convention.is_none());
 }
 
 #[test]
@@ -78,7 +79,7 @@ fn source_ownership_markers_and_initialization_metadata_remain_separate() {
         let source = format!(
             concat!(
                 "Allocation(x) has\n",
-                "    address own x\n",
+                "    address mut x\n",
                 "    capacity Count(x)\n",
                 "    initialized Count(x) where <= capacity: {}\n",
             ),
@@ -91,9 +92,9 @@ fn source_ownership_markers_and_initialization_metadata_remain_separate() {
             panic!("written storage element type");
         };
         let Expr::PrefixedType(prefix) = &target.value else {
-            panic!("own type prefix");
+            panic!("mut type prefix");
         };
-        assert_eq!(prefix.keyword.value, TypePrefixKind::Own);
+        assert_eq!(prefix.keyword.value, TypePrefixKind::Mut);
         assert_eq!(prefix.target.value, Expr::Name("x".into()));
         let Item::Type(declaration) = &file.items[0].value else {
             panic!("allocation");
@@ -108,11 +109,10 @@ fn source_ownership_markers_and_initialization_metadata_remain_separate() {
         assert!(initialized.parameters.is_some());
         let value = &initialized.value.as_ref().unwrap().expression;
         assert_eq!(file.span_table.get(value.span_id).extract(&source), count);
-        let own = file.node_at_offset(source.find("own").unwrap()).unwrap();
-        assert!(matches!(
-            own.node.kind,
-            SyntaxNodeKind::TypePrefixKeyword(_)
-        ));
+        assert_eq!(
+            written(&file, prefix.keyword.span_id),
+            (source.find("mut").unwrap(), "mut")
+        );
         assert_eq!(file.text.as_ref(), source);
     }
 }
@@ -129,7 +129,7 @@ fn exact_method_lines_keep_ref_mut_and_plain_receivers() {
         ),
         (
             METHODS,
-            "    append(self mut, other own Self): return self.values.append(other.values)",
+            "    append(self mut, other Self): return self.values.append(other.values)",
             Some(Convention::Mut),
         ),
         (
@@ -172,10 +172,6 @@ fn exact_ordinary_parameter_lines_keep_each_explicit_convention() {
             Convention::Ref,
         ),
         ("write(value mut Resource, next Byte):", Convention::Mut),
-        (
-            "move_box(value own Box(Resource)) Box(Resource): return value",
-            Convention::Own,
-        ),
     ] {
         let line = original_line(CORE_BOX, expected);
         // Keep `write`'s colon: removing it would turn the header into an ambiguous
@@ -247,7 +243,7 @@ fn exact_current_receiver_constraint_header_has_no_synthetic_base() {
         CURRENT,
         concat!(
             "    initialize(self mut where self.initialized < self.capacity, ",
-            "index Count(x) where index = self.initialized, value own x) ",
+            "index Count(x) where index = self.initialized, value x) ",
             "where self.initialized :: index + 1: return",
         ),
     );
@@ -266,12 +262,17 @@ fn exact_current_receiver_constraint_header_has_no_synthetic_base() {
     };
     assert!(base.is_none());
     assert_eq!(refinements.len(), 1);
-    let hit = file
-        .node_at_offset(source.find("initialized").unwrap())
-        .unwrap();
-    assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("initialized")));
-    assert!(!matches!(
-        hit.node.kind,
-        SyntaxNodeKind::Expression(expression) if expression.value == Expr::Missing
-    ));
+    let RefinementPredicate::Expression(claim) = &refinements[0].value.predicate.value else {
+        panic!("written comparison");
+    };
+    let Expr::Binary { left, .. } = &claim.value else {
+        panic!("comparison");
+    };
+    let Expr::Member { name, .. } = &left.value else {
+        panic!("member, not a missing expression");
+    };
+    assert_eq!(
+        written(&file, name.span_id),
+        (source.find("initialized").unwrap(), "initialized")
+    );
 }

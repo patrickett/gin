@@ -16,7 +16,10 @@ fn parses_a_binding_without_decoding_its_literal() {
     assert!(binding.annotation.is_none());
     let value = binding.value.as_ref().expect("written initializer");
     assert_eq!(value.operator.value, BindingOperator::ColonEquals);
-    assert_eq!(value.expression.value, Expr::Literal(LiteralKind::Integer));
+    assert!(matches!(
+        value.expression.value,
+        Expr::Literal(LiteralKind::Integer, _)
+    ));
     assert_eq!(text(&file, &value.expression), "0x2a");
     assert_eq!(text(&file, &file.items[0]), "answer := 0x2a");
     assert_eq!(file.text.as_ref(), "answer := 0x2a\n");
@@ -255,9 +258,7 @@ fn supports_bare_returns_holes_and_eof_without_a_final_newline() {
 
 #[test]
 fn parses_real_operator_fixture_functions_without_the_old_ast() {
-    let fixture = include_str!(
-        "../../test-fixtures/fixtures/ordinary_integer_literal_infix_declarations.gin"
-    );
+    let fixture = include_str!("fixtures/ordinary_integer_literal_infix_declarations.gin");
     let start = fixture
         .find("add(a Word, b Word) Word: return b\n")
         .unwrap();

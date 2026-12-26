@@ -14,8 +14,8 @@ pub enum Expr {
     Name(String),
     /// Written type-position syntax, not a value borrow or a convention.
     PrefixedType(PrefixedType),
-    /// The enclosing expression span retains the original spelling.
-    Literal(LiteralKind),
+    /// The spelling as written, quotes and escapes included; decoding belongs later.
+    Literal(LiteralKind, String),
     Member {
         base: Box<Expression>,
         name: Name,
@@ -172,6 +172,31 @@ pub enum BinaryOperator {
     Or,
 }
 
+impl BinaryOperator {
+    /// The source spelling.
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Self::Add => "+",
+            Self::Subtract => "-",
+            Self::Multiply => "*",
+            Self::Divide => "/",
+            Self::Remainder => "%",
+            Self::Equal => "=",
+            Self::Less => "<",
+            Self::LessOrEqual => "<=",
+            Self::Greater => ">",
+            Self::GreaterOrEqual => ">=",
+            Self::BitAnd => "&",
+            Self::BitOr => "|",
+            Self::BitXor => "^",
+            Self::ShiftLeft => "<<",
+            Self::ShiftRight => ">>",
+            Self::And => "and",
+            Self::Or => "or",
+        }
+    }
+}
+
 /// A source-ordered body, without a synthesized result or separate return slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
@@ -320,7 +345,7 @@ pub enum MatchPattern {
     Variant(VariantPattern),
     /// An integer literal or its written unary negation, retaining exact source spans.
     Integer(Expression),
-    /// A text literal: an arm of a case over compile-time text.
+    /// A text literal: an arm of a case over an array of numbers.
     Text(Expression),
     /// `else value`: the arm taken when no other is. The only arm with no `then`.
     Else {
@@ -361,6 +386,8 @@ pub struct PatternFields {
     /// the inner constructor's name, kept so spans and text agree). Only a case arm's pattern
     /// has any; same length as `binders`.
     pub nested: Vec<Option<Box<Spanned<VariantPattern>>>>,
+    /// `...`: the fields no binder takes end here. The binders then name their fields.
+    pub rest: Option<SpanId>,
     pub close: SpanId,
 }
 

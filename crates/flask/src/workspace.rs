@@ -5,9 +5,6 @@ use crate::{Dependency, DependencyKind, FlaskConfig, ResolutionError};
 
 impl FlaskConfig {
     pub fn with_workspace_requirements(&self, root: &Path) -> Result<Self, ResolutionError> {
-        if !self.minimum_version_selection {
-            return Ok(self.clone());
-        }
         let root = root
             .canonicalize()
             .map_err(|e| ResolutionError(e.to_string()))?;
@@ -47,18 +44,7 @@ impl FlaskConfig {
         config: &Self,
         index: usize,
     ) -> Result<(), ResolutionError> {
-        let minimums = if config.minimum_version_selection {
-            config.registry_minimum_requirements()?
-        } else {
-            config
-                .registry_requirements()?
-                .iter()
-                .map(|(alias, requirement)| {
-                    crate::minimum::legacy_minimum(alias, requirement).map(|r| (alias.clone(), r))
-                })
-                .collect::<Result<_, _>>()?
-        };
-        for (alias, requirement) in minimums {
+        for (alias, requirement) in config.registry_minimum_requirements()? {
             let key = format!("workspace_{index}_{alias}");
             if self.dependencies.contains_key(&key) {
                 return Err(ResolutionError(format!(

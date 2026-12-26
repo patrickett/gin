@@ -66,12 +66,6 @@ fn hash_of(text: &str) -> u64 {
     fnv(text.as_bytes())
 }
 
-fn identifiers(text: &str) -> BTreeSet<&str> {
-    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .filter(|w| !w.is_empty() && !w.starts_with(|c: char| c.is_ascii_digit()))
-        .collect()
-}
-
 impl Image {
     pub fn build(checked: &Checked) -> Self {
         let source = &checked.source;
@@ -98,11 +92,10 @@ impl Image {
             }
         }
         // Text: a name written in a definition.
-        for (index, def) in defs.iter_mut().enumerate() {
-            let words = identifiers(&def.text);
-            for word in words {
+        for (index, (def, names)) in defs.iter_mut().zip(&checked.names).enumerate() {
+            for name in names {
                 for target in by_name
-                    .get(word)
+                    .get(name.as_str())
                     .into_iter()
                     .flatten()
                     .copied()

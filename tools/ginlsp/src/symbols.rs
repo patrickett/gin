@@ -126,7 +126,7 @@ pub fn document_symbols(file: &SourceFile, text: &str, index: &LineIndex) -> Vec
         match &item.value {
             Item::Binding(b) => {
                 let name = file.span_table.get(b.name.span_id);
-                let header = first_line(&text[span.start()..span.end()]);
+                let header = first_line(file.text_of(span));
                 out.push(symbol(
                     b.name.value.clone(),
                     Some(header),
@@ -144,7 +144,7 @@ pub fn document_symbols(file: &SourceFile, text: &str, index: &LineIndex) -> Vec
                         let member_span = file.span_table.get(member.span_id);
                         if let TypeMember::Binding(b) = &member.value {
                             let n = file.span_table.get(b.name.span_id);
-                            let header = first_line(&text[member_span.start()..member_span.end()]);
+                            let header = first_line(file.text_of(member_span));
                             children.push(symbol(
                                 b.name.value.clone(),
                                 Some(header),
@@ -156,7 +156,7 @@ pub fn document_symbols(file: &SourceFile, text: &str, index: &LineIndex) -> Vec
                         }
                     }
                 }
-                let header = first_line(&text[span.start()..span.end()]);
+                let header = first_line(file.text_of(span));
                 out.push(symbol(
                     t.name.value.clone(),
                     Some(header),
@@ -167,7 +167,7 @@ pub fn document_symbols(file: &SourceFile, text: &str, index: &LineIndex) -> Vec
                 ));
             }
             Item::Destructure(_) => {
-                let line = first_line(&text[span.start()..span.end()]);
+                let line = first_line(file.text_of(span));
                 out.push(symbol(
                     line,
                     None,

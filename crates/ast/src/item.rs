@@ -85,7 +85,7 @@ pub struct ResultAlternative {
 }
 
 /// A written field attribute, without visibility or applicability semantics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FieldAttribute {
     /// `#infix('+')` on a method: the written operator string and its punctuation. Which
     /// operators exist, and whether the method fits, is checked later.
@@ -93,7 +93,7 @@ pub enum FieldAttribute {
         hash: SpanId,
         keyword: SpanId,
         open: SpanId,
-        operator: SpanId,
+        operator: Name,
         close: SpanId,
     },
     /// `#inline` on a method: a hint that its body may be placed at its calls. The compiler
@@ -106,11 +106,9 @@ pub enum FieldAttribute {
 /// A written header convention/restriction, not semantic permission or proof.
 ///
 /// Syntax alone neither initializes nor checks ownership and supplies no default
-/// terminal or ownership mode. Later legacy `own` keywords remain storage type prefixes.
+/// terminal or ownership mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindingConvention {
-    /// Legacy experimental syntax, retained without assigning new semantics.
-    Own,
     /// Non-escape/scope-ending restriction on an owner, not a transfer marker.
     End,
 }
@@ -131,11 +129,6 @@ pub struct Parameter {
 pub enum Convention {
     Ref,
     Mut,
-    /// Legacy ownership-transfer convention on an existing value.
-    /// Permits forwarding ownership and has distinct checks from the default terminal convention.
-    /// Distinct from storage [`crate::TypePrefixKind::Own`]; it adds no storage layer.
-    /// Retaining this source form does not assign it the revised strict End semantics.
-    Own,
     /// Non-escape/scope-ending restriction on an owner, not a transfer marker.
     End,
 }

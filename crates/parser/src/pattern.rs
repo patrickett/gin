@@ -69,9 +69,13 @@ impl Cursor<'_, '_> {
                 0,
             ));
         }
-        // A text literal arm, for a case over compile-time text.
+        // A text literal arm, for a case over an array of numbers.
         if self.current() == Some(Token::String) {
-            let literal = Spanned::new(Expr::Literal(LiteralKind::String), self.advance()?.span_id);
+            let spelling = self.current_spelling();
+            let literal = Spanned::new(
+                Expr::Literal(LiteralKind::String, spelling),
+                self.advance()?.span_id,
+            );
             let span = literal.span_id;
             return Ok((Spanned::new(MatchPattern::Text(literal), span), 1));
         }
@@ -89,7 +93,11 @@ impl Cursor<'_, '_> {
             };
             return Err(self.error(message));
         }
-        let literal = Spanned::new(Expr::Literal(LiteralKind::Integer), self.advance()?.span_id);
+        let spelling = self.current_spelling();
+        let literal = Spanned::new(
+            Expr::Literal(LiteralKind::Integer, spelling),
+            self.advance()?.span_id,
+        );
         let expression = if let Some(operator) = operator {
             let start = operator.span_id;
             let end = literal.span_id;
@@ -424,6 +432,7 @@ impl Cursor<'_, '_> {
             binders,
             selectors: vec![None, None],
             nested: vec![None, None],
+            rest: None,
             close,
         };
         Ok(self.node(DestructurePattern::Ends(fields), open, close))
@@ -467,6 +476,7 @@ impl Cursor<'_, '_> {
             binders,
             selectors,
             nested,
+            rest: None,
             close,
         })
     }
@@ -620,6 +630,7 @@ impl Cursor<'_, '_> {
         let mut selectors = Vec::new();
         let mut inner: Vec<Option<Box<Spanned<VariantPattern>>>> = Vec::new();
         let mut binder_required = true;
+        let mut rest = None;
         for _ in self.position..=self.tokens.len() {
             self.checkpoint()?;
             match self.current() {
@@ -629,6 +640,13 @@ impl Cursor<'_, '_> {
                     binder_required = true;
                 }
                 Some(Token::ParenClose) => break,
+                Some(Token::Infer) if binder_required && !named && rest.is_none() => {
+                    rest = Some(self.advance()?.span_id);
+                    binder_required = false;
+                }
+                _ if rest.is_some() && self.current() != Some(Token::Newline) => {
+                    return Err(self.error("`...` ends a pattern: nothing may follow it"));
+                }
                 Some(Token::Id | Token::Tag)
                     if binder_required && (named || self.current() == Some(Token::Id)) =>
                 {
@@ -700,6 +718,7 @@ impl Cursor<'_, '_> {
             binders,
             selectors,
             nested: inner,
+            rest,
             close,
         })
     }

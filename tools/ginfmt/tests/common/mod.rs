@@ -29,6 +29,11 @@ pub struct Input {
     pub text: String,
 }
 
+/// The tree of `text` with whatever flaws recovery found.
+pub fn tree(text: &str) -> ast::SourceFile {
+    parser::parse(text).expect("parses within budget").file
+}
+
 pub fn parses(text: &str) -> bool {
     parser::parse_strict(text).is_ok()
 }

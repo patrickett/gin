@@ -115,7 +115,7 @@ fn ginc() -> Option<PathBuf> {
 #[test]
 fn the_register_shape_of_a_payload_sum_is_what_the_lowering_emits() {
     let source = format!(
-        "{SHAPES}\nweigh(shape Shape) in 0 to 200:\n    return when shape is\n        .Single(_) then 1\n        .Pair(_, _) then 2\n"
+        "{SHAPES}\nweigh(shape Shape) in 0 to 200:\n    return when shape is\n        .Single(...) then 1\n        .Pair(...) then 2\n"
     );
     let reply = session(&[declare(&source), inspect("Shape")]);
     let total = reply[1]["data"]["layout"]["registers"]["sum"]["total_registers"]
@@ -405,6 +405,18 @@ fn the_image_shows_what_uses_what_and_what_a_change_would_affect() {
         inspect("base"),
     ])[2];
     assert_eq!(one["data"]["image"]["affects"], json!(["fn middle/0"]));
+}
+
+#[test]
+fn a_type_uses_the_names_in_its_tree_and_not_the_words_of_its_comments() {
+    let r = session(&[
+        declare("base() in 0 to 9: return 5\n#unrestricted\nDigit is in 0 to 9\n"),
+        declare("#unrestricted\nPoint has\n    x Digit\n    -- no base here\n    y Digit\n"),
+        json!({"id":"m","op":"$image"}),
+    ]);
+    let definitions = r[2]["data"]["definitions"].as_array().unwrap();
+    let point = definitions.iter().find(|d| d["name"] == "Point").unwrap();
+    assert_eq!(point["uses"], json!([{"key":"type Digit","via":"text"}]));
 }
 
 #[test]

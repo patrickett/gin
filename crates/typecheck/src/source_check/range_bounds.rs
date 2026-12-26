@@ -57,15 +57,9 @@ impl<'a> Checker<'a> {
     /// `a to b` where a type argument goes: the integers from `a` through `b`.
     pub(super) fn range_type(
         &mut self,
-        expression: &'a Expression,
         start: &'a Expression,
-        to_keyword: SpanId,
         end: &'a Expression,
     ) -> Result<SourceType> {
-        self.child(expression.span_id, start.span_id)?;
-        self.child(expression.span_id, to_keyword)?;
-        self.child(expression.span_id, end.span_id)?;
-        self.token(to_keyword, "to")?;
         self.charge(4)?;
         let (SourceType::Integer { lower, .. }, SourceType::Integer { lower: upper, .. }) =
             (self.number_argument(start)?, self.number_argument(end)?)
@@ -82,11 +76,7 @@ impl<'a> Checker<'a> {
     /// `range is lower to upper`: the two ends of a range, each bound to its name. The range is
     /// a type (`domain of Byte`, `1 to 9`, a type parameter), so both ends are known while
     /// compiling; of a type parameter each is some value of it.
-    pub(super) fn range_ends(
-        &mut self,
-        pattern: &'a DestructureStatement,
-        parent: SpanId,
-    ) -> Result<()> {
+    pub(super) fn range_ends(&mut self, pattern: &'a DestructureStatement) -> Result<()> {
         let (lower, upper) = pattern.ends().ok_or(SourceCheckError::Malformed)?;
         if let Expr::Name(name) = &pattern.subject().value
             && self.local_position(name)?.is_some()
@@ -96,10 +86,6 @@ impl<'a> Checker<'a> {
             );
             return Err(self.explain(SourceCheckError::Unsupported, detail));
         }
-        self.child(parent, pattern.value.span_id)?;
-        self.child(parent, pattern.keyword)?;
-        self.child(parent, pattern.pattern.span_id)?;
-        self.token(pattern.keyword, "is")?;
         self.charge(4)?;
         let scope = self.generic_scope();
         let ty = self.resolve_type(pattern.subject(), &scope)?;
@@ -136,9 +122,7 @@ impl<'a> Checker<'a> {
         };
         for (name, end) in [lower, upper].into_iter().zip(ends) {
             let name = self.name(name)?;
-            if name != "_" {
-                self.insert(name, end)?;
-            }
+            self.insert(name, end)?;
         }
         Ok(())
     }
@@ -146,18 +130,12 @@ impl<'a> Checker<'a> {
     /// `#size(T)` or `#alignment(T)`.
     pub(super) fn bound_query(
         &mut self,
-        expression: &'a Expression,
         callee: &'a Expression,
         arguments: &'a Spanned<Vec<Spanned<Argument>>>,
     ) -> Result<Value> {
-        let Expr::Query { hash, name: query } = &callee.value else {
+        let Expr::Query { name: query, .. } = &callee.value else {
             return Err(SourceCheckError::Malformed);
         };
-        self.child(expression.span_id, callee.span_id)?;
-        self.child(expression.span_id, arguments.span_id)?;
-        self.child(callee.span_id, *hash)?;
-        self.child(callee.span_id, query.span_id)?;
-        self.token(*hash, "#")?;
         self.name(query)?;
         self.charge(4)?;
         if !matches!(query.value.as_str(), "size" | "alignment") {
@@ -166,11 +144,9 @@ impl<'a> Checker<'a> {
         let [argument] = arguments.value.as_slice() else {
             return Err(SourceCheckError::Type);
         };
-        self.child(arguments.span_id, argument.span_id)?;
         let Argument::Positional(written) = &argument.value else {
             return Err(SourceCheckError::Type);
         };
-        self.child(argument.span_id, written.span_id)?;
         let scope = self.generic_scope();
         // What a query reads is a type: a value (`#size(x)`) is not one.
         let ty = self

@@ -2,6 +2,10 @@ use lexer::Lexer;
 
 const INPUT_LIMIT: usize = 4096;
 
+fn tree(text: &str) -> ast::SourceFile {
+    parser::parse(text).expect("parses within budget").file
+}
+
 fn check_lexer(source: &str) {
     assert!(source.len() <= INPUT_LIMIT);
     let mut lexer = Lexer::new(source);
@@ -29,8 +33,8 @@ fn check_parser_total(source: &str) {
         let parsed = parser::parse(&formatted).expect("formatted arbitrary input reparses");
         assert!(!parsed.has_errors());
         let ordered = ginfmt::with_token_rewrites(source).unwrap();
-        ginfmt::verify::check_semantics(&ordered, &formatted).unwrap();
-        ginfmt::verify::check_comments(source, &formatted).unwrap();
+        ginfmt::verify::check_semantics(&tree(&ordered), &tree(&formatted)).unwrap();
+        ginfmt::verify::check_comments(&tree(&source), &tree(&formatted)).unwrap();
         assert_eq!(ginfmt::format(&formatted).unwrap(), formatted);
     }
 }
@@ -38,8 +42,8 @@ fn check_parser_total(source: &str) {
 fn check_formattable(source: &str) {
     let formatted = ginfmt::format(source).expect("valid generated source formats");
     let ordered = ginfmt::with_token_rewrites(source).unwrap();
-    ginfmt::verify::check_semantics(&ordered, &formatted).unwrap();
-    ginfmt::verify::check_comments(source, &formatted).unwrap();
+    ginfmt::verify::check_semantics(&tree(&ordered), &tree(&formatted)).unwrap();
+    ginfmt::verify::check_comments(&tree(&source), &tree(&formatted)).unwrap();
     let parsed = parser::parse(&formatted).expect("formatted output parses without budget failure");
     assert!(
         !parsed.has_errors(),
@@ -81,7 +85,7 @@ fn bounded_arbitrary_utf8_is_total_and_lexical_spans_are_safe() {
 fn semantic_oracle_rejects_deletion_even_when_empty_output_is_stable() {
     let source = "answer := 7\n";
     assert_eq!(ginfmt::format("").unwrap(), "");
-    assert!(ginfmt::verify::check_semantics(source, "").is_err());
+    assert!(ginfmt::verify::check_semantics(&tree(&source), &tree("")).is_err());
 }
 
 #[test]

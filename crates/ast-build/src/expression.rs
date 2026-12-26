@@ -1,0 +1,474 @@
+use crate::Writer;
+use ast::{
+    Annotation, Argument, BinaryOperator, ConditionalExpression, DomainBase, Expr, Expression,
+    LiteralKind, Refinement, RefinementPredicate, SequenceDelimiters, SequenceExpression, Spanned,
+    TypeDomain, UnaryOperator,
+};
+use std::ops::{Add, Div, Mul, Rem, Sub};
+use std::rc::Rc;
+
+const ATOM: u8 = u8::MAX;
+const UNARY: u8 = 10;
+const OPEN: u8 = 0;
+
+#[derive(Clone)]
+pub struct E {
+    write: Rc<dyn Fn(&mut Writer) -> Expr>,
+    precedence: u8,
+}
+
+impl E {
+    pub(crate) fn open(write: impl Fn(&mut Writer) -> Expr + 'static) -> Self {
+        Self::new(OPEN, write)
+    }
+
+    fn new(precedence: u8, write: impl Fn(&mut Writer) -> Expr + 'static) -> Self {
+        Self {
+            write: Rc::new(write),
+            precedence,
+        }
+    }
+
+    pub(crate) fn write(&self, writer: &mut Writer) -> Expression {
+        writer.node(|writer| (self.write)(writer))
+    }
+
+    /// Parenthesized where the operators would otherwise read it as another tree.
+    fn binding_at_least(self, precedence: u8) -> Self {
+        if self.precedence < precedence {
+            group(self)
+        } else {
+            self
+        }
+    }
+
+    #[must_use]
+    pub fn dot(self, member: &str) -> Self {
+        let (base, member) = (self.binding_at_least(ATOM), member.to_owned());
+        Self::new(ATOM, move |writer| {
+            let base = Box::new(base.write(writer));
+            writer.token(".");
+            Expr::Member {
+                base,
+                name: writer.name(&member),
+            }
+        })
+    }
+
+    #[must_use]
+    pub fn call(self, arguments: impl Into<Vec<E>>) -> Self {
+        self.apply(arguments.into().into_iter().map(|e| (None, e)).collect())
+    }
+
+    #[must_use]
+    pub fn call_named<const N: usize>(self, arguments: [(&str, E); N]) -> Self {
+        self.apply(
+            arguments
+                .into_iter()
+                .map(|(name, value)| (Some(name.to_owned()), value))
+                .collect(),
+        )
+    }
+
+    fn apply(self, arguments: Vec<(Option<String>, E)>) -> Self {
+        let callee = self.binding_at_least(ATOM);
+        Self::new(ATOM, move |writer| {
+            let callee = Box::new(callee.write(writer));
+            let arguments = writer.node(|writer| {
+                writer.token("(");
+                let written = writer.separated(&arguments, |writer, (name, value)| {
+                    writer.node(|writer| match name {
+                        None => Argument::Positional(value.write(writer)),
+                        Some(name) => {
+                            let name = writer.name(name);
+                            writer.token(":");
+                            writer.space();
+                            Argument::Named {
+                                name,
+                                value: value.write(writer),
+                            }
+                        }
+                    })
+                });
+                writer.token(")");
+                written
+            });
+            Expr::Call { callee, arguments }
+        })
+    }
+
+    #[must_use]
+    pub fn and(self, right: impl Into<E>) -> Self {
+        binary(self, BinaryOperator::And, right.into())
+    }
+
+    #[must_use]
+    pub fn or(self, right: impl Into<E>) -> Self {
+        binary(self, BinaryOperator::Or, right.into())
+    }
+
+    #[must_use]
+    pub fn equals(self, right: impl Into<E>) -> Self {
+        binary(self, BinaryOperator::Equal, right.into())
+    }
+
+    #[must_use]
+    pub fn less(self, right: impl Into<E>) -> Self {
+        binary(self, BinaryOperator::Less, right.into())
+    }
+
+    #[must_use]
+    pub fn greater(self, right: impl Into<E>) -> Self {
+        binary(self, BinaryOperator::Greater, right.into())
+    }
+
+    #[must_use]
+    pub fn at_most(self, right: impl Into<E>) -> Self {
+        binary(self, BinaryOperator::LessOrEqual, right.into())
+    }
+
+    #[must_use]
+    pub fn at_least(self, right: impl Into<E>) -> Self {
+        binary(self, BinaryOperator::GreaterOrEqual, right.into())
+    }
+
+    /// `type where condition`
+    #[must_use]
+    pub fn given(self, condition: impl Into<E>) -> Ty {
+        Ty::from(self).given(condition)
+    }
+}
+
+impl From<&str> for E {
+    fn from(spelling: &str) -> Self {
+        name(spelling)
+    }
+}
+
+impl From<i32> for E {
+    fn from(value: i32) -> Self {
+        int(value.into())
+    }
+}
+
+macro_rules! arithmetic {
+    ($($trait:ident $method:ident $operator:ident)*) => {$(
+        impl<R: Into<E>> $trait<R> for E {
+            type Output = E;
+            fn $method(self, right: R) -> E {
+                binary(self, BinaryOperator::$operator, right.into())
+            }
+        }
+    )*};
+}
+arithmetic! { Add add Add Sub sub Subtract Mul mul Multiply Div div Divide Rem rem Remainder }
+
+#[must_use]
+pub fn name(spelling: &str) -> E {
+    let spelling = spelling.to_owned();
+    E::new(ATOM, move |writer| Expr::Name(writer.name(&spelling).value))
+}
+
+#[must_use]
+pub fn int(value: i128) -> E {
+    let digits = value.unsigned_abs().to_string();
+    let literal = E::new(ATOM, move |writer| {
+        writer.token(&digits);
+        Expr::Literal(LiteralKind::Integer, digits.clone())
+    });
+    if value >= 0 {
+        return literal;
+    }
+    E::new(UNARY, move |writer| Expr::Unary {
+        operator: writer.node(|writer| {
+            writer.token("-");
+            UnaryOperator::Negate
+        }),
+        operand: Box::new(literal.write(writer)),
+    })
+}
+
+#[must_use]
+pub fn group(inner: E) -> E {
+    E::new(ATOM, move |writer| {
+        writer.token("(");
+        let inner = inner.write(writer);
+        writer.token(")");
+        Expr::Group(Box::new(inner))
+    })
+}
+
+/// `()`
+#[must_use]
+pub fn unit() -> E {
+    tuple([])
+}
+
+/// `(element, ...)`, with the comma one element needs
+#[must_use]
+pub fn tuple(elements: impl Into<Vec<E>>) -> E {
+    let elements = elements.into();
+    E::new(ATOM, move |writer| {
+        let open = writer.token("(");
+        let mut written = Vec::with_capacity(elements.len());
+        let mut separators = Vec::with_capacity(elements.len());
+        for (index, element) in elements.iter().enumerate() {
+            if index > 0 {
+                separators.push(writer.token(","));
+                writer.space();
+            }
+            written.push(element.write(writer));
+        }
+        if elements.len() == 1 {
+            separators.push(writer.token(","));
+        }
+        Expr::Sequence(Box::new(SequenceExpression {
+            delimiters: SequenceDelimiters::Parenthesized {
+                open,
+                close: writer.token(")"),
+            },
+            elements: written,
+            separators,
+        }))
+    })
+}
+
+/// `.Name`
+#[must_use]
+pub fn case(spelling: &str) -> E {
+    let spelling = spelling.to_owned();
+    E::new(ATOM, move |writer| Expr::Case {
+        dot: writer.token("."),
+        name: Box::new(writer.node(|writer| Expr::Name(writer.name(&spelling).value))),
+    })
+}
+
+/// `when condition then value else other`
+#[must_use]
+pub fn pick(condition: impl Into<E>, then: impl Into<E>, otherwise: impl Into<E>) -> E {
+    let (condition, then, otherwise) = (condition.into(), then.into(), otherwise.into());
+    E::open(move |writer| {
+        let when_keyword = writer.token("when");
+        writer.space();
+        let condition = condition.write(writer);
+        writer.space();
+        let then_keyword = writer.token("then");
+        writer.space();
+        let then_branch = then.write(writer);
+        writer.space();
+        let else_keyword = writer.token("else");
+        writer.space();
+        Expr::Conditional(Box::new(ConditionalExpression {
+            when_keyword,
+            condition,
+            then_keyword,
+            then_branch,
+            else_keyword,
+            else_branch: otherwise.write(writer),
+        }))
+    })
+}
+
+#[must_use]
+pub fn binary(left: E, operator: BinaryOperator, right: E) -> E {
+    let (spelling, precedence) = spelled(operator);
+    let left = left.binding_at_least(if precedence == COMPARISON {
+        precedence + 1
+    } else {
+        precedence
+    });
+    let right = right.binding_at_least(precedence + 1);
+    E::new(precedence, move |writer| {
+        let left = Box::new(left.write(writer));
+        writer.space();
+        let operator = writer.node(|writer| {
+            writer.token(spelling);
+            operator
+        });
+        writer.space();
+        Expr::Binary {
+            left,
+            operator,
+            right: Box::new(right.write(writer)),
+        }
+    })
+}
+
+const COMPARISON: u8 = 3;
+
+pub(crate) fn spelled(operator: BinaryOperator) -> (&'static str, u8) {
+    match operator {
+        BinaryOperator::Multiply => ("*", 9),
+        BinaryOperator::Divide => ("/", 9),
+        BinaryOperator::Remainder => ("%", 9),
+        BinaryOperator::Add => ("+", 8),
+        BinaryOperator::Subtract => ("-", 8),
+        BinaryOperator::ShiftLeft => ("<<", 7),
+        BinaryOperator::ShiftRight => (">>", 7),
+        BinaryOperator::BitAnd => ("&", 6),
+        BinaryOperator::BitXor => ("^", 5),
+        BinaryOperator::BitOr => ("|", 4),
+        BinaryOperator::Equal => ("=", COMPARISON),
+        BinaryOperator::Less => ("<", COMPARISON),
+        BinaryOperator::LessOrEqual => ("<=", COMPARISON),
+        BinaryOperator::Greater => (">", COMPARISON),
+        BinaryOperator::GreaterOrEqual => (">=", COMPARISON),
+        BinaryOperator::And => ("and", 2),
+        BinaryOperator::Or => ("or", 1),
+    }
+}
+
+/// What a parameter, field, result or local is declared as.
+#[derive(Clone)]
+pub struct Ty {
+    base: Base,
+    conditions: Vec<E>,
+}
+
+#[derive(Clone)]
+enum Base {
+    Unwritten,
+    Is(E),
+    Within(E, E),
+    DomainOf(E),
+    Providing(E),
+}
+
+/// `in lower to upper`
+#[must_use]
+pub fn within(lower: impl Into<E>, upper: impl Into<E>) -> Ty {
+    Base::Within(lower.into(), upper.into()).into()
+}
+
+/// `in domain of type`
+#[must_use]
+pub fn domain_of(ty: impl Into<E>) -> Ty {
+    Base::DomainOf(ty.into().binding_at_least(ATOM)).into()
+}
+
+/// `has trait`
+#[must_use]
+pub fn providing(trait_name: &str) -> Ty {
+    Base::Providing(name(trait_name)).into()
+}
+
+/// `where condition` with no type before it
+#[must_use]
+pub fn given(condition: impl Into<E>) -> Ty {
+    Ty::from(Base::Unwritten).given(condition)
+}
+
+impl From<Base> for Ty {
+    fn from(base: Base) -> Self {
+        Self {
+            base,
+            conditions: Vec::new(),
+        }
+    }
+}
+
+impl<T: Into<E>> From<T> for Ty {
+    fn from(expression: T) -> Self {
+        Base::Is(expression.into()).into()
+    }
+}
+
+impl Ty {
+    /// `type where condition`, and `and condition` for each one after the first
+    #[must_use]
+    pub fn given(mut self, condition: impl Into<E>) -> Self {
+        self.conditions
+            .push(condition.into().binding_at_least(COMPARISON));
+        self
+    }
+
+    pub(crate) fn write(&self, writer: &mut Writer) -> Spanned<Annotation> {
+        writer.node(|writer| {
+            let base = match &self.base {
+                Base::Within(..) | Base::DomainOf(_) => {
+                    return Annotation::Domain {
+                        is_keyword: None,
+                        domain: self.domain(writer),
+                    };
+                }
+                Base::Providing(bound) => {
+                    let has_keyword = writer.token("has");
+                    writer.space();
+                    return Annotation::Bound {
+                        has_keyword,
+                        bound: bound.write(writer),
+                    };
+                }
+                Base::Unwritten => None,
+                Base::Is(expression) => Some(expression.write(writer)),
+            };
+            match base {
+                Some(expression) if self.conditions.is_empty() => {
+                    Annotation::Expression(expression)
+                }
+                base => Annotation::Refined {
+                    refinements: self.refinements(writer, base.is_some()),
+                    base,
+                },
+            }
+        })
+    }
+
+    pub(crate) fn domain(&self, writer: &mut Writer) -> Spanned<TypeDomain> {
+        writer.node(|writer| {
+            let in_keyword = Some(writer.token("in"));
+            writer.space();
+            let base = writer.node(|writer| match &self.base {
+                Base::Within(lower, upper) => {
+                    let lower = lower.write(writer);
+                    writer.space();
+                    let to_keyword = writer.token("to");
+                    writer.space();
+                    DomainBase::Range {
+                        lower,
+                        to_keyword,
+                        upper: upper.write(writer),
+                    }
+                }
+                Base::DomainOf(ty) => DomainBase::Expression(writer.node(|writer| {
+                    let operator = writer.node(|writer| {
+                        writer.token("domain of");
+                        UnaryOperator::DomainOf
+                    });
+                    writer.space();
+                    Expr::Unary {
+                        operator,
+                        operand: Box::new(ty.write(writer)),
+                    }
+                })),
+                Base::Unwritten | Base::Is(_) | Base::Providing(_) => {
+                    panic!("a domain has a range")
+                }
+            });
+            TypeDomain {
+                in_keyword,
+                base,
+                refinements: self.refinements(writer, true),
+            }
+        })
+    }
+
+    fn refinements(&self, writer: &mut Writer, after_type: bool) -> Vec<Spanned<Refinement>> {
+        let mut written = Vec::with_capacity(self.conditions.len());
+        for (index, condition) in self.conditions.iter().enumerate() {
+            if after_type || index > 0 {
+                writer.space();
+            }
+            written.push(writer.node(|writer| {
+                let joiner = writer.token(if index == 0 { "where" } else { "and" });
+                writer.space();
+                Refinement {
+                    joiner,
+                    predicate: writer
+                        .node(|writer| RefinementPredicate::Expression(condition.write(writer))),
+                }
+            }));
+        }
+        written
+    }
+}

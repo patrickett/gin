@@ -17,10 +17,7 @@ impl Context<'_> {
             .iter()
             .any(|expr| matches!(expr.kind, CheckedSourceBodyKind::Hole))
         {
-            return Err(LowerError::Generic(format!(
-                "`{}` contains a `#todo` hole; a program with a hole can be run by the interpreter but not compiled",
-                function.name
-            )));
+            return Err(LowerError::Hole(function.name.clone()));
         }
         // A value too wide for the registers is named as such, not as an unsupported construct.
         for ty in function
@@ -228,6 +225,7 @@ impl Context<'_> {
     ) -> Option<Vec<Option<String>>> {
         // Loop bodies, and the arms of a choice, are regions of their own: one definition, shared
         // with the evaluator. Every arm that is its own run of nodes is a branch.
+        *self.kept.borrow_mut() = kept_numbers(body);
         let nesting = typecheck::regions::nesting_by(body, &|id| branch_arms(body, id));
         let mut values = vec![None; body.expressions.len()];
         let all = 0..body.expressions.len();
@@ -357,33 +355,23 @@ pub(crate) fn returned_value(body: &CheckedSourceBody) -> Option<u32> {
     }
 }
 
-/// Whether `function` takes or returns text, or a record that holds text, which exists only
-/// while compiling.
-pub(crate) fn compile_time_only(
-    file: &typecheck::CheckedSourceFile,
-    function: &CheckedSourceFunction,
-) -> bool {
-    if function.is_code_source() || function.code.is_some() {
-        return true;
+/// The nodes that make up the elements of the arrays `body` keeps in read-only memory.
+fn kept_numbers(body: &CheckedSourceBody) -> BTreeSet<usize> {
+    let mut kept = BTreeSet::new();
+    let mut pending = Vec::new();
+    for expr in &body.expressions {
+        if let CheckedSourceBodyKind::StaticArray { elements } = &expr.kind {
+            pending.extend(elements);
+        }
     }
-    let holds_text = |ty: &SourceType| match ty {
-        SourceType::Text => true,
-        SourceType::Aggregate { id } => file
-            .instances
-            .get(*id as usize)
-            .and_then(|instance| match instance.head {
-                typecheck::CheckedSourceInstanceHead::Nominal { schema } => {
-                    file.aggregates.get(schema as usize)
-                }
-                _ => None,
-            })
-            .is_some_and(|aggregate| {
-                aggregate
-                    .fields
-                    .iter()
-                    .any(|field| field.ty == SourceType::Text)
-            }),
-        _ => false,
-    };
-    holds_text(&function.result) || function.parameters.iter().any(holds_text)
+    while let Some(id) = pending.pop() {
+        if kept.insert(id as usize) {
+            match &body.expressions[id as usize].kind {
+                CheckedSourceBodyKind::Widen { operand } => pending.push(*operand),
+                CheckedSourceBodyKind::Construct { fields, .. } => pending.extend(fields),
+                _ => {}
+            }
+        }
+    }
+    kept
 }

@@ -203,33 +203,3 @@ make Product: return Product(value)
     check(source).unwrap();
     check(&source.replace("Product(value)", "Product(value: value)")).unwrap();
 }
-
-#[test]
-fn bare_constructor_arguments_still_validate_their_source_spelling() {
-    let text = "Full(element) has value element
-make(element Type, value element) Full(element): return Full(value)
-";
-    let mut source = parser::parse_strict(text).unwrap();
-    let Item::Binding(binding) = &mut source.items.last_mut().unwrap().value else {
-        panic!("make binding");
-    };
-    let Expr::Block(block) = &mut binding.value.as_mut().unwrap().expression.value else {
-        panic!("body");
-    };
-    let ast::Statement::Return(ret) = &mut block.statements[0].value else {
-        panic!("return");
-    };
-    let Expr::Call { arguments, .. } = &mut ret.value.as_mut().unwrap().value else {
-        panic!("constructor");
-    };
-    let Argument::Positional(value) = &mut arguments.value[0].value else {
-        panic!("bare argument");
-    };
-    value.value = Expr::Name("other".into());
-    let before = source.clone();
-    assert_eq!(
-        check_file(&source, Limits::default()).unwrap_err(),
-        SourceCheckError::Malformed
-    );
-    assert_eq!(source, before);
-}

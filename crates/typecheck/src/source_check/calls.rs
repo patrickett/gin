@@ -299,7 +299,6 @@ impl<'a> Checker<'a> {
         let Expr::Name(name) = &callee.value else {
             return Ok(None);
         };
-        self.token(callee.span_id, name)?;
         let function = self.lookup_symbol(name, true)?;
         if function.is_some() {
             self.charge(self.proof.generics.len())?;
@@ -372,7 +371,6 @@ impl<'a> Checker<'a> {
                 } else {
                     return Ok(None);
                 };
-                self.token(base.span_id, head)?;
                 (schema, receiver)
             }
             // `Union.Variant.method`: the receiver is a variant written out, and the method
@@ -411,8 +409,6 @@ impl<'a> Checker<'a> {
             }
             _ => return Ok(None),
         };
-        self.child(callee.span_id, base.span_id)?;
-        self.child(callee.span_id, name.span_id)?;
         self.name(name)?;
         let owner = self.module.layouts[schema].schema.name.clone();
         let mut found = self.layout_method(schema, name)?;
@@ -531,6 +527,9 @@ impl<'a> Checker<'a> {
     ) -> Result<()> {
         let interface = self.function_interface(function)?;
         if !visited {
+            if self.discarded_calls.contains(&expression.span_id) {
+                self.called_statements.insert(expression.span_id);
+            }
             self.note_lent_call(expression.span_id, interface.result_borrow)?;
             self.note_borrowed_result(expression.span_id, interface.result_borrow)?;
         }
@@ -574,6 +573,7 @@ impl<'a> Checker<'a> {
             }
             let mut actual = values.split_off(values.len() - expressions.len());
             self.still_lent(&expressions, &passing, &actual)?;
+            self.give_arguments(&expressions, &passing, &actual)?;
             for (((argument, template), value), passing) in
                 expressions.iter().zip(&mut actual).zip(&passing)
             {
@@ -604,7 +604,12 @@ impl<'a> Checker<'a> {
             self.note_call(expression, written, result);
             let value = match known {
                 Some(exact) => exact,
-                None => self.apply_outcomes(&interface.summaries, &actual, &types)?,
+                None => self.apply_call_outcomes(
+                    expression.span_id,
+                    &interface.summaries,
+                    &actual,
+                    &types,
+                )?,
             };
             // A member's transitions are worked out from the values before the call.
             let mut transitions = Vec::new();
@@ -713,7 +718,9 @@ impl<'a> Checker<'a> {
         {
             return Ok(true);
         }
-        Ok(self.is_place(argument)? || self.is_lent_element(argument, passing == Passing::Mut)?)
+        Ok(self.is_place(argument)?
+            || self.is_lent_element(argument, passing == Passing::Mut)?
+            || self.is_row(argument)?)
     }
 
     /// Within one call a local may be lent shared to several parameters, but never lent
@@ -760,6 +767,18 @@ impl<'a> Checker<'a> {
         let Expr::Select(select) = &argument.value else {
             return Ok(place_path(argument).map(|path| (path, None)));
         };
+        // Of an element of a row, the row counts: `grid.[1]` of `grid.[1].[0]`.
+        let mut select = select;
+        loop {
+            let mut base = &select.base;
+            while let Expr::Group(inner) = &base.value {
+                base = inner;
+            }
+            match &base.value {
+                Expr::Select(outer) => select = outer,
+                _ => break,
+            }
+        }
         let Some(path) = place_path(&select.base) else {
             return Ok(None);
         };
@@ -776,10 +795,10 @@ impl<'a> Checker<'a> {
 
     /// The number an integer literal is written as.
     fn written_number(&mut self, expression: &'a Expression) -> Result<Option<I256>> {
-        if !matches!(expression.value, Expr::Literal(LiteralKind::Integer)) {
+        if !matches!(expression.value, Expr::Literal(LiteralKind::Integer, _)) {
             return Ok(None);
         }
-        let text = self.span(expression.span_id)?;
+        let text = literal_spelling(expression)?;
         self.integer(text, false).map(Some)
     }
 
@@ -817,13 +836,9 @@ impl<'a> Checker<'a> {
         // The receiver, when present, is the first supplied argument.
         let mut supplied: Vec<&'a Expression> = receiver.into_iter().collect();
         for argument in list {
-            if let Some(arguments) = arguments {
-                self.child(arguments.span_id, argument.span_id)?;
-            }
             let Argument::Positional(expression) = &argument.value else {
                 return Err(SourceCheckError::Type);
             };
-            self.child(argument.span_id, expression.span_id)?;
             supplied.push(expression);
         }
         for (parameter, expression) in interface
@@ -880,7 +895,7 @@ impl<'a> Checker<'a> {
                     .copied()
                     .ok_or(SourceCheckError::Type);
             }
-            SourceType::Integer { .. } | SourceType::Unit | SourceType::Text => return Ok(root),
+            SourceType::Integer { .. } | SourceType::Unit => return Ok(root),
             _ => {}
         }
         let id = match root {

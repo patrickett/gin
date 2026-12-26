@@ -21,11 +21,9 @@ fn failed_constructs_consume_their_unregistered_indentation_scope() {
             panic!("next declaration survives");
         };
         assert_eq!(next.name.value, "next");
-        let hit = output
-            .file
-            .node_at_offset(source.find("next").unwrap())
-            .unwrap();
-        assert!(matches!(hit.node.kind, ast::SyntaxNodeKind::Name("next")));
+        let name = output.file.span_table.get(next.name.span_id);
+        assert_eq!(name.start(), source.find("next").unwrap());
+        assert_eq!(name.extract(&source), "next");
         assert!(
             output
                 .diagnostics

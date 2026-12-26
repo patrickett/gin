@@ -1,5 +1,5 @@
 //! `place :: value`: reassignment of a local or a field path.
-use ast::{Expr, Item, SourceFile, Statement, SyntaxNodeKind};
+use ast::{Expr, Item, SourceFile, Statement};
 
 fn statements(file: &SourceFile) -> &[ast::Spanned<Statement>] {
     let Item::Binding(binding) = &file.items[0].value else {
@@ -67,11 +67,15 @@ fn assignment_works_beside_other_statements() {
 }
 
 #[test]
-fn the_query_exposes_the_assignment_and_its_operator() {
+fn the_assignment_operator_keeps_its_source_position() {
     let source = "f(x mut):\n  x :: 3\n  return\n";
     let file = parser::parse_strict(source).unwrap();
-    let hit = file.node_at_offset(source.find("::").unwrap()).unwrap();
-    assert!(matches!(hit.node.kind, SyntaxNodeKind::ReassignOperator));
+    let Statement::Assign(assign) = &statements(&file)[0].value else {
+        panic!("assignment")
+    };
+    let operator = file.span_table.get(assign.operator);
+    assert_eq!(operator.start(), source.find("::").unwrap());
+    assert_eq!(operator.extract(source), "::");
 }
 
 #[test]

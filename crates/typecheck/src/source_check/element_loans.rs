@@ -71,6 +71,10 @@ impl<'a> Checker<'a> {
             return Ok(false);
         }
         let (element, _) = self.array_layout(array.ty)?;
+        // A row is a place of its own (`rows.rs`).
+        if matches!(element, SourceType::Array { .. }) {
+            return Ok(false);
+        }
         Ok(exclusive || self.capability_of(element) != Capability::Unrestricted)
     }
 
@@ -80,7 +84,6 @@ impl<'a> Checker<'a> {
         select: &'a SelectExpression,
         exclusive: bool,
     ) -> Result<Value> {
-        self.select_syntax(expression, select)?;
         let index = self.evaluate(&select.index, None)?;
         let index = self.open_number(index)?;
         let index = self.scalar_facts(index)?;

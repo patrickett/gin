@@ -168,8 +168,8 @@ impl<'a> Checker<'a> {
         self.fields_of(self.module.schemas[schema])
     }
 
-    /// The written fields of a `has` declaration, with every member's syntax checked.
-    /// Methods are declared as functions, so only their gaps are validated here.
+    /// The written fields of a `has` declaration, each checked. Methods are declared as
+    /// functions.
     pub(super) fn fields_of(
         &mut self,
         declaration: &'a TypeDeclaration,
@@ -178,71 +178,25 @@ impl<'a> Checker<'a> {
             return Ok(Vec::new());
         };
         self.charge(members.len())?;
-        let body = self.range_of(declaration.body.span_id);
-        let mut cursor = body.start + "has".len();
         let mut fields: Vec<&Binding> = Vec::new();
-        let mut seen = false;
-        let mut previous_provision = false;
         for member in members {
-            self.child(declaration.body.span_id, member.span_id)?;
-            let range = self.range_of(member.span_id);
-            let provision = matches!(
-                member.value,
-                TypeMember::Provision(_) | TypeMember::ProvisionApplied(_)
-            );
-            // `Type has A and B`: the provisions of a header are joined by `and`.
-            let joined = provision
-                && previous_provision
-                && self.gap_text(range.file, cursor, range.start)?.trim() == "and";
-            if !joined {
-                self.field_gap(range.file, cursor, range.start, seen)?;
-            }
-            previous_provision = provision;
-            cursor = range.end;
-            seen = true;
             let field = match &member.value {
                 TypeMember::Binding(field) => field,
                 // A provision names a trait; its members are declared as methods.
-                TypeMember::Provision(name) => {
-                    self.child(member.span_id, name.span_id)?;
-                    continue;
-                }
-                TypeMember::ProvisionApplied(applied) => {
-                    self.child(member.span_id, applied.span_id)?;
-                    continue;
-                }
+                TypeMember::Provision(_) | TypeMember::ProvisionApplied(_) => continue,
                 TypeMember::Error => return Err(SourceCheckError::Malformed),
             };
-            // Methods are declared as functions; their gaps are still checked above.
             if diagnostics::is_method(field) {
                 continue;
             }
-            self.field_syntax(member.span_id, field)?;
-            self.child(member.span_id, field.name.span_id)?;
+            self.field_syntax(field)?;
             let name = self.name(&field.name)?;
             self.charge_product(fields.len(), name.len() + 1)?;
             if fields.iter().any(|other| other.name.value == name) {
                 return Err(SourceCheckError::Duplicate);
             }
-            if let Some(annotation) = &field.annotation {
-                self.child(member.span_id, annotation.span_id)?;
-            }
-            for attribute in &field.attributes {
-                self.child(member.span_id, attribute.span_id)?;
-            }
             fields.push(field);
         }
-        // `Type has ()`: the empty member list, written out.
-        let written_empty = |gap: &str| {
-            gap.trim()
-                .strip_prefix('(')
-                .and_then(|inner| inner.strip_suffix(')'))
-                .is_some_and(|inner| inner.trim().is_empty())
-        };
-        if members.is_empty() && written_empty(self.gap_text(body.file, cursor, body.end)?) {
-            return Ok(fields);
-        }
-        self.syntax_trivia(body.file, cursor, body.end)?;
         Ok(fields)
     }
 

@@ -179,3 +179,27 @@ f(slot Slot) in 0 to 9:
         (identifier)
         (identifier))
       (identifier))))
+
+================================================================================
+a pattern ending in a rest marker
+================================================================================
+f(p Pair):
+    p is (left, ...)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (bind_statement
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (tag
+          (type_identifier))))
+    (block_body
+      (destructure_statement
+        (identifier)
+        (field_binders
+          (field_binder
+            (identifier))
+          (rest_pattern))))))

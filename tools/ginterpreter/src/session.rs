@@ -2,12 +2,13 @@
 //! over it. Everything here is data; `jsonl.rs` and `repl.rs` only present it.
 
 use std::path::Path;
+use typecheck::show_type;
 
 use interpreter::{Error, Interpreter, Program, Value};
 use serde_json::{Value as Json, json};
 use typecheck::{CheckedSourceBodyKind, CheckedSourceModule};
 
-use crate::check::{Checked, SESSION_FILE, check_package, check_text, show_type};
+use crate::check::{Checked, SESSION_FILE, check_package, check_text};
 use crate::flaw::Flaw;
 use crate::image::Image;
 use crate::source::{Split, split};
@@ -70,8 +71,6 @@ pub struct ScopeEntry {
 pub struct Session {
     /// (key, text) in order.
     pub(crate) decls: Vec<(String, String)>,
-    /// The flaws that rejected the last declaration, for `:flaws`.
-    pub last_flaws: Vec<Flaw>,
     counter: u64,
     pub(crate) revision: u64,
     /// The check of the accumulated module, kept between operations until a declaration
@@ -96,7 +95,6 @@ impl Session {
 
     pub fn reset(&mut self) {
         self.decls.clear();
-        self.last_flaws.clear();
         self.current = None;
         self.cache.clear();
         self.revision += 1;
@@ -222,7 +220,6 @@ impl Session {
         let checked = check_text(SESSION_FILE, &joined);
         let unchanged = || (Vec::new(), Vec::new());
         if !checked.flaws.is_empty() {
-            self.last_flaws = checked.flaws.clone();
             let (changed, kept) = unchanged();
             return Ok(Declared {
                 accepted: false,
@@ -256,7 +253,6 @@ impl Session {
             }
         }
         self.decls = next;
-        self.last_flaws.clear();
         self.revision += 1;
         let warnings = checked.warnings.clone();
         self.current = Some(checked);
@@ -499,10 +495,7 @@ pub fn check_once(text: &str) -> Result<CheckedSourceModule, Vec<Flaw>> {
             .collect::<Vec<_>>()
     })?;
     let decls = crate::source::declarations(&parsed);
-    let limits = typecheck::Limits {
-        target: package::host_target(),
-        ..typecheck::Limits::default()
-    };
+    let limits = package::file_limits(package::host_target());
     typecheck::check_module_diagnostic("main", &parsed, &[], limits).map_err(|failure| {
         vec![crate::check::check_failure_flaw(
             &failure,
@@ -683,7 +676,6 @@ pub fn value_json(program: &Program<impl AsRef<[CheckedSourceModule]>>, value: &
             }
             _ => json!({"kind": "integer", "value": n.to_string()}),
         },
-        Value::Text(text) => json!({"kind": "text", "value": text}),
         Value::Record { tag, fields } => {
             let names = program.field_names(tag);
             let fields: Vec<Json> = fields

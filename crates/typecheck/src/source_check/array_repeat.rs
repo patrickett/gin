@@ -28,7 +28,7 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        let count = self.array_constant(&length.value)?;
+        let count = self.constant_expression(&length.value)?;
         if count < I256::ZERO {
             return Err(SourceCheckError::Type);
         }
@@ -58,21 +58,31 @@ impl<'a> Checker<'a> {
             None => self.array_infer_element(std::slice::from_ref(&child))?,
         };
         child = self.view_as(child, element)?;
-        if extent > 1 && self.capability_of(element) != Capability::Unrestricted {
+        let free = self.capability_of(element) == Capability::Unrestricted;
+        if extent > 1 && !free && !self.is_row_of_copies(element) {
             let detail =
                 "repeating a value copies it, so its type must be `#unrestricted`".to_owned();
             return Err(self.explain(SourceCheckError::Type, detail));
         }
         self.release(child)?;
         let ty = self.array_type(element, extent)?;
+        self.note_array(expression, ty);
         let value = self.fresh_value(ty)?;
         let owner = value.owner.ok_or(SourceCheckError::Type)?;
-        if extent == 0 || self.capability_of(element) == Capability::Unrestricted {
+        if extent == 0 || free || self.is_row_of_copies(element) {
             self.proof.owners[owner].owed.drained = true;
         }
         self.obligate(owner);
         values.push(value);
         Ok(())
+    }
+
+    /// Whether `element` is an array, at any depth, of values free to copy.
+    fn is_row_of_copies(&self, element: SourceType) -> bool {
+        matches!(element, SourceType::Array { .. })
+            && self
+                .flat_element(element)
+                .is_some_and(|(leaf, _)| self.capability_of(leaf) == Capability::Unrestricted)
     }
 
     /// `[value; capacity]` or `[value; 361 + n + m]`: as long as a number parameter, so each

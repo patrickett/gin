@@ -46,7 +46,7 @@
   },
   {
     "name": "references and ownership",
-    "source": "f(value own Entity, other ref{root} Entity) ref{root} Entity: return other\n",
+    "source": "f(value Entity, other ref{root} Entity) ref{root} Entity: return other\n",
     "valid": true
   },
   {
@@ -192,7 +192,7 @@
   {
     "name": "record methods with sized elements, loops and destructuring",
     "valid": true,
-    "source": "Packet has Copy and Release\n    values Buffer(Byte)\n\n    --- Copies the input elements.\n    from_values(source [Byte; count]) Self:\n        values: Buffer.with_capacity(Byte, count as Length)\n        for index in 0 to count do\n            values.push(source.[index] as Byte)\n        return Self(values)\n\n    copy(self ref) Self: return Self(values: self.values.copy)\n\n    #infix('+')\n    merge(self own, other own Self) Self:\n        self is Packet(values)\n        other is Packet(values: right)\n        values.append(right)\n        return Self(values)\n\n    append(self mut, other own Self): return self.values.append(other.values)\n\nPrintable has render Packet\n"
+    "source": "Packet has Copy and Release\n    values Buffer(Byte)\n\n    --- Copies the input elements.\n    from_values(source [Byte; count]) Self:\n        values: Buffer.with_capacity(Byte, count as Length)\n        for index in 0 to count do\n            values.push(source.[index] as Byte)\n        return Self(values)\n\n    copy(self ref) Self: return Self(values: self.values.copy)\n\n    #infix('+')\n    merge(self, other Self) Self:\n        self is Packet(values)\n        other is Packet(values: right)\n        values.append(right)\n        return Self(values)\n\n    append(self mut, other Self): return self.values.append(other.values)\n\nPrintable has render Packet\n"
   },
   {
     "name": "#private is not an attribute",
@@ -246,7 +246,7 @@
   },
   {
     "name": "field and parameter refinements",
-    "source": "Storage(x) has\n    capacity Count(x) where capacity * #size(x) <= max_count\n    initialized Count(x) where <= capacity\n    initialize(self mut where self.initialized < self.capacity, index Count(x) where index = self.initialized, value own x) where self.initialized :: index + 1: return\n",
+    "source": "Storage(x) has\n    capacity Count(x) where capacity * #size(x) <= max_count\n    initialized Count(x) where <= capacity\n    initialize(self mut where self.initialized < self.capacity, index Count(x) where index = self.initialized, value x) where self.initialized :: index + 1: return\n",
     "valid": true
   },
   {

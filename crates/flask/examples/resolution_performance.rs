@@ -28,7 +28,6 @@ fn registry(count: usize, width: usize, legacy: bool) -> Registry {
                 name: name.clone(),
                 version: Version::new(1, 0, 0),
                 archive_sha256: "a".repeat(64),
-                interface_sha256: "b".repeat(64),
                 published_at: 0,
                 dependencies,
                 minimum_dependencies: (!legacy).then_some(requirements),

@@ -33,19 +33,6 @@ fn casts_and_library_pointer_types_preserve_utf8_edit_prefixes_and_queries() {
         for diagnostic in &output.diagnostics {
             assert!(prefix.get(diagnostic.span.to_range()).is_some());
         }
-        for offset in 0..=prefix.len() {
-            let hit = output.file.node_at_offset(offset);
-            if !prefix.is_char_boundary(offset) {
-                assert!(hit.is_none());
-                continue;
-            }
-            let hit = hit.unwrap();
-            assert!(prefix.get(hit.node.span.to_range()).is_some());
-            for ancestor in hit.ancestors {
-                assert!(ancestor.span.start() <= hit.node.span.start());
-                assert!(ancestor.span.end() >= hit.node.span.end());
-            }
-        }
     }
 }
 
@@ -68,19 +55,6 @@ fn sequences_and_numeric_projections_preserve_utf8_edit_prefixes() {
         check_file(&output.file);
         for diagnostic in &output.diagnostics {
             assert!(prefix.get(diagnostic.span.to_range()).is_some());
-        }
-        for offset in 0..=prefix.len() {
-            let hit = output.file.node_at_offset(offset);
-            if !prefix.is_char_boundary(offset) {
-                assert!(hit.is_none());
-                continue;
-            }
-            let hit = hit.unwrap();
-            assert!(prefix.get(hit.node.span.to_range()).is_some());
-            for ancestor in hit.ancestors {
-                assert!(ancestor.span.start() <= hit.node.span.start());
-                assert!(ancestor.span.end() >= hit.node.span.end());
-            }
         }
     }
 }
@@ -142,16 +116,6 @@ fn end_headers_preserve_spans_through_every_utf8_edit_prefix() {
         for diagnostic in &output.diagnostics {
             assert!(prefix.get(diagnostic.span.to_range()).is_some());
         }
-        for offset in 0..=end {
-            if prefix.is_char_boundary(offset) {
-                let hit = output.file.node_at_offset(offset).unwrap();
-                assert!(prefix.get(hit.node.span.to_range()).is_some());
-                for ancestor in &hit.ancestors {
-                    assert!(ancestor.span.start() <= hit.node.span.start());
-                    assert!(ancestor.span.end() >= hit.node.span.end());
-                }
-            }
-        }
     }
 }
 
@@ -172,16 +136,6 @@ fn single_header_contracts_preserve_utf8_edit_prefixes() {
         check_file(&output.file);
         for diagnostic in &output.diagnostics {
             assert!(prefix.get(diagnostic.span.to_range()).is_some());
-        }
-        for offset in 0..=end {
-            let hit = output.file.node_at_offset(offset);
-            if !prefix.is_char_boundary(offset) {
-                assert!(hit.is_none());
-                continue;
-            }
-            let hit = hit.unwrap();
-            assert!(prefix.get(hit.node.span.to_range()).is_some());
-            assert!(hit.node.span.start() <= offset && offset <= hit.node.span.end());
         }
     }
 }
@@ -205,22 +159,6 @@ fn header_claims_and_transitions_preserve_utf8_edit_prefixes_and_query_containme
         check_file(&output.file);
         for diagnostic in &output.diagnostics {
             assert!(prefix.get(diagnostic.span.to_range()).is_some());
-        }
-        for offset in 0..=end {
-            let hit = output.file.node_at_offset(offset);
-            if !prefix.is_char_boundary(offset) {
-                assert!(hit.is_none());
-                continue;
-            }
-            let hit = hit.unwrap();
-            assert!(prefix.get(hit.node.span.to_range()).is_some());
-            assert!(hit.node.span.start() <= offset && offset <= hit.node.span.end());
-            let mut child = hit.node.span;
-            for ancestor in hit.ancestors.iter().rev() {
-                assert!(ancestor.span.start() <= child.start());
-                assert!(child.end() <= ancestor.span.end());
-                child = ancestor.span;
-            }
         }
     }
 }
@@ -332,19 +270,6 @@ next := 2
         let prefix = &source[..end];
         let output = parser::parse(prefix).unwrap();
         check_file(&output.file);
-        for offset in 0..=end {
-            let hit = output.file.node_at_offset(offset);
-            if !prefix.is_char_boundary(offset) {
-                assert!(hit.is_none());
-                continue;
-            }
-            let hit = hit.unwrap();
-            assert!(prefix.get(hit.node.span.to_range()).is_some());
-            for ancestor in hit.ancestors {
-                assert!(ancestor.span.start() <= hit.node.span.start());
-                assert!(hit.node.span.end() <= ancestor.span.end());
-            }
-        }
         for diagnostic in output.diagnostics {
             assert!(prefix.get(diagnostic.span.to_range()).is_some());
         }
@@ -373,19 +298,6 @@ fn domain_spans_survive_valid_recovered_and_every_utf8_edit_prefix() {
             let output = parser::parse(prefix).expect(prefix);
             assert_eq!(output.file.text.as_ref(), prefix);
             check_file(&output.file);
-            for offset in 0..=end {
-                let hit = output.file.node_at_offset(offset);
-                if !prefix.is_char_boundary(offset) {
-                    assert!(hit.is_none());
-                    continue;
-                }
-                let hit = hit.unwrap();
-                assert!(prefix.get(hit.node.span.to_range()).is_some());
-                for ancestor in hit.ancestors {
-                    assert!(ancestor.span.start() <= hit.node.span.start());
-                    assert!(hit.node.span.end() <= ancestor.span.end());
-                }
-            }
             for diagnostic in output.diagnostics {
                 assert!(prefix.get(diagnostic.span.to_range()).is_some());
             }
@@ -406,11 +318,7 @@ fn domain_spans_survive_valid_recovered_and_every_utf8_edit_prefix() {
             let output = parser::parse(&source).unwrap();
             assert!(output.has_errors(), "{source}");
             check_file(&output.file);
-            let names: Vec<_> = output
-                .file
-                .declaration_outline()
-                .map(|entry| entry.name)
-                .collect();
+            let names = outline(&output.file);
             let expected = if suffix.is_empty() {
                 vec!["T"]
             } else {
@@ -441,23 +349,6 @@ fn annotation_edit_prefixes_preserve_spans_order_and_query_containment() {
             for diagnostic in &output.diagnostics {
                 assert!(prefix.get(diagnostic.span.to_range()).is_some());
             }
-            for offset in 0..=end {
-                let hit = output.file.node_at_offset(offset);
-                if !prefix.is_char_boundary(offset) {
-                    assert!(hit.is_none());
-                    continue;
-                }
-                let hit = hit.unwrap();
-                assert!(prefix.get(hit.node.span.to_range()).is_some());
-                assert!(hit.node.span.start() <= offset);
-                assert!(offset <= hit.node.span.end());
-                let mut child = hit.node.span;
-                for ancestor in hit.ancestors.iter().rev() {
-                    assert!(ancestor.span.start() <= child.start());
-                    assert!(child.end() <= ancestor.span.end());
-                    child = ancestor.span;
-                }
-            }
         }
     }
 }
@@ -466,16 +357,16 @@ fn annotation_edit_prefixes_preserve_spans_order_and_query_containment() {
 fn convention_and_member_edit_prefixes_preserve_order_and_utf8_containment() {
     for source in [
         concat!(
-            "--- hé 🦀\nThing(element own Type) has\n",
-            "    field own Box(Int)\n",
+            "--- hé 🦀\nThing(element mut Type) has\n",
+            "    field mut Box(Int)\n",
             "    read(self ref in Byte, value mut Int where > 0) is >= 0:\n",
-            "        local(x own): return x\n",
+            "        local(x mut): return x\n",
             "        return local(value)\nnext := 2\n",
         ),
-        "Thing has field own in 0 to max and < max, read(self mut is >= 0) in Byte\n",
-        "Thing has field own\nnext := 2\n",
+        "Thing has field mut in 0 to max and < max, read(self mut is >= 0) in Byte\n",
+        "Thing has field mut\nnext := 2\n",
         "Thing has value where > 0, method(self mut where self.count > 0) and > 0\n",
-        "Thing has value own where > 0\nnext := 2\n",
+        "Thing has value mut where > 0\nnext := 2\n",
         "Thing has method(self ref mut Byte): return self\nnext := 2\n",
     ] {
         let output = parser::parse(source).unwrap();
@@ -490,21 +381,6 @@ fn convention_and_member_edit_prefixes_preserve_order_and_utf8_containment() {
             for diagnostic in &output.diagnostics {
                 assert!(prefix.get(diagnostic.span.to_range()).is_some());
             }
-            for offset in 0..=end {
-                let hit = output.file.node_at_offset(offset);
-                if !prefix.is_char_boundary(offset) {
-                    assert!(hit.is_none());
-                    continue;
-                }
-                let hit = hit.unwrap();
-                assert!(prefix.get(hit.node.span.to_range()).is_some());
-                let mut child = hit.node.span;
-                for parent in hit.ancestors.iter().rev() {
-                    assert!(parent.span.start() <= child.start());
-                    assert!(child.end() <= parent.span.end());
-                    child = parent.span;
-                }
-            }
         }
     }
 }
@@ -515,12 +391,12 @@ fn borrowed_headers_and_groups_preserve_every_utf8_edit_prefix() {
         "--- hé 🦀\nAlias is ref{arena.Items} Box(mut{arena.inner} Item)\n",
         "--- hé 🦀\nf(x ref{arena.Items} mut{other} Item) ref{arena} (mut Item)\n",
         "Thing has\n    value ref{arena} Item\n    read(self mut{arena}) ref Item\n",
-        "--- hé 🦀\nAlias is own Box(own Item)\n",
+        "--- hé 🦀\nAlias is mut Box(mut Item)\n",
         concat!(
-            "--- hé 🦀\nf(x own own Item) own own (ref Item):\n",
-            "    local own own Item: x\n    return local\n",
+            "--- hé 🦀\nf(x mut mut Item) mut mut (ref Item):\n",
+            "    local mut mut Item: x\n    return local\n",
         ),
-        "--- hé 🦀\nThing has field own Box(own Item), read(self) own own Item\n",
+        "--- hé 🦀\nThing has field mut Box(mut Item), read(self) mut mut Item\n",
     ] {
         check_file(&parser::parse_strict(source).expect(source));
         check_borrowed_prefixes(source);
@@ -537,10 +413,8 @@ fn borrowed_headers_and_groups_preserve_every_utf8_edit_prefix() {
         "Alias is ref{arena.mut} Item",
         "f(x ref{arena",
         "f(x ref mut)",
-        "f(x own{arena} Item)",
-        "Alias is own",
-        "Alias is own{arena} Item",
-        "f(x own own)",
+        "Alias is mut",
+        "f(x mut mut)",
     ] {
         let output = parser::parse(source).expect(source);
         assert!(output.has_errors(), "{source}");
@@ -553,15 +427,14 @@ fn borrowed_headers_and_groups_preserve_every_utf8_edit_prefix() {
 fn binding_conventions_preserve_every_utf8_edit_prefix() {
     for source in [
         concat!(
-            "--- hé 🦀\nmake own Transaction:\n",
-            "    tx own: Transaction.new('hé')\n    return tx\n",
-            "Thing has\n    field own Item\n    method() own own Item: return field\n",
-            "qualifier own\nfunction() own\nlater := 2\n",
+            "--- hé 🦀\nmake mut Transaction:\n",
+            "    tx mut: Transaction.new('hé')\n    return tx\n",
+            "Thing has\n    field mut Item\n    method() mut mut Item: return field\n",
+            "qualifier mut\nfunction() mut\nlater := 2\n",
         ),
-        "value own own",
-        "method() own own\nlater := 2\n",
-        "Thing has method() own own, field own Item\nlater := 2\n",
-        "value own{arena} Item\nlater := 2\n",
+        "value mut mut",
+        "method() mut mut\nlater := 2\n",
+        "Thing has method() mut mut, field mut Item\nlater := 2\n",
     ] {
         check_borrowed_prefixes(source);
     }
@@ -578,23 +451,6 @@ fn check_borrowed_prefixes(source: &str) {
         check_file(&output.file);
         for diagnostic in &output.diagnostics {
             assert!(prefix.get(diagnostic.span.to_range()).is_some());
-        }
-        for offset in 0..=end {
-            let hit = output.file.node_at_offset(offset);
-            if !prefix.is_char_boundary(offset) {
-                assert!(hit.is_none());
-                continue;
-            }
-            let hit = hit.expect("every UTF8 boundary is navigable");
-            assert!(prefix.get(hit.node.span.to_range()).is_some());
-            assert!(hit.node.span.start() <= offset);
-            assert!(offset <= hit.node.span.end());
-            let mut child = hit.node.span;
-            for ancestor in hit.ancestors.iter().rev() {
-                assert!(ancestor.span.start() <= child.start());
-                assert!(child.end() <= ancestor.span.end());
-                child = ancestor.span;
-            }
         }
     }
 }
@@ -620,11 +476,6 @@ fn case_edit_prefixes_and_delimiter_mutations_remain_contained_and_queryable() {
             edited.remove(position);
             let output = parser::parse(&edited).unwrap();
             check_file(&output.file);
-            for offset in 0..=edited.len() {
-                if edited.is_char_boundary(offset) {
-                    output.file.node_at_offset(offset).unwrap();
-                }
-            }
         }
     }
 }
@@ -673,11 +524,6 @@ fn collection_and_loop_edit_prefixes_and_mutations_keep_contained_utf8_queries()
                 edited.replace_range(position..position + character.len_utf8(), replacement);
                 let output = parser::parse(&edited).unwrap();
                 check_file(&output.file);
-                for offset in 0..=edited.len() {
-                    if edited.is_char_boundary(offset) {
-                        output.file.node_at_offset(offset).unwrap();
-                    }
-                }
             }
         }
     }
@@ -701,15 +547,7 @@ fn do_keyword_mutations_preserve_loop_spans_queries_and_following_items() {
             let output = parser::parse(&edited).unwrap();
             assert!(output.has_errors(), "{edited}");
             check_file(&output.file);
-            assert_eq!(
-                output.file.declaration_outline().last().unwrap().name,
-                "later"
-            );
-            for offset in 0..=edited.len() {
-                if edited.is_char_boundary(offset) {
-                    output.file.node_at_offset(offset).unwrap();
-                }
-            }
+            assert_eq!(outline(&output.file).last(), Some(&"later"));
         }
     }
 }
@@ -725,11 +563,6 @@ fn missing_loop_case_subjects_keep_containment_after_consuming_their_newline() {
         assert!(output.has_errors());
         check_file(&output.file);
         check_borrowed_prefixes(source);
-        for offset in 0..=source.len() {
-            if source.is_char_boundary(offset) {
-                output.file.node_at_offset(offset).unwrap();
-            }
-        }
     }
 }
 
@@ -777,8 +610,33 @@ fn borrowed_recovery_retains_missing_targets_and_written_group_components() {
     }
 }
 
+fn outline(file: &SourceFile) -> Vec<&str> {
+    file.items
+        .iter()
+        .filter_map(|item| match &item.value {
+            Item::Binding(binding) => Some(binding.name.value.as_str()),
+            Item::Type(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every syntax node is a UTF-8 aligned range inside its parent's.
+fn check_nodes(file: &SourceFile) {
+    let nodes = file.syntax_nodes();
+    for (node, parent) in &nodes {
+        assert!(file.text.get(node.span.to_range()).is_some(), "{node:?}");
+        if let Some(parent) = parent {
+            let parent = nodes[*parent].0.span;
+            assert!(parent.start() <= node.span.start(), "{node:?}");
+            assert!(node.span.end() <= parent.end(), "{node:?}");
+        }
+    }
+}
+
 fn check_file(file: &SourceFile) {
     let source = file.text.as_ref();
+    check_nodes(file);
     let mut work = Vec::new();
     ordered(file, &file.items);
     ordered(file, &file.comments);
@@ -790,7 +648,7 @@ fn check_file(file: &SourceFile) {
             }
             Item::Expression(expression) => work.push(Work::Expression(item.span_id, expression)),
             Item::Destructure(destructure) => {
-                check_destructure(file, item.span_id, destructure);
+                check_destructure(file, item.span_id, destructure, &mut work);
                 work.push(Work::Expression(item.span_id, &destructure.value));
             }
             Item::Type(declaration) => work.push(Work::Type(item.span_id, declaration)),
@@ -839,6 +697,7 @@ fn check_file(file: &SourceFile) {
                             file,
                             pattern.pattern.span_id,
                             &pattern.pattern.value,
+                            &mut work,
                         );
                         contained(file, statement.span_id, pattern.keyword);
                         work.push(Work::Expression(statement.span_id, &pattern.value));
@@ -851,6 +710,9 @@ fn check_file(file: &SourceFile) {
                             file,
                             &[assign.place.span_id, assign.operator, assign.value.span_id],
                         );
+                        if let Some(compound) = &assign.compound {
+                            contained(file, statement.span_id, compound.span_id);
+                        }
                         work.push(Work::Expression(statement.span_id, &assign.place));
                         work.push(Work::Expression(statement.span_id, &assign.value));
                     }
@@ -864,6 +726,10 @@ fn check_file(file: &SourceFile) {
                         check_return(file, statement.span_id, returned, &mut work);
                     }
                     Statement::When(when) => {
+                        contained(file, statement.span_id, when.when_keyword);
+                        if let Some(branch) = &when.else_branch {
+                            contained(file, statement.span_id, branch.else_keyword);
+                        }
                         contained(file, statement.span_id, when.condition.span_id);
                         work.push(Work::Expression(statement.span_id, &when.condition));
                         let otherwise = when.else_branch.iter().map(|branch| &branch.block);
@@ -875,8 +741,14 @@ fn check_file(file: &SourceFile) {
                         }
                     }
                     Statement::WhenIs(when) => {
+                        contained(file, statement.span_id, when.when_keyword);
+                        contained(file, statement.span_id, when.is_keyword);
+                        if let Some(branch) = &when.else_branch {
+                            contained(file, statement.span_id, branch.else_keyword);
+                        }
                         contained(file, statement.span_id, when.subject.span_id);
                         contained(file, statement.span_id, when.pattern.span_id);
+                        check_match_pattern(file, &when.pattern, &mut work);
                         work.push(Work::Expression(statement.span_id, &when.subject));
                         let otherwise = when.else_branch.iter().map(|branch| &branch.block);
                         for block in std::iter::once(&when.then_block).chain(otherwise) {
@@ -921,6 +793,12 @@ fn check_contract<'a>(
         contract.value.where_keyword,
         "where",
     );
+    for paren in [contract.value.open, contract.value.close]
+        .into_iter()
+        .flatten()
+    {
+        contained(file, contract.span_id, paren);
+    }
     assert_eq!(
         contract.value.joiners.len(),
         contract.value.items.len().saturating_sub(1)
@@ -979,10 +857,10 @@ fn check_binding<'a>(
                 hash,
                 keyword,
                 open,
-                operator,
+                ref operator,
                 close,
             } => {
-                for part in [hash, keyword, open, operator, close] {
+                for part in [hash, keyword, open, operator.span_id, close] {
                     contained(file, attribute.span_id, part);
                 }
             }
@@ -1004,6 +882,23 @@ fn check_binding<'a>(
     if let Some(contract) = &binding.contract {
         check_contract(file, span, contract, work);
     }
+    for extra in &binding.extra_results {
+        contained(file, span, extra.span_id);
+        contained(file, extra.span_id, extra.value.comma);
+        check_name(file, extra.span_id, &extra.value.name);
+        work.push(Work::Annotation(extra.span_id, &extra.value.annotation));
+    }
+    for alternative in &binding.alternatives {
+        contained(file, span, alternative.span_id);
+        contained(file, alternative.span_id, alternative.value.or_keyword);
+        work.push(Work::Annotation(
+            alternative.span_id,
+            &alternative.value.annotation,
+        ));
+        if let Some(contract) = &alternative.value.contract {
+            check_contract(file, alternative.span_id, contract, work);
+        }
+    }
     if let Some(value) = &binding.value {
         contained(file, span, value.operator.span_id);
         work.push(Work::Expression(span, &value.expression));
@@ -1017,7 +912,6 @@ fn check_binding<'a>(
     }
     if let Some(convention) = &binding.convention {
         let spelling = match convention.value {
-            ast::BindingConvention::Own => "own",
             ast::BindingConvention::End => "end",
         };
         check_keyword(file, span, convention.span_id, spelling);
@@ -1058,7 +952,6 @@ fn check_parameters<'a>(
             let spelling = match keyword.value {
                 Convention::Ref => "ref",
                 Convention::Mut => "mut",
-                Convention::Own => "own",
                 Convention::End => "end",
             };
             check_keyword(file, convention.span_id, keyword.span_id, spelling);
@@ -1110,7 +1003,8 @@ fn check_type<'a>(
                     TypeMember::Binding(binding) => {
                         work.push(Work::Binding(member.span_id, binding));
                     }
-                    TypeMember::Provision(_) | TypeMember::Error => {}
+                    TypeMember::Provision(name) => contained(file, member.span_id, name.span_id),
+                    TypeMember::Error => {}
                     TypeMember::ProvisionApplied(expression) => {
                         work.push(Work::Expression(member.span_id, expression));
                     }
@@ -1206,6 +1100,7 @@ fn check_predicate<'a>(
             if let Some(keyword) = domain.in_keyword {
                 contained(file, predicate.span_id, keyword);
             }
+            work.push(Work::Domain(predicate.span_id, domain));
         }
     }
 }
@@ -1269,7 +1164,12 @@ fn check_keyword(file: &SourceFile, parent: SpanId, keyword: SpanId, spelling: &
     assert_eq!(check_span(file, keyword).extract(&file.text), spelling);
 }
 
-fn check_destructure(file: &SourceFile, span: SpanId, destructure: &DestructureStatement) {
+fn check_destructure<'a>(
+    file: &SourceFile,
+    span: SpanId,
+    destructure: &'a DestructureStatement,
+    work: &mut Vec<Work<'a>>,
+) {
     contained(file, span, destructure.pattern.span_id);
     contained(file, span, destructure.keyword);
     contained(file, span, destructure.value.span_id);
@@ -1285,12 +1185,18 @@ fn check_destructure(file: &SourceFile, span: SpanId, destructure: &DestructureS
         file,
         destructure.pattern.span_id,
         &destructure.pattern.value,
+        work,
     );
 }
 
-fn check_destructure_pattern(file: &SourceFile, span: SpanId, pattern: &DestructurePattern) {
+fn check_destructure_pattern<'a>(
+    file: &SourceFile,
+    span: SpanId,
+    pattern: &'a DestructurePattern,
+    work: &mut Vec<Work<'a>>,
+) {
     match pattern {
-        DestructurePattern::Case(pattern) => check_pattern(file, span, pattern),
+        DestructurePattern::Case(pattern) => check_pattern(file, span, pattern, work),
         DestructurePattern::Fields(fields) | DestructurePattern::Ends(fields) => {
             contained(file, span, fields.binders.span_id);
             for (binder, selector) in fields.binders.value.iter().zip(&fields.selectors) {
@@ -1370,6 +1276,9 @@ fn check_expression<'a>(
             contained(file, span, array.open);
             contained(file, span, array.close);
             ordered(file, &array.elements);
+            for label in array.labels.iter().flatten() {
+                contained(file, span, label.span_id);
+            }
             for element in &array.elements {
                 work.push(Work::Expression(span, element));
             }
@@ -1490,6 +1399,7 @@ fn check_expression<'a>(
                 file,
                 &[test.subject.span_id, test.is_keyword, test.pattern.span_id],
             );
+            check_match_pattern(file, &test.pattern, work);
             work.push(Work::Expression(span, &test.subject));
         }
         Expr::Unary { operator, operand } => {
@@ -1508,7 +1418,7 @@ fn check_expression<'a>(
             work.push(Work::Expression(span, operand));
         }
         Expr::Name(name) => assert_eq!(check_span(file, span).extract(&file.text), name),
-        Expr::Literal(_) | Expr::Hole => {}
+        Expr::Literal(..) | Expr::Hole => {}
         Expr::Missing => assert!(check_span(file, span).is_empty()),
         Expr::IncompleteMember { base } => work.push(Work::Expression(span, base)),
         Expr::Member { base, name } => {
@@ -1615,41 +1525,10 @@ fn check_expression<'a>(
                 contained(file, case.arms.span_id, arm.span_id);
                 let pattern = &arm.value.pattern;
                 contained(file, arm.span_id, pattern.span_id);
-                match &pattern.value {
-                    ast::MatchPattern::Variant(variant) => {
-                        check_pattern(file, pattern.span_id, variant);
-                    }
-                    ast::MatchPattern::Integer(expression) => {
-                        assert_eq!(pattern.span_id, expression.span_id);
-                        match &expression.value {
-                            Expr::Literal(ast::LiteralKind::Integer) => {}
-                            Expr::Unary { operand, .. } => assert!(matches!(
-                                operand.value,
-                                Expr::Literal(ast::LiteralKind::Integer)
-                            )),
-                            _ => panic!("integer pattern must retain literal syntax"),
-                        }
-                        work.push(Work::Expression(pattern.span_id, expression));
-                    }
-                    ast::MatchPattern::Domain {
-                        binder,
-                        in_keyword,
-                        domain,
-                    } => {
-                        if let Some(binder) = binder {
-                            contained(file, pattern.span_id, binder.span_id);
-                            ordered_ids(file, &[binder.span_id, *in_keyword]);
-                        }
-                        check_keyword(file, pattern.span_id, *in_keyword, "in");
-                        work.push(Work::Expression(pattern.span_id, domain));
-                    }
-                    ast::MatchPattern::Text(expression) => {
-                        assert_eq!(pattern.span_id, expression.span_id);
-                        work.push(Work::Expression(pattern.span_id, expression));
-                    }
-                    ast::MatchPattern::Else { else_keyword } => {
-                        check_keyword(file, pattern.span_id, *else_keyword, "else");
-                    }
+                check_match_pattern(file, pattern, work);
+                if let Some(guard) = &arm.value.guard {
+                    contained(file, arm.span_id, guard.and_keyword);
+                    work.push(Work::Expression(arm.span_id, &guard.condition));
                 }
                 if let Some(then) = arm.value.then_keyword {
                     contained(file, arm.span_id, then);
@@ -1673,7 +1552,58 @@ fn check_expression<'a>(
     }
 }
 
-fn check_pattern(file: &SourceFile, span: SpanId, pattern: &ast::VariantPattern) {
+fn check_match_pattern<'a>(
+    file: &SourceFile,
+    pattern: &'a Spanned<ast::MatchPattern>,
+    work: &mut Vec<Work<'a>>,
+) {
+    match &pattern.value {
+        ast::MatchPattern::Variant(variant) => {
+            check_pattern(file, pattern.span_id, variant, work);
+        }
+        ast::MatchPattern::Integer(expression) => {
+            assert_eq!(pattern.span_id, expression.span_id);
+            match &expression.value {
+                Expr::Literal(ast::LiteralKind::Integer, _) => {}
+                Expr::Unary { operand, .. } => assert!(matches!(
+                    operand.value,
+                    Expr::Literal(ast::LiteralKind::Integer, _)
+                )),
+                _ => panic!("integer pattern must retain literal syntax"),
+            }
+            work.push(Work::Expression(pattern.span_id, expression));
+        }
+        ast::MatchPattern::Domain {
+            binder,
+            in_keyword,
+            domain,
+        } => {
+            if let Some(binder) = binder {
+                contained(file, pattern.span_id, binder.span_id);
+                ordered_ids(file, &[binder.span_id, *in_keyword]);
+            }
+            check_keyword(file, pattern.span_id, *in_keyword, "in");
+            work.push(Work::Expression(pattern.span_id, domain));
+        }
+        ast::MatchPattern::Text(expression) => {
+            assert_eq!(pattern.span_id, expression.span_id);
+            work.push(Work::Expression(pattern.span_id, expression));
+        }
+        ast::MatchPattern::Else { else_keyword } => {
+            check_keyword(file, pattern.span_id, *else_keyword, "else");
+        }
+    }
+}
+
+fn check_pattern<'a>(
+    file: &SourceFile,
+    span: SpanId,
+    pattern: &'a ast::VariantPattern,
+    work: &mut Vec<Work<'a>>,
+) {
+    if let Some(qualifier) = &pattern.qualifier {
+        work.push(Work::Expression(span, qualifier));
+    }
     contained(file, span, pattern.constructor.span_id);
     if let Some(fields) = &pattern.fields {
         contained(file, span, fields.binders.span_id);
@@ -1681,6 +1611,13 @@ fn check_pattern(file: &SourceFile, span: SpanId, pattern: &ast::VariantPattern)
         contained(file, fields.binders.span_id, fields.close);
         for binder in &fields.binders.value {
             contained(file, fields.binders.span_id, binder.span_id);
+        }
+        for selector in fields.selectors.iter().flatten() {
+            contained(file, fields.binders.span_id, selector.span_id);
+        }
+        for inner in fields.nested.iter().flatten() {
+            contained(file, fields.binders.span_id, inner.span_id);
+            check_pattern(file, inner.span_id, &inner.value, work);
         }
     }
 }
@@ -1694,7 +1631,6 @@ fn check_type_prefix<'a>(
     let spelling = match prefix.keyword.value {
         TypePrefixKind::Ref => "ref",
         TypePrefixKind::Mut => "mut",
-        TypePrefixKind::Own => "own",
     };
     check_keyword(file, span, prefix.keyword.span_id, spelling);
     let mut siblings = vec![prefix.keyword.span_id];

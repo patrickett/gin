@@ -33,7 +33,7 @@ impl<'a> Checker<'a> {
         };
         let value = match &prefix.target.value {
             Expr::Name(name) => self.local_position(name).ok().flatten().is_some(),
-            Expr::Literal(_) | Expr::Unary { .. } => true,
+            Expr::Literal(..) | Expr::Unary { .. } => true,
             _ => false,
         };
         let names_type = !value && self.resolve_type(&prefix.target, scope).is_ok();
@@ -47,29 +47,6 @@ impl<'a> Checker<'a> {
             "a value is not written as a borrow: the type it is given to decides the loan, so write `{word}` in that parameter, result, field or binding type, not before the value"
         );
         self.explain(SourceCheckError::Type, detail)
-    }
-
-    /// The keyword and operand of a `ref T` / `mut T` field type, with their spans in place.
-    pub(super) fn borrow_prefix_syntax(
-        &mut self,
-        expression: &'a Expression,
-        prefix: &'a PrefixedType,
-    ) -> Result<()> {
-        self.child(expression.span_id, prefix.keyword.span_id)?;
-        self.child(expression.span_id, prefix.target.span_id)?;
-        let word = if prefix.keyword.value == TypePrefixKind::Mut {
-            "mut"
-        } else {
-            "ref"
-        };
-        self.keyword(prefix.keyword.span_id, word)?;
-        let range = self.range_of(expression.span_id);
-        let keyword = self.range_of(prefix.keyword.span_id);
-        let target = self.range_of(prefix.target.span_id);
-        if range.start != keyword.start || range.end != target.end {
-            return Err(SourceCheckError::Malformed);
-        }
-        self.syntax_trivia(target.file, keyword.end, target.start)
     }
 
     /// A field's declared type, the borrow it holds when written `ref T` / `mut T`, and the
@@ -87,9 +64,6 @@ impl<'a> Checker<'a> {
             if let Expr::PrefixedType(prefix) = &expression.value
                 && Self::is_borrow_prefix(prefix)
             {
-                self.span(annotation.span_id)?;
-                self.child(annotation.span_id, expression.span_id)?;
-                self.borrow_prefix_syntax(expression, prefix)?;
                 self.charge(1)?;
                 borrow = Some(if prefix.keyword.value == TypePrefixKind::Mut {
                     BorrowKind::Exclusive
@@ -101,20 +75,16 @@ impl<'a> Checker<'a> {
         }
         if let Some(target) = written {
             // Only an array whose length names a sibling needs its own resolution.
-            if Self::names_sibling_length(target, scope, siblings) {
+            if Self::names_sibling_length(target, scope, siblings)
+                && let Some((ty, length)) = self.dependent_array(target, scope, siblings)?
+            {
+                // An array whose length is a field's value has no size of its own, so it
+                // can only be reached through a borrow of storage somewhere else.
                 if borrow.is_none() {
-                    self.span(annotation.span_id)?;
-                    self.child(annotation.span_id, target.span_id)?;
+                    let detail = "an array with a dynamic length cannot be owned: write `ref` or `mut` before it".to_owned();
+                    return Err(self.explain(SourceCheckError::Type, detail));
                 }
-                if let Some((ty, length)) = self.dependent_array(target, scope, siblings)? {
-                    // An array whose length is a field's value has no size of its own, so it
-                    // can only be reached through a borrow of storage somewhere else.
-                    if borrow.is_none() {
-                        let detail = "an array with a dynamic length cannot be owned: write `ref` or `mut` before it".to_owned();
-                        return Err(self.explain(SourceCheckError::Type, detail));
-                    }
-                    return Ok((ty, borrow, Some(length)));
-                }
+                return Ok((ty, borrow, Some(length)));
             }
             if borrow.is_some() {
                 let ty = self
@@ -158,10 +128,10 @@ impl<'a> Checker<'a> {
         matches!(
             instance.head,
             CheckedSourceInstanceHead::Array { .. } | CheckedSourceInstanceHead::Sized
-        ) && instance
-            .arguments
-            .first()
-            .is_some_and(|element| self.capability_of(*element) == Capability::Unrestricted)
+        ) && instance.arguments.first().is_some_and(|element| {
+            self.capability_of(*element) == Capability::Unrestricted
+                || self.is_plain_array(*element)
+        })
     }
 
     /// Whether values of `ty` are views: a record that borrows (itself, or through a field that

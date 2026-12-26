@@ -87,14 +87,6 @@ pub struct NativeCompiler {
     mlir_translate: OnceCell<PathBuf>,
 }
 
-/// Backend timings for the MLIR->object pipeline.
-#[derive(Default, Debug, Clone, Copy)]
-pub struct NativeCodegenTimings {
-    pub optimization: std::time::Duration,
-    pub lowering: std::time::Duration,
-    pub object_emission: std::time::Duration,
-}
-
 impl Default for NativeCompiler {
     fn default() -> Self {
         Self {
@@ -125,83 +117,6 @@ fn rename_passthrough(module: &mut Module) {
 }
 
 impl NativeCompiler {
-    /// Compile MLIR text (already verified by the caller) to a native object file.
-    ///
-    /// Each call is independent, so modules lowered separately can be emitted separately
-    /// and joined by [`Self::link_executables`].
-    pub fn native_from_mlir_text(
-        &self,
-        text: &str,
-        obj_path: &Path,
-        profile: Profile,
-        target: Option<&str>,
-    ) -> (bool, Vec<Diagnostic>) {
-        self.native_from_mlir_text_with(text, obj_path, profile, false, target)
-    }
-
-    /// As [`Self::native_from_mlir_text`]; `fast` skips the MLIR optimization pipeline and
-    /// compiles the LLVM IR with `-O0`, whatever the profile.
-    pub fn native_from_mlir_text_with(
-        &self,
-        text: &str,
-        obj_path: &Path,
-        profile: Profile,
-        fast: bool,
-        target: Option<&str>,
-    ) -> (bool, Vec<Diagnostic>) {
-        let Some(module) = Module::parse(&self.context, text) else {
-            return (
-                false,
-                vec![codegen_internal(
-                    "Failed to parse MLIR text for native emission",
-                )],
-            );
-        };
-        let (ok, symptoms, _) = self
-            .native_from_module_with_timings_for_target(&module, obj_path, profile, fast, target);
-        (ok, symptoms)
-    }
-
-    /// Compile a pre-built MLIR `Module` to a native object file and return phase timings.
-    pub fn native_from_module_with_timings_for_target(
-        &self,
-        module: &Module,
-        obj_path: &Path,
-        profile: Profile,
-        fast: bool,
-        target: Option<&str>,
-    ) -> (bool, Vec<Diagnostic>, NativeCodegenTimings) {
-        let _profile = compiler_profile::span(compiler_profile::Phase::NativeEmission);
-        let mut symptoms = Vec::new();
-        let mut timings = NativeCodegenTimings::default();
-        let Some(lowered_mlir) =
-            self.prepare_module(module, profile, fast, &mut symptoms, &mut timings)
-        else {
-            return (false, symptoms, timings);
-        };
-        let lowering_profile = compiler_profile::span(compiler_profile::Phase::LlvmLowering);
-        let start = std::time::Instant::now();
-        let Some(llvm_ir) = self.mlir_to_llvm_ir(&lowered_mlir, None, &mut symptoms) else {
-            timings.lowering += start.elapsed();
-            return (false, symptoms, timings);
-        };
-        timings.lowering += start.elapsed();
-        drop(lowering_profile);
-
-        let _emission_profile = compiler_profile::span(compiler_profile::Phase::ObjectEmission);
-        let start = std::time::Instant::now();
-        let ok = Self::compile_llvm_ir_to_object(
-            &llvm_ir,
-            obj_path,
-            profile,
-            fast,
-            target,
-            &mut symptoms,
-        );
-        timings.object_emission = start.elapsed();
-        (ok, symptoms, timings)
-    }
-
     pub(crate) fn prepare_mlir_text(
         &self,
         text: &str,
@@ -215,13 +130,7 @@ impl NativeCompiler {
             ));
             return None;
         };
-        self.prepare_module(
-            &module,
-            profile,
-            fast,
-            symptoms,
-            &mut NativeCodegenTimings::default(),
-        )
+        self.prepare_module(&module, profile, fast, symptoms)
     }
 
     fn prepare_module(
@@ -230,7 +139,6 @@ impl NativeCompiler {
         profile: Profile,
         fast: bool,
         symptoms: &mut Vec<Diagnostic>,
-        timings: &mut NativeCodegenTimings,
     ) -> Option<String> {
         let mut fixed_module = match self.reparse_for_backend(module) {
             Ok(module) => module,
@@ -242,28 +150,17 @@ impl NativeCompiler {
 
         let optimization_profile =
             compiler_profile::span(compiler_profile::Phase::MlirOptimization);
-        let start = std::time::Instant::now();
         if !self.optimize(&mut fixed_module, profile, fast, symptoms) {
-            timings.optimization = start.elapsed();
             return None;
         }
-        timings.optimization = start.elapsed();
         drop(optimization_profile);
 
-        let lowering_profile = compiler_profile::span(compiler_profile::Phase::LlvmLowering);
-        let start = std::time::Instant::now();
+        let _lowering_profile = compiler_profile::span(compiler_profile::Phase::LlvmLowering);
         if !self.lower_to_llvm(&mut fixed_module, symptoms) {
-            timings.lowering = start.elapsed();
             return None;
         }
-        timings.lowering = start.elapsed();
-
-        let start = std::time::Instant::now();
         rename_passthrough(&mut fixed_module);
-        let text = fixed_module.as_operation().to_string();
-        timings.lowering += start.elapsed();
-        drop(lowering_profile);
-        Some(text)
+        Some(fixed_module.as_operation().to_string())
     }
 
     /// Run MLIR optimization passes appropriate for the build profile.
@@ -350,15 +247,6 @@ impl NativeCompiler {
         }
 
         context
-    }
-
-    /// Link an object file into an executable that starts at `main`.
-    pub fn link_executable(
-        obj_path: &Path,
-        output: &Path,
-        target: Option<&str>,
-    ) -> (bool, Vec<Diagnostic>) {
-        Self::link_executables(&[obj_path], output, None, target)
     }
 
     /// Link several object files, one per source module, into an executable with the system

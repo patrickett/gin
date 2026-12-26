@@ -68,8 +68,6 @@ impl<'a> Checker<'a> {
         let (SourceType::Aggregate { id } | SourceType::Sum { id }) = ty else {
             return Err(SourceCheckError::Type);
         };
-        self.child(callee.span_id, base.span_id)?;
-        self.child(callee.span_id, name.span_id)?;
         self.name(name)?;
         let schema = self.module.instances[id as usize].schema();
         let owner = self.module.layouts[schema].schema.name.clone();
@@ -114,7 +112,7 @@ impl<'a> Checker<'a> {
                     self.charge(arguments.len())?;
                     pending.extend_from_slice(&self.module.instances[id as usize].arguments);
                 }
-                SourceType::Integer { .. } | SourceType::Unit | SourceType::Text => {}
+                SourceType::Integer { .. } | SourceType::Unit => {}
             }
         }
         Ok(())
@@ -165,13 +163,9 @@ impl<'a> Checker<'a> {
         }
         let mut supplied: Vec<&'a Expression> = receiver.into_iter().collect();
         for argument in list {
-            if let Some(arguments) = arguments {
-                self.child(arguments.span_id, argument.span_id)?;
-            }
             let Argument::Positional(value) = &argument.value else {
                 return Err(SourceCheckError::Type);
             };
-            self.child(argument.span_id, value.span_id)?;
             supplied.push(value);
         }
         let mut supplied = supplied.into_iter();
@@ -223,7 +217,7 @@ impl<'a> Checker<'a> {
                         .collect();
                     Self::argument_context(argument, self.substitute(template, &known)?)
                 } else {
-                    None
+                    self.written_rows(argument, template)?
                 };
                 let place = self.is_lent_place(argument, passing)?;
                 if place {
@@ -239,21 +233,38 @@ impl<'a> Checker<'a> {
         }
         let mut actual = values.split_off(values.len() - expressions.len());
         self.still_lent(&expressions, &passing, &actual)?;
+        self.give_arguments(&expressions, &passing, &actual)?;
+        let mut measured = false;
         // Arguments first: they are what the call is given.
-        for (position, ((_, template), value)) in expressions.iter().zip(&actual).enumerate() {
+        for (position, ((argument, template), value)) in expressions.iter().zip(&actual).enumerate()
+        {
             let mut ty = value
                 .sum
                 .map(|id| SourceType::Sum { id })
                 .or(value.structural)
                 .unwrap_or(value.ty);
             // A literal given for an array of bytes is as long as its text.
-            if let Some(array) = self.text_array_type(*value, *template)? {
+            if let Some(array) = self.text_array_type(argument, *template)? {
                 ty = array;
             }
             let mut mentioned = Vec::new();
             self.mentioned_generics(*template, &mut mentioned)?;
             if mentioned.is_empty() {
                 continue;
+            }
+            if self.is_sized(*template)
+                && let Some((lower, upper)) = self.view_length(*value)?
+            {
+                let Some(array) = self.measured_view(argument, *value)? else {
+                    let detail = format!(
+                        "argument {} of `{}` is an array whose length is known while compiling, but this is a view whose length is only known to be in {lower} to {upper}",
+                        position + 1,
+                        interface.signature.name,
+                    );
+                    return Err(self.explain(SourceCheckError::Type, detail));
+                };
+                ty = array;
+                measured = true;
             }
             if self.infer_argument(*template, ty, &mut slots).is_err() {
                 let detail = format!(
@@ -306,7 +317,16 @@ impl<'a> Checker<'a> {
             .get(..interface.signature.type_parameters.len())
             .ok_or(SourceCheckError::Malformed)?;
         self.note_call(expression, written, result);
-        let value = self.apply_outcomes(&interface.summaries, &actual, &types)?;
+        // A view may be another length on another path, but one call calls one instance.
+        if measured && self.settled_differently(expression) {
+            let detail = format!(
+                "`{}` is given a view whose length differs from path to path, so no one number says how long it is",
+                interface.signature.name,
+            );
+            return Err(self.explain(SourceCheckError::Type, detail));
+        }
+        let value =
+            self.apply_call_outcomes(expression.span_id, &interface.summaries, &actual, &types)?;
         self.apply_effects(
             interface.effects.as_deref(),
             &expressions,
@@ -316,6 +336,36 @@ impl<'a> Checker<'a> {
         let value = self.view_as(value, result)?;
         values.push(self.attach_result_loans(&interface, &expressions, &actual, value)?);
         Ok(())
+    }
+
+    /// Whether `ty` is `[element; n]` for a number parameter `n`.
+    fn is_sized(&self, ty: SourceType) -> bool {
+        matches!(ty, SourceType::Array { id }
+            if self.module.instances[id as usize].head == CheckedSourceInstanceHead::Sized)
+    }
+
+    /// `[1, 2]` given for `[Byte; n]`, or `['hi', 'yo']` for `[[Byte; 2]; n]`: an array of as
+    /// many numbers or rows as are written.
+    fn written_rows(
+        &mut self,
+        argument: &'a Expression,
+        template: SourceType,
+    ) -> Result<Option<SourceType>> {
+        let (Expr::Array(array), SourceType::Array { id }) = (&argument.value, template) else {
+            return Ok(None);
+        };
+        let row = self.module.instances[id as usize].arguments[0];
+        let rowed = self.flat_element(row).is_some_and(|(leaf, _)| leaf != row);
+        if array.length.is_some() || !(rowed || self.is_range(row)) {
+            return Ok(None);
+        }
+        let mut mentioned = Vec::new();
+        self.mentioned_generics(row, &mut mentioned)?;
+        if !mentioned.is_empty() {
+            return Ok(None);
+        }
+        let extent = u32::try_from(array.elements.len()).map_err(|_| SourceCheckError::Budget)?;
+        self.array_type(row, extent).map(Some)
     }
 
     /// The numbers inferred for a generic type's parameters lie within the ranges it declares.

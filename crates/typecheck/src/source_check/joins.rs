@@ -38,11 +38,11 @@ use sums::ValidationState;
 pub(super) struct JoinFrame<'a> {
     when: &'a WhenStatement,
     before: ValidationState<'a>,
-    assignable: Vec<&'a str>,
+    assignable: std::collections::HashSet<&'a str>,
     /// The state at the end of the then-block, once it has run.
     then_end: Option<ValidationState<'a>>,
-    /// The comparison the branch learns from: none for texts, which only compiling tells apart.
-    test: Option<(guards::Relation, Value, guards::Operand)>,
+    /// The comparison the branch learns from.
+    test: (guards::Relation, guards::Compared),
     /// Whether the else path is possible, so whether there is anything to join with.
     fails: bool,
     /// The locals that ended at the end of the then-block, nothing after the `when` reading them.
@@ -84,7 +84,7 @@ impl<'a> Checker<'a> {
         if !stage.visited && stage.leaf > 0 {
             self.charge(3)?;
             pending.push(EvalTask::Join(when, span, visited));
-            leaf.operands(pending);
+            leaf.operands(self, pending);
             return Ok(());
         }
         let condition = when.condition.span_id;
@@ -102,42 +102,15 @@ impl<'a> Checker<'a> {
                     return Err(SourceCheckError::Unsupported);
                 }
             }
-            self.keyword(when.when_keyword, "when")?;
-            self.child(span, when.condition.span_id)?;
-            self.child(span, when.then_block.span_id)?;
-            if let Some(branch) = &when.else_branch {
-                self.keyword(branch.else_keyword, "else")?;
-                self.child(span, branch.else_keyword)?;
-                self.child(span, branch.block.span_id)?;
-            }
             self.condition_syntax(&when.condition)?;
             self.charge(3)?;
             pending.push(EvalTask::Join(when, span, visited));
-            leaf.operands(pending);
+            leaf.operands(self, pending);
             return Ok(());
         }
-        let test = match values[..] {
-            [.., left, right] if left.ty == SourceType::Text && right.ty == SourceType::Text => {
-                self.text_relation(relation)?;
-                values.truncate(values.len() - 2);
-                None
-            }
-            _ => {
-                let right = self.pop_operand(relation, values)?;
-                let left = values.pop().ok_or(SourceCheckError::Malformed)?;
-                // An unrestricted domain compares as the number it holds.
-                let left = self.condition_number(left)?;
-                self.scalar(left)?;
-                Some((relation, self.ensure_identity(left)?, right))
-            }
-        };
-        let (holds, fails) = match test {
-            Some((relation, left, right)) => (
-                relation.possible(left, right),
-                relation.negate().possible(left, right),
-            ),
-            None => (true, true),
-        };
+        let compared = self.take_compared(relation, values)?;
+        let holds = compared.possible(relation);
+        let fails = compared.possible(relation.negate());
         self.skipped_arms.visit(condition, stage.leaf);
         for (part, runs) in [(Part::Then, holds), (Part::Else, fails)] {
             self.skipped_arms.note((condition, stage.leaf, part), runs);
@@ -148,7 +121,7 @@ impl<'a> Checker<'a> {
             before,
             assignable: self.proof.assignable.clone(),
             then_end: None,
-            test,
+            test: (relation, compared),
             fails,
             retired: Vec::new(),
             leaf: stage.leaf,
@@ -156,9 +129,7 @@ impl<'a> Checker<'a> {
             last: stage.leaf + 1 == leaves.len(),
         };
         if holds {
-            if let Some((relation, left, right)) = test {
-                self.assume_relation(relation, left, right)?;
-            }
+            self.assume_compared(relation, compared)?;
             let next = (connective == guards::Connective::And && !frame.last)
                 .then(|| frame.next_comparison());
             pending.push(EvalTask::JoinThen(Box::new(frame)));
@@ -166,13 +137,7 @@ impl<'a> Checker<'a> {
                 pending.push(next);
                 return Ok(());
             }
-            self.statement_tasks(
-                when.then_block.span_id,
-                &when.then_block.value.statements,
-                None,
-                usize::MAX,
-                pending,
-            )?;
+            self.statement_tasks(&when.then_block.value.statements, None, usize::MAX, pending)?;
             Ok(())
         } else {
             self.join_else_phase(frame, pending)
@@ -202,9 +167,8 @@ impl<'a> Checker<'a> {
     ) -> Result<()> {
         self.proof.restore_validation(frame.before.clone());
         self.proof.assignable = frame.assignable.clone();
-        if let Some((relation, left, right)) = frame.test {
-            self.assume_relation(relation.negate(), left, right)?;
-        }
+        let (relation, compared) = frame.test;
+        self.assume_compared(relation.negate(), compared)?;
         let when = frame.when;
         let next = (frame.connective == guards::Connective::Or && !frame.last)
             .then(|| frame.next_comparison());
@@ -214,13 +178,7 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         if let Some(branch) = &when.else_branch {
-            self.statement_tasks(
-                branch.block.span_id,
-                &branch.block.value.statements,
-                None,
-                usize::MAX,
-                pending,
-            )?;
+            self.statement_tasks(&branch.block.value.statements, None, usize::MAX, pending)?;
         }
         Ok(())
     }
@@ -406,13 +364,6 @@ impl<'a> Checker<'a> {
                     affine: None,
                     ..fresh
                 })
-            }
-            // A text is one of the two, whose byte length is one of theirs.
-            SourceType::Text => {
-                let mut fresh = self.fresh_value(SourceType::Text)?;
-                (fresh.lower, fresh.upper, fresh.integer_domain) =
-                    (lower, upper, Some((lower, upper)));
-                Ok(fresh)
             }
             SourceType::Unit => Ok(b),
             _ => Err(SourceCheckError::Unsupported),

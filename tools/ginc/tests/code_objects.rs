@@ -65,9 +65,9 @@ fn imports(program: &Path) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-/// A program that writes `length` bytes from `address` to `file` and exits with what `field` of
-/// the answer holds.
-fn program(file: u32, address: u64, length: u32, field: &str) -> String {
+/// A program that writes `length` bytes of an array to `file` and exits with what `field` of the
+/// answer holds.
+fn program(file: u32, length: u32, field: &str) -> String {
     format!(
         "\
 core.os.darwin use Process, write
@@ -75,7 +75,7 @@ core.os.darwin use Process, write
 #entry
 start():
     process := Process.begin()
-    written: write({file}, {address}, {length})
+    written: write({file}, 'hello', {length})
     process.exit(written.{field} % 256)
 "
     )
@@ -166,7 +166,10 @@ fn code_that_cannot_be_worked_out_says_what_stopped_it() {
 core.os.arm64 use Instruction, Word, return_to_caller
 core.os.macho use function
 
-words(name Text) [Instruction; 1]:
+#unrestricted
+Byte is in 0 to 255
+
+words(n in 0 to 255, name ref [Byte; n]) [Instruction; 1]:
     when name is
         'arm' then [return_to_caller()]
         else #todo
@@ -234,9 +237,9 @@ start() in 0 to 255: put(1, 0) % 256
 
 #[test]
 fn only_the_code_a_program_calls_is_linked() {
-    let (output, mlir) = build(&program(1, 0, 0, "value"));
+    let (output, mlir) = build(&program(1, 0, "value"));
     assert_eq!(output.status.code(), Some(0), "{mlir}");
-    let (program, _directory) = built(&program(1, 0, 0, "value"));
+    let (program, _directory) = built(&program(1, 0, "value"));
     let imports = imports(&program);
     assert!(imports.contains("_write\n"), "{imports}");
     assert!(imports.contains("_exit\n"), "{imports}");
@@ -297,18 +300,55 @@ bump: import('app.bump', 'read', '-lSystem') as (file mut Word) Word
 
 #[test]
 fn a_failure_answers_the_error_number_libsystem_left() {
-    let (output, _) = build(&program(99, 0, 0, "failed"));
+    let (output, _) = build(&program(99, 0, "failed"));
     assert_eq!(output.status.code(), Some(1));
-    let (output, _) = build(&program(99, 0, 0, "value"));
+    let (output, _) = build(&program(99, 0, "value"));
     assert_eq!(output.status.code(), Some(9), "EBADF");
-    let (output, _) = build(&program(1, 8, 5, "value"));
-    assert_eq!(
-        output.status.code(),
-        Some(14),
-        "EFAULT: the address and length arrived"
-    );
-    let (output, _) = build(&program(1, 0, 0, "failed"));
+    let (output, _) = build(&program(1, 0, "failed"));
     assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn the_system_reads_and_writes_only_arrays_the_program_lends() {
+    let echo = |length: u32| {
+        format!(
+            "\
+core.os.darwin use Process, read, write
+core.os.macho use Byte
+
+#entry
+start():
+    process := Process.begin()
+    buffer: [0 as Byte; 8]
+    got: read(0, buffer, {length})
+    sent: write(1, buffer, 4)
+    process.exit(got.value % 10 * 10 + sent.value % 10)
+"
+        )
+    };
+    let (program, _directory) = built(&echo(8));
+    let mut child = Command::new(&program)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(child.stdin.as_mut().unwrap(), b"ABCD").unwrap();
+    drop(child.stdin.take());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(44));
+    assert_eq!(output.stdout, b"ABCD");
+
+    let number = echo(8).replace("read(0, buffer, 8)", "read(0, 4096, 8)");
+    for (main, refusal) in [
+        (echo(9), "source-check-unproved"),
+        (number, "source-check-type"),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let output = compile(directory.path(), &main);
+        assert!(!output.status.success(), "{main}");
+        let messages = String::from_utf8_lossy(&output.stderr);
+        assert!(messages.contains(refusal), "{messages}");
+    }
 }
 
 /// The process a program begins is linear: the program must end it, and ends with the status it

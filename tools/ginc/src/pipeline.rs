@@ -4,8 +4,7 @@ use crate::build_output::CompilationTimings;
 use crate::cli::{Args, Emit, Profile};
 use crate::compile::{CompileFailure, CompileResult};
 use crate::reporting::{CheckOptions, DiagnosticReporter};
-use diagnostic::code::SourceCheckCode;
-use typecheck::{SourceCheckError, SourceCheckFailure, SourceCheckNote, SourceCheckNoteKind};
+use typecheck::{SourceCheckFailure, SourceCheckNote};
 
 /// The failure with the reasons emission gave, when it gave any: a build that fails should say
 /// why, not only in which stage.
@@ -38,9 +37,8 @@ fn resolve_target_in(args: &Args, root: Option<&std::path::Path>) -> Result<flas
         return parse_target(triple);
     }
     Ok(root
-        .and_then(|root| std::fs::read_to_string(flask::FlaskConfig::manifest_path(root)).ok())
-        .and_then(|raw| flask::FlaskConfig::parse_manifest(&raw).ok())
-        .map_or_else(flask::Triple::host, |config| config.default_target()))
+        .and_then(|root| package::Package::open(root).ok())
+        .map_or_else(flask::Triple::host, |package| package.triple().clone()))
 }
 
 /// What an input names: a package (and the module of it that is the root of this run), or a
@@ -57,7 +55,7 @@ enum Input {
 /// The package that holds `directory`, with the folder path from its root to `directory`.
 fn enclosing_package(directory: &std::path::Path) -> Option<Input> {
     let directory = std::fs::canonicalize(directory).ok()?;
-    let (_, root) = flask::FlaskConfig::find_package_config(&directory)?;
+    let root = flask::FlaskConfig::package_root(&directory)?;
     let module = directory
         .strip_prefix(&root)
         .ok()?
@@ -337,11 +335,7 @@ fn load_and_check(
         }
     };
     let target = resolve_target_in(args, None).map_err(invalid)?;
-    let limits = typecheck::Limits {
-        target: target.to_string(),
-        // Migration: flip to `Wrapped` when `core` has no bare type member left in an `or` list.
-        ..typecheck::Limits::default()
-    };
+    let limits = package::file_limits(target.to_string());
     match typecheck::check_file_diagnostic(&file, limits) {
         Ok(checked) => {
             report_notes(reporter, input, &source, &checked.notes);
@@ -361,7 +355,6 @@ fn validate_options(args: &Args, mode: Emit) -> Result<(), String> {
     let unsupported = [
         (args.output.is_some() && !writes, "--output"),
         (args.profile != Profile::Debug && !builds, "--profile"),
-        (args.no_cache && !builds, "--no-cache"),
         (args.fast_llvm && !builds, "--fast-llvm"),
     ];
     for (present, name) in unsupported {
@@ -389,18 +382,7 @@ fn load_and_check_package(
 ) -> Result<package::CheckedPackage, CompileFailure> {
     let target = resolve_target_in(args, Some(root)).map_err(invalid)?;
     let limits = package::GraphLimits::default();
-    // A library module is many declarations in one file (`core.primitive` provides a dozen
-    // traits to one domain), so a package gets ten times the work a single file does.
-    let work = typecheck::Limits {
-        work_max: typecheck::Limits::default().work_max * 160,
-        // Every import copies the whole function table of its dependency, which already holds the
-        // tables of its own: a client of `core.io` and `core.string` holds ~4400 entries, over the
-        // 4096 a single file is given. A package is allowed what its imports bring.
-        definitions_max: 65536,
-        target: target.to_string(),
-        // Migration: flip to `Wrapped` when `core` has no bare type member left in an `or` list.
-        ..typecheck::Limits::default()
-    };
+    let work = package::package_limits(target.to_string());
     // A library with nothing at its root is checked as every module it holds.
     let loaded = timings.run("load", || {
         let package = package::Package::open(root)?;
@@ -465,7 +447,7 @@ fn report_package_notes(
         let own = module.name.split('.').next() == Some(own_package);
         for note in &capsule.checked().notes {
             if !own && scope == crate::reporting::WarningScope::Own {
-                if diagnostic::code::Code::category(&note_code(note.kind))
+                if diagnostic::code::Code::category(&package::note_code(note.kind))
                     == diagnostic::Category::Warn
                 {
                     reporter.hide_warning();
@@ -486,7 +468,11 @@ fn report_package_notes(
                         .paths
                         .first()
                         .map_or(std::path::Path::new("."), |p| p);
-                    reporter.emit_unlocated(root, note_code(note.kind).into(), &note.detail);
+                    reporter.emit_unlocated(
+                        root,
+                        package::note_code(note.kind).into(),
+                        &note.detail,
+                    );
                 }
             }
             reporter.set_dependency(false);
@@ -512,7 +498,7 @@ fn report_package_check(
             report_failure(reporter, &path, &source, failure);
         }
         None => {
-            let (code, message) = failure_details(failure.error);
+            let (code, message) = package::failure_details(failure.error);
             let message = failure.detail.clone().unwrap_or_else(|| message.to_owned());
             // No file to point at: say which module failed.
             let message = format!("in module `{module}`: {message}");
@@ -529,17 +515,6 @@ fn read_source(path: &std::path::Path) -> Result<String, CompileFailure> {
     })
 }
 
-/// The code a note is reported under; its category (a warning) comes from the code.
-pub fn note_code(kind: SourceCheckNoteKind) -> SourceCheckCode {
-    match kind {
-        SourceCheckNoteKind::RedundantTerminal => SourceCheckCode::RedundantTerminal,
-        SourceCheckNoteKind::UnreachableCode => SourceCheckCode::UnreachableCode,
-        SourceCheckNoteKind::Hole => SourceCheckCode::Hole,
-        SourceCheckNoteKind::UnusedValue => SourceCheckCode::UnusedValue,
-        SourceCheckNoteKind::RedundantReturn => SourceCheckCode::RedundantReturn,
-    }
-}
-
 fn report_notes(
     reporter: &mut DiagnosticReporter,
     path: &std::path::Path,
@@ -547,10 +522,10 @@ fn report_notes(
     notes: &[SourceCheckNote],
 ) {
     for note in notes {
-        let code = note_code(note.kind);
+        let code = package::note_code(note.kind);
         match note.span {
             Some(_) => {
-                reporter.emit(path, source, &[crate::flaw::note_diagnostic(note)]);
+                reporter.emit(path, source, &[package::note_diagnostic(note)]);
             }
             None => reporter.emit_unlocated(path, code.into(), &note.detail),
         }
@@ -565,102 +540,10 @@ fn report_failure(
 ) {
     // The one definition shared with the REPL and the JSONL protocol: `crate::flaw`.
     if failure.span.is_some() {
-        reporter.emit(path, source, &[crate::flaw::failure_diagnostic(&failure)]);
+        reporter.emit(path, source, &[package::failure_diagnostic(&failure)]);
     } else {
-        let (code, _) = failure_details(failure.error);
-        reporter.emit_unlocated(path, code.into(), &crate::flaw::failure_message(&failure));
-    }
-}
-
-pub fn failure_details(error: SourceCheckError) -> (SourceCheckCode, &'static str) {
-    match error {
-        SourceCheckError::Budget => (
-            SourceCheckCode::Budget,
-            "source checker work budget exceeded",
-        ),
-        SourceCheckError::Malformed => (SourceCheckCode::Malformed, "malformed source construct"),
-        SourceCheckError::Unsupported => (
-            SourceCheckCode::Unsupported,
-            "construct is not supported by the source checker",
-        ),
-        SourceCheckError::Duplicate => (
-            SourceCheckCode::Duplicate,
-            "source checker reported a duplicate",
-        ),
-        SourceCheckError::UnknownName => (SourceCheckCode::UnknownName, "unknown name"),
-        SourceCheckError::MissingBody => (SourceCheckCode::MissingBody, "missing body"),
-        SourceCheckError::Type => (SourceCheckCode::Type, "source type check failed"),
-        SourceCheckError::Unproved => (
-            SourceCheckCode::Unproved,
-            "source proof obligation not proved",
-        ),
-        SourceCheckError::Overflow => (
-            SourceCheckCode::Overflow,
-            "source checker reported overflow",
-        ),
-        SourceCheckError::UseAfterMove => (SourceCheckCode::UseAfterMove, "use after move"),
-        SourceCheckError::Unconsumed => (SourceCheckCode::Unconsumed, "unconsumed value"),
-        SourceCheckError::Privacy => (SourceCheckCode::Privacy, "source privacy check failed"),
-        SourceCheckError::WrapTarget => (
-            SourceCheckCode::WrapTarget,
-            "`#wrap` applies only to a named integer domain",
-        ),
-        SourceCheckError::UnrestrictedTarget => (
-            SourceCheckCode::UnrestrictedTarget,
-            "`#unrestricted` applies only to a non-generic integer domain or record",
-        ),
-        SourceCheckError::UnrestrictedField => (
-            SourceCheckCode::UnrestrictedField,
-            "an `#unrestricted` record may only contain unrestricted fields",
-        ),
-        SourceCheckError::MethodReceiver => (
-            SourceCheckCode::MethodReceiver,
-            "a method must take `self` as its first parameter",
-        ),
-        SourceCheckError::MissingTerminal => (
-            SourceCheckCode::MissingTerminal,
-            "a linear domain needs a method that takes `self` and ends it",
-        ),
-        SourceCheckError::InfixOperator => (
-            SourceCheckCode::InfixOperator,
-            "`#infix` needs a supported operator ('+', '-' or '*') on a method taking `self` and one operand",
-        ),
-        SourceCheckError::MoveOutOfBorrow => (
-            SourceCheckCode::MoveOutOfBorrow,
-            "a `ref` or `mut` borrow cannot be moved, ended, or returned; only its owner can",
-        ),
-        SourceCheckError::EndEscape => (
-            SourceCheckCode::EndEscape,
-            "an `end` value must be ended in this function and cannot escape through a result",
-        ),
-        SourceCheckError::Immutable => (
-            SourceCheckCode::Immutable,
-            "only a `mut` parameter or a `:` local can be reassigned with `::`",
-        ),
-        SourceCheckError::OverwriteLinear => (
-            SourceCheckCode::OverwriteLinear,
-            "assigning here would drop a linear value; it has to be ended or moved first",
-        ),
-        SourceCheckError::BorrowEscape => (
-            SourceCheckCode::BorrowEscape,
-            "a borrow cannot outlive the value it borrows: it would be returned or stored beyond its source's scope",
-        ),
-        SourceCheckError::MissingAcceptance => (
-            SourceCheckCode::MissingAcceptance,
-            "this operation stops being checked; do it in a function marked `#unchecked`",
-        ),
-        SourceCheckError::WorldLimit => (
-            SourceCheckCode::WorldLimit,
-            "a function makes too many outcome combinations of its calls; split it or make the unused call's result explicit",
-        ),
-        SourceCheckError::BorrowConflict => (
-            SourceCheckCode::BorrowConflict,
-            "a value is borrowed and used in a way that conflicts within one call",
-        ),
-        SourceCheckError::UnrestrictedArgument => (
-            SourceCheckCode::UnrestrictedArgument,
-            "a linear type cannot be passed to an `#unrestricted` type, which may only hold unrestricted things",
-        ),
+        let (code, _) = package::failure_details(failure.error);
+        reporter.emit_unlocated(path, code.into(), &package::failure_message(&failure));
     }
 }
 
@@ -744,6 +627,16 @@ mod tests {
         let other = directory.path().join("source.txt");
         std::fs::write(&other, "").unwrap();
         assert!(resolve_input(&args(other)).is_err());
+
+        // A manifest that does not parse still marks its package, so opening it reports why.
+        let broken = directory.path().join("broken");
+        std::fs::create_dir(&broken).unwrap();
+        std::fs::write(broken.join(flask::MANIFEST_NAME), "{ not a manifest").unwrap();
+        std::fs::write(broken.join("a.gin"), "x := 1\n").unwrap();
+        assert!(matches!(
+            resolve_input(&args(broken.join("a.gin"))).unwrap(),
+            Input::Package { .. }
+        ));
     }
 
     #[test]
@@ -755,10 +648,6 @@ mod tests {
             },
             Args {
                 profile: Profile::Release,
-                ..Args::default()
-            },
-            Args {
-                no_cache: true,
                 ..Args::default()
             },
             Args {
@@ -891,67 +780,5 @@ mod tests {
             ),
             CompileResult::Failed(CompileFailure::ParseFailed)
         ));
-    }
-
-    #[test]
-    fn all_source_failures_have_independent_diagnostic_codes() {
-        let errors = [
-            SourceCheckError::Budget,
-            SourceCheckError::Malformed,
-            SourceCheckError::Unsupported,
-            SourceCheckError::Duplicate,
-            SourceCheckError::UnknownName,
-            SourceCheckError::MissingBody,
-            SourceCheckError::Type,
-            SourceCheckError::Unproved,
-            SourceCheckError::Overflow,
-            SourceCheckError::UseAfterMove,
-            SourceCheckError::Unconsumed,
-            SourceCheckError::Privacy,
-            SourceCheckError::WrapTarget,
-            SourceCheckError::UnrestrictedTarget,
-            SourceCheckError::UnrestrictedField,
-            SourceCheckError::MethodReceiver,
-            SourceCheckError::MissingTerminal,
-            SourceCheckError::UnrestrictedArgument,
-            SourceCheckError::InfixOperator,
-            SourceCheckError::MoveOutOfBorrow,
-            SourceCheckError::EndEscape,
-            SourceCheckError::BorrowConflict,
-            SourceCheckError::Immutable,
-            SourceCheckError::OverwriteLinear,
-            SourceCheckError::BorrowEscape,
-            SourceCheckError::MissingAcceptance,
-            SourceCheckError::WorldLimit,
-        ];
-        let mut codes: std::collections::HashSet<_> = errors
-            .into_iter()
-            .map(|error| {
-                let (code, message) = failure_details(error);
-                assert!(!message.is_empty());
-                let code = code.to_string();
-                assert!(code.starts_with("source-check-"));
-                code
-            })
-            .collect();
-        // Notes are non-fatal, so their codes come from the notes, not from errors.
-        for kind in [
-            SourceCheckNoteKind::RedundantTerminal,
-            SourceCheckNoteKind::UnreachableCode,
-            SourceCheckNoteKind::Hole,
-            SourceCheckNoteKind::UnusedValue,
-            SourceCheckNoteKind::RedundantReturn,
-        ] {
-            let code = note_code(kind);
-            assert_ne!(
-                diagnostic::code::Code::category(&code),
-                diagnostic::Category::Flaw
-            );
-            assert!(
-                codes.insert(code.to_string()),
-                "a note shares an error's code"
-            );
-        }
-        assert_eq!(codes.len(), SourceCheckCode::all().count());
     }
 }

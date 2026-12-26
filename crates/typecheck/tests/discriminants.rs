@@ -185,12 +185,10 @@ fn a_text_value_folds_on_a_known_variant() {
         .position(|f| f.name == "name")
         .unwrap();
     let body = file.bodies[index].as_ref().expect("recorded");
-    assert!(
-        body.expressions
-            .iter()
-            .any(|e| matches!(&e.kind, CheckedSourceBodyKind::Text(t) if t == "warn")),
-        "{body:?}"
-    );
+    let mut fuel = 100;
+    let value = evaluate_value(body, &[], &NoBodies, &mut fuel).expect("a value");
+    let warn = "warn".bytes().map(I256::from).collect();
+    assert_eq!(value.numbers(), Some(warn), "{body:?}");
 }
 
 // A type in scope is a member of an `or` list; `.Name` declares a case.

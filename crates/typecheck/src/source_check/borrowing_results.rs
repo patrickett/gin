@@ -45,9 +45,6 @@ impl<'a> Checker<'a> {
         if !Self::is_borrow_prefix(prefix) {
             return Ok(None);
         }
-        self.span(annotation.span_id)?;
-        self.child(annotation.span_id, expression.span_id)?;
-        self.borrow_prefix_syntax(expression, prefix)?;
         let kind = if prefix.keyword.value == TypePrefixKind::Mut {
             BorrowKind::Exclusive
         } else {
@@ -69,7 +66,6 @@ impl<'a> Checker<'a> {
             })
             .collect();
         if local && let Some((array, _)) = self.local_length(annotation)? {
-            self.array_syntax(&prefix.target, array)?;
             if array.elements.len() != 1 {
                 return Err(SourceCheckError::Type);
             }
@@ -125,7 +121,7 @@ impl<'a> Checker<'a> {
             let detail = format!(
                 "`{}` is not proved to have length `{}`",
                 local.name.value,
-                self.text_of(length.span_id).unwrap_or_default()
+                self.quoted(length)
             );
             return Err(self.explain(SourceCheckError::Type, detail));
         }
@@ -202,12 +198,23 @@ impl<'a> Checker<'a> {
     pub(super) fn lend_leaf(
         &mut self,
         expression: &'a Expression,
+        expected: Option<SourceType>,
         exclusive: bool,
         pending: &mut Vec<aggregates::EvalTask<'a>>,
         values: &mut Vec<Value>,
     ) -> Result<bool> {
+        if self.is_static(expression)? {
+            values.push(self.static_handle(expression, expected, exclusive)?);
+            return Ok(true);
+        }
         let place = match &expression.value {
-            Expr::Select(select) => self.is_place(&select.base)?,
+            Expr::Select(select) => {
+                let base = match &select.length {
+                    None => rows::whole_array(&select.base),
+                    Some(_) => &select.base,
+                };
+                self.is_place(base)? || self.is_static(base)? || self.is_row(&select.base)?
+            }
             _ => self.is_place(expression)?,
         };
         if place {
@@ -254,7 +261,7 @@ impl<'a> Checker<'a> {
                 .is_some_and(|owner| self.proof.owners[owner].passing == calls::Passing::Ref),
         };
         if shared {
-            let written = self.text_of(place.span_id).unwrap_or_default();
+            let written = self.quoted(place);
             let detail = if written == name.as_str() {
                 format!("`{name}` is lent `ref`: it cannot be lent where `mut` is declared")
             } else {
@@ -268,7 +275,8 @@ impl<'a> Checker<'a> {
     }
 
     /// A place lent where `mut` is declared must be one `::` could assign: its root is a `:`
-    /// local or a `mut` parameter (`require_assignable`).
+    /// local or a `mut` parameter (`require_assignable`). A `mut` field taken out by a pattern is
+    /// lent on too: the name is fixed, but what it holds is the borrow itself.
     pub(super) fn lendable_mut(&mut self, place: &'a Expression) -> Result<()> {
         let mut root = place;
         loop {
@@ -296,12 +304,15 @@ impl<'a> Checker<'a> {
             .iter()
             .filter(|role| matches!(role, calls::Parameter::Value(_)))
             .count();
+        if index >= parameters && self.holds_mut_borrow(self.proof.names[index].1) {
+            return Ok(());
+        }
         let held = if index < parameters {
             format!("`{name}` is a parameter that is not `mut`")
         } else {
             format!("`{name}` is bound with `:=`")
         };
-        let written = self.text_of(place.span_id).unwrap_or_default();
+        let written = self.quoted(place);
         let detail = if written == name.as_str() {
             format!("{held}, so it cannot be lent where `mut` is declared")
         } else {
@@ -316,6 +327,16 @@ impl<'a> Checker<'a> {
         };
         self.culprit = Some(place.span_id);
         Err(self.explain(SourceCheckError::Immutable, detail))
+    }
+
+    /// Whether `value` is itself a `mut` borrow, not a value that holds one.
+    fn holds_mut_borrow(&self, value: Value) -> bool {
+        match value.borrow {
+            Some(handle) => self.loan_of(handle).is_some_and(|loan| loan.exclusive),
+            None => value
+                .owner
+                .is_some_and(|owner| self.proof.owners[owner].passing == calls::Passing::Mut),
+        }
     }
 
     /// A call whose result is a borrow is remembered, so a binding given it holds that borrow.
@@ -372,9 +393,9 @@ impl<'a> Checker<'a> {
         kind: BorrowKind,
         operator: BindingOperator,
         written: Option<SpanId>,
-        given: SpanId,
+        given: &'a Expression,
     ) -> Result<()> {
-        let value = self.text_of(given).unwrap_or_default();
+        let value = self.quoted(given);
         let ty = written.and_then(|span| self.text_of(span));
         let detail = match (kind, operator) {
             (BorrowKind::Shared, BindingOperator::Colon) => {
@@ -431,7 +452,7 @@ impl<'a> Checker<'a> {
             Some(BorrowKind::Shared) if exclusive => {
                 let detail = format!(
                     "`{}` returns a `ref` borrow, which cannot be lent where `mut` is declared",
-                    self.text_of(span).unwrap_or_default()
+                    self.text_of(span).unwrap_or("this call")
                 );
                 Err(self.explain(SourceCheckError::BorrowConflict, detail))
             }
@@ -454,7 +475,7 @@ impl<'a> Checker<'a> {
         }
         let detail = format!(
             "`{}` is a value, not a place, so a `{}` borrow has nothing to lend: give a place, or a call whose result is a borrow",
-            self.text_of(expression.span_id).unwrap_or_default(),
+            self.quoted(expression),
             if exclusive { "mut" } else { "ref" }
         );
         Err(self.explain(SourceCheckError::Type, detail))
@@ -469,21 +490,26 @@ impl<'a> Checker<'a> {
         select: &'a SelectExpression,
         exclusive: bool,
     ) -> Result<Value> {
-        self.select_syntax(expression, select)?;
         let index = self.expression(&select.index)?;
         let index = self.domain_number(index)?;
         let index = self.scalar_facts(index)?;
         self.scalar(index)?;
-        let array = self.project_place(&select.base)?;
+        let array = if self.is_static(&select.base)? {
+            self.static_handle(&select.base, None, exclusive)?
+        } else {
+            self.project_place(&select.base)?
+        };
         let SourceType::Array { id } = array.ty else {
             return Err(SourceCheckError::Unsupported);
         };
-        let dynamic = matches!(
-            self.module.instances[id as usize].head,
-            CheckedSourceInstanceHead::Slice | CheckedSourceInstanceHead::Sized
-        ) || array
-            .owner
-            .is_some_and(|owner| self.proof.owners[owner].passing.borrows());
+        let row = matches!(self.array_layout(array.ty)?.0, SourceType::Array { .. });
+        let dynamic =
+            row || matches!(
+                self.module.instances[id as usize].head,
+                CheckedSourceInstanceHead::Slice | CheckedSourceInstanceHead::Sized
+            ) || array
+                .owner
+                .is_some_and(|owner| self.proof.owners[owner].passing.borrows());
         if !dynamic {
             return Err(SourceCheckError::Unsupported);
         }
@@ -497,6 +523,13 @@ impl<'a> Checker<'a> {
         let Some(handle) = source.borrow else {
             return Err(SourceCheckError::Unsupported);
         };
+        if row {
+            if exclusive {
+                self.forget_array(&select.base)?;
+            }
+            // The recorder lends the row where it lives, not a copy of it.
+            self.note_array(expression, element);
+        }
         let mut value = self.fresh_value(element)?;
         if let Some(owner) = value.owner {
             // The element lives in the lent array, not here: nothing for the body to end,
@@ -622,6 +655,18 @@ impl<'a> Checker<'a> {
                 .any(|handle| self.loan_of(*handle).is_some_and(|loan| loan.exclusive));
             for handle in &inner {
                 take(*handle, &mut loans);
+            }
+            // A value made for this call lives in this function: what is lent of it stays here.
+            if inner.is_empty()
+                && !self.is_place(expression)?
+                && !matches!(expression.value, Expr::Select(_))
+                && let Some(owner) = argument.owner
+            {
+                let source = self.quoted(expression);
+                let lent = &mut self.proof.owners[owner].lent;
+                let index = lent.len() as u32;
+                lent.push(loans::Loan::temporary(&source));
+                take(LoanRef { owner, index }, &mut loans);
             }
             // A shared view needs no second hold on its own slot; an exclusive one does.
             let lent =

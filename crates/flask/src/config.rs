@@ -1,54 +1,20 @@
 use derive_more::Display;
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct Feature {}
-
-#[derive(Debug, Serialize, Deserialize, Default, Clone)]
-pub struct DependencyCommon {
-    #[serde(default)]
-    pub features: Vec<Feature>,
-    #[serde(default)]
-    pub optional: bool,
-
-    /// TODO:
-    /// Automatically insert at the top of all files.
-    #[serde(default)]
-    pub auto: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize, Default, Clone)]
-pub struct BugInfo {
-    #[serde(default)]
-    pub(crate) url: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[non_exhaustive]
-#[serde(untagged)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DependencyKind {
     Version { version: String },
     Path { path: String },
-    Git { url: String },
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dependency {
-    #[serde(flatten)]
     pub kind: DependencyKind,
-
-    #[serde(flatten)]
-    pub common: DependencyCommon,
 }
 
 impl Dependency {
     pub fn new(kind: DependencyKind) -> Self {
-        Self {
-            kind,
-            common: Default::default(),
-        }
+        Self { kind }
     }
 
     pub fn minimum(alias: &str, requirement: &crate::MinimumRequirement) -> Self {
@@ -58,36 +24,24 @@ impl Dependency {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Display)]
+#[derive(Debug, Clone, Display, PartialEq, Eq)]
 #[display("{_0}")]
 pub struct Author(pub String);
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlaskConfig {
     pub name: String,
     pub description: Option<String>,
     pub version: String,
-    #[serde(default)]
     pub(crate) keywords: Option<Vec<String>>,
     pub(crate) authors: Vec<Author>,
-    #[serde(default)]
     pub(crate) repository: Option<String>,
-    #[serde(default)]
     pub(crate) license: Option<Vec<String>>,
-    #[serde(default)]
-    pub(crate) bugs: Option<BugInfo>,
-    #[serde(default)]
+    pub(crate) bugs: Option<String>,
     pub(crate) funding: Option<Vec<String>>,
     /// `"library"` or full target triple (`arch-vendor-os`).
-    #[serde(default)]
     pub target: Option<String>,
-    #[serde(default)]
     pub(crate) dependencies: HashMap<String, Dependency>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub minimum_version_selection: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resolution: Option<crate::PackageResolution>,
 }
 
 impl FlaskConfig {
@@ -104,8 +58,6 @@ impl FlaskConfig {
             funding: None,
             target: None,
             dependencies: HashMap::new(),
-            minimum_version_selection: false,
-            resolution: None,
         }
     }
 
@@ -138,23 +90,8 @@ impl FlaskConfig {
             .unwrap_or_else(crate::Triple::host)
     }
 
-    pub fn dependency_names(&self) -> Vec<&str> {
-        self.dependencies.keys().map(|s| s.as_str()).collect()
-    }
-
     pub fn dependencies(&self) -> &HashMap<String, Dependency> {
         &self.dependencies
-    }
-
-    /// Absolute roots for every `Path` dependency, resolved against `base`.
-    pub fn resolve_path_dependencies(&self, base: &Path) -> HashMap<String, PathBuf> {
-        let mut dependencies = HashMap::new();
-        for (name, dependency) in &self.dependencies {
-            if let DependencyKind::Path { path } = &dependency.kind {
-                dependencies.insert(name.clone(), base.join(path));
-            }
-        }
-        dependencies
     }
 
     /// Find the package configuration and its root directory by walking up from `dir`.
@@ -166,23 +103,22 @@ impl FlaskConfig {
     pub fn discover(
         from: &std::path::Path,
     ) -> Result<Option<(FlaskConfig, std::path::PathBuf)>, String> {
-        for root in from.ancestors() {
-            let path = Self::manifest_path(root);
-            match std::fs::read_to_string(&path) {
-                Ok(raw) => {
-                    return Self::parse_manifest(&raw)
-                        .map(|config| Some((config, root.to_path_buf())))
-                        .map_err(|error| format!("{}: {error}", path.display()));
-                }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                    ) => {}
-                Err(error) => return Err(format!("{}: {error}", path.display())),
-            }
-        }
-        Ok(None)
+        let Some(root) = Self::package_root(from) else {
+            return Ok(None);
+        };
+        let path = Self::manifest_path(&root);
+        std::fs::read_to_string(&path)
+            .map_err(|error| error.to_string())
+            .and_then(|raw| Self::parse_manifest(&raw).map_err(|error| error.to_string()))
+            .map(|config| Some((config, root)))
+            .map_err(|error| format!("{}: {error}", path.display()))
+    }
+
+    /// The nearest directory at or above `from` that has a manifest, whether or not it parses.
+    pub fn package_root(from: &std::path::Path) -> Option<std::path::PathBuf> {
+        from.ancestors()
+            .find(|root| Self::manifest_path(root).is_file())
+            .map(std::path::Path::to_path_buf)
     }
 
     pub fn registry_minimum_requirements(
@@ -202,7 +138,7 @@ impl FlaskConfig {
         alias: &str,
         requirement: crate::MinimumRequirement,
     ) -> Result<Self, crate::ResolutionError> {
-        if !self.minimum_version_selection || !crate::valid_package_name(alias) {
+        if !crate::valid_package_name(alias) {
             return Err(crate::ResolutionError(
                 "minimum dependencies require mod.flask and a valid alias".into(),
             ));
@@ -262,36 +198,7 @@ impl FlaskConfig {
             .iter()
             .filter_map(|(alias, dependency)| match &dependency.kind {
                 DependencyKind::Version { version } => Some((alias, version)),
-                _ => None,
+                DependencyKind::Path { .. } => None,
             })
-    }
-
-    pub fn registry_requirements(
-        &self,
-    ) -> Result<std::collections::BTreeMap<String, semver::VersionReq>, crate::ResolutionError>
-    {
-        self.version_deps()
-            .map(|(name, version)| {
-                semver::VersionReq::parse(version)
-                    .map(|req| (name.clone(), req))
-                    .map_err(|e| crate::ResolutionError(e.to_string()))
-            })
-            .collect()
-    }
-
-    pub fn validate_resolution(&self) -> Result<(), crate::ResolutionError> {
-        if self.minimum_version_selection {
-            if self.resolution.is_some() {
-                return Err(crate::ResolutionError(
-                    "mod.flask cannot contain a locked resolution".into(),
-                ));
-            }
-            self.registry_minimum_requirements()?;
-            return Ok(());
-        }
-        if let Some(resolution) = &self.resolution {
-            resolution.validate(&self.registry_requirements()?)?;
-        }
-        Ok(())
     }
 }

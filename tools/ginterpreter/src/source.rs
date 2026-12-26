@@ -1,7 +1,9 @@
 //! Reading a source text as the declarations it is made of, so a session can replace one by
 //! name, and finding which declaration (and which parameters) a byte offset belongs to.
 
-use ast::{Binding, Expr, Item, SourceFile, Statement, TypeBody, TypeMember};
+use std::collections::BTreeSet;
+
+use ast::{Binding, Expr, Item, SourceFile, Statement, SyntaxNodeKind, TypeBody, TypeMember};
 
 /// One parameter as written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +52,8 @@ pub struct Decl {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
     pub name: String,
+    /// Where its own name is written.
+    pub at: (usize, usize),
     pub start: usize,
     pub end: usize,
     pub params: Vec<ParamInfo>,
@@ -142,7 +146,6 @@ fn locals(file: &SourceFile, binding: &Binding) -> Vec<(usize, LocalInfo)> {
                         .iter()
                         .zip(&fields.selectors)
                         .enumerate()
-                        .filter(|(_, (binder, _))| binder.value != "_")
                         .map(|(index, (binder, selector))| {
                             // Once one part is labelled, a bare part names its field.
                             let labelled = fields.selectors.iter().any(Option::is_some);
@@ -263,6 +266,7 @@ pub fn declarations(file: &SourceFile) -> Vec<Decl> {
                             let span = file.span_table.get(member.span_id);
                             d.members.push(Member {
                                 name: format!("{name}.{}", b.name.value),
+                                at: at(file, b.name.span_id),
                                 start: span.start(),
                                 end: span.end(),
                                 params: params(file, b),
@@ -296,6 +300,24 @@ pub fn declarations(file: &SourceFile) -> Vec<Decl> {
         marker = None;
     }
     out
+}
+
+/// Beside each of `decls`, the declarations of `file` in order: every name in its tree.
+pub fn written_names(file: &SourceFile, decls: &[Decl]) -> Vec<BTreeSet<String>> {
+    let mut names = vec![BTreeSet::new(); decls.len()];
+    for (node, _) in file.syntax_nodes() {
+        let SyntaxNodeKind::Name(name) = node.kind else {
+            continue;
+        };
+        let index = decls.partition_point(|decl| decl.end < node.span.end());
+        if decls
+            .get(index)
+            .is_some_and(|decl| decl.start <= node.span.start())
+        {
+            names[index].insert(name.to_owned());
+        }
+    }
+    names
 }
 
 /// Split a submission into declarations, or recognise one expression.

@@ -147,7 +147,7 @@ fn an_arm_without_then_is_a_diagnostic_and_later_arms_survive() {
     let chain = chain(&local.value.as_ref().unwrap().expression);
     assert_eq!(chain.arms.len(), 2);
     assert!(matches!(chain.arms[0].value.value.value, Expr::Missing));
-    assert!(matches!(chain.otherwise.value, Expr::Literal(_)));
+    assert!(matches!(chain.otherwise.value, Expr::Literal(..)));
     assert_eq!(body(&output.file).statements.len(), 3);
 }
 
@@ -187,24 +187,19 @@ fn one_line_conditionals_and_subject_cases_are_unchanged() {
 }
 
 #[test]
-fn every_chain_token_is_a_query_child_in_source_order() {
+fn every_chain_token_keeps_its_source_position() {
     let file = parser::parse_strict(GUARDS).unwrap();
-    let offset = |needle: &str| GUARDS.find(needle).unwrap();
-    let kind = |needle: &str| {
-        format!(
-            "{:?}",
-            file.node_at_offset(offset(needle)).unwrap().node.kind
-        )
-    };
-    assert_eq!(kind("when"), "WhenKeyword");
-    assert_eq!(kind("then 1"), "ThenKeyword");
-    assert_eq!(kind("else"), "ElseKeyword");
-    let hit = file.node_at_offset(offset("then 2")).unwrap();
-    assert!(
-        hit.ancestors
-            .iter()
-            .any(|node| format!("{:?}", node.kind) == "Chain")
-    );
+    let chain = chain(returned(&file));
+    for (span, needle, spelled) in [
+        (chain.when_keyword, "when", "when"),
+        (chain.arms[0].value.then_keyword.unwrap(), "then 1", "then"),
+        (chain.arms[1].value.then_keyword.unwrap(), "then 2", "then"),
+        (chain.else_keyword, "else", "else"),
+    ] {
+        let span = file.span_table.get(span);
+        assert_eq!(span.start(), GUARDS.find(needle).unwrap(), "{needle}");
+        assert_eq!(span.extract(GUARDS), spelled);
+    }
 }
 
 #[test]

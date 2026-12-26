@@ -29,6 +29,8 @@ pub(super) enum LoanOrigin {
     Local,
     /// A `ref`/`mut` parameter: the caller's place, which outlives the call.
     Param,
+    /// An array known while compiling, in read-only memory: it outlives everything.
+    Static,
 }
 
 #[derive(Debug, Clone)]
@@ -61,6 +63,37 @@ pub(super) struct Loan {
     /// result, joined from two places, or held by more than one holder. When such a loan ends,
     /// what its place holds is forgotten rather than given what the holder held.
     pub(super) opaque: bool,
+    /// For a loan of a part of an array, its first element and the one past its last.
+    pub(super) part: Option<(Value, Value)>,
+}
+
+/// A field given a place reached through a handle, which holds the handle's own loan: the place
+/// tells two such fields apart.
+#[derive(Debug, Clone)]
+pub(super) struct Reborrow {
+    loan: LoanRef,
+    exclusive: bool,
+    place: Vec<String>,
+    part: Option<(Value, Value)>,
+}
+
+impl Loan {
+    /// The loan of a value made where it is lent, `source`: it dies with the function.
+    pub(super) fn temporary(source: &str) -> Self {
+        Self {
+            exclusive: false,
+            origin: LoanOrigin::Local,
+            depth: 0,
+            source: source.to_owned(),
+            path: Vec::new(),
+            tied: Vec::new(),
+            raw: false,
+            memory: None,
+            emptied: None,
+            opaque: false,
+            part: None,
+        }
+    }
 }
 
 /// Whether two field paths below one local name overlapping places.
@@ -108,6 +141,168 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Whether two parts of one array are proved to share no element.
+    fn parts_apart(
+        &mut self,
+        left: Option<(Value, Value)>,
+        right: Option<(Value, Value)>,
+    ) -> Result<bool> {
+        let (Some((start, end)), Some((other_start, other_end))) = (left, right) else {
+            return Ok(false);
+        };
+        Ok(self.proved(BinaryOperator::LessOrEqual, end, other_start)?
+            || self.proved(BinaryOperator::LessOrEqual, other_end, start)?)
+    }
+
+    /// The values the expression being checked has made so far, after the first `outer`, which
+    /// belong to the expressions around it.
+    pub(super) fn hold_unnamed(&mut self, outer: usize, values: &[Value]) -> Result<()> {
+        self.proof.part = None;
+        self.proof.unnamed.truncate(outer);
+        if self.proof.loaned && !values.is_empty() {
+            self.charge(values.len())?;
+            let holders = values.iter().filter(|value| Self::may_hold(value));
+            self.proof.unnamed.extend(holders);
+        }
+        Ok(())
+    }
+
+    /// A field is given `expression`, reached through the handle that holds `loan`: refused when
+    /// another value of the same expression was given an overlapping place through it.
+    fn reborrow_guard(
+        &mut self,
+        expression: &'a Expression,
+        loan: LoanRef,
+        exclusive: bool,
+        part: Option<(Value, Value)>,
+    ) -> Result<()> {
+        let mut root = expression;
+        while let Expr::Group(inner) = &root.value {
+            root = inner;
+        }
+        while let Expr::Select(select) = &root.value {
+            root = &select.base;
+            while let Expr::Group(inner) = &root.value {
+                root = inner;
+            }
+        }
+        let mut place = sums::place_fields(root);
+        while let Expr::Member { base, .. } = &root.value {
+            root = base;
+        }
+        if let Expr::Name(name) = &root.value {
+            place.insert(0, name.to_string());
+        }
+        let unnamed = self.held_unnamed()?;
+        for reborrow in std::mem::take(&mut self.proof.reborrows) {
+            self.charge(1)?;
+            if !unnamed.loan(reborrow.loan) {
+                continue;
+            }
+            if reborrow.loan == loan
+                && (exclusive || reborrow.exclusive)
+                && overlaps(&reborrow.place, &place)
+                && !(reborrow.place == place && self.parts_apart(reborrow.part, part)?)
+            {
+                let source = self.text_of(expression.span_id).unwrap_or_default();
+                let detail =
+                    format!("`{source}` is already borrowed `mut`; a second borrow would overlap");
+                return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+            }
+            self.proof.reborrows.push(reborrow);
+        }
+        self.proof.reborrows.push(Reborrow {
+            loan,
+            exclusive,
+            place,
+            part,
+        });
+        Ok(())
+    }
+
+    /// A call starts: its arguments are its own now, and what it writes through them conflicts
+    /// only with what the expression around it still holds.
+    pub(super) fn give_arguments(
+        &mut self,
+        expressions: &[(&'a Expression, SourceType)],
+        passing: &[calls::Passing],
+        actual: &[Value],
+    ) -> Result<()> {
+        if !self.proof.unnamed.is_empty() {
+            let given = actual.iter().filter(|value| Self::may_hold(value)).count();
+            let kept = self.proof.unnamed.len().saturating_sub(given);
+            self.proof.unnamed.truncate(kept);
+        }
+        self.arguments_apart(expressions, passing, actual)
+    }
+
+    fn may_hold(value: &Value) -> bool {
+        value.owner.is_some() || value.borrow.is_some()
+    }
+
+    /// A place a call is lent may not overlap a loan another of its arguments already holds,
+    /// unless both only read. Two places are compared as written (`check_call_borrows`).
+    fn arguments_apart(
+        &mut self,
+        expressions: &[(&'a Expression, SourceType)],
+        passing: &[calls::Passing],
+        actual: &[Value],
+    ) -> Result<()> {
+        if !self.proof.loaned || expressions.len() < 2 {
+            return Ok(());
+        }
+        let mut places = Vec::with_capacity(expressions.len());
+        for ((argument, _), &passing) in expressions.iter().zip(passing) {
+            places.push(self.is_lent_place(argument, passing)?);
+        }
+        for (index, (argument, _)) in expressions.iter().enumerate() {
+            if !places[index] || !passing[index].borrows() {
+                continue;
+            }
+            let mut root = *argument;
+            loop {
+                match &root.value {
+                    Expr::Member { base, .. } => root = base,
+                    Expr::Select(select) => root = &select.base,
+                    Expr::Group(inner) => root = inner,
+                    _ => break,
+                }
+            }
+            let Expr::Name(name) = &root.value else {
+                continue;
+            };
+            let Some(position) = self.local_position(name)? else {
+                continue;
+            };
+            let local = self.proof.names[position].1;
+            let path = match (&argument.value, local.borrow) {
+                (Expr::Name(_) | Expr::Member { .. }, None) => sums::place_fields(argument),
+                _ => Vec::new(),
+            };
+            for (other, value) in actual.iter().enumerate() {
+                if other == index || places[other] {
+                    continue;
+                }
+                for handle in self.handles_in(*value)? {
+                    let Some(loan) = self.loan_of(handle) else {
+                        continue;
+                    };
+                    if Some(handle.owner) == local.owner
+                        && !loan.raw
+                        && (loan.exclusive || passing[index] == calls::Passing::Mut)
+                        && overlaps(&loan.path, &path)
+                    {
+                        let detail = format!(
+                            "`{name}` is lent to this call while another argument holds a borrow of it"
+                        );
+                        return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn views_apart(
         &mut self,
         made: LoanRef,
@@ -147,7 +342,8 @@ impl<'a> Checker<'a> {
 
     /// The live loans on `owner` that overlap the place at `path` below it.
     fn held_at(&mut self, owner: usize, path: &[String]) -> Result<Held> {
-        let now = self.held_now()?;
+        let named = self.held_by_names()?;
+        let unnamed = self.held_unnamed()?;
         let count = self.proof.owners[owner].lent.len();
         self.charge(count)?;
         let mut held = Held::default();
@@ -167,8 +363,16 @@ impl<'a> Checker<'a> {
             } else {
                 &held.shared
             };
-            if slot.is_some() || !now.loan(target) {
+            if slot.is_some() {
                 continue;
+            }
+            if !named.loan(target) {
+                if !unnamed.loan(target) {
+                    continue;
+                }
+                if loan.path == path && self.parts_apart(loan.part, self.proof.part)? {
+                    continue;
+                }
             }
             if loan.exclusive {
                 held.exclusive = Some(loan.source);
@@ -338,7 +542,7 @@ impl<'a> Checker<'a> {
         if let Expr::Select(select) = &expression.value
             && select.length.is_some()
         {
-            return self.slice_handle(expression, select, exclusive);
+            return self.slice_handle(select, exclusive);
         }
         if let Expr::Select(select) = &expression.value {
             return self.element_handle(expression, select, exclusive);
@@ -351,6 +555,9 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Unsupported);
         };
         let name: &str = name;
+        if self.is_static(expression)? {
+            return self.static_handle(expression, None, exclusive);
+        }
         let index = self
             .local_position(name)?
             .ok_or(SourceCheckError::UnknownName)?;
@@ -417,6 +624,7 @@ impl<'a> Checker<'a> {
             memory: None,
             emptied: None,
             opaque: false,
+            part: self.proof.part,
         });
         Ok(Value {
             borrow: Some(LoanRef {
@@ -479,7 +687,7 @@ impl<'a> Checker<'a> {
             let Some(loan) = self.loan_of(handle).cloned() else {
                 continue;
             };
-            if target < parameters || target < loan.depth {
+            if loan.origin != LoanOrigin::Static && (target < parameters || target < loan.depth) {
                 let detail = format!(
                     "storing a borrow of `{}` in `{root}` would keep it borrowed after `{}` ends",
                     loan.source, loan.source
@@ -505,6 +713,74 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Whether `expression` is an array known while compiling: a constant of a module, or a text.
+    /// A local costs nothing here.
+    pub(super) fn is_static(&mut self, expression: &'a Expression) -> Result<bool> {
+        match &expression.value {
+            Expr::Group(inner) => self.is_static(inner),
+            _ if extents::is_text(expression) => Ok(true),
+            Expr::Name(_) => {
+                let Some(constant) = self.nonlocal_name(expression)? else {
+                    return Ok(false);
+                };
+                let Some(function) = self.call_target(constant)? else {
+                    return Ok(false);
+                };
+                let interface = self.function_interface(function)?;
+                Ok(interface.parameters.is_empty()
+                    && interface.result_borrow.is_none()
+                    && matches!(interface.signature.result, SourceType::Array { .. }))
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// An array known while compiling, lent `ref` from the read-only memory it is kept in. A text
+    /// is the array `expected`, as long as it is.
+    pub(super) fn static_handle(
+        &mut self,
+        expression: &'a Expression,
+        expected: Option<SourceType>,
+        exclusive: bool,
+    ) -> Result<Value> {
+        let mut written = expression;
+        while let Expr::Group(inner) = &written.value {
+            written = inner;
+        }
+        let source = self.quoted(written);
+        if exclusive && extents::is_text(written) {
+            let detail = "a text literal is a value, not a place, so there is nothing to lend `mut`: bind it to a name first".to_owned();
+            return Err(self.explain(SourceCheckError::Type, detail));
+        }
+        if exclusive {
+            let detail = format!(
+                "`{source}` is known while compiling and never changes, so it cannot be lent `mut`: bind it to a name with `:` first"
+            );
+            return Err(self.explain(SourceCheckError::Immutable, detail));
+        }
+        let array = match written.value {
+            _ if extents::is_text(written) => {
+                let expected = self.text_type(written, expected)?;
+                self.text_elements(written, expected)?
+            }
+            _ => self.bare_value(written, None)?,
+        };
+        let owner = array.owner.ok_or(SourceCheckError::Type)?;
+        self.charge(1)?;
+        self.proof.loaned = true;
+        let index = self.proof.owners[owner].lent.len() as u32;
+        self.proof.owners[owner].owed.live = false;
+        self.proof.owners[owner].passing = calls::Passing::Ref;
+        self.proof.owners[owner].lent.push(Loan {
+            origin: LoanOrigin::Static,
+            ..Loan::temporary(&source)
+        });
+        Ok(Value {
+            borrow: Some(LoanRef { owner, index }),
+            ..array
+        })
+    }
+
     /// The handle a `ref` (`exclusive` false) or `mut` field of a borrowing record is given: a
     /// handle already held in a local (moved in; a `mut` handle's name is gone afterwards), or a
     /// loan of a place, a part of an array or one element of it. Anything else holds a value,
@@ -512,18 +788,15 @@ impl<'a> Checker<'a> {
     pub(super) fn field_handle(
         &mut self,
         expression: &'a Expression,
+        expected: Option<SourceType>,
         exclusive: bool,
     ) -> Result<Value> {
         self.charge(2)?;
-        self.span(expression.span_id)?;
         let kind = if exclusive { "`mut`" } else { "`ref`" };
         match &expression.value {
-            Expr::Group(inner) => {
-                self.group_syntax(expression, inner)?;
-                self.field_handle(inner, exclusive)
-            }
+            Expr::Group(inner) => self.field_handle(inner, expected, exclusive),
+            _ if self.is_static(expression)? => self.static_handle(expression, expected, exclusive),
             Expr::Name(name) => {
-                self.token(expression.span_id, name)?;
                 let index = self
                     .local_position(name)?
                     .ok_or(SourceCheckError::UnknownName)?;
@@ -540,6 +813,7 @@ impl<'a> Checker<'a> {
                         format!("`{name}` is a shared borrow; a {kind} field needs a `mut` one");
                     return Err(self.explain(SourceCheckError::Type, detail));
                 }
+                self.reborrow_guard(expression, handle, exclusive, None)?;
                 if held {
                     // An exclusive handle moves; it is not copied.
                     self.proof.names[index].1.available = false;
@@ -562,11 +836,12 @@ impl<'a> Checker<'a> {
             self.lent_writable(expression)?;
             self.lendable_mut(expression)?;
         }
+        self.proof.lent_part = None;
         let value = self.borrow_handle(expression, exclusive)?;
-        if value.borrow.is_none() {
-            // A bare number has no owner to lend.
-            return Err(SourceCheckError::Unsupported);
-        }
+        let part = self.proof.lent_part.take();
+        // A bare number has no owner to lend.
+        let handle = value.borrow.ok_or(SourceCheckError::Unsupported)?;
+        self.reborrow_guard(expression, handle, exclusive, part)?;
         Ok(value)
     }
 

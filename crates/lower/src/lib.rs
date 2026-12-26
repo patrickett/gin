@@ -40,7 +40,7 @@ use typecheck::{
     AggregateKind, CheckedArithmetic, CheckedSourceBody, CheckedSourceBodyKind,
     CheckedSourceCallee, CheckedSourceFile, CheckedSourceFunction, CheckedSourceInstanceHead,
     CheckedSourceModule, FOLD_DEPTH, FOLD_FUEL, SourceType,
-    run::{Interpreter, Limits, Modules, Source, Value},
+    run::{Interpreter, Limits, Modules},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -49,6 +49,10 @@ pub enum LowerError {
     MissingBody(String),
     #[error("lowering `{function}` hit an unsupported construct")]
     Unsupported { function: String },
+    #[error(
+        "`{0}` contains a `#todo` hole; a program with a hole can be run by the interpreter but not compiled"
+    )]
+    Hole(String),
     #[error("emitted MLIR failed to verify: {0}")]
     InvalidMlir(String),
     #[error("{0}")]
@@ -128,7 +132,10 @@ struct Context<'a> {
     /// Functions of `file` that another module defines and this one only calls.
     externals: &'a BTreeSet<usize>,
     /// Text literals used at run time, by content: one read-only global each, per module.
-    texts: std::cell::RefCell<Vec<Vec<u8>>>,
+    statics: std::cell::RefCell<Vec<Vec<u8>>>,
+    /// The nodes of the function being lowered that only say what an array in read-only memory
+    /// holds.
+    kept: std::cell::RefCell<BTreeSet<usize>>,
     /// Stack slots of the function being lowered: `llvm.alloca`s that go in its entry block.
     slots: std::cell::RefCell<Vec<String>>,
     /// The alias scopes of the function being lowered: what LLVM is told about its arrays.
@@ -177,8 +184,7 @@ pub struct Skipped {
 }
 
 /// Why function `index` of `module` cannot be compiled, when the program is why: it takes nothing
-/// and its run stops, or it makes a call whose arguments are all known and whose run stops. Such
-/// a value is worked out from text, which has no machine form to fall back on.
+/// and its run stops, or it makes a call whose arguments are all known and whose run stops.
 fn without_value(program: &Program<'_>, module: &str, index: usize) -> Option<LowerError> {
     let modules = program.modules();
     let at = modules.iter().position(|known| known.name() == module)?;
@@ -192,46 +198,33 @@ fn without_value(program: &Program<'_>, module: &str, index: usize) -> Option<Lo
         fuel: FOLD_FUEL,
         calls: FOLD_DEPTH + 1,
     };
-    let stops = |callee, arguments| {
-        Interpreter::over(source(), limits)
-            .invoke(callee, Vec::new(), arguments)
+    let run = || Interpreter::over(source(), limits);
+    let reason = if function.parameters.is_empty() {
+        run()
+            .invoke((at, index), Vec::new(), Vec::new())
             .err()?
             .reason()
-    };
-    let reason = if function.parameters.is_empty() {
-        stops((at, index), Vec::new())
     } else {
         let body = file.bodies.get(index)?.as_ref()?;
-        body.expressions.iter().find_map(|node| {
-            let CheckedSourceBodyKind::Call {
-                callee,
-                arguments,
-                type_arguments,
-            } = &node.kind
-            else {
-                return None;
-            };
-            if !type_arguments.is_empty() {
-                return None;
-            }
-            let known = arguments
-                .iter()
-                .map(
-                    |argument| match &body.expressions.get(*argument as usize)?.kind {
-                        CheckedSourceBodyKind::Integer(value) => Some(Value::Integer(*value)),
-                        CheckedSourceBodyKind::Text(text) => Some(Value::Text(text.clone())),
-                        _ => None,
-                    },
-                )
-                .collect::<Option<Vec<_>>>()?;
-            let callee = source().resolve((at, index), *callee)?;
-            stops(callee, known)
-        })
+        let nodes = body.expressions.iter().enumerate();
+        nodes
+            .filter(|(_, node)| matches!(node.kind, CheckedSourceBodyKind::Call { .. }))
+            .find_map(|(id, _)| run().node((at, index), id as u32).err()?.reason())
     }?;
     Some(LowerError::Generic(format!(
         "`{}` cannot be compiled: {reason}",
         function.name
     )))
+}
+
+/// The first function of `program` that calls into a `#todo` with all it takes known.
+fn reaching_hole(program: &Program<'_>) -> Option<LowerError> {
+    program.modules().iter().rev().find_map(|module| {
+        let functions = 0..module.checked().functions.len();
+        functions
+            .into_iter()
+            .find_map(|index| without_value(program, module.name(), index))
+    })
 }
 
 fn lower_checked_tolerating(
@@ -252,8 +245,9 @@ fn lower_checked_tolerating(
             world: world.is_some(),
         },
         externals,
-        texts: std::cell::RefCell::new(Vec::new()),
+        statics: std::cell::RefCell::new(Vec::new()),
         slots: std::cell::RefCell::new(Vec::new()),
+        kept: std::cell::RefCell::new(BTreeSet::new()),
         scopes: std::cell::RefCell::new(Scopes::default()),
         passed: std::cell::RefCell::new(Vec::new()),
     };
@@ -278,9 +272,9 @@ fn lower_checked_tolerating(
     let mut pieces: Vec<(String, String)> = Vec::new();
     for (index, function) in file.functions.iter().enumerate() {
         // Code is defined by the object file it worked out, which the linker is given. A
-        // function of text is only ever run by the compiler, so it has no machine form. A
         // template is lowered once per instance, and a stub is defined by its own module.
-        if compile_time_only(file, function)
+        if function.is_code_source()
+            || function.code.is_some()
             || !function.type_parameters.is_empty()
             || externals.contains(&index)
         {
@@ -308,6 +302,8 @@ fn lower_checked_tolerating(
                     LowerError::Unsupported { .. } => {
                         without_value(program, module, index).unwrap_or(error)
                     }
+                    // The call that reaches the hole says more than the function it is in.
+                    LowerError::Hole(_) => reaching_hole(program).unwrap_or(error),
                     _ => error,
                 }),
         };
@@ -344,10 +340,10 @@ fn lower_checked_tolerating(
     }
     let text: String = pieces.iter().map(|(_, lowered)| lowered.as_str()).collect();
     let mut output = String::from("module {\n");
-    for (index, bytes) in context.texts.borrow().iter().enumerate() {
+    for (index, bytes) in context.statics.borrow().iter().enumerate() {
         let written: String = bytes.iter().map(|byte| format!("\\{byte:02X}")).collect();
         output.push_str(&format!(
-            "  llvm.mlir.global private constant @gin.text.{index}(\"{written}\") {{addr_space = 0 : i32}} : !llvm.array<{} x i8>\n",
+            "  llvm.mlir.global private constant @gin.static.{index}(\"{written}\") {{addr_space = 0 : i32, alignment = 8 : i64}} : !llvm.array<{} x i8>\n",
             bytes.len()
         ));
     }

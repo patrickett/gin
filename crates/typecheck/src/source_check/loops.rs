@@ -71,7 +71,7 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Type);
         }
         if let LoopExpression::While { .. } = loop_expression {
-            self.while_loop(expression, loop_expression)?;
+            self.while_loop(loop_expression)?;
             values.push(self.proof.returned_value.take().unwrap_or_else(Value::unit));
             return Ok(());
         }
@@ -86,20 +86,10 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Unsupported);
         };
         if !visited {
-            self.loop_syntax(expression, loop_expression)?;
             let exits = matches!(&iterable.value, Expr::Range { .. });
             let branches = self.loop_exit_free(body, exits)?;
-            if let Expr::Range {
-                start,
-                to_keyword,
-                end,
-            } = &iterable.value
-            {
+            if let Expr::Range { start, end, .. } = &iterable.value {
                 // A count that is not known cannot be unrolled: the body is checked once.
-                self.span(iterable.span_id)?;
-                self.child(iterable.span_id, start.span_id)?;
-                self.child(iterable.span_id, end.span_id)?;
-                self.keyword(*to_keyword, "to")?;
                 self.charge(3)?;
                 let binder = self.name(binder)?;
                 // With an invariant the bounds are related to their operands (`k - 1` to `k`), so
@@ -166,31 +156,20 @@ impl<'a> Checker<'a> {
     ///
     /// A condition that cannot hold at the head cannot hold on entry either, because the head
     /// state spans the entry state, so the loop never runs and the state is the entry state.
-    fn while_loop(
-        &mut self,
-        expression: &'a Expression,
-        loop_expression: &'a LoopExpression,
-    ) -> Result<()> {
+    fn while_loop(&mut self, loop_expression: &'a LoopExpression) -> Result<()> {
         let LoopExpression::While {
-            while_keyword,
             condition,
             invariant,
-            do_keyword,
+
             body,
+            ..
         } = loop_expression
         else {
             return Err(SourceCheckError::Unsupported);
         };
         let (connective, leaves) =
             guards::conditions(condition).ok_or(SourceCheckError::Unsupported)?;
-        self.keyword(*while_keyword, "while")?;
-        self.keyword(*do_keyword, "do")?;
-        self.child(expression.span_id, *while_keyword)?;
-        self.child(expression.span_id, condition.span_id)?;
-        self.child(expression.span_id, *do_keyword)?;
-        self.child(expression.span_id, body.span_id)?;
         self.condition_syntax(condition)?;
-        self.invariant_syntax(expression, invariant.as_ref())?;
         let names: Vec<&str> = self.proof.names.iter().map(|(name, _)| *name).collect();
         let invariant = self.invariant_relations(invariant.as_ref(), &names)?;
         let scan = self.loop_scan(body, true)?;
@@ -346,20 +325,6 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// The invariant's syntax joins the loop's: its keyword and condition are children of it.
-    pub(super) fn invariant_syntax(
-        &mut self,
-        loop_expression: &'a Expression,
-        invariant: Option<&'a ast::LoopInvariant>,
-    ) -> Result<()> {
-        if let Some(invariant) = invariant {
-            self.keyword(invariant.where_keyword, "where")?;
-            self.child(loop_expression.span_id, invariant.where_keyword)?;
-            self.child(loop_expression.span_id, invariant.condition.span_id)?;
-        }
-        Ok(())
-    }
-
     /// The name now stands for `value`: a loop's counter for the next pass.
     fn rebind(&mut self, name: &'a str, value: Value) -> Result<()> {
         let position = self
@@ -391,7 +356,6 @@ impl<'a> Checker<'a> {
             self.charge(2)?;
             match &expression.value {
                 Expr::Group(inner) => {
-                    self.group_syntax(expression, inner)?;
                     pending.push(inner);
                 }
                 Expr::Binary {
@@ -399,10 +363,6 @@ impl<'a> Checker<'a> {
                     operator,
                     right,
                 } if operator.value == BinaryOperator::And => {
-                    self.child(expression.span_id, left.span_id)?;
-                    self.child(expression.span_id, operator.span_id)?;
-                    self.child(expression.span_id, right.span_id)?;
-                    self.keyword(operator.span_id, "and")?;
                     pending.extend([right.as_ref(), left.as_ref()]);
                 }
                 Expr::Binary { operator, .. }
@@ -996,49 +956,6 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    fn loop_syntax(
-        &mut self,
-        expression: &'a Expression,
-        loop_expression: &'a LoopExpression,
-    ) -> Result<()> {
-        let LoopExpression::For {
-            for_keyword,
-            binder,
-            in_keyword,
-            iterable,
-            invariant,
-            do_keyword,
-            body,
-        } = loop_expression
-        else {
-            return Err(SourceCheckError::Unsupported);
-        };
-        self.name(binder)?;
-        for (span, keyword) in [
-            (*for_keyword, "for"),
-            (*in_keyword, "in"),
-            (*do_keyword, "do"),
-        ] {
-            self.keyword(span, keyword)?;
-        }
-        let range = self.range_of(expression.span_id);
-        let mut cursor = range.start;
-        let mut parts = vec![*for_keyword, binder.span_id, *in_keyword, iterable.span_id];
-        if let Some(invariant) = invariant {
-            self.keyword(invariant.where_keyword, "where")?;
-            parts.push(invariant.where_keyword);
-            parts.push(invariant.condition.span_id);
-        }
-        parts.extend([*do_keyword, body.span_id]);
-        for span in parts {
-            self.child(expression.span_id, span)?;
-            let part = self.range_of(span);
-            self.syntax_trivia(part.file, cursor, part.start)?;
-            cursor = part.end;
-        }
-        self.syntax_trivia(range.file, cursor, range.end)
-    }
-
     /// Unit has no element type. Accept only a written no-op, never a binder witness.
     fn loop_empty_body(&mut self, root: &'a Expression) -> Result<()> {
         let mut pending = vec![root];
@@ -1046,14 +963,10 @@ impl<'a> Checker<'a> {
             self.charge(1)?;
             match &body.value {
                 Expr::Group(child) => {
-                    self.group_syntax(body, child)?;
                     pending.push(child);
                 }
-                Expr::Sequence(sequence) if sequence.elements.is_empty() => {
-                    self.sequence_syntax(body, sequence)?;
-                }
+                Expr::Sequence(sequence) if sequence.elements.is_empty() => {}
                 Expr::Block(block) => {
-                    self.block_syntax(body, block)?;
                     self.charge(block.statements.len())?;
                     for statement in &block.statements {
                         let Statement::Expression(child) = &statement.value else {
@@ -1100,7 +1013,7 @@ impl<'a> Checker<'a> {
         exits: bool,
     ) -> Result<()> {
         match &expression.value {
-            Expr::Name(_) | Expr::Literal(_) => {}
+            Expr::Name(_) | Expr::Literal(..) => {}
             Expr::Group(child)
             | Expr::Unary { operand: child, .. }
             | Expr::Cast { value: child, .. } => {
@@ -1636,89 +1549,6 @@ mod tests {
         let client =
             check_module("consumer", &source, &[&library], crate::Limits::default()).unwrap();
         assert_eq!(client.summaries("observe").len(), 2);
-    }
-
-    #[test]
-    fn an_empty_body_node_cannot_hide_nontrivia_written_body_source() {
-        let mut source = parser::parse_strict(concat!(
-            "f():\n",
-            "  for value in () do\n",
-            "    unknown\n",
-            "  return\n",
-        ))
-        .unwrap();
-        let Item::Binding(binding) = &mut source.items[0].value else {
-            unreachable!()
-        };
-        let Expr::Block(block) = &mut binding.value.as_mut().unwrap().expression.value else {
-            unreachable!()
-        };
-        let Statement::Expression(expression) = &mut block.statements[0].value else {
-            unreachable!()
-        };
-        let Expr::Loop(loop_expression) = &mut expression.value else {
-            unreachable!()
-        };
-        let LoopExpression::For { body, .. } = loop_expression.as_mut() else {
-            unreachable!()
-        };
-        let Expr::Block(block) = &mut body.value else {
-            unreachable!()
-        };
-        block.statements.clear();
-        assert_eq!(
-            check_file(&source, crate::Limits::default()),
-            Err(SourceCheckError::Malformed)
-        );
-    }
-
-    #[test]
-    fn loop_blocks_cannot_erase_or_reclassify_written_returns() {
-        let text = format!(
-            "{TOKEN}{}",
-            concat!(
-                "f(values (Token, Token)):\n",
-                "  for value in values do\n",
-                "    consume(value)\n",
-                "    return ()\n",
-                "  return\n",
-            )
-        );
-        for erase in [false, true] {
-            let mut source = parser::parse_strict(&text).unwrap();
-            let Item::Binding(binding) = &mut source.items.last_mut().unwrap().value else {
-                unreachable!()
-            };
-            let Expr::Block(block) = &mut binding.value.as_mut().unwrap().expression.value else {
-                unreachable!()
-            };
-            let Statement::Expression(expression) = &mut block.statements[0].value else {
-                unreachable!()
-            };
-            let Expr::Loop(loop_expression) = &mut expression.value else {
-                unreachable!()
-            };
-            let LoopExpression::For { body, .. } = loop_expression.as_mut() else {
-                unreachable!()
-            };
-            let Expr::Block(block) = &mut body.value else {
-                unreachable!()
-            };
-            if erase {
-                block.statements.pop();
-            } else {
-                let statement = block.statements.last_mut().unwrap();
-                let Statement::Return(returned) = &mut statement.value else {
-                    unreachable!()
-                };
-                statement.value = Statement::Expression(returned.value.take().unwrap());
-            }
-            assert_eq!(
-                check_file(&source, crate::Limits::default()),
-                Err(SourceCheckError::Malformed),
-                "erase={erase}"
-            );
-        }
     }
 
     #[test]

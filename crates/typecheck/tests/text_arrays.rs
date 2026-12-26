@@ -201,3 +201,73 @@ fn a_branch_knows_only_what_its_condition_tells() {
     assert!(check(&f("n > 1 and n < 4", "n", "n")).is_err());
     assert!(check(&f("n < 4 or n = 9", "n", "0")).is_err());
 }
+
+const VIEW: &str = "\
+Words has
+    len in 0 to 255
+    data ref [Byte; len]
+
+";
+
+/// The kind and the reason `tail` is refused with.
+fn refused(tail: &str) -> (SourceCheckError, String) {
+    let source = parser::parse_strict(&format!("{TYPES}{VIEW}{tail}")).expect("valid syntax");
+    let failure = check_file_diagnostic(&source, Limits::default()).expect_err(tail);
+    (failure.error, failure.detail.unwrap_or_default())
+}
+
+#[test]
+fn a_view_of_a_text_is_as_long_as_it_says() {
+    let made = |len: u32| format!("f() Words: Words(len: {len}, data: 'hi')\n");
+    assert_eq!(check(&format!("{VIEW}{}", made(2))), Ok(()));
+    let (error, detail) = refused(&made(3));
+    assert_eq!(error, SourceCheckError::Type);
+    assert!(detail.contains("length `len`"), "{detail}");
+}
+
+#[test]
+fn a_view_outlives_a_constant_and_not_a_local() {
+    let kept = "hi [Byte; 2] := 'hi'\nf() Words: Words(len: 2, data: hi)\ng() ref [Byte; 2]: hi\n";
+    assert_eq!(check(&format!("{VIEW}{kept}")), Ok(()));
+    for leaked in [
+        "f() Words:\n    a [Byte; 2]: 'hi'\n    Words(len: 2, data: a)\n",
+        "id(a ref [Byte; 2]) ref [Byte; 2]: a\nf(n in 0 to 9) ref [Byte; 2]: id([n, 7])\n",
+    ] {
+        let (error, detail) = refused(leaked);
+        assert_eq!(error, SourceCheckError::BorrowEscape, "{leaked}");
+        assert!(detail.contains("does not outlive it"), "{detail}");
+    }
+}
+
+#[test]
+fn a_constant_is_neither_written_nor_lent_to_be_written() {
+    for write in [
+        "hi := 'hi'\nf() in 0 to 1:\n    hi.[0] :: 3\n    1\n",
+        "hi := 4\nf() in 0 to 1:\n    hi :: 3\n    1\n",
+        "hi [Byte; 2] := 'hi'\nset(a mut [Byte; 2]):\n    a.[0] :: 1\n    return\nf() in 0 to 1:\n    set(hi)\n    1\n",
+    ] {
+        let (error, detail) = refused(write);
+        assert_eq!(error, SourceCheckError::Immutable, "{write}");
+        assert!(detail.contains("`hi` is known while compiling"), "{detail}");
+    }
+    let (error, _) = refused("f() in 0 to 1:\n    hi :: 3\n    1\n");
+    assert_eq!(error, SourceCheckError::UnknownName);
+}
+
+#[test]
+fn arrays_are_compared_for_sameness_only() {
+    let f = |test: &str| format!("f(a ref [Byte; 2]) in 0 to 1: when {test} then 1 else 0\n");
+    for test in ["a = 'hi'", "not a = 'hi'", "a = 'longer'", "'hi' = a"] {
+        assert_eq!(check(&f(test)), Ok(()), "{test}");
+    }
+    let (error, detail) = refused(&f("a < 'hi'"));
+    assert_eq!(error, SourceCheckError::Type);
+    assert!(detail.contains("they have no order"), "{detail}");
+    assert!(check(&f("a = 3")).is_err());
+}
+
+#[test]
+fn an_array_compared_stays_where_it_is() {
+    let body = "f(n in 0 to 9) Byte:\n    a [Byte; 2]: [n, 2]\n    when a = 'hi'\n        return 1\n    a.[0] :: 3\n    a.[0]\n";
+    assert_eq!(check(body), Ok(()));
+}

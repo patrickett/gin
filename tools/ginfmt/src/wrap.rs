@@ -515,36 +515,38 @@ pub fn wrap(indent: usize, cells: Vec<Cell>, width: Option<usize>) -> Vec<(usize
     done
 }
 
-/// Lines of `formatted` that are over `width` as code and that the wrapper could still break.
+/// Lines of `file` that are over `width` as code and that the wrapper could still break.
 /// Empty for text the formatter produced.
-pub fn breakable_lines(formatted: &str, width: usize) -> Vec<usize> {
-    use crate::scan::scan;
+pub fn breakable_lines(file: &ast::SourceFile, width: usize) -> Vec<usize> {
+    let tokens = crate::print::tokens_of(file);
     let mut found = Vec::new();
-    for (number, line) in formatted.lines().enumerate() {
-        if line.chars().count() <= width {
+    for (number, line) in crate::print::split_lines(file, &tokens).iter().enumerate() {
+        let (Some(head), Some(last)) = (line.tokens.first(), line.tokens.last()) else {
+            continue;
+        };
+        let text = file.text_of(ast::Span::new(line.start, last.end));
+        if text.chars().count() <= width {
             continue;
         }
-        let tokens = scan(line);
-        let mut cells: Vec<Cell> = Vec::new();
-        for (at, token) in tokens.iter().enumerate() {
-            cells.push(Cell {
+        let cells: Vec<Cell> = line
+            .tokens
+            .iter()
+            .enumerate()
+            .map(|(at, token)| Cell {
                 kind: token.kind,
-                text: token.text(line).to_owned(),
-                gap: usize::from(at > 0 && tokens[at - 1].end < token.start),
+                text: token.text(&file.text).to_owned(),
+                gap: usize::from(at > 0 && line.tokens[at - 1].end < token.start),
                 prefix: false,
-            });
-        }
-        let indent = line.len() - line.trim_start().len();
-        if !cells.is_empty() {
-            let piece = Piece {
-                indent,
-                cells: first(cells),
-                in_list: false,
-                declaration: false,
-            };
-            if step(&piece, width).is_some() {
-                found.push(number + 1);
-            }
+            })
+            .collect();
+        let piece = Piece {
+            indent: head.start - line.start,
+            cells: first(cells),
+            in_list: false,
+            declaration: false,
+        };
+        if step(&piece, width).is_some() {
+            found.push(number + 1);
         }
     }
     found

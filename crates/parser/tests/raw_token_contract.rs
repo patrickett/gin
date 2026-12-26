@@ -20,7 +20,7 @@ fn numeric_syntax_is_not_rejected_by_backend_ranges_or_float_scratch_limits() {
             panic!("source binding");
         };
         let expression = &binding.value.as_ref().unwrap().expression;
-        assert_eq!(expression.value, Expr::Literal(expected));
+        assert_eq!(expression.value, Expr::Literal(expected, spelling.into()));
         assert_eq!(
             output
                 .file
@@ -49,7 +49,7 @@ fn malformed_spelling_becomes_a_bounded_diagnostic_in_the_parser_adapter() {
         };
         assert_eq!(
             binding.value.as_ref().unwrap().expression.value,
-            Expr::Literal(expected)
+            Expr::Literal(expected, spelling.into())
         );
         assert!(parser::parse_strict(&source).is_err());
     }
@@ -75,7 +75,10 @@ fn unterminated_string_preserves_its_binding_under_a_single_diagnostic_budget() 
         panic!("unterminated literal must not discard its binding");
     };
     let expression = &binding.value.as_ref().unwrap().expression;
-    assert_eq!(expression.value, Expr::Literal(LiteralKind::String));
+    assert!(matches!(
+        expression.value,
+        Expr::Literal(LiteralKind::String, _)
+    ));
     assert_eq!(
         output
             .file
@@ -152,4 +155,22 @@ fn names_and_named_arguments_get_their_spelling_from_the_snapshot() {
             ..
         })
     ));
+}
+
+#[test]
+fn a_dedent_to_a_column_no_block_opened_at_is_reported() {
+    for source in [
+        "f():\n        a := 1\n\tb := 2\nc := 3\n",
+        "f():\n    a := 1\n  b := 2\n",
+    ] {
+        let output = parser::parse(source).expect("parses");
+        let slugs: Vec<_> = output.diagnostics.iter().map(|d| d.code.slug()).collect();
+        assert_eq!(slugs, ["lex-misaligned-dedent"], "{source:?}");
+    }
+}
+
+#[test]
+fn a_tab_is_four_columns_of_indentation() {
+    let output = parser::parse("f():\n    a := 1\n\tb := 2\n").expect("parses");
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
 }

@@ -1,36 +1,52 @@
 //! A trait is a `has` block of methods with no fields; `Type has Trait` adds its methods.
-use typecheck::{
-    AggregateKind, CheckedSourceFile, InfixOperator, Limits, SourceCheckError, SourceType,
-    check_file,
-};
+mod support;
 
-fn check(text: &str) -> Result<CheckedSourceFile, SourceCheckError> {
-    let file = parser::parse_strict(text).expect("strict trait fixture");
-    check_file(&file, Limits::default())
+use ast_build::{
+    E, Function, Record, Source, bind_as, domain_of, function, name, numbers, record, ret, source,
+    within,
+};
+use support::check;
+use typecheck::{AggregateKind, InfixOperator, SourceCheckError, SourceType};
+
+fn of_two(name_: &str, value: E) -> Function {
+    function(name_).bare("self").param("rhs", "Self").body([
+        bind_as("a", domain_of("Self"), "self"),
+        bind_as("b", domain_of("Self"), "rhs"),
+        ret(value),
+    ])
 }
 
-const NUMERIC: &str = "\
-Numeric has
-    #infix('+')
-    add(self, rhs Self):
-        a in domain of Self: self
-        b in domain of Self: rhs
-        return a + b
-    #infix('*')
-    multiply(self, rhs Self):
-        a in domain of Self: self
-        b in domain of Self: rhs
-        return a * b
-";
+fn add() -> Function {
+    of_two("add", name("a") + "b")
+}
 
-const COUNT: &str = "\
-Count is in 0 to 9
-Count has Numeric
-    close(self): return
-";
+fn numeric() -> Record {
+    record("Numeric")
+        .method(add().infix("+"))
+        .method(of_two("multiply", name("a") * "b").infix("*"))
+}
 
-fn program(tail: &str) -> String {
-    format!("{NUMERIC}{COUNT}{tail}")
+fn closing(name: &str) -> Function {
+    function(name).bare("self")
+}
+
+/// `name is in 0 to upper`, providing the trait and closing itself.
+fn provider(source: Source, name: &str, upper: i32, trait_name: &str) -> Source {
+    source
+        .with(numbers(name, 0, upper))
+        .with(record(name).provides(trait_name).method(closing("close")))
+}
+
+fn program() -> Source {
+    provider(source().with(numeric()), "Count", 9, "Numeric")
+}
+
+fn total(upper: i32, value: E) -> Function {
+    function("total")
+        .param("a", "Count")
+        .param("b", "Count")
+        .gives(within(0, upper))
+        .body([ret(value)])
 }
 
 fn range(lower: i64, upper: i64) -> SourceType {
@@ -42,7 +58,7 @@ fn range(lower: i64, upper: i64) -> SourceType {
 
 #[test]
 fn a_trait_is_not_a_type_and_its_defaults_become_methods_of_the_provider() {
-    let checked = check(&program("")).unwrap();
+    let checked = check(&program()).unwrap();
     let kinds: Vec<_> = checked
         .aggregates
         .iter()
@@ -57,9 +73,7 @@ fn a_trait_is_not_a_type_and_its_defaults_become_methods_of_the_provider() {
 
 #[test]
 fn a_default_result_is_inferred_from_the_provider() {
-    let wide =
-        format!("{NUMERIC}{COUNT}Wide is in 0 to 99\nWide has Numeric\n    close(self): return\n");
-    let checked = check(&wide).unwrap();
+    let checked = check(&provider(program(), "Wide", 99, "Numeric")).unwrap();
     let result = |name: &str| {
         checked
             .functions
@@ -75,86 +89,83 @@ fn a_default_result_is_inferred_from_the_provider() {
 
 #[test]
 fn operators_use_the_provided_methods() {
-    assert!(
-        check(&program(
-            "total(a Count, b Count) in 0 to 18: return a + b\n"
-        ))
-        .is_ok()
-    );
-    assert!(
-        check(&program(
-            "scaled(a Count, b Count) in 0 to 81: return a * b\n"
-        ))
-        .is_ok()
-    );
-    let too_narrow = program("total(a Count, b Count) in 0 to 17: return a + b\n");
-    assert!(check(&too_narrow).is_err());
-    let twice = program("total(a Count) in 0 to 18: return a + a\n");
-    assert_eq!(check(&twice), Err(SourceCheckError::UseAfterMove));
+    let with = |function| check(&program().with(function));
+    assert!(with(total(18, name("a") + "b")).is_ok());
+    assert!(with(total(81, name("a") * "b")).is_ok());
+    assert!(with(total(17, name("a") + "b")).is_err());
+    let twice = function("total")
+        .param("a", "Count")
+        .gives(within(0, 18))
+        .body([ret(name("a") + "a")]);
+    assert_eq!(with(twice), Err(SourceCheckError::UseAfterMove));
 }
 
 #[test]
 fn a_type_may_write_a_method_instead_of_taking_the_default() {
-    let source = format!(
-        "{NUMERIC}Count is in 0 to 9\nCount has Numeric\n    close(self): return\n    add(self, rhs Self) in 0 to 18:\n        a in domain of Self: self\n        b in domain of Self: rhs\n        return a + b\ntotal(a Count, b Count) in 0 to 18: return a + b\n"
-    );
+    let written = record("Count")
+        .provides("Numeric")
+        .method(closing("close"))
+        .method(add().gives(within(0, 18)));
+    let source = source()
+        .with(numeric())
+        .with(numbers("Count", 0, 9))
+        .with(written)
+        .with(total(18, name("a") + "b"));
     let checked = check(&source).unwrap();
-    let adds = checked
+    let adds: Vec<_> = checked
         .functions
         .iter()
         .filter(|f| f.name == "Count.add")
-        .count();
-    assert_eq!(adds, 1, "written once, not also provided");
+        .collect();
+    assert_eq!(adds.len(), 1, "written once, not also provided");
     // The override keeps the operator the trait attaches to `add`.
-    let add = checked
-        .functions
-        .iter()
-        .find(|f| f.name == "Count.add")
-        .unwrap();
-    assert_eq!(add.infix, Some(InfixOperator::Add));
+    assert_eq!(adds[0].infix, Some(InfixOperator::Add));
 }
 
 #[test]
 fn a_required_method_without_a_default_must_be_written() {
-    let trait_ = "Closes has\n    close(self)\n";
-    let missing = format!("{trait_}Count is in 0 to 9\nCount has Closes\n");
+    let closes = || source().with(record("Closes").method(closing("close").required()));
+    let missing = closes()
+        .with(numbers("Count", 0, 9))
+        .with(record("Count").provides("Closes"));
     assert_eq!(check(&missing), Err(SourceCheckError::MissingBody));
-    let written =
-        format!("{trait_}Count is in 0 to 9\nCount has Closes\n    close(self): return\n");
-    assert!(check(&written).is_ok(), "{:?}", check(&written));
+    check(&provider(closes(), "Count", 9, "Closes")).unwrap();
 }
 
 #[test]
 fn a_trait_may_supply_the_terminal_method() {
-    let source = "Closes has\n    close(self): return\nCount is in 0 to 9\nCount has Closes\n";
-    assert!(check(source).is_ok(), "{:?}", check(source));
+    let source = source()
+        .with(record("Closes").method(closing("close")))
+        .with(numbers("Count", 0, 9))
+        .with(record("Count").provides("Closes"));
+    check(&source).unwrap();
 }
 
 #[test]
 fn unknown_traits_and_traits_used_as_types_are_rejected() {
-    let unknown = "Count is in 0 to 9\nCount has Missing\n    close(self): return\n";
-    assert_eq!(check(unknown), Err(SourceCheckError::UnknownName));
-    let as_type = format!("{NUMERIC}f(x Numeric): return\n");
+    let unknown = provider(source(), "Count", 9, "Missing");
+    assert_eq!(check(&unknown), Err(SourceCheckError::UnknownName));
+    let as_type = source()
+        .with(numeric())
+        .with(function("f").param("x", "Numeric"));
     assert!(check(&as_type).is_err());
 }
 
 #[test]
 fn two_traits_may_not_provide_the_same_method() {
-    let source = "\
-A has
-    one(self): return
-B has
-    one(self): return
-Count is in 0 to 9
-Count has A and B
-";
-    assert_eq!(check(source), Err(SourceCheckError::Duplicate));
+    let source = source()
+        .with(record("A").method(closing("one")))
+        .with(record("B").method(closing("one")))
+        .with(numbers("Count", 0, 9))
+        .with(record("Count").provides("A").provides("B"));
+    assert_eq!(check(&source), Err(SourceCheckError::Duplicate));
 }
 
 #[test]
 fn a_trait_cannot_be_marked_unrestricted() {
+    let closes = record("Closes").method(closing("close")).unrestricted();
     assert_eq!(
-        check("#unrestricted\nCloses has\n    close(self): return\n"),
+        check(&source().with(closes)),
         Err(SourceCheckError::UnrestrictedTarget)
     );
 }

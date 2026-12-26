@@ -23,6 +23,7 @@ mod constants;
 mod contracts;
 mod declarations;
 mod diagnostics;
+mod display;
 mod drain_loops;
 mod element_loans;
 mod element_writes;
@@ -57,16 +58,19 @@ mod raw_pointers;
 mod reconstruction;
 pub mod regions;
 mod returns;
+mod rows;
 mod scalars;
 mod schema_annotations;
-mod schema_syntax;
 mod schema_validation;
 mod sequences;
 mod skipped_arms;
 mod state;
 mod summaries;
 mod sums;
+pub use display::show_type;
+pub use sums::{NUMBER_CASE, NUMBER_SUFFIX};
 mod symbols;
+mod syntax_nodes;
 #[cfg(test)]
 mod tests;
 mod trait_results;
@@ -84,7 +88,7 @@ pub use artifact::{
 pub use body::{
     CheckedArithmetic, CheckedSourceBody, CheckedSourceBodyExpr, CheckedSourceBodyKind,
     CheckedSourceCallee, CheckedSourceLoopCarry, CheckedSourceMatchArm, FOLD_FUEL, InfixOperator,
-    MatchRegion, SelectRegion,
+    MatchRegion, SelectRegion, constant_numbers,
 };
 pub use diagnostics::{
     SourceCheckFailure, SourceCheckNote, SourceCheckNoteKind, SourceFact, check_file_diagnostic,
@@ -97,6 +101,7 @@ pub use modules::{
     CheckedSourceModule, check_module, check_module_diagnostic, check_module_files,
     check_module_files_diagnostic,
 };
+pub use rows::flat_element;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceCheckError {
@@ -428,6 +433,8 @@ impl Length {
     }
 }
 
+type FunctionInfo = std::collections::BTreeMap<(SpanId, Option<usize>), Option<state::CallInfo>>;
+
 /// The contents of a text literal, in single quotes or in double quotes (a format string with
 /// nothing to interpolate): what is between the quotes, each escape the character it stands for.
 /// `None` for a quote of its own kind inside, or a backslash that starts no escape.
@@ -460,10 +467,6 @@ pub(crate) fn quoted(written: &str) -> Option<Cow<'_, str>> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SourceType {
     Unit,
-    /// Text known at compile time. It has no name in source, so it cannot be annotated,
-    /// passed or stored: it is only ever the value of a string literal, or of a function
-    /// whose result is inferred to be one. It owns nothing and has no machine form.
-    Text,
     Integer {
         lower: I256,
         upper: I256,
@@ -549,14 +552,6 @@ impl Value {
 
 type SymbolCache = std::collections::HashMap<(symbols::Sym, bool), Option<usize>>;
 
-/// A byte range of one file of the module being checked.
-#[derive(Clone, Copy)]
-struct FileRange {
-    file: u32,
-    start: usize,
-    end: usize,
-}
-
 struct Checker<'a> {
     files: &'a [SourceFile],
     /// The names of this check, interned. See `symbols.rs`.
@@ -593,6 +588,9 @@ struct Checker<'a> {
     unmatched_recording: Option<(CheckedSourceBody, u32, skipped_arms::Recorded)>,
     /// The branches proved never to run, whose conversions only the recording holds.
     skipped_arms: skipped_arms::SkippedArms,
+    /// What every world of the function settled at each call and construction; nothing where two
+    /// settled it differently.
+    function_info: FunctionInfo,
     /// The result type of the function being recorded, which types its returned values.
     recording_result: Option<SourceType>,
     /// Whether the body being recorded reaches an instruction.
@@ -656,6 +654,10 @@ struct Checker<'a> {
     /// The decline and the folded calls of the function being checked, kept until it is published.
     recorded_decline: Option<BodyDecline>,
     recorded_folds: Vec<CheckedSourceCallee>,
+    /// The calls written as statements, whose results nothing reads.
+    discarded_calls: std::collections::HashSet<SpanId>,
+    /// The statements among those that call a function.
+    called_statements: std::collections::HashSet<SpanId>,
     recording_folds: Vec<CheckedSourceCallee>,
     /// Compile-time queries (`#size(T)`, `#alignment(T)`) the checker
     /// settled to one number, by the expression's span, for the recorder to emit as constants.
@@ -685,6 +687,22 @@ struct Checker<'a> {
 }
 
 type Result<T> = std::result::Result<T, SourceCheckError>;
+
+fn unary_symbol(operator: UnaryOperator) -> &'static str {
+    match operator {
+        UnaryOperator::Negate => "-",
+        UnaryOperator::Not => "not",
+        UnaryOperator::Deref => "deref",
+        UnaryOperator::DomainOf => "domain of",
+    }
+}
+
+fn literal_spelling(expression: &Expression) -> Result<&str> {
+    match &expression.value {
+        Expr::Literal(_, spelling) => Ok(spelling),
+        _ => Err(SourceCheckError::Malformed),
+    }
+}
 
 /// The literal's value as a non-positive accumulator, so the most negative integer is
 /// representable. The caller negates it for a non-negative literal.
@@ -748,6 +766,7 @@ impl<'a> Checker<'a> {
             unreached: Vec::new(),
             unmatched_recording: None,
             skipped_arms: skipped_arms::SkippedArms::default(),
+            function_info: FunctionInfo::new(),
             recording_result: None,
             recording_effects: false,
             recording_mutated: Vec::new(),
@@ -781,6 +800,8 @@ impl<'a> Checker<'a> {
             recording_at: None,
             recorded_decline: None,
             recorded_folds: Vec::new(),
+            discarded_calls: std::collections::HashSet::new(),
+            called_statements: std::collections::HashSet::new(),
             recording_folds: Vec::new(),
             query_values: Vec::new(),
             target: limits.target.clone(),
@@ -798,33 +819,10 @@ impl<'a> Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
-    fn binding_spans(&mut self, binding: &'a Binding, parent: SpanId) -> Result<()> {
+    fn binding_spans(&mut self, binding: &'a Binding) -> Result<()> {
         self.name(&binding.name)?;
-        self.child(parent, binding.name.span_id)?;
         // A method written without `()` has a parameter list with no text.
-        if let Some(parameters) = &binding.parameters
-            && !self.span_of(parameters.span_id).is_empty()
-        {
-            self.child(parent, parameters.span_id)?;
-        }
-        if let Some(annotation) = &binding.annotation {
-            self.child(parent, annotation.span_id)?;
-        }
-        if let Some(body) = &binding.value {
-            self.child(parent, body.expression.span_id)?;
-            self.child(parent, body.operator.span_id)?;
-        }
-        if let Some(contract) = &binding.contract {
-            self.child(parent, contract.span_id)?;
-        }
         self.note_redundant_return(binding);
-        for alternative in &binding.alternatives {
-            self.child(parent, alternative.span_id)?;
-            self.span(alternative.span_id)?;
-            self.keyword(alternative.value.or_keyword, "or")?;
-            self.child(alternative.span_id, alternative.value.or_keyword)?;
-            self.child(alternative.span_id, alternative.value.annotation.span_id)?;
-        }
         Ok(())
     }
 
@@ -845,9 +843,13 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    fn span(&mut self, id: SpanId) -> Result<&'a str> {
-        self.charge(1)?;
-        self.text_of(id).ok_or(SourceCheckError::Malformed)
+    /// Whether a message may point at `id`: a tree nobody wrote has places but no text.
+    fn is_located(&self, id: SpanId) -> bool {
+        let written = self
+            .files
+            .get(id.file() as usize)
+            .is_none_or(SourceFile::is_written);
+        !self.span_of(id).is_empty() && (!written || self.text_of(id).is_some())
     }
 
     /// The span of `id` in the table of the file that issued it. Empty when unknown.
@@ -857,7 +859,7 @@ impl<'a> Checker<'a> {
             .map_or(Span::new(0, 0), |file| file.span_table.get(id))
     }
 
-    /// The written text of `id`, or `None` when its span is empty or outside its file.
+    /// The written text of `id`, for a message to quote.
     fn text_of(&self, id: SpanId) -> Option<&'a str> {
         let files = self.files;
         let file = files.get(id.file() as usize)?;
@@ -868,130 +870,62 @@ impl<'a> Checker<'a> {
         file.text.get(span.to_range())
     }
 
-    fn range_of(&self, id: SpanId) -> FileRange {
-        let span = self.span_of(id);
-        FileRange {
-            file: id.file(),
-            start: span.start(),
-            end: span.end(),
-        }
-    }
-
     fn name(&mut self, name: &'a Name) -> Result<&'a str> {
-        // An identifier the parser interned: the same symbol is the same spelling, and the
-        // lexer made it an identifier.
-        if let Some(same) = self.spelled_at(name.span_id, &name.value)? {
-            return if same {
-                Ok(&name.value)
-            } else {
-                Err(SourceCheckError::Malformed)
-            };
-        }
-        let text = self.span(name.span_id)?;
-        self.charge(text.len())?;
-        if text != name.value
-            || text.is_empty()
-            || (!text.as_bytes()[0].is_ascii_alphabetic() && text.as_bytes()[0] != b'_')
-            || !text
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        {
-            return Err(SourceCheckError::Malformed);
-        }
+        self.charge(1)?;
         Ok(&name.value)
     }
 
-    fn child(&mut self, parent: SpanId, child: SpanId) -> Result<()> {
-        self.span(parent)?;
-        self.span(child)?;
-        if parent.file() != child.file() {
-            return Err(SourceCheckError::Malformed);
+    /// What `expression` says, for a message to quote: as written, or for a tree without text
+    /// (an imported trait's default body) spelled from the tree, a longer part as `...`.
+    fn quoted(&self, expression: &'a Expression) -> std::borrow::Cow<'a, str> {
+        if let Some(text) = self.text_of(expression.span_id) {
+            return text.into();
         }
-        let parent = self.span_of(parent);
-        let child = self.span_of(child);
-        if child.start() < parent.start() || child.end() > parent.end() {
-            return Err(SourceCheckError::Malformed);
-        }
-        Ok(())
-    }
-
-    /// An arm's `then`, which `return` and an indented block go without.
-    fn arm_then(&mut self, arm: SpanId, then: Option<SpanId>) -> Result<()> {
-        if let Some(then) = then {
-            self.child(arm, then)?;
-            self.token(then, "then")?;
-        }
-        Ok(())
-    }
-
-    fn token(&mut self, id: SpanId, expected: &str) -> Result<()> {
-        if let Some(same) = self.known_spelling(id, expected)? {
-            if same {
-                return Ok(());
+        match &expression.value {
+            Expr::Name(name) | Expr::Literal(_, name) => name.into(),
+            Expr::Query { name, .. } => format!("#{}", name.value).into(),
+            Expr::Member { base, name } => format!("{}.{}", self.quoted(base), name.value).into(),
+            Expr::Select(select) if select.length.is_none() => format!(
+                "{}.[{}]",
+                self.quoted(&select.base),
+                self.quoted(&select.index)
+            )
+            .into(),
+            Expr::Call { callee, arguments } => {
+                let given = if arguments.value.is_empty() {
+                    ""
+                } else {
+                    "..."
+                };
+                format!("{}({given})", self.quoted(callee)).into()
             }
-            let actual = self.span(id)?;
-            let detail = format!("`{expected}` is expected here, not `{actual}`");
-            return Err(self.explain(SourceCheckError::Malformed, detail));
+            _ => "...".into(),
         }
-        let actual = self.span(id)?;
-        self.charge(expected.len())?;
-        if actual != expected {
-            let detail = format!("`{expected}` is expected here, not `{actual}`");
-            return Err(self.explain(SourceCheckError::Malformed, detail));
-        }
-        Ok(())
     }
 
-    /// The word before a claim on a field or parameter: `where`, or `and`.
-    fn claim_keyword(&self, id: SpanId) -> &'static str {
-        let range = self.range_of(id);
-        let begins_where = self
-            .files
-            .get(range.file as usize)
-            .and_then(|file| file.text.get(range.start..range.end))
-            == Some("where");
-        if begins_where { "where" } else { "and" }
-    }
-
-    fn keyword(&mut self, id: SpanId, expected: &str) -> Result<()> {
-        self.token(id, expected)?;
-        let range = self.range_of(id);
-        self.keyword_boundaries(range)
-    }
-
-    fn keyword_boundaries(&mut self, range: FileRange) -> Result<()> {
-        self.charge(2)?;
-        let text = self
-            .files
-            .get(range.file as usize)
-            .ok_or(SourceCheckError::Malformed)?
-            .text
-            .as_bytes();
-        for neighbor in [range.start.checked_sub(1), Some(range.end)]
-            .into_iter()
-            .flatten()
-        {
-            if text
-                .get(neighbor)
-                .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-            {
-                return Err(SourceCheckError::Malformed);
-            }
+    /// Refuses a prefix operator other than the one that may stand here.
+    fn unary(&mut self, operator: &Spanned<UnaryOperator>, expected: UnaryOperator) -> Result<()> {
+        if operator.value == expected {
+            return Ok(());
         }
-        Ok(())
+        let detail = format!(
+            "`{}` is expected here, not `{}`",
+            unary_symbol(expected),
+            unary_symbol(operator.value)
+        );
+        Err(self.explain(SourceCheckError::Malformed, detail))
     }
 
     fn comparison(&mut self, operator: &Spanned<BinaryOperator>) -> Result<()> {
-        let expected = match operator.value {
-            BinaryOperator::Equal => "=",
-            BinaryOperator::Less => "<",
-            BinaryOperator::LessOrEqual => "<=",
-            BinaryOperator::Greater => ">",
-            BinaryOperator::GreaterOrEqual => ">=",
-            BinaryOperator::And => "and",
-            _ => return Err(SourceCheckError::Unsupported),
-        };
-        self.token(operator.span_id, expected)
+        match operator.value {
+            BinaryOperator::Equal
+            | BinaryOperator::Less
+            | BinaryOperator::LessOrEqual
+            | BinaryOperator::Greater
+            | BinaryOperator::GreaterOrEqual
+            | BinaryOperator::And => Ok(()),
+            _ => Err(SourceCheckError::Unsupported),
+        }
     }
 
     fn plain(&mut self, binding: &Binding) -> Result<()> {
@@ -1103,7 +1037,6 @@ impl<'a> Checker<'a> {
                 result.ok_or(SourceCheckError::Unsupported)?,
             )];
             for extra in &binding.extra_results {
-                self.child(binding.name.span_id, extra.span_id).ok();
                 let name = self.name(&extra.value.name)?.to_owned();
                 if fields.iter().any(|(other, _)| *other == name) {
                     return Err(SourceCheckError::Duplicate);
@@ -1138,13 +1071,6 @@ impl<'a> Checker<'a> {
             .value
             .as_ref()
             .ok_or(SourceCheckError::MissingBody)?;
-        self.token(
-            body.operator.span_id,
-            match body.operator.value {
-                BindingOperator::Colon => ":",
-                BindingOperator::ColonEquals => ":=",
-            },
-        )?;
         self.contract_entry(binding, parameter_count)?;
         self.proof.result_expected = result;
         let expression = match code {
@@ -1171,7 +1097,7 @@ impl<'a> Checker<'a> {
         // Text has no spelling, so a function that returns it has no result to write: the
         // result is the text itself.
         let infer = infer
-            || (result.is_none() && returned.is_some_and(|actual| actual.ty == SourceType::Text));
+            || (result.is_none() && returned.is_some_and(|actual| self.is_number_array(actual)));
         // A linear domain has no children to unpack, so its own methods are the only
         // place a value can end: dropping `self` there is the terminal exit.
         if self.receiver_is_domain()
@@ -1388,27 +1314,18 @@ impl<'a> Checker<'a> {
         let Some(parameters) = declared else {
             return Ok(Vec::new());
         };
-        if !self.span_of(parameters.span_id).is_empty() {
-            self.span(parameters.span_id)?;
-        }
         self.charge(parameters.value.len())?;
         if parameters.value.len() > parameters_max as usize {
             return Err(SourceCheckError::Budget);
         }
         let mut checked_parameters = Vec::new();
         for parameter in &parameters.value {
-            let parameter_span = parameter.span_id;
-            self.child(parameters.span_id, parameter.span_id)?;
-            self.child(parameter.span_id, parameter.name.span_id)?;
-            if let Some(annotation) = &parameter.annotation {
-                self.child(parameter.span_id, annotation.span_id)?;
-            }
             let written = &parameter.convention;
             let parameter = &parameter.value;
             if parameter.default.is_some() {
                 return Err(SourceCheckError::Unsupported);
             }
-            let passing = self.parameter_passing(written, parameter_span)?;
+            let passing = self.parameter_passing(written)?;
             let name = self.name(&parameter.name)?;
             if declarations::receiver_annotation(&parameter.annotation)
                 && name == "self"
@@ -1536,25 +1453,19 @@ impl<'a> Checker<'a> {
     fn parameter_passing(
         &mut self,
         written: &Option<Spanned<ParameterConvention>>,
-        parent: SpanId,
     ) -> Result<calls::Passing> {
         let Some(convention) = written else {
             return Ok(calls::Passing::Owner);
         };
-        self.child(parent, convention.span_id)?;
         let keyword = &convention.value.keyword;
-        self.child(convention.span_id, keyword.span_id)?;
         if convention.value.group.is_some() {
             return Err(SourceCheckError::Unsupported);
         }
-        let (passing, text) = match keyword.value {
-            Convention::Ref => (calls::Passing::Ref, "ref"),
-            Convention::Mut => (calls::Passing::Mut, "mut"),
-            Convention::End => (calls::Passing::End, "end"),
-            Convention::Own => return Err(SourceCheckError::Unsupported),
-        };
-        self.keyword(keyword.span_id, text)?;
-        Ok(passing)
+        Ok(match keyword.value {
+            Convention::Ref => calls::Passing::Ref,
+            Convention::Mut => calls::Passing::Mut,
+            Convention::End => calls::Passing::End,
+        })
     }
 
     /// Mark the owner of a freshly bound parameter with how it was passed. Aliases share
@@ -1567,11 +1478,11 @@ impl<'a> Checker<'a> {
 
     /// Allow `::` to reassign `name`, which was just bound.
     pub(super) fn mark_assignable(&mut self, name: &'a str) {
-        self.proof.assignable.push(name);
+        self.proof.assignable.insert(name);
     }
 
     fn insert(&mut self, name: &'a str, mut value: Value) -> Result<()> {
-        self.proof.assignable.retain(|other| *other != name);
+        self.proof.assignable.remove(name);
         self.charge(name.len() + 2)?;
         if self.proof.names.contains(name) {
             return Err(SourceCheckError::Duplicate);
@@ -1628,7 +1539,6 @@ impl<'a> Checker<'a> {
     }
 
     fn bounds(&mut self, annotation: &'a Spanned<Annotation>) -> Result<Value> {
-        self.span(annotation.span_id)?;
         let Annotation::Domain {
             is_keyword: None,
             domain,
@@ -1636,7 +1546,6 @@ impl<'a> Checker<'a> {
         else {
             return Err(SourceCheckError::Unsupported);
         };
-        self.child(annotation.span_id, domain.span_id)?;
         let (lower, upper) = self.domain_bounds(domain)?;
         Ok(Value {
             lower,
@@ -1658,14 +1567,9 @@ impl<'a> Checker<'a> {
         &mut self,
         domain: &'a Spanned<TypeDomain>,
     ) -> Result<(I256, I256)> {
-        if let Some(keyword) = domain.in_keyword {
-            self.token(keyword, "in")?;
-        }
-        self.child(domain.span_id, domain.base.span_id)?;
         // `in domain of Byte`: the range a declared domain holds. A bare `in Byte` is refused: a
         // domain is a value its range constrains, not a range.
         if let DomainBase::Expression(expression) = &domain.base.value {
-            self.child(domain.base.span_id, expression.span_id)?;
             let scope = self.generic_scope();
             return match self.resolve_type(expression, &scope)? {
                 SourceType::Integer { lower, upper } => Ok((lower, upper)),
@@ -1676,17 +1580,9 @@ impl<'a> Checker<'a> {
                 _ => Err(SourceCheckError::Type),
             };
         }
-        let DomainBase::Range {
-            lower,
-            upper,
-            to_keyword,
-        } = &domain.base.value
-        else {
+        let DomainBase::Range { lower, upper, .. } = &domain.base.value else {
             return Err(SourceCheckError::Unsupported);
         };
-        self.token(*to_keyword, "to")?;
-        self.child(domain.base.span_id, lower.span_id)?;
-        self.child(domain.base.span_id, upper.span_id)?;
         let lower = self.expression(lower)?;
         let upper = self.expression(upper)?;
         self.scalar(lower)?;
@@ -1706,21 +1602,16 @@ impl<'a> Checker<'a> {
 
     fn refinements(&mut self, annotation: &'a Spanned<Annotation>, value: Value) -> Result<()> {
         // `in 0 to 9 and < 5` and `Length and < 5` are claimed the same way.
-        let (parent, refinements) = match &annotation.value {
-            Annotation::Domain { domain, .. } => (domain.span_id, &domain.refinements),
+        let refinements = match &annotation.value {
+            Annotation::Domain { domain, .. } => &domain.refinements,
             Annotation::Refined {
                 base: Some(_),
                 refinements,
-            } => (annotation.span_id, refinements),
+            } => refinements,
             _ => return Ok(()),
         };
         self.charge(refinements.len())?;
         for refinement in refinements {
-            self.child(parent, refinement.span_id)?;
-            self.child(refinement.span_id, refinement.joiner)?;
-            self.child(refinement.span_id, refinement.predicate.span_id)?;
-            self.token(refinement.joiner, self.claim_keyword(refinement.joiner))?;
-            self.span(refinement.predicate.span_id)?;
             match &refinement.predicate.value {
                 RefinementPredicate::ImplicitComparison { operator, right } => {
                     self.comparison(operator)?;
@@ -1730,22 +1621,9 @@ impl<'a> Checker<'a> {
                 RefinementPredicate::Expression(expression) => self.prove(expression)?,
                 RefinementPredicate::ImplicitDomain(domain) => {
                     // `and in L to U` is `>= L` and `<= U` on the annotated value.
-                    let DomainBase::Range {
-                        lower,
-                        upper,
-                        to_keyword,
-                    } = &domain.base.value
-                    else {
+                    let DomainBase::Range { lower, upper, .. } = &domain.base.value else {
                         return Err(SourceCheckError::Unsupported);
                     };
-                    if let Some(keyword) = domain.in_keyword {
-                        self.keyword(keyword, "in")?;
-                    }
-                    self.child(refinement.predicate.span_id, domain.span_id)?;
-                    self.child(domain.span_id, domain.base.span_id)?;
-                    self.child(domain.base.span_id, lower.span_id)?;
-                    self.child(domain.base.span_id, upper.span_id)?;
-                    self.token(*to_keyword, "to")?;
                     let lower = self.expression(lower)?;
                     let upper = self.expression(upper)?;
                     self.compare(BinaryOperator::GreaterOrEqual, value, lower)?;
@@ -1776,27 +1654,13 @@ impl<'a> Checker<'a> {
     fn local_type(
         &mut self,
         local: &'a Binding,
-        parent: SpanId,
     ) -> Result<(Option<SourceType>, Option<BorrowKind>)> {
         self.plain(local)?;
         if local.parameters.is_some() || local.contract.is_some() {
             return Err(SourceCheckError::Unsupported);
         }
         self.name(&local.name)?;
-        self.child(parent, local.name.span_id)?;
         let body = local.value.as_ref().ok_or(SourceCheckError::MissingBody)?;
-        self.child(parent, body.expression.span_id)?;
-        self.child(parent, body.operator.span_id)?;
-        if let Some(annotation) = &local.annotation {
-            self.child(parent, annotation.span_id)?;
-        }
-        self.token(
-            body.operator.span_id,
-            match body.operator.value {
-                BindingOperator::Colon => ":",
-                BindingOperator::ColonEquals => ":=",
-            },
-        )?;
         let Some(annotation) = &local.annotation else {
             return Ok((None, None));
         };
@@ -1806,7 +1670,7 @@ impl<'a> Checker<'a> {
                 kind,
                 body.operator.value,
                 Some(annotation.span_id),
-                body.expression.span_id,
+                &body.expression,
             )?;
             return Ok((Some(ty), Some(kind)));
         }
@@ -1819,38 +1683,23 @@ impl<'a> Checker<'a> {
         let mut values: Vec<Value> = Vec::new();
         while let Some((expression, visited)) = tasks.pop() {
             self.charge(1)?;
-            let text = self.span(expression.span_id)?;
             match &expression.value {
                 Expr::Name(name) => {
-                    values.push(self.local(name, text, expression.span_id)?);
+                    values.push(self.local(name, expression.span_id)?);
                 }
-                Expr::Literal(LiteralKind::Integer) => {
+                Expr::Literal(LiteralKind::Integer, _) => {
+                    let text = literal_spelling(expression)?;
                     let number = self.integer(text, false)?;
                     values.push(Value::integer(number, number));
                 }
-                // Text exists only at compile time, and owns nothing.
-                Expr::Literal(LiteralKind::String) => {
-                    let contents = self.text_contents(text)?;
-                    self.charge(contents.len())?;
-                    // The byte length of the literal travels with it: it is the exact length of
-                    // the array of bytes the literal becomes when it is used at run time.
-                    let mut text = self.fresh_value(SourceType::Text)?;
-                    let length = I256::from(contents.len() as u64);
-                    (text.lower, text.upper, text.integer_domain) =
-                        (length, length, Some((length, length)));
-                    values.push(text);
-                }
                 Expr::Group(child) => {
-                    self.group_syntax(expression, child)?;
                     self.charge(1)?;
                     tasks.push((child, false));
                 }
                 Expr::Unary { operator, operand } => {
-                    self.child(expression.span_id, operator.span_id)?;
-                    self.child(expression.span_id, operand.span_id)?;
-                    self.token(operator.span_id, "-")?;
-                    if let Expr::Literal(LiteralKind::Integer) = operand.value {
-                        let text = self.span(operand.span_id)?;
+                    self.unary(operator, UnaryOperator::Negate)?;
+                    if let Expr::Literal(LiteralKind::Integer, _) = operand.value {
+                        let text = literal_spelling(operand)?;
                         let number = self.integer(text, true)?;
                         values.push(Value::integer(number, number));
                     } else if !visited {
@@ -1872,8 +1721,6 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Expr::Member { base, name } => {
-                    self.child(expression.span_id, base.span_id)?;
-                    self.child(expression.span_id, name.span_id)?;
                     values.push(self.projection(base, name)?);
                 }
                 // `piece.start + 1` in a claim: `+ - *` over numbers, related to their operands.
@@ -1891,9 +1738,6 @@ impl<'a> Checker<'a> {
                             .ok_or(SourceCheckError::Malformed)?;
                         values.push(self.arithmetic(arithmetic, left, right)?);
                     } else {
-                        self.child(expression.span_id, left.span_id)?;
-                        self.child(expression.span_id, operator.span_id)?;
-                        self.child(expression.span_id, right.span_id)?;
                         self.charge(3)?;
                         tasks.push((expression, true));
                         tasks.push((right, false));
@@ -1903,16 +1747,15 @@ impl<'a> Checker<'a> {
                 Expr::Select(select) => {
                     if visited {
                         let index = values.pop().ok_or(SourceCheckError::Malformed)?;
-                        values.push(self.array_select(expression, select, index)?);
+                        values.push(self.array_select(select, index)?);
                     } else {
-                        self.child(expression.span_id, select.index.span_id)?;
                         self.charge(2)?;
                         tasks.push((expression, true));
                         tasks.push((&select.index, false));
                     }
                 }
                 Expr::NumericSelect(select) => {
-                    let index = self.numeric_select_index(expression, select)?;
+                    let index = self.numeric_select_index(select)?;
                     values.push(self.position_select(&select.base, index)?);
                 }
                 _ => return Err(SourceCheckError::Unsupported),
@@ -1921,11 +1764,8 @@ impl<'a> Checker<'a> {
         values.pop().ok_or(SourceCheckError::Malformed)
     }
 
-    fn local(&mut self, name: &str, text: &str, span: SpanId) -> Result<Value> {
+    fn local(&mut self, name: &str, span: SpanId) -> Result<Value> {
         self.charge(name.len())?;
-        if text != name {
-            return Err(SourceCheckError::Malformed);
-        }
         if let Some(number) = self.number_value(name) {
             return self.scalar_facts(number);
         }
@@ -2005,10 +1845,8 @@ impl<'a> Checker<'a> {
         self.charge(1)?;
         let mut pending = vec![root];
         while let Some(expression) = pending.pop() {
-            self.span(expression.span_id)?;
             match &expression.value {
                 Expr::Group(child) => {
-                    self.group_syntax(expression, child)?;
                     self.charge(1)?;
                     pending.push(child);
                 }
@@ -2017,9 +1855,6 @@ impl<'a> Checker<'a> {
                     operator,
                     right,
                 } => {
-                    self.child(expression.span_id, left.span_id)?;
-                    self.child(expression.span_id, operator.span_id)?;
-                    self.child(expression.span_id, right.span_id)?;
                     self.comparison(operator)?;
                     if operator.value == BinaryOperator::And {
                         self.charge(2)?;

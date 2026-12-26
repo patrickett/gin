@@ -63,7 +63,7 @@ module.exports = grammar({
   reserved: {
     global: ($) => [
       "continue", "return", "break", "ref", "mut",
-      "own", "deref", "domain", "then", "do", "to", "when", "where", "else",
+      "deref", "domain", "then", "do", "to", "when", "where", "else",
       "self", "for", "while", "use", "has", "and", "as", "in", "is", "of", "not", "or",
     ],
   },
@@ -205,7 +205,6 @@ module.exports = grammar({
         seq(
           optional($.attributes),
           field("name", $.identifier),
-          optional(field("modifier", "own")),
           field("type", $._type_hint),
           optional(alias($.claim, $.refinement)),
           optional($.field_default),
@@ -373,7 +372,7 @@ module.exports = grammar({
           field("name", choice($.identifier, $.self_parameter)),
           optional(
             seq(
-              field("modifier", choice("own", "ref", "mut", "end")),
+              field("modifier", choice("ref", "mut", "end")),
               optional($.reference_group),
             ),
           ),
@@ -440,7 +439,10 @@ module.exports = grammar({
       ),
     )),
 
-    field_binders: ($) => seq(open($), optional(nlist($, $.field_binder)), ")"),
+    field_binders: ($) => seq(open($), optional(nlist($, choice($.field_binder, $.rest_pattern))), ")"),
+
+    // `...` ends a pattern: the fields not named.
+    rest_pattern: ($) => "...",
 
     bare_binders: ($) => seq($.field_binder, repeat(seq(",", $.field_binder))),
 
@@ -702,7 +704,7 @@ module.exports = grammar({
     // `(Empty) := core.memory.slot`, and continues no call.
     argument_list: ($) => seq(
       call_open($),
-      optional(nlist($, choice($.named_argument, $._expression))),
+      optional(nlist($, choice($.named_argument, $._expression, $.rest_pattern))),
       ")",
     ),
 

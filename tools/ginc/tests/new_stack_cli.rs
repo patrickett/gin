@@ -87,7 +87,6 @@ fn emit_check_refuses_options_that_only_a_build_uses() {
         &["--output", "out"][..],
         &["--profile", "release"],
         &["--fast-llvm"],
-        &["--no-cache"],
     ] {
         let output = ginc()
             .args(["--emit", "check"])

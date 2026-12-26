@@ -8,6 +8,7 @@ use ast::{
 
 fn file(text: &str) -> SourceFile {
     SourceFile {
+        tokens: Vec::new(),
         name: None,
         symbols: Default::default(),
         text: text.into(),
@@ -73,10 +74,20 @@ fn dotted_calls_keep_named_arguments_out_of_bindings() {
             name,
         },
     );
-    let number = node(&mut file, "0x2a", 0, Expr::Literal(LiteralKind::Integer));
+    let number = node(
+        &mut file,
+        "0x2a",
+        0,
+        Expr::Literal(LiteralKind::Integer, "0x2a".into()),
+    );
     let positional = Spanned::new(Argument::Positional(number.clone()), number.span_id);
     let name = node(&mut file, "label", 0, "label".into());
-    let value = node(&mut file, "'hé\\n'", 0, Expr::Literal(LiteralKind::String));
+    let value = node(
+        &mut file,
+        "'hé\\n'",
+        0,
+        Expr::Literal(LiteralKind::String, "'hé\\n'".into()),
+    );
     let named = node(
         &mut file,
         "label: 'hé\\n'",
@@ -118,7 +129,12 @@ fn duplicate_bindings_keep_source_order() {
     for (occurrence, spelling) in ["1", "2"].into_iter().enumerate() {
         let name = node(&mut file, "answer", occurrence, "answer".into());
         let operator = node(&mut file, ":=", occurrence, BindingOperator::ColonEquals);
-        let expression = node(&mut file, spelling, 0, Expr::Literal(LiteralKind::Integer));
+        let expression = node(
+            &mut file,
+            spelling,
+            0,
+            Expr::Literal(LiteralKind::Integer, spelling.into()),
+        );
         let binding = Binding {
             attributes: Vec::new(),
             name,
@@ -188,7 +204,12 @@ fn duplicate_parameters_remain_available_for_diagnostics() {
 fn parameter_defaults_keep_the_written_expression() {
     let mut file = file("count: 0x04");
     let name = node(&mut file, "count", 0, "count".into());
-    let default = node(&mut file, "0x04", 0, Expr::Literal(LiteralKind::Integer));
+    let default = node(
+        &mut file,
+        "0x04",
+        0,
+        Expr::Literal(LiteralKind::Integer, "0x04".into()),
+    );
     let parameter = Parameter {
         name,
         convention: None,
@@ -216,7 +237,7 @@ fn absent_and_explicit_empty_parameter_lists_are_distinct() {
             &mut file,
             "1",
             occurrence,
-            Expr::Literal(LiteralKind::Integer),
+            Expr::Literal(LiteralKind::Integer, "1".into()),
         );
         bindings.push(Binding {
             attributes: Vec::new(),
@@ -245,7 +266,12 @@ fn annotations_can_be_expressions_without_resolving_a_type() {
     let mut file = file("items Buffer(Int, 4)\n");
     let callee = node(&mut file, "Buffer", 0, Expr::Name("Buffer".into()));
     let element = node(&mut file, "Int", 0, Expr::Name("Int".into()));
-    let count = node(&mut file, "4", 0, Expr::Literal(LiteralKind::Integer));
+    let count = node(
+        &mut file,
+        "4",
+        0,
+        Expr::Literal(LiteralKind::Integer, "4".into()),
+    );
     let arguments = node(
         &mut file,
         "(Int, 4)",
@@ -292,7 +318,12 @@ fn grouping_and_operator_locations_survive() {
     let mut file = file("(x + 0x2a)\n");
     let left = node(&mut file, "x", 0, Expr::Name("x".into()));
     let operator = node(&mut file, "+", 0, BinaryOperator::Add);
-    let right = node(&mut file, "0x2a", 0, Expr::Literal(LiteralKind::Integer));
+    let right = node(
+        &mut file,
+        "0x2a",
+        0,
+        Expr::Literal(LiteralKind::Integer, "0x2a".into()),
+    );
     let binary = node(
         &mut file,
         "x + 0x2a",
@@ -319,7 +350,12 @@ fn grouping_and_operator_locations_survive() {
 fn type_extensions_remain_separate_source_declarations() {
     let mut file = file("Thing is 'thing'\nThing has\n    value Int\n");
     let name = node(&mut file, "Thing", 0, "Thing".into());
-    let literal = node(&mut file, "'thing'", 0, Expr::Literal(LiteralKind::String));
+    let literal = node(
+        &mut file,
+        "'thing'",
+        0,
+        Expr::Literal(LiteralKind::String, "'thing'".into()),
+    );
     let body = node(&mut file, "is 'thing'", 0, TypeBody::Is(literal));
     let first = TypeDeclaration {
         name,
@@ -392,7 +428,12 @@ fn local_bindings_stay_inside_the_source_body() {
     let mut file = file("main:\n    count := 1\n    return count\n");
     let name = node(&mut file, "count", 0, "count".into());
     let operator = node(&mut file, ":=", 0, BindingOperator::ColonEquals);
-    let expression = node(&mut file, "1", 0, Expr::Literal(LiteralKind::Integer));
+    let expression = node(
+        &mut file,
+        "1",
+        0,
+        Expr::Literal(LiteralKind::Integer, "1".into()),
+    );
     let binding = Binding {
         attributes: Vec::new(),
         name,
@@ -434,7 +475,12 @@ fn local_bindings_stay_inside_the_source_body() {
 #[test]
 fn returns_stay_in_body_order_including_unreachable_syntax() {
     let mut file = file("main:\n    return 1\n    #todo\n");
-    let value = node(&mut file, "1", 0, Expr::Literal(LiteralKind::Integer));
+    let value = node(
+        &mut file,
+        "1",
+        0,
+        Expr::Literal(LiteralKind::Integer, "1".into()),
+    );
     let returned = node(
         &mut file,
         "return 1",
@@ -512,8 +558,18 @@ fn comments_and_literal_spelling_use_the_original_snapshot() {
     let module = node(&mut file, "--| module", 0, CommentKind::ModuleDocumentation);
     let docs = node(&mut file, "--- docs", 0, CommentKind::Documentation);
     let ordinary = node(&mut file, "-- ordinary", 0, CommentKind::Ordinary);
-    let float = node(&mut file, "1.00", 0, Expr::Literal(LiteralKind::Float));
-    let string = node(&mut file, "'hé\\n'", 0, Expr::Literal(LiteralKind::String));
+    let float = node(
+        &mut file,
+        "1.00",
+        0,
+        Expr::Literal(LiteralKind::Float, "1.00".into()),
+    );
+    let string = node(
+        &mut file,
+        "'hé\\n'",
+        0,
+        Expr::Literal(LiteralKind::String, "'hé\\n'".into()),
+    );
     file.comments = vec![module, docs, ordinary];
     assert_eq!(file.text.as_ref(), source);
     assert_eq!(text(&file, &float), "1.00");

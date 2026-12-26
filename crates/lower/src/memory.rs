@@ -15,6 +15,50 @@ impl Context<'_> {
         Some((size, fields))
     }
 
+    /// What the array instance `array` holds in memory, one after another, and how many: the
+    /// elements of its rows when it is an array of arrays. A length not known here is 0.
+    pub(crate) fn element_in_memory(&self, array: u32) -> Option<(SourceType, u64)> {
+        let instance = self.file.instances.get(array as usize)?;
+        let (element, row) = typecheck::flat_element(self.file, *instance.arguments.first()?)?;
+        let extent = match instance.head {
+            CheckedSourceInstanceHead::Array { extent } => u64::from(extent),
+            _ => 0,
+        };
+        Some((element, extent * u64::from(row)))
+    }
+
+    /// The memory of an array of `elements`, each number known: its bytes as the target reads them.
+    pub(crate) fn static_bytes(
+        &self,
+        body: &typecheck::CheckedSourceBody,
+        array: u32,
+        elements: &[u32],
+    ) -> Option<Vec<u8>> {
+        let element = self.element_in_memory(array)?.0;
+        let (size, fields) = match self.memory_element(&element) {
+            Some((bits, signed)) => (u64::from(bits / 8), vec![(0, bits, signed)]),
+            None => self.memory_record(&element)?,
+        };
+        let size = usize::try_from(size).ok()?;
+        let mut bytes = vec![0; size.checked_mul(elements.len())?];
+        for (at, element) in elements.iter().enumerate() {
+            let mut numbers = Vec::new();
+            typecheck::constant_numbers(&body.expressions, *element, &mut numbers)?;
+            if numbers.len() != fields.len() {
+                return None;
+            }
+            for (number, (offset, bits, _)) in numbers.into_iter().zip(&fields) {
+                let start = at * size + usize::try_from(*offset).ok()?;
+                let width = *bits as usize / 8;
+                // TODO(compiler-knowledge): every target Gin builds for is little-endian.
+                bytes
+                    .get_mut(start..start + width)?
+                    .copy_from_slice(number.as_i128().to_le_bytes().get(..width)?);
+            }
+        }
+        Some(bytes)
+    }
+
     fn memory_fields(
         &self,
         ty: &SourceType,
@@ -65,6 +109,110 @@ impl Context<'_> {
             operand(pointer, format!("zq{id}"), ops)?,
             operand(index, format!("zi{id}"), ops)?,
         ))
+    }
+
+    /// 1 when two arrays of numbers are as long as each other and hold the same numbers, else 0:
+    /// the lengths first, then each pair until one differs, so neither is read past its end.
+    pub(crate) fn arrays_equal(
+        &self,
+        body: &CheckedSourceBody,
+        id: usize,
+        arrays: [u32; 2],
+        lengths: [u32; 2],
+        values: &[Option<String>],
+        ops: &mut Vec<String>,
+    ) -> Option<String> {
+        let mut bases = Vec::with_capacity(2);
+        for (side, (array, length)) in arrays.into_iter().zip(lengths).enumerate() {
+            let SourceType::Array { id: instance } = body.expressions[array as usize].ty else {
+                return None;
+            };
+            let element = *self
+                .file
+                .instances
+                .get(instance as usize)?
+                .arguments
+                .first()?;
+            let held = self.memory_element(&element)?;
+            let name = id * 2 + side;
+            let address = self.to_register(
+                values.get(array as usize)?.as_ref()?,
+                &body.expressions[array as usize].ty,
+                &format!("eqa{name}"),
+                ops,
+            );
+            let length = self.to_register(
+                values.get(length as usize)?.as_ref()?,
+                &body.expressions[length as usize].ty,
+                &format!("eql{name}"),
+                ops,
+            );
+            ops.push(format!(
+                "    %eqp{name} = llvm.inttoptr {address} : i64 to !llvm.ptr"
+            ));
+            bases.push((format!("%eqp{name}"), length, held));
+        }
+        let [(left, count, left_held), (right, other_count, right_held)] =
+            <[_; 2]>::try_from(bases).ok()?;
+        // Numbers held alike are equal when their bits are; others are compared in full.
+        let width = if left_held == right_held {
+            left_held.0
+        } else {
+            128
+        };
+        ops.extend([
+            format!("    %eqn{id} = arith.cmpi eq, {count}, {other_count} : i64"),
+            format!("    %eqs{id} = scf.if %eqn{id} -> (i1) {{"),
+            format!("      %eqz{id} = arith.constant 0 : i64"),
+            format!("      %eqt{id} = arith.constant true"),
+            format!(
+                "      %eqw{id}:2 = scf.while (%eqi{id} = %eqz{id}, %eqy{id} = %eqt{id}) : (i64, i1) -> (i64, i1) {{"
+            ),
+            format!("        %eqm{id} = arith.cmpi ult, %eqi{id}, {count} : i64"),
+            format!("        %eqg{id} = arith.andi %eqm{id}, %eqy{id} : i1"),
+            format!("        scf.condition(%eqg{id}) %eqi{id}, %eqy{id} : i64, i1"),
+            "      } do {".to_owned(),
+            format!("      ^bb0(%eqj{id}: i64, %eqx{id}: i1):"),
+        ]);
+        let mut loaded = Vec::with_capacity(2);
+        for (side, (base, (bits, signed))) in [(left, left_held), (right, right_held)]
+            .into_iter()
+            .enumerate()
+        {
+            let name = id * 2 + side;
+            ops.push(format!(
+                "        %eqe{name} = llvm.getelementptr {base}[%eqj{id}] : (!llvm.ptr, i64) -> !llvm.ptr, i{bits}"
+            ));
+            ops.push(format!(
+                "        %eqv{name} = llvm.load %eqe{name} : !llvm.ptr -> i{bits}"
+            ));
+            let value = format!("%eqv{name}");
+            loaded.push(convert(
+                &value,
+                (bits, signed),
+                width,
+                &format!("eqc{name}"),
+                ops,
+            ));
+        }
+        ops.extend([
+            format!(
+                "        %eqr{id} = arith.cmpi eq, {}, {} : i{width}",
+                loaded[0], loaded[1]
+            ),
+            format!("        %eqo{id} = arith.constant 1 : i64"),
+            format!("        %eqk{id} = arith.addi %eqj{id}, %eqo{id} : i64"),
+            format!("        scf.yield %eqk{id}, %eqr{id} : i64, i1"),
+            "      }".to_owned(),
+            format!("      scf.yield %eqw{id}#1 : i1"),
+            "    } else {".to_owned(),
+            format!("      %eqf{id} = arith.constant false"),
+            format!("      scf.yield %eqf{id} : i1"),
+            "    }".to_owned(),
+        ]);
+        let (bits, _) = self.held(&body.expressions[id].ty)?;
+        let same = format!("%eqs{id}");
+        Some(convert(&same, (1, false), bits, &format!("eqb{id}"), ops))
     }
 
     /// The address of record `index` of `pointer`, where each record takes `size` bytes.

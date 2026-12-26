@@ -68,21 +68,24 @@ fn comparison_refinements_are_settled_by_the_range() {
 
 const RECORDS: &str = "\
 #unrestricted
+Byte is in 0 to 255
+
 Reg has
-    arch Text
+    length in 0 to 255
+    arch ref [Byte; length]
     index in 0 to 255
 
-#unrestricted
 Desc has
     reg Reg
-    target Text
+    length in 0 to 255
+    target ref [Byte; length]
 
 ";
 
 #[test]
 fn a_constant_may_be_a_record() {
     check(&format!(
-        "{RECORDS}rax := Reg(arch: 'x86_64', index: 0)\ngo() in 0 to 255:\n    r: rax\n    return r.index\n"
+        "{RECORDS}rax := Reg(length: 6, arch: 'x86_64', index: 0)\ngo() in 0 to 255:\n    r: rax\n    return r.index\n"
     ))
     .unwrap();
 }
@@ -90,7 +93,7 @@ fn a_constant_may_be_a_record() {
 #[test]
 fn a_constant_may_be_a_record_of_records_chosen_by_a_text() {
     check(&format!(
-        "{RECORDS}rax := Reg(arch: 'x86_64', index: 0)\nmachine := 'x86_64-unknown-linux-gnu'\npick := when machine is\n    'x86_64-unknown-linux-gnu' then Desc(reg: rax, target: 'linux')\n    else Desc(reg: rax, target: 'other')\n\nis_linux() in 0 to 1:\n    d: pick\n    return when d.target is\n        'linux' then 1\n        else 0\n"
+        "{RECORDS}rax := Reg(length: 6, arch: 'x86_64', index: 0)\nmachine := 'x86_64-unknown-linux-gnu'\npick := when machine is\n    'x86_64-unknown-linux-gnu' then Desc(reg: rax, length: 5, target: 'linux')\n    else Desc(reg: rax, length: 5, target: 'other')\n\nis_linux() in 0 to 1:\n    d: pick\n    return when d.target is\n        'linux' then 1\n        else 0\n"
     ))
     .unwrap();
 }
@@ -102,5 +105,10 @@ fn integer_constants_are_still_numbers() {
 
 #[test]
 fn a_constant_of_the_wrong_shape_is_refused() {
-    assert!(check(&format!("{RECORDS}bad := Reg(arch: 1, index: 0)\n")).is_err());
+    assert!(
+        check(&format!(
+            "{RECORDS}bad := Reg(length: 1, arch: 1, index: 0)\n"
+        ))
+        .is_err()
+    );
 }

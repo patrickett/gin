@@ -145,17 +145,10 @@ impl<'a> Checker<'a> {
     /// `when c then a else b` whose condition combines variant tests: see the module comment.
     pub(super) fn compound_conditional(
         &mut self,
-        expression: &'a Expression,
         case: &'a ConditionalExpression,
         expected: Option<SourceType>,
         pending: &mut Vec<EvalTask<'a>>,
     ) -> Result<()> {
-        self.child(expression.span_id, case.condition.span_id)?;
-        self.child(expression.span_id, case.then_branch.span_id)?;
-        self.child(expression.span_id, case.else_branch.span_id)?;
-        self.token(case.when_keyword, "when")?;
-        self.token(case.then_keyword, "then")?;
-        self.token(case.else_keyword, "else")?;
         self.charge(3)?;
         let site = Site::Conditional {
             then: &case.then_branch,
@@ -178,24 +171,13 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Malformed);
         };
         self.charge(4)?;
-        if index == 0 {
-            if chain.arms.is_empty() {
-                return Err(SourceCheckError::Malformed);
-            }
-            self.child(expression.span_id, chain.when_keyword)?;
-            self.keyword(chain.when_keyword, "when")?;
-            self.child(expression.span_id, chain.else_keyword)?;
-            self.keyword(chain.else_keyword, "else")?;
-            self.child(expression.span_id, chain.otherwise.span_id)?;
+        if chain.arms.is_empty() {
+            return Err(SourceCheckError::Malformed);
         }
         let Some(arm) = chain.arms.get(index) else {
             pending.push(EvalTask::Expression(&chain.otherwise, expected, false));
             return Ok(());
         };
-        self.child(expression.span_id, arm.span_id)?;
-        self.child(arm.span_id, arm.condition.span_id)?;
-        self.arm_then(arm.span_id, arm.then_keyword)?;
-        self.child(arm.span_id, arm.value.value.span_id)?;
         let site = Site::Chain { expression, index };
         let frame = self.cond_start(&arm.condition, site, expected)?;
         pending.push(EvalTask::Cond(Box::new(frame)));
@@ -326,7 +308,7 @@ impl<'a> Checker<'a> {
                 if !frame.operands {
                     frame.operands = true;
                     pending.push(EvalTask::Cond(Box::new(frame)));
-                    leaf.operands(pending);
+                    leaf.operands(self, pending);
                     return Ok(());
                 }
                 self.cond_relation(&frame, leaf, detached, values)?
@@ -343,7 +325,7 @@ impl<'a> Checker<'a> {
                 if !frame.operands && !place {
                     frame.operands = true;
                     pending.push(EvalTask::Cond(Box::new(frame)));
-                    pending.push(EvalTask::Expression(&test.subject, None, false));
+                    pending.push(self.look(&test.subject));
                     return Ok(());
                 }
                 self.cond_variant(negated, test, place, values)?
@@ -371,19 +353,14 @@ impl<'a> Checker<'a> {
         values: &mut Vec<Value>,
     ) -> Result<bool> {
         let relation = leaf.relation;
-        let right = self.pop_operand(relation, values)?;
-        let left = values.pop().ok_or(SourceCheckError::Malformed)?;
-        // An unrestricted domain compares as the number it holds.
-        let left = self.condition_number(left)?;
-        self.scalar(left)?;
-        let left = self.ensure_identity(left)?;
-        let holds = relation.possible(left, right);
-        let fails = relation.negate().possible(left, right);
+        let compared = self.take_compared(relation, values)?;
+        let holds = compared.possible(relation);
+        let fails = compared.possible(relation.negate());
         if detached {
             // Only the body of an arm that is not selected is checked: its guard is taken to
             // hold, and what it proves is assumed when it can be.
             if holds {
-                self.assume_relation(relation, left, right)?;
+                self.assume_compared(relation, compared)?;
             }
             return Ok(true);
         }
@@ -414,9 +391,9 @@ impl<'a> Checker<'a> {
             {
                 self.reach(chain.arms[*index].value.value.span_id);
             }
-            self.assume_relation(relation, left, right)?;
+            self.assume_compared(relation, compared)?;
         } else {
-            self.assume_relation(relation.negate(), left, right)?;
+            self.assume_compared(relation.negate(), compared)?;
         }
         Ok(sides[selected])
     }
@@ -444,12 +421,12 @@ impl<'a> Checker<'a> {
         let SourceType::Aggregate { .. } = subject.ty else {
             return Err(SourceCheckError::Type);
         };
-        let case = self.pattern_case(pattern, test.pattern.span_id, &variants, subject.sum)?;
+        let case = self.pattern_case(pattern, &variants, subject.sum)?;
         let matched = case == subject.ty;
         if matched != negated {
             if matched {
                 let linear = self.holds_linear(subject);
-                self.bind_pattern(pattern, test.pattern.span_id, subject)?;
+                self.bind_pattern(pattern, subject)?;
                 if place
                     && let Expr::Name(name) = &test.subject.value
                     && linear

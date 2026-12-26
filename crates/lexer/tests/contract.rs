@@ -253,3 +253,14 @@ fn skip_to_resumes_after_text_the_consumer_read() {
     let next = lexer.next_raw().unwrap();
     assert_eq!((next.kind, next.span.extract(source)), (TokenKind::Id, "x"));
 }
+
+#[test]
+fn a_format_string_ends_at_its_closing_quote_or_its_line() {
+    use lexer::FormatString;
+    let closed = FormatString::scan("\"a\\\"b\\\\\" rest", 0);
+    assert_eq!((closed.end, closed.closed, closed.hole), (8, true, false));
+    let open = FormatString::scan("x \"abc\nnext", 2);
+    assert_eq!((open.end, open.closed), (6, false));
+    let hole = FormatString::scan("\"a\\(b)\"", 0);
+    assert!(hole.closed && hole.hole);
+}

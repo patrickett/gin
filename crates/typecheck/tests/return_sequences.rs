@@ -1,6 +1,6 @@
 //! Return parentheses affect source punctuation, not result typing or ownership.
-use ast::{Block, Expr, Item, ReturnStatement, SequenceDelimiters, SourceFile, Statement};
-use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_file, check_module};
+use ast::{Expr, Item, SequenceDelimiters, Statement};
+use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_module};
 
 fn check(
     text: &str,
@@ -118,38 +118,6 @@ fn both_source_forms_have_one_sequence_expression_with_delimiter_metadata() {
                 SequenceDelimiters::Parenthesized { .. }
             ),
             parenthesized
-        );
-    }
-}
-
-fn returned(source: &mut SourceFile) -> &mut ReturnStatement {
-    let Item::Binding(binding) = &mut source.items[0].value else {
-        panic!("binding");
-    };
-    let Expr::Block(block) = &mut binding.value.as_mut().unwrap().expression.value else {
-        panic!("body");
-    };
-    let Statement::Return(returned) = &mut block.statements[0].value else {
-        panic!("return");
-    };
-    returned
-}
-
-#[test]
-fn a_written_value_cannot_be_erased_or_replaced_with_an_empty_block() {
-    for erase in [false, true] {
-        let mut source = parser::parse_strict("f: return 1, 2\n").unwrap();
-        let returned = returned(&mut source);
-        if erase {
-            returned.value = None;
-        } else {
-            returned.value.as_mut().unwrap().value = Expr::Block(Block {
-                statements: Vec::new(),
-            });
-        }
-        assert_eq!(
-            check_file(&source, Limits::default()).unwrap_err(),
-            SourceCheckError::Malformed
         );
     }
 }

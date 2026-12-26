@@ -25,10 +25,11 @@ fn infix_precedes_a_method_and_records_its_operator_string() {
     let [attribute] = &add.attributes[..] else {
         panic!("one attribute")
     };
-    let FieldAttribute::Infix { operator, .. } = attribute.value else {
+    let FieldAttribute::Infix { operator, .. } = &attribute.value else {
         panic!("infix")
     };
-    assert_eq!(file.span_table.get(operator).extract(MONEY), "'+'");
+    assert_eq!(file.span_table.get(operator.span_id).extract(MONEY), "'+'");
+    assert_eq!(operator.value, "'+'");
     assert_eq!(
         file.span_table.get(attribute.span_id).extract(MONEY),
         "#infix('+')"

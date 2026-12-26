@@ -91,10 +91,8 @@ fn operands(kind: &Kind, read: &mut dyn FnMut(u32)) {
     match kind {
         Kind::Parameter { .. }
         | Kind::Integer(_)
-        | Kind::Text(_)
         | Kind::Unit
         | Kind::Hole
-        | Kind::TextBytes { .. }
         | Kind::Layout { .. }
         | Kind::NumberParameter { .. }
         | Kind::LoopCounter
@@ -113,7 +111,6 @@ fn operands(kind: &Kind, read: &mut dyn FnMut(u32)) {
         // The statements of a block run for their effects, or when what they give is asked for.
         | Kind::Block { result: one, .. } => read(*one),
         Kind::Binary { left, right, .. }
-        | Kind::TextEqual { left, right }
         | Kind::Load {
             pointer: left,
             index: right,
@@ -129,6 +126,14 @@ fn operands(kind: &Kind, read: &mut dyn FnMut(u32)) {
             read(*left);
             read(*right);
         }
+        Kind::ArraysEqual {
+            left,
+            right,
+            lengths,
+        } => [left, right]
+            .into_iter()
+            .chain(lengths)
+            .for_each(|id| read(*id)),
         Kind::Store {
             pointer,
             index,
@@ -142,6 +147,7 @@ fn operands(kind: &Kind, read: &mut dyn FnMut(u32)) {
             arguments: many, ..
         }
         | Kind::ArrayLiteral { elements: many }
+        | Kind::StaticArray { elements: many }
         | Kind::Bundle { parts: many } => many.iter().for_each(|id| read(*id)),
         Kind::Match { subject, arms, .. } => {
             read(*subject);

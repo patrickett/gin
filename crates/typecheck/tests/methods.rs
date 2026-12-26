@@ -1,27 +1,91 @@
 //! Methods: `has` members whose first parameter is `self` are functions `Type.name`.
+mod support;
+
+use ast::Convention;
+use ast_build::{
+    Declaration, E, Function, Record, Source, Ty, bind, function, name, record, ret, source, take,
+    within,
+};
 use i256::I256;
+use support::check;
 use typecheck::{
-    BodyResolver, CheckedSourceBody, CheckedSourceCallee, CheckedSourceFile, Evaluated, Limits,
-    SourceCheckError, SourceType, check_file, evaluate_value,
+    BodyResolver, CheckedSourceBody, CheckedSourceCallee, CheckedSourceFile, Evaluated,
+    SourceCheckError, SourceType,
 };
 
-fn check(text: &str) -> Result<CheckedSourceFile, SourceCheckError> {
-    let file = parser::parse_strict(text).expect("strict method fixture");
-    check_file(&file, Limits::default())
+fn digit() -> Ty {
+    within(0, 9)
 }
 
-const POINT: &str = "\
-Point has
-  x in 0 to 9
-  y in 0 to 9
-  sum(self) in 0 to 18:
-    self is Point(x, y)
-    return x + y
-";
+fn holder(name: &str) -> Record {
+    record(name).field("x", digit())
+}
+
+fn keep(name: &str) -> Function {
+    function(name).bare("self")
+}
+
+fn sum() -> Function {
+    function("sum")
+        .bare("self")
+        .gives(within(0, 18))
+        .body([take("self", "Point", ["x", "y"]), ret(name("x") + "y")])
+}
+
+fn point() -> Record {
+    holder("Point").field("y", digit()).method(sum())
+}
+
+fn scaled() -> Record {
+    holder("Point").method(
+        function("scaled")
+            .bare("self")
+            .param("k", within(0, 2))
+            .gives(within(0, 18))
+            .body([take("self", "Point", ["x"]), ret(name("x") * "k")]),
+    )
+}
+
+fn origin() -> Record {
+    holder("Point")
+        .method(function("origin").gives(within(0, 0)).body([ret(0)]))
+        .method(
+            function("add")
+                .param("a", within(0, 5))
+                .param("b", within(0, 5))
+                .gives(within(0, 10))
+                .body([ret(name("a") + "b")]),
+        )
+}
+
+/// `point` beside a function `go(p Point) in 0 to 18` that returns `value`.
+fn returning(point: impl Into<Declaration>, value: E) -> Source {
+    source().with(point).with(go(18).body([ret(value)]))
+}
+
+fn go(upper: i32) -> Function {
+    function("go").param("p", "Point").gives(within(0, upper))
+}
+
+fn twice(point: impl Into<Declaration>, first: E, second: E) -> Source {
+    source().with(point).with(go(36).body([
+        bind("a", first),
+        bind("b", second),
+        ret(name("a") + "b"),
+    ]))
+}
+
+fn p(member: &str) -> E {
+    name("p").dot(member)
+}
+
+fn on_type(member: &str) -> E {
+    name("Point").dot(member)
+}
 
 #[test]
 fn a_method_is_a_qualified_function_and_not_a_field() {
-    let checked = check(POINT).unwrap();
+    let checked = check(&source().with(point())).unwrap();
     assert_eq!(checked.aggregates[0].fields.len(), 2);
     assert_eq!(checked.functions.len(), 1);
     assert_eq!(checked.functions[0].name, "Point.sum");
@@ -33,8 +97,8 @@ fn a_method_is_a_qualified_function_and_not_a_field() {
 
 #[test]
 fn methods_and_fields_may_interleave() {
-    let source = "#unrestricted\nPoint has\n  x in 0 to 9\n  keep(self): return\n  y in 0 to 9\n";
-    let checked = check(source).unwrap();
+    let interleaved = holder("Point").method(keep("keep")).field("y", digit());
+    let checked = check(&source().with(interleaved.unrestricted())).unwrap();
     let fields: Vec<_> = checked.aggregates[0]
         .fields
         .iter()
@@ -46,101 +110,101 @@ fn methods_and_fields_may_interleave() {
 
 #[test]
 fn bare_self_is_a_by_value_receiver_that_must_be_consumed() {
-    let leaky = "Point has\n  x in 0 to 9\n  keep(self): return\n";
-    assert_eq!(check(leaky), Err(SourceCheckError::Unconsumed));
-    let unrestricted = format!("#unrestricted\n{leaky}");
-    assert!(check(&unrestricted).is_ok());
+    let leaky = holder("Point").method(keep("keep"));
+    assert_eq!(
+        check(&source().with(leaky.clone())),
+        Err(SourceCheckError::Unconsumed)
+    );
+    assert!(check(&source().with(leaky.unrestricted())).is_ok());
 }
 
 #[test]
 fn a_receiver_is_owned_unless_it_borrows_or_ends() {
-    for word in ["ref", "mut"] {
-        let source = format!("Point has\n  x in 0 to 9\n  m(self {word}): return\n");
-        assert!(check(&source).is_ok(), "{word}: {:?}", check(&source));
+    let passed = |convention| {
+        check(&source().with(holder("Point").method(function("m").passed("self", convention))))
+    };
+    for convention in [Convention::Ref, Convention::Mut] {
+        assert!(passed(convention).is_ok(), "{convention:?}");
     }
     // `end` is an owner that must also end the value, so a body that drops it is refused.
-    let ends = "Point has\n  x in 0 to 9\n  m(self end): return\n";
-    assert_eq!(check(ends), Err(SourceCheckError::Unconsumed));
-    // The legacy `own` transfer marker has no meaning here.
-    let legacy = "Point has\n  x in 0 to 9\n  m(self own): return\n";
-    assert_eq!(check(legacy), Err(SourceCheckError::Unsupported));
+    assert_eq!(passed(Convention::End), Err(SourceCheckError::Unconsumed));
 }
 
 #[test]
 fn every_parameterised_member_is_a_method_but_self_must_come_first() {
-    for header in ["helper(a in 0 to 1): return", "helper(): return"] {
-        let source = format!("Point has\n  x in 0 to 9\n  {header}\n");
-        let checked = check(&source).expect(header);
+    let bit = || within(0, 1);
+    for helper in [function("helper").param("a", bit()), function("helper")] {
+        let checked = check(&source().with(holder("Point").method(helper))).unwrap();
         assert_eq!(checked.functions[0].name, "Point.helper");
         assert_eq!(checked.aggregates[0].fields.len(), 1);
     }
-    let late = "Point has\n  x in 0 to 9\n  helper(a in 0 to 1, self): return\n";
-    assert_eq!(check(late), Err(SourceCheckError::MethodReceiver));
+    let late = function("helper").param("a", bit()).bare("self");
+    assert_eq!(
+        check(&source().with(holder("Point").method(late))),
+        Err(SourceCheckError::MethodReceiver)
+    );
 }
 
 #[test]
 fn self_in_a_body_requires_a_self_parameter() {
-    let source =
-        "Point has\n  x in 0 to 9\n  helper(a in 0 to 1):\n    self is Point(x)\n    return\n";
-    assert_eq!(check(source), Err(SourceCheckError::UnknownName));
+    let helper = function("helper")
+        .param("a", within(0, 1))
+        .body([take("self", "Point", ["x"]), ast_build::ret_nothing()]);
+    assert_eq!(
+        check(&source().with(holder("Point").method(helper))),
+        Err(SourceCheckError::UnknownName)
+    );
 }
 
 #[test]
 fn a_field_and_a_method_cannot_share_a_name() {
-    let source = "#unrestricted\nPoint has\n  x in 0 to 9\n  x(self): return\n";
-    assert_eq!(check(source), Err(SourceCheckError::Duplicate));
+    let clash = holder("Point").method(keep("x")).unrestricted();
+    assert_eq!(
+        check(&source().with(clash)),
+        Err(SourceCheckError::Duplicate)
+    );
 }
 
 #[test]
 fn duplicate_method_names_collide_but_other_types_may_reuse_them() {
-    let twice = "#unrestricted\nPoint has\n  x in 0 to 9\n  m(self): return\n  m(self): return\n";
-    assert_eq!(check(twice), Err(SourceCheckError::Duplicate));
-    let two_types = "#unrestricted\nA has\n  x in 0 to 9\n  m(self): return\n#unrestricted\nB has\n  y in 0 to 9\n  m(self): return\n";
-    let checked = check(two_types).unwrap();
+    let with_m = |name| holder(name).method(keep("m"));
+    assert_eq!(
+        check(&source().with(with_m("Point").method(keep("m")))),
+        Err(SourceCheckError::Duplicate)
+    );
+    let checked = check(
+        &source()
+            .with(with_m("A").unrestricted())
+            .with(with_m("B").unrestricted()),
+    )
+    .unwrap();
     let names: Vec<_> = checked.functions.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(names, ["A.m", "B.m"]);
 }
 
 #[test]
 fn a_method_does_not_collide_with_a_free_function_of_the_same_name() {
-    let source =
-        "#unrestricted\nPoint has\n  x in 0 to 9\n  m(self): return\nm(v in 0 to 1): return\n";
-    assert!(check(source).is_ok());
+    let both = source()
+        .with(holder("Point").method(keep("m")).unrestricted())
+        .with(function("m").param("v", within(0, 1)));
+    assert!(check(&both).is_ok());
 }
 
 #[test]
 fn a_generic_record_has_static_methods_over_its_own_parameters_or_ones_of_their_own() {
+    let generic = record("Box").over("element").field("item", "element");
     // A method with no receiver uses the type's parameters by name ...
-    let source = "Box(element) has\n  item element\n  m(): return\n";
-    assert!(check(source).is_ok());
+    assert!(check(&source().with(generic.clone().method(function("m")))).is_ok());
     // ... or writes type parameters of its own (`Allocation.reclaim_storage(x, ...)`).
-    let source = "Box(element) has\n  item element\n  m(other): return\n";
-    assert!(check(source).is_ok());
-}
-
-const SUM: &str = "\
-Point has
-  x in 0 to 9
-  y in 0 to 9
-  sum(self) in 0 to 18:
-    self is Point(x, y)
-    return x + y
-";
-
-fn with(tail: &str) -> String {
-    format!("{SUM}{tail}")
+    assert!(check(&source().with(generic.method(function("m").bare("other")))).is_ok());
 }
 
 #[test]
 fn a_method_call_passes_the_receiver_first_and_has_the_declared_result() {
-    let checked = check(&with("total(p Point) in 0 to 18: return p.sum()\n")).unwrap();
-    let total = checked
-        .functions
-        .iter()
-        .find(|f| f.name == "total")
-        .unwrap();
+    let checked = check(&returning(point(), p("sum").call([]))).unwrap();
+    let go = checked.functions.iter().find(|f| f.name == "go").unwrap();
     assert_eq!(
-        total.result,
+        go.result,
         SourceType::Integer {
             lower: 0.into(),
             upper: 18.into()
@@ -150,155 +214,134 @@ fn a_method_call_passes_the_receiver_first_and_has_the_declared_result() {
 
 #[test]
 fn a_method_call_consumes_a_linear_receiver() {
-    let reuse = with("twice(p Point) in 0 to 36:\n  a: p.sum()\n  b: p.sum()\n  return a + b\n");
-    assert_eq!(check(&reuse), Err(SourceCheckError::UseAfterMove));
+    let sum = p("sum").call([]);
+    assert_eq!(
+        check(&twice(point(), sum.clone(), sum)),
+        Err(SourceCheckError::UseAfterMove)
+    );
 }
 
 #[test]
 fn an_unrestricted_receiver_may_be_called_repeatedly() {
-    let source = "\
-#unrestricted
-Point has
-  x in 0 to 9
-  y in 0 to 9
-  sum(self) in 0 to 18:
-    self is Point(x, y)
-    return x + y
-twice(p Point) in 0 to 36:
-  a: p.sum()
-  b: p.sum()
-  return a + b
-";
-    assert!(check(source).is_ok());
+    let sum = p("sum").call([]);
+    assert!(check(&twice(point().unrestricted(), sum.clone(), sum)).is_ok());
 }
 
 #[test]
 fn method_arguments_follow_the_receiver() {
-    let source = "\
-Point has
-  x in 0 to 9
-  scaled(self, k in 0 to 2) in 0 to 18:
-    self is Point(x)
-    return x * k
-use_it(p Point) in 0 to 18: return p.scaled(2)
-";
-    assert!(check(source).is_ok());
-    let wrong = source.replace("p.scaled(2)", "p.scaled(2, 2)");
-    assert_eq!(check(&wrong), Err(SourceCheckError::Type));
-    let out_of_range = source.replace("p.scaled(2)", "p.scaled(3)");
-    assert!(check(&out_of_range).is_err());
+    let call = |arguments: Vec<E>| check(&returning(scaled(), p("scaled").call(arguments)));
+    assert!(call(vec![2.into()]).is_ok());
+    assert_eq!(call(vec![2.into(), 2.into()]), Err(SourceCheckError::Type));
+    assert!(call(vec![3.into()]).is_err());
 }
 
 #[test]
 fn the_receiver_type_selects_between_same_named_methods() {
-    let source = "\
-A has
-  x in 0 to 9
-  tag(self) in 1 to 1:
-    self is A(x)
-    return 1
-B has
-  y in 0 to 9
-  tag(self) in 2 to 2:
-    self is B(y)
-    return 2
-from_a(a A) in 1 to 1: return a.tag()
-from_b(b B) in 2 to 2: return b.tag()
-";
-    assert!(check(source).is_ok());
-    let mixed = source.replace("from_a(a A) in 1 to 1", "from_a(a A) in 2 to 2");
-    assert!(check(&mixed).is_err());
+    let tagged = |name: &str, tag: i32| {
+        holder(name).method(
+            function("tag")
+                .bare("self")
+                .gives(within(tag, tag))
+                .body([take("self", name, ["x"]), ret(tag)]),
+        )
+    };
+    let reads = |ty: &str, tag: i32| {
+        function(&format!("from_{ty}"))
+            .param("v", ty)
+            .gives(within(tag, tag))
+            .body([ret(name("v").dot("tag").call([]))])
+    };
+    let types = source().with(tagged("A", 1)).with(tagged("B", 2));
+    assert!(check(&types.clone().with(reads("A", 1)).with(reads("B", 2))).is_ok());
+    assert!(check(&types.with(reads("A", 2)).with(reads("B", 2))).is_err());
 }
 
 #[test]
 fn unknown_methods_are_rejected_and_call_receivers_are_not() {
-    assert!(check(&with("f(p Point) in 0 to 18: return p.missing()\n")).is_err());
-    assert!(check(&with("f(p Point) in 0 to 18: return h(p).missing()\n")).is_err());
-    let nested = with("g(p Point) in 0 to 18: return h(p).sum()\nh(p Point) Point: return p\n");
-    assert!(check(&nested).is_ok());
+    let through_h = |member| name("h").call([name("p")]).dot(member).call([]);
+    assert!(check(&returning(point(), p("missing").call([]))).is_err());
+    let h = function("h")
+        .param("p", "Point")
+        .gives("Point")
+        .body([ret("p")]);
+    assert!(check(&returning(point(), through_h("missing")).with(h.clone())).is_err());
+    assert!(check(&returning(point(), through_h("sum")).with(h)).is_ok());
 }
 
 #[test]
 fn a_method_with_only_self_may_be_called_without_parentheses() {
-    let bare = with("total(p Point) in 0 to 18: return p.sum\n");
-    let called = with("total(p Point) in 0 to 18: return p.sum()\n");
-    let bare = check(&bare).unwrap();
-    let called = check(&called).unwrap();
+    let bare = check(&returning(point(), p("sum"))).unwrap();
+    let called = check(&returning(point(), p("sum").call([]))).unwrap();
     assert_eq!(bare.functions, called.functions);
 }
 
 #[test]
 fn a_bare_method_call_still_consumes_a_linear_receiver() {
-    let reuse = with("twice(p Point) in 0 to 36:\n  a: p.sum\n  b: p.sum\n  return a + b\n");
-    assert_eq!(check(&reuse), Err(SourceCheckError::UseAfterMove));
+    assert_eq!(
+        check(&twice(point(), p("sum"), p("sum"))),
+        Err(SourceCheckError::UseAfterMove)
+    );
 }
 
 #[test]
 fn a_method_needing_arguments_cannot_drop_its_parentheses() {
-    let source = "\
-Point has
-  x in 0 to 9
-  scaled(self, k in 0 to 2) in 0 to 18:
-    self is Point(x)
-    return x * k
-use_it(p Point) in 0 to 18: return p.scaled
-";
-    assert_eq!(check(source), Err(SourceCheckError::Type));
+    assert_eq!(
+        check(&returning(scaled(), p("scaled"))),
+        Err(SourceCheckError::Type)
+    );
 }
 
 #[test]
 fn a_field_read_is_not_mistaken_for_a_method_and_copies_an_unrestricted_field() {
-    let source = "\
-#unrestricted
-Point has
-  x in 0 to 9
-  y in 0 to 9
-  sum(self) in 0 to 18:
-    self is Point(x, y)
-    return x + y
-first(p Point) in 0 to 9: return p.x
-";
-    assert!(check(source).is_ok(), "{:?}", check(source));
+    let checked = check(&returning(point().unrestricted(), p("x")));
+    assert!(checked.is_ok(), "{checked:?}");
 }
-
-const ORIGIN: &str = "\
-Point has
-  x in 0 to 9
-  origin() in 0 to 0: return 0
-  add(a in 0 to 5, b in 0 to 5) in 0 to 10: return a + b
-";
 
 #[test]
 fn a_method_without_self_is_called_on_the_type_with_or_without_parentheses() {
-    for call in ["Point.origin()", "Point.origin"] {
-        let source = format!("{ORIGIN}go() in 0 to 0: return {call}\n");
-        assert!(check(&source).is_ok(), "{call}");
+    for call in [on_type("origin").call([]), on_type("origin")] {
+        let go = function("go").gives(within(0, 0)).body([ret(call)]);
+        assert!(check(&source().with(origin()).with(go)).is_ok());
     }
-    let source = format!("{ORIGIN}go() in 0 to 10: return Point.add(1, 2)\n");
-    assert!(check(&source).is_ok());
+    assert!(adding([1, 2].map(E::from)).is_ok());
+}
+
+/// `go` returns `Point.add` of `arguments`.
+fn adding(arguments: impl Into<Vec<E>>) -> Result<CheckedSourceFile, SourceCheckError> {
+    let go = function("go")
+        .param("a", within(0, 5))
+        .gives(within(0, 10))
+        .body([ret(on_type("add").call(arguments))]);
+    check(&source().with(origin()).with(go))
 }
 
 #[test]
 fn type_path_calls_check_arity_and_domains() {
-    let arity = format!("{ORIGIN}go() in 0 to 10: return Point.add(1)\n");
-    assert_eq!(check(&arity), Err(SourceCheckError::Type));
-    let range = format!("{ORIGIN}go() in 0 to 10: return Point.add(9, 1)\n");
-    assert!(check(&range).is_err());
+    assert_eq!(adding([1].map(E::from)), Err(SourceCheckError::Type));
+    assert!(adding([9, 1].map(E::from)).is_err());
 }
 
 #[test]
 fn a_method_with_self_may_also_be_called_through_the_type() {
-    let source = with("go(p Point) in 0 to 18: return Point.sum(p)\n");
-    assert!(check(&source).is_ok());
-    let consumed = with("go(p Point) in 0 to 36:\n  a: Point.sum(p)\n  b: p.sum\n  return a + b\n");
-    assert_eq!(check(&consumed), Err(SourceCheckError::UseAfterMove));
+    let through_type = on_type("sum").call([name("p")]);
+    assert!(check(&returning(point(), through_type.clone())).is_ok());
+    assert_eq!(
+        check(&twice(point(), through_type, p("sum"))),
+        Err(SourceCheckError::UseAfterMove)
+    );
 }
 
 #[test]
 fn a_receiver_cannot_call_a_method_that_lacks_self() {
-    let source =
-        format!("{ORIGIN}go(p Point) in 0 to 0:\n  a: p.origin()\n  p is Point(x)\n  return a\n");
-    assert_eq!(check(&source), Err(SourceCheckError::Type));
+    let go = go(0).body([
+        bind("a", p("origin").call([])),
+        take("p", "Point", ["x"]),
+        ret("a"),
+    ]);
+    assert_eq!(
+        check(&source().with(origin()).with(go)),
+        Err(SourceCheckError::Type)
+    );
 }
 
 struct Bodies<'a>(&'a [Option<CheckedSourceBody>]);
@@ -316,71 +359,62 @@ fn int(value: i64) -> Evaluated {
     Evaluated::Integer(I256::from(value))
 }
 
-fn point(x: i64, y: i64) -> Evaluated {
+fn record_of(fields: &[i64]) -> Evaluated {
     Evaluated::Record {
         schema: 0,
-        fields: vec![int(x), int(y)],
+        fields: fields.iter().copied().map(int).collect(),
     }
 }
 
 fn run(checked: &CheckedSourceFile, function: &str, arguments: &[Evaluated]) -> Option<Evaluated> {
     let index = checked.functions.iter().position(|f| f.name == function)?;
     let body = checked.bodies[index].as_ref()?;
-    evaluate_value(body, arguments, &Bodies(&checked.bodies), &mut 10_000)
+    typecheck::evaluate_value(body, arguments, &Bodies(&checked.bodies), &mut 10_000)
 }
 
 #[test]
 fn every_call_spelling_is_recorded_and_evaluates_through_the_method() {
-    let source = with(concat!(
-        "bare(p Point) in 0 to 18: return p.sum\n",
-        "parens(p Point) in 0 to 18: return p.sum()\n",
-        "path(p Point) in 0 to 18: return Point.sum(p)\n",
-    ));
-    let checked = check(&source).unwrap();
-    for function in ["bare", "parens", "path"] {
-        assert_eq!(
-            run(&checked, function, &[point(3, 4)]),
-            Some(int(7)),
-            "{function}"
-        );
+    for call in [
+        p("sum"),
+        p("sum").call([]),
+        on_type("sum").call([name("p")]),
+    ] {
+        let checked = check(&returning(point(), call)).unwrap();
+        assert_eq!(run(&checked, "go", &[record_of(&[3, 4])]), Some(int(7)));
     }
 }
 
 #[test]
 fn associated_functions_and_extra_arguments_are_recorded_and_evaluated() {
-    let source = format!("{ORIGIN}go(a in 0 to 5) in 0 to 10: return Point.add(a, 2)\n");
-    let checked = check(&source).unwrap();
+    let checked = adding([name("a"), 2.into()]).unwrap();
     assert_eq!(run(&checked, "go", &[int(4)]), Some(int(6)));
-    let scaled = "\
-Point has
-  x in 0 to 9
-  scaled(self, k in 0 to 2) in 0 to 18:
-    self is Point(x)
-    return x * k
-go(p Point, k in 0 to 2) in 0 to 18: return p.scaled(k)
-";
-    let checked = check(scaled).unwrap();
-    let one = Evaluated::Record {
-        schema: 0,
-        fields: vec![int(5)],
-    };
-    assert_eq!(run(&checked, "go", &[one, int(2)]), Some(int(10)));
+    let go = go(18)
+        .param("k", within(0, 2))
+        .body([ret(p("scaled").call([name("k")]))]);
+    let checked = check(&source().with(scaled()).with(go)).unwrap();
+    assert_eq!(
+        run(&checked, "go", &[record_of(&[5]), int(2)]),
+        Some(int(10))
+    );
 }
 
 #[test]
 fn a_call_with_a_known_receiver_is_folded_when_recorded() {
-    let source = with("go() in 0 to 18:\n  p: Point(x: 3, y: 4)\n  return p.sum\n");
-    let checked = check(&source).unwrap();
+    let made = name("Point").call_named([("x", 3.into()), ("y", 4.into())]);
+    let go = function("go")
+        .gives(within(0, 18))
+        .body([bind("p", made), ret(p("sum"))]);
+    let checked = check(&source().with(point()).with(go)).unwrap();
     assert_eq!(run(&checked, "go", &[]), Some(int(7)));
 }
 
 #[test]
 fn a_receiver_that_is_a_call_is_recorded_and_evaluated() {
-    let source = with("go(p Point) in 0 to 18: return id(p).sum\nid(p Point) Point: return p\n");
-    let checked = check(&source).unwrap();
-    let record = Evaluated::Record {
-        schema: 0,
-        fields: vec![int(3), int(4)],
-    };
-    assert_eq!(run(&checked, "go", &[record]), Some(int(7)));
+    let id = function("id")
+        .param("p", "Point")
+        .gives("Point")
+        .body([ret("p")]);
+    let through_id = name("id").call([name("p")]).dot("sum");
+    let checked = check(&returning(point(), through_id).with(id)).unwrap();
+    assert_eq!(run(&checked, "go", &[record_of(&[3, 4])]), Some(int(7)));
 }

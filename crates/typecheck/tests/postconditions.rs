@@ -1,159 +1,236 @@
 //! `where place :: value`: what a call does to the places it is lent `mut`, proved where the
 //! function returns and used by callers instead of forgetting the place.
-use typecheck::{CheckedSourceFile, Limits, SourceCheckError, check_file};
+mod support;
 
-fn check(text: &str) -> Result<CheckedSourceFile, SourceCheckError> {
-    let file = parser::parse_strict(text).expect("strict contract fixture");
-    check_file(&file, Limits::default())
+use ast::Convention;
+use ast_build::{
+    E, Function, S, Source, Ty, assign, bind, bind_as, for_range, function, int, name, pick,
+    record, ret, ret_nothing, source, within,
+};
+use support::check;
+use typecheck::{Limits, SourceCheckError, check_module_files};
+
+fn digit() -> Ty {
+    within(0, 9)
 }
 
-const RESET: &str = "reset(x mut in 0 to 9) where x :: 0:\n  x :: 0\n  return\n";
+/// `name(x mut in 0 to 9)`
+fn changing(name: &str) -> Function {
+    function(name).passed_as("x", Convention::Mut, digit())
+}
+
+/// One that writes `value` into `x` and returns.
+fn writing(name: &str, value: impl Into<E>) -> Function {
+    changing(name).body([assign("x", value), ret_nothing()])
+}
+
+fn reset() -> Function {
+    writing("reset", 0).leaves("x", 0)
+}
+
+/// `f() in lower to upper`
+fn f(lower: i32, upper: i32, body: impl Into<Vec<S>>) -> Function {
+    function("f").gives(within(lower, upper)).body(body)
+}
+
+fn call<const N: usize>(function: &str, arguments: [&str; N]) -> S {
+    name(function).call(arguments.map(name)).into()
+}
+
+fn ok(source: &Source) {
+    check(source).unwrap();
+}
+
+fn refused(source: &Source, error: SourceCheckError) {
+    assert_eq!(check(source), Err(error));
+}
+
+fn unproved(function: Function) {
+    refused(&source().with(function), SourceCheckError::Unproved);
+}
 
 #[test]
 fn a_caller_knows_what_a_call_left_in_the_place_it_lent() {
-    let source = |range: &str| {
-        format!("{RESET}f(a in 0 to 9) in {range}:\n  n in 0 to 9: a\n  reset(n)\n  return n\n")
+    let calling = |reset| {
+        source().with(reset).with(
+            f(
+                0,
+                0,
+                [bind_as("n", digit(), "a"), call("reset", ["n"]), ret("n")],
+            )
+            .param("a", digit()),
+        )
     };
-    assert!(
-        check(&source("0 to 0")).is_ok(),
-        "{:?}",
-        check(&source("0 to 0"))
-    );
+    ok(&calling(reset()));
     // The control: without the clause the call is forgotten and the same program is refused.
-    let silent = source("0 to 0").replace(" where x :: 0", "");
-    assert_eq!(check(&silent), Err(SourceCheckError::Type));
+    refused(&calling(writing("reset", 0)), SourceCheckError::Type);
 }
 
 #[test]
 fn a_body_that_does_not_establish_its_clause_is_refused() {
-    let wrong = RESET.replace("  x :: 0\n  return", "  x :: 1\n  return");
-    assert_eq!(check(&wrong), Err(SourceCheckError::Unproved));
-    let untouched = RESET.replace("  x :: 0\n  return", "  return");
-    assert_eq!(check(&untouched), Err(SourceCheckError::Unproved));
+    unproved(writing("reset", 1).leaves("x", 0));
+    unproved(changing("reset").leaves("x", 0));
 }
 
-const INC: &str = "\
-inc(x mut in 0 to 9) where x :: when x < 9 then x + 1 else x:
-  x :: when x < 9 then x + 1 else x
-  return
-";
+/// `when x < 9 then x + by else x`
+fn saturating(by: i32) -> E {
+    pick(name("x").less(9), name("x") + by, "x")
+}
+
+fn inc() -> Function {
+    writing("inc", saturating(1)).leaves("x", saturating(1))
+}
 
 #[test]
 fn a_clause_may_say_how_the_new_value_follows_from_the_old() {
-    let known =
-        |range: &str| format!("{INC}f() in {range}:\n  n in 0 to 9: 4\n  inc(n)\n  return n\n");
-    assert!(
-        check(&known("5 to 5")).is_ok(),
-        "{:?}",
-        check(&known("5 to 5"))
-    );
-    assert_eq!(check(&known("4 to 4")), Err(SourceCheckError::Type));
+    let known = |start: i32, end: i32| {
+        source().with(inc()).with(f(
+            end,
+            end,
+            [bind_as("n", digit(), start), call("inc", ["n"]), ret("n")],
+        ))
+    };
+    ok(&known(4, 5));
+    refused(&known(4, 4), SourceCheckError::Type);
     // At the top of the range it saturates, which the caller also knows.
-    let top = format!("{INC}f() in 9 to 9:\n  n in 0 to 9: 9\n  inc(n)\n  return n\n");
-    assert!(check(&top).is_ok(), "{:?}", check(&top));
+    ok(&known(9, 9));
 }
 
 #[test]
 fn an_unknown_start_is_known_by_its_difference() {
     // Whatever `a` is, a call that adds one leaves `n` one above it (when it was below 9).
-    let source =
-        format!("{INC}f(a in 0 to 8) in 1 to 1:\n  n in 0 to 9: a\n  inc(n)\n  return n - a\n");
-    assert!(check(&source).is_ok(), "{:?}", check(&source));
+    let body = [
+        bind_as("n", digit(), "a"),
+        call("inc", ["n"]),
+        ret(name("n") - "a"),
+    ];
+    ok(&source()
+        .with(inc())
+        .with(f(1, 1, body).param("a", within(0, 8))));
 }
 
 #[test]
 fn what_is_not_provably_that_value_is_refused() {
     // A product is a relational definition too: the same product written again is the same number,
     // so keeping this promise is proved. A different product is refused.
-    let same = "same(x mut in 0 to 9) where x :: x * 1:\n  x :: x * 1\n  return\n";
-    assert!(check(same).is_ok(), "{:?}", check(same));
-    let differs = "same(x mut in 0 to 9) where x :: x * 1:\n  x :: x * 0\n  return\n";
-    assert_eq!(check(differs), Err(SourceCheckError::Unproved));
-    let wrong = INC.replace(
-        "where x :: when x < 9 then x + 1",
-        "where x :: when x < 9 then x + 2",
-    );
-    assert_eq!(check(&wrong), Err(SourceCheckError::Unproved));
+    let times = |factor: i32| writing("same", name("x") * factor).leaves("x", name("x") * 1);
+    ok(&source().with(times(1)));
+    unproved(times(0));
+    unproved(writing("inc", saturating(1)).leaves("x", saturating(2)));
     // Adding a number that is not a constant is now tracked by its definition
     // The promise is kept. A different one is still refused.
-    let variable = "add(x mut in 0 to 9, by in 0 to 3) where x :: when x < 6 then x + by else x:\n  x :: when x < 6 then x + by else x\n  return\n";
-    assert!(check(variable).is_ok(), "{:?}", check(variable));
-    let other = "add(x mut in 0 to 9, by in 0 to 3) where x :: when x < 6 then x + by else x:\n  x :: when x < 6 then x + 1 else x\n  return\n";
-    assert_eq!(check(other), Err(SourceCheckError::Unproved));
+    let below_six = |by: E| pick(name("x").less(6), name("x") + by, "x");
+    let add = |by: E| {
+        writing("add", below_six(by))
+            .param("by", within(0, 3))
+            .leaves("x", below_six(name("by")))
+    };
+    ok(&source().with(add(name("by"))));
+    unproved(add(int(1)));
 }
 
 #[test]
 fn a_place_the_body_never_writes_is_unchanged_after_the_call() {
-    let source = |range: &str| {
-        format!(
-            "set(x mut in 0 to 9, y mut in 0 to 9):\n  y :: 0\n  return\nf() in {range}:\n  a in 0 to 9: 4\n  b in 0 to 9: 5\n  set(a, b)\n  return a\n"
-        )
+    let set = function("set")
+        .passed_as("x", Convention::Mut, digit())
+        .passed_as("y", Convention::Mut, digit())
+        .body([assign("y", 0), ret_nothing()]);
+    let returning = |kept: &str, value: i32| {
+        source().with(set.clone()).with(f(
+            value,
+            value,
+            [
+                bind_as("a", digit(), 4),
+                bind_as("b", digit(), 5),
+                call("set", ["a", "b"]),
+                ret(kept),
+            ],
+        ))
     };
-    assert!(
-        check(&source("4 to 4")).is_ok(),
-        "{:?}",
-        check(&source("4 to 4"))
-    );
+    ok(&returning("a", 4));
     // The place it does write, with no clause, is forgotten.
-    let forgotten = source("4 to 4")
-        .replace("return a", "return b")
-        .replace("in 4 to 4", "in 0 to 0");
-    assert_eq!(check(&forgotten), Err(SourceCheckError::Type));
+    refused(&returning("b", 0), SourceCheckError::Type);
 }
 
 #[test]
 fn record_fields_have_their_own_clauses_and_frame() {
-    let record = "#unrestricted\nP has\n  x in 0 to 9\n  y in 0 to 9\nstep(p mut P) where p.x :: p.y:\n  p.x :: p.y\n  return\n";
-    let source = |tail: &str, range: &str| {
-        format!("{record}f() in {range}:\n  q: P(x: 1, y: 5)\n  step(q)\n  return {tail}\n")
+    let p = |field: &str| name("p").dot(field);
+    let returning = |field: &str, value: i32| {
+        source()
+            .with(
+                record("P")
+                    .field("x", digit())
+                    .field("y", digit())
+                    .unrestricted(),
+            )
+            .with(
+                function("step")
+                    .passed_as("p", Convention::Mut, "P")
+                    .leaves(p("x"), p("y"))
+                    .body([assign(p("x"), p("y")), ret_nothing()]),
+            )
+            .with(f(
+                value,
+                value,
+                [
+                    bind("q", name("P").call_named([("x", int(1)), ("y", int(5))])),
+                    call("step", ["q"]),
+                    ret(name("q").dot(field)),
+                ],
+            ))
     };
-    assert!(
-        check(&source("q.x", "5 to 5")).is_ok(),
-        "{:?}",
-        check(&source("q.x", "5 to 5"))
-    );
+    ok(&returning("x", 5));
     // The field the function does not mention is unchanged.
-    assert!(
-        check(&source("q.y", "5 to 5")).is_ok(),
-        "{:?}",
-        check(&source("q.y", "5 to 5"))
-    );
-    assert_eq!(check(&source("q.x", "1 to 1")), Err(SourceCheckError::Type));
+    ok(&returning("y", 5));
+    refused(&returning("x", 1), SourceCheckError::Type);
 }
 
 #[test]
 fn a_clause_names_a_mut_parameter_and_nothing_else() {
-    assert_eq!(
-        check("f(x in 0 to 9) where x :: 0:\n  return\n"),
-        Err(SourceCheckError::Immutable)
+    refused(
+        &source().with(function("f").param("x", digit()).leaves("x", 0)),
+        SourceCheckError::Immutable,
     );
-    assert_eq!(
-        check("f(x mut in 0 to 9) where y :: 0:\n  return\n"),
-        Err(SourceCheckError::UnknownName)
+    refused(
+        &source().with(changing("f").leaves("y", 0)),
+        SourceCheckError::UnknownName,
     );
-    assert_eq!(
-        check("f(x mut in 0 to 9) where x :: 0, x :: 1:\n  x :: 0\n  return\n"),
-        Err(SourceCheckError::Malformed)
+    refused(
+        &source().with(writing("f", 0).leaves("x", 0).leaves("x", 1)),
+        SourceCheckError::Malformed,
     );
 }
 
 #[test]
 fn a_clause_may_read_the_other_parameters() {
-    let source = "copy(dest mut in 0 to 9, src in 0 to 9) where dest :: src:\n  dest :: src\n  return\nf(a in 0 to 9) in 0 to 0:\n  n in 0 to 9: 3\n  copy(n, a)\n  return n - a\n";
-    assert!(check(source).is_ok(), "{:?}", check(source));
+    let copy = function("copy")
+        .passed_as("dest", Convention::Mut, digit())
+        .param("src", digit())
+        .leaves("dest", "src")
+        .body([assign("dest", "src"), ret_nothing()]);
+    let body = [
+        bind_as("n", digit(), 3),
+        call("copy", ["n", "a"]),
+        ret(name("n") - "a"),
+    ];
+    ok(&source().with(copy).with(f(0, 0, body).param("a", digit())));
 }
 
 #[test]
 fn a_contract_is_taken_through_a_loop_and_a_second_call() {
-    let source = format!(
-        "{RESET}f(count in 0 to 12) in 0 to 0:\n  n in 0 to 9: 5\n  for i in 1 to count do\n    reset(n)\n  reset(n)\n  return n\n"
-    );
-    assert!(check(&source).is_ok(), "{:?}", check(&source));
+    let body = [
+        bind_as("n", digit(), 5),
+        for_range("i", 1, "count").run([call("reset", ["n"])]),
+        call("reset", ["n"]),
+        ret("n"),
+    ];
+    ok(&source()
+        .with(reset())
+        .with(f(0, 0, body).param("count", within(0, 12))));
 }
 
 #[test]
 fn a_contract_reaches_callers_in_other_files() {
-    use typecheck::check_module_files;
     let files: Vec<_> = [
         "reset(x mut in 0 to 9) where x :: 0:\n  x :: 0\n  return\n",
         "app.first use reset\n\nf(a in 0 to 9) in 0 to 0:\n  n in 0 to 9: a\n  reset(n)\n  return n\n",
@@ -171,8 +248,9 @@ fn a_contract_reaches_callers_in_other_files() {
 
 #[test]
 fn a_local_binding_cannot_carry_a_contract() {
-    assert_eq!(
-        check("f():\n  g(x mut in 0 to 9) where x :: 0:\n    x :: 0\n    return\n  return\n"),
-        Err(SourceCheckError::Unsupported)
+    let local = writing("g", 0).leaves("x", 0);
+    refused(
+        &source().with(function("f").body([local.into(), ret_nothing()])),
+        SourceCheckError::Unsupported,
     );
 }

@@ -163,22 +163,16 @@ impl<'a> Checker<'a> {
         output: &mut Vec<Constraint>,
     ) -> Result<()> {
         // `n in 0 to 9 and < 5` and `n Length and n <= capacity` refine the same way.
-        let (parent, refinements) = match &annotation.value {
-            Annotation::Domain { domain, .. } => (domain.span_id, &domain.refinements),
-            Annotation::Refined { refinements, .. } => (annotation.span_id, refinements),
+        let refinements = match &annotation.value {
+            Annotation::Domain { domain, .. } => &domain.refinements,
+            Annotation::Refined { refinements, .. } => refinements,
             _ => return Ok(()),
         };
         self.charge(refinements.len())?;
         for refinement in refinements {
-            self.child(parent, refinement.span_id)?;
-            self.child(refinement.span_id, refinement.joiner)?;
-            self.child(refinement.span_id, refinement.predicate.span_id)?;
-            self.token(refinement.joiner, self.claim_keyword(refinement.joiner))?;
             let right = match &refinement.predicate.value {
                 RefinementPredicate::ImplicitComparison { operator, right } => {
                     self.comparison(operator)?;
-                    self.child(refinement.predicate.span_id, operator.span_id)?;
-                    self.child(refinement.predicate.span_id, right.span_id)?;
                     let right = self.contract_term(right, names)?;
                     output.push(Constraint {
                         left,
@@ -192,22 +186,9 @@ impl<'a> Checker<'a> {
                 }
                 RefinementPredicate::ImplicitDomain(domain) => {
                     // `and in L to U` is `>= L` and `<= U` at the contract level.
-                    let DomainBase::Range {
-                        lower,
-                        upper,
-                        to_keyword,
-                    } = &domain.base.value
-                    else {
+                    let DomainBase::Range { lower, upper, .. } = &domain.base.value else {
                         return Err(SourceCheckError::Unsupported);
                     };
-                    if let Some(keyword) = domain.in_keyword {
-                        self.keyword(keyword, "in")?;
-                    }
-                    self.child(refinement.predicate.span_id, domain.span_id)?;
-                    self.child(domain.span_id, domain.base.span_id)?;
-                    self.child(domain.base.span_id, lower.span_id)?;
-                    self.child(domain.base.span_id, upper.span_id)?;
-                    self.token(*to_keyword, "to")?;
                     Some((lower, upper))
                 }
                 RefinementPredicate::Expression(relation) => {
@@ -239,14 +220,11 @@ impl<'a> Checker<'a> {
         let mut expression = root;
         loop {
             self.charge(1)?;
-            self.span(expression.span_id)?;
             if let Expr::Group(child) = &expression.value {
-                self.group_syntax(expression, child)?;
                 expression = child;
                 continue;
             }
             if let Expr::Name(name) = &expression.value {
-                self.token(expression.span_id, name)?;
                 self.charge_product(names.len(), name.len() + 1)?;
                 let Some(slot) = names.iter().position(|other| *other == name) else {
                     // Not a parameter: a number parameter of the enclosing type.
@@ -275,7 +253,7 @@ impl<'a> Checker<'a> {
             if let Expr::Member { base, name } = &expression.value
                 && !member
             {
-                return self.path_term(expression, base, name, names);
+                return self.path_term(base, name, names);
             }
             if called || member {
                 if self.claim_schema.is_some() {
@@ -561,13 +539,11 @@ impl<'a> Checker<'a> {
             let Expr::Group(child) = &expression.value else {
                 break;
             };
-            self.group_syntax(expression, child)?;
             expression = child;
         }
         let Expr::Name(base_name) = &expression.value else {
             return Err(SourceCheckError::Unsupported);
         };
-        self.token(expression.span_id, base_name)?;
         self.charge_product(self.proof.names.len(), base_name.len() + 1)?;
         let value = self
             .proof

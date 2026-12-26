@@ -149,10 +149,8 @@ impl<'a> Checker<'a> {
         self.charge(1)?;
         match &expression.value {
             Expr::Group(inner) => self.compile_clause(inner, parameter_count),
-            Expr::Literal(LiteralKind::Integer) => {
-                let text = self
-                    .literal_text(expression.span_id)
-                    .ok_or(SourceCheckError::Malformed)?;
+            Expr::Literal(LiteralKind::Integer, _) => {
+                let text = literal_spelling(expression)?;
                 let value = decode_integer_accumulator(text)?
                     .checked_neg()
                     .ok_or(SourceCheckError::Overflow)?;
@@ -234,30 +232,7 @@ impl<'a> Checker<'a> {
     ) -> Result<()> {
         self.proof.clauses.clear();
         self.proof.writes.clear();
-        for alternative in &binding.alternatives {
-            self.span(alternative.span_id)?;
-            self.keyword(alternative.value.or_keyword, "or")?;
-            self.child(alternative.span_id, alternative.value.or_keyword)?;
-            self.child(alternative.span_id, alternative.value.annotation.span_id)?;
-            if let Some(contract) = &alternative.value.contract {
-                self.child(alternative.span_id, contract.span_id)?;
-                self.contract_syntax(contract)?;
-            }
-        }
         self.proof.variant_clauses.clear();
-        if let Some(contract) = &binding.contract {
-            self.span(contract.span_id)?;
-            self.keyword(contract.value.where_keyword, "where")?;
-            self.child(contract.span_id, contract.value.where_keyword)?;
-            for (position, item) in contract.value.items.iter().enumerate() {
-                self.span(item.span_id)?;
-                self.child(contract.span_id, item.span_id)?;
-                if position > 0 {
-                    self.child(contract.span_id, contract.value.joiners[position - 1])?;
-                    self.joiner(contract.value.joiners[position - 1])?;
-                }
-            }
-        }
         // A result written as variants: each variant's transitions hold where it is returned
         // (`variant_clauses`, by variant), and a caller learns them where that variant is matched.
         if !binding.alternatives.is_empty() {
@@ -299,11 +274,6 @@ impl<'a> Checker<'a> {
             let ClauseItem::Transition(clause) = &item.value else {
                 continue;
             };
-            let transition = item;
-            self.child(transition.span_id, clause.place.span_id)?;
-            self.child(transition.span_id, clause.operator)?;
-            self.child(transition.span_id, clause.value.span_id)?;
-            self.token(clause.operator, "::")?;
             let path = self.clause_place(&clause.place, parameter_count)?;
             if clauses.iter().any(|known: &Clause<'a>| known.path == path) {
                 return Err(SourceCheckError::Malformed);
@@ -481,12 +451,9 @@ impl<'a> Checker<'a> {
             };
             match claim {
                 RefinementPredicate::Expression(proposition) => {
-                    self.child(item.span_id, proposition.span_id)?;
                     self.prove(proposition)?;
                 }
                 RefinementPredicate::ImplicitComparison { operator, right } => {
-                    self.child(item.span_id, operator.span_id)?;
-                    self.child(item.span_id, right.span_id)?;
                     self.comparison(operator)?;
                     let result = returned.ok_or(SourceCheckError::Unsupported)?;
                     let right = self.expression(right)?;
@@ -504,29 +471,6 @@ impl<'a> Checker<'a> {
     /// A joiner between items is a `,`, or `and` inside parentheses.
     // TODO(header-layout): validate retained newline separators here when wrapped headers land;
     // arbitrary whitespace must not silently become a clause joiner.
-    fn joiner(&mut self, span: SpanId) -> Result<()> {
-        match self.span(span)? {
-            "," | "and" => Ok(()),
-            _ => Err(SourceCheckError::Malformed),
-        }
-    }
-
-    /// The written shape of a variant's `where`: its keyword, parentheses and items.
-    fn contract_syntax(&mut self, contract: &'a Spanned<Contract>) -> Result<()> {
-        self.span(contract.span_id)?;
-        self.keyword(contract.value.where_keyword, "where")?;
-        self.child(contract.span_id, contract.value.where_keyword)?;
-        for (position, item) in contract.value.items.iter().enumerate() {
-            self.span(item.span_id)?;
-            self.child(contract.span_id, item.span_id)?;
-            if position > 0 {
-                self.child(contract.span_id, contract.value.joiners[position - 1])?;
-                self.joiner(contract.value.joiners[position - 1])?;
-            }
-        }
-        Ok(())
-    }
-
     /// Each clause must hold where the function returns.
     pub(super) fn contract_exit(&mut self) -> Result<()> {
         let mut clauses = self.proof.clauses.clone();
@@ -693,6 +637,16 @@ impl<'a> Checker<'a> {
                 return Err(self.explain(SourceCheckError::Immutable, detail));
             }
             let lent = *actual.get(position).ok_or(SourceCheckError::Malformed)?;
+            if self.holds_linear(lent)
+                && matches!(lent.ty, SourceType::Array { .. })
+                && !self.is_plain_array(lent.ty)
+            {
+                let detail =
+                    "a row of values that must be ended is not lent `mut`; take it out of \
+                              the array and put it back"
+                        .to_owned();
+                return Err(self.explain(SourceCheckError::Unsupported, detail));
+            }
             let kept = effects.is_some_and(|effects| {
                 effects.iter().all(|effect| {
                     let (Effect::Set(path, _) | Effect::Forgotten(path)) = effect;
@@ -707,10 +661,7 @@ impl<'a> Checker<'a> {
             if self.forget_slot(&select.base, lent)? {
                 continue;
             }
-            let array = self.project_place(&select.base)?;
-            if let Some(owner) = array.owner {
-                self.forget_contents(owner);
-            }
+            self.forget_array(&select.base)?;
         }
         Ok(())
     }

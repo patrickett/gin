@@ -153,7 +153,9 @@ clamp(n in 0 to 1000 where <= limit) in 0 to 32: n
 
 /// A library that works out a register width from the target the program is compiled for.
 const MACHINE: &str = "\
-bits_of(name Text) in 8 to 64:
+#unrestricted
+Byte is in 0 to 255
+bits_of(n in 0 to 255, name ref [Byte; n]) in 8 to 64:
     when name is
         'narrow' then 32
         else 64

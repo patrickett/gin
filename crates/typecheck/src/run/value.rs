@@ -37,8 +37,6 @@ pub enum Value<T = Tag> {
     Unit,
     /// An exact integer. The checker proves every integer inside its domain.
     Integer(I256),
-    /// Compile-time text.
-    Text(String),
     /// A record, a member of a sum (its payload is its fields), or a named domain (one field).
     Record {
         tag: T,
@@ -61,13 +59,38 @@ impl<T> Value<T> {
         }
     }
 
-    /// The value as a program writes it when it is a number or a short text, else `…`.
+    /// The numbers of an array of them, a named number as the number it holds.
+    pub(super) fn numbers(&self) -> Option<Vec<I256>> {
+        let Self::Array(elements) = self else {
+            return None;
+        };
+        let number = |element: &Self| match element {
+            Self::Integer(value) => Some(*value),
+            Self::Record { fields, .. } => match fields.as_slice() {
+                [Self::Integer(value)] => Some(*value),
+                _ => None,
+            },
+            _ => None,
+        };
+        elements.iter().map(number).collect()
+    }
+
+    /// The value as a program writes it when it is a number or the bytes of a short text, else
+    /// `…`.
     pub(super) fn brief(&self) -> String {
-        match self {
-            Self::Integer(value) => value.to_string(),
-            Self::Text(text) if text.chars().count() <= BRIEF_MAX => format!("'{text}'"),
-            _ => "…".to_owned(),
+        if let Self::Integer(value) = self {
+            return value.to_string();
         }
+        let text = || {
+            let numbers = self.numbers()?;
+            let bytes = numbers
+                .iter()
+                .map(|number| u8::try_from(number.as_i128()).ok());
+            let text = String::from_utf8(bytes.collect::<Option<Vec<u8>>>()?).ok()?;
+            let shown = text.chars().count() <= BRIEF_MAX && !text.contains(char::is_control);
+            shown.then(|| format!("'{text}'"))
+        };
+        text().unwrap_or_else(|| "…".to_owned())
     }
 }
 
@@ -79,7 +102,6 @@ impl fmt::Display for Value {
         match self {
             Self::Unit => write!(out, "()"),
             Self::Integer(value) => write!(out, "{value}"),
-            Self::Text(text) => write!(out, "{text:?}"),
             Self::Record { tag, fields } if fields.is_empty() => write!(out, "{}", tag.short()),
             Self::Record { tag, fields } => {
                 write!(out, "{}(", tag.short())?;

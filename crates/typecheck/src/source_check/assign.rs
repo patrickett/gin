@@ -33,13 +33,31 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Unsupported);
         }
         let (root, _) = split_place(place).ok_or(SourceCheckError::Malformed)?;
-        self.local_position(root)?
-            .ok_or(SourceCheckError::UnknownName)?;
+        self.written_local(root)?;
         if self.proof.assignable.contains(&root) {
             Ok(())
         } else {
             Err(SourceCheckError::Immutable)
         }
+    }
+
+    /// The local `name` a place written to begins with. A constant is no such place.
+    pub(super) fn written_local(&mut self, name: &'a str) -> Result<usize> {
+        if let Some(position) = self.local_position(name)? {
+            return Ok(position);
+        }
+        let constant = self.known_constant(name).is_some()
+            || match self.lookup_symbol(name, true)? {
+                Some(function) => self.function_interface(function)?.parameters.is_empty(),
+                None => false,
+            };
+        if !constant {
+            return Err(SourceCheckError::UnknownName);
+        }
+        let detail = format!(
+            "`{name}` is known while compiling and never changes, so it cannot be written: bind it to a name with `:` first"
+        );
+        Err(self.explain(SourceCheckError::Immutable, detail))
     }
 
     /// Whether a place steps through `.[index]` anywhere.
@@ -58,8 +76,6 @@ impl<'a> Checker<'a> {
     pub(super) fn place_declared_type(&mut self, place: &'a Expression) -> Result<SourceType> {
         match &place.value {
             Expr::Name(name) => {
-                self.span(place.span_id)?;
-                self.token(place.span_id, name)?;
                 let index = self
                     .local_position(name)?
                     .ok_or(SourceCheckError::UnknownName)?;
@@ -72,9 +88,6 @@ impl<'a> Checker<'a> {
                 })
             }
             Expr::Member { base, name } => {
-                self.span(place.span_id)?;
-                self.child(place.span_id, base.span_id)?;
-                self.child(place.span_id, name.span_id)?;
                 self.name(name)?;
                 // Only the place below the base is read, so a loan on another field is no obstacle.
                 let parent = self.project_place_at(base, &sums::place_fields(place))?;
@@ -87,10 +100,7 @@ impl<'a> Checker<'a> {
                 let index = self.field_index(id, &name.value)?;
                 Ok(self.instance_fields(id)?[index])
             }
-            Expr::Group(inner) => {
-                self.group_syntax(place, inner)?;
-                self.place_declared_type(inner)
-            }
+            Expr::Group(inner) => self.place_declared_type(inner),
             _ => Err(SourceCheckError::Unsupported),
         }
     }

@@ -51,7 +51,7 @@ word_width() in 1 to 4:
     domain of Word is _lower to upper
     return bytes_for(upper)
 
-register_bits(name Text) in 8 to 64:
+register_bits(n in 0 to 255, name ref [Byte; n]) in 8 to 64:
     when name is
         'narrow' then 32
         else 64

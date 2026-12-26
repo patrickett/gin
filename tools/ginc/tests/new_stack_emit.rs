@@ -193,7 +193,6 @@ fn build_options_are_rejected_when_emitting_mlir() {
         &["--emit", "exe"],
         &["--profile", "release"],
         &["--target", "invalid-target"],
-        &["--no-cache"],
         &["--fast-llvm"],
     ];
     for options in options {
@@ -942,19 +941,10 @@ const SLOTTED_ARRAY: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    a
 
 const SLOTTED_RECORD: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    as_num(self) in 0 to 255: self\n#unrestricted\nWide has\n    a0 in 0 to 1000\n    a1 in 0 to 1000\n    a2 in 0 to 1000\n    a3 in 0 to 1000\n    a4 in 0 to 1000\n    a5 in 0 to 1000\n    a6 in 0 to 1000\n    a7 in 0 to 1000\n    a8 in 0 to 1000\n    a9 in 0 to 1000\n    a10 in 0 to 1000\n    a11 in 0 to 1000\n    a12 in 0 to 1000\n    a13 in 0 to 1000\n    a14 in 0 to 1000\n    a15 in 0 to 1000\n    a16 in 0 to 1000\n    a17 in 0 to 1000\n    a18 in 0 to 1000\n    a19 in 0 to 1000\n\nmake(x in 0 to 100) Wide: return Wide(a0: x + 0, a1: x + 1, a2: x + 2, a3: x + 3, a4: x + 4, a5: x + 5, a6: x + 6, a7: x + 7, a8: x + 8, a9: x + 9, a10: x + 10, a11: x + 11, a12: x + 12, a13: x + 13, a14: x + 14, a15: x + 15, a16: x + 16, a17: x + 17, a18: x + 18, a19: x + 19)\n\ntotal(w ref Wide) in 0 to 2000: return w.a0 + w.a19\n\nbump(w mut Wide):\n    w.a5 :: 7\n    return\n\n#entry\nmain(n in 0 to 9) in 0 to 255:\n    w: make(n * 10)\n    bump(w)\n    return (total(w) + w.a5 + w.a6) % 256\n";
 
-fn refused_to_build(source: &str) {
-    let directory = package(&[("main.gin", &support::exiting(source))]);
-    let output = exe_command(directory.path(), &directory.path().join("program"))
-        .output()
-        .unwrap();
-    assert!(!output.status.success(), "{output:?}");
-}
-
 /// An owned array of a known length lives in a stack slot and is passed by its address: made in
 /// `new` (whose slot ends with it, so it is copied into a slot of the caller's), written in place
-/// through a `mut` receiver, read back. Controls: an array made in a loop body (each pass would
-/// write over the last) and a sum that would carry one out are refused; an index past the length is
-/// unproved by the checker.
+/// through a `mut` receiver, read back, and made again in each pass of a loop. Control: an index past
+/// the length is unproved by the checker.
 #[test]
 fn an_owned_array_is_held_in_a_stack_slot_and_passed_by_its_address() {
     assert_eq!(exit_codes(SLOTTED_ARRAY, [2, 9]), [Some(42), Some(49)]);
@@ -962,7 +952,7 @@ fn an_owned_array_is_held_in_a_stack_slot_and_passed_by_its_address() {
         "#entry\n",
         "churn(n in 0 to 5):\n    for i in 1 to n do\n        c: Bag.new\n        c.release\n    return\n\n#entry\n",
     ).replace("    b.release\n    return v.as_num\n", "    churn(v.as_num % 6)\n    b.release\n    return v.as_num\n");
-    refused_to_build(&looped);
+    assert_eq!(exit_codes(&looped, [2, 9]), [Some(42), Some(49)]);
     let past = SLOTTED_ARRAY.replace(
         "get(self ref, index in 0 to 7)",
         "get(self ref, index in 0 to 8)",

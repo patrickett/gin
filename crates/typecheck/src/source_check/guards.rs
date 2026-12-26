@@ -106,6 +106,22 @@ pub(super) enum Operand {
     Range(Value, Value),
 }
 
+/// What a relation compares: two numbers, or two arrays of numbers, of which nothing is known.
+#[derive(Clone, Copy)]
+pub(super) enum Compared {
+    Numbers(Value, Operand),
+    Arrays,
+}
+
+impl Compared {
+    pub(super) fn possible(self, relation: Relation) -> bool {
+        match self {
+            Self::Numbers(left, right) => relation.possible(left, right),
+            Self::Arrays => true,
+        }
+    }
+}
+
 /// The right-hand side of a relation as written: an expression, or the domain after `is in`.
 #[derive(Clone, Copy)]
 pub(super) enum Side<'a> {
@@ -114,9 +130,9 @@ pub(super) enum Side<'a> {
 }
 
 impl<'a> Side<'a> {
-    pub(super) fn task(self) -> EvalTask<'a> {
+    fn task(self, checker: &Checker<'a>) -> EvalTask<'a> {
         match self {
-            Side::Expr(expression) => EvalTask::Expression(expression, None, false),
+            Side::Expr(expression) => checker.look(expression),
             Side::Domain(domain) => EvalTask::DomainBounds(domain),
         }
     }
@@ -136,7 +152,7 @@ impl<'a> Leaf<'a> {
     /// A sum or a difference compared here is related to its operands, so that what the
     /// comparison tells is a fact about them: after `when start + length <= top`, a claim
     /// `start + length <= top` is proved.
-    pub(super) fn operands(self, pending: &mut Vec<EvalTask<'a>>) {
+    pub(super) fn operands(self, checker: &Checker<'a>, pending: &mut Vec<EvalTask<'a>>) {
         let sum = |expression: &Expression| {
             matches!(&expression.value, Expr::Binary { operator, .. }
                 if matches!(operator.value, BinaryOperator::Add | BinaryOperator::Subtract))
@@ -145,8 +161,8 @@ impl<'a> Leaf<'a> {
         if related {
             pending.push(EvalTask::Relate(false));
         }
-        pending.push(self.right.task());
-        pending.push(EvalTask::Expression(self.left, None, false));
+        pending.push(self.right.task(checker));
+        pending.push(checker.look(self.left));
         if related {
             pending.push(EvalTask::Relate(true));
         }
@@ -269,13 +285,10 @@ impl<'a> Checker<'a> {
             self.charge(2)?;
             match &expression.value {
                 Expr::Group(inner) => {
-                    self.group_syntax(expression, inner)?;
                     pending.push(inner);
                 }
                 Expr::Unary { operator, operand } => {
-                    self.keyword(operator.span_id, "not")?;
-                    self.child(expression.span_id, operator.span_id)?;
-                    self.child(expression.span_id, operand.span_id)?;
+                    self.unary(operator, UnaryOperator::Not)?;
                     pending.push(operand);
                 }
                 Expr::Binary {
@@ -283,39 +296,91 @@ impl<'a> Checker<'a> {
                     operator,
                     right,
                 } => {
-                    self.child(expression.span_id, left.span_id)?;
-                    self.child(expression.span_id, operator.span_id)?;
-                    self.child(expression.span_id, right.span_id)?;
                     if matches!(operator.value, BinaryOperator::And | BinaryOperator::Or) {
-                        self.keyword(
-                            operator.span_id,
-                            if operator.value == BinaryOperator::And {
-                                "and"
-                            } else {
-                                "or"
-                            },
-                        )?;
                         pending.extend([right.as_ref(), left.as_ref()]);
                     }
                 }
-                Expr::IsTest(test) => {
-                    self.keyword(test.is_keyword, "is")?;
-                    self.child(expression.span_id, test.subject.span_id)?;
-                    self.child(expression.span_id, test.is_keyword)?;
-                    self.child(expression.span_id, test.pattern.span_id)?;
-                    if let MatchPattern::Domain {
-                        in_keyword, domain, ..
-                    } = &test.pattern.value
-                    {
-                        self.keyword(*in_keyword, "in")?;
-                        self.child(test.pattern.span_id, *in_keyword)?;
-                        self.child(test.pattern.span_id, domain.span_id)?;
-                    }
-                }
+                Expr::IsTest(_) => {}
                 _ => return Err(SourceCheckError::Unsupported),
             }
         }
         Ok(())
+    }
+
+    /// The two operands of `relation`, just evaluated.
+    pub(super) fn take_compared(
+        &mut self,
+        relation: Relation,
+        values: &mut Vec<Value>,
+    ) -> Result<Compared> {
+        if let [.., left, right] = values[..]
+            && self.is_number_array(left)
+            && self.is_number_array(right)
+        {
+            self.compare_arrays(relation, values)?;
+            return Ok(Compared::Arrays);
+        }
+        let right = self.pop_operand(relation, values)?;
+        let left = values.pop().ok_or(SourceCheckError::Malformed)?;
+        // An unrestricted domain compares as the number it holds.
+        let left = self.condition_number(left)?;
+        self.scalar(left)?;
+        Ok(Compared::Numbers(self.ensure_identity(left)?, right))
+    }
+
+    pub(super) fn assume_compared(&mut self, relation: Relation, compared: Compared) -> Result<()> {
+        match compared {
+            Compared::Numbers(left, right) => self.assume_relation(relation, left, right),
+            Compared::Arrays => Ok(()),
+        }
+    }
+
+    /// The task that evaluates something compared. An array in a place stays there: only what it
+    /// holds is read.
+    pub(super) fn look(&self, expression: &'a Expression) -> EvalTask<'a> {
+        if self.names_array(expression) {
+            EvalTask::Look(expression)
+        } else {
+            EvalTask::Expression(expression, None, false)
+        }
+    }
+
+    /// Whether `expression` is a local, or a field path of one, that holds an array. Uncharged: it
+    /// only looks at declared types.
+    fn names_array(&self, expression: &Expression) -> bool {
+        matches!(self.place_type(expression), Some(SourceType::Array { .. }))
+    }
+
+    fn place_type(&self, expression: &Expression) -> Option<SourceType> {
+        match &expression.value {
+            Expr::Group(inner) => self.place_type(inner),
+            Expr::Select(select) if select.length.is_none() => {
+                let SourceType::Array { id } = self.place_type(&select.base)? else {
+                    return None;
+                };
+                let instance = self.module.instances.get(id as usize)?;
+                instance.arguments.first().copied()
+            }
+            Expr::Name(name) => {
+                let local = self
+                    .proof
+                    .names
+                    .iter()
+                    .rev()
+                    .find(|(other, _)| *other == name);
+                local.map(|(_, value)| value.ty)
+            }
+            Expr::Member { base, name } => {
+                let SourceType::Aggregate { id } = self.place_type(base)? else {
+                    return None;
+                };
+                let schema = self.module.instances.get(id as usize)?.schema();
+                let fields = &self.module.layouts.get(schema)?.schema.fields;
+                let field = fields.iter().find(|field| field.name == name.value)?;
+                Some(field.ty)
+            }
+            _ => None,
+        }
     }
 
     /// Read the right operand of a relation from the value stack, ready to compare: a number
@@ -506,9 +571,6 @@ impl<'a> Checker<'a> {
         let leaf = leaves[stage.leaf];
         if !stage.visited {
             if stage.leaf == 0 {
-                self.keyword(when.when_keyword, "when")?;
-                self.child(span, when.condition.span_id)?;
-                self.child(span, when.then_block.span_id)?;
                 self.condition_syntax(&when.condition)?;
             }
             self.charge(2)?;
@@ -517,17 +579,13 @@ impl<'a> Checker<'a> {
                 visited: true,
             };
             pending.push(EvalTask::Guard(when, span, expected, base, visited));
-            leaf.operands(pending);
+            leaf.operands(self, pending);
             return Ok(());
         }
         let relation = leaf.relation;
-        let right = self.pop_operand(relation, values)?;
-        let left = values.pop().ok_or(SourceCheckError::Malformed)?;
-        let left = self.condition_number(left)?;
-        self.scalar(left)?;
-        let left = self.ensure_identity(left)?;
-        let holds = relation.possible(left, right);
-        let fails = relation.negate().possible(left, right);
+        let compared = self.take_compared(relation, values)?;
+        let holds = compared.possible(relation);
+        let fails = compared.possible(relation.negate());
         let mut paths = Vec::new();
         if holds {
             paths.push(true);
@@ -544,7 +602,7 @@ impl<'a> Checker<'a> {
             visited: false,
         };
         if paths[selected] {
-            self.assume_relation(relation, left, right)?;
+            self.assume_compared(relation, compared)?;
             match (connective, last) {
                 // `and`: the next comparison decides, and if it fails the rest of the body runs.
                 (Connective::And, false) => {
@@ -557,7 +615,6 @@ impl<'a> Checker<'a> {
                         pending.push(EvalTask::Returned);
                     }
                     self.statement_tasks(
-                        when.then_block.span_id,
                         &when.then_block.value.statements,
                         expected,
                         base,
@@ -566,7 +623,7 @@ impl<'a> Checker<'a> {
                 }
             }
         } else {
-            self.assume_relation(relation.negate(), left, right)?;
+            self.assume_compared(relation.negate(), compared)?;
             // `or`: this comparison failed, so the next one decides; `and` and the last `or`
             // comparison fall through to the rest of the body.
             if connective == Connective::Or && !last {

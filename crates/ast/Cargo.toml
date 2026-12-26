@@ -9,4 +9,5 @@ description = "Experimental source-only AST for Gin, developed alongside the exi
 workspace = true
 
 [dependencies]
+lexer = { workspace = true }
 span = { workspace = true }

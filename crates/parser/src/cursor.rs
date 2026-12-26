@@ -1,59 +1,11 @@
 use ast::{CommentKind, FileSymbols, FileSymbolsBuilder, Span, SpanId, SpanTable, Spanned};
 use diagnostic::code::{LexCode, SyntaxCode};
 use diagnostic::{Diagnostic, DiagnosticCode};
-use lexer::{Lexer, Token as RawToken, TokenKind as Token};
+use lexer::{FormatString, Lexer, Token as RawToken, TokenKind as Token};
 
 use crate::{ParseFailure, ParseLimit, ParseOptions};
 
 pub(crate) type ParseResult<T> = Result<T, ParseError>;
-
-/// The extent of a `"` string in the source: from the opening quote to just past the closing one
-/// (or to the end of the line when there is none), and what it holds.
-struct FormatString {
-    start: usize,
-    end: usize,
-    /// A `\(` opens an interpolation hole, which is not supported yet.
-    hole: bool,
-    closed: bool,
-}
-
-impl FormatString {
-    /// `\"` and `\\` are escapes and `\(` opens a hole; the text ends at the next `"` or at the
-    /// end of the line.
-    fn scan(source: &str, start: usize) -> Self {
-        let bytes = source.as_bytes();
-        let mut at = start + 1;
-        let mut hole = false;
-        while let Some(&byte) = bytes.get(at) {
-            match byte {
-                b'"' => {
-                    return Self {
-                        start,
-                        end: at + 1,
-                        hole,
-                        closed: true,
-                    };
-                }
-                b'\n' => break,
-                b'\\' => match bytes.get(at + 1) {
-                    Some(b'"' | b'\\') => at += 2,
-                    Some(b'(') => {
-                        hole = true;
-                        at += 2;
-                    }
-                    _ => at += 1,
-                },
-                _ => at += 1,
-            }
-        }
-        Self {
-            start,
-            end: at,
-            hole,
-            closed: false,
-        }
-    }
-}
 
 pub(crate) enum ParseError {
     Syntax(Diagnostic),
@@ -69,6 +21,7 @@ impl From<ParseFailure> for ParseError {
 pub(crate) struct Cursor<'source, 'cancel> {
     pub source: &'source str,
     pub tokens: Vec<Spanned<Token>>,
+    pub lexed: Vec<RawToken>,
     pub parenthesis_closes: Vec<Option<usize>>,
     pub statement_starts: Vec<bool>,
     pub position: usize,
@@ -119,6 +72,7 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
         let mut cursor = Self {
             source,
             tokens: Vec::new(),
+            lexed: Vec::new(),
             parenthesis_closes: Vec::new(),
             statement_starts: Vec::new(),
             position: 0,
@@ -148,9 +102,14 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
             if token.kind == Token::FormatStringDelim {
                 let string = FormatString::scan(source, token.span.to_range().start);
                 lexer.skip_to(string.end);
+                cursor.lexed.push(RawToken {
+                    kind: Token::String,
+                    span: Span::new(string.start, string.end),
+                });
                 cursor.finish_format_string(string)?;
                 continue;
             }
+            cursor.lexed.push(token);
             cursor.accept_raw_token(token)?;
         }
         unreachable!("the token budget either finishes or refuses the parse");
@@ -233,6 +192,16 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
         let normalized = crate::layout::normalize(self.source, raw, &mut self.spans, self.options)?;
         self.tokens = normalized.tokens;
         self.statement_starts = normalized.statement_starts;
+        for at in normalized.misaligned {
+            let span = self.spans.get(at);
+            self.record(
+                Diagnostic::new(
+                    DiagnosticCode::Lex(LexCode::MisalignedDedent),
+                    "line is dedented to a column no enclosing block starts at",
+                )
+                .at_span(span),
+            )?;
+        }
         self.parenthesis_closes = crate::layout::parenthesis_closes(
             &self.tokens,
             &self.statement_starts,
@@ -290,6 +259,11 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
     }
 
     pub fn error(&self, message: &str) -> ParseError {
+        let message = if self.current() == Some(Token::Underscore) {
+            "`_` is not a name: bind a name, or end a pattern with `...`"
+        } else {
+            message
+        };
         ParseError::Syntax(
             Diagnostic::new(SyntaxCode::UnexpectedToken, message).at_span(self.current_span()),
         )

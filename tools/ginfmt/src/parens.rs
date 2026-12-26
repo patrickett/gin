@@ -1,12 +1,14 @@
 //! Drops the `()` of a function with no parameters where `name:` declares the same function:
 //! a top-level function or a `has` method that has a `:` body.
 
-use ast::{Binding, BindingOperator, Item, SourceFile, TypeBody, TypeMember};
+use ast::{
+    Binding, BindingOperator, Edit, Item, SourceFile, SourceTokenKind, Span, TypeBody, TypeMember,
+};
 
 use crate::verify;
 
 /// Where the `()` of `binding` is written, when it can go.
-fn redundant(source: &str, file: &SourceFile, binding: &Binding) -> Option<(usize, usize)> {
+fn redundant(file: &SourceFile, binding: &Binding) -> Option<Span> {
     let parameters = binding.parameters.as_ref()?;
     let body = binding.value.as_ref()?;
     // Further results and alternatives are read only after a written parameter list.
@@ -18,13 +20,18 @@ fn redundant(source: &str, file: &SourceFile, binding: &Binding) -> Option<(usiz
         return None;
     }
     let span = file.span_table.get(parameters.span_id);
-    let inner = source[span.start()..span.end()]
-        .strip_prefix('(')?
-        .strip_suffix(')')?;
-    inner.trim().is_empty().then(|| (span.start(), span.end()))
+    let first = file
+        .tokens
+        .partition_point(|token| token.span.start() < span.start());
+    let written = file.tokens.get(first..first + 2)?;
+    let empty = written[0].kind == SourceTokenKind::ParenOpen
+        && written[1].kind == SourceTokenKind::ParenClose
+        && written[0].span.start() == span.start()
+        && written[1].span.end() == span.end();
+    empty.then_some(span)
 }
 
-fn candidates(source: &str, file: &SourceFile) -> Vec<(usize, usize)> {
+fn candidates(file: &SourceFile) -> Vec<Span> {
     let mut found = Vec::new();
     let mut unchecked = false;
     for item in &file.items {
@@ -34,14 +41,14 @@ fn candidates(source: &str, file: &SourceFile) -> Vec<(usize, usize)> {
             Item::Binding(binding) => {
                 // `#unchecked` marks only a function written with its parameter list.
                 if !std::mem::take(&mut unchecked) {
-                    found.extend(redundant(source, file, binding));
+                    found.extend(redundant(file, binding));
                 }
             }
             Item::Type(declaration) => {
                 if let TypeBody::Has(members) = &declaration.body.value {
                     for member in members {
                         if let TypeMember::Binding(method) = &member.value {
-                            found.extend(redundant(source, file, method));
+                            found.extend(redundant(file, method));
                         }
                     }
                 }
@@ -52,35 +59,50 @@ fn candidates(source: &str, file: &SourceFile) -> Vec<(usize, usize)> {
     found
 }
 
-/// The tree of `source`, with a missing parameter list and an empty one reading alike.
-fn shape(source: &str, file: &SourceFile) -> String {
-    let mut shape = verify::fingerprint(source, file).replace("( ) ", "");
+/// The tree of `file`, with a missing parameter list and an empty one reading alike.
+fn shape(file: &SourceFile) -> String {
+    let mut shape = verify::fingerprint(file).replace("( ) ", "");
     let empty = "parameters: Some(Spanned { value: [], span_id: «» })";
     shape = shape.replace(empty, "parameters: None");
     shape
 }
 
-fn without(source: &str, spans: &[(usize, usize)]) -> String {
-    let mut out = source.to_owned();
-    for &(start, end) in spans.iter().rev() {
-        // `f()in`: the name must not run into what follows. The printer settles the spacing.
-        let glued = !out[end..].starts_with([' ', '\n', ':']);
-        out.replace_range(start..end, if glued { " " } else { "" });
-    }
-    out
+/// The edits that remove `spans`. `f()in`: the name must not run into the token that follows
+/// without a blank, so that case leaves one; the printer settles the spacing.
+fn removals(file: &SourceFile, spans: &[Span]) -> Vec<Edit> {
+    spans
+        .iter()
+        .map(|span| {
+            let next = file
+                .tokens
+                .partition_point(|token| token.span.start() < span.end());
+            let glued = file.tokens.get(next).is_some_and(|token| {
+                token.span.start() == span.end()
+                    && !matches!(
+                        token.kind,
+                        SourceTokenKind::Newline | SourceTokenKind::Colon
+                    )
+            });
+            Edit {
+                span: *span,
+                text: if glued { " " } else { "" }.to_owned(),
+            }
+        })
+        .collect()
 }
 
-/// `source` without its redundant `()`. A removal that would change the tree is not made.
-pub(crate) fn strip(source: &str, file: &SourceFile) -> Option<(String, SourceFile)> {
-    let spans = candidates(source, file);
+/// `file` without its redundant `()`, with the text it is written as. A removal that would
+/// change the tree is not made.
+pub(crate) fn strip(file: &SourceFile) -> Option<(String, SourceFile)> {
+    let spans = candidates(file);
     if spans.is_empty() {
         return None;
     }
-    let before = shape(source, file);
-    let same = |spans: &[(usize, usize)]| {
-        let out = without(source, spans);
+    let before = shape(file);
+    let same = |spans: &[Span]| {
+        let out = file.edited(&removals(file, spans))?;
         let after = verify::parse_clean(&out).ok()?;
-        (shape(&out, &after) == before).then_some((out, after))
+        (shape(&after) == before).then_some((out, after))
     };
     if let Some(all) = same(&spans) {
         return Some(all);

@@ -109,7 +109,7 @@ impl Cursor<'_, '_> {
         assert!(start <= self.position);
         for token in &self.tokens[start..self.position] {
             self.options.checkpoint(self.spans.get(token.span_id))?;
-            if matches!(token.value, Token::Ref | Token::Mut | Token::Own) {
+            if matches!(token.value, Token::Ref | Token::Mut) {
                 return Err(ParseError::Syntax(
                     Diagnostic::new(
                         SyntaxCode::UnexpectedToken,

@@ -38,9 +38,7 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Unsupported);
         }
         let (root, fields) = indexed_root(&assign.place).ok_or(SourceCheckError::Malformed)?;
-        let position = self
-            .local_position(root)?
-            .ok_or(SourceCheckError::UnknownName)?;
+        let position = self.written_local(root)?;
         let held = self.proof.names[position].1;
         let exclusive = self.proof.assignable.contains(&root)
             || held
@@ -75,6 +73,17 @@ impl<'a> Checker<'a> {
                 return self.exact_element_write(assign, select, index.lower, root);
             }
         }
+        if self.is_row(&assign.place)? {
+            let row = self.project_place(&assign.place)?.ty;
+            if !self.is_plain_array(row) {
+                return Err(SourceCheckError::OverwriteLinear);
+            }
+            let value = self.evaluate(&assign.value, Some(row))?;
+            let value = self.view_as(value, row)?;
+            self.release(value)?;
+            self.record_write(root, fields)?;
+            return self.forget_array(&select.base);
+        }
         // The read proves the index and shows what is there.
         let old = self
             .evaluate(&assign.place, None)
@@ -92,11 +101,7 @@ impl<'a> Checker<'a> {
             self.obligate(owner);
         }
         self.record_write(root, fields)?;
-        let array = self.project_place(&select.base)?;
-        if let Some(owner) = array.owner {
-            self.forget_contents(owner);
-        }
-        Ok(())
+        self.forget_array(&select.base)
     }
 
     /// Write the slot `index` of a named array: the slot is refilled with the new value.
@@ -112,6 +117,7 @@ impl<'a> Checker<'a> {
         if index < I256::ZERO || index >= I256::from(extent) {
             return Err(SourceCheckError::Type);
         }
+        self.within_length(array, index)?;
         let slot = index.as_u32();
         let element = self.position_type(array.ty, slot)?;
         let value = self.evaluate(&assign.value, Some(element))?;
@@ -122,7 +128,7 @@ impl<'a> Checker<'a> {
         let old = self.array_child(array, slot)?;
         let taken = self.proof.owners[owner].owed.is_moved(slot);
         // A slot still holding a linear element would be overwritten, which drops it.
-        if !taken && self.holds_linear(old) {
+        if !taken && self.holds_linear(old) && !self.is_plain_array(element) {
             return Err(SourceCheckError::OverwriteLinear);
         }
         // The array owes the value from here, as one built around it does.

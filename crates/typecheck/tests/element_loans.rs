@@ -214,3 +214,21 @@ fn a_callee_that_writes_a_place_of_the_same_name_changes_nothing_here() {
         "g(t mut Token, u mut Token):\n    add(t, 3)\n    add(u, renew(t))\n    add(t, renew(u))\n",
     ]);
 }
+
+/// A row of an array of arrays is lent as a place too, and a call may not change it early.
+#[test]
+fn a_row_lent_to_a_call_is_not_changed_by_a_later_argument() {
+    let rows = |body: &str| {
+        format!(
+            "fill(row mut [0 to 9; 2]) in 0 to 9:\n    row.[0] :: 5\n    1\n\nput(row mut [0 to 9; 2], n in 0 to 9):\n    row.[1] :: n\n\ng(grid mut [[0 to 9; 2]; 2], i in 0 to 1):\n    {body}\n"
+        )
+    };
+    accepted(&[&rows("put(grid.[0], 3)")]);
+    refused(
+        &[
+            &rows("put(grid.[0], fill(grid.[0]))"),
+            &rows("put(grid.[0], fill(grid.[i]))"),
+        ],
+        SourceCheckError::BorrowConflict,
+    );
+}

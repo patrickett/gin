@@ -36,12 +36,6 @@ impl<'a> Checker<'a> {
         }
         let place = assign::split_place(&test.subject).is_some();
         if !visited {
-            self.child(expression.span_id, case.condition.span_id)?;
-            self.child(expression.span_id, case.then_branch.span_id)?;
-            self.child(expression.span_id, case.else_branch.span_id)?;
-            self.token(case.when_keyword, "when")?;
-            self.token(case.then_keyword, "then")?;
-            self.token(case.else_keyword, "else")?;
             self.condition_syntax(&case.condition)?;
             self.charge(3)?;
             pending.push(EvalTask::Expression(expression, expected, true));
@@ -64,7 +58,7 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Type);
         };
         let schema = self.module.instances[id as usize].schema();
-        let named = self.pattern_case(pattern, test.pattern.span_id, &variants, subject.sum)?;
+        let named = self.pattern_case(pattern, &variants, subject.sum)?;
         let matched = named == subject.ty;
         if matched != negated {
             // The `then` branch. A matching pattern consumes the subject and binds its fields.
@@ -80,7 +74,7 @@ impl<'a> Checker<'a> {
                 self.charge_product(self.proof.names.len(), hidden.len() + 1)?;
                 self.proof.names.retain(|(name, _)| !hidden.contains(name));
                 let linear = self.holds_linear(subject);
-                self.bind_pattern(pattern, test.pattern.span_id, subject)?;
+                self.bind_pattern(pattern, subject)?;
                 let narrowing = self.narrows(pattern, schema);
                 if narrowing
                     && let Expr::Name(name) = &test.subject.value

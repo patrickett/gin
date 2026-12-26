@@ -214,14 +214,14 @@ fn dropping_the_view_ends_the_loan() {
 /// may be moved straight after, for a `ref` and a `mut` field alike. Before that it is still lent.
 #[test]
 fn a_borrow_dropped_where_a_view_is_taken_apart_ends_its_loan() {
-    accepts(&go_held("v: View(data: c, n: 1)\nv is View(_, n)\n"));
-    accepts(&go_held("v := View(data: c, n: 1)\nv is (_, n)\n"));
-    accepts(&go_held("v: MutView(data: c)\nv is MutView(_)\n"));
+    accepts(&go_held("v: View(data: c, n: 1)\nv is View(n, ...)\n"));
+    accepts(&go_held("v := View(data: c, n: 1)\nv is (n, ...)\n"));
+    accepts(&go_held("v: MutView(data: c)\nv is MutView(...)\n"));
     accepts(&go_held(
-        "v: MutView(data: c)\nv.data.x :: 1\nv is MutView(_)\npoke(c)\n",
+        "v: MutView(data: c)\nv.data.x :: 1\nv is MutView(...)\npoke(c)\n",
     ));
     rejects(
-        &go_held("v: View(data: c, n: 1)\neat(c)\nv is View(_, n)\n"),
+        &go_held("v: View(data: c, n: 1)\neat(c)\nv is View(n, ...)\n"),
         SourceCheckError::BorrowConflict,
     );
 }

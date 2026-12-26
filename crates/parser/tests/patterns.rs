@@ -249,27 +249,28 @@ fn pattern_values_obey_expression_depth_budgets() {
     ));
 }
 
-/// `_` is a binder that discards its field; it is an ordinary name token to the parser and
-/// the checker gives it meaning, so any number may appear in one pattern.
+/// `...` ends a pattern, and is recorded beside the binders rather than as one of them.
 #[test]
-fn a_wildcard_is_a_binder_that_discards() {
-    let source = "main:\n    pair is Pair(_, _)\n    return 0\n";
+fn a_rest_marker_ends_a_pattern() {
+    let source = "main:\n    pair is Pair(left, ...)\n    return 0\n";
     let file = parser::parse_strict(source).unwrap();
     let Statement::Destructure(pattern) = &body(&file).statements[0].value else {
         panic!("destructure")
     };
-    let binders = &pattern
+    let fields = pattern
         .pattern
         .value
         .case()
         .unwrap()
         .fields
         .as_ref()
-        .unwrap()
-        .binders
-        .value;
-    assert_eq!(binders.len(), 2);
-    assert!(binders.iter().all(|binder| binder.value == "_"));
+        .unwrap();
+    assert_eq!(fields.binders.value.len(), 1);
+    assert!(fields.rest.is_some());
+    for refused in ["Pair(..., left)", "Pair(left, _)"] {
+        let source = format!("main:\n    pair is {refused}\n    return 0\n");
+        assert!(parser::parse_strict(&source).is_err(), "{refused}");
+    }
 }
 
 #[test]

@@ -2,7 +2,9 @@
 //! the checker (`#size`, `#alignment`, the checked aggregates and functions) or from what the
 //! compiler lowers by (`analysis::layouts`); nothing is derived a second time. What is not computable yet is a typed "not available because" reason, as in `eval`.
 
+use crate::check::signature;
 use std::collections::BTreeMap;
+use typecheck::show_type;
 
 use interpreter::{Interpreter, Program};
 use serde_json::{Value as Json, json};
@@ -11,7 +13,7 @@ use typecheck::{
     CheckedSourceModule, DomainClaim, SourceType,
 };
 
-use crate::check::{Checked, show_type};
+use crate::check::Checked;
 use crate::image::Image;
 use crate::session::value_json;
 use crate::source::Decl;
@@ -145,10 +147,7 @@ pub fn inspect(checked: &Checked, name: &str) -> Json {
         names: &[],
         roots: &[],
         dependencies: &[],
-        limits: typecheck::Limits {
-            target: package::host_target(),
-            ..typecheck::Limits::default()
-        },
+        limits: package::file_limits(package::host_target()),
     };
     inspect_module(module, &checked.decls, &scope, name)
 }
@@ -284,21 +283,6 @@ fn type_json(ctx: &Ctx<'_>, schema: usize, applied: Option<&str>) -> Json {
         "origin": module.layout_home(schema),
         "layout": layout,
     })
-}
-
-fn signature(file: &typecheck::CheckedSourceFile, index: usize) -> String {
-    let f = &file.functions[index];
-    let params = f
-        .parameters
-        .iter()
-        .map(|t| show_type(file, *t, &f.type_parameters))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "{}({params}) -> {}",
-        f.name,
-        show_type(file, f.result, &f.type_parameters)
-    )
 }
 
 /// The lowering's register layout of the type written `text`. The session's own checked file

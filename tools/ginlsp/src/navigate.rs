@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use ast::SourceFile;
 use lsp_types::{Location, SymbolInformation, Url};
 
-use crate::analysis::{canonical, package_root};
+use crate::analysis::canonical;
 use crate::position::LineIndex;
 use crate::symbols::{declared, imports};
 
@@ -24,15 +24,7 @@ fn parse(text: &str) -> Option<SourceFile> {
 
 /// The immediate `.gin` files of `dir`, sorted: the files of one folder module.
 pub fn module_files(dir: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "gin") && p.is_file())
-        .collect();
-    files.sort();
-    files
+    package::source_files(dir).unwrap_or_default()
 }
 
 fn location_in(path: &Path, text: &str, start: usize, end: usize) -> Option<Location> {
@@ -66,7 +58,7 @@ fn find_in_module(
 /// The folder a package's name stands for, from the package `from` is in: its own root, or
 /// a dependency's.
 fn package_dir(from: &Path, head: &str) -> Option<PathBuf> {
-    let root = package_root(&canonical(from))?;
+    let root = flask::FlaskConfig::package_root(&canonical(from))?;
     let package = package::Package::open(&root).ok()?;
     if head == package.name() {
         return Some(package.root().to_owned());
@@ -89,8 +81,14 @@ fn module_dir<S: AsRef<str>>(from: &Path, module: &[S]) -> Option<PathBuf> {
 
 /// Where the path into a package at `offset` leads, `lib.util.five` or `app.math`: the
 /// declaration it names, a file of this module, or the first file of a module.
-fn path_definition(path: &Path, text: &str, offset: usize, read: Read<'_>) -> Option<Location> {
-    let names = crate::paths::written_path(text, offset)?;
+fn path_definition(
+    path: &Path,
+    file: &SourceFile,
+    offset: usize,
+    read: Read<'_>,
+) -> Option<Location> {
+    let names = crate::paths::written_path(file, offset)?;
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let (head, rest) = names.split_first()?;
     let mut dir = package_dir(path, head)?;
     let mut taken = 0;
@@ -126,12 +124,12 @@ fn path_definition(path: &Path, text: &str, offset: usize, read: Read<'_>) -> Op
 /// The declaration of the name at `offset` in `path`'s text: in the same file, in the other files
 /// of its module, through a `use` of its module, or by its path; a parameter or local first.
 pub fn definition(path: &Path, text: &str, offset: usize, read: Read<'_>) -> Option<Location> {
-    if let Some(found) = path_definition(path, text, offset, read) {
+    let file = parse(text)?;
+    if let Some(found) = path_definition(path, &file, offset, read) {
         return Some(found);
     }
-    let (start, end) = crate::hover::word_at(text, offset)?;
-    let word = &text[start..end];
-    let file = parse(text)?;
+    let word = crate::at::named_at(&file, offset)?.name;
+    let word = word.as_str();
     let decls = ginterpreter::source::declarations(&file);
     if let Some((_, params, locals)) = crate::hover::enclosing_scope(&decls, offset) {
         let local = crate::hover::local_before(locals, word, offset).map(|l| l.at);
@@ -173,7 +171,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
             return;
         }
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if name.starts_with('.') || name == "target" || name == "node_modules" {
+        if name.starts_with('.') || name == "node_modules" {
             continue;
         }
         if path.is_dir() {

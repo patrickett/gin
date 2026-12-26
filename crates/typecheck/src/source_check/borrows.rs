@@ -54,6 +54,14 @@ impl<'a> Checker<'a> {
         if select.length.is_some() || !self.is_place(&select.base)? {
             return Ok(None);
         }
+        // An array an element was moved out of is one held here, not memory at an address.
+        if let Expr::Name(name) = &select.base.value
+            && let Some(index) = self.local_position(name)?
+            && let Some(owner) = self.proof.names[index].1.owner
+            && !self.proof.owners[owner].owed.moved.is_empty()
+        {
+            return Ok(None);
+        }
         let view = self.project_place(&select.base)?;
         let raw = view
             .borrow
@@ -71,12 +79,6 @@ impl<'a> Checker<'a> {
         let Expr::Select(select) = &place.value else {
             return Err(SourceCheckError::Malformed);
         };
-        self.child(place.span_id, select.base.span_id)?;
-        self.child(place.span_id, select.index.span_id)?;
-        for (span, token) in [(select.dot, "."), (select.open, "["), (select.close, "]")] {
-            self.child(place.span_id, span)?;
-            self.token(span, token)?;
-        }
         let index = self.expression(&select.index)?;
         let index = self.domain_number(index)?;
         let index = self.scalar_facts(index)?;
@@ -124,22 +126,5 @@ impl<'a> Checker<'a> {
             self.proof.owners[owner].owed.drained = true;
         }
         Ok(value)
-    }
-
-    /// `#target`: the triple the program is compiled for, as a text.
-    pub(super) fn target_value(&mut self, expression: &'a Expression) -> Result<Value> {
-        let Expr::Query { hash, name } = &expression.value else {
-            return Err(SourceCheckError::Malformed);
-        };
-        self.child(expression.span_id, *hash)?;
-        self.child(expression.span_id, name.span_id)?;
-        self.token(*hash, "#")?;
-        self.name(name)?;
-        self.charge(self.target.len() + 1)?;
-        // As a text literal: its byte length travels with it.
-        let mut text = self.fresh_value(SourceType::Text)?;
-        let length = I256::from(self.target.len() as u64);
-        (text.lower, text.upper, text.integer_domain) = (length, length, Some((length, length)));
-        Ok(text)
     }
 }

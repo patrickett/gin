@@ -650,7 +650,7 @@ impl Cursor<'_, '_> {
         {
             return self.parse_unary_prefix(frame);
         }
-        if type_prefixes && matches!(self.current(), Some(Token::Ref | Token::Mut | Token::Own)) {
+        if type_prefixes && matches!(self.current(), Some(Token::Ref | Token::Mut)) {
             return self.parse_type_prefix(frame);
         }
         if values && matches!(self.current(), Some(Token::Ref | Token::Mut)) {
@@ -1017,9 +1017,7 @@ impl Cursor<'_, '_> {
             && matches!(&frame.kind, FrameKind::Call { .. })
             && matches!(self.current(), Some(Token::Id))
             && match self.peek(1) {
-                Some(Token::Tag | Token::Ref | Token::Mut | Token::Own | Token::BracketOpen) => {
-                    true
-                }
+                Some(Token::Tag | Token::Ref | Token::Mut | Token::BracketOpen) => true,
                 Some(Token::Id | Token::In) => in_type,
                 _ => false,
             }
@@ -1035,14 +1033,18 @@ impl Cursor<'_, '_> {
         Ok(false)
     }
 
+    pub(crate) fn current_spelling(&self) -> String {
+        self.current_span().extract(self.source).to_owned()
+    }
+
     fn parse_atom(&mut self) -> ParseResult<Value> {
         let expression = match self.current() {
             Some(Token::Id | Token::Tag | Token::SelfInstance | Token::SelfTag) => {
-                Expr::Name(self.current_span().extract(self.source).to_owned())
+                Expr::Name(self.current_spelling())
             }
-            Some(Token::Int) => Expr::Literal(LiteralKind::Integer),
-            Some(Token::Float) => Expr::Literal(LiteralKind::Float),
-            Some(Token::String) => Expr::Literal(LiteralKind::String),
+            Some(Token::Int) => Expr::Literal(LiteralKind::Integer, self.current_spelling()),
+            Some(Token::Float) => Expr::Literal(LiteralKind::Float, self.current_spelling()),
+            Some(Token::String) => Expr::Literal(LiteralKind::String, self.current_spelling()),
             None
             | Some(
                 Token::Newline

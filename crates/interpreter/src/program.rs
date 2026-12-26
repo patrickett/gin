@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use typecheck::{CheckedSourceModule, Limits, SourceCheckFailure, check_module};
+use typecheck::{CheckedSourceModule, SourceCheckFailure, check_module};
 
 use crate::{Tag, Value};
 
@@ -34,8 +34,13 @@ impl Program {
         let file = parser::parse_strict(text).map_err(|diagnostics| {
             LoadError::Syntax(diagnostics.iter().map(|d| d.message.clone()).collect())
         })?;
-        let module = check_module("main", &file, &[], Limits::default())
-            .map_err(|error| LoadError::Check(error.into()))?;
+        let module = check_module(
+            "main",
+            &file,
+            &[],
+            package::file_limits(package::host_target()),
+        )
+        .map_err(|error| LoadError::Check(error.into()))?;
         Ok(Self {
             modules: vec![module],
         })
@@ -59,7 +64,10 @@ impl Program {
         let package =
             package::Package::open(root).map_err(|e| LoadError::Package(e.to_string()))?;
         let checked = package
-            .check(package::GraphLimits::default(), Limits::default())
+            .check(
+                package::GraphLimits::default(),
+                package::package_limits(package.target_triple()),
+            )
             .map_err(|e| LoadError::Package(e.to_string()))?;
         Ok(Self {
             modules: checked.capsules,

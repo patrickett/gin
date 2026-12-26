@@ -107,14 +107,36 @@ impl<'a> Checker<'a> {
         holding.reach([value].iter(), &mut self.remaining)
     }
 
+    /// What the values of the expression being checked hold before any name does.
+    pub(super) fn held_unnamed(&mut self) -> Result<Held> {
+        let holding = Holding {
+            owners: &self.proof.owners,
+            through: |_| false,
+        };
+        holding.reach(self.proof.unnamed.iter(), &mut self.remaining)
+    }
+
     /// What the locals still available hold.
+    pub(super) fn held_by_names(&mut self) -> Result<Held> {
+        self.held_with(&[])
+    }
+
+    /// What is held at all: by the locals still available and by values with no name yet.
     pub(super) fn held_now(&mut self) -> Result<Held> {
+        let unnamed = std::mem::take(&mut self.proof.unnamed);
+        let held = self.held_with(&unnamed);
+        self.proof.unnamed = unnamed;
+        held
+    }
+
+    fn held_with(&mut self, unnamed: &[Value]) -> Result<Held> {
         self.charge(self.proof.names.len() + 1)?;
         let holding = Holding {
             owners: &self.proof.owners,
             through: |_| false,
         };
         let locals = self.proof.names.iter().map(|(_, value)| value);
-        holding.reach(locals.filter(|value| value.available), &mut self.remaining)
+        let holders = locals.filter(|value| value.available).chain(unnamed);
+        holding.reach(holders, &mut self.remaining)
     }
 }

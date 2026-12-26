@@ -86,18 +86,7 @@ impl CheckedArithmetic {
 
     /// The source spelling of the operator.
     pub fn symbol(self) -> &'static str {
-        match self {
-            Self::Add => "+",
-            Self::Subtract => "-",
-            Self::Multiply => "*",
-            Self::Divide => "/",
-            Self::Remainder => "%",
-            Self::BitAnd => "&",
-            Self::BitOr => "|",
-            Self::BitXor => "^",
-            Self::ShiftLeft => "<<",
-            Self::ShiftRight => ">>",
-        }
+        self.binary().symbol()
     }
 
     /// The source operator, which [`eval::exact_binary`] defines.
@@ -309,8 +298,6 @@ pub enum CheckedSourceBodyKind {
     Parameter { index: u32 },
     /// A checked non-negative integer literal.
     Integer(I256),
-    /// A string literal, or the text a fold produced. Compile-time only.
-    Text(String),
     /// The unit value.
     Unit,
     /// An explicit `#todo` hole standing for a value of this node's type. Running it is an
@@ -446,12 +433,16 @@ pub enum CheckedSourceBodyKind {
     RepeatSized { element: u32, generic: u32 },
     /// `[a, b, c]`: an owned array of these elements, in order, each of the element type.
     ArrayLiteral { elements: Vec<u32> },
-    /// 1 when the texts `left` and `right` are the same, else 0. Text exists only while
-    /// compiling, so this is decided there; lowering has no form for it.
-    TextEqual { left: u32, right: u32 },
-    /// A text literal used at run time as an array of exactly its bytes (`[Byte; 14]`), which
-    /// lowering places in a read-only global of the program and passes as their address.
-    TextBytes { text: String },
+    /// An array of numbers all known while compiling, kept in read-only memory and only read:
+    /// a constant or a text where it is lent.
+    StaticArray { elements: Vec<u32> },
+    /// 1 when the arrays of numbers `left` and `right` are as long as each other and hold the same
+    /// numbers, else 0. `lengths` are the nodes of how long each is.
+    ArraysEqual {
+        left: u32,
+        right: u32,
+        lengths: [u32; 2],
+    },
     /// `#size(T)` (or `#alignment(T)` when `alignment`) of a type that depends on a type
     /// parameter: a number only once the instance is made, when lowering replaces it by one.
     Layout {
@@ -495,7 +486,55 @@ fn push(
 
 /// Names bound by locals and destructuring in the body being recorded, innermost last,
 /// each to the node holding its value.
-type Scope<'a> = Vec<(&'a str, u32)>;
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct Scope<'a> {
+    entries: Vec<(&'a str, u32)>,
+    /// Where each name is bound, the innermost last.
+    positions: std::collections::HashMap<&'a str, Vec<usize>>,
+}
+
+impl<'a> Scope<'a> {
+    fn push(&mut self, entry: (&'a str, u32)) {
+        self.positions
+            .entry(entry.0)
+            .or_default()
+            .push(self.entries.len());
+        self.entries.push(entry);
+    }
+
+    fn truncate(&mut self, length: usize) {
+        while self.entries.len() > length {
+            let (name, _) = self.entries.pop().expect("longer than the new length");
+            let bound = self.positions.get_mut(name).expect("indexed when pushed");
+            bound.pop();
+            if bound.is_empty() {
+                self.positions.remove(name);
+            }
+        }
+    }
+
+    /// The innermost binding of `name`.
+    fn position(&self, name: &str) -> Option<usize> {
+        self.positions.get(name)?.last().copied()
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        self.positions.contains_key(name)
+    }
+
+    /// Point the binding at `index` to another node. Its name stays.
+    fn set_node(&mut self, index: usize, node: u32) {
+        self.entries[index].1 = node;
+    }
+}
+
+impl<'a> std::ops::Deref for Scope<'a> {
+    type Target = [(&'a str, u32)];
+
+    fn deref(&self) -> &Self::Target {
+        &self.entries
+    }
+}
 
 /// Scope entries holding an ElementBorrow denote its place. A use reads it anew; a copy
 /// (a local of a type written without a loan) wraps the read in a value node, so the local
@@ -519,7 +558,6 @@ fn constant(arena: &[CheckedSourceBodyExpr], id: u32) -> Option<eval::Evaluated>
     match &arena[id as usize].kind {
         CheckedSourceBodyKind::Integer(value) => Some(eval::Evaluated::Integer(*value)),
         CheckedSourceBodyKind::Widen { operand } => constant(arena, *operand),
-        CheckedSourceBodyKind::Text(text) => Some(eval::Evaluated::Text(text.clone())),
         CheckedSourceBodyKind::Construct { schema, fields } => fields
             .iter()
             .map(|field| constant(arena, *field))
@@ -528,6 +566,46 @@ fn constant(arena: &[CheckedSourceBodyExpr], id: u32) -> Option<eval::Evaluated>
                 schema: *schema,
                 fields,
             }),
+        // Only what never changes: an owned array may be written before it is read.
+        CheckedSourceBodyKind::StaticArray { elements } => elements
+            .iter()
+            .map(|element| constant(arena, *element))
+            .collect::<Option<Vec<_>>>()
+            .map(eval::Evaluated::Array),
+        _ => None,
+    }
+}
+
+/// The numbers `id` is made of, in order, when every one is known while compiling.
+pub fn constant_numbers(
+    arena: &[CheckedSourceBodyExpr],
+    id: u32,
+    numbers: &mut Vec<I256>,
+) -> Option<()> {
+    match &arena.get(id as usize)?.kind {
+        CheckedSourceBodyKind::Integer(value) => numbers.push(*value),
+        CheckedSourceBodyKind::Widen { operand } => constant_numbers(arena, *operand, numbers)?,
+        CheckedSourceBodyKind::Construct { fields, .. } => {
+            for field in fields {
+                constant_numbers(arena, *field, numbers)?;
+            }
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
+/// The numbers of the array `id`, when it is kept in read-only memory.
+fn known_numbers(arena: &[CheckedSourceBodyExpr], id: u32) -> Option<Vec<I256>> {
+    match &arena[id as usize].kind {
+        CheckedSourceBodyKind::Widen { operand } => known_numbers(arena, *operand),
+        CheckedSourceBodyKind::StaticArray { elements } => {
+            let mut numbers = Vec::with_capacity(elements.len());
+            for element in elements {
+                constant_numbers(arena, *element, &mut numbers)?;
+            }
+            Some(numbers)
+        }
         _ => None,
     }
 }
@@ -659,6 +737,9 @@ impl eval::BodyResolver for TableBodies<'_> {
             .map_or("", |function| &function.signature.name)
     }
 }
+
+/// The most elements a row moved or copied one by one may have.
+const COPIED_ROW_MAX: u32 = 4096;
 
 fn push_integer(arena: &mut Vec<CheckedSourceBodyExpr>, span: SpanId, value: I256) -> u32 {
     let ty = SourceType::Integer {
@@ -889,7 +970,7 @@ impl<'a> Checker<'a> {
             _ => &body.expression,
         };
         let mut expressions = Vec::new();
-        let mut scope = Vec::new();
+        let mut scope = Scope::default();
         self.recording_effects = false;
         self.recording_decline = None;
         self.recording_at = None;
@@ -956,20 +1037,28 @@ impl<'a> Checker<'a> {
             self.recording_mutated.push(name);
             self.recording_output_types.push(ty);
         }
-        let root = match self.recording_result {
-            Some(result)
-                if self.proof.result_borrow.is_some()
-                    && !matches!(result, SourceType::Array { .. })
-                    && !matches!(written.value, Expr::Block(_)) =>
-            {
-                self.record_lent(written, parameter_count, 0, &mut expressions, &mut scope)?
+        let block = matches!(written.value, Expr::Block(_));
+        let root = if !block && !self.recording_mutated.is_empty() {
+            // A value written straight as the body also hands back the `mut` parameters.
+            self.record_only_exit(written, parameter_count, &mut expressions, &mut scope)?
+        } else {
+            let root = match self.recording_result {
+                Some(result)
+                    if self.proof.result_borrow.is_some()
+                        && !matches!(result, SourceType::Array { .. })
+                        && !block =>
+                {
+                    self.record_lent(written, parameter_count, 0, &mut expressions, &mut scope)?
+                }
+                _ => self.record_expr(written, parameter_count, 0, &mut expressions, &mut scope)?,
+            };
+            // A value written straight as the body is returned, so it converts like a return.
+            match self.recording_result {
+                Some(result) if !block => {
+                    self.record_result(written, root, result, &mut expressions)?
+                }
+                _ => root,
             }
-            _ => self.record_expr(written, parameter_count, 0, &mut expressions, &mut scope)?,
-        };
-        // A value written straight as the body is returned, so it converts like a return.
-        let root = match (&written.value, self.recording_result) {
-            (Expr::Block(_), _) | (_, None) => root,
-            (_, Some(result)) => self.record_result(written, root, result, &mut expressions)?,
         };
         let outputs = match self.recording_outputs.take() {
             Some(outputs) => outputs,
@@ -1026,7 +1115,7 @@ impl<'a> Checker<'a> {
         at: SpanId,
     ) -> BodyDecline {
         let span = self.span_of(at);
-        let located = !span.is_empty() && self.text_of(at).is_some();
+        let located = self.is_located(at);
         BodyDecline {
             kind,
             construct: construct.into(),
@@ -1136,25 +1225,11 @@ impl<'a> Checker<'a> {
             // of its first element, so the read is a typed load at `i`. The bound is the
             // checker's claim, as for `load`. An array held inline is not an address: declined.
             Expr::Select(select) if select.length.is_none() => {
-                let base =
-                    self.record_expr(&select.base, parameter_count, depth + 1, arena, scope)?;
-                let SourceType::Array { id } = arena[base as usize].ty else {
-                    return None;
-                };
-                let instance = self.module.instances.get(id as usize)?;
-                // A borrowed array, or an owned one of a length known now or once the instance
-                // is made (held at an address too).
-                if !matches!(
-                    instance.head,
-                    CheckedSourceInstanceHead::Slice
-                        | CheckedSourceInstanceHead::Array { .. }
-                        | CheckedSourceInstanceHead::Sized
-                ) {
-                    return None;
+                let (base, index, element) =
+                    self.record_element(select, parameter_count, depth, arena, scope)?;
+                if matches!(element, SourceType::Array { .. }) {
+                    return self.record_row(span, (base, index), element, arena);
                 }
-                let element = *instance.arguments.first()?;
-                let index =
-                    self.record_expr(&select.index, parameter_count, depth + 1, arena, scope)?;
                 Some(push(
                     arena,
                     span,
@@ -1169,6 +1244,7 @@ impl<'a> Checker<'a> {
             Expr::Select(select) if select.length.is_some() => {
                 let base =
                     self.record_expr(&select.base, parameter_count, depth + 1, arena, scope)?;
+                self.lend_static(&select.base, base, arena, scope)?;
                 let ty = arena[base as usize].ty;
                 let SourceType::Array { id } = ty else {
                     return None;
@@ -1235,8 +1311,8 @@ impl<'a> Checker<'a> {
                 }
                 // A variant with no payload that the checker built over type arguments: its type
                 // says which of the several variants of that name it is.
-                if !scope.iter().any(|(local, _)| local == name)
-                    && !self.proof.names.contains(name)
+                if !self.proof.names.contains(name)
+                    && !scope.contains(name)
                     && let Some(schema) = self.variant_built_here(expression, name)
                     && self.module.layouts[schema].schema.fields.is_empty()
                 {
@@ -1303,7 +1379,7 @@ impl<'a> Checker<'a> {
             }
             // `level.value` on a union whose variants have values (see `sums.rs`).
             Expr::Member { base, name }
-                if name.value == "value" && self.discriminant_union(base).is_some() =>
+                if name.value == "value" && self.recorded_union(base, arena, scope).is_some() =>
             {
                 self.record_discriminant(span, base, parameter_count, depth, arena, scope)
             }
@@ -1558,7 +1634,7 @@ impl<'a> Checker<'a> {
             }
             Expr::Member { base, name }
                 if matches!(&base.value, Expr::Name(union)
-                    if !scope.iter().any(|(local, _)| *local == union)
+                    if !scope.contains(union)
                         && !self.proof.names.contains(union)
                         && self.recorded_qualified_variant(union, &name.value).is_some()) =>
             {
@@ -1640,7 +1716,11 @@ impl<'a> Checker<'a> {
                 scope,
             ),
             // `[value; n]` with a known `n`: an owned array of copies of an unrestricted element.
-            Expr::Array(array) if array.elements.len() == 1 => {
+            Expr::Array(array)
+                if array.elements.len() == 1
+                    && (array.length.is_some() || self.info_of(span).is_none()) =>
+            {
+                let made = arena.len();
                 let element =
                     self.record_expr(&array.elements[0], parameter_count, depth + 1, arena, scope)?;
                 // As long as a number parameter: the checker said which.
@@ -1673,8 +1753,31 @@ impl<'a> Checker<'a> {
                     }
                     None => 1,
                 };
-                let element_ty = arena[element as usize].ty;
-                let ty = self.array_type(element_ty, count).ok()?;
+                // The element type the checker settled, else that of the value repeated.
+                let settled = self.info_of(span).map(|info| info.result);
+                let (element, ty) = match settled {
+                    Some(ty @ SourceType::Array { id }) => {
+                        let element_ty = *self.module.instances[id as usize].arguments.first()?;
+                        let written = array.elements[0].span_id;
+                        (self.coerce(element, element_ty, written, arena)?, ty)
+                    }
+                    _ => {
+                        let element_ty = arena[element as usize].ty;
+                        (element, self.array_type(element_ty, count).ok()?)
+                    }
+                };
+                let (element, count) =
+                    match (&arena[element as usize].ty, &arena[element as usize].kind) {
+                        (
+                            SourceType::Array { .. },
+                            CheckedSourceBodyKind::RepeatArray {
+                                element: value,
+                                count: row,
+                            },
+                        ) if element as usize >= made => (*value, count.checked_mul(*row)?),
+                        (SourceType::Array { .. }, _) => return None,
+                        _ => (element, count),
+                    };
                 Some(push(
                     arena,
                     span,
@@ -1685,7 +1788,7 @@ impl<'a> Checker<'a> {
             // `[a, b, c]`: each element converted to the element type the checker settled.
             Expr::Array(array)
                 if array.length.is_none()
-                    && array.elements.len() > 1
+                    && !array.elements.is_empty()
                     && array.labels.iter().all(Option::is_none) =>
             {
                 let ty = self.info_of(span)?.result;
@@ -1695,9 +1798,11 @@ impl<'a> Checker<'a> {
                 let element_ty = *self.module.instances[id as usize].arguments.first()?;
                 let mut elements = Vec::with_capacity(array.elements.len());
                 for element in &array.elements {
+                    let made = arena.len();
                     let node =
                         self.record_expr(element, parameter_count, depth + 1, arena, scope)?;
-                    elements.push(self.coerce(node, element_ty, element.span_id, arena)?);
+                    let node = self.coerce(node, element_ty, element.span_id, arena)?;
+                    self.push_flat(node, made, element.span_id, arena, &mut elements)?;
                 }
                 Some(push(
                     arena,
@@ -1706,15 +1811,8 @@ impl<'a> Checker<'a> {
                     CheckedSourceBodyKind::ArrayLiteral { elements },
                 ))
             }
-            // `#target`: the triple the program is compiled for, as its literal.
-            Expr::Query { name, .. } if name.value == "target" => Some(push(
-                arena,
-                span,
-                SourceType::Text,
-                CheckedSourceBodyKind::Text(self.target.clone()),
-            )),
             // A text where the checker found one of a union's text cases: that case.
-            Expr::Literal(LiteralKind::String)
+            Expr::Literal(LiteralKind::String, _)
                 if let Some(info) = self.info_of(span)
                     && let SourceType::Aggregate { id } = info.result =>
             {
@@ -1731,12 +1829,12 @@ impl<'a> Checker<'a> {
                 ))
             }
             // A text where the checker found an array of its bytes: that array.
-            Expr::Literal(LiteralKind::String)
-                if let Some(info) = self.info_of(span)
-                    && let ty @ SourceType::Array { id } = info.result =>
+            _ if extents::is_text(expression)
+                && let Some(info) = self.info_of(span)
+                && let ty @ SourceType::Array { id } = info.result =>
             {
                 let element = *self.module.instances[id as usize].arguments.first()?;
-                let contents = quoted(self.literal_text(span)?)?;
+                let contents = self.recorded_text(expression)?;
                 let mut elements = Vec::with_capacity(contents.len());
                 for byte in contents.bytes() {
                     let number = push_integer(arena, span, byte.into());
@@ -1749,17 +1847,8 @@ impl<'a> Checker<'a> {
                     CheckedSourceBodyKind::ArrayLiteral { elements },
                 ))
             }
-            Expr::Literal(LiteralKind::String) => {
-                let text = quoted(self.literal_text(span)?)?;
-                Some(push(
-                    arena,
-                    span,
-                    SourceType::Text,
-                    CheckedSourceBodyKind::Text(text.into_owned()),
-                ))
-            }
-            Expr::Literal(LiteralKind::Integer) => {
-                let text = self.literal_text(span)?;
+            Expr::Literal(LiteralKind::Integer, _) => {
+                let text = literal_spelling(expression).ok()?;
                 let value = decode_integer_accumulator(text).ok()?.checked_neg()?;
                 let ty = SourceType::Integer {
                     lower: value,
@@ -1770,9 +1859,9 @@ impl<'a> Checker<'a> {
             // `-5`: a negative literal is the number itself (the literal accumulates negatively).
             Expr::Unary { operator, operand }
                 if operator.value == UnaryOperator::Negate
-                    && matches!(operand.value, Expr::Literal(LiteralKind::Integer)) =>
+                    && matches!(operand.value, Expr::Literal(LiteralKind::Integer, _)) =>
             {
-                let value = decode_integer_accumulator(self.literal_text(operand.span_id)?).ok()?;
+                let value = decode_integer_accumulator(literal_spelling(operand).ok()?).ok()?;
                 Some(push_integer(arena, span, value))
             }
             _ => None,
@@ -1859,7 +1948,7 @@ impl<'a> Checker<'a> {
         }
         let node = lent_element(written, node, arena);
         if matches!(expected, SourceType::Array { .. }) {
-            return Some(node);
+            return self.coerce(node, expected, span, arena);
         }
         // No conversion of a borrowed value may manufacture a temporary and lend it out.
         if arena[node as usize].ty != expected {
@@ -1879,6 +1968,56 @@ impl<'a> Checker<'a> {
                 start: index,
             },
         ))
+    }
+
+    /// `written`, recorded as `node`, read or lent and never written: a constant or a text is kept
+    /// in read-only memory when all its numbers are known. Whether it is so kept, or is no such
+    /// array.
+    fn keep_static(
+        &self,
+        written: &Expression,
+        node: u32,
+        arena: &mut [CheckedSourceBodyExpr],
+        scope: &Scope<'a>,
+    ) -> bool {
+        let mut inner = written;
+        while let Expr::Group(group) = &inner.value {
+            inner = group;
+        }
+        let constant = match &inner.value {
+            _ if extents::is_text(inner) => true,
+            Expr::Name(name) => {
+                !scope.iter().any(|(local, _)| local == name) && !self.proof.names.contains(name)
+            }
+            _ => false,
+        };
+        if !constant || !matches!(arena[node as usize].ty, SourceType::Array { .. }) {
+            return true;
+        }
+        let CheckedSourceBodyKind::ArrayLiteral { elements } = &arena[node as usize].kind else {
+            return false;
+        };
+        let elements = elements.clone();
+        if !elements
+            .iter()
+            .all(|element| constant_numbers(arena, *element, &mut Vec::new()).is_some())
+        {
+            return false;
+        }
+        arena[node as usize].kind = CheckedSourceBodyKind::StaticArray { elements };
+        true
+    }
+
+    /// `keep_static` where the array may outlive the call it is lent in: one that is not known
+    /// has no such place, and the body is not recorded.
+    pub(super) fn lend_static(
+        &self,
+        written: &Expression,
+        node: u32,
+        arena: &mut [CheckedSourceBodyExpr],
+        scope: &Scope<'a>,
+    ) -> Option<()> {
+        self.keep_static(written, node, arena, scope).then_some(())
     }
 
     /// Convert `node` to the type the context expects, as the checker did: a domain value
@@ -1903,8 +2042,9 @@ impl<'a> Checker<'a> {
         if let (SourceType::Array { id: held }, SourceType::Array { id: wanted }) = (ty, expected) {
             let held = self.module.instances.get(held as usize)?;
             let wanted = self.module.instances.get(wanted as usize)?;
-            if held.head == CheckedSourceInstanceHead::Slice
-                && matches!(wanted.head, CheckedSourceInstanceHead::Array { .. })
+            let array = |head| matches!(head, CheckedSourceInstanceHead::Array { .. });
+            let view = |head| head == CheckedSourceInstanceHead::Slice;
+            if ((view(held.head) && array(wanted.head)) || (array(held.head) && view(wanted.head)))
                 && held.arguments == wanted.arguments
             {
                 let kind = CheckedSourceBodyKind::Widen { operand: node };
@@ -1955,20 +2095,6 @@ impl<'a> Checker<'a> {
                     schema: layout as u32,
                     fields: vec![number],
                 },
-            ));
-        }
-        // A literal where a read-only array of exactly its bytes is wanted (`ref [Byte; 14]`).
-        if ty == SourceType::Text
-            && let CheckedSourceBodyKind::Text(contents) = &arena[node as usize].kind
-            && self.is_text_array(expected, contents.len())
-        {
-            let text = contents.clone();
-            self.conversions_recorded += 1;
-            return Some(push(
-                arena,
-                span,
-                expected,
-                CheckedSourceBodyKind::TextBytes { text },
             ));
         }
         if let Some((lower, upper)) = self.domain_bounds_of(ty)
@@ -2113,7 +2239,7 @@ impl<'a> Checker<'a> {
         // `Union.Variant(value)`: the variant built with its payload.
         if let Expr::Member { base, name } = &callee.value
             && let Expr::Name(union) = &base.value
-            && !scope.iter().any(|(local, _)| *local == union)
+            && !scope.contains(union)
             && !self.proof.names.contains(union)
             && let Some(schema) = self.recorded_qualified_variant(union, &name.value)
             && !self.module.layouts[schema].schema.fields.is_empty()
@@ -2403,7 +2529,7 @@ impl<'a> Checker<'a> {
             }
             let local = match &root.value {
                 Expr::Name(head) => {
-                    scope.iter().any(|(local, _)| *local == head.as_str())
+                    scope.contains(head.as_str())
                         || self
                             .proof
                             .names
@@ -2469,7 +2595,7 @@ impl<'a> Checker<'a> {
         let Expr::Name(head) = &base.value else {
             return None;
         };
-        let local = scope.iter().any(|(local, _)| *local == head.as_str())
+        let local = scope.contains(head.as_str())
             || self
                 .proof
                 .names
@@ -2575,7 +2701,11 @@ impl<'a> Checker<'a> {
             let Argument::Positional(value) = &argument.value else {
                 return None;
             };
-            ids.push(self.record_expr(value, parameter_count, depth + 1, arena, scope)?);
+            let id = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
+            if interface.passing.get(ids.len()) == Some(&calls::Passing::Ref) {
+                self.lend_static(value, id, arena, scope)?;
+            }
+            ids.push(id);
         }
         for (id, parameter) in ids.iter_mut().zip(&interface.parameters) {
             let calls::Parameter::Value(expected) = parameter else {
@@ -2688,7 +2818,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let (root, path) = self.aliased_place(value, scope, arena)?;
-            let position = scope.iter().rposition(|(local, _)| *local == root)?;
+            let position = scope.position(root)?;
             let declared = arena[scope[position].1 as usize].ty;
             // A sum narrowed to a member is not a plain record: its registers differ.
             if matches!(declared, SourceType::Sum { .. }) && !matches!(ty, SourceType::Sum { .. }) {
@@ -2719,6 +2849,187 @@ impl<'a> Checker<'a> {
                 self.replace_field(current, &path, out, span, arena)?
             };
             self.record_rebind(position, new, span, arena, scope);
+        }
+        Some(())
+    }
+
+    /// The array `base.[index]` is an element of, the element's place in it, and its type. Of an
+    /// array of arrays that is the outermost, and the place counts elements of every row before.
+    fn record_element(
+        &mut self,
+        select: &'a SelectExpression,
+        parameter_count: usize,
+        depth: usize,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &mut Scope<'a>,
+    ) -> Option<(u32, u32, SourceType)> {
+        if depth > RECORD_DEPTH_MAX {
+            return None;
+        }
+        let mut inner = &select.base;
+        while let Expr::Group(group) = &inner.value {
+            inner = group;
+        }
+        let outer = match &inner.value {
+            Expr::Select(outer) if outer.length.is_none() => {
+                Some(self.record_element(outer, parameter_count, depth + 1, arena, scope)?)
+            }
+            _ => None,
+        };
+        let (base, ty) = match outer {
+            Some((base, _, row)) => (base, row),
+            None => {
+                let base =
+                    self.record_expr(&select.base, parameter_count, depth + 1, arena, scope)?;
+                self.keep_static(&select.base, base, arena, scope);
+                (base, arena[base as usize].ty)
+            }
+        };
+        let SourceType::Array { id } = ty else {
+            return None;
+        };
+        // A borrowed array, or an owned one of a length known now or once the instance is made
+        // (held at an address too).
+        let instance = self.module.instances.get(id as usize)?;
+        let head = instance.head;
+        let element = *instance.arguments.first()?;
+        if !matches!(
+            head,
+            CheckedSourceInstanceHead::Slice
+                | CheckedSourceInstanceHead::Array { .. }
+                | CheckedSourceInstanceHead::Sized
+        ) {
+            return None;
+        }
+        let index = self.record_expr(&select.index, parameter_count, depth + 1, arena, scope)?;
+        let Some((_, before, _)) = outer else {
+            return Some((base, index, element));
+        };
+        let CheckedSourceInstanceHead::Array { extent } = head else {
+            return None;
+        };
+        let span = select.index.span_id;
+        let before = self.scaled(before, extent, span, arena)?;
+        let index = self.read_number(index, span, arena)?;
+        let start = arena.len();
+        let index = record_arithmetic(CheckedArithmetic::Add, span, start, (before, index), arena)?;
+        Some((base, index, element))
+    }
+
+    /// `index` times `count`, small enough to be an address.
+    fn scaled(
+        &mut self,
+        index: u32,
+        count: u32,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        let index = self.read_number(index, span, arena)?;
+        let start = arena.len();
+        let count = push_integer(arena, span, count.into());
+        record_arithmetic(
+            CheckedArithmetic::Multiply,
+            span,
+            start,
+            (index, count),
+            arena,
+        )
+    }
+
+    fn moved_on(
+        &mut self,
+        index: u32,
+        by: usize,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        let start = arena.len();
+        let by = push_integer(arena, span, I256::from(by as u64));
+        record_arithmetic(CheckedArithmetic::Add, span, start, (index, by), arena)
+    }
+
+    /// The row at `index` of an array of arrays: where a borrow is declared, the row where it
+    /// lives; anywhere else it is moved out, and what is written to its old place later must not
+    /// reach it, so it is copied.
+    fn record_row(
+        &mut self,
+        span: SpanId,
+        (base, index): (u32, u32),
+        row: SourceType,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        let lent = self.info_of(span).is_some_and(|info| info.result == row);
+        let (leaf, count) = self.flat_element(row)?;
+        let start = self.scaled(index, count, span, arena)?;
+        if lent {
+            return Some(push(
+                arena,
+                span,
+                row,
+                CheckedSourceBodyKind::SubArray { base, start },
+            ));
+        }
+        if count > COPIED_ROW_MAX {
+            return None;
+        }
+        let mut elements = Vec::with_capacity(count as usize);
+        for at in 0..count {
+            let index = self.moved_on(start, at as usize, span, arena)?;
+            elements.push(push(
+                arena,
+                span,
+                leaf,
+                CheckedSourceBodyKind::Load {
+                    pointer: base,
+                    index,
+                },
+            ));
+        }
+        Some(push(
+            arena,
+            span,
+            row,
+            CheckedSourceBodyKind::ArrayLiteral { elements },
+        ))
+    }
+
+    /// `node` as an element of an array literal: itself, or each element of the row it is. One
+    /// recorded before the arena held `made` nodes may have been written since, so it is read.
+    fn push_flat(
+        &self,
+        node: u32,
+        made: usize,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        elements: &mut Vec<u32>,
+    ) -> Option<()> {
+        let ty = arena[node as usize].ty;
+        let SourceType::Array { .. } = ty else {
+            elements.push(node);
+            return Some(());
+        };
+        if let CheckedSourceBodyKind::ArrayLiteral { elements: row }
+        | CheckedSourceBodyKind::StaticArray { elements: row } = &arena[node as usize].kind
+            && node as usize >= made
+        {
+            elements.extend(row);
+            return Some(());
+        }
+        let (leaf, count) = self.flat_element(ty)?;
+        if count > COPIED_ROW_MAX {
+            return None;
+        }
+        for at in 0..count {
+            let index = push_integer(arena, span, at.into());
+            elements.push(push(
+                arena,
+                span,
+                leaf,
+                CheckedSourceBodyKind::Load {
+                    pointer: node,
+                    index,
+                },
+            ));
         }
         Some(())
     }
@@ -2849,12 +3160,6 @@ impl<'a> Checker<'a> {
             (eval::Evaluated::Integer(value), SourceType::Integer { .. }) => {
                 Some(push_integer(arena, span, *value))
             }
-            (eval::Evaluated::Text(text), SourceType::Text) => Some(push(
-                arena,
-                span,
-                SourceType::Text,
-                CheckedSourceBodyKind::Text(text.clone()),
-            )),
             (
                 eval::Evaluated::Record {
                     schema,
@@ -2895,14 +3200,25 @@ impl<'a> Checker<'a> {
                 let CheckedSourceInstanceHead::Array { extent } = instance.head else {
                     return None;
                 };
+                let element = *instance.arguments.first()?;
+                let (leaf, row) = self.flat_element(element)?;
+                // What a recorded body made is flat; what the checker worked out has rows.
+                let flat =
+                    leaf != element && !matches!(values.first(), Some(eval::Evaluated::Array(_)));
+                let (element, extent) = if flat {
+                    (leaf, extent.checked_mul(row)?)
+                } else {
+                    (element, extent)
+                };
                 if extent as usize != values.len() {
                     return None;
                 }
-                let element = *instance.arguments.first()?;
-                let elements = values
-                    .iter()
-                    .map(|value| self.push_value(value, element, span, arena))
-                    .collect::<Option<Vec<_>>>()?;
+                let mut elements = Vec::with_capacity(values.len());
+                for value in values {
+                    let made = arena.len();
+                    let node = self.push_value(value, element, span, arena)?;
+                    self.push_flat(node, made, span, arena, &mut elements)?;
+                }
                 Some(push(
                     arena,
                     span,
@@ -3110,6 +3426,7 @@ impl<'a> Checker<'a> {
                 CheckedSourceBodyKind::Call { .. }
                     | CheckedSourceBodyKind::Load { .. }
                     | CheckedSourceBodyKind::ElementBorrow { .. }
+                    | CheckedSourceBodyKind::ArraysEqual { .. }
                     | CheckedSourceBodyKind::Store { .. }
             )
         });
@@ -3502,7 +3819,15 @@ impl<'a> Checker<'a> {
             let id = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
             let field = &self.module.layouts[schema].schema.fields[index];
             let (declared, borrow) = (field.ty, field.borrow);
+            if borrow.is_some() {
+                self.lend_static(value, id, arena, scope)?;
+            }
             let id = match borrow.map(|kind| (kind, lent_place(value, id, arena))) {
+                Some((_, Some(id)))
+                    if matches!(arena[id as usize].ty, SourceType::Array { .. }) =>
+                {
+                    self.coerce(id, declared, value.span_id, arena)?
+                }
                 Some((_, Some(id))) => id,
                 Some((kind, None)) => {
                     let place = named_place(value)?;
@@ -3580,11 +3905,11 @@ impl<'a> Checker<'a> {
     /// Uncharged form of `pattern_order`: the field each binder of a pattern takes.
     fn recorded_pattern_order(&self, schema: usize, fields: &PatternFields) -> Option<Vec<usize>> {
         let count = fields.binders.value.len();
-        if fields.selectors.iter().all(Option::is_none) {
+        if fields.rest.is_none() && fields.selectors.iter().all(Option::is_none) {
             return Some((0..count).collect());
         }
         let declared = &self.module.layouts[schema].schema.fields;
-        if count != declared.len() {
+        if count > declared.len() || (fields.rest.is_none() && count != declared.len()) {
             return None;
         }
         let mut order = Vec::with_capacity(count);
@@ -3612,7 +3937,7 @@ impl<'a> Checker<'a> {
         let Some(fields) = fields else {
             return Some(());
         };
-        if fields.binders.value.len() != types.len() {
+        if fields.rest.is_none() && fields.binders.value.len() != types.len() {
             return None;
         }
         let order = self.recorded_pattern_order(schema, fields)?;
@@ -3645,92 +3970,194 @@ impl<'a> Checker<'a> {
         Some(())
     }
 
-    /// `when subject is 'a' then ... else ...` over text that is known only once the function is
-    /// called: a selection per text arm on whether the subject is that text, the `else` arm
-    /// innermost. Text exists only while compiling, so these are decided there too. A `#todo`
-    /// arm stops the evaluation that takes it. An arm with a guard, or one that changes a local
-    /// of the enclosing body, is not recorded.
+    /// `when subject is 'a' then ... else ...` over an array of numbers: a choice per text on
+    /// whether the subject is that text, each arm in a branch of its own, the `else` arm
+    /// innermost. An arm with a guard, or one that changes a local of the enclosing body, is not
+    /// recorded.
+    #[allow(clippy::too_many_arguments)]
     fn record_text_case(
         &mut self,
         span: SpanId,
-        case: &'a MatchExpression,
+        arms: &'a [Spanned<MatchArm>],
         subject: u32,
         parameter_count: usize,
         depth: usize,
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
     ) -> Option<u32> {
-        let mut arms = Vec::with_capacity(case.arms.value.len());
-        for arm in &case.arms.value {
-            if arm.value.guard.is_some() {
+        let (arm, rest) = arms.split_first()?;
+        if arm.value.guard.is_some() {
+            return None;
+        }
+        // Where every arm left is a `#todo`, which one is reached does not matter.
+        if arms
+            .iter()
+            .all(|arm| matches!(arm.value.body.value, Expr::Hole))
+        {
+            let span = arm.value.body.span_id;
+            let kind = CheckedSourceBodyKind::Hole;
+            return Some(push(arena, span, SourceType::Unit, kind));
+        }
+        let kept = scope.clone();
+        let MatchPattern::Text(literal) = &arm.value.pattern.value else {
+            if !matches!(arm.value.pattern.value, MatchPattern::Else { .. }) {
                 return None;
             }
-            let text = match &arm.value.pattern.value {
-                MatchPattern::Text(literal) => {
-                    Some(quoted(self.literal_text(literal.span_id)?)?.into_owned())
-                }
-                MatchPattern::Else { .. } => None,
-                _ => return None,
-            };
-            if matches!(arm.value.body.value, Expr::Hole) {
-                arms.push((text, None, arm.value.body.span_id));
-                continue;
-            }
-            let kept = scope.clone();
             let body =
                 self.record_expr(&arm.value.body, parameter_count, depth + 1, arena, scope)?;
-            if *scope != kept {
-                return None;
-            }
-            arms.push((text, Some(body), arm.value.body.span_id));
+            return (*scope == kept).then_some(body);
+        };
+        let contents = quoted(literal_spelling(literal).ok()?)?;
+        let text = self.push_text(&contents, span, arena)?;
+        let test = self.arrays_equal(subject, text, span, arena)?;
+        let test = ExitTest::Compare {
+            relation: super::guards::Relation::Equal,
+            left: test,
+            right: push_integer(arena, span, I256::ONE),
+            upper: None,
+        };
+        let then_start = arena.len() as u32;
+        let hole = matches!(arm.value.body.value, Expr::Hole);
+        let body = if hole {
+            let kind = CheckedSourceBodyKind::Hole;
+            push(arena, arm.value.body.span_id, SourceType::Unit, kind)
+        } else {
+            self.record_expr(&arm.value.body, parameter_count, depth + 1, arena, scope)?
+        };
+        if *scope != kept {
+            return None;
         }
-        let ty = join(arena, arms.iter().filter_map(|(_, body, _)| *body))?;
-        let mut arms: Vec<_> = arms
-            .into_iter()
-            .map(|(text, body, span)| {
-                let body =
-                    body.unwrap_or_else(|| push(arena, span, ty, CheckedSourceBodyKind::Hole));
-                (text, body)
-            })
+        let else_start = arena.len() as u32;
+        let other =
+            self.record_text_case(span, rest, subject, parameter_count, depth, arena, scope)?;
+        // A `#todo` arm has whatever type the others do.
+        if hole {
+            arena[body as usize].ty = arena[other as usize].ty;
+        } else if matches!(arena[other as usize].kind, CheckedSourceBodyKind::Hole) {
+            arena[other as usize].ty = arena[body as usize].ty;
+        }
+        let region = SelectRegion {
+            then_start,
+            else_start,
+            exclusive: true,
+        };
+        self.select_node(&test, body, other, span, Some(region), arena)
+    }
+
+    /// The array of the bytes of `text`, in read-only memory.
+    fn push_text(
+        &mut self,
+        text: &str,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        let elements: Vec<u32> = text
+            .bytes()
+            .map(|byte| push_integer(arena, span, byte.into()))
             .collect();
-        let (None, mut chosen) = arms.pop()? else {
+        let byte = SourceType::Integer {
+            lower: I256::ZERO,
+            upper: I256::from(255u32),
+        };
+        let ty = self
+            .array_type(byte, u32::try_from(elements.len()).ok()?)
+            .ok()?;
+        Some(push(
+            arena,
+            span,
+            ty,
+            CheckedSourceBodyKind::StaticArray { elements },
+        ))
+    }
+
+    fn arrays_equal(
+        &mut self,
+        left: u32,
+        right: u32,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        let lengths = [
+            self.array_length(left, span, arena)?,
+            self.array_length(right, span, arena)?,
+        ];
+        let ty = SourceType::Integer {
+            lower: I256::ZERO,
+            upper: I256::ONE,
+        };
+        let kind = CheckedSourceBodyKind::ArraysEqual {
+            left,
+            right,
+            lengths,
+        };
+        Some(push(arena, span, ty, kind))
+    }
+
+    /// How long the array `node` is: what its type says, or for a view read from a record, the
+    /// field that is its length.
+    fn array_length(
+        &mut self,
+        node: u32,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        let SourceType::Array { id } = arena[node as usize].ty else {
             return None;
         };
-        let one = push_integer(arena, span, I256::ONE);
-        for (text, body) in arms.into_iter().rev() {
-            let text = push(
-                arena,
-                span,
-                SourceType::Text,
-                CheckedSourceBodyKind::Text(text?),
-            );
-            let test = push(
-                arena,
-                span,
-                SourceType::Integer {
+        let instance = self.module.instances.get(id as usize)?;
+        match instance.head {
+            CheckedSourceInstanceHead::Array { extent } => {
+                Some(push_integer(arena, span, extent.into()))
+            }
+            CheckedSourceInstanceHead::Sized => {
+                let SourceType::Generic { index } = *instance.arguments.get(1)? else {
+                    return None;
+                };
+                let ty = SourceType::Integer {
                     lower: I256::ZERO,
-                    upper: I256::ONE,
-                },
-                CheckedSourceBodyKind::TextEqual {
-                    left: subject,
-                    right: text,
-                },
-            );
-            chosen = push(
-                arena,
-                span,
-                ty,
-                CheckedSourceBodyKind::Select {
-                    comparison: InfixOperator::Equal,
-                    left: test,
-                    right: one,
-                    then_branch: body,
-                    else_branch: chosen,
+                    upper: I256::from(u32::MAX),
+                };
+                let kind = CheckedSourceBodyKind::NumberParameter { generic: index };
+                Some(push(arena, span, ty, kind))
+            }
+            _ => match arena[node as usize].kind {
+                CheckedSourceBodyKind::Widen { operand } => self.array_length(operand, span, arena),
+                CheckedSourceBodyKind::Field { record, index } => {
+                    let SourceType::Aggregate { id } = arena[record as usize].ty else {
+                        return None;
+                    };
+                    let schema = self.module.instances.get(id as usize)?.schema();
+                    let fields = &self.module.layouts.get(schema)?.schema.fields;
+                    let length = fields.get(index as usize)?.length?;
+                    let ty = fields.get(length as usize)?.ty;
+                    let kind = CheckedSourceBodyKind::Field {
+                        record,
+                        index: length,
+                    };
+                    let length = push(arena, span, ty, kind);
+                    self.read_number(length, span, arena)
+                }
+                // The text of whichever case a union holds: as long as that case's.
+                CheckedSourceBodyKind::Match {
+                    subject,
+                    ref arms,
                     region: None,
-                },
-            );
+                } => {
+                    let mut arms = arms.clone();
+                    for arm in &mut arms {
+                        arm.body = self.array_length(arm.body, span, arena)?;
+                    }
+                    let ty = join(arena, arms.iter().map(|arm| arm.body))?;
+                    let kind = CheckedSourceBodyKind::Match {
+                        subject,
+                        arms,
+                        region: None,
+                    };
+                    Some(push(arena, span, ty, kind))
+                }
+                _ => None,
+            },
         }
-        Some(chosen)
     }
 
     /// `when subject is Member(binders) then body ...` over a sum. A subject whose member
@@ -3746,13 +4173,14 @@ impl<'a> Checker<'a> {
         scope: &mut Scope<'a>,
     ) -> Option<u32> {
         let subject = self.record_expr(&case.subject, parameter_count, depth + 1, arena, scope)?;
-        // A case over text is decided while compiling: the arm whose text the subject is, or
-        // `else`. A subject that is not known yet (a parameter) is tested arm by arm.
-        if arena[subject as usize].ty == SourceType::Text {
-            let CheckedSourceBodyKind::Text(text) = &arena[subject as usize].kind else {
+        // A case over an array of numbers is a case over texts: where the array is known, the arm
+        // whose text it is, else a test of each text in turn.
+        if matches!(arena[subject as usize].ty, SourceType::Array { .. }) {
+            self.keep_static(&case.subject, subject, arena, scope);
+            let Some(known) = known_numbers(arena, subject) else {
                 return self.record_text_case(
                     expression.span_id,
-                    case,
+                    &case.arms.value,
                     subject,
                     parameter_count,
                     depth,
@@ -3760,23 +4188,18 @@ impl<'a> Checker<'a> {
                     scope,
                 );
             };
-            let text = text.clone();
             for arm in &case.arms.value {
                 let chosen = match &arm.value.pattern.value {
                     MatchPattern::Text(literal) => {
-                        quoted(self.literal_text(literal.span_id)?)? == text
+                        let text = quoted(literal_spelling(literal).ok()?)?;
+                        text.bytes().map(I256::from).eq(known.iter().copied())
                     }
                     MatchPattern::Else { .. } => true,
                     _ => return None,
                 };
                 if chosen {
-                    return self.record_expr(
-                        &arm.value.body,
-                        parameter_count,
-                        depth + 1,
-                        arena,
-                        scope,
-                    );
+                    let body = &arm.value.body;
+                    return self.record_expr(body, parameter_count, depth + 1, arena, scope);
                 }
             }
             return None;
@@ -3843,9 +4266,7 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 let locals = scope.len();
-                if let Some(binder) = binder
-                    && binder.value != "_"
-                {
+                if let Some(binder) = binder {
                     let (lower, upper) = self.number_range_of(number_case)?;
                     let ty = SourceType::Integer { lower, upper };
                     let node = match &arena[subject as usize].kind {
@@ -3948,7 +4369,7 @@ impl<'a> Checker<'a> {
                 if arm.value.guard.is_some() || !pending.is_empty() {
                     return None;
                 }
-                let written = self.literal_text(literal.span_id)?;
+                let written = literal_spelling(literal).ok()?;
                 let text = crate::Discriminant::Text(quoted(written)?.into_owned());
                 let suffix = format!(".{written}");
                 let cases = arm_cases
@@ -4255,6 +4676,7 @@ impl<'a> Checker<'a> {
                             CheckedSourceBodyKind::Call { .. }
                                 | CheckedSourceBodyKind::Load { .. }
                                 | CheckedSourceBodyKind::ElementBorrow { .. }
+                                | CheckedSourceBodyKind::ArraysEqual { .. }
                                 | CheckedSourceBodyKind::Store { .. }
                         )
                     }) =>
@@ -4452,7 +4874,7 @@ impl<'a> Checker<'a> {
         parameter_count: usize,
         scope: &Scope<'a>,
     ) -> Option<(usize, Rc<calls::Function>)> {
-        if scope.iter().any(|(local, _)| *local == name)
+        if scope.contains(name)
             || self
                 .proof
                 .names
@@ -4621,6 +5043,30 @@ impl<'a> Checker<'a> {
             ty,
             CheckedSourceBodyKind::Block { statements, result },
         ))
+    }
+
+    /// A body that is one value: a block that leaves with it.
+    fn record_only_exit(
+        &mut self,
+        written: &'a Expression,
+        parameter_count: usize,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &mut Scope<'a>,
+    ) -> Option<u32> {
+        let span = written.span_id;
+        let mut statements = Vec::new();
+        self.record_exit(
+            Some(written),
+            span,
+            (parameter_count, 0),
+            arena,
+            scope,
+            &mut statements,
+        )?;
+        let result = *statements.last()?;
+        let ty = arena[result as usize].ty;
+        let kind = CheckedSourceBodyKind::Block { statements, result };
+        Some(push(arena, span, ty, kind))
     }
 
     /// One way out of the function: `written` is the value it leaves with, or nothing.
@@ -4794,10 +5240,8 @@ impl<'a> Checker<'a> {
                         return None;
                     }
                     for (name, end) in [(lower_name, lower), (upper_name, upper)] {
-                        if name.value != "_" {
-                            let node = push_integer(arena, name.span_id, end);
-                            scope.push((name.value.as_str(), node));
-                        }
+                        let node = push_integer(arena, name.span_id, end);
+                        scope.push((name.value.as_str(), node));
                     }
                 }
                 Statement::Destructure(pattern) => {
@@ -5058,8 +5502,8 @@ impl<'a> Checker<'a> {
     /// The positions in `scope` of the two values a loop that can `return` carries: whether it
     /// has returned, and what it returned.
     fn exit_state(scope: &Scope<'a>) -> Option<(usize, usize)> {
-        let done = scope.iter().rposition(|(name, _)| *name == "%done")?;
-        let ret = scope.iter().rposition(|(name, _)| *name == "%ret")?;
+        let done = scope.position("%done")?;
+        let ret = scope.position("%ret")?;
         Some((done, ret))
     }
 
@@ -5224,8 +5668,9 @@ impl<'a> Checker<'a> {
         scope: &mut Scope<'a>,
     ) -> Option<ExitTest> {
         let left = self.record_expr(leaf.left, parameter_count, depth + 1, arena, scope)?;
-        if arena[left as usize].ty == SourceType::Text {
-            return self.record_text_leaf(leaf, left, parameter_count, depth, arena, scope);
+        if matches!(arena[left as usize].ty, SourceType::Array { .. }) {
+            self.keep_static(leaf.left, left, arena, scope);
+            return self.record_arrays_leaf(leaf, left, parameter_count, depth, arena, scope);
         }
         let left = self.read_number(left, leaf.left.span_id, arena)?;
         if !matches!(arena[left as usize].ty, SourceType::Integer { .. }) {
@@ -5259,7 +5704,7 @@ impl<'a> Checker<'a> {
     }
 
     /// `a = b` or `not a = b` of two texts: whether they are the same, as 1 or 0, compared with 1.
-    fn record_text_leaf(
+    fn record_arrays_leaf(
         &mut self,
         leaf: &super::guards::Leaf<'a>,
         left: u32,
@@ -5275,19 +5720,9 @@ impl<'a> Checker<'a> {
             return None;
         };
         let right = self.record_expr(expression, parameter_count, depth + 1, arena, scope)?;
-        if arena[right as usize].ty != SourceType::Text {
-            return None;
-        }
+        self.keep_static(expression, right, arena, scope);
         let span = leaf.left.span_id;
-        let same = push(
-            arena,
-            span,
-            SourceType::Integer {
-                lower: I256::ZERO,
-                upper: I256::ONE,
-            },
-            CheckedSourceBodyKind::TextEqual { left, right },
-        );
+        let same = self.arrays_equal(left, right, span, arena)?;
         Some(ExitTest::Compare {
             relation: leaf.relation,
             left: same,
@@ -5954,9 +6389,9 @@ impl<'a> Checker<'a> {
             let value = self.record_branch(block, parameter_count, depth, arena, &mut inside)?;
             self.recorded_arm((condition, 0, Part::Then), before);
             inside.truncate(kept);
-            inside[done_at].1 = push_integer(arena, span, I256::ONE);
+            inside.set_node(done_at, push_integer(arena, span, I256::ONE));
             if arena[value as usize].ty != SourceType::Unit {
-                inside[ret_at].1 = value;
+                inside.set_node(ret_at, value);
             }
             let mut found: Vec<usize> = (0..kept).filter(|&i| inside[i] != scope[i]).collect();
             let then_value = self.arm_bundle(None, &changed, &inside, scope, scope, span, arena)?;
@@ -6266,8 +6701,8 @@ impl<'a> Checker<'a> {
         // A local is narrowed where it stands, so an assignment in the arm reaches it; a parameter
         // (which is not in the scope) gets an entry of its own. The caller owns a scope it throws
         // away after the arm.
-        match scope.iter().rposition(|(local, _)| *local == name.as_str()) {
-            Some(position) => scope[position].1 = widened,
+        match scope.position(name.as_str()) {
+            Some(position) => scope.set_node(position, widened),
             None => scope.push((name.as_str(), widened)),
         }
     }
@@ -6413,7 +6848,6 @@ impl<'a> Checker<'a> {
             )?;
         }
         self.recorded_arm((condition, 0, Part::Else), before);
-        // Text, and an element read as text, exist only while compiling: reading one runs nothing.
         let pure = arena[start..].iter().all(|node| match node.kind {
             CheckedSourceBodyKind::Parameter { .. }
             | CheckedSourceBodyKind::Integer(_)
@@ -6421,9 +6855,8 @@ impl<'a> Checker<'a> {
             | CheckedSourceBodyKind::Wrap { .. }
             | CheckedSourceBodyKind::Select { .. }
             | CheckedSourceBodyKind::Widen { .. }
-            | CheckedSourceBodyKind::Text(_)
-            | CheckedSourceBodyKind::TextEqual { .. } => true,
-            CheckedSourceBodyKind::Load { .. } => node.ty == SourceType::Text,
+            | CheckedSourceBodyKind::StaticArray { .. }
+            | CheckedSourceBodyKind::ArraysEqual { .. } => true,
             _ => false,
         });
         if !pure {
@@ -6435,34 +6868,26 @@ impl<'a> Checker<'a> {
         for index in 0..kept {
             // A local the arm did not assign is as it was before the arm narrowed it.
             if then_scope[index].1 == then_narrowed[index].1 {
-                then_scope[index].1 = scope[index].1;
+                then_scope.set_node(index, scope[index].1);
             }
             if else_scope[index].1 == else_narrowed[index].1 {
-                else_scope[index].1 = scope[index].1;
+                else_scope.set_node(index, scope[index].1);
             }
         }
         for index in 0..scope.len() {
             let (then_node, else_node) = (then_scope[index].1, else_scope[index].1);
             if then_node == else_node {
-                scope[index].1 = then_node;
+                scope.set_node(index, then_node);
                 continue;
             }
             let types = (arena[then_node as usize].ty, arena[else_node as usize].ty);
-            scope[index].1 = match types {
+            let node = match types {
                 (SourceType::Integer { .. }, SourceType::Integer { .. }) => {
                     self.select_node(&test, then_node, else_node, when.when_keyword, None, arena)?
                 }
-                (SourceType::Text, SourceType::Text) => self.build_select(
-                    &test,
-                    then_node,
-                    else_node,
-                    SourceType::Text,
-                    when.when_keyword,
-                    None,
-                    arena,
-                )?,
                 _ => return None,
             };
+            scope.set_node(index, node);
         }
         Some(())
     }
@@ -6796,14 +7221,17 @@ impl<'a> Checker<'a> {
         for (part, &index) in changed.iter().enumerate() {
             let ty = arena[scope[index].1 as usize].ty;
             let index_of = u32::try_from(first + part).ok()?;
-            scope[index].1 = push(
-                arena,
-                span,
-                ty,
-                CheckedSourceBodyKind::Part {
-                    bundle: chosen,
-                    index: index_of,
-                },
+            scope.set_node(
+                index,
+                push(
+                    arena,
+                    span,
+                    ty,
+                    CheckedSourceBodyKind::Part {
+                        bundle: chosen,
+                        index: index_of,
+                    },
+                ),
             );
         }
         Some(())
@@ -6909,7 +7337,7 @@ impl<'a> Checker<'a> {
         if pattern.fields.is_none()
             && let Expr::Name(local) = &when.subject.value
             && matches!(subject_ty, SourceType::Sum { .. })
-            && let Some(position) = scope.iter().rposition(|(name, _)| *name == local.as_str())
+            && let Some(position) = scope.position(local.as_str())
             && let Some(member) = self.recorded_variants(subject_ty).into_iter().find(|variant| {
                 matches!(variant, SourceType::Aggregate { id } if self.module.instances[*id as usize].schema() == schema)
             })
@@ -6936,7 +7364,7 @@ impl<'a> Checker<'a> {
                 CheckedSourceBodyKind::Construct { schema: schema as u32, fields },
             );
             narrowed = Some((position, scope[position].1));
-            scope[position].1 = node;
+            scope.set_node(position, node);
         }
         let then_branch = self.record_branch(
             &when.then_block.value.statements,
@@ -6946,7 +7374,7 @@ impl<'a> Checker<'a> {
             scope,
         );
         if let Some((position, old)) = narrowed {
-            scope[position].1 = old;
+            scope.set_node(position, old);
         }
         let then_branch = then_branch?;
         scope.clone_from(&before);
@@ -6960,7 +7388,7 @@ impl<'a> Checker<'a> {
         if members.len() == 2
             && let Expr::Name(local) = &when.subject.value
             && matches!(subject_ty, SourceType::Sum { .. })
-            && let Some(position) = scope.iter().rposition(|(name, _)| *name == local.as_str())
+            && let Some(position) = scope.position(local.as_str())
             && let Some(other) = members.iter().copied().find(|member| *member != schema)
             && let Some(member) = self.recorded_variants(subject_ty).into_iter().find(|variant| {
                 matches!(variant, SourceType::Aggregate { id } if self.module.instances[*id as usize].schema() == other)
@@ -6984,11 +7412,11 @@ impl<'a> Checker<'a> {
                 CheckedSourceBodyKind::Construct { schema: other as u32, fields },
             );
             narrowed_rest = Some((position, scope[position].1));
-            scope[position].1 = node;
+            scope.set_node(position, node);
         }
         let else_branch = self.record_branch(rest, parameter_count, depth, arena, scope);
         if let Some((position, old)) = narrowed_rest {
-            scope[position].1 = old;
+            scope.set_node(position, old);
         }
         let else_branch = else_branch?;
         if known.is_some() {
@@ -7075,26 +7503,34 @@ impl<'a> Checker<'a> {
             && select.length.is_none()
             && assign.compound.is_none()
         {
-            let base = self.record_expr(&select.base, parameter_count, depth + 1, arena, scope)?;
-            let SourceType::Array { id } = arena[base as usize].ty else {
-                return None;
-            };
-            let instance = self.module.instances.get(id as usize)?;
-            if !matches!(
-                instance.head,
-                CheckedSourceInstanceHead::Slice
-                    | CheckedSourceInstanceHead::Array { .. }
-                    | CheckedSourceInstanceHead::Sized
-            ) {
-                return None;
-            }
-            let element = *instance.arguments.first()?;
-            let index =
-                self.record_expr(&select.index, parameter_count, depth + 1, arena, scope)?;
+            let (base, index, element) =
+                self.record_element(select, parameter_count, depth, arena, scope)?;
+            let made = arena.len();
             let value =
                 self.record_expr(&assign.value, parameter_count, depth + 1, arena, scope)?;
             let value = self.coerce(value, element, assign.value.span_id, arena)?;
             self.recording_effects = true;
+            if matches!(element, SourceType::Array { .. }) {
+                // A whole row: each of its elements in turn.
+                let span = assign.place.span_id;
+                let mut parts = Vec::new();
+                self.push_flat(value, made, span, arena, &mut parts)?;
+                let index = self.scaled(index, parts.len() as u32, span, arena)?;
+                for (at, value) in parts.into_iter().enumerate() {
+                    let index = self.moved_on(index, at, span, arena)?;
+                    push(
+                        arena,
+                        span,
+                        SourceType::Unit,
+                        CheckedSourceBodyKind::Store {
+                            pointer: base,
+                            index,
+                            value,
+                        },
+                    );
+                }
+                return Some(());
+            }
             push(
                 arena,
                 assign.place.span_id,
@@ -7109,7 +7545,7 @@ impl<'a> Checker<'a> {
         }
         let (root, path) = self.aliased_place(&assign.place, scope, arena)?;
         // A `mut` parameter is a borrow of the caller's value: no recorded form yet.
-        let position = scope.iter().rposition(|(local, _)| *local == root)?;
+        let position = scope.position(root)?;
         let node = match &assign.compound {
             None => self.record_expr(&assign.value, parameter_count, depth + 1, arena, scope)?,
             Some(compound) => {
@@ -7364,7 +7800,7 @@ impl<'a> Checker<'a> {
                 },
             );
         } else {
-            scope[position].1 = new;
+            scope.set_node(position, new);
         }
     }
 
@@ -7525,9 +7961,7 @@ impl<'a> Checker<'a> {
                 matches!(element, SourceType::Integer { .. })
                     || self.domain_bounds_of(*element).is_some()
             });
-            let empty = self
-                .text_of(body.span_id)
-                .is_some_and(|text| text.trim() == "()");
+            let empty = is_unit(body);
             if !numbers || !empty {
                 return None;
             }
@@ -7643,11 +8077,10 @@ impl<'a> Checker<'a> {
         for &index in &changed {
             let initial = outer[index].1;
             let ty = arena[initial as usize].ty;
-            // A number, or a record or sum (carried as its registers), or text while compiling.
+            // A number, or a record or sum (carried as its registers).
             let (SourceType::Integer { .. }
             | SourceType::Aggregate { .. }
-            | SourceType::Sum { .. }
-            | SourceType::Text) = ty
+            | SourceType::Sum { .. }) = ty
             else {
                 return None;
             };
@@ -7657,7 +8090,7 @@ impl<'a> Checker<'a> {
                 ty,
                 CheckedSourceBodyKind::LoopCarried,
             );
-            scope[index].1 = placeholder;
+            scope.set_node(index, placeholder);
             carried.push(CheckedSourceLoopCarry {
                 placeholder,
                 initial,
@@ -7680,7 +8113,7 @@ impl<'a> Checker<'a> {
             if self.holds_lent_fields(carry.next, arena) {
                 return None;
             }
-            // What a pass leaves must fit what the next one assumes. A record or text is carried
+            // What a pass leaves must fit what the next one assumes. A record is carried
             // whole: what the pass leaves is of the same type.
             let (placeholder_ty, next_ty) = (
                 arena[carry.placeholder as usize].ty,
@@ -7688,7 +8121,7 @@ impl<'a> Checker<'a> {
             );
             if matches!(
                 placeholder_ty,
-                SourceType::Aggregate { .. } | SourceType::Sum { .. } | SourceType::Text
+                SourceType::Aggregate { .. } | SourceType::Sum { .. }
             ) {
                 if placeholder_ty != next_ty {
                     return None;
@@ -7724,7 +8157,7 @@ impl<'a> Checker<'a> {
         );
         for (index, &position) in changed.iter().enumerate() {
             let ty = arena[carried[index].placeholder as usize].ty;
-            scope[position].1 = push(
+            let node = push(
                 arena,
                 expression.span_id,
                 ty,
@@ -7733,6 +8166,7 @@ impl<'a> Checker<'a> {
                     index: u32::try_from(index).ok()?,
                 },
             );
+            scope.set_node(position, node);
         }
         Some(looped)
     }
@@ -7817,11 +8251,10 @@ impl<'a> Checker<'a> {
         for &index in &changed {
             let initial = outer[index].1;
             let ty = arena[initial as usize].ty;
-            // A number, or a record or sum (carried as its registers), or text while compiling.
+            // A number, or a record or sum (carried as its registers).
             let (SourceType::Integer { .. }
             | SourceType::Aggregate { .. }
-            | SourceType::Sum { .. }
-            | SourceType::Text) = ty
+            | SourceType::Sum { .. }) = ty
             else {
                 return None;
             };
@@ -7831,7 +8264,7 @@ impl<'a> Checker<'a> {
                 ty,
                 CheckedSourceBodyKind::LoopCarried,
             );
-            scope[index].1 = placeholder;
+            scope.set_node(index, placeholder);
             carried.push(CheckedSourceLoopCarry {
                 placeholder,
                 initial,
@@ -7855,7 +8288,7 @@ impl<'a> Checker<'a> {
             if self.holds_lent_fields(carry.next, arena) {
                 return None;
             }
-            // What a pass leaves must fit what the next one assumes. A record or text is carried
+            // What a pass leaves must fit what the next one assumes. A record is carried
             // whole: what the pass leaves is of the same type.
             let (placeholder_ty, next_ty) = (
                 arena[carry.placeholder as usize].ty,
@@ -7863,7 +8296,7 @@ impl<'a> Checker<'a> {
             );
             if matches!(
                 placeholder_ty,
-                SourceType::Aggregate { .. } | SourceType::Sum { .. } | SourceType::Text
+                SourceType::Aggregate { .. } | SourceType::Sum { .. }
             ) {
                 if placeholder_ty != next_ty {
                     return None;
@@ -7909,7 +8342,7 @@ impl<'a> Checker<'a> {
         );
         for (index, &position) in changed.iter().enumerate() {
             let ty = arena[carried[index].placeholder as usize].ty;
-            scope[position].1 = push(
+            let node = push(
                 arena,
                 expression.span_id,
                 ty,
@@ -7918,6 +8351,7 @@ impl<'a> Checker<'a> {
                     index: u32::try_from(index).ok()?,
                 },
             );
+            scope.set_node(position, node);
         }
         Some(looped)
     }
@@ -8045,6 +8479,21 @@ impl<'a> Checker<'a> {
         Some(())
     }
 
+    /// The union whose variants have values that `base` holds: a local by what is recorded of it.
+    fn recorded_union(
+        &self,
+        base: &'a Expression,
+        arena: &[CheckedSourceBodyExpr],
+        scope: &Scope<'a>,
+    ) -> Option<usize> {
+        if let Expr::Name(name) = &base.value
+            && let Some((_, node)) = scope.iter().rev().find(|(local, _)| local == name)
+        {
+            return self.union_of_type(arena[*node as usize].ty);
+        }
+        self.discriminant_union(base)
+    }
+
     /// `base.value` for a union whose variants have values: the literal of the variant `base`
     /// holds, as a `Match` over the union's variants, or the one literal when the variant is known.
     fn record_discriminant(
@@ -8056,9 +8505,9 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
     ) -> Option<u32> {
-        let union = self.discriminant_union(base)?;
+        let union = self.recorded_union(base, arena, scope)?;
         let subject = self.record_expr(base, parameter_count, depth, arena, scope)?;
-        let literal = |checker: &Self,
+        let literal = |checker: &mut Self,
                        arena: &mut Vec<CheckedSourceBodyExpr>,
                        schema: usize|
          -> Option<u32> {
@@ -8072,12 +8521,10 @@ impl<'a> Checker<'a> {
                     .as_ref()?
                 {
                     crate::Discriminant::Integer(value) => push_integer(arena, span, *value),
-                    crate::Discriminant::Text(text) => push(
-                        arena,
-                        span,
-                        SourceType::Text,
-                        CheckedSourceBodyKind::Text(text.clone()),
-                    ),
+                    crate::Discriminant::Text(text) => {
+                        let text = text.clone();
+                        checker.push_text(&text, span, arena)?
+                    }
                 },
             )
         };
@@ -8109,6 +8556,18 @@ impl<'a> Checker<'a> {
                 body,
             });
         }
+        // Texts of different lengths are views, which hold no length.
+        let first = arena[arms.first()?.body as usize].ty;
+        if let SourceType::Array { id } = first
+            && arms.iter().any(|arm| arena[arm.body as usize].ty != first)
+        {
+            let element = *self.module.instances.get(id as usize)?.arguments.first()?;
+            let ty = self.slice_type(element).ok()?;
+            for arm in &mut arms {
+                let kind = CheckedSourceBodyKind::Widen { operand: arm.body };
+                arm.body = push(arena, span, ty, kind);
+            }
+        }
         let ty = join(arena, arms.iter().map(|arm| arm.body))?;
         Some(push(
             arena,
@@ -8130,16 +8589,15 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &Scope<'a>,
     ) -> Option<u32> {
-        if let Some((_, node)) = scope.iter().rev().find(|(local, _)| *local == name) {
+        if let Some(position) = scope.position(name) {
             // A borrowed element local keeps its place, not a snapshot. Reload on every
             // read, including after calls or writes through that borrow.
-            return Some(reload_place(*node, span, arena));
+            return Some(reload_place(scope[position].1, span, arena));
         }
         let Some(position) = self
             .proof
             .names
-            .iter()
-            .position(|(other, _)| *other == name)
+            .position(name)
             .filter(|position| *position < parameter_count)
         else {
             if let Some((generic, lower, upper)) = self.number_parameter(name) {
@@ -8181,8 +8639,24 @@ impl<'a> Checker<'a> {
         ))
     }
 
-    pub(super) fn literal_text(&self, span: SpanId) -> Option<&'a str> {
-        self.text_of(span)
+    /// What the text `expression` says, already read by the checker.
+    fn recorded_text(&self, expression: &'a Expression) -> Option<Cow<'a, str>> {
+        match &expression.value {
+            Expr::Query { .. } => Some(Cow::Owned(self.target.clone())),
+            _ => quoted(literal_spelling(expression).ok()?),
+        }
+    }
+}
+
+/// Whether `expression` is `()`, alone or as the one line of a block.
+fn is_unit(expression: &Expression) -> bool {
+    match &expression.value {
+        Expr::Sequence(sequence) => sequence.elements.is_empty(),
+        Expr::Block(block) => matches!(
+            block.statements.as_slice(),
+            [Spanned { value: Statement::Expression(only), .. }] if is_unit(only)
+        ),
+        _ => false,
     }
 }
 
@@ -8219,7 +8693,7 @@ fn describe_construct(expression: &Expression) -> (DeclineKind, String) {
         }
         Expr::Query { .. } => (Form, "a compile-time query".to_owned()),
         Expr::Hole => (Form, "a `#todo` hole outside the returned value".to_owned()),
-        Expr::Literal(_) => (Form, "a literal".to_owned()),
+        Expr::Literal(..) => (Form, "a literal".to_owned()),
         Expr::Name(name) => (Form, format!("the name `{name}`")),
         _ => (Form, "an expression form".to_owned()),
     }

@@ -90,7 +90,7 @@ fn an_imported_union_brings_its_methods() {
     assert!(check("case.client", client, &[&library]).is_ok());
 }
 
-/// Compile-time text from a method of an imported union reaches an instruction operand.
+/// The text from a method of an imported union reaches an instruction operand.
 #[test]
 fn an_imported_domain_brings_its_operators() {
     let library = check(

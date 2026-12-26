@@ -84,9 +84,9 @@ fn the_bound_queries_are_gone() {
 }
 
 #[test]
-fn an_end_is_discarded_with_an_underscore() {
+fn an_unused_end_is_still_named() {
     let source = format!(
-        "{BYTE}\ntop() in 255 to 255:\n    domain of Byte is _ to upper\n    return upper\n"
+        "{BYTE}\ntop() in 255 to 255:\n    domain of Byte is lower to upper\n    return upper\n"
     );
     let checked = check(&source);
     assert!(checked.is_ok(), "{:?}", checked.err());

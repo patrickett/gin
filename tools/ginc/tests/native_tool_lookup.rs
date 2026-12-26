@@ -95,7 +95,7 @@ fn native_build_phase_timings() {
             let compilation = Command::new(env!("CARGO_BIN_EXE_ginc"))
                 .env_remove("GIN_PROFILE_JSON")
                 .env_remove("GINC_FAST_LLVM")
-                .args(["--emit", "exe", "--profile", "debug", "--no-cache"])
+                .args(["--emit", "exe", "--profile", "debug"])
                 .arg("--timings-json")
                 .arg(&report)
                 .arg("--output")

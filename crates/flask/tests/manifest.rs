@@ -5,8 +5,6 @@ const MANIFEST: &str = "-- package\n#settings\nmodule: 'app'\nversion: 0.1.0\nta
 #[test]
 fn parses_typed_values_aliases_paths_and_comments() {
     let config = FlaskConfig::parse_manifest(MANIFEST).unwrap();
-    assert!(config.minimum_version_selection);
-    assert!(config.resolution.is_none());
     assert_eq!(config.name(), "app");
     assert_eq!(config.version(), "0.1.0");
     let minimums = config.registry_minimum_requirements().unwrap();
@@ -15,12 +13,6 @@ fn parses_typed_values_aliases_paths_and_comments() {
     assert_eq!(minimums["http2"].version.major, 2);
     assert!(
         matches!(&config.dependencies()["core"].kind, DependencyKind::Path { path } if path == "../core")
-    );
-    let formatted = config.format_manifest().unwrap();
-    let restored = FlaskConfig::parse_manifest(&formatted).unwrap();
-    assert_eq!(
-        serde_json::to_value(config).unwrap(),
-        serde_json::to_value(restored).unwrap()
     );
 }
 
@@ -71,17 +63,11 @@ fn discovery_stops_at_invalid_manifests() {
 }
 
 #[test]
-fn atomic_edits_preserve_comments_and_reject_stale_versions() {
+fn atomic_edits_preserve_comments_and_reject_stale_manifests() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("mod.flask");
     std::fs::write(&path, MANIFEST).unwrap();
     let handle = FlaskConfigHandle::load(root.path()).unwrap();
-    handle.update_version("0.1.0", "0.1.1").unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&path).unwrap(),
-        MANIFEST.replace("version: 0.1.0", "version: 0.1.1")
-    );
-    assert!(handle.update_version("0.1.0", "0.1.2").is_err());
     let mut requirements = handle
         .read()
         .config
@@ -90,10 +76,11 @@ fn atomic_edits_preserve_comments_and_reject_stale_versions() {
     requirements.get_mut("http").unwrap().version = semver::Version::new(1, 2, 0);
     handle.update_minimums(&requirements).unwrap();
     let edited = std::fs::read_to_string(&path).unwrap();
-    assert!(edited.contains("http: 1.2.0"));
-    assert!(edited.contains("core: '../core' -- local"));
-    assert!(!edited.contains("resolution"));
+    assert_eq!(edited, MANIFEST.replace("http: 1.0.0", "http: 1.2.0"));
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+    std::fs::write(&path, MANIFEST).unwrap();
+    assert!(handle.update_minimums(&requirements).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), MANIFEST);
 }
 
 #[test]
@@ -138,11 +125,6 @@ keywords: []
             .map(ToString::to_string)
             .collect::<Vec<_>>(),
         ["Jane, Jo", "雪", "😀"]
-    );
-    let restored = FlaskConfig::parse_manifest(&config.format_manifest().unwrap()).unwrap();
-    assert_eq!(
-        serde_json::to_value(config).unwrap(),
-        serde_json::to_value(restored).unwrap()
     );
 }
 

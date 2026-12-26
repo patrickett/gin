@@ -116,32 +116,6 @@ impl<'a> Checker<'a> {
         Ok(symbol)
     }
 
-    /// Whether the identifier token at `span` is spelled `text`, when the parser interned it:
-    /// `None` when it did not (a keyword, a literal, or a tree not parsed).
-    pub(super) fn spelled_at(&mut self, span: SpanId, text: &'a str) -> Result<Option<bool>> {
-        let Some(at) = self.symbol_at(span)? else {
-            return Ok(None);
-        };
-        Ok(Some(self.source_symbol(text)? == at))
-    }
-
-    /// Whether the identifier token at `span` is spelled `text`, when both are already known:
-    /// the token interned by the parser and `text` an occurrence of the source already read.
-    /// Only the source's own strings are in the memo, so text built elsewhere never matches.
-    pub(super) fn known_spelling(&mut self, span: SpanId, text: &str) -> Result<Option<bool>> {
-        let Some(&symbol) = self
-            .symbols
-            .by_address
-            .get(&(text.as_ptr() as usize, text.len()))
-        else {
-            return Ok(None);
-        };
-        let Some(at) = self.symbol_at(span)? else {
-            return Ok(None);
-        };
-        Ok(Some(symbol == at))
-    }
-
     /// The method `method` of the layout `layout`: the layout's name interned once, the method's
     /// read from its span.
     pub(super) fn layout_method(

@@ -1,5 +1,5 @@
 //! Collection forms outside the fixed-array checkpoint must still fail closed.
-use typecheck::{Limits, SourceCheckError, check_file};
+use typecheck::{Limits, SourceCheckError, SourceType, check_file};
 
 #[test]
 fn remaining_collection_forms_stay_explicitly_unsupported() {
@@ -23,10 +23,9 @@ fn remaining_collection_forms_stay_explicitly_unsupported() {
 #[test]
 fn an_array_result_is_not_a_unit_result() {
     let source = parser::parse_strict("make: return [1, 2]\n").unwrap();
-    assert_eq!(
-        check_file(&source, Limits::default()),
-        Err(SourceCheckError::Type)
-    );
+    let file = check_file(&source, Limits::default()).expect("an array result is inferred");
+    let result = file.functions[0].result;
+    assert!(matches!(result, SourceType::Array { .. }), "{result:?}");
 }
 
 #[test]

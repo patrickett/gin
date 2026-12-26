@@ -9,11 +9,12 @@ fn check(text: &str) -> Result<(), SourceCheckError> {
 
 const TYPES: &str = "\
 #unrestricted
+Byte is in 0 to 255
+
 Reg has
-    arch Text
+    arch [Byte; 1]
     index in 0 to 255
 
-#unrestricted
 Pair has
     left Reg
     right Reg
@@ -63,7 +64,7 @@ fn a_wrong_label_or_value_is_refused() {
 fn two_records_with_the_same_fields_are_ambiguous_without_a_type() {
     assert_eq!(
         check(&with(
-            "#unrestricted\nTwin has\n    arch Text\n    index in 0 to 255\n\nd := [arch: 'x', index: 3]"
+            "Twin has\n    arch [Byte; 1]\n    index in 0 to 255\n\nd := [arch: 'x', index: 3]"
         )),
         Err(SourceCheckError::Duplicate)
     );

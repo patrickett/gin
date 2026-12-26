@@ -6,7 +6,8 @@ use std::collections::HashMap;
 
 use i256::I256;
 
-use super::{Error, RtType, Tag, Value};
+use super::{Error, Tag, Value};
+use crate::ConcreteType;
 use crate::source_check::{
     BodyResolver, CheckedSourceBody, CheckedSourceCallee, CheckedSourceInstanceHead,
     CheckedSourceModule, SourceType,
@@ -40,7 +41,7 @@ pub trait Source<'p> {
         from: Self::At,
         layout: u32,
         ty: SourceType,
-        env: &[RtType],
+        env: &[ConcreteType],
     ) -> Result<Self::Tag, Error>;
     /// Whether `tag` is a record of `layout`, whatever its arguments.
     fn of_layout(&self, from: Self::At, layout: u32, tag: &Self::Tag) -> Result<bool, Error>;
@@ -48,9 +49,18 @@ pub trait Source<'p> {
     /// `byte` of a text a body of `from` reads as the array `array`: an element of that array.
     fn byte(&self, from: Self::At, array: SourceType, byte: u8) -> Result<Value<Self::Tag>, Error>;
     /// `ty`, written in `from` with its type parameters standing for `env`, as a concrete type.
-    fn canonical(&self, from: Self::At, ty: SourceType, env: &[RtType]) -> Result<RtType, Error>;
+    fn canonical(
+        &self,
+        from: Self::At,
+        ty: SourceType,
+        env: &[ConcreteType],
+    ) -> Result<ConcreteType, Error>;
     /// The method `method` of the type `given`, and the type arguments it runs with.
-    fn bound_method(&self, given: &RtType, method: &str) -> Option<(Self::At, Vec<RtType>)>;
+    fn bound_method(
+        &self,
+        given: &ConcreteType,
+        method: &str,
+    ) -> Option<(Self::At, Vec<ConcreteType>)>;
 }
 
 /// Checked modules, dependencies first and the root last.
@@ -89,10 +99,10 @@ impl<'p> Modules<'p> {
             });
         };
         // A number case is one shape in every union, so it is one tag in every union.
-        let tag = if aggregate.name.ends_with(".#number") {
+        let tag = if aggregate.name.ends_with(crate::source_check::NUMBER_SUFFIX) {
             Tag {
                 home: "".into(),
-                name: "#number".into(),
+                name: crate::source_check::NUMBER_CASE.into(),
                 instance: "".into(),
             }
         } else {
@@ -110,57 +120,13 @@ impl<'p> Modules<'p> {
         &self,
         module: usize,
         ty: SourceType,
-        env: &[RtType],
-        depth: u32,
-    ) -> Result<RtType, Error> {
-        let unsupported = |what: &str| Error::Inconsistent {
-            function: self.modules[module].name().to_owned(),
+        env: &[ConcreteType],
+    ) -> Result<ConcreteType, Error> {
+        let frame = self.modules[module];
+        ConcreteType::of(frame, ty, env, 64).map_err(|what| Error::Inconsistent {
+            function: frame.name().to_owned(),
             node: 0,
             what: what.to_owned(),
-        };
-        if depth > 64 {
-            return Err(unsupported("a type nested too deeply"));
-        }
-        let id = match ty {
-            SourceType::Unit => return Ok(RtType::Unit),
-            SourceType::Text => return Err(unsupported("text as a type argument")),
-            SourceType::Integer { .. } => return Ok(RtType::Integer(ty)),
-            SourceType::Generic { index } => {
-                return env
-                    .get(index as usize)
-                    .cloned()
-                    .ok_or_else(|| unsupported("a type parameter with no argument"));
-            }
-            SourceType::Aggregate { id }
-            | SourceType::Sum { id }
-            | SourceType::Array { id }
-            | SourceType::Sequence { id } => id,
-        };
-        let frame = &self.modules[module];
-        let file = frame.checked();
-        let instance = file
-            .instances
-            .get(id as usize)
-            .ok_or_else(|| unsupported("an unknown type"))?;
-        let mut args = Vec::with_capacity(instance.arguments.len());
-        for argument in &instance.arguments {
-            args.push(self.canonical_in(module, *argument, env, depth + 1)?);
-        }
-        Ok(match instance.head {
-            CheckedSourceInstanceHead::Nominal { schema } => RtType::Nominal {
-                home: frame
-                    .layout_home(schema as usize)
-                    .ok_or_else(|| unsupported("a type with no home"))?
-                    .to_owned(),
-                name: file.aggregates[schema as usize].name.clone(),
-                args,
-            },
-            CheckedSourceInstanceHead::Array { extent } if args.len() == 1 => RtType::Array {
-                extent,
-                element: Box::new(args.remove(0)),
-            },
-            CheckedSourceInstanceHead::Sequence => RtType::Sequence(args),
-            _ => return Err(unsupported("a type with no run-time form")),
         })
     }
 }
@@ -185,18 +151,9 @@ impl<'p> Source<'p> for Modules<'p> {
         (module, _): (usize, usize),
         callee: CheckedSourceCallee,
     ) -> Option<(usize, usize)> {
-        let frame = &self.modules[module];
-        let (home, index) = match callee {
-            CheckedSourceCallee::Local { function } => frame.function_home(function as usize)?,
-            CheckedSourceCallee::Dependency {
-                dependency,
-                function,
-            } => {
-                let name = frame.dependency_name(dependency as usize)?;
-                let dependency = self.modules.iter().find(|m| m.name() == name)?;
-                dependency.function_home(function as usize)?
-            }
-        };
+        let (home, index) = self.modules[module].callee_home(callee, |name| {
+            self.modules.iter().copied().find(|m| m.name() == name)
+        })?;
         let home = self.modules.iter().position(|m| m.name() == home)?;
         Some((home, index as usize))
     }
@@ -208,7 +165,7 @@ impl<'p> Source<'p> for Modules<'p> {
         (module, _): (usize, usize),
         layout: u32,
         ty: SourceType,
-        env: &[RtType],
+        env: &[ConcreteType],
     ) -> Result<Tag, Error> {
         let mut tag = self.tag_of(module, layout)?;
         if tag.home.is_empty() {
@@ -228,7 +185,7 @@ impl<'p> Source<'p> for Modules<'p> {
         }
         let mut concrete = Vec::with_capacity(instance.arguments.len());
         for argument in &instance.arguments {
-            concrete.push(self.canonical_in(module, *argument, env, 0)?);
+            concrete.push(self.canonical_in(module, *argument, env)?);
         }
         tag.instance = format!("{concrete:?}").into();
         Ok(tag)
@@ -296,22 +253,25 @@ impl<'p> Source<'p> for Modules<'p> {
         &self,
         (module, _): (usize, usize),
         ty: SourceType,
-        env: &[RtType],
-    ) -> Result<RtType, Error> {
-        self.canonical_in(module, ty, env, 0)
+        env: &[ConcreteType],
+    ) -> Result<ConcreteType, Error> {
+        self.canonical_in(module, ty, env)
     }
 
-    fn bound_method(&self, given: &RtType, method: &str) -> Option<((usize, usize), Vec<RtType>)> {
-        let RtType::Nominal { home, name, args } = given else {
+    fn bound_method(
+        &self,
+        given: &ConcreteType,
+        method: &str,
+    ) -> Option<((usize, usize), Vec<ConcreteType>)> {
+        let ConcreteType::Nominal { home, name, args } = given else {
             return None;
         };
-        let wanted = format!("{name}.{method}");
         let module = self
             .modules
             .iter()
             .position(|module| module.name() == home)?;
         let table = &self.modules[module].checked().functions;
-        let index = table.iter().position(|function| function.name == wanted)?;
+        let index = self.modules[module].method_index(name, method)?;
         let implicit = if table[index].type_parameters.is_empty() {
             Vec::new()
         } else {
@@ -374,7 +334,7 @@ impl<'p> Source<'p> for Resolved<'p> {
         _: ResolvedAt<'p>,
         layout: u32,
         _: SourceType,
-        _: &[RtType],
+        _: &[ConcreteType],
     ) -> Result<u32, Error> {
         Ok(layout)
     }
@@ -402,18 +362,23 @@ impl<'p> Source<'p> for Resolved<'p> {
         &self,
         _: ResolvedAt<'p>,
         ty: SourceType,
-        env: &[RtType],
-    ) -> Result<RtType, Error> {
+        env: &[ConcreteType],
+    ) -> Result<ConcreteType, Error> {
         Ok(match ty {
-            SourceType::Integer { .. } => RtType::Integer(ty),
-            SourceType::Generic { index } => {
-                env.get(index as usize).cloned().unwrap_or(RtType::Unit)
-            }
-            _ => RtType::Unit,
+            SourceType::Integer { .. } => ConcreteType::Integer(ty),
+            SourceType::Generic { index } => env
+                .get(index as usize)
+                .cloned()
+                .unwrap_or(ConcreteType::Unit),
+            _ => ConcreteType::Unit,
         })
     }
 
-    fn bound_method(&self, _: &RtType, _: &str) -> Option<(ResolvedAt<'p>, Vec<RtType>)> {
+    fn bound_method(
+        &self,
+        _: &ConcreteType,
+        _: &str,
+    ) -> Option<(ResolvedAt<'p>, Vec<ConcreteType>)> {
         None
     }
 }
