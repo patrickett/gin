@@ -499,3 +499,68 @@ fn a_record_given_a_new_loan_in_a_branch_keeps_every_place_lent() {
         );
     }
 }
+
+const PARTS: &str = "\
+#unrestricted
+Byte is in 0 to 255
+Bytes has
+  n in 0 to 1000
+  data mut [Byte; n]
+Two has
+  a mut [Byte; 4]
+  b mut [Byte; 4]
+Look has
+  data ref [Byte; 4]
+Own has
+  t Token
+  k in 0 to 9
+Token has
+  n in 0 to 9
+  end(self):
+    self is Token(n)
+    return
+fill(d mut [Byte; 4]):
+  d.[0] :: 1
+  return
+poke(t mut Token): return
+";
+
+#[test]
+fn a_mut_field_taken_out_by_a_pattern_is_lent_on() {
+    for tail in [
+        "f(o Two):\n  o is Two(a, b)\n  fill(a)\n  fill(b)\n  return\n",
+        "f(o Two) Two:\n  o is Two(a, b)\n  Two(a: b, b: a)\n",
+        "f(o Bytes) Two:\n  o is Bytes(n, data)\n  when n >= 9 return Two(a: data.[0; 4], b: data.[4; 4])\n  #todo\n",
+        "f(x mut [Byte; 9]):\n  o := Two(a: x.[0; 4], b: x.[4; 4])\n  o is Two(a, b)\n  fill(a)\n  return\n",
+    ] {
+        accepted(&format!("{PARTS}{tail}"));
+    }
+}
+
+#[test]
+fn a_field_that_is_not_mut_or_is_still_lent_is_not_lent_mut_from_a_pattern() {
+    for (tail, error) in [
+        (
+            "f(o Own):\n  o is Own(t, k)\n  poke(t)\n  t.end\n",
+            SourceCheckError::Immutable,
+        ),
+        (
+            "f(l Look):\n  l is Look(data)\n  fill(data)\n  return\n",
+            SourceCheckError::BorrowConflict,
+        ),
+        (
+            "f(o Two, y mut [Byte; 4]):\n  o is Two(a, b)\n  a :: y\n  return\n",
+            SourceCheckError::Immutable,
+        ),
+        (
+            "f(o Two) Two:\n  o is Two(a, b)\n  Two(a: a, b: a)\n",
+            SourceCheckError::BorrowConflict,
+        ),
+        (
+            "f(o Bytes) Two:\n  o is Bytes(n, data)\n  when n >= 9 return Two(a: data.[0; 4], b: data.[3; 4])\n  #todo\n",
+            SourceCheckError::BorrowConflict,
+        ),
+    ] {
+        refused(&format!("{PARTS}{tail}"), error);
+    }
+}

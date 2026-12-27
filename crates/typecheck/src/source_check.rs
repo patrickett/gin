@@ -1484,6 +1484,7 @@ impl<'a> Checker<'a> {
                     upper,
                     value: Some(value),
                 });
+                self.number_requirements(written, name)?;
                 self.charge(1)?;
                 self.proof.parameter_roles.push(calls::Parameter::Type);
                 self.proof.parameter_passing.push(passing);
@@ -1648,11 +1649,28 @@ impl<'a> Checker<'a> {
         let mut constraints = Vec::new();
         // A claim about a field of the subject (`buffer.length < cap`) reads the subject's type.
         self.proof.names.push((subject, value));
-        let compiled = self.compile_constraints(annotation, slot, &names, &mut constraints);
+        let term = contracts::Term::Slot(slot);
+        let compiled = self.compile_constraints(annotation, &term, &names, &mut constraints);
         self.proof.names.pop();
         compiled?;
         self.constraints(&constraints, &mut values, true)?;
         Ok(values[slot])
+    }
+
+    /// What is claimed of the number parameter `name`, which is no value of the call: assumed of
+    /// the number itself.
+    fn number_requirements(
+        &mut self,
+        annotation: &'a Spanned<Annotation>,
+        name: &'a str,
+    ) -> Result<()> {
+        let subject = self.number_term(name)?;
+        self.charge_product(self.proof.names.len() + 1, 2)?;
+        let names: Vec<_> = self.proof.names.iter().map(|(name, _)| *name).collect();
+        let mut values: Vec<_> = self.proof.names.iter().map(|(_, value)| *value).collect();
+        let mut constraints = Vec::new();
+        self.compile_constraints(annotation, &subject, &names, &mut constraints)?;
+        self.constraints(&constraints, &mut values, true)
     }
 
     fn bounds(&mut self, annotation: &'a Spanned<Annotation>) -> Result<Value> {

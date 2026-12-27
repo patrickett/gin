@@ -203,6 +203,12 @@ fn a_bounded_call_on_a_field_of_the_parameter_type_reaches_the_method_of_the_typ
     );
     assert!(text.contains("call @\"mono.Big.reading\""), "{text}");
     assert!(text.contains("call @\"mono.Small.reading\""), "{text}");
+    let returned = source.replace(": self.inner.reading", ": return self.inner.reading");
+    assert_ne!(returned, source);
+    assert_eq!(
+        run(&returned, &inputs),
+        statuses(&inputs, |n| 2 * n as i32 + 55)
+    );
 }
 
 const HTML: &str = "\

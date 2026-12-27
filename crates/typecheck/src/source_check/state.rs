@@ -224,6 +224,15 @@ pub(super) struct ProofState<'a> {
     pub(super) owners: Vec<aggregates::Owner>,
     /// Whether a handle has taken a loan in this body, so that loan checks can be skipped.
     pub(super) loaned: bool,
+    /// Values made by the expression being checked that no name holds yet: they keep their loans
+    /// live too.
+    pub(super) unnamed: Vec<Value>,
+    /// The elements being lent, from the first up to the one past the last.
+    pub(super) part: Option<(Value, Value)>,
+    /// The part of the root array the last field was lent, `None` for all of it.
+    pub(super) lent_part: Option<(Value, Value)>,
+    /// What the fields of the values in `unnamed` were lent through a handle.
+    pub(super) reborrows: Vec<loans::Reborrow>,
     pub(super) facts: scalars::Facts,
     /// `result = left +- right` equations between identities (`linear.rs`).
     pub(super) definitions: Vec<linear::Definition>,
@@ -349,6 +358,10 @@ impl ProofState<'_> {
         self.added_bounds.clear();
         self.owners.clear();
         self.loaned = false;
+        self.unnamed.clear();
+        self.part = None;
+        self.lent_part = None;
+        self.reborrows.clear();
         self.facts.clear();
         self.definitions.clear();
         self.sums.clear();

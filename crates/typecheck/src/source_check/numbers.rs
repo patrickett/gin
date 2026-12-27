@@ -778,40 +778,47 @@ impl<'a> Checker<'a> {
         let mut output = Vec::with_capacity(constraints.len());
         for constraint in constraints {
             let mut constraint = constraint.clone();
-            constraint.right = self.substitute_term(&constraint.right, types)?;
-            // The left side of a claim over arithmetic (`count * #size(item)`) names the type
-            // arguments too.
+            constraint.right = self.given_term(&constraint.right, types)?;
+            // The left side of a claim over arithmetic (`count * #size(item)`) or over a number
+            // parameter itself names the type arguments too.
             if let Some(term) = &constraint.left_term {
-                constraint.left_term = Some(self.substitute_term(term, types)?);
-            }
-            if let Term::Number(index) = constraint.right {
-                match types.get(index as usize) {
-                    Some(SourceType::Integer { lower, upper }) if lower == upper => {
-                        constraint.right = Term::Constant(*lower);
-                    }
-                    // The caller's own abstract number: its scalar stands in, so the claim is
-                    // proved from what the caller knows.
-                    Some(generic @ SourceType::Generic { .. }) => {
-                        let identity = self
-                            .is_number_generic(*generic)
-                            .and_then(|number| number.value)
-                            .and_then(|value| value.identity);
-                        let Some(identity) = identity else {
-                            return Err(SourceCheckError::Unsupported);
-                        };
-                        constraint.right = Term::Identity(identity);
-                    }
-                    _ => {
-                        let detail =
-                            "a claim over a number parameter needs the number the call supplies"
-                                .to_owned();
-                        return Err(self.explain(SourceCheckError::Unsupported, detail));
-                    }
-                }
+                constraint.left_term = Some(self.given_term(term, types)?);
             }
             output.push(constraint);
         }
         Ok(output)
+    }
+
+    /// `term` with each number parameter of the callee replaced by the number the call gives it.
+    fn given_term(&mut self, term: &Term, types: &[SourceType]) -> Result<Term> {
+        self.charge(1)?;
+        match term {
+            Term::Arithmetic(operator, left, right) => Ok(Term::Arithmetic(
+                *operator,
+                Box::new(self.given_term(left, types)?),
+                Box::new(self.given_term(right, types)?),
+            )),
+            Term::Number(index) => match types.get(*index as usize) {
+                Some(SourceType::Integer { lower, upper }) if lower == upper => {
+                    Ok(Term::Constant(*lower))
+                }
+                // The caller's own abstract number: its scalar stands in, so the claim is
+                // proved from what the caller knows.
+                Some(generic @ SourceType::Generic { .. }) => self
+                    .is_number_generic(*generic)
+                    .and_then(|number| number.value)
+                    .and_then(|value| value.identity)
+                    .map(Term::Identity)
+                    .ok_or(SourceCheckError::Unsupported),
+                _ => {
+                    let detail =
+                        "a claim over a number parameter needs the number the call supplies"
+                            .to_owned();
+                    Err(self.explain(SourceCheckError::Unsupported, detail))
+                }
+            },
+            other => self.substitute_term(other, types),
+        }
     }
 }
 
@@ -913,10 +920,13 @@ impl<'a> Checker<'a> {
         {
             self.child(left.span_id, inner.span_id)?;
             self.token(inner.span_id, name)?;
-            let slot = names
-                .iter()
-                .position(|other| *other == name)
-                .ok_or(SourceCheckError::UnknownName)?;
+            let Some(slot) = names.iter().position(|other| *other == name) else {
+                self.number_term(name)?;
+                let detail = format!(
+                    "`{name}` is the length of an array, and a claim that a length is a multiple is not supported yet"
+                );
+                return Err(self.explain(SourceCheckError::Unsupported, detail));
+            };
             let modulus = self.constant_expression(modulus)?;
             output.push(Constraint {
                 left: slot,
@@ -984,15 +994,17 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Unsupported);
         };
         self.token(left.span_id, name)?;
-        let slot = names
-            .iter()
-            .position(|other| *other == name)
-            .ok_or(SourceCheckError::UnknownName)?;
+        let slot = names.iter().position(|other| *other == name);
+        // Not a value the call is given: a number parameter.
+        let left_term = match slot {
+            Some(_) => None,
+            None => Some(self.number_term(name)?),
+        };
         let right = self.contract_term(right, names)?;
         output.push(Constraint {
-            left: slot,
+            left: slot.unwrap_or(0),
             left_field: None,
-            left_term: None,
+            left_term,
             modulus: None,
             operator: operator.value,
             right,

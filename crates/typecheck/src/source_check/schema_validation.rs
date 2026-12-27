@@ -68,7 +68,7 @@ impl<'a> Checker<'a> {
             for (slot, field) in fields.iter().enumerate() {
                 self.compile_constraints(
                     field.annotation.as_ref().ok_or(SourceCheckError::Type)?,
-                    slot,
+                    &contracts::Term::Slot(slot),
                     &names,
                     &mut constraints,
                 )?;

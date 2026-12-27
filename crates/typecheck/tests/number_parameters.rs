@@ -501,3 +501,36 @@ fn a_length_keeps_its_number_in_every_world() {
     sizes.sort();
     assert_eq!(sizes, [of_first(1, 1), of_first(30, 1)]);
 }
+
+#[test]
+fn a_claim_on_the_length_of_an_array_is_proved_at_the_call_and_known_in_the_body() {
+    let base = "#unrestricted\nByte is in 0 to 255\n\
+        g(m in 0 to 100, n in 0 to 50 where <= m, b ref [Byte; n], c ref [Byte; m]) in 0 to 255:\n    when n > 0 return c.[n - 1]\n    0\n";
+    for (call, proved) in [
+        (
+            "go(b ref [Byte; 8], c ref [Byte; 9]) in 0 to 255: g(9, 8, b, c)\n",
+            true,
+        ),
+        (
+            "go(b ref [Byte; 8], c ref [Byte; 7]) in 0 to 255: g(7, 8, b, c)\n",
+            false,
+        ),
+        (
+            "go(x in 0 to 50, z in 0 to 50, b ref [Byte; x], c ref [Byte; z]) in 0 to 255: g(z, x, b, c)\n",
+            false,
+        ),
+        (
+            "go(x in 0 to 50, z in 0 to 50, b ref [Byte; x], c ref [Byte; z]) in 0 to 255:\n    when x <= z return g(z, x, b, c)\n    0\n",
+            true,
+        ),
+    ] {
+        let file = parser::parse_strict(&format!("{base}{call}")).unwrap();
+        let checked = typecheck::check_file(&file, typecheck::Limits::default()).map(|_| ());
+        let expected = if proved {
+            Ok(())
+        } else {
+            Err(typecheck::SourceCheckError::Unproved)
+        };
+        assert_eq!(checked, expected, "{call}");
+    }
+}

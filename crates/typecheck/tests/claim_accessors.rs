@@ -209,3 +209,15 @@ Outer has
         assert_eq!(check(&other), Err(SourceCheckError::Type));
     }
 }
+
+#[test]
+fn an_accessor_is_one_with_or_without_return() {
+    for body in ["return self._length", "self._length"] {
+        let text = format!(
+            "Region has\n    _length in 0 to 100\n    length(self ref) in 0 to 100: {body}\n    cut(self mut, at in 0 to 100 where at <= self._length): return\n    end(self):\n        self is Region(length: _length)\n        return\ngo(r mut Region):\n    when r.length >= 8\n        r.cut(8)\n    return\n"
+        );
+        assert_eq!(check(&text).map(|_| ()), Ok(()), "{body}");
+        let short = text.replace("r.length >= 8", "r.length >= 7");
+        assert_eq!(check(&short).map(|_| ()), Err(SourceCheckError::Unproved));
+    }
+}

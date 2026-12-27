@@ -1,7 +1,7 @@
 //! Ordinary calls consume only verified interfaces, including for local forward calls.
 use super::*;
 use aggregates::EvalTask;
-use contracts::Constraint;
+use contracts::{Constraint, Term};
 use diagnostics::{CODE_SUFFIX, DiagnosticResult, FunctionDeclaration};
 
 /// The names a place is reached by, root first: `a.b.c` is `[a, b, c]`.
@@ -166,7 +166,7 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Malformed);
         }
         let mut names = Vec::new();
-        let mut annotations = Vec::new();
+        let mut annotations: Vec<(Term, &'a Spanned<Annotation>)> = Vec::new();
         for (index, (parameter, position)) in written.iter().zip(&positions[implicit..]).enumerate()
         {
             // Only a method's bare receiver and an instruction's literal omit an annotation.
@@ -189,16 +189,19 @@ impl<'a> Checker<'a> {
                         .ok_or(SourceCheckError::Type)?,
                 )
             };
-            if matches!(position, Parameter::Value(_)) {
-                names.push(parameter.name.value.as_str());
-                annotations.push(annotation);
-            }
+            let subject = match position {
+                Parameter::Value(_) => {
+                    names.push(parameter.name.value.as_str());
+                    Some(Term::Slot(names.len() - 1))
+                }
+                // A number an array of the header is as long as.
+                Parameter::Type => self.number_term(&parameter.name.value).ok(),
+            };
+            annotations.extend(subject.zip(annotation));
         }
         let mut constraints = Vec::new();
-        for (index, annotation) in annotations.iter().enumerate() {
-            if let Some(annotation) = annotation {
-                self.compile_constraints(annotation, index, &names, &mut constraints)?;
-            }
+        for (subject, annotation) in &annotations {
+            self.compile_constraints(annotation, subject, &names, &mut constraints)?;
         }
         let name = match self.proof.receiver {
             _ if self.proof.abstract_trait.is_some() => format!(
@@ -573,6 +576,7 @@ impl<'a> Checker<'a> {
                 return Err(SourceCheckError::Malformed);
             }
             let mut actual = values.split_off(values.len() - expressions.len());
+            self.give_arguments(&expressions, &passing, &actual)?;
             for (((argument, template), value), passing) in
                 expressions.iter().zip(&mut actual).zip(&passing)
             {
@@ -639,7 +643,7 @@ impl<'a> Checker<'a> {
                     left_term: None,
                     modulus: None,
                     operator: BinaryOperator::Equal,
-                    right: contracts::Term::Slot(1),
+                    right: Term::Slot(1),
                 };
                 transition_claims.push((member, vec![claim], vec![post, expected]));
             }

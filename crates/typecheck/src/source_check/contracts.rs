@@ -158,10 +158,14 @@ impl<'a> Checker<'a> {
     pub(super) fn compile_constraints(
         &mut self,
         annotation: &'a Spanned<Annotation>,
-        left: usize,
+        subject: &Term,
         names: &[&str],
         output: &mut Vec<Constraint>,
     ) -> Result<()> {
+        let (left, left_term) = match subject {
+            Term::Slot(slot) => (*slot, None),
+            term => (0, Some(term.clone())),
+        };
         // `n in 0 to 9 and < 5` and `n Length and n <= capacity` refine the same way.
         let (parent, refinements) = match &annotation.value {
             Annotation::Domain { domain, .. } => (domain.span_id, &domain.refinements),
@@ -183,7 +187,7 @@ impl<'a> Checker<'a> {
                     output.push(Constraint {
                         left,
                         left_field: None,
-                        left_term: None,
+                        left_term: left_term.clone(),
                         modulus: None,
                         operator: operator.value,
                         right,
@@ -224,7 +228,7 @@ impl<'a> Checker<'a> {
                     output.push(Constraint {
                         left,
                         left_field: None,
-                        left_term: None,
+                        left_term: left_term.clone(),
                         modulus: None,
                         operator,
                         right,

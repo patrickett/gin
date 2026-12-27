@@ -258,7 +258,8 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // (2285, 7) -> (2268, 7), 2026-12-19: merged with `lib.ops use Add`, names taken from a module.
         // (2268, 7) -> (2269, 7), 2026-12-20: a task after each statement ends unread loans (see "schemas").
         // (2271, 7) -> (2269, 7), 2026-12-22: gaps and keywords are read as tokens, so no bytes are charged for them.
-        ("client", parse(CLIENT), &[&library][..], (2269, 7)),
+        // (2269, 7) -> (2271, 7), 2026-12-25: each claim of a call is read with the numbers the call gives (`numbers.rs`, `given_term`).
+        ("client", parse(CLIENT), &[&library][..], (2271, 7)),
     ] {
         let work = minimum(&source, dependencies, false, None);
         let flow = minimum(&source, dependencies, true, None);

@@ -2359,7 +2359,6 @@ impl<'a> Checker<'a> {
         {
             return bound;
         }
-        let mark = arena.len();
         let (function, interface, receiver) =
             self.recorded_method(base, &name.value, parameter_count, depth, arena, scope)?;
         // A plain accessor (`origin(self ref) Address: return self.base`) read from a place is
@@ -2368,9 +2367,14 @@ impl<'a> Checker<'a> {
         if let Some(node) = receiver
             && let Some(path) = self.plain_accessor_field(arena[node as usize].ty, &name.value)
         {
-            return self.record_accessor_path(expression.span_id, node, &path, arena, 0);
+            let mark = arena.len();
+            if let Some(read) = self.record_accessor_path(expression.span_id, node, &path, arena, 0)
+            {
+                return Some(read);
+            }
+            // A hop that computes (`self.inner.reading`, a method of the type given) is a call.
+            arena.truncate(mark);
         }
-        let _ = mark;
         self.recording_receiver = receiver.map(|_| &**base);
         let recorded = self.record_invocation(
             expression,
