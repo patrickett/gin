@@ -1650,15 +1650,15 @@ impl<'a> Checker<'a> {
                     let error = self.explain(SourceCheckError::Duplicate, detail);
                     return Err(self.failure(error, written.span_id));
                 }
-                let ty = self
-                    .resolve_type(written, &scope)
+                let (ty, borrow) = self
+                    .resolve_payload(written, &scope)
                     .map_err(|error| self.failure(error, written.span_id))?;
                 fields.push(CheckedSourceField {
                     // Empty for the one payload written without a name.
                     name: (*field).to_owned(),
                     ty,
                     private: false,
-                    borrow: None,
+                    borrow,
                     length: None,
                 });
             }
@@ -1668,6 +1668,7 @@ impl<'a> Checker<'a> {
                 .push((layout, payloads.iter().map(|(field, _)| *field).collect()));
             let schema = &mut self.module.layouts[layout].schema;
             schema.parameters = names.iter().map(|name| (*name).to_owned()).collect();
+            schema.borrowing = Self::borrowing_of(&fields);
             schema.fields = fields;
             // A payload is owned unless the union says otherwise.
             schema.capability = capability;

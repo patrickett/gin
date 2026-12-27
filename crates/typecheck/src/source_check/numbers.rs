@@ -920,18 +920,15 @@ impl<'a> Checker<'a> {
         {
             self.child(left.span_id, inner.span_id)?;
             self.token(inner.span_id, name)?;
-            let Some(slot) = names.iter().position(|other| *other == name) else {
-                self.number_term(name)?;
-                let detail = format!(
-                    "`{name}` is the length of an array, and a claim that a length is a multiple is not supported yet"
-                );
-                return Err(self.explain(SourceCheckError::Unsupported, detail));
+            let (slot, left_term) = match names.iter().position(|other| *other == name) {
+                Some(slot) => (slot, None),
+                None => (0, Some(self.number_term(name)?)),
             };
             let modulus = self.constant_expression(modulus)?;
             output.push(Constraint {
                 left: slot,
                 left_field: None,
-                left_term: None,
+                left_term,
                 modulus: Some(modulus),
                 operator: operator.value,
                 right: Term::Constant(I256::ZERO),
@@ -1075,8 +1072,9 @@ impl<'a> Checker<'a> {
         self.charge(self.module.layouts[schema].schema.fields.len())?;
         let layout = &self.module.layouts[schema].schema;
         let owner = layout.name.clone();
-        let own_schema = self.proof.receiver_schema == Some(schema);
-        // A field is read directly only by its own type; any other claim names an accessor.
+        // A private field is read by its own module, in a header as in a body; a claim of
+        // another module names an accessor.
+        let own_module = schema < self.module.schemas.len();
         let mut written = field.value.clone();
         let direct = layout
             .fields
@@ -1126,7 +1124,7 @@ impl<'a> Checker<'a> {
         if layout.kind == AggregateKind::Domain {
             return Err(SourceCheckError::Privacy);
         }
-        if direct.is_some() && layout.fields[position].private && !own_schema {
+        if direct.is_some() && layout.fields[position].private && !own_module {
             return Err(SourceCheckError::Privacy);
         }
         Ok(Term::Path {
@@ -1354,7 +1352,7 @@ impl<'a> Checker<'a> {
                 return Err(SourceCheckError::Privacy);
             }
             if let Some(position) = layout.fields.iter().position(|field| field.name == member) {
-                if layout.fields[position].private && self.proof.receiver_schema != Some(schema) {
+                if layout.fields[position].private && schema >= self.module.schemas.len() {
                     return Err(SourceCheckError::Privacy);
                 }
                 path.push(position as u32);

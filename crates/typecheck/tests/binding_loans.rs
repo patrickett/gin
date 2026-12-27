@@ -564,3 +564,49 @@ fn a_field_that_is_not_mut_or_is_still_lent_is_not_lent_mut_from_a_pattern() {
         refused(&format!("{PARTS}{tail}"), error);
     }
 }
+
+const CASES: &str = "\
+#unrestricted
+Byte is in 0 to 255
+Lent is .Some(mut [Byte; 4]) or .None
+Read is .Some(ref [Byte; 4]) or .None
+";
+
+#[test]
+fn a_union_case_holds_a_borrow() {
+    for body in [
+        "keep(b mut [Byte; 4]) Lent: Lent.Some(b)\n",
+        "set(m Lent):\n    when m is .Some(v)\n        v.[1] :: 9\n    return\n",
+        "get(m Read) in 0 to 255:\n    when m is .Some(v) return v.[1]\n    0\n",
+    ] {
+        accepted(&format!("{CASES}{body}"));
+    }
+}
+
+#[test]
+fn a_borrow_in_a_union_case_is_kept_as_any_other() {
+    for (body, error) in [
+        (
+            "keep(n in 0 to 9) Lent:\n    x [Byte; 4]: [0; 4]\n    Lent.Some(x)\n",
+            SourceCheckError::BorrowEscape,
+        ),
+        (
+            "keep(b ref [Byte; 4]) Lent: Lent.Some(b)\n",
+            SourceCheckError::BorrowConflict,
+        ),
+        (
+            "set(m Read):\n    when m is .Some(v)\n        v.[1] :: 9\n    return\n",
+            SourceCheckError::Immutable,
+        ),
+        (
+            "twice(b mut [Byte; 4]):\n    m: Lent.Some(b)\n    k: Lent.Some(b)\n    when m is .Some(v)\n        v.[1] :: 9\n    when k is .Some(v)\n        v.[1] :: 9\n    return\n",
+            SourceCheckError::BorrowConflict,
+        ),
+        (
+            "copy(m Lent):\n    k: m\n    j: m\n    when k is .Some(v)\n        v.[1] :: 9\n    when j is .Some(v)\n        v.[1] :: 9\n    return\n",
+            SourceCheckError::UseAfterMove,
+        ),
+    ] {
+        refused(&format!("{CASES}{body}"), error);
+    }
+}

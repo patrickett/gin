@@ -221,3 +221,11 @@ fn an_accessor_is_one_with_or_without_return() {
         assert_eq!(check(&short).map(|_| ()), Err(SourceCheckError::Unproved));
     }
 }
+
+#[test]
+fn a_header_names_a_private_field_of_its_own_module() {
+    let text = "Region has\n    _length in 0 to 100\n    make(length in 0 to 100) Region: Region(_length: length)\ncut(r ref Region, at in 0 to 100 where at <= r._length) in 0 to 100: at\ngo(r ref Region) in 0 to 100:\n    when r._length >= 8 return cut(r, 8)\n    0\n";
+    assert_eq!(check(text).map(|_| ()), Ok(()));
+    let short = text.replace("r._length >= 8", "r._length >= 7");
+    assert_eq!(check(&short).map(|_| ()), Err(SourceCheckError::Unproved));
+}

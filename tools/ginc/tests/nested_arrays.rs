@@ -541,3 +541,27 @@ run(n in 0 to 1) in 0 to 255:
         [7, 8],
     )]);
 }
+
+#[test]
+fn a_borrow_in_a_union_case_is_read_and_written_through() {
+    check(&[(
+        r"Lent is .Pair(a mut [Byte; 4], b ref [Byte; 4]) or .One(mut [Byte; 4]) or .None
+pick(x mut [Byte; 4], y ref [Byte; 4], n in 0 to 3) Lent:
+    when n = 0 return Lent.One(x)
+    Lent.Pair(a: x, b: y)
+set(m Lent):
+    when m is .Pair(a, b)
+        a.[1] :: b.[2]
+        return
+    when m is .One(v)
+        v.[1] :: 9
+    return
+run(n in 0 to 3) in 0 to 255:
+    x [Byte; 4]: [1; 4]
+    y [Byte; 4]: [5; 4]
+    set(pick(x, y, n))
+    x.[1]
+",
+        [9, 5],
+    )]);
+}

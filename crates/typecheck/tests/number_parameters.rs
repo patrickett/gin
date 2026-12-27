@@ -534,3 +534,34 @@ fn a_claim_on_the_length_of_an_array_is_proved_at_the_call_and_known_in_the_body
         assert_eq!(checked, expected, "{call}");
     }
 }
+
+#[test]
+fn a_length_claimed_a_multiple_is_shown_to_be_one() {
+    let base = "#unrestricted\nByte is in 0 to 255\n\
+        f(n in 0 to 64 where n % 4 = 0, b ref [Byte; n]) in 0 to 255: 0\n";
+    for (call, proved) in [
+        ("g(b ref [Byte; 8]) in 0 to 255: f(8, b)\n", true),
+        ("g(b ref [Byte; 7]) in 0 to 255: f(7, b)\n", false),
+        (
+            "g(m in 0 to 64 where m % 8 = 0, b ref [Byte; m]) in 0 to 255: f(m, b)\n",
+            true,
+        ),
+        (
+            "g(m in 0 to 64 where m % 2 = 0, b ref [Byte; m]) in 0 to 255: f(m, b)\n",
+            false,
+        ),
+        (
+            "g(m in 0 to 64, b ref [Byte; m]) in 0 to 255: f(m, b)\n",
+            false,
+        ),
+    ] {
+        let file = parser::parse_strict(&format!("{base}{call}")).unwrap();
+        let checked = typecheck::check_file(&file, typecheck::Limits::default()).map(|_| ());
+        let expected = if proved {
+            Ok(())
+        } else {
+            Err(typecheck::SourceCheckError::Unproved)
+        };
+        assert_eq!(checked, expected, "{call}");
+    }
+}
