@@ -1,11 +1,43 @@
 core.memory.pointer use Address, Pointer
 core.memory.slot use Empty
+core.os.macho use Byte
 
 --- `length` bytes at `address` that the program owns, that nothing else uses and that hold
 --- no value.
 Region has
     _address Address
     _length  Address where _address + _length <= Address.max
+
+    --- How many bytes it has.
+    length(self ref) Address: self._length
+
+    --- Lends its bytes, to be read and written. The region cannot be given up, cut or lent
+    --- again while they are.
+    #unchecked
+    bytes(self mut) lent Bytes where lent.length = self.length:
+        bytes: self._address as mut [Byte; self._length]
+        Bytes(length: self._length, bytes: bytes)
+
+    --- Cuts the region in two: its first `at` bytes, and the rest.
+    ---
+    --- Marked because the two are trusted to cover exactly the region they were cut from.
+    #unchecked
+    split(self, at Address where at <= self._length) Halves:
+        self is Region(address: _address, length: _length)
+        Halves(
+            front: Region(_address: address, _length: at)
+            back: Region(_address: address + at, _length: length - at)
+        )
+
+--- The bytes of a region while it lends them.
+Bytes has
+    length Address
+    bytes  mut [Byte; length]
+
+--- What `split` gives back: the first bytes of the region, and the rest.
+Halves has
+    front Region
+    back  Region
 
 --- Vouches that `length` bytes at `address` are memory the program owns, that nothing else
 --- uses and that hold no value.

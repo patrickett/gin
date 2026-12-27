@@ -130,3 +130,54 @@ fn a_lease_is_neither_dropped_nor_made_up() {
         "source-check-privacy",
     );
 }
+
+const HALVES: &str = "\
+core.memory use Bytes, Halves
+core.os.macho use Byte
+
+put(bytes mut [Byte; 8], value Byte):
+    bytes.[7] :: value
+    return
+
+#entry
+start() in 0 to 255:
+    reserve(16) is Reserved(lease, memory)
+    when memory.length < 16 return finish(lease, memory) + 100
+    memory.split(8) is Halves(front, back)
+    left: front
+    right: back
+    low: left.bytes
+    put(low.bytes.[0; 8], 40)
+    right.bytes is Bytes(length, bytes)
+    when length = 8
+        bytes.[length - 1] :: 2
+    seen: low.bytes.[7] + when length = 8 then bytes.[7] else 0
+    kept: settle(lease, left, right)
+    when seen <= 100 then seen + kept else 102
+";
+
+#[test]
+fn a_region_is_cut_in_two_and_the_bytes_of_both_are_written() {
+    assert_eq!(runs(HALVES), Some(42));
+}
+
+#[test]
+fn the_bytes_of_a_region_are_lent_once_inside_it_and_before_it_is_given_up() {
+    let start = "core.memory use Bytes\n\n#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, block)\n    memory: block\n    low: memory.bytes\n";
+    for (rest, code) in [
+        (
+            "    high: memory.bytes\n    when low.length > 0 and high.length > 0\n        low.bytes.[0] :: 1\n        high.bytes.[0] :: 1\n    finish(lease, memory)\n",
+            "source-check-borrow-conflict",
+        ),
+        (
+            "    kept: finish(lease, memory)\n    when low.length > 0\n        low.bytes.[0] :: 1\n    kept\n",
+            "source-check-borrow-conflict",
+        ),
+        (
+            "    low.bytes.[16] :: 1\n    finish(lease, memory)\n",
+            "source-check-unproved",
+        ),
+    ] {
+        refused(&format!("{start}{rest}"), code);
+    }
+}
