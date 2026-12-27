@@ -106,7 +106,7 @@ test('semantic tokens are sorted, non-overlapping, and inside UTF-16 line bounds
 });
 
 test('bindings and functions retain their scopes alongside keyword attributes and queries', () => {
-  const source = '#entry\nf(value own T) T: value\nconstant := f(x)\nsize := #size(T)';
+  const source = '#entry\nf(value mut T) T: value\nconstant := f(x)\nsize := #size(T)';
   const { tokens, hasError, tree } = highlight(source);
   assert.equal(hasError, false, tree);
   function token(row, text) {
@@ -116,7 +116,7 @@ test('bindings and functions retain their scopes alongside keyword attributes an
   assert.equal(TOKEN_TYPES[token(0, '#entry').type], 'keyword');
   assert.equal(TOKEN_TYPES[token(1, 'f').type], 'function');
   assert.equal(TOKEN_TYPES[token(1, 'value').type], 'parameter');
-  assert.equal(TOKEN_TYPES[token(1, 'own').type], 'keyword');
+  assert.equal(TOKEN_TYPES[token(1, 'mut').type], 'keyword');
   assert.equal(TOKEN_TYPES[token(2, 'constant').type], 'variable');
   const query = token(3, '#size');
   assert.equal(query.length, '#size'.length);
@@ -328,9 +328,9 @@ test('record method highlights resolve to the intended token categories', () => 
     ['Self(values: self.values.copy)', 'values', 'property'],
     ["#infix('+')", '#infix', 'keyword'],
     ["#infix('+')", "'+'", 'string'],
-    ['merge(self own', 'merge', 'method'],
-    ['merge(self own', 'own', 'keyword'],
-    ['other own Self', 'other', 'parameter'],
+    ['merge(self mut', 'merge', 'method'],
+    ['merge(self mut', 'mut', 'keyword'],
+    ['other Self', 'other', 'parameter'],
     ['self is Packet(values)', 'values', 'variable'],
     ['self is Packet(values)', 'is', 'keyword'],
     ['Packet(values: right)', 'values', 'property'],

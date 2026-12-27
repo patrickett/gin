@@ -20,7 +20,7 @@ fn file(text: &str, spans: &mut SpanTable, binding: Binding) -> SourceFile {
 
 fn result_file(text: &str, explicit: bool, missing: bool) -> SourceFile {
     let mut spans = SpanTable::new();
-    let convention = explicit.then(|| at(&mut spans, BindingConvention::Own, 2..5));
+    let convention = explicit.then(|| at(&mut spans, BindingConvention::End, 2..5));
     let annotation = missing.then(|| {
         let expression = at(&mut spans, Expr::Missing, text.len()..text.len());
         at(
@@ -46,13 +46,13 @@ fn result_file(text: &str, explicit: bool, missing: bool) -> SourceFile {
 
 #[test]
 fn explicit_keyword_has_exact_span_owner_and_bounded_debug() {
-    let file = result_file("f own", true, false);
+    let file = result_file("f end", true, false);
     for offset in 2..5 {
         let hit = file.node_at_offset(offset).unwrap();
         let SyntaxNodeKind::BindingConvention(convention) = hit.node.kind else {
             panic!("expected binding convention");
         };
-        assert_eq!(convention.value, BindingConvention::Own);
+        assert_eq!(convention.value, BindingConvention::End);
         assert_eq!(hit.node.span.to_range(), 2..5);
         assert_eq!(file.span_table.get(convention.span_id), hit.node.span);
         assert_eq!(format!("{:?}", hit.node.kind), "BindingConvention");
@@ -70,7 +70,7 @@ fn explicit_keyword_has_exact_span_owner_and_bounded_debug() {
 
 #[test]
 fn unwritten_convention_and_qualifier_only_header_fabricate_nothing() {
-    for (text, explicit) in [("f", false), ("f own", true)] {
+    for (text, explicit) in [("f", false), ("f end", true)] {
         let file = result_file(text, explicit, false);
         let hit = file.node_at_offset(0).unwrap();
         let binding = hit
@@ -107,7 +107,7 @@ fn end_uses_existing_binding_query_kind_without_classifying_header() {
 
 #[test]
 fn missing_target_at_header_end_is_contained_and_wins() {
-    let file = result_file("f own ", true, true);
+    let file = result_file("f end ", true, true);
     let hit = file.node_at_offset(file.text.len()).unwrap();
     assert!(
         matches!(hit.node.kind, SyntaxNodeKind::Expression(expression)
@@ -125,9 +125,9 @@ fn missing_target_at_header_end_is_contained_and_wins() {
 }
 
 fn three_roles_file() -> SourceFile {
-    let text = "f(x own T) own own T";
+    let text = "f(x mut T) end mut T";
     let mut spans = SpanTable::new();
-    let keyword = at(&mut spans, Convention::Own, 4..7);
+    let keyword = at(&mut spans, Convention::Mut, 4..7);
     let convention = at(
         &mut spans,
         ParameterConvention {
@@ -146,7 +146,7 @@ fn three_roles_file() -> SourceFile {
     };
     let parameter = at(&mut spans, parameter, 2..9);
     let target = at(&mut spans, Expr::Name("T".into()), 19..20);
-    let keyword = at(&mut spans, TypePrefixKind::Own, 15..18);
+    let keyword = at(&mut spans, TypePrefixKind::Mut, 15..18);
     let expression = at(
         &mut spans,
         Expr::PrefixedType(PrefixedType {
@@ -160,7 +160,7 @@ fn three_roles_file() -> SourceFile {
         attributes: Vec::new(),
         name: at(&mut spans, "f".into(), 0..1),
         parameters: Some(at(&mut spans, vec![parameter], 1..10)),
-        convention: Some(at(&mut spans, BindingConvention::Own, 11..14)),
+        convention: Some(at(&mut spans, BindingConvention::End, 11..14)),
         result_binder: None,
         annotation: Some(at(&mut spans, Annotation::Expression(expression), 15..20)),
         contract: None,
@@ -177,7 +177,7 @@ fn parameter_result_and_storage_own_are_distinct_written_roles() {
     let parameter = file.node_at_offset(4).unwrap();
     assert!(
         matches!(parameter.node.kind, SyntaxNodeKind::Convention(keyword)
-        if keyword.value == Convention::Own)
+        if keyword.value == Convention::Mut)
     );
     assert!(
         parameter
@@ -188,13 +188,13 @@ fn parameter_result_and_storage_own_are_distinct_written_roles() {
     let result = file.node_at_offset(11).unwrap();
     assert!(
         matches!(result.node.kind, SyntaxNodeKind::BindingConvention(keyword)
-        if keyword.value == BindingConvention::Own)
+        if keyword.value == BindingConvention::End)
     );
     assert_eq!(result.node.span.to_range(), 11..14);
     let storage = file.node_at_offset(15).unwrap();
     assert!(
         matches!(storage.node.kind, SyntaxNodeKind::TypePrefixKeyword(keyword)
-        if keyword.value == TypePrefixKind::Own)
+        if keyword.value == TypePrefixKind::Mut)
     );
     assert_eq!(storage.node.span.to_range(), 15..18);
     assert!(
@@ -213,7 +213,7 @@ fn end_parameter_keyword_and_aggregate_share_exact_span() {
     };
     let parameter = &mut binding.parameters.as_mut().unwrap().value[0].value;
     parameter.convention.as_mut().unwrap().value.keyword.value = Convention::End;
-    file.text = "f(x end T) own own T".into();
+    file.text = "f(x end T) end mut T".into();
     for offset in 4..7 {
         let hit = file.node_at_offset(offset).unwrap();
         assert!(matches!(hit.node.kind, SyntaxNodeKind::Convention(keyword)

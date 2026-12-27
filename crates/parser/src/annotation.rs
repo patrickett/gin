@@ -31,7 +31,6 @@ impl Cursor<'_, '_> {
                 | Token::SelfTag
                 | Token::Ref
                 | Token::Mut
-                | Token::Own
                 | Token::Dot
                 | Token::ParenOpen
                 | Token::BracketOpen,

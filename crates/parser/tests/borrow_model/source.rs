@@ -36,7 +36,7 @@ pub fn written_modes(source: &str) -> Result<Vec<Mode>, SourceError> {
         let mode = match convention.value.keyword.value {
             Convention::Ref => Mode::Read,
             Convention::Mut => Mode::Write,
-            Convention::Own | Convention::End => return Err(SourceError::OwnershipDeferred),
+            Convention::End => return Err(SourceError::OwnershipDeferred),
         };
         modes.push(mode);
     }

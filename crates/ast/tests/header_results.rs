@@ -42,11 +42,11 @@ fn contract(file: &mut SourceFile, text: &str, proposition: &str) -> Spanned<Con
 
 fn example(named: bool, missing: bool) -> SourceFile {
     let text = if missing {
-        "f own result T where "
+        "f end result T where "
     } else if !named {
-        "f own T where header: return local"
+        "f end T where header: return local"
     } else {
-        "f own result T where header: return local"
+        "f end result T where header: return local"
     };
     let mut file = SourceFile {
         tokens: Vec::new(),
@@ -68,7 +68,7 @@ fn example(named: bool, missing: bool) -> SourceFile {
         attributes: Vec::new(),
         name: node(&mut file, "f", "f".into()),
         parameters: None,
-        convention: Some(node(&mut file, "own", BindingConvention::Own)),
+        convention: Some(node(&mut file, "end", BindingConvention::End)),
         result_binder: named.then(|| node(&mut file, "result", "result".into())),
         annotation: Some(Spanned::new(
             Annotation::Expression(expression.clone()),
@@ -185,7 +185,7 @@ fn header_children_follow_written_source_order_without_body_binder() {
     let mut end = 0;
     for (text, kind) in [
         ("f", "Name(\"f\")"),
-        ("own", "BindingConvention"),
+        ("end", "BindingConvention"),
         ("result", "ResultBinder"),
         ("T", "Name(\"T\")"),
         ("where header", "WhereKeyword"),

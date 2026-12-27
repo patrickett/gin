@@ -30,7 +30,7 @@ macro_rules! kinds {
 kinds! {
     Continue => "continue",
     Return => "return", Break => "break", Ref => "ref",
-    Mut => "mut", Own => "own", Deref => "deref", Domain => "domain",
+    Mut => "mut", Deref => "deref", Domain => "domain",
     Then => "then", Do => "do", To => "to", When => "when",
     Where => "where",
     Else => "else", SelfInstance => "self", For => "for", While => "while",

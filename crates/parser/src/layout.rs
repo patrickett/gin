@@ -405,7 +405,7 @@ mod tests {
 
     /// Every token a `has` member line can begin with. A new member form that begins
     /// with a token joining expressions would make an indented line read two ways.
-    const MEMBER_STARTS: [Token; 9] = [
+    const MEMBER_STARTS: [Token; 8] = [
         Token::Id,
         Token::Tag,
         Token::SelfTag,
@@ -414,7 +414,6 @@ mod tests {
         Token::Pound,
         Token::Ref,
         Token::Mut,
-        Token::Own,
     ];
 
     #[test]

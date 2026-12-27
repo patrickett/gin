@@ -19,7 +19,7 @@ fn source_adapter_does_not_infer_conventions_or_borrowed_types() {
         Err(SourceError::UnwrittenConvention)
     );
     assert_eq!(
-        written_modes("f(x own Item): return\n"),
+        written_modes("f(x end Item): return\n"),
         Err(SourceError::OwnershipDeferred)
     );
     // These surfaces parse, but the adapter still extracts only the convention.

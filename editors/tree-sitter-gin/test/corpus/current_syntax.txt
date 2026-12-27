@@ -5,7 +5,7 @@ field and parameter refinements
 Storage(x) has
     capacity Count(x) where capacity * #size(x) <= max_count
     initialized Count(x) where <= capacity
-    initialize(self mut where self.initialized < self.capacity, index Count(x) where index = self.initialized, value own x) where self.initialized :: index + 1: return
+    initialize(self mut where self.initialized < self.capacity, index Count(x) where index = self.initialized, value x) where self.initialized :: index + 1: return
 
 ---
 

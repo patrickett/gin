@@ -3,7 +3,7 @@ Private fields and methods
 ==================
 
 Allocation(x) has
-    _address own x
+    _address x
     capacity Count(x)
     _inspect(self ref) x: return deref self._address
 

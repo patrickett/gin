@@ -3,9 +3,9 @@ Owning storage fields and ownership-passing parameters
 ==================
 
 Allocation(x) has
-    address own x
+    address x
     capacity Count(x)
-    transfer(value own x) x: return value
+    transfer(value x) x: return value
 
 ---
 

@@ -95,7 +95,6 @@
     "has"
     "ref"
     "mut"
-    "own"
     "end"
 ] @keyword.modifier
 "is" @keyword.operator

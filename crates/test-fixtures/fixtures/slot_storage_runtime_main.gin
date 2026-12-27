@@ -1,6 +1,6 @@
 slot_storage.slot use empty, full, swap, take
 slot_storage.value use Byte, Resource, make
-read_and_release(value own Resource) Byte:
+read_and_release(value Resource) Byte:
     result: value.read
     value.release
     return result

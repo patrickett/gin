@@ -15,13 +15,13 @@ Packet has Copy and Release
     copy(self ref) Self: return Self(values: self.values.copy)
 
     #infix('+')
-    merge(self own, other own Self) Self:
+    merge(self, other Self) Self:
         self is Packet(values)
         other is Packet(values: right)
         values.append(right)
         return Self(values)
 
-    append(self mut, other own Self): return self.values.append(other.values)
+    append(self mut, other Self): return self.values.append(other.values)
 
 Printable has render Packet
 

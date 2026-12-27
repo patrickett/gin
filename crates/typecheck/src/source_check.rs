@@ -1560,7 +1560,7 @@ impl<'a> Checker<'a> {
     }
 
     /// How a parameter takes its argument: an owner unless it writes `ref`, `mut`, or
-    /// `end`. The legacy `own` transfer marker and group paths have no meaning here.
+    /// `end`. Group paths have no meaning here.
     fn parameter_passing(
         &mut self,
         written: &Option<Spanned<ParameterConvention>>,
@@ -1579,7 +1579,6 @@ impl<'a> Checker<'a> {
             Convention::Ref => (calls::Passing::Ref, "ref"),
             Convention::Mut => (calls::Passing::Mut, "mut"),
             Convention::End => (calls::Passing::End, "end"),
-            Convention::Own => return Err(SourceCheckError::Unsupported),
         };
         self.keyword(keyword.span_id, text)?;
         Ok(passing)

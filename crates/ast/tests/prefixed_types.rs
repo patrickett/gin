@@ -31,7 +31,7 @@ fn group_path(spans: &mut SpanTable, text: &str, spelling: &str) -> Spanned<Grou
 
 fn file(convention_group: Option<&str>, borrow_group: Option<&str>) -> SourceFile {
     let text = format!(
-        "f(x own{} own ref{} mut T)",
+        "f(x end{} mut ref{} mut T)",
         convention_group.unwrap_or(""),
         borrow_group.unwrap_or("")
     );
@@ -39,7 +39,7 @@ fn file(convention_group: Option<&str>, borrow_group: Option<&str>) -> SourceFil
     let end = text.len();
     let target_start = text.find(" T").unwrap() + 1;
     let target = at(&mut spans, Expr::Name("T".into()), target_start..end - 1);
-    let inner_start = text.find("mut").unwrap();
+    let inner_start = text.rfind("mut").unwrap();
     let keyword = at(
         &mut spans,
         TypePrefixKind::Mut,
@@ -73,7 +73,7 @@ fn file(convention_group: Option<&str>, borrow_group: Option<&str>) -> SourceFil
     let prefix_start = outer_start - 4;
     let keyword = at(
         &mut spans,
-        TypePrefixKind::Own,
+        TypePrefixKind::Mut,
         prefix_start..prefix_start + 3,
     );
     let outer = at(
@@ -101,7 +101,7 @@ fn parameter_file(
     prefix_start: usize,
 ) -> SourceFile {
     let end = text.len();
-    let keyword = at(&mut spans, Convention::Own, 4..7);
+    let keyword = at(&mut spans, Convention::End, 4..7);
     let group = convention_group.map(|value| group_path(&mut spans, &text, value));
     let convention = at(
         &mut spans,
@@ -142,17 +142,17 @@ fn parameter_file(
 #[test]
 fn conventions_and_nested_type_prefixes_are_distinct_written_layers() {
     let file = file(Some("{a . b}"), Some("{b.a}"));
-    let own = file.node_at_offset(4).unwrap();
-    assert!(matches!(own.node.kind,
-        SyntaxNodeKind::Convention(keyword) if keyword.value == Convention::Own));
-    assert_eq!(own.node.span.to_range(), 4..7);
-    assert!(matches!(own.ancestors.last().unwrap().kind,
+    let keyword = file.node_at_offset(4).unwrap();
+    assert!(matches!(keyword.node.kind,
+        SyntaxNodeKind::Convention(keyword) if keyword.value == Convention::End));
+    assert_eq!(keyword.node.span.to_range(), 4..7);
+    assert!(matches!(keyword.ancestors.last().unwrap().kind,
         SyntaxNodeKind::ParameterConvention(convention)
             if convention.value.group.is_some()));
     for (word, kind, layers) in [
-        ("own ref", TypePrefixKind::Own, 1),
+        ("mut ref", TypePrefixKind::Mut, 1),
         ("ref", TypePrefixKind::Ref, 2),
-        ("mut", TypePrefixKind::Mut, 3),
+        ("mut T", TypePrefixKind::Mut, 3),
     ] {
         let start = file.text.find(word).unwrap();
         let hit = file.node_at_offset(start).unwrap();
@@ -322,14 +322,9 @@ fn deep_prefix_queries_use_iterative_traversal_and_bounded_debug() {
 }
 
 #[test]
-fn missing_targets_and_own_groups_are_retained_without_invented_syntax() {
-    for kind in [
-        TypePrefixKind::Own,
-        TypePrefixKind::Ref,
-        TypePrefixKind::Mut,
-    ] {
+fn missing_targets_and_groups_are_retained_without_invented_syntax() {
+    for kind in [TypePrefixKind::Ref, TypePrefixKind::Mut] {
         let text = match kind {
-            TypePrefixKind::Own => "own{g}",
             TypePrefixKind::Ref => "ref{g}",
             TypePrefixKind::Mut => "mut{g}",
         };

@@ -14,7 +14,7 @@ unwrap(attempt BoxResult(Resource, GlobalAllocator)) Box(Resource):
         Box(value) then value
         BoxFailure(failure) then failed(failure)
 failed(failure BoxFailure(Resource, GlobalAllocator)) Box(Resource): return failed(failure)
-move_box(value own Box(Resource)) Box(Resource): return value
+move_box(value Box(Resource)) Box(Resource): return value
 FailingAllocator has Allocator
     reserve(self mut, capacity Count(x)) AllocationResult(x):
         error AllocError: AllocError.OutOfMemory

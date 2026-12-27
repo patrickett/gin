@@ -226,7 +226,6 @@ impl Cursor<'_, '_> {
                         | Token::SelfTag
                         | Token::Ref
                         | Token::Mut
-                        | Token::Own
                         | Token::BracketOpen
                 )
             )
@@ -347,7 +346,6 @@ impl Cursor<'_, '_> {
                         | Token::BracketOpen
                         | Token::Ref
                         | Token::Mut
-                        | Token::Own
                 )
             )
         {
@@ -493,19 +491,15 @@ impl Cursor<'_, '_> {
     fn parse_optional_binding_convention(
         &mut self,
     ) -> ParseResult<Option<Spanned<BindingConvention>>> {
-        let convention = if self.at_end_restriction() {
-            BindingConvention::End
-        } else if self.current() == Some(Token::Own) {
-            BindingConvention::Own
-        } else {
+        if !self.at_end_restriction() {
             return Ok(None);
-        };
+        }
         let span = self.advance()?.span_id;
         if self.current() == Some(Token::CurlyOpen) {
             return Err(self.error("binding conventions/restrictions do not take group paths"));
         }
         self.reject_following_end()?;
-        Ok(Some(Spanned::new(convention, span)))
+        Ok(Some(Spanned::new(BindingConvention::End, span)))
     }
 
     pub(crate) fn parse_parameters(
@@ -575,16 +569,12 @@ impl Cursor<'_, '_> {
         let convention = match self.current() {
             Some(Token::Ref) => Convention::Ref,
             Some(Token::Mut) => Convention::Mut,
-            Some(Token::Own) => Convention::Own,
             Some(Token::Id) if self.at_end_restriction() => Convention::End,
             _ => return Ok(None),
         };
         let span = self.advance()?.span_id;
         if convention == Convention::End && self.current() == Some(Token::CurlyOpen) {
             return Err(self.error("end restrictions do not take group paths"));
-        }
-        if convention == Convention::Own && self.current() == Some(Token::CurlyOpen) {
-            self.report("group paths attach to ref or mut, not own")?;
         }
         let group = self.parse_optional_group()?;
         self.reject_following_end()?;
@@ -655,7 +645,6 @@ impl Cursor<'_, '_> {
                     | Token::Where
                     | Token::Ref
                     | Token::Mut
-                    | Token::Own
                     | Token::ParenOpen
                     | Token::BracketOpen
             )

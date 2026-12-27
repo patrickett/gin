@@ -4288,10 +4288,6 @@
             "named": false
           },
           {
-            "type": "own",
-            "named": false
-          },
-          {
             "type": "ref",
             "named": false
           }
@@ -5177,16 +5173,6 @@
     "type": "record_field",
     "named": true,
     "fields": {
-      "modifier": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "own",
-            "named": false
-          }
-        ]
-      },
       "name": {
         "multiple": false,
         "required": true,
@@ -8601,10 +8587,6 @@
   },
   {
     "type": "or",
-    "named": false
-  },
-  {
-    "type": "own",
     "named": false
   },
   {

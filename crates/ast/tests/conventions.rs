@@ -73,11 +73,7 @@ fn parameter_file(name: &str, keyword: Option<(&str, Convention)>) -> SourceFile
 #[test]
 fn written_conventions_keep_exact_spans_and_member_owners() {
     for name in ["self", "value"] {
-        for (word, value) in [
-            ("ref", Convention::Ref),
-            ("mut", Convention::Mut),
-            ("own", Convention::Own),
-        ] {
+        for (word, value) in [("ref", Convention::Ref), ("mut", Convention::Mut)] {
             let file = parameter_file(name, Some((word, value)));
             let start = 9 + name.len();
             for offset in start..start + word.len() {
@@ -130,10 +126,10 @@ fn absent_convention_is_not_an_implicit_receiver_or_named_default() {
 
 #[test]
 fn field_own_is_a_written_type_prefix_without_initialization() {
-    let text = "T has x own Int";
+    let text = "T has x mut Int";
     let mut spans = SpanTable::new();
     let expression = at(&mut spans, Expr::Name("Int".into()), 12..15);
-    let keyword = at(&mut spans, TypePrefixKind::Own, 8..11);
+    let keyword = at(&mut spans, TypePrefixKind::Mut, 8..11);
     let expression = at(
         &mut spans,
         Expr::PrefixedType(PrefixedType {
@@ -160,7 +156,7 @@ fn field_own_is_a_written_type_prefix_without_initialization() {
     for offset in 8..11 {
         let hit = file.node_at_offset(offset).unwrap();
         assert!(matches!(hit.node.kind,
-            SyntaxNodeKind::TypePrefixKeyword(keyword) if keyword.value == TypePrefixKind::Own));
+            SyntaxNodeKind::TypePrefixKeyword(keyword) if keyword.value == TypePrefixKind::Mut));
         assert_eq!(hit.node.span.to_range(), 8..11);
         assert_eq!(format!("{:?}", hit.node.kind), "TypePrefixKeyword");
         assert_eq!(hit.declarations.len(), 2);

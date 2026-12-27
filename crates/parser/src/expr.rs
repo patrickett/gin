@@ -650,7 +650,7 @@ impl Cursor<'_, '_> {
         {
             return self.parse_unary_prefix(frame);
         }
-        if type_prefixes && matches!(self.current(), Some(Token::Ref | Token::Mut | Token::Own)) {
+        if type_prefixes && matches!(self.current(), Some(Token::Ref | Token::Mut)) {
             return self.parse_type_prefix(frame);
         }
         if values && matches!(self.current(), Some(Token::Ref | Token::Mut)) {
@@ -1017,9 +1017,7 @@ impl Cursor<'_, '_> {
             && matches!(&frame.kind, FrameKind::Call { .. })
             && matches!(self.current(), Some(Token::Id))
             && match self.peek(1) {
-                Some(Token::Tag | Token::Ref | Token::Mut | Token::Own | Token::BracketOpen) => {
-                    true
-                }
+                Some(Token::Tag | Token::Ref | Token::Mut | Token::BracketOpen) => true,
                 Some(Token::Id | Token::In) => in_type,
                 _ => false,
             }

@@ -7,7 +7,7 @@ set_to_seven(value mut Small):
     value :: 7
     return
 
-update(value own Small) Small:
+update(value Small) Small:
     set_to_seven(value)
     return value
 

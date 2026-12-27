@@ -82,14 +82,10 @@ fn an_end_parameter_must_be_ended_here_and_cannot_come_back_out() {
 
 #[test]
 fn only_ref_mut_and_end_are_parameter_conventions() {
-    for header in ["f(p own P): return", "f(e ref Type): return"] {
-        let source = with(P, &format!("{header}\n"));
-        assert_eq!(
-            check(&source),
-            Err(SourceCheckError::Unsupported),
-            "{header}"
-        );
-    }
+    let owned = with(P, "f(p own P): return\n");
+    assert!(parser::parse_strict(&owned).is_err());
+    let source = with(P, "f(e ref Type): return\n");
+    assert_eq!(check(&source), Err(SourceCheckError::Unsupported));
 }
 
 #[test]

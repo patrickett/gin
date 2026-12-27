@@ -83,15 +83,11 @@ impl Cursor<'_, '_> {
         let kind = match self.current() {
             Some(Token::Ref) => TypePrefixKind::Ref,
             Some(Token::Mut) => TypePrefixKind::Mut,
-            Some(Token::Own) => TypePrefixKind::Own,
             _ => unreachable!("type prefix dispatch"),
         };
         let depth = u16::try_from(frame.prefixes.len()).expect("bounded prefix depth") + 2;
         self.check_expression_depth(depth)?;
         let keyword = Spanned::new(kind, self.advance()?.span_id);
-        if kind == TypePrefixKind::Own && self.current() == Some(Token::CurlyOpen) {
-            self.report("group paths attach to ref or mut, not own")?;
-        }
         let group = self.parse_optional_group()?;
         frame.prefixes.push(Prefix::Type { keyword, group });
         Ok(())

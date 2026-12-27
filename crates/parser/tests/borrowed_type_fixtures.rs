@@ -11,10 +11,6 @@ fn box_storage_fixture_preserves_ordinary_parameter_conventions() {
             Convention::Ref,
         ),
         ("write(value mut Resource, next Byte):", Convention::Mut),
-        (
-            "move_box(value own Box(Resource)) Box(Resource): return value",
-            Convention::Own,
-        ),
     ] {
         // Select an exact existing line; do not parse or rewrite the full fixture.
         let source = BOX_STORAGE
@@ -43,7 +39,6 @@ fn box_storage_fixture_preserves_ordinary_parameter_conventions() {
             match expected {
                 Convention::Ref => "ref",
                 Convention::Mut => "mut",
-                Convention::Own => "own",
                 Convention::End => "end",
             }
         );
