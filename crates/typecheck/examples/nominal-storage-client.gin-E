@@ -1,8 +1,0 @@
-example.buffers use release, reserve, take, wrap
-
-exercise(bytes in 1 to 64):
-    buffer: reserve(bytes)
-    held: take(buffer)
-    rebuilt: wrap(held)
-    release(rebuilt)
-    return
