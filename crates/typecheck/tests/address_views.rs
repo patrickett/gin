@@ -322,3 +322,60 @@ fn running_out_of_budget_while_proving_two_views_apart_is_reported_as_the_budget
         assert!(work < 100_000, "never accepted");
     }
 }
+
+const HELD: &str = "\
+#unrestricted
+Address is in 0 to 18446744073709551615
+#unrestricted
+Byte is in 0 to 255
+Tag has
+View has
+    n Address
+    b mut [Byte; n]
+Kept has
+    n Address
+    b mut [Byte; n]
+    _tag Tag
+#unchecked
+keep(at Address, n Address) Kept:
+    b: at as mut [Byte; n]
+    Kept(n: n, b: b, _tag: Tag)
+#unchecked
+view(at Address, n Address) View:
+    b: at as mut [Byte; n]
+    View(n: n, b: b)
+";
+
+fn held(body: &str) -> Result<(), SourceCheckError> {
+    let file = parser::parse_strict(&format!("{HELD}{body}")).unwrap();
+    typecheck::check_file(&file, typecheck::Limits::default()).map(|_| ())
+}
+
+#[test]
+fn a_view_of_an_address_given_by_value_leaves_the_function_that_made_it() {
+    for body in [
+        "drop(v View): return\n",
+        "set(at Address) Kept:\n    k: keep(at, 8)\n    k.b.[7] :: 1\n    k\n",
+    ] {
+        assert_eq!(held(body), Ok(()), "{body}");
+    }
+}
+
+#[test]
+fn a_record_that_holds_a_view_and_a_linear_field_is_not_dropped() {
+    assert_eq!(
+        held("drop(k Kept): return\n"),
+        Err(SourceCheckError::Unconsumed)
+    );
+}
+
+#[test]
+fn a_view_does_not_outlive_what_it_may_belong_to() {
+    for body in [
+        "#unchecked\npeek(k mut Kept, at ref Address) View:\n    here: at\n    b: here as mut [Byte; 4]\n    View(n: 4, b: b)\n",
+        "#unchecked\nlocal(at Address) View:\n    x [Byte; 4]: [0; 4]\n    View(n: 4, b: x.[0; 4])\n",
+        "#unchecked\nstore(at Address, v mut View):\n    b: at as mut [Byte; 4]\n    v :: View(n: 4, b: b)\n    return\n",
+    ] {
+        assert_eq!(held(body), Err(SourceCheckError::BorrowEscape), "{body}");
+    }
+}

@@ -1356,7 +1356,7 @@ impl<'a> Checker<'a> {
             }
         }
         self.mark_borrowed_children(id, &children);
-        self.set_input_extents(id, &children);
+        self.set_input_extents(id, &children)?;
         self.proof.owners[owner].children = children;
         self.proof.owners[owner].materialized = true;
         Ok(())

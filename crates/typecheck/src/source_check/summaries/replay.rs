@@ -372,7 +372,7 @@ impl<'s> OutputAttachment<'s> {
                 }
                 // A dependent array the callee built (`data ref [element; len]`) is as long as
                 // the length it was built with, as for an array handed in.
-                checker.set_input_extents(id, &children);
+                checker.set_input_extents(id, &children)?;
             }
         }
         if let Some(owner) = self.values.first().and_then(|value| value.owner) {

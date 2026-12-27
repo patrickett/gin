@@ -32,6 +32,11 @@ two are proved apart: one ends at or before the address the other starts at. Two
 may overlap. The proof is the ordinary one for numbers, so a claim such as
 `where low + 4 <= high`, or an address worked out as `low + count`, is enough.
 
+A function given only values may return the view, or a record that holds it: the caller then has
+memory that is borrowed from nothing in the program, and only the author knows how long it lasts.
+A function that was lent something may not return a view of an address it copied out of it. It
+views the address where it is, so what it was lent stays borrowed while the view is held.
+
 What stays the author's word is where the address came from: that the memory is the
 program's, and that no view of it is held somewhere the function cannot see.
 
