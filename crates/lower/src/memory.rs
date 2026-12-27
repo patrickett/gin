@@ -103,7 +103,12 @@ impl Context<'_> {
     ) -> Option<(String, String)> {
         let operand = |node: u32, name: String, ops: &mut Vec<String>| {
             let value = values.get(node as usize)?.as_ref()?;
-            Some(self.to_register(value, &body.expressions[node as usize].ty, &name, ops))
+            let ty = &body.expressions[node as usize].ty;
+            // Proved to be inside the array, so an index worked out in 128 bits fits 64.
+            if self.wide_number(ty) {
+                return Some(convert(value, self.held(ty)?, 64, &name, ops));
+            }
+            Some(self.to_register(value, ty, &name, ops))
         };
         Some((
             operand(pointer, format!("zq{id}"), ops)?,

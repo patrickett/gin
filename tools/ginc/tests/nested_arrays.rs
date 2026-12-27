@@ -488,3 +488,56 @@ run(n in 0 to 1) in 0 to 255:
         assert!(said.contains(reason), "{source}\n{said}");
     }
 }
+
+#[test]
+fn a_record_s_bytes_are_cut_in_two_and_both_written() {
+    check(&[(
+        r"Bytes has
+    n in 8 to 100
+    data mut [Byte; n]
+Two has
+    a mut [Byte; 4]
+    b mut [Byte; 4]
+cut(whole Bytes) Two:
+    whole is Bytes(n, data)
+    Two(a: data.[0; 4], b: data.[4; 4])
+set(d mut [Byte; 4], v Byte):
+    d.[1] :: v
+    return
+run(n in 0 to 1) in 0 to 255:
+    x [Byte; 8]: [0; 8]
+    halves: cut(Bytes(n: 8, data: x.[0; 8]))
+    halves is Two(a, b)
+    set(a, 5)
+    set(b, 9)
+    x.[n * 4 + 1]
+",
+        [5, 9],
+    )]);
+}
+
+#[test]
+fn a_length_as_wide_as_an_address_is_worked_with() {
+    check(&[(
+        r"Bytes has
+    length in 0 to 18446744073709551615
+    bytes mut [Byte; length]
+sixth(b Bytes) in 0 to 255:
+    b is Bytes(length, bytes)
+    when length = 7 then bytes.[5] else 1
+last(b mut Bytes) in 0 to 255:
+    when b.length < 8 return 0
+    n: b.length
+    b.bytes.[n - 2] :: 6
+    b.bytes.[n - 1] :: 7
+    part: sixth(Bytes(length: n - 1, bytes: b.bytes.[1; n - 1]))
+    when part = 6 then b.bytes.[n - 1] else 1
+run(n in 0 to 1) in 0 to 255:
+    x [Byte; 8]: [0; 8]
+    b: Bytes(length: 8, bytes: x.[0; 8])
+    seen: last(b)
+    when seen <= 200 then seen + n else 201
+",
+        [7, 8],
+    )]);
+}
