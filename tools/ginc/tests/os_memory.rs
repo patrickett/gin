@@ -132,7 +132,7 @@ fn a_lease_is_neither_dropped_nor_made_up() {
 }
 
 const HALVES: &str = "\
-core.memory use Bytes, Halves
+core.memory use Halves
 core.os.macho use Byte
 
 put(bytes mut [Byte; 8], value Byte):
@@ -146,12 +146,10 @@ start() in 0 to 255:
     memory.split(8) is Halves(front, back)
     left: front
     right: back
-    low: left.bytes
-    put(low.bytes.[0; 8], 40)
-    right.bytes is Bytes(length, bytes)
-    when length = 8
-        bytes.[length - 1] :: 2
-    seen: low.bytes.[7] + when length = 8 then bytes.[7] else 0
+    put(left.bytes, 40)
+    when right.length = 8
+        right.bytes.[right.length - 1] :: 2
+    seen: left.bytes.[7] + when right.length = 8 then right.bytes.[7] else 0
     kept: settle(lease, left, right)
     when seen <= 100 then seen + kept else 102
 ";
@@ -162,21 +160,22 @@ fn a_region_is_cut_in_two_and_the_bytes_of_both_are_written() {
 }
 
 #[test]
-fn the_bytes_of_a_region_are_lent_once_inside_it_and_before_it_is_given_up() {
-    let start = "core.memory use Bytes\n\n#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, block)\n    memory: block\n    low: memory.bytes\n";
+fn a_region_keeps_its_bytes_while_they_are_lent_and_is_given_back() {
+    let start = "core.os.macho use Byte\n\nset(b mut [Byte; 1]):\n    b.[0] :: 1\n    return\n\n#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, block)\n    memory: block\n    when memory.length < 16 return finish(lease, memory)\n";
     for (rest, code) in [
         (
-            "    high: memory.bytes\n    when low.length > 0 and high.length > 0\n        low.bytes.[0] :: 1\n        high.bytes.[0] :: 1\n    finish(lease, memory)\n",
+            "    low mut [Byte; 1]: memory.bytes.[0; 1]\n    high mut [Byte; 1]: memory.bytes.[0; 1]\n    set(low)\n    set(high)\n    finish(lease, memory)\n",
             "source-check-borrow-conflict",
         ),
         (
-            "    kept: finish(lease, memory)\n    when low.length > 0\n        low.bytes.[0] :: 1\n    kept\n",
+            "    low mut [Byte; 1]: memory.bytes.[0; 1]\n    kept: finish(lease, memory)\n    set(low)\n    kept\n",
             "source-check-borrow-conflict",
         ),
         (
-            "    low.bytes.[16] :: 1\n    finish(lease, memory)\n",
+            "    memory.bytes.[16] :: 1\n    finish(lease, memory)\n",
             "source-check-unproved",
         ),
+        ("    leak(lease)\n    0\n", "source-check-unconsumed"),
     ] {
         refused(&format!("{start}{rest}"), code);
     }
