@@ -142,7 +142,7 @@ impl Cursor<'_, '_> {
             self.position = at;
         }
         self.error(
-            "`use` takes names from a module at the top of a file, not in a body; a value is taken apart with `is`, `p is Pair(a, b)`",
+            "`use` takes names from a module at the top of a file, not in a body; a value is taken apart with `is`, `p is Pair(left, right)`",
         )
     }
 

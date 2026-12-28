@@ -6,7 +6,7 @@ Buffer has
     _bytes in 1 to 64
 
 reserve(bytes in 1 to 64) Buffer:
-    acquire(bytes) is Extent(base, size)
+    acquire(bytes) is Extent(base, size: bytes)
     return Buffer(_base: base, _bytes: size)
 
 transfer(buffer Buffer) Buffer:

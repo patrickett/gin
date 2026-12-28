@@ -10,14 +10,14 @@ end_token(value Token) in 1 to 16:
     return number
 
 drain(buffer Buffer(Token)) Ended:
-    drain_at(buffer, 0) is DrainedPosition(after_zero, zero)
-    drain_at(after_zero, 1) is DrainedPosition(empty, one)
+    drain_at(buffer, 0) is DrainedPosition(after_zero: buffer, zero: number)
+    drain_at(after_zero, 1) is DrainedPosition(empty: buffer, one: number)
     close_buffer(Token, empty) is .Closed
     return Ended(zero, one)
 
 drain_at(buffer Buffer(Token), index in 0 to 1) DrainedPosition:
     attempt: take_at(Token, buffer, index)
     return when attempt is
-        .Removed(rest, value)
+        .Removed(rest: buffer, value)
             return DrainedPosition(buffer: rest, number: end_token(value))
         .Vacant(rest) then DrainedPosition(buffer: rest, number: 0)

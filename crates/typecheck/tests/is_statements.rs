@@ -93,5 +93,5 @@ fn a_bare_part_beside_a_labelled_one_names_its_field() {
     }
     check_pair("get(p Pair) Byte:\n    p is Pair(a: left, _: right)\n    a\n").unwrap();
     check_pair("get(p Pair) Byte:\n    p is Pair(left, _: right)\n    left\n").unwrap();
-    check_pair("get(p Pair) Byte:\n    p is Pair(a, _)\n    a\n").unwrap();
+    check_pair("get(p Pair) Byte:\n    p is Pair(a: left, _)\n    a\n").unwrap();
 }

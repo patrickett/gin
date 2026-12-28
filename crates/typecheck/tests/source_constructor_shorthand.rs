@@ -39,7 +39,7 @@ fn shorthand_matches_field_names_not_argument_positions() {
             "Pair has left in 0 to 16, right in 0 to 16
 read(left in 0 to 16, right in 0 to 16) in 0 to 16 and = left:
     pair: Pair({arguments})
-    pair is Pair(first, second)
+    pair is Pair(first: left, second: right)
     return first
 "
         );
@@ -232,4 +232,26 @@ make(element Type, value element) Full(element): return Full(value)
         SourceCheckError::Malformed
     );
     assert_eq!(source, before);
+}
+
+#[test]
+fn a_pattern_takes_fields_by_name_in_either_order() {
+    let source = "Point has x in 0 to 9, y in 10 to 19
+read(point Point) in 10 to 19:
+    point is Point(y, x)
+    return y
+";
+    check(source).unwrap();
+    let renamed = source
+        .replace("Point(y, x)", "Point(a, b)")
+        .replace("return y", "return b");
+    assert_eq!(check(&renamed), Err(SourceCheckError::Type));
+}
+
+#[test]
+fn a_case_of_several_fields_does_not_take_its_first_by_position() {
+    let source = "Shape is .Pair(first in 0 to 9, second in 0 to 9)
+make(second in 0 to 9) Shape: .Pair(second, first: 1)
+";
+    check(source).unwrap();
 }

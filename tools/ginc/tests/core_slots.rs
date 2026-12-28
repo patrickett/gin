@@ -37,7 +37,7 @@ finish(lease Lease, block Region) in 0 to 1:
     when give_back(lease, block) is
         .Done then 0
         .Kept(kept)
-            kept is Reserved(held, memory)
+            kept is Reserved(held: lease, memory)
             leak(held)
             span: dissolve(memory)
             1
@@ -178,7 +178,7 @@ fn refused(main: &str, code: &str) {
 #[test]
 fn memory_that_is_not_given_back_is_refused() {
     refused(
-        "#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, block)\n    leak(lease)\n    0\n",
+        "#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, block: memory)\n    leak(lease)\n    0\n",
         "source-check-unconsumed",
     );
     refused(
@@ -190,7 +190,7 @@ fn memory_that_is_not_given_back_is_refused() {
 #[test]
 fn memory_is_given_back_once() {
     refused(
-        "#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, block)\n    leak(lease)\n    first: dissolve(block)\n    second: dissolve(block)\n    0\n",
+        "#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, block: memory)\n    leak(lease)\n    first: dissolve(block)\n    second: dissolve(block)\n    0\n",
         "source-check-use-after-move",
     );
 }

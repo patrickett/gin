@@ -786,7 +786,7 @@ fn a_nested_when_offers_a_rewrite_to_a_chain() {
 fn a_part_taken_apart_with_is_hovers_and_goes_to_its_binder() {
     let types = "#unrestricted\nByte is in 0 to 255\n#unrestricted\nFlag is in 0 to 1\nPair has\n    left Byte\n    right Flag\n\n";
     let by_place =
-        format!("{types}get(p Pair, k Byte) Byte:\n    p is Pair(a, _)\n    total : k\n    a\n");
+        format!("{types}get(p Pair, k Byte) Byte:\n    p is Pair(a: left, _)\n    total : k\n    a\n");
     let by_label = format!(
         "{types}get(p Pair) Byte:\n    p is Pair(b: right, left)\n    total : b\n    left\n"
     );

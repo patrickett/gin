@@ -319,7 +319,7 @@ fn several_payloads_are_built_by_label_and_matched_by_position_or_label() {
     let header = "make(n in 0 to 9) .Pair(first Span, second Span) or .Failed";
     let body = "    when n > 5\n        return .Failed\n    return .Pair(first: Span(start: 0, length: n), second: Span(start: 1, length: n))\n";
     let positional = format!(
-        "{}\nuse_it(n in 0 to 9) in 0 to 9: when make(n) is\n    .Pair(a, b) then a.length\n    .Failed then 0\n",
+        "{}\nuse_it(n in 0 to 9) in 0 to 9: when make(n) is\n    .Pair(a: first, b: second) then a.length\n    .Failed then 0\n",
         make(header, body)
     );
     accepts(&positional);
@@ -373,7 +373,7 @@ fn the_caller_assumes_a_claim_over_an_input_in_the_matching_arm() {
 #[test]
 fn a_union_declares_named_payload_fields() {
     accepts(
-        "#unrestricted\nCode is in 0 to 9\n\n#unrestricted\nOutcome is .Fine or .Failed(code Code, detail Code)\n\nrank(o Outcome) in 0 to 1: when o is\n    .Fine then 0\n    .Failed(a, b) then 1\n",
+        "#unrestricted\nCode is in 0 to 9\n\n#unrestricted\nOutcome is .Fine or .Failed(code Code, detail Code)\n\nrank(o Outcome) in 0 to 1: when o is\n    .Fine then 0\n    .Failed(a: code, b: detail) then 1\n",
     );
     let failure = run(
         "#unrestricted\nCode is in 0 to 9\n\n#unrestricted\nOutcome is .Fine or .Failed(code Code, code Code)\n",

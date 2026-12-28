@@ -2668,7 +2668,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `value is (a, b)`: the fields of the value's own record. A union's value names the case
+    /// `value is (a: code, b: detail)`: the fields of the value's own record. A union's value names the case
     /// it is taken apart as.
     pub(super) fn bind_destructure(
         &mut self,
@@ -2761,54 +2761,41 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// For each binder of a pattern, the index of the field it takes. Positional when no binder
-    /// names a field; otherwise a binder names its field (`binder: field`, or a bare `field`)
-    /// and every field is named exactly once.
+    /// For each binder of a pattern, the index of the field it takes (`field_order`).
     pub(super) fn pattern_order(
         &mut self,
         schema: usize,
         fields: &PatternFields,
     ) -> Result<Vec<usize>> {
-        let count = fields.binders.value.len();
-        if fields.selectors.iter().all(Option::is_none) {
-            return Ok((0..count).collect());
-        }
-        let declared = &self.module.layouts[schema].schema.fields;
-        if count != declared.len() {
-            return Err(SourceCheckError::Type);
-        }
-        let mut order = Vec::with_capacity(count);
-        for (binder, selector) in fields.binders.value.iter().zip(&fields.selectors) {
-            let name = selector.as_ref().unwrap_or(binder).value.as_str();
-            let Some(index) = declared.iter().position(|field| field.name == name) else {
-                let schema = &self.module.layouts[schema].schema;
-                let fields = schema.fields.iter().map(|field| field.name.as_str());
-                let fields = fields.collect::<Vec<_>>().join(", ");
-                let binder = binder.value.as_str();
-                let reversed = schema.fields.iter().any(|field| field.name == binder);
-                let detail = match selector {
+        let count = self.module.layouts[schema].schema.fields.len();
+        self.charge_product(count, fields.binders.value.len() + 1)?;
+        let declared = &self.module.layouts[schema].schema;
+        let names: Vec<&str> = declared.fields.iter().map(|f| f.name.as_str()).collect();
+        let (listed, record) = (names.join(", "), declared.name.clone());
+        let (error, detail) = match field_order(&names, fields) {
+            Ok(order) => return Ok(order),
+            Err(Misfit::Count) => return Err(SourceCheckError::Type),
+            Err(Misfit::Twice) => return Err(SourceCheckError::Duplicate),
+            Err(Misfit::NoField(at)) => {
+                let binder = fields.binders.value[at].value.as_str();
+                let detail = match &fields.selectors[at] {
                     // `left: a`: the field written where the new local goes.
-                    Some(_) if reversed => format!(
-                        "the new name comes first and the field it takes second, as in a binding `a: 1`: `{name}: {binder}`"
+                    Some(selector) if names.contains(&binder) => format!(
+                        "the new name comes first and the field it takes second, as in a binding `a: 1`: `{}: {binder}`",
+                        selector.value
                     ),
-                    Some(_) => format!(
-                        "`{name}` is no field of `{}`, which has {fields}",
-                        schema.name
+                    Some(selector) => format!(
+                        "`{}` is no field of `{record}`, which has {listed}",
+                        selector.value
                     ),
-                    // Once one part is labelled, a bare part names the field it takes.
                     None => format!(
-                        "`{name}` is no field of `{}`, which has {fields}: once a part is labelled, a bare part names its field, so label it, `{name}: field`, or label none and take the fields in order",
-                        schema.name
+                        "`{binder}` is no field of `{record}`, which has {listed}: fields are taken by name, so write `{binder}: field` to rename one"
                     ),
                 };
-                return Err(self.explain(SourceCheckError::Type, detail));
-            };
-            if order.contains(&index) {
-                return Err(SourceCheckError::Duplicate);
+                (SourceCheckError::Type, detail)
             }
-            order.push(index);
-        }
-        Ok(order)
+        };
+        Err(self.explain(error, detail))
     }
 
     /// A pattern that names a whole union among the subject's members (`AllocError(error)`
@@ -4893,4 +4880,70 @@ pub(super) fn payload_fields(arguments: &[Spanned<Argument>]) -> Option<Vec<(&st
     (!fields.is_empty()
         && (unnamed_only || fields.iter().skip(1).all(|(name, _)| !name.is_empty())))
     .then_some(fields)
+}
+
+/// Why a pattern's binders do not fit a record's fields.
+pub(super) enum Misfit {
+    Count,
+    Twice,
+    /// The binder at this position names no field.
+    NoField(usize),
+}
+
+/// For each binder of a pattern, the index of the field it takes. Fields go by name: a binder
+/// takes the field written after it (`new: field`), else the field it is named. A record of one
+/// field needs no name, the one unnamed field of a payload takes a binder that names no other,
+/// and each bare `_` takes a field nothing else named.
+pub(super) fn field_order(
+    declared: &[&str],
+    fields: &PatternFields,
+) -> std::result::Result<Vec<usize>, Misfit> {
+    if fields.binders.value.len() != declared.len() {
+        return Err(Misfit::Count);
+    }
+    if declared.iter().all(|name| name.is_empty()) {
+        return Ok((0..declared.len()).collect());
+    }
+    let mut taken = vec![false; declared.len()];
+    let mut order = vec![None; declared.len()];
+    for (at, (binder, selector)) in fields
+        .binders
+        .value
+        .iter()
+        .zip(&fields.selectors)
+        .enumerate()
+    {
+        let name = selector.as_ref().unwrap_or(binder).value.as_str();
+        if selector.is_none() && name == "_" {
+            continue;
+        }
+        let index = declared
+            .iter()
+            .position(|field| *field == name)
+            .or_else(|| {
+                let unnamed = declared.iter().position(|field| field.is_empty());
+                unnamed.filter(|_| selector.is_none())
+            })
+            .or_else(|| (declared.len() == 1 && selector.is_none()).then_some(0))
+            .ok_or(Misfit::NoField(at))?;
+        if std::mem::replace(&mut taken[index], true) {
+            return Err(Misfit::Twice);
+        }
+        order[at] = Some(index);
+    }
+    let mut rest = (0..declared.len()).filter(|index| !taken[*index]);
+    order
+        .into_iter()
+        .map(|index| index.or_else(|| rest.next()).ok_or(Misfit::Count))
+        .collect()
+}
+
+/// Whether the first argument of a case, written without a label, is its field 0: the only
+/// field, or the unnamed one when the argument is not another field's name.
+pub(super) fn leads_payload(declared: &[&str], written: &Expr) -> bool {
+    match declared {
+        [_] => true,
+        ["", ..] => !matches!(written, Expr::Name(name) if declared.contains(&name.as_str())),
+        _ => false,
+    }
 }

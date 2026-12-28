@@ -581,9 +581,13 @@ impl<'a> Checker<'a> {
                 let (field, value) = match &argument.value {
                     Argument::Named { name, value } => (name.value.as_str(), value),
                     Argument::Typed { .. } => return None,
-                    // A variant's first payload is positional even when it has a name.
                     Argument::Positional(value)
-                        if position == 0 && self.is_declared_variant(schema) =>
+                        if position == 0
+                            && self.is_declared_variant(schema)
+                            && super::super::sums::leads_payload(
+                                &names.iter().map(String::as_str).collect::<Vec<_>>(),
+                                &value.value,
+                            ) =>
                     {
                         (names.first()?.as_str(), value)
                     }

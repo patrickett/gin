@@ -385,7 +385,7 @@ fn replacement_outcomes_distinguish_the_previous_and_new_payloads() {
             "{REPLACEMENT_OBSERVER}
 observe(previous in 0 to 16, next in 0 to 16) in 0 to 16 and = {expected}:
     before: fill_slot(Scalar, Scalar(number: previous))
-    replace_slot(Scalar, before, Scalar(number: next)) is Swapped(old, new_value)
+    replace_slot(Scalar, before, Scalar(number: next)) is Swapped(old: previous, new_value: current)
 {ending}"
         );
         check("example.observer", &source, &[&library]).unwrap();

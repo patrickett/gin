@@ -3770,9 +3770,13 @@ impl<'a> Checker<'a> {
             let (field, value) = match &argument.value {
                 Argument::Named { name, value } => (name.value.as_str(), value),
                 Argument::Typed { .. } => return None,
-                // A variant's first payload is positional even when it has a name.
                 Argument::Positional(value)
-                    if position == 0 && self.is_declared_variant(schema) =>
+                    if position == 0
+                        && self.is_declared_variant(schema)
+                        && super::sums::leads_payload(
+                            &names.iter().map(String::as_str).collect::<Vec<_>>(),
+                            &value.value,
+                        ) =>
                 {
                     (names.first()?.as_str(), value)
                 }
@@ -3837,7 +3841,7 @@ impl<'a> Checker<'a> {
         let pattern = match &statement.pattern.value {
             DestructurePattern::Case(pattern) => pattern,
             DestructurePattern::Ends(_) => return None,
-            // `value is (a, b)`: the fields of the value's own record.
+            // `value is (left, right)`: the fields of the value's own record.
             DestructurePattern::Fields(fields) => {
                 let SourceType::Aggregate { id } = arena[record as usize].ty else {
                     return None;
@@ -3871,24 +3875,9 @@ impl<'a> Checker<'a> {
     /// itself when the record is a known construction, otherwise a `Field` read.
     /// Uncharged form of `pattern_order`: the field each binder of a pattern takes.
     fn recorded_pattern_order(&self, schema: usize, fields: &PatternFields) -> Option<Vec<usize>> {
-        let count = fields.binders.value.len();
-        if fields.selectors.iter().all(Option::is_none) {
-            return Some((0..count).collect());
-        }
         let declared = &self.module.layouts[schema].schema.fields;
-        if count != declared.len() {
-            return None;
-        }
-        let mut order = Vec::with_capacity(count);
-        for (binder, selector) in fields.binders.value.iter().zip(&fields.selectors) {
-            let name = selector.as_ref().unwrap_or(binder).value.as_str();
-            let index = declared.iter().position(|field| field.name == name)?;
-            if order.contains(&index) {
-                return None;
-            }
-            order.push(index);
-        }
-        Some(order)
+        let names: Vec<&str> = declared.iter().map(|field| field.name.as_str()).collect();
+        super::sums::field_order(&names, fields).ok()
     }
 
     fn bind_fields(

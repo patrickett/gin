@@ -1262,7 +1262,7 @@ mod tests {
 
     // Recursion between functions is refused by the checker, so a program cannot ask for an
     // ever larger instance; the limits are exercised with small ones instead.
-    const NESTED: &str = "#unrestricted\nWord has value in 0 to 255\n\nPair(element) has\n    left element\n    right element\n\ninner(shape, p shape) shape: return p\n\nouter(element, a element, b element) Pair(element):\n    return inner(Pair(element), Pair(left: a, right: b))\n\n#entry\nstart() in 0 to 255:\n    r := outer(Word, Word(value: 4), Word(value: 6))\n    r is Pair(l, m)\n    return m.value\n";
+    const NESTED: &str = "#unrestricted\nWord has value in 0 to 255\n\nPair(element) has\n    left element\n    right element\n\ninner(shape, p shape) shape: return p\n\nouter(element, a element, b element) Pair(element):\n    return inner(Pair(element), Pair(left: a, right: b))\n\n#entry\nstart() in 0 to 255:\n    r := outer(Word, Word(value: 4), Word(value: 6))\n    r is Pair(l: left, m: right)\n    return m.value\n";
 
     fn build(limits: MonoLimits) -> Result<usize, String> {
         let source = parser::parse_strict(NESTED).expect("parses");
