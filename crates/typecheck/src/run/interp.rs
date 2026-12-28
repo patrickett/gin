@@ -25,8 +25,8 @@ use i256::I256;
 
 use super::{Error, Modules, RtType, Source, Tag, Value};
 use crate::source_check::{
-    CheckedSourceBody, CheckedSourceBodyKind as Kind, CheckedSourceModule, MatchRegion, SourceType,
-    apply, compare, regions, wrap_into,
+    CheckedSourceBody, CheckedSourceBodyKind as Kind, CheckedSourceLoopCarry, CheckedSourceModule,
+    MatchRegion, SourceType, apply, compare, regions, wrap_into,
 };
 
 /// What a run may cost.
@@ -79,6 +79,10 @@ struct Frame<'p, S: Source<'p>> {
     /// How many loop bodies and effectful arms each node sits in. Only for a body that
     /// reaches the machine (`CheckedSourceBody::effects`); see [`Interpreter::run_effects`].
     nesting: Option<Vec<u32>>,
+    /// The arrays handed on `mut`: what came back holds the writes, and this node an old copy.
+    lent: Vec<bool>,
+    /// The calls whose array is, or is held by, one they were given.
+    borrowed: Vec<bool>,
 }
 
 impl<'p> Interpreter<'p, Modules<'p>> {
@@ -188,6 +192,8 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
             outs: vec![None; count],
             finals: vec![None; count],
             nesting: None,
+            lent: vec![false; count],
+            borrowed: vec![false; count],
         }
     }
 
@@ -394,7 +400,7 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
         pointer: u32,
         index: u32,
     ) -> Result<usize, Error> {
-        if frame.values[pointer as usize].is_none() {
+        if frame.values[pointer as usize].is_none() || frame.lent[pointer as usize] {
             self.eval(frame, pointer)?;
         }
         let Some(Value::Array(elements)) = &frame.values[pointer as usize] else {
@@ -413,6 +419,9 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
 
     fn eval(&mut self, frame: &mut Frame<'p, S>, id: u32) -> Result<Value<S::Tag>, Error> {
         if let Some(value) = &frame.values[id as usize] {
+            if frame.lent[id as usize] {
+                return Err(Self::copied_array(frame));
+            }
             return Ok(value.clone());
         }
         self.spent += 1;
@@ -684,9 +693,7 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                             )
                         })
                 })?;
-                let outcome = self.invoke(callee, types, values)?;
-                frame.outs[id as usize] = Some(outcome.mutated);
-                outcome.value
+                self.hand_over(frame, id, callee, types, arguments, values)?
             }
             Kind::BoundCall {
                 generic,
@@ -706,9 +713,7 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                         method: method.clone(),
                     });
                 };
-                let outcome = self.invoke(provider, implicit, values)?;
-                frame.outs[id as usize] = Some(outcome.mutated);
-                outcome.value
+                self.hand_over(frame, id, provider, implicit, arguments, values)?
             }
             Kind::CallOut { call, index } => {
                 self.eval(frame, *call)?;
@@ -760,6 +765,7 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                         Self::inconsistent(frame, id, "a loop counter left the checker's width")
                     })?;
                 }
+                Self::leave_initial(frame, carried);
                 frame.finals[id as usize] = Some(carry);
                 Value::Unit
             }
@@ -807,6 +813,7 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                         carry.push(self.eval(frame, slot.next)?);
                     }
                 }
+                Self::leave_initial(frame, carried);
                 frame.finals[id as usize] = Some(carry);
                 Value::Unit
             }
@@ -848,21 +855,8 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                 index,
                 value,
             } => {
-                if !matches!(
-                    body.expressions[*pointer as usize].kind,
-                    Kind::RepeatArray { .. }
-                        | Kind::RepeatSized { .. }
-                        | Kind::ArrayLiteral { .. }
-                        | Kind::Parameter { .. }
-                        | Kind::Call { .. }
-                        | Kind::CallOut { .. }
-                        | Kind::LoopCarried
-                        | Kind::LoopResult { .. }
-                ) {
-                    return Err(Error::Unsupported {
-                        what: "a write into an array held inside another value",
-                        function: frame.name.to_owned(),
-                    });
+                if !Self::holds_array(frame, *pointer) {
+                    return Err(Self::copied_array(frame));
                 }
                 let at = self.element(frame, id, *pointer, *index)?;
                 let element = self.eval(frame, *value)?;
@@ -889,6 +883,73 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
         Ok(value)
     }
 
+    fn copied_array(frame: &Frame<'p, S>) -> Error {
+        Error::Unsupported {
+            what: "a write into an array held inside another value",
+            function: frame.name.to_owned(),
+        }
+    }
+
+    /// Whether the node is where its array is kept: an array inside another value is a copy
+    /// here, so a write to it would be lost.
+    fn holds_array(frame: &Frame<'p, S>, node: u32) -> bool {
+        !frame.borrowed[node as usize]
+            && matches!(
+                frame.body.expressions[node as usize].kind,
+                Kind::RepeatArray { .. }
+                    | Kind::RepeatSized { .. }
+                    | Kind::ArrayLiteral { .. }
+                    | Kind::Parameter { .. }
+                    | Kind::Call { .. }
+                    | Kind::BoundCall { .. }
+                    | Kind::CallOut { .. }
+                    | Kind::LoopCarried
+                    | Kind::LoopResult { .. }
+            )
+    }
+
+    /// The arrays a loop carried are read from the loop once it ended.
+    fn leave_initial(frame: &mut Frame<'p, S>, carried: &[CheckedSourceLoopCarry]) {
+        for slot in carried {
+            if matches!(frame.values[slot.initial as usize], Some(Value::Array(_))) {
+                frame.lent[slot.initial as usize] = true;
+            }
+        }
+    }
+
+    /// Run the call `id`, and note which nodes of the caller its writes leave behind.
+    fn hand_over(
+        &mut self,
+        frame: &mut Frame<'p, S>,
+        id: u32,
+        callee: S::At,
+        types: Vec<RtType>,
+        arguments: &[u32],
+        values: Vec<Value<S::Tag>>,
+    ) -> Result<Value<S::Tag>, Error> {
+        let given = values.clone();
+        let outcome = self.invoke(callee, types, values)?;
+        if let Value::Array(result) = &outcome.value {
+            frame.borrowed[id as usize] = given
+                .iter()
+                .chain(&outcome.mutated)
+                .any(|value| value.holds(result));
+        }
+        let body = self.source.info(callee).and_then(|function| function.body);
+        for &parameter in body.map_or(&[][..], |body| &body.mutated) {
+            let node = arguments[parameter as usize];
+            if !matches!(given[parameter as usize], Value::Array(_)) {
+                continue;
+            }
+            if !Self::holds_array(frame, node) {
+                return Err(Self::copied_array(frame));
+            }
+            frame.lent[node as usize] = true;
+        }
+        frame.outs[id as usize] = Some(outcome.mutated);
+        Ok(outcome.value)
+    }
+
     fn match_region(body: &CheckedSourceBody, id: u32) -> Option<MatchRegion> {
         match &body.expressions[id as usize].kind {
             Kind::Match { region, .. } => *region,
@@ -902,6 +963,8 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
             frame.values[node] = None;
             frame.outs[node] = None;
             frame.finals[node] = None;
+            frame.lent[node] = false;
+            frame.borrowed[node] = false;
         }
     }
 }
@@ -932,6 +995,7 @@ mod tests {
             }],
             root: 0,
             outputs: Vec::new(),
+            mutated: Vec::new(),
             lengths: Vec::new(),
         };
         let mut frame = Frame {
@@ -944,6 +1008,8 @@ mod tests {
             outs: vec![None],
             finals: vec![None],
             nesting: None,
+            lent: vec![false],
+            borrowed: vec![false],
         };
         let mut interpreter = Interpreter::new(&program);
         let error = interpreter.eval(&mut frame, 0).unwrap_err();

@@ -95,6 +95,7 @@ Some(
         ],
         root: 6,
         outputs: [],
+        mutated: [],
         lengths: [],
     },
 )
@@ -231,6 +232,7 @@ Some(
         ],
         root: 9,
         outputs: [],
+        mutated: [],
         lengths: [],
     },
 )

@@ -182,6 +182,7 @@ impl<'a> Checker<'a> {
                     }],
                     root: 0,
                     outputs: Vec::new(),
+                    mutated: Vec::new(),
                     lengths: Vec::new(),
                 };
                 if let Some(function) = self.module.functions[index].as_mut() {

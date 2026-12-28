@@ -47,6 +47,19 @@ pub enum Value<T = Tag> {
 }
 
 impl<T> Value<T> {
+    /// Whether this is `array` itself, or a value with it inside.
+    pub(super) fn holds(&self, array: &Arc<Vec<Self>>) -> bool {
+        match self {
+            Self::Unit | Self::Integer(_) => false,
+            Self::Record { fields, .. } => fields.iter().any(|field| field.holds(array)),
+            Self::Array(elements) => {
+                Arc::ptr_eq(elements, array)
+                    || (!matches!(elements.first(), None | Some(Self::Integer(_)))
+                        && elements.iter().any(|element| element.holds(array)))
+            }
+        }
+    }
+
     pub fn integer(value: i128) -> Self {
         Self::Integer(I256::from(value))
     }

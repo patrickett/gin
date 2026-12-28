@@ -29,6 +29,8 @@ pub struct CheckedSourceBody {
     /// The node holding each `mut` parameter's value when the body returns, in the order
     /// of the function's `mutated`.
     pub outputs: Vec<u32>,
+    /// The function's `mutated`: which parameter each of `outputs` hands back.
+    pub mutated: Vec<u32>,
     /// The number each type parameter after the written ones stands for, worked out from
     /// them: the lengths the result is made of, then those only the body uses. Whatever runs
     /// the body works these out from the written numbers it is given.
@@ -939,6 +941,8 @@ impl<'a> Checker<'a> {
         self.recording_at = None;
         self.recording_folds.clear();
         self.recording_aliases.clear();
+        self.recording_copies.clear();
+        let mut mutated = Vec::new();
         self.recording_field_aliases.clear();
         self.recording_mutated.clear();
         self.recording_output_types.clear();
@@ -998,6 +1002,7 @@ impl<'a> Checker<'a> {
             );
             scope.push((name, node));
             self.recording_mutated.push(name);
+            mutated.push(at as u32);
             self.recording_output_types.push(ty);
         }
         let block = matches!(written.value, Expr::Block(_));
@@ -1039,6 +1044,7 @@ impl<'a> Checker<'a> {
             expressions,
             root,
             outputs,
+            mutated,
             lengths: self.proof.lengths.clone(),
         })
     }
@@ -3931,6 +3937,11 @@ impl<'a> Checker<'a> {
             if let Some(place) = self.field_alias(record, index, arena) {
                 self.recording_aliases
                     .push((binder.value.as_str(), node, place));
+            } else if !matches!(types[index], SourceType::Array { .. })
+                && self.module.layouts[schema].schema.fields[index].borrow
+                    == Some(BorrowKind::Exclusive)
+            {
+                self.recording_copies.push((binder.value.as_str(), node));
             }
             scope.push((binder.value.as_str(), node));
         }
@@ -5339,12 +5350,9 @@ impl<'a> Checker<'a> {
                 Statement::Assign(assign) => {
                     self.record_assign(assign, parameter_count, depth, arena, scope)?;
                 }
-                // `when x is Member(binders) then <calls>` that falls through: a choice of nothing
-                // on the member, the calls run only when it is the subject's.
-                Statement::WhenIs(when)
-                    if !super::guards::returns(&when.then_block.value)
-                        && Self::case_runs_calls(when) =>
-                {
+                // `when x is Member(binders) then ...` that falls through: a choice on the member,
+                // each arm run only when it is taken.
+                Statement::WhenIs(when) if !super::guards::returns(&when.then_block.value) => {
                     self.record_effect_case(when, parameter_count, depth, arena, scope)?;
                 }
                 // Branches that call something and fall through, changing no local: a choice of
@@ -5456,6 +5464,7 @@ impl<'a> Checker<'a> {
                     | Statement::Binding(_)
                     | Statement::Destructure(_)
                     | Statement::When(_)
+                    | Statement::WhenIs(_)
             )
         {
             self.record_exit(
@@ -6313,33 +6322,9 @@ impl<'a> Checker<'a> {
                 if when.else_branch.is_some() {
                     return None;
                 }
-                let MatchPattern::Variant(pattern) = &when.pattern.value else {
-                    return None;
-                };
-                let subject =
-                    self.record_expr(&when.subject, parameter_count, depth + 1, arena, scope)?;
-                let subject_ty = arena[subject as usize].ty;
-                let schema = self.recorded_pattern(subject_ty, &pattern.constructor.value)?;
-                let mut members = Vec::new();
-                for variant in self.recorded_variants(subject_ty) {
-                    let SourceType::Aggregate { id } = variant else {
-                        return None;
-                    };
-                    members.push(self.module.instances[id as usize].schema());
-                }
-                if members.is_empty() {
-                    members.push(schema);
-                }
-                let (members, named) =
-                    self.split_members(subject_ty, schema, Some(pattern), &members)?;
-                (
-                    ExitTest::Tag {
-                        subject,
-                        members,
-                        named,
-                    },
-                    Some((subject, schema, pattern.fields.as_ref())),
-                )
+                let (test, member) =
+                    self.record_case_test(when, parameter_count, depth, arena, scope)?;
+                (test, Some(member))
             }
         };
         let (exit, bind) = exit;
@@ -6887,29 +6872,17 @@ impl<'a> Checker<'a> {
                 .is_some_and(|branch| calls(&branch.block.value.statements))
     }
 
-    fn case_runs_calls(when: &WhenIsStatement) -> bool {
-        let calls = |statements: &[Spanned<Statement>]| {
-            statements
-                .iter()
-                .any(|statement| matches!(statement.value, Statement::Expression(_)))
-        };
-        calls(&when.then_block.value.statements)
-            || when
-                .else_branch
-                .as_ref()
-                .is_some_and(|branch| calls(&branch.block.value.statements))
-    }
-
-    /// The member test of [`Self::record_effect_when`]: a `Match` whose arms hold the calls and
-    /// give nothing; the member's arm binds its fields, and no local may change.
-    fn record_effect_case(
+    /// The test of `when subject is Member(binders)`, and what its member's arm binds: the subject,
+    /// the member's schema and the binders.
+    #[allow(clippy::type_complexity)]
+    fn record_case_test(
         &mut self,
         when: &'a WhenIsStatement,
         parameter_count: usize,
         depth: usize,
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
-    ) -> Option<()> {
+    ) -> Option<(ExitTest, (u32, usize, Option<&'a PatternFields>))> {
         let MatchPattern::Variant(pattern) = &when.pattern.value else {
             return None;
         };
@@ -6926,72 +6899,103 @@ impl<'a> Checker<'a> {
         if members.is_empty() {
             members.push(schema);
         }
+        let (members, named) = self.split_members(subject_ty, schema, Some(pattern), &members)?;
+        let test = ExitTest::Tag {
+            subject,
+            members,
+            named,
+        };
+        Some((test, (subject, schema, pattern.fields.as_ref())))
+    }
+
+    /// The member test of [`Self::record_effect_when`]: a choice on the subject's member, whose
+    /// arms fall through. The member's arm binds its fields, and each local either arm changes is
+    /// its part of the chosen bundle afterwards.
+    fn record_effect_case(
+        &mut self,
+        when: &'a WhenIsStatement,
+        parameter_count: usize,
+        depth: usize,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &mut Scope<'a>,
+    ) -> Option<()> {
+        let (test, (subject, schema, fields)) =
+            self.record_case_test(when, parameter_count, depth, arena, scope)?;
+        let span = when.when_keyword;
         let kept = scope.len();
-        let member_start = arena.len() as u32;
-        let mut inside = scope.clone();
-        self.bind_fields(subject, schema, pattern.fields.as_ref(), arena, &mut inside)?;
-        let bound = inside.clone();
-        self.record_fall_through_calls(
-            &when.then_block.value.statements,
-            parameter_count,
-            depth,
-            arena,
-            &mut inside,
-        )?;
-        if inside[..bound.len()] != bound[..] {
-            return None;
+        // A subject known to be one member is no choice: the arm it takes runs where it stands.
+        if let SourceType::Aggregate { id } = arena[subject as usize].ty {
+            let taken = if self.module.instances[id as usize].schema() == schema {
+                self.bind_fields(subject, schema, fields, arena, scope)?;
+                Some(&when.then_block.value)
+            } else {
+                when.else_branch.as_ref().map(|branch| &branch.block.value)
+            };
+            if let Some(block) = taken {
+                self.record_fall_through_calls(
+                    &block.statements,
+                    parameter_count,
+                    depth,
+                    arena,
+                    scope,
+                )?;
+            }
+            scope.truncate(kept);
+            return Some(());
         }
-        let then_unit = push(
-            arena,
-            when.when_keyword,
-            SourceType::Unit,
-            CheckedSourceBodyKind::Unit,
-        );
-        let other_start = arena.len() as u32;
-        if let Some(branch) = &when.else_branch {
+        let start = arena.len();
+        let saved = (self.conversion_mark(), self.recording_folds.len());
+        // As in `record_effect_when`: recorded again once what the arms change is known.
+        let mut changed: Vec<usize> = Vec::new();
+        for pass in 0..2 {
+            let then_start = arena.len() as u32;
             let mut inside = scope.clone();
-            let before = inside.clone();
+            self.bind_fields(subject, schema, fields, arena, &mut inside)?;
             self.record_fall_through_calls(
-                &branch.block.value.statements,
+                &when.then_block.value.statements,
                 parameter_count,
                 depth,
                 arena,
                 &mut inside,
             )?;
-            if inside[..kept] != before[..kept] {
-                return None;
+            let mut found: Vec<usize> = (0..kept).filter(|&i| inside[i] != scope[i]).collect();
+            let then_value = self.arm_bundle(None, &changed, &inside, scope, scope, span, arena)?;
+            let else_start = arena.len() as u32;
+            let mut inside = scope.clone();
+            if let Some(branch) = &when.else_branch {
+                self.record_fall_through_calls(
+                    &branch.block.value.statements,
+                    parameter_count,
+                    depth,
+                    arena,
+                    &mut inside,
+                )?;
             }
+            found.extend((0..kept).filter(|&i| inside[i] != scope[i]));
+            found.sort_unstable();
+            found.dedup();
+            let else_value = self.arm_bundle(None, &changed, &inside, scope, scope, span, arena)?;
+            if found != changed {
+                if pass == 1 {
+                    return None;
+                }
+                arena.truncate(start);
+                self.rewind_conversions(saved.0);
+                self.recording_folds.truncate(saved.1);
+                changed = found;
+                continue;
+            }
+            let region = SelectRegion {
+                then_start,
+                else_start,
+                exclusive: true,
+            };
+            let chosen =
+                self.select_node(&test, then_value, else_value, span, Some(region), arena)?;
+            self.unpack_changed(&changed, 0, chosen, scope, span, arena)?;
+            return Some(());
         }
-        let else_unit = push(
-            arena,
-            when.when_keyword,
-            SourceType::Unit,
-            CheckedSourceBodyKind::Unit,
-        );
-        let (cases, named) = self.split_members(subject_ty, schema, Some(pattern), &members)?;
-        let arms: Vec<CheckedSourceMatchArm> = cases
-            .into_iter()
-            .map(|(layout, case)| CheckedSourceMatchArm {
-                schema: layout,
-                case,
-                body: if case == named { then_unit } else { else_unit },
-            })
-            .collect();
-        push(
-            arena,
-            when.when_keyword,
-            SourceType::Unit,
-            CheckedSourceBodyKind::Match {
-                subject,
-                arms,
-                region: Some(MatchRegion {
-                    member_body: then_unit,
-                    member_start,
-                    other_start,
-                }),
-            },
-        );
-        Some(())
+        None
     }
 
     /// `when test then <calls> [else <calls>]` that falls through: a choice whose arms hold the
@@ -7580,9 +7584,14 @@ impl<'a> Checker<'a> {
         arena: &[CheckedSourceBodyExpr],
     ) -> Option<(&'a str, Vec<&'a Name>)> {
         let (mut root, mut path) = assign::split_place(place)?;
+        let copied = |root: &str| {
+            let named = scope.iter().rev().find(|(local, _)| *local == root);
+            named.is_some_and(|named| self.recording_copies.contains(named))
+        };
         for _ in 0..=self.recording_aliases.len() + self.recording_field_aliases.len() {
             let (aliased, rest) = match self.recorded_alias(root, scope) {
                 Some(aliased) => (aliased, 0),
+                None if copied(root) => return None,
                 None => match self.lent_through(root, &path, scope, arena)? {
                     Some((hop, aliased)) => (aliased, hop + 1),
                     None => return Some((root, path)),
