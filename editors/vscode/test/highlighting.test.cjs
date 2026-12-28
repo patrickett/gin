@@ -105,7 +105,7 @@ test('semantic tokens are sorted, non-overlapping, and inside UTF-16 line bounds
   assert.ok(tokens.some(t => t.row === 1 && TOKEN_TYPES[t.type] === 'number'));
 });
 
-test('bindings and functions retain their scopes alongside keyword attributes and queries', () => {
+test('bindings and functions retain their scopes alongside attributes and queries', () => {
   const source = '#entry\nf(value mut T) T: value\nconstant := f(x)\nsize := #size(T)';
   const { tokens, hasError, tree } = highlight(source);
   assert.equal(hasError, false, tree);
@@ -113,14 +113,14 @@ test('bindings and functions retain their scopes alongside keyword attributes an
     const start = source.split('\n')[row].indexOf(text);
     return tokens.find(t => t.row === row && t.start === start);
   }
-  assert.equal(TOKEN_TYPES[token(0, '#entry').type], 'keyword');
+  assert.equal(TOKEN_TYPES[token(0, '#entry').type], 'macro');
   assert.equal(TOKEN_TYPES[token(1, 'f').type], 'function');
   assert.equal(TOKEN_TYPES[token(1, 'value').type], 'parameter');
   assert.equal(TOKEN_TYPES[token(1, 'mut').type], 'keyword');
   assert.equal(TOKEN_TYPES[token(2, 'constant').type], 'variable');
   const query = token(3, '#size');
   assert.equal(query.length, '#size'.length);
-  assert.equal(TOKEN_TYPES[query.type], 'keyword');
+  assert.equal(TOKEN_TYPES[query.type], 'macro');
   assert.equal(query.modifiers, 0);
 });
 
@@ -145,12 +145,12 @@ test('consecutive member attributes retain the same highlighting', () => {
     const token = tokens.find(t => t.row === row && t.start === lines[row].indexOf('#'));
     assert.ok(token, `missing attribute on line ${row + 1}`);
     assert.equal(token.length, '#inline'.length);
-    assert.equal(TOKEN_TYPES[token.type], 'keyword');
+    assert.equal(TOKEN_TYPES[token.type], 'macro');
     assert.equal(token.modifiers, 0);
   }
 });
 
-test('attributes and compiler queries share the has keyword scope', () => {
+test('attributes and compiler queries share one scope', () => {
   const source = `Marker has
     #unchecked
     value T
@@ -171,16 +171,14 @@ unfinished := #todo
     const tokens = semanticTokens(captures, source.split('\n'));
     const hashes = [...source.matchAll(/#/g)];
     assert.equal(hashes.length, 9);
-    const has = captures.find(c => c.node.text === 'has');
-    assert.equal(has.name, 'keyword.modifier');
     for (const name of ['unchecked', 'inline', 'size', 'alignment', 'index_bits', 'target', 'emit', 'todo']) {
-      const matches = captures.filter(c => c.node.text === name && c.name === has.name);
-      assert.ok(matches.length > 0, `${name} should share the has scope`);
+      const matches = captures.filter(c => c.node.text === name && c.name === 'attribute');
+      assert.ok(matches.length > 0, `${name} should be an attribute`);
       for (const capture of matches) {
         const { row, column } = capture.node.startPosition;
         const token = tokens.find(t => t.row === row && t.start <= column && t.start + t.length >= column + name.length);
         assert.ok(token, `missing token for ${name}`);
-        assert.equal(TOKEN_TYPES[token.type], 'keyword');
+        assert.equal(TOKEN_TYPES[token.type], 'macro');
         assert.equal(token.modifiers, 0);
       }
     }
@@ -190,10 +188,10 @@ unfinished := #todo
       const column = prefix.at(-1).length;
       const capture = captures.find(c => c.node.startIndex === match.index && c.node.text === '#');
       assert.ok(capture, `missing hash capture on line ${row + 1}`);
-      assert.equal(capture.name, has.name);
+      assert.equal(capture.name, 'attribute');
       const token = tokens.find(t => t.row === row && t.start <= column && t.start + t.length > column);
       assert.ok(token, `missing hash token on line ${row + 1}`);
-      assert.equal(TOKEN_TYPES[token.type], 'keyword');
+      assert.equal(TOKEN_TYPES[token.type], 'macro');
       assert.equal(token.modifiers, 0);
     }
   } finally {
@@ -321,15 +319,14 @@ test('record method highlights resolve to the intended token categories', () => 
     ['source.[index]', 'source', 'variable'],
     ['source.[index]', 'index', 'variable'],
     ['return Self(values)', 'return', 'keyword'],
-    ['return Self(values)', 'Self', 'type', 'defaultLibrary'],
+    ['return Self(values)', 'Self', 'type'],
     ['copy(self ref)', 'copy', 'method'],
     ['copy(self ref)', 'self', 'variable', 'defaultLibrary'],
     ['copy(self ref)', 'ref', 'keyword'],
     ['Self(values: self.values.copy)', 'values', 'property'],
-    ["#infix('+')", '#infix', 'keyword'],
+    ["#infix('+')", '#infix', 'macro'],
     ["#infix('+')", "'+'", 'string'],
-    ['merge(self mut', 'merge', 'method'],
-    ['merge(self mut', 'mut', 'keyword'],
+    ['merge(self, other', 'merge', 'method'],
     ['other Self', 'other', 'parameter'],
     ['self is Packet(values)', 'values', 'variable'],
     ['self is Packet(values)', 'is', 'keyword'],
