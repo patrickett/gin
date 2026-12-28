@@ -465,13 +465,29 @@ impl Length {
 
 type FunctionInfo = std::collections::BTreeMap<(SpanId, Option<usize>), Option<state::CallInfo>>;
 
-/// The contents of a text literal, in single quotes or in double quotes (a format string with
-/// nothing to interpolate): what is between the quotes, each escape the character it stands for.
+/// The contents of a text literal, in either quote: what is between the quotes, each escape the character it stands for.
 /// `None` for a quote of its own kind inside, or a backslash that starts no escape.
 pub(crate) fn quoted(written: &str) -> Option<Cow<'_, str>> {
-    let quote = written.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
-    let text = written.strip_prefix(quote)?.strip_suffix(quote)?;
-    if !text.contains([quote, '\\']) {
+    // A piece of a template ends at a `\(`, begins at the `)` of one, or both.
+    let opens = written.strip_suffix("\\(");
+    let quoted = opens.unwrap_or(written);
+    let first = quoted
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '\'' | '"' | ')'))?;
+    let text = &quoted[1..];
+    let (text, quote) = match opens {
+        // Its quote is not in the piece, and the scanner has already matched the two.
+        Some(_) => (text, None),
+        None => {
+            let last = text.chars().last().filter(|c| matches!(c, '\'' | '"'))?;
+            if first != ')' && first != last {
+                return None;
+            }
+            (&text[..text.len() - 1], (first != ')').then_some(last))
+        }
+    };
+    if !text.contains('\\') && !quote.is_some_and(|quote| text.contains(quote)) {
         return Some(Cow::Borrowed(text));
     }
     let mut contents = String::with_capacity(text.len());
@@ -485,9 +501,10 @@ pub(crate) fn quoted(written: &str) -> Option<Cow<'_, str>> {
                 '0' => '\0',
                 '\\' => '\\',
                 '"' => '"',
+                '\'' => '\'',
                 _ => return None,
             },
-            _ if next == quote => return None,
+            _ if Some(next) == quote => return None,
             _ => next,
         });
     }

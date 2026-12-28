@@ -26,7 +26,7 @@ impl<'a> Checker<'a> {
     pub(super) fn text_contents(&mut self, written: &'a str) -> Result<Cow<'a, str>> {
         quoted(written).ok_or_else(|| {
             let detail = format!(
-                "{written} has a backslash that starts no escape: a text has `\\n`, `\\r`, `\\t`, `\\0`, `\\\\` and, in double quotes, `\\\"`"
+                "{written} has a backslash that starts no escape: a text has `\\n`, `\\r`, `\\t`, `\\0`, `\\\\`, `\\\"` and `\\'`"
             );
             self.explain(SourceCheckError::Unsupported, detail)
         })

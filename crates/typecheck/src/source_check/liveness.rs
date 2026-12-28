@@ -138,7 +138,7 @@ impl<'a> Liveness<'a> {
                 };
                 joined(&joined(&tested, &then), &otherwise)
             }
-            Statement::Error => out,
+            Statement::Error | Statement::Template(_) => out,
         }
     }
 
@@ -267,7 +267,7 @@ fn statement_parts<'a>(
                 parts.push(Part::Block(&branch.block.value));
             }
         }
-        Statement::Error => {}
+        Statement::Error | Statement::Template(_) => {}
     }
 }
 

@@ -60,17 +60,17 @@
     "valid": true
   },
   {
-    "name": "format strings have no interpolation yet",
+    "name": "strings have no interpolation yet",
     "source": "msg := \"🫖 \\(outer(inner(1), 'text)')) done\"",
     "valid": false
   },
   {
-    "name": "format strings have no multiline interpolation yet",
+    "name": "strings have no multiline interpolation yet",
     "source": "msg := \"value \\(f(\n    1\n)) done\"\n",
     "valid": false
   },
   {
-    "name": "format text and escapes",
+    "name": "string text and escapes",
     "source": "msg := \"(name) {name} \\\\(name) \\n\"",
     "valid": true
   },

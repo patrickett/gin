@@ -45,14 +45,11 @@ impl<'a> Checker<'a> {
                 return Err(SourceCheckError::Unsupported);
             };
             let spelled = written.value.as_str();
-            let found = spelled
-                .strip_prefix('\'')
-                .and_then(|text| text.strip_suffix('\''))
-                .and_then(|text| {
-                    InfixOperator::ALL
-                        .into_iter()
-                        .find(|op| op.symbol() == text)
-                });
+            let found = quoted(spelled).and_then(|text| {
+                InfixOperator::ALL
+                    .into_iter()
+                    .find(|op| op.symbol() == text)
+            });
             let Some(found) = found else {
                 let detail = format!(
                     "`#infix({spelled})` is not supported on `{}`: use one of {}",

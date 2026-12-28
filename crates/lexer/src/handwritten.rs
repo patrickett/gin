@@ -1,7 +1,9 @@
 //! Byte-oriented raw scanning; all loops advance within the input.
 use crate::{Token, TokenKind};
-use memchr::{memchr, memchr2};
+use memchr::memchr;
 use span::Span;
+
+const HOLES_NESTED_MAX: usize = 8;
 
 /// Allocation-free scanner with no conversion, diagnostic, or layout state.
 pub struct Lexer<'src> {
@@ -23,18 +25,6 @@ impl<'src> Lexer<'src> {
             bytes: source.as_bytes(),
             pos: 0,
         }
-    }
-
-    /// Resume scanning at `position`, which must not be behind the scanner and must be a character
-    /// boundary. A consumer that reads the text of a format string itself, which is no business
-    /// of a raw scanner, uses this to step over it.
-    ///
-    /// # Panics
-    /// Panics when `position` is behind the scanner, past the source, or inside a character.
-    pub fn skip_to(&mut self, position: usize) {
-        assert!(position >= self.pos && position <= self.source.len());
-        assert!(self.source.is_char_boundary(position));
-        self.pos = position;
     }
 
     fn peek(&self) -> Option<u8> {
@@ -117,16 +107,58 @@ impl<'src> Lexer<'src> {
         }
     }
 
-    fn lex_string(&mut self) -> TokenKind {
-        let end = memchr2(b'\'', b'\n', &self.bytes[self.pos..])
-            .map_or(self.bytes.len(), |index| self.pos + index);
-        if end < self.bytes.len() && self.bytes[end] == b'\'' {
-            self.pos = end + 1;
-            TokenKind::String
-        } else {
-            self.pos = end;
-            TokenKind::UnterminatedString
+    /// A string in either quote. `\(` opens a hole, which makes it a template; the parentheses
+    /// and strings inside a hole do not end the string around it.
+    fn lex_string(&mut self, quote: u8) -> TokenKind {
+        self.scan_string(quote, |_| {})
+    }
+
+    /// `edge` is told where each outermost hole starts, past its `(`, and then where it ends,
+    /// at its `)`.
+    fn scan_string(&mut self, quote: u8, mut edge: impl FnMut(usize)) -> TokenKind {
+        // For each open hole: the quote of the string it interrupts, and its unmatched `(`.
+        let mut holes = [(0, 0u32); HOLES_NESTED_MAX];
+        let mut depth = 0;
+        let mut text = Some(quote);
+        let mut kind = TokenKind::String;
+        while let Some(byte) = self.peek().filter(|&byte| byte != b'\n') {
+            self.pos += 1;
+            match (text, byte) {
+                (Some(_), b'\\') => match self.peek() {
+                    Some(b'(') => {
+                        self.pos += 1;
+                        kind = TokenKind::Template;
+                        if depth == 0 {
+                            edge(self.pos);
+                        }
+                        if depth < HOLES_NESTED_MAX {
+                            holes[depth] = (text.take().expect("in text"), 0);
+                            depth += 1;
+                        }
+                    }
+                    Some(b'\n') | None => {}
+                    Some(_) => self.pos += 1,
+                },
+                (Some(end), _) if byte == end => {
+                    if depth == 0 {
+                        return kind;
+                    }
+                    text = None;
+                }
+                (None, b'\'' | b'"') => text = Some(byte),
+                (None, b'(') => holes[depth - 1].1 += 1,
+                (None, b')') if holes[depth - 1].1 > 0 => holes[depth - 1].1 -= 1,
+                (None, b')') => {
+                    depth -= 1;
+                    text = Some(holes[depth].0);
+                    if depth == 0 {
+                        edge(self.pos - 1);
+                    }
+                }
+                _ => {}
+            }
         }
+        TokenKind::UnterminatedString
     }
 
     fn lex_comment(&mut self) -> TokenKind {
@@ -143,7 +175,6 @@ impl<'src> Lexer<'src> {
     fn single_char_token(byte: u8) -> Option<TokenKind> {
         Some(match byte {
             b'\n' => TokenKind::Newline,
-            b'"' => TokenKind::FormatStringDelim,
             b'+' => TokenKind::Plus,
             b'*' => TokenKind::Star,
             b'%' => TokenKind::Percent,
@@ -201,6 +232,19 @@ impl<'src> Lexer<'src> {
         })
     }
 
+    /// The holes of the template `written`, as ranges between each `\(` and its `)`.
+    ///
+    /// # Panics
+    /// Panics when `written` is empty.
+    #[must_use]
+    pub fn holes(written: &str) -> Vec<std::ops::Range<usize>> {
+        let mut lexer = Lexer::new(written);
+        lexer.pos = 1;
+        let mut edges = Vec::new();
+        lexer.scan_string(written.as_bytes()[0], |at| edges.push(at));
+        edges.chunks_exact(2).map(|pair| pair[0]..pair[1]).collect()
+    }
+
     /// Return the next raw token, including comments and every newline.
     pub fn next_raw(&mut self) -> Option<Token> {
         assert!(self.pos <= self.source.len());
@@ -216,7 +260,7 @@ impl<'src> Lexer<'src> {
             b'a'..=b'z' | b'_' => self.lex_name(start, false),
             b'A'..=b'Z' => self.lex_name(start, true),
             b'0'..=b'9' => self.lex_number(start),
-            b'\'' => self.lex_string(),
+            b'\'' | b'"' => self.lex_string(byte),
             b'-' if self.peek() == Some(b'-') => self.lex_comment(),
             _ => {
                 if let Some(kind) = Self::single_char_token(byte) {

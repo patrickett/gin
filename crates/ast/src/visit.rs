@@ -6,7 +6,8 @@ use crate::{
     Annotation, Argument, Binding, Block, ClauseItem, Contract, DestructurePattern, DomainBase,
     Expr, Expression, FieldAttribute, Item, LoopExpression, MatchArm, MatchPattern, Name,
     Parameter, PatternFields, Refinement, RefinementPredicate, SourceFile, Span, SpanId, SpanTable,
-    Spanned, Statement, TypeBody, TypeDeclaration, TypeDomain, TypeMember, VariantPattern,
+    Spanned, Statement, TemplatePart, TypeBody, TypeDeclaration, TypeDomain, TypeMember,
+    VariantPattern,
 };
 
 /// A borrowed syntax node and its resolved range in the file.
@@ -213,6 +214,7 @@ macro_rules! walk {
         }
 
         fn block(&mut self, block: &'a $($m)? Block) {
+            self.enter_block(block);
             for statement in &$($m)? block.statements {
                 let outer = self.enter_statement(statement);
                 let span = statement.span_id;
@@ -248,6 +250,18 @@ macro_rules! walk {
                         if let Some(branch) = &$($m)? when.else_branch {
                             self.block(&$($m)? branch.block.value);
                         }
+                    }
+                    // The call's argument is the parts, so they are walked in its place.
+                    Statement::Template(template) => {
+                        let call = self.enter_expression(&$($m)? template.call);
+                        if let Expr::Call { callee, .. } = &$($m)? template.call.value {
+                            self.expression(callee);
+                        }
+                        for part in &$($m)? template.parts {
+                            let (TemplatePart::Text(value) | TemplatePart::Hole(value)) = part;
+                            self.expression(value);
+                        }
+                        self.leave(call);
                     }
                     Statement::Error => {}
                 }
@@ -478,6 +492,8 @@ impl<'a> Read<'a> {
         self.parent.replace(self.nodes.len() - 1)
     }
 
+    fn enter_block(&mut self, _: &'a Block) {}
+
     fn leave(&mut self, outer: Option<usize>) {
         self.parent = outer;
     }
@@ -527,11 +543,29 @@ impl<'a> Read<'a> {
     walk!();
 }
 
-struct Rewrite<'v, F>(&'v mut F);
+/// What a rewrite does at each expression, and at each block before its statements.
+pub(crate) trait Walk {
+    fn expression(&mut self, _expression: &mut Expression) {}
+    fn block(&mut self, _block: &mut Block) {}
+}
 
-impl<'a, F: FnMut(&mut Expression)> Rewrite<'_, F> {
+struct Expressions<'f, F>(&'f mut F);
+
+impl<F: FnMut(&mut Expression)> Walk for Expressions<'_, F> {
+    fn expression(&mut self, expression: &mut Expression) {
+        (self.0)(expression);
+    }
+}
+
+struct Rewrite<'v, W>(&'v mut W);
+
+impl<'a, W: Walk> Rewrite<'_, W> {
     fn enter_expression(&mut self, node: &mut Expression) {
-        (self.0)(node);
+        self.0.expression(node);
+    }
+
+    fn enter_block(&mut self, block: &mut Block) {
+        self.0.block(block);
     }
 
     fn enter_binding(&mut self, _: &mut Binding, _: SpanId) {}
@@ -596,6 +630,10 @@ impl SourceFile {
     /// Calls `visit` on each expression, then walks into what the expression holds afterwards:
     /// an expression `visit` replaces is walked as it now is.
     pub fn visit_expressions_mut(&mut self, visit: &mut impl FnMut(&mut Expression)) {
+        self.walk(&mut Expressions(visit));
+    }
+
+    pub(crate) fn walk(&mut self, visit: &mut impl Walk) {
         Rewrite(visit).file(&mut self.items);
     }
 }

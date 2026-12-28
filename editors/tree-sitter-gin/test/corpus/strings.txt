@@ -1,5 +1,5 @@
 ==================
-format string escapes
+string escapes
 ==================
 
 msg := "a \"quoted\" \\ line\n"
@@ -9,14 +9,15 @@ msg := "a \"quoted\" \\ line\n"
 (source_file
   (bind_statement
     (identifier)
-    (format_string
-      (escape_sequence)
-      (escape_sequence)
-      (escape_sequence)
-      (escape_sequence))))
+    (literal
+      (string
+        (escape_sequence)
+        (escape_sequence)
+        (escape_sequence)
+        (escape_sequence)))))
 
 ==================
-a format string has no interpolation yet
+a string has no interpolation yet
 :error
 ==================
 

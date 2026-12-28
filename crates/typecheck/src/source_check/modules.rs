@@ -184,6 +184,18 @@ fn check_files(
     if !files_name_themselves(files) {
         return Err(SourceCheckError::Malformed.into());
     }
+    // Only calls are checked, so templates are written out first. A written one is spelled
+    // with `\(`; a tree built directly may hold one anyway.
+    let holds_templates = |file: &SourceFile| !file.is_written() || file.text.contains("\\(");
+    let lowered = files.iter().any(holds_templates).then(|| {
+        let mut lowered = files.to_vec();
+        lowered.iter_mut().for_each(SourceFile::lower_templates);
+        lowered
+    });
+    let files: &[SourceFile] = lowered.as_deref().unwrap_or(files);
+    if files.iter().any(|file| file.span_table.overflowed()) {
+        return Err(SourceCheckError::Malformed.into());
+    }
     let modules: Vec<&str> = dependencies.iter().map(|d| d.name.as_str()).collect();
     let qualified = module_imports::qualify(files, name, &modules);
     let files: &[SourceFile] = qualified.files.as_deref().unwrap_or(files);

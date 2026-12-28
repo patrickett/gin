@@ -501,6 +501,24 @@ pub struct AssignStatement {
     pub value: Expression,
 }
 
+/// `receiver.method("a \(b) c")`. It stands for `receiver.method("a ")`,
+/// `b.method(receiver)` and `receiver.method(" c")`, which
+/// [`SourceFile::lower_templates`](crate::SourceFile::lower_templates) writes out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateStatement {
+    /// The call as written: a method of a name or a field, given the whole template.
+    pub call: Expression,
+    /// Text and holes by turns, beginning and ending with text. A piece of text keeps its
+    /// delimiters in its span (`"a \(`, `) c"`).
+    pub parts: Vec<TemplatePart>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TemplatePart {
+    Text(Expression),
+    Hole(Expression),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Statement {
     Binding(Box<Binding>),
@@ -515,6 +533,8 @@ pub enum Statement {
     When(Box<WhenStatement>),
     /// A one-armed case: `when subject is Pattern then ...`.
     WhenIs(Box<WhenIsStatement>),
+    /// A method call given a template, on a line of its own.
+    Template(Box<TemplateStatement>),
     /// Rejected or unsupported statement retained by its span, with diagnostics.
     Error,
 }

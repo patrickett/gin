@@ -1146,7 +1146,9 @@ impl<'a> Checker<'a> {
         self.charge(block.statements.len())?;
         for statement in &block.statements {
             match &statement.value {
-                Statement::Error => return Err(SourceCheckError::Unsupported),
+                Statement::Error | Statement::Template(_) => {
+                    return Err(SourceCheckError::Unsupported);
+                }
                 // A `return` ends the path from inside the loop. Only `while` and range loops
                 // may hold one; a loop over a sequence consumes it and cannot.
                 Statement::Return(returned) => {

@@ -5545,7 +5545,7 @@ impl<'a> Checker<'a> {
                     ));
                     return Some(());
                 }
-                Statement::Error => return None,
+                Statement::Error | Statement::Template(_) => return None,
             }
         }
         if depth == 0
