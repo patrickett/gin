@@ -22,7 +22,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::actions::{code_actions, overlaps};
-use crate::analysis::{Unit, analyze, canonical, package_root};
+use crate::analysis::{Unit, analyze, canonical};
 use crate::diagnostics::convert;
 use crate::hover::{HoverState, hover};
 use crate::navigate::{definition, workspace_symbols};
@@ -460,7 +460,7 @@ impl Server {
         let mut diagnostics: BTreeMap<Url, Vec<lsp_types::Diagnostic>> = BTreeMap::new();
         for (uri, doc) in &self.docs {
             let path = canonical(&doc.path);
-            let covered = package_root(&path)
+            let covered = flask::FlaskConfig::package_root(&path)
                 .map(|root| canonical(&root))
                 .and_then(|root| coverage.get(&root))
                 .is_some_and(|loaded| loaded.is_empty() || loaded.contains(&path));

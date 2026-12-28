@@ -16,5 +16,4 @@ thiserror = { workspace = true }
 typecheck = { package = "typecheck", path = "../typecheck" }
 
 [dev-dependencies]
-ast = { workspace = true }
 tempfile = "3"

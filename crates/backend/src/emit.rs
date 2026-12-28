@@ -2,15 +2,15 @@ use diagnostic::Diagnostic;
 use diagnostic::code::CodegenCode;
 use melior::{
     Context,
-    dialect::DialectRegistry,
+    dialect::DialectHandle,
     ir::{
         Module,
         operation::{OperationLike, OperationMutLike, WalkOrder, WalkResult},
     },
-    pass, utility,
+    pass,
 };
 use std::cell::OnceCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 use strum::Display;
@@ -84,15 +84,7 @@ impl std::str::FromStr for Profile {
 /// A native compiler that owns an MLIR context and manages the compilation pipeline.
 pub struct NativeCompiler {
     context: Context,
-    mlir_translate: OnceCell<String>,
-}
-
-/// Backend timings for the MLIR->object pipeline.
-#[derive(Default, Debug, Clone, Copy)]
-pub struct NativeCodegenTimings {
-    pub optimization: std::time::Duration,
-    pub lowering: std::time::Duration,
-    pub object_emission: std::time::Duration,
+    mlir_translate: OnceCell<PathBuf>,
 }
 
 impl Default for NativeCompiler {
@@ -125,83 +117,6 @@ fn rename_passthrough(module: &mut Module) {
 }
 
 impl NativeCompiler {
-    /// Compile MLIR text (already verified by the caller) to a native object file.
-    ///
-    /// Each call is independent, so modules lowered separately can be emitted separately
-    /// and joined by [`Self::link_executables`].
-    pub fn native_from_mlir_text(
-        &self,
-        text: &str,
-        obj_path: &Path,
-        profile: Profile,
-        target: Option<&str>,
-    ) -> (bool, Vec<Diagnostic>) {
-        self.native_from_mlir_text_with(text, obj_path, profile, false, target)
-    }
-
-    /// As [`Self::native_from_mlir_text`]; `fast` skips the MLIR optimization pipeline and
-    /// compiles the LLVM IR with `-O0`, whatever the profile.
-    pub fn native_from_mlir_text_with(
-        &self,
-        text: &str,
-        obj_path: &Path,
-        profile: Profile,
-        fast: bool,
-        target: Option<&str>,
-    ) -> (bool, Vec<Diagnostic>) {
-        let Some(module) = Module::parse(&self.context, text) else {
-            return (
-                false,
-                vec![codegen_internal(
-                    "Failed to parse MLIR text for native emission",
-                )],
-            );
-        };
-        let (ok, symptoms, _) = self
-            .native_from_module_with_timings_for_target(&module, obj_path, profile, fast, target);
-        (ok, symptoms)
-    }
-
-    /// Compile a pre-built MLIR `Module` to a native object file and return phase timings.
-    pub fn native_from_module_with_timings_for_target(
-        &self,
-        module: &Module,
-        obj_path: &Path,
-        profile: Profile,
-        fast: bool,
-        target: Option<&str>,
-    ) -> (bool, Vec<Diagnostic>, NativeCodegenTimings) {
-        let _profile = compiler_profile::span(compiler_profile::Phase::NativeEmission);
-        let mut symptoms = Vec::new();
-        let mut timings = NativeCodegenTimings::default();
-        let Some(lowered_mlir) =
-            self.prepare_module(module, profile, fast, &mut symptoms, &mut timings)
-        else {
-            return (false, symptoms, timings);
-        };
-        let lowering_profile = compiler_profile::span(compiler_profile::Phase::LlvmLowering);
-        let start = std::time::Instant::now();
-        let Some(llvm_ir) = self.mlir_to_llvm_ir(&lowered_mlir, None, &mut symptoms) else {
-            timings.lowering += start.elapsed();
-            return (false, symptoms, timings);
-        };
-        timings.lowering += start.elapsed();
-        drop(lowering_profile);
-
-        let _emission_profile = compiler_profile::span(compiler_profile::Phase::ObjectEmission);
-        let start = std::time::Instant::now();
-        let ok = Self::compile_llvm_ir_to_object(
-            &llvm_ir,
-            obj_path,
-            profile,
-            fast,
-            target,
-            &mut symptoms,
-        );
-        timings.object_emission = start.elapsed();
-        (ok, symptoms, timings)
-    }
-
     pub(crate) fn prepare_mlir_text(
         &self,
         text: &str,
@@ -215,13 +130,7 @@ impl NativeCompiler {
             ));
             return None;
         };
-        self.prepare_module(
-            &module,
-            profile,
-            fast,
-            symptoms,
-            &mut NativeCodegenTimings::default(),
-        )
+        self.prepare_module(&module, profile, fast, symptoms)
     }
 
     fn prepare_module(
@@ -230,7 +139,6 @@ impl NativeCompiler {
         profile: Profile,
         fast: bool,
         symptoms: &mut Vec<Diagnostic>,
-        timings: &mut NativeCodegenTimings,
     ) -> Option<String> {
         let mut fixed_module = match self.reparse_for_backend(module) {
             Ok(module) => module,
@@ -242,28 +150,17 @@ impl NativeCompiler {
 
         let optimization_profile =
             compiler_profile::span(compiler_profile::Phase::MlirOptimization);
-        let start = std::time::Instant::now();
         if !self.optimize(&mut fixed_module, profile, fast, symptoms) {
-            timings.optimization = start.elapsed();
             return None;
         }
-        timings.optimization = start.elapsed();
         drop(optimization_profile);
 
-        let lowering_profile = compiler_profile::span(compiler_profile::Phase::LlvmLowering);
-        let start = std::time::Instant::now();
+        let _lowering_profile = compiler_profile::span(compiler_profile::Phase::LlvmLowering);
         if !self.lower_to_llvm(&mut fixed_module, symptoms) {
-            timings.lowering = start.elapsed();
             return None;
         }
-        timings.lowering = start.elapsed();
-
-        let start = std::time::Instant::now();
         rename_passthrough(&mut fixed_module);
-        let text = fixed_module.as_operation().to_string();
-        timings.lowering += start.elapsed();
-        drop(lowering_profile);
-        Some(text)
+        Some(fixed_module.as_operation().to_string())
     }
 
     /// Run MLIR optimization passes appropriate for the build profile.
@@ -304,8 +201,10 @@ impl NativeCompiler {
 
         // SCF (structured control flow) must be lowered to CF first
         pm.add_pass(pass::conversion::create_scf_to_control_flow());
-        // Then lower arith, func, cf, and remaining ops to LLVM
-        pm.add_pass(pass::conversion::create_to_llvm());
+        // Then lower arith, cf and func to LLVM
+        pm.add_pass(pass::conversion::create_arith_to_llvm());
+        pm.add_pass(pass::conversion::create_control_flow_to_llvm());
+        pm.add_pass(pass::conversion::create_func_to_llvm());
         // Clean up any unrealized casts left over
         pm.add_pass(pass::conversion::create_reconcile_unrealized_casts());
 
@@ -331,26 +230,23 @@ impl NativeCompiler {
         })
     }
 
-    /// Create a fully-initialized MLIR context with all dialects and LLVM translations.
+    /// An MLIR context that knows the dialects the lowering writes and those they pass through.
+    /// Every other dialect would be linked into the compiler and loaded for each context.
     pub fn create_context() -> Context {
         let context = Context::new();
 
-        let registry = DialectRegistry::new();
-        utility::register_all_dialects(&registry);
-        context.append_dialect_registry(&registry);
-        context.load_all_available_dialects();
-        utility::register_all_llvm_translations(&context);
+        for dialect in [
+            DialectHandle::arith(),
+            DialectHandle::cf(),
+            DialectHandle::func(),
+            DialectHandle::llvm(),
+            DialectHandle::scf(),
+        ] {
+            dialect.register_dialect(&context);
+            dialect.load_dialect(&context);
+        }
 
         context
-    }
-
-    /// Link an object file into an executable that starts at `main`.
-    pub fn link_executable(
-        obj_path: &Path,
-        output: &Path,
-        target: Option<&str>,
-    ) -> (bool, Vec<Diagnostic>) {
-        Self::link_executables(&[obj_path], output, None, target)
     }
 
     /// Link several object files, one per source module, into an executable with the system
@@ -424,18 +320,16 @@ impl NativeCompiler {
     }
 
     /// Find an LLVM/MLIR tool on PATH or in common Homebrew locations.
-    pub(crate) fn find_tool(name: &str, symptoms: &mut Vec<Diagnostic>) -> Option<String> {
-        if let Ok(output) = Command::new(name).arg("--help").output()
-            && output.status.success()
-        {
-            return Some(name.to_string());
-        }
-
-        for prefix in &["/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin"] {
-            let path = format!("{prefix}/{name}");
-            if Path::new(&path).exists() {
-                return Some(path);
-            }
+    pub(crate) fn find_tool(name: &str, symptoms: &mut Vec<Diagnostic>) -> Option<PathBuf> {
+        // Looked up, not run: starting one of these tools takes longer than its work on a module.
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let homebrew = ["/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin"];
+        let found = std::env::split_paths(&path)
+            .chain(homebrew.map(PathBuf::from))
+            .map(|directory| directory.join(name))
+            .find(|tool| is_executable(tool));
+        if let Some(tool) = found {
+            return Some(tool);
         }
 
         symptoms.push(codegen_internal(format!(
@@ -500,9 +394,9 @@ impl NativeCompiler {
         target: Option<&str>,
         symptoms: &mut Vec<Diagnostic>,
     ) -> bool {
-        static OPT: OnceLock<Option<String>> = OnceLock::new();
-        static LLC: OnceLock<Option<String>> = OnceLock::new();
-        let mut tool = |cell: &'static OnceLock<Option<String>>, name: &str| {
+        static OPT: OnceLock<Option<PathBuf>> = OnceLock::new();
+        static LLC: OnceLock<Option<PathBuf>> = OnceLock::new();
+        let mut tool = |cell: &'static OnceLock<Option<PathBuf>>, name: &str| {
             let found = cell.get_or_init(|| Self::find_tool(name, &mut Vec::new()));
             if found.is_none() {
                 Self::find_tool(name, symptoms);
@@ -565,9 +459,15 @@ impl NativeCompiler {
     }
 }
 
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
+}
+
 /// What `llc` compiles for when it is given no target: this machine, with the version of the
 /// operating system it runs.
-fn default_triple(llc: &str) -> Option<&'static str> {
+fn default_triple(llc: &Path) -> Option<&'static str> {
     static DEFAULT: OnceLock<Option<String>> = OnceLock::new();
     DEFAULT
         .get_or_init(|| {

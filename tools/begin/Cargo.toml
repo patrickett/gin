@@ -15,10 +15,7 @@ clap = { workspace = true }
 flask = { workspace = true }
 serde_json = { workspace = true }
 dialoguer = "0.11"
-interface = { workspace = true }
-semver = { workspace = true }
 
 tempfile = "3"
 
 [dev-dependencies]
-test-fixtures = { workspace = true }

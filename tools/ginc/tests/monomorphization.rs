@@ -115,7 +115,7 @@ fn instances_are_linkonce_so_that_every_module_may_emit_them() {
 #[test]
 fn methods_of_a_generic_record_swap_its_fields_for_each_element_type() {
     let source = format!(
-        "{WORD}#unrestricted\nByte has value in 0 to 15\n\nPair(element) has\n    left element\n    right element\n\n    swap(self) Pair(element):\n        self is Pair(left, right)\n        Pair(left: right, right: left)\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    p := Pair(left: Word(value: 3), right: Word(value: n))\n    p.swap() is Pair(left, right)\n    q := Pair(left: Byte(value: 1), right: Byte(value: 2))\n    q.swap() is Pair(a, b)\n    return left.value * 10 + a.value\n"
+        "{WORD}#unrestricted\nByte has value in 0 to 15\n\nPair(element) has\n    left element\n    right element\n\n    swap(self) Pair(element):\n        self is Pair(left, right)\n        Pair(left: right, right: left)\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    p := Pair(left: Word(value: 3), right: Word(value: n))\n    p.swap() is Pair(left, right)\n    q := Pair(left: Byte(value: 1), right: Byte(value: 2))\n    q.swap() is Pair(a: left, b: right)\n    return left.value * 10 + a.value\n"
     );
     let inputs = [0, 9];
     assert_eq!(
@@ -288,7 +288,7 @@ fn a_generic_union_is_built_and_matched_in_generic_functions() {
 #[test]
 fn a_generic_that_calls_another_with_a_different_instantiation() {
     let source = format!(
-        "{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\ninner(shape, p shape) shape: return p\n\nouter(element, a element, b element) Pair(element):\n    return inner(Pair(element), Pair(left: a, right: b))\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    r := outer(Word, Word(value: 4), Word(value: n))\n    r is Pair(l, m)\n    return m.value\n"
+        "{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\ninner(shape, p shape) shape: return p\n\nouter(element, a element, b element) Pair(element):\n    return inner(Pair(element), Pair(left: a, right: b))\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    r := outer(Word, Word(value: 4), Word(value: n))\n    r is Pair(l: left, m: right)\n    return m.value\n"
     );
     let inputs = [0, 6];
     assert_eq!(run(&source, &inputs), statuses(&inputs, |n| n as i32));
@@ -309,7 +309,7 @@ fn a_generic_that_calls_another_with_a_different_instantiation() {
 /// non-instance signatures is in `crates/lower` (`passes a value of N registers`).
 #[test]
 fn an_instance_wider_than_the_registers_is_passed_by_address() {
-    let source = "#unrestricted\nWide has\n    a in 0 to 9\n    b in 0 to 9\n    c in 0 to 9\n    d in 0 to 9\n    e in 0 to 9\n    f in 0 to 9\n    g in 0 to 9\n    h in 0 to 9\n    i in 0 to 9\n\nPair(element) has\n    left element\n    right element\n\nid(element, x element) element: return x\n\nmake(n in 0 to 9) in 0 to 9:\n    p := id(Pair(Wide), Pair(left: Wide(a: n, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9), right: Wide(a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: n)))\n    p is Pair(l, r)\n    return when l.a = r.i then l.a else 0\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return make(n)\n";
+    let source = "#unrestricted\nWide has\n    a in 0 to 9\n    b in 0 to 9\n    c in 0 to 9\n    d in 0 to 9\n    e in 0 to 9\n    f in 0 to 9\n    g in 0 to 9\n    h in 0 to 9\n    i in 0 to 9\n\nPair(element) has\n    left element\n    right element\n\nid(element, x element) element: return x\n\nmake(n in 0 to 9) in 0 to 9:\n    p := id(Pair(Wide), Pair(left: Wide(a: n, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9), right: Wide(a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: n)))\n    p is Pair(l: left, r: right)\n    return when l.a = r.i then l.a else 0\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return make(n)\n";
     let text = mlir(source);
     assert!(text.contains("id<mono.Pair<mono.Wide>>"), "{text}");
     assert!(text.contains("llvm.alloca"), "{text}");
@@ -320,7 +320,7 @@ fn an_instance_wider_than_the_registers_is_passed_by_address() {
 
 #[test]
 fn an_instance_of_eight_registers_is_within_the_limit() {
-    let source = "#unrestricted\nWide has\n    a in 0 to 9\n    b in 0 to 9\n    c in 0 to 9\n    d in 0 to 9\n\nPair(element) has\n    left element\n    right element\n\nid(element, x element) element: return x\n\nmake(n in 0 to 9) in 0 to 9:\n    p := id(Pair(Wide), Pair(left: Wide(a: n, b: 2, c: 3, d: 4), right: Wide(a: 1, b: 2, c: 3, d: n)))\n    p is Pair(l, r)\n    return when l.a = r.d then l.a else 0\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return make(n)\n";
+    let source = "#unrestricted\nWide has\n    a in 0 to 9\n    b in 0 to 9\n    c in 0 to 9\n    d in 0 to 9\n\nPair(element) has\n    left element\n    right element\n\nid(element, x element) element: return x\n\nmake(n in 0 to 9) in 0 to 9:\n    p := id(Pair(Wide), Pair(left: Wide(a: n, b: 2, c: 3, d: 4), right: Wide(a: 1, b: 2, c: 3, d: n)))\n    p is Pair(l: left, r: right)\n    return when l.a = r.d then l.a else 0\n\n#entry\nstart(n in 0 to 9) in 0 to 255: return make(n)\n";
     assert!(mlir(source).contains("id<mono.Pair<mono.Wide>>"));
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     assert_eq!(run(source, &[1, 8]), [Some(1), Some(8)]);
@@ -457,7 +457,7 @@ local_tag() in 0 to 255:
 
 #[test]
 fn a_generic_of_another_module_is_instantiated_with_a_type_of_this_one() {
-    let app = "lib.util use id\nlib.util use Pair\n\n#unrestricted\nWord has value in 0 to 255\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    w := id(Word, Word(value: n))\n    p := Pair(left: Word(value: 1), right: Word(value: 2))\n    p.swap() is Pair(l, r)\n    return w.value + l.value * 10\n";
+    let app = "lib.util use id\nlib.util use Pair\n\n#unrestricted\nWord has value in 0 to 255\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    w := id(Word, Word(value: n))\n    p := Pair(left: Word(value: 1), right: Word(value: 2))\n    p.swap() is Pair(l: left, r: right)\n    return w.value + l.value * 10\n";
     let directory = two_packages(LIBRARY, app);
     let root = directory.path().join("app");
     let inputs = [0, 7];
@@ -521,7 +521,7 @@ fn an_inferred_free_call_requests_the_same_instance_as_a_written_one() {
 #[test]
 fn a_function_of_a_generic_type_called_through_the_type_infers_its_arguments() {
     let source = format!(
-        "{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\n    make(left element, right element) Pair(element): return Pair(left: left, right: right)\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    p := Pair.make(Word(value: 3), Word(value: n))\n    q := Pair(Word).make(Word(value: 1), Word(value: 2))\n    p is Pair(a, b)\n    q is Pair(c, d)\n    return b.value * 10 + c.value\n"
+        "{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\n    make(left element, right element) Pair(element): return Pair(left: left, right: right)\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    p := Pair.make(Word(value: 3), Word(value: n))\n    q := Pair(Word).make(Word(value: 1), Word(value: 2))\n    p is Pair(a: left, b: right)\n    q is Pair(c: left, d: right)\n    return b.value * 10 + c.value\n"
     );
     let inputs = [0, 9];
     assert_eq!(

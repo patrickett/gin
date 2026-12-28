@@ -285,13 +285,10 @@ impl<'a> Checker<'a> {
             self.charge(2)?;
             match &expression.value {
                 Expr::Group(inner) => {
-                    self.group_syntax(expression, inner)?;
                     pending.push(inner);
                 }
                 Expr::Unary { operator, operand } => {
-                    self.keyword(operator.span_id, "not")?;
-                    self.child(expression.span_id, operator.span_id)?;
-                    self.child(expression.span_id, operand.span_id)?;
+                    self.unary(operator, UnaryOperator::Not)?;
                     pending.push(operand);
                 }
                 Expr::Binary {
@@ -299,35 +296,11 @@ impl<'a> Checker<'a> {
                     operator,
                     right,
                 } => {
-                    self.child(expression.span_id, left.span_id)?;
-                    self.child(expression.span_id, operator.span_id)?;
-                    self.child(expression.span_id, right.span_id)?;
                     if matches!(operator.value, BinaryOperator::And | BinaryOperator::Or) {
-                        self.keyword(
-                            operator.span_id,
-                            if operator.value == BinaryOperator::And {
-                                "and"
-                            } else {
-                                "or"
-                            },
-                        )?;
                         pending.extend([right.as_ref(), left.as_ref()]);
                     }
                 }
-                Expr::IsTest(test) => {
-                    self.keyword(test.is_keyword, "is")?;
-                    self.child(expression.span_id, test.subject.span_id)?;
-                    self.child(expression.span_id, test.is_keyword)?;
-                    self.child(expression.span_id, test.pattern.span_id)?;
-                    if let MatchPattern::Domain {
-                        in_keyword, domain, ..
-                    } = &test.pattern.value
-                    {
-                        self.keyword(*in_keyword, "in")?;
-                        self.child(test.pattern.span_id, *in_keyword)?;
-                        self.child(test.pattern.span_id, domain.span_id)?;
-                    }
-                }
+                Expr::IsTest(_) => {}
                 _ => return Err(SourceCheckError::Unsupported),
             }
         }
@@ -598,9 +571,6 @@ impl<'a> Checker<'a> {
         let leaf = leaves[stage.leaf];
         if !stage.visited {
             if stage.leaf == 0 {
-                self.keyword(when.when_keyword, "when")?;
-                self.child(span, when.condition.span_id)?;
-                self.child(span, when.then_block.span_id)?;
                 self.condition_syntax(&when.condition)?;
             }
             self.charge(2)?;
@@ -645,7 +615,6 @@ impl<'a> Checker<'a> {
                         pending.push(EvalTask::Returned);
                     }
                     self.statement_tasks(
-                        when.then_block.span_id,
                         &when.then_block.value.statements,
                         expected,
                         base,

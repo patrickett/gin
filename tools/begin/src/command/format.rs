@@ -60,7 +60,8 @@ mod tests {
 
     #[test]
     fn formats_package_from_subdirectory_and_leaves_excluded_files_unchanged() {
-        let root = test_fixtures::unique_temp_dir("begin-format");
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().to_path_buf();
         for dir in ["src", "target", "dependency", "ignored"] {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
@@ -94,13 +95,12 @@ version: 0.1.0
             fs::read_to_string(root.join("main.gin")).unwrap(),
             "value: 1\n"
         );
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn a_file_that_does_not_parse_is_reported_and_left_alone_while_others_are_formatted() {
-        let root = test_fixtures::unique_temp_dir("begin-format-flaw");
-        fs::create_dir_all(&root).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().to_path_buf();
         let config = "#settings\nmodule: \"format-flaw\"\nversion: 0.1.0\n\n#dependencies\n";
         fs::write(root.join(MANIFEST_NAME), config).unwrap();
         fs::write(root.join("good.gin"), "value:1\n").unwrap();
@@ -117,6 +117,5 @@ version: 0.1.0
             fs::read_to_string(root.join("bad.gin")).unwrap(),
             "bad bad (\n"
         );
-        fs::remove_dir_all(root).unwrap();
     }
 }

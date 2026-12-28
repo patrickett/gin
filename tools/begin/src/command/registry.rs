@@ -7,11 +7,10 @@ pub fn registry(update: bool, offline: bool, target: Option<&str>) -> Result<(),
     let workspace = config
         .with_workspace_requirements(&handle.source_dir())
         .map_err(|e| e.to_string())?;
-    if workspace.minimum_version_selection
-        && workspace
-            .registry_minimum_requirements()
-            .map_err(|e| e.to_string())?
-            .is_empty()
+    if workspace
+        .registry_minimum_requirements()
+        .map_err(|e| e.to_string())?
+        .is_empty()
     {
         if target.is_some() {
             return Err("update target is not a dependency; use begin add".into());

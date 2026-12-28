@@ -403,8 +403,8 @@ fn a_guarded_nested_arm_and_a_depth_three_pattern_round_trip() {
         "f(s Step, n in 0 to 9) Code: return when s is\n    Pending then 0\n    Done(Full(High(v))) and n > 3 then 7\n    Done(Full(High(v))) then v\n    Done(Full(Low)) then 1\n    Done(Empty) then 2\n",
     );
     becomes(
-        "f(s Step) Code: return when s is\n    Done(Full( v ):slot,_ :tag) and v>1 then v\n    Done(Empty:slot,_:tag) then 0\n",
-        "f(s Step) Code: return when s is\n    Done(Full(v): slot, _: tag) and v > 1 then v\n    Done(Empty: slot, _: tag) then 0\n",
+        "f(s Step) Code: return when s is\n    Done(Full( v ):slot,...) and v>1 then v\n    Done(Empty:slot,...) then 0\n",
+        "f(s Step) Code: return when s is\n    Done(Full(v): slot, ...) and v > 1 then v\n    Done(Empty: slot, ...) then 0\n",
     );
 }
 
@@ -412,7 +412,7 @@ fn a_guarded_nested_arm_and_a_depth_three_pattern_round_trip() {
 fn the_field_first_label_in_a_pattern_is_a_flaw_and_nothing_is_formatted() {
     // Negative control for the above: `Done(slot: Full(v))` is a construction, not a pattern, so
     // in an arm it is a parse error and the formatter must refuse rather than guess.
-    let source = "f(s Step) Code: return when s is\n    Done(slot: Full(v), _: tag) then v\n";
+    let source = "f(s Step) Code: return when s is\n    Done(slot: Full(v), ...) then v\n";
     let error = format(source).unwrap_err();
     assert!(
         format!("{error:?}").contains("in a pattern the pattern comes first"),

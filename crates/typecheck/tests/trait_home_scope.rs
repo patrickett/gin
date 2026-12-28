@@ -90,3 +90,78 @@ fn a_name_the_home_module_lacks_is_reported_at_the_trait_in_the_home_module() {
     .expect_err("the home module is refused");
     assert!(failure.span.is_some(), "{failure:?}");
 }
+
+#[test]
+fn a_text_that_spells_a_type_is_left_alone() {
+    let home = "\
+#unrestricted
+Step is in 0 to 255
+
+Named has
+    name(self) [Step; 4]: return 'Step'
+";
+    let library = module("lib.steps", home, &[]).unwrap();
+    let client =
+        "lib.steps use Named\n#unrestricted\nCounter has Named\n    n in 0 to 3\nmain(): return\n";
+    assert_eq!(module("app", client, &[&library]).map(|_| ()).err(), None);
+}
+
+#[test]
+fn a_trait_may_name_a_type_by_its_modules_path() {
+    let library = home();
+    let middle = module(
+        "lib.walk",
+        "Walker has\n    walk(self mut) lib.steps.Step\n",
+        &[&library],
+    )
+    .unwrap();
+    let client = "lib.walk use Walker\nrun(w has Walker, a mut w) in 0 to 9:\n    return a.walk\nmain(): return\n";
+    assert_eq!(
+        module("app", client, &[&middle, &library])
+            .map(|_| ())
+            .err(),
+        None
+    );
+}
+
+#[test]
+fn a_trait_of_a_tree_without_text_is_exported() {
+    let mut source = parser::parse_strict(HOME).unwrap();
+    source.text = "".into();
+    let library = check_module("lib.steps", &source, &[], Limits::default()).unwrap();
+    let client = "lib.steps use Stepper\nrun(s has Stepper, a mut s) in 0 to 9:\n    return a.next\nmain(): return\n";
+    assert_eq!(module("app", client, &[&library]).map(|_| ()).err(), None);
+}
+
+#[test]
+fn an_error_in_an_imported_default_body_still_quotes_it() {
+    let home = "\
+#unrestricted
+Step is in 0 to 9
+
+Stepper has
+    step(self) Step
+    reset(self) Step:
+        start := self.step
+        place mut Step: start
+        place :: 1
+        return start
+";
+    let client = "lib.steps use Stepper, Step\n#unrestricted\nCounter has Stepper\n    n in 0 to 3\n    step(self) Step: return 1\nmain(): return\n";
+    let library = module("lib.steps", home, &[]).unwrap();
+    let source = parser::parse_strict(client).unwrap();
+    let failure =
+        typecheck::check_module_diagnostic("app", &source, &[&library], Limits::default())
+            .unwrap_err();
+    assert_eq!(
+        failure.detail.as_deref(),
+        Some(
+            "`start` is bound with `:=`, so it cannot be lent where `mut` is declared: bind `start` with `:`"
+        ),
+    );
+    // The trait's file is not one of the module's, so there is no place to point at.
+    assert_eq!(
+        (failure.file, failure.span, failure.culprit),
+        (None, None, None)
+    );
+}

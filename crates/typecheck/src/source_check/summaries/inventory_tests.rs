@@ -116,7 +116,7 @@ fn fresh_sparse_outputs_attach_positions_without_reusing_captured_values() {
     assert_eq!(owner.slots, [7]);
     assert!(!owner.materialized);
     // Rows of numbers are free to drop, as one row is.
-    assert!(owner.droppable && !owner.live);
+    assert!(owner.droppable && !owner.owed.live);
     let returned_inner = checker.array_child(returned, 7).unwrap();
     assert_ne!(returned_inner.identity, inner.identity);
     assert_eq!(

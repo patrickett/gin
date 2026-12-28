@@ -31,14 +31,6 @@ impl<'a> Checker<'a> {
         };
         let place = assign::split_place(&when.subject).is_some();
         if !visited {
-            self.keyword(when.when_keyword, "when")?;
-            self.keyword(when.is_keyword, "is")?;
-            self.child(span, when.subject.span_id)?;
-            self.child(span, when.pattern.span_id)?;
-            self.child(span, when.then_block.span_id)?;
-            if let Some(branch) = &when.else_branch {
-                self.child(span, branch.block.span_id)?;
-            }
             self.charge(4)?;
             pending.push(EvalTask::CaseGuard(when, span, expected, base, true));
             if !place {
@@ -60,7 +52,7 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Type);
         };
         let schema = self.module.instances[id as usize].schema();
-        let case = self.pattern_case(pattern, when.pattern.span_id, &variants, subject.sum)?;
+        let case = self.pattern_case(pattern, &variants, subject.sum)?;
         let active = subject.ty;
         if case != active {
             // Not this member: the statement is passed over. A named subject stays available,
@@ -75,13 +67,7 @@ impl<'a> Checker<'a> {
             };
             self.charge(self.proof.names.len())?;
             pending.push(EvalTask::Scope(self.proof.names.clone(), Vec::new()));
-            return self.statement_tasks(
-                branch.block.span_id,
-                &branch.block.value.statements,
-                None,
-                usize::MAX,
-                pending,
-            );
+            return self.statement_tasks(&branch.block.value.statements, None, usize::MAX, pending);
         }
         // The claims of this member hold in the world where it is the one.
         self.apply_claims(subject)?;
@@ -106,7 +92,7 @@ impl<'a> Checker<'a> {
         }
         self.charge_product(self.proof.names.len(), hidden.len() + 1)?;
         self.proof.names.retain(|(name, _)| !hidden.contains(name));
-        self.bind_pattern(pattern, when.pattern.span_id, subject)?;
+        self.bind_pattern(pattern, subject)?;
         let narrowing = self.narrows(pattern, schema);
         let unnarrow = match &when.subject.value {
             Expr::Name(name) if narrowing && !returns => {
@@ -150,7 +136,6 @@ impl<'a> Checker<'a> {
         }
         pending.push(EvalTask::Scope(saved, hidden));
         self.statement_tasks(
-            when.then_block.span_id,
             &when.then_block.value.statements,
             if returns { expected } else { None },
             if returns { base } else { usize::MAX },

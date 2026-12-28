@@ -26,8 +26,8 @@ fn check_all(root: &Path) -> Result<package::CheckedPackage, PackageError> {
     let package = Package::open(root).expect("core manifest opens");
     let limits = Limits {
         target: package.target_triple(),
-        // `core.os.macho` lays out whole objects while compiling: the budget `ginc` gives.
-        work_max: Limits::default().work_max * 160,
+        // `core.os.macho` needs 117,200, just over the default.
+        work_max: 120_000,
         ..Limits::default()
     };
     package.check_all(GraphLimits::default(), limits)

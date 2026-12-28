@@ -152,12 +152,73 @@ impl<'a> Checker<'a> {
         OutputAttachment::replay(self, inputs, types)
     }
 
+    /// The call written at `call`. Where nothing reads its result and every outcome does the
+    /// same to the arguments, they are one outcome, so the rest of the body is checked once.
+    pub(super) fn apply_call_outcomes(
+        &mut self,
+        call: SpanId,
+        summaries: &[Summary],
+        arguments: &[Value],
+        types: &[SourceType],
+    ) -> Result<Value> {
+        let feasible = self.feasible_outcomes(summaries, arguments, types)?;
+        if self.discarded_calls.contains(&call)
+            && self.alike_when_discarded(summaries, &feasible, types)?
+        {
+            return self.apply_summary(&summaries[feasible[0]], arguments, types);
+        }
+        self.choose_among(summaries, &feasible, arguments, types)
+    }
+
+    /// Whether the outcomes differ only in a result that can be dropped. A result that must be
+    /// consumed is refused by its own outcome, so it keeps every one.
+    fn alike_when_discarded(
+        &mut self,
+        summaries: &[Summary],
+        feasible: &[usize],
+        types: &[SourceType],
+    ) -> Result<bool> {
+        let Some((&first, _)) = feasible.split_first() else {
+            return Ok(false);
+        };
+        let first = &summaries[first];
+        for &index in feasible {
+            let other = &summaries[index];
+            self.charge(first.inputs.len() + first.integer_guards.len() + 1)?;
+            if first.inputs != other.inputs
+                || first.roots != other.roots
+                || first.borrowed != other.borrowed
+                || first.dispositions != other.dispositions
+                || first.integer_guards != other.integer_guards
+            {
+                return Ok(false);
+            }
+            if let Some(result) = other.outputs.first() {
+                let ty = self.substitute(result.ty, types)?;
+                if result.input.is_some() || self.capability_of(ty) != Capability::Unrestricted {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) fn apply_outcomes(
         &mut self,
         summaries: &[Summary],
         arguments: &[Value],
         types: &[SourceType],
     ) -> Result<Value> {
+        let feasible = self.feasible_outcomes(summaries, arguments, types)?;
+        self.choose_among(summaries, &feasible, arguments, types)
+    }
+
+    fn feasible_outcomes(
+        &mut self,
+        summaries: &[Summary],
+        arguments: &[Value],
+        types: &[SourceType],
+    ) -> Result<Vec<usize>> {
         self.charge(summaries.len())?;
         let mut feasible = Vec::new();
         for (index, summary) in summaries.iter().enumerate() {
@@ -165,6 +226,16 @@ impl<'a> Checker<'a> {
                 feasible.push(index);
             }
         }
+        Ok(feasible)
+    }
+
+    fn choose_among(
+        &mut self,
+        summaries: &[Summary],
+        feasible: &[usize],
+        arguments: &[Value],
+        types: &[SourceType],
+    ) -> Result<Value> {
         let selected = self.choose_outcome(feasible.len())?;
         self.apply_summary(&summaries[feasible[selected]], arguments, types)
     }

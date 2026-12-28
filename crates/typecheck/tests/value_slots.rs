@@ -85,7 +85,7 @@ fn a_slot_and_its_extracted_payload_cannot_be_owned_twice() {
     );
     rejects(
         "bad(element Type, slot FullSlot(element)) FullSlot(element):
-    take_slot(element, slot) is Extracted(value, empty)
+    take_slot(element, slot) is Extracted(value, empty: rest)
     filled: fill_slot(element, empty, value)
     return fill_slot(element, empty_slot, value)
 ",
@@ -102,7 +102,7 @@ fn neither_an_occupied_slot_nor_an_extracted_value_can_be_abandoned() {
     );
     rejects(
         "bad(element Type, slot FullSlot(element)) EmptySlot:
-    take_slot(element, slot) is Extracted(value, empty)
+    take_slot(element, slot) is Extracted(value, empty: rest)
     return empty
 ",
         SourceCheckError::Unconsumed,
@@ -119,7 +119,7 @@ Replaced(element) has
     next FullSlot(element)
 replace(element Type, previous element, next element) Replaced(element):
     slot: fill_slot(element, empty_slot, previous)
-    replace_slot(element, slot, next) is Extracted(old, updated)
+    replace_slot(element, slot, next) is Extracted(old: value, updated: rest)
     return Replaced(previous: old, next: updated)
 "
     );
@@ -133,7 +133,7 @@ replace(element Type, previous element, next element) Replaced(element):
     assert_eq!(error, SourceCheckError::UseAfterMove);
     rejects(
         "bad(element Type, slot FullSlot(element), next element) FullSlot(element):
-    replace_slot(element, slot, next) is Extracted(old, updated)
+    replace_slot(element, slot, next) is Extracted(old: value, updated: rest)
     return updated
 ",
         SourceCheckError::Unconsumed,
@@ -155,8 +155,8 @@ fn replacement_old_and_updated_outputs_preserve_their_distinct_identities() {
 Scalar has value in 0 to 16
 observe(previous in 0 to 16, next in 0 to 16) in 0 to 16 and = {expected}:
     slot: fill_slot(Scalar, empty_slot, Scalar(value: previous))
-    replace_slot(Scalar, slot, Scalar(value: next)) is Extracted(old, updated)
-    take_slot(Scalar, updated) is Extracted(new, empty)
+    replace_slot(Scalar, slot, Scalar(value: next)) is Extracted(old: value, updated: rest)
+    take_slot(Scalar, updated) is Extracted(new: value, empty: rest)
     empty is EmptySlot()
     old is Scalar(old_number)
     new is Scalar(new_number)
@@ -326,7 +326,7 @@ fn cells_roundtrip(capacity: usize, mask: u8) -> String {
             fields.push(format!("slot_{index}: slot_{index}"));
         } else {
             source.push_str(&format!(
-                "    take_slot(element, slot_{index}) is Extracted(value_{index}, empty_{index})\n"
+                "    take_slot(element, slot_{index}) is Extracted(value_{index}: value, empty_{index}: rest)\n"
             ));
             source.push_str(&format!(
                 "    restored_{index}: fill_slot(element, empty_{index}, value_{index})\n"

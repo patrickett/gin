@@ -12,7 +12,7 @@ write: import('hello.write', 'write', '-lSystem')
     as (n in 1 to 255, file Word, text ref [Byte; n], length Word where <= n) Word
 
 print(n in 1 to 255, text ref [Byte; n]):
-    _ := write(1, text, n)
+    write(1, text, n)
     return
 
 shout(n in 1 to 255, text mut [Byte; n]):

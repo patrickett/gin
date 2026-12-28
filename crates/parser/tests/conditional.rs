@@ -1,5 +1,5 @@
 //! `when condition then value else other`: an inline branch on a condition.
-use ast::{BinaryOperator, Expr, Expression, Item, SourceFile, Statement, SyntaxNodeKind};
+use ast::{BinaryOperator, Expr, Expression, Item, SourceFile, Statement};
 
 fn body(file: &SourceFile) -> &ast::Block {
     let Item::Binding(binding) = &file.items[0].value else {
@@ -104,16 +104,19 @@ fn a_case_over_patterns_is_unchanged() {
 }
 
 #[test]
-fn the_syntax_query_exposes_the_conditional_and_its_keywords() {
+fn the_conditional_keywords_keep_their_source_positions() {
     let source = "f(a in 0 to 9) in 0 to 1:\n  return when a < 3 then 1 else 0\n";
     let file = parser::parse_strict(source).unwrap();
-    let kind = |word: &str| {
-        file.node_at_offset(source.find(word).unwrap())
-            .unwrap()
-            .node
-            .kind
+    let Expr::Conditional(case) = &returned(&file).value else {
+        panic!("conditional")
     };
-    assert!(matches!(kind("when"), SyntaxNodeKind::WhenKeyword));
-    assert!(matches!(kind("then"), SyntaxNodeKind::ThenKeyword));
-    assert!(matches!(kind("else"), SyntaxNodeKind::ElseKeyword));
+    for (span, word) in [
+        (case.when_keyword, "when"),
+        (case.then_keyword, "then"),
+        (case.else_keyword, "else"),
+    ] {
+        let span = file.span_table.get(span);
+        assert_eq!(span.start(), source.find(word).unwrap(), "{word}");
+        assert_eq!(span.extract(source), word);
+    }
 }

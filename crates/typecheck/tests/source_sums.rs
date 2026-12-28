@@ -385,7 +385,7 @@ fn replacement_outcomes_distinguish_the_previous_and_new_payloads() {
             "{REPLACEMENT_OBSERVER}
 observe(previous in 0 to 16, next in 0 to 16) in 0 to 16 and = {expected}:
     before: fill_slot(Scalar, Scalar(number: previous))
-    replace_slot(Scalar, before, Scalar(number: next)) is Swapped(old, new_value)
+    replace_slot(Scalar, before, Scalar(number: next)) is Swapped(old: previous, new_value: current)
 {ending}"
         );
         check("example.observer", &source, &[&library]).unwrap();
@@ -543,40 +543,6 @@ roundtrip(element Type, slot Slot(element)) Slot(element):
     assert_ne!(duplicate, client);
     let error = check("example.diamond", &duplicate, &[&base, &left, &right]).unwrap_err();
     assert_eq!(error, SourceCheckError::UseAfterMove);
-}
-
-#[test]
-fn malformed_manual_case_tokens_reject_without_panicking_or_mutating_source() {
-    use ast::{Expr, Item, Statement};
-
-    let text = format!(
-        "{SIMPLE}
-rebuild(element Type, slot Slot(element)) Slot(element):
-    return when slot is
-        .Empty then .Empty
-        .Full(value) then .Full(value)
-"
-    );
-    let mut source = parser::parse_strict(&text).unwrap();
-    let Item::Binding(binding) = &mut source.items.last_mut().unwrap().value else {
-        panic!("rebuild function");
-    };
-    let Expr::Block(block) = &mut binding.value.as_mut().unwrap().expression.value else {
-        panic!("body");
-    };
-    let Statement::Return(ret) = &mut block.statements[0].value else {
-        panic!("return");
-    };
-    let Expr::Match(case) = &mut ret.value.as_mut().unwrap().value else {
-        panic!("case expression");
-    };
-    case.arms.value[0].then_keyword = Some(case.when_keyword);
-    let before = source.clone();
-    let result = std::panic::catch_unwind(|| {
-        check_module("example.manual", &source, &[], Limits::default())
-    });
-    assert_eq!(result.unwrap().unwrap_err(), SourceCheckError::Malformed);
-    assert_eq!(source, before);
 }
 
 #[test]

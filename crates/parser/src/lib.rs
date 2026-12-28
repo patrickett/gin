@@ -54,9 +54,6 @@ impl ParseOutput {
 /// assert!(!output.has_errors());
 /// assert_eq!(output.file.items.len(), 1);
 /// assert_eq!(output.file.text.as_ref(), "answer := 42\n");
-/// let hit = output.file.node_at_offset(2).expect("UTF-8 byte insertion point");
-/// assert_eq!(hit.node.span.extract(&output.file.text), "answer");
-/// assert_eq!(output.file.declaration_outline().next().unwrap().name, "answer");
 /// ```
 pub fn parse(source: &str) -> Result<ParseOutput, ParseFailure> {
     parse_with_options(source, ParseOptions::default())

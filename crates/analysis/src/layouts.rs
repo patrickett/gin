@@ -4,7 +4,7 @@
 use crate::Facts;
 use crate::mono::{self, MonoLimits};
 use crate::registers::{REGISTER_LIMIT, SumForm};
-use typecheck::{CheckedSourceFile, CheckedSourceInstanceHead, CheckedSourceModule, SourceType};
+use typecheck::{CheckedSourceModule, SourceType};
 
 /// How many numbers a value travels as, and why not when it does not.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,41 +139,6 @@ pub struct InstanceLayout {
     pub result: (String, Option<usize>),
 }
 
-pub fn spell(file: &CheckedSourceFile, ty: SourceType) -> String {
-    match ty {
-        SourceType::Unit => "()".to_owned(),
-        SourceType::Integer { lower, upper } => format!("{lower} to {upper}"),
-        SourceType::Generic { index } => format!("type parameter {index}"),
-        SourceType::Aggregate { id }
-        | SourceType::Sum { id }
-        | SourceType::Array { id }
-        | SourceType::Sequence { id } => {
-            let Some(instance) = file.instances.get(id as usize) else {
-                return "?".to_owned();
-            };
-            let args: Vec<String> = instance.arguments.iter().map(|t| spell(file, *t)).collect();
-            match instance.head {
-                CheckedSourceInstanceHead::Nominal { schema } => {
-                    let name = file
-                        .aggregates
-                        .get(schema as usize)
-                        .map_or("?", |a| a.name.as_str());
-                    if args.is_empty() {
-                        name.to_owned()
-                    } else {
-                        format!("{name}({})", args.join(", "))
-                    }
-                }
-                CheckedSourceInstanceHead::Array { extent } => {
-                    format!("[{}; {extent}]", args.join(", "))
-                }
-                CheckedSourceInstanceHead::Sequence => format!("seq({})", args.join(", ")),
-                _ => "array".to_owned(),
-            }
-        }
-    }
-}
-
 /// The instances of generic functions that `modules` (the root last) request, with the register
 /// width of each parameter and result, as monomorphization (`mono.rs`) decides them.
 pub fn instance_layouts(modules: &[&CheckedSourceModule]) -> Result<Vec<InstanceLayout>, String> {
@@ -195,7 +160,12 @@ pub fn instance_layouts(modules: &[&CheckedSourceModule]) -> Result<Vec<Instance
         .filter(|index| world.is_instance(*index))
         .map(|index| {
             let function = world.function(index);
-            let part = |ty: SourceType| (spell(&world.file, ty), context.register_width(&ty));
+            let part = |ty: SourceType| {
+                (
+                    typecheck::show_type(&world.file, ty, &[]),
+                    context.register_width(&ty),
+                )
+            };
             InstanceLayout {
                 name: function.name.trim_start_matches(mono::ABSOLUTE).to_owned(),
                 requested_by: world.chain(index),

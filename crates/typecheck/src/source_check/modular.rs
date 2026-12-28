@@ -174,7 +174,7 @@ impl<'a> Checker<'a> {
                     DomainClaim::Compare(operator, number) => {
                         format!(
                             "this number is not shown to be `self {} {number}`, which the domain declares",
-                            symbol(operator)
+                            operator.symbol()
                         )
                     }
                     DomainClaim::Multiple(modulus) => {
@@ -197,15 +197,5 @@ impl<'a> Checker<'a> {
             }
         }
         Ok(())
-    }
-}
-
-fn symbol(operator: BinaryOperator) -> &'static str {
-    match operator {
-        BinaryOperator::Equal => "=",
-        BinaryOperator::Less => "<",
-        BinaryOperator::LessOrEqual => "<=",
-        BinaryOperator::Greater => ">",
-        _ => ">=",
     }
 }

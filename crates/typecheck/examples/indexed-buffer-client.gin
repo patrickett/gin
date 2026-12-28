@@ -4,6 +4,6 @@ roundtrip(element Type, value element) element:
     buffer: empty_buffer(element)
     insert_at(element, buffer, 1, value) is .Inserted(after_insert)
     take_at(element, after_insert, 0) is .Vacant(after_empty_take)
-    take_at(element, after_empty_take, 1) is .Removed(after_take, returned)
+    take_at(element, after_empty_take, 1) is .Removed(after_take: buffer, returned: value)
     close_buffer(element, after_take) is .Closed
     return returned

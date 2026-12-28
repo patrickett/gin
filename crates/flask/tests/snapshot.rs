@@ -35,7 +35,6 @@ fn registry() -> Registry {
             name: "http".into(),
             version: Version::new(1, 0, 0),
             archive_sha256: "a".repeat(64),
-            interface_sha256: "b".repeat(64),
             published_at: 0,
             dependencies: BTreeMap::new(),
             minimum_dependencies: None,
@@ -184,7 +183,6 @@ fn schema_two_appends_minimum_records_without_rewriting_schema_one_history() {
             name: "json".into(),
             version: Version::new(1, 0, 0),
             archive_sha256: "c".repeat(64),
-            interface_sha256: "d".repeat(64),
             published_at: 0,
             dependencies: BTreeMap::new(),
             minimum_dependencies: Some(BTreeMap::from([(

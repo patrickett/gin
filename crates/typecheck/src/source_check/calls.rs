@@ -19,7 +19,7 @@ fn place_path(expression: &Expression) -> Option<Vec<&str>> {
 
 /// The place an argument lends, and the elements of it the argument covers, from the first up
 /// to before the second, when they are written as numbers.
-type LentPart<'a> = (Vec<&'a str>, Option<(I256, I256)>);
+pub(super) type LentPart<'a> = (Vec<&'a str>, Option<(I256, I256)>);
 
 /// How a value parameter takes its argument. An owner is the default; `end` is an owner
 /// that must also be ended here; `ref` and `mut` borrow and never take ownership.
@@ -303,7 +303,6 @@ impl<'a> Checker<'a> {
         let Expr::Name(name) = &callee.value else {
             return Ok(None);
         };
-        self.token(callee.span_id, name)?;
         let function = self.lookup_symbol(name, true)?;
         if function.is_some() {
             self.charge(self.proof.generics.len())?;
@@ -376,7 +375,6 @@ impl<'a> Checker<'a> {
                 } else {
                     return Ok(None);
                 };
-                self.token(base.span_id, head)?;
                 (schema, receiver)
             }
             // `Union.Variant.method`: the receiver is a variant written out, and the method
@@ -415,8 +413,6 @@ impl<'a> Checker<'a> {
             }
             _ => return Ok(None),
         };
-        self.child(callee.span_id, base.span_id)?;
-        self.child(callee.span_id, name.span_id)?;
         self.name(name)?;
         let owner = self.module.layouts[schema].schema.name.clone();
         let mut found = self.layout_method(schema, name)?;
@@ -535,6 +531,9 @@ impl<'a> Checker<'a> {
     ) -> Result<()> {
         let interface = self.function_interface(function)?;
         if !visited {
+            if self.discarded_calls.contains(&expression.span_id) {
+                self.called_statements.insert(expression.span_id);
+            }
             self.note_lent_call(expression.span_id, interface.result_borrow)?;
             self.note_borrowed_result(expression.span_id, interface.result_borrow)?;
         }
@@ -577,6 +576,7 @@ impl<'a> Checker<'a> {
                 return Err(SourceCheckError::Malformed);
             }
             let mut actual = values.split_off(values.len() - expressions.len());
+            self.still_lent(&expressions, &passing, &actual)?;
             self.give_arguments(&expressions, &passing, &actual)?;
             for (((argument, template), value), passing) in
                 expressions.iter().zip(&mut actual).zip(&passing)
@@ -608,7 +608,12 @@ impl<'a> Checker<'a> {
             self.note_call(expression, written, result);
             let value = match known {
                 Some(exact) => exact,
-                None => self.apply_outcomes(&interface.summaries, &actual, &types)?,
+                None => self.apply_call_outcomes(
+                    expression.span_id,
+                    &interface.summaries,
+                    &actual,
+                    &types,
+                )?,
             };
             // A member's transitions are worked out from the values before the call.
             let mut transitions = Vec::new();
@@ -690,7 +695,7 @@ impl<'a> Checker<'a> {
                 let expected = self.substitute(template, &types)?;
                 // A borrowed local, or a part of an array, is lent, not moved; anything else is
                 // evaluated as a value.
-                let place = passing.borrows() && self.is_lent_place(argument)?;
+                let place = self.is_lent_place(argument, passing)?;
                 if place {
                     pending.push(EvalTask::Borrow(argument, passing == Passing::Mut));
                 } else {
@@ -702,15 +707,24 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// A place a borrowing parameter is lent: a local or a field path of one, or a part of an
-    /// array, `table.[start; count]`.
-    pub(super) fn is_lent_place(&mut self, argument: &'a Expression) -> Result<bool> {
+    /// A place a borrowing parameter is lent: a local or a field path of one, a part of an
+    /// array, `table.[start; count]`, or one element of it.
+    pub(super) fn is_lent_place(
+        &mut self,
+        argument: &'a Expression,
+        passing: Passing,
+    ) -> Result<bool> {
+        if !passing.borrows() {
+            return Ok(false);
+        }
         if let Expr::Select(select) = &argument.value
             && select.length.is_some()
         {
             return Ok(true);
         }
-        Ok(self.is_place(argument)? || self.is_row(argument)?)
+        Ok(self.is_place(argument)?
+            || self.is_lent_element(argument, passing == Passing::Mut)?
+            || self.is_row(argument)?)
     }
 
     /// Within one call a local may be lent shared to several parameters, but never lent
@@ -735,14 +749,8 @@ impl<'a> Checker<'a> {
                 let Some((second_path, second_elements)) = self.lent_part(second)? else {
                     continue;
                 };
-                let overlap = path.starts_with(&second_path) || second_path.starts_with(&path);
-                let apart = path == second_path
-                    && matches!(
-                        (elements, second_elements),
-                        (Some((start, end)), Some((second_start, second_end)))
-                            if end <= second_start || second_end <= start
-                    );
-                if !overlap || apart {
+                let second = (second_path, second_elements);
+                if !element_loans::overlap(&(path.clone(), elements), &second) {
                     continue;
                 }
                 let (left, right) = (passing[index], passing[other]);
@@ -759,7 +767,7 @@ impl<'a> Checker<'a> {
 
     /// The place an argument names, and for a part of an array, `table.[1]` or
     /// `table.[2; 4]`, the elements it covers when they are written as numbers.
-    fn lent_part(&mut self, argument: &'a Expression) -> Result<Option<LentPart<'a>>> {
+    pub(super) fn lent_part(&mut self, argument: &'a Expression) -> Result<Option<LentPart<'a>>> {
         let Expr::Select(select) = &argument.value else {
             return Ok(place_path(argument).map(|path| (path, None)));
         };
@@ -791,10 +799,10 @@ impl<'a> Checker<'a> {
 
     /// The number an integer literal is written as.
     fn written_number(&mut self, expression: &'a Expression) -> Result<Option<I256>> {
-        if !matches!(expression.value, Expr::Literal(LiteralKind::Integer)) {
+        if !matches!(expression.value, Expr::Literal(LiteralKind::Integer, _)) {
             return Ok(None);
         }
-        let text = self.span(expression.span_id)?;
+        let text = literal_spelling(expression)?;
         self.integer(text, false).map(Some)
     }
 
@@ -832,13 +840,9 @@ impl<'a> Checker<'a> {
         // The receiver, when present, is the first supplied argument.
         let mut supplied: Vec<&'a Expression> = receiver.into_iter().collect();
         for argument in list {
-            if let Some(arguments) = arguments {
-                self.child(arguments.span_id, argument.span_id)?;
-            }
             let Argument::Positional(expression) = &argument.value else {
                 return Err(SourceCheckError::Type);
             };
-            self.child(argument.span_id, expression.span_id)?;
             supplied.push(expression);
         }
         for (parameter, expression) in interface
@@ -1484,11 +1488,13 @@ struct Scope(u32);
 #[derive(Default)]
 struct Scopes<'a> {
     links: Vec<(&'a str, Scope)>,
+    bound: std::collections::HashSet<&'a str>,
 }
 
 impl<'a> Scopes<'a> {
     fn bind(&mut self, scope: Scope, name: &'a str) -> Scope {
         self.links.push((name, scope));
+        self.bound.insert(name);
         Scope(self.links.len() as u32)
     }
 
@@ -1500,6 +1506,9 @@ impl<'a> Scopes<'a> {
 
     /// Whether `scope` binds `name`, and how many links were followed to find out.
     fn binds(&self, mut scope: Scope, name: &str) -> (bool, usize) {
+        if !self.bound.contains(name) {
+            return (false, 0);
+        }
         let mut followed = 0;
         while let Some(&(bound, before)) = scope.0.checked_sub(1).map(|at| &self.links[at as usize])
         {
@@ -1745,11 +1754,11 @@ impl<'a> Checker<'a> {
             self.proof.names.truncate(mark);
             for value in field_values {
                 if let Some(owner) = value.owner {
-                    self.proof.owners[owner].live = false;
+                    self.proof.owners[owner].owed.live = false;
                 }
             }
             if let Some(owner) = result.owner {
-                self.proof.owners[owner].live = false;
+                self.proof.owners[owner].owed.live = false;
             }
             if !post.is_empty() {
                 self.proof.variant_postconditions.push((member, post));

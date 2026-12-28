@@ -37,7 +37,6 @@ fn catalog(count: usize, unrelated: usize) -> Registry {
                 name: name.clone(),
                 version: Version::new(1, 0, 0),
                 archive_sha256: "a".repeat(64),
-                interface_sha256: "b".repeat(64),
                 published_at: 0,
                 dependencies: BTreeMap::new(),
                 minimum_dependencies: Some(dependencies),

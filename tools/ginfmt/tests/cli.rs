@@ -88,21 +88,21 @@ fn check_of_formatted_files_is_silent_and_exits_zero() {
 }
 
 #[test]
-fn directories_are_searched_for_gin_files_only_and_skip_hidden_and_target() {
+fn directories_are_searched_for_gin_files_only_and_skip_hidden_folders() {
     let dir = tempfile::tempdir().unwrap();
     let a = write(dir.path(), "sub/a.gin", UNFORMATTED);
     let b = write(dir.path(), "b.gin", UNFORMATTED);
     let note = write(dir.path(), "notes.txt", UNFORMATTED);
     let hidden = write(dir.path(), ".cache/h.gin", UNFORMATTED);
-    let built = write(dir.path(), "target/t.gin", UNFORMATTED);
+    let module = write(dir.path(), "target/t.gin", UNFORMATTED);
     let output = ginfmt(&["--check", dir.path().to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(1));
     let listed: Vec<String> = text(&output.stdout).lines().map(str::to_owned).collect();
     assert_eq!(
         listed,
-        vec![b.display().to_string(), a.display().to_string()]
+        [&b, &a, &module].map(|path| path.display().to_string())
     );
-    for untouched in [note, hidden, built] {
+    for untouched in [note, hidden] {
         assert_eq!(std::fs::read_to_string(untouched).unwrap(), UNFORMATTED);
     }
 }

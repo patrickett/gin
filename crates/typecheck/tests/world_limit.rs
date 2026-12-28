@@ -13,11 +13,11 @@ attempt(n in 0 to 9) Outcome:
     return .Failure(n as Code)
 ";
 
-/// `run` calls `attempt` `calls` times in a row and discards every result: 2^calls worlds.
+/// `run` calls `attempt` `calls` times in a row and keeps every result: 2^calls worlds.
 fn source(calls: usize) -> String {
     let mut text = format!("{OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n");
-    for _ in 0..calls {
-        text.push_str("    attempt(n)\n");
+    for index in 0..calls {
+        text.push_str(&format!("    _{index}: attempt(n)\n"));
     }
     text.push_str("    return 0\n");
     text
@@ -30,6 +30,16 @@ fn check(calls: usize) -> Result<(), typecheck::SourceCheckFailure> {
         ..Limits::default()
     };
     check_module_files_diagnostic("case.fixture", &files, &[], &[], limits).map(|_| ())
+}
+
+#[test]
+fn discarded_outcomes_are_checked_as_one() {
+    let text = format!(
+        "{OUTCOME}\nrun(n in 0 to 9) in 0 to 1:\n{}    return 0\n",
+        "    attempt(n)\n".repeat(64)
+    );
+    let files = [parser::parse_strict_file(&text, 0).unwrap()];
+    check_module_files_diagnostic("case.fixture", &files, &[], &[], Limits::default()).unwrap();
 }
 
 #[test]

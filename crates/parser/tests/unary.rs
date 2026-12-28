@@ -42,8 +42,12 @@ fn negative_named_arguments_and_missing_operands_keep_their_source_shape() {
             assert!(output.has_errors());
             let names: Vec<_> = output
                 .file
-                .declaration_outline()
-                .map(|entry| entry.name)
+                .items
+                .iter()
+                .filter_map(|item| match &item.value {
+                    Item::Binding(binding) => Some(binding.name.value.as_str()),
+                    _ => None,
+                })
                 .collect();
             assert_eq!(names, ["value", "next"]);
         } else {
@@ -104,9 +108,8 @@ fn a_prefix_before_a_named_argument_is_not_moved_onto_its_value() {
     for source in ["f(-label: 2)", "f(-\nlabel: 2)"] {
         let output = parser::parse(source).unwrap();
         assert!(output.has_errors(), "{source}");
-        for offset in 0..=source.len() {
-            let hit = output.file.node_at_offset(offset).unwrap();
-            assert!(source.get(hit.node.span.to_range()).is_some());
+        for (node, _) in output.file.syntax_nodes() {
+            assert!(source.get(node.span.to_range()).is_some());
         }
         assert!(parser::parse_strict(source).is_err());
     }

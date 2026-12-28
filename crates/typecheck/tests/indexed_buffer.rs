@@ -71,9 +71,9 @@ Values(element) has previous element, next element
 recover(element Type, previous element, next element) Values(element):
     buffer: empty_buffer(element)
     insert_at(element, buffer, 1, previous) is .Inserted(before)
-    insert_at(element, before, 1, next) is .Occupied(after_failure, returned_next)
+    insert_at(element, before, 1, next) is .Occupied(after_failure: buffer, returned_next: value)
     take_at(element, after_failure, 0) is .Vacant(after_check)
-    take_at(element, after_check, 1) is .Removed(after_take, returned_previous)
+    take_at(element, after_check, 1) is .Removed(after_take: buffer, returned_previous: value)
     close_buffer(element, after_take) is .Closed
     return Values(previous: returned_previous, next: returned_next)
 ";
@@ -97,7 +97,7 @@ fn failure_preserves_the_old_payload_and_returns_the_correct_proposal() {
 Scalar has number in 2 to 16
 observe(previous in 2 to 16, next in 2 to 16) in 2 to 16 and = {expected}:
     recover(
-        Scalar, Scalar(number: previous), Scalar(number: next)) is Values(old, proposed)
+        Scalar, Scalar(number: previous), Scalar(number: next)) is Values(old: previous, proposed: next)
     old is Scalar(old_number)
     proposed is Scalar(new_number)
     return {returned}
@@ -131,7 +131,7 @@ roundtrip(element Type, value element, index in 0 to 1) element:
     buffer: empty_buffer(element)
     insert_at(element, buffer, index, value) is .Inserted(after_insert)
     saved: index
-    take_at(element, after_insert, identity_index(saved)) is .Removed(after_take, returned)
+    take_at(element, after_insert, identity_index(saved)) is .Removed(after_take: buffer, returned: value)
     close_buffer(element, after_take) is .Closed
     return returned
 "
@@ -147,7 +147,7 @@ fn two_independent_indices_are_not_assumed_equal() {
 bad(element Type, value element, first in 0 to 1, second in 0 to 1) element:
     buffer: empty_buffer(element)
     insert_at(element, buffer, first, value) is .Inserted(after_insert)
-    take_at(element, after_insert, second) is .Removed(after_take, returned)
+    take_at(element, after_insert, second) is .Removed(after_take: buffer, returned: value)
     close_buffer(element, after_take) is .Closed
     return returned
 "
@@ -181,7 +181,7 @@ recover(element Type, value element) element:
     buffer: empty_buffer(element)
     insert_at(element, buffer, 1, value) is .Inserted(before_close)
     close_buffer(element, before_close) is .StillFull(after_close)
-    take_at(element, after_close, 1) is .Removed(empty, returned)
+    take_at(element, after_close, 1) is .Removed(empty: buffer, returned: value)
     close_buffer(element, empty) is .Closed
     return returned
 "
@@ -203,8 +203,8 @@ recover(element Type, zero element, one element) Values(element):
     insert_at(element, buffer, 0, zero) is .Inserted(first)
     insert_at(element, first, 1, one) is .Inserted(both)
     close_buffer(element, both) is .StillFull(restored)
-    take_at(element, restored, 0) is .Removed(after_zero, returned_zero)
-    take_at(element, after_zero, 1) is .Removed(empty, returned_one)
+    take_at(element, restored, 0) is .Removed(after_zero: buffer, returned_zero: value)
+    take_at(element, after_zero, 1) is .Removed(empty: buffer, returned_one: value)
     close_buffer(element, empty) is .Closed
     return Values(zero: returned_zero, one: returned_one)
 "

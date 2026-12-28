@@ -263,7 +263,7 @@ Window has
         set(self.data.[at])
         return
     end(self):
-        self is Window(_)
+        self is Window(...)
         return
 
 set(cell mut Count):

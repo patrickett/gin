@@ -85,7 +85,7 @@ fn a_view_can_be_built_from_a_handle_held_in_a_local() {
 #[test]
 fn a_view_can_be_taken_apart_and_its_borrow_used() {
     accepts(&go(
-        "v: View(data: c, n: 1)\nv is View(d, n)\nlook(d)\nlook(c)\n",
+        "v: View(data: c, n: 1)\nv is View(d: data, n)\nlook(d)\nlook(c)\n",
     ));
 }
 
@@ -157,7 +157,7 @@ fn a_handle_moves_into_a_view() {
 #[test]
 fn a_live_view_keeps_its_source_borrowed() {
     rejects(
-        &go_held("v: View(data: c, n: 1)\neat(c)\nv is View(d, n)\n"),
+        &go_held("v: View(data: c, n: 1)\neat(c)\nv is View(d: data, n)\n"),
         SourceCheckError::BorrowConflict,
     );
     rejects(
@@ -207,21 +207,21 @@ fn dropping_the_view_ends_the_loan() {
         "{BASE}go(flag in 0 to 1):\n  c: Cell(x: 3)\n  poke(c)\n  when flag = 0\n    v: MutView(data: c)\n  poke(c)\n  eat(c)\n  return\n"
     ));
     // Moving the view into another block's name does not extend the loan past that name.
-    accepts(&go("v: View(data: c, n: 1)\nv is View(d, n)\n"));
+    accepts(&go("v: View(data: c, n: 1)\nv is View(d: data, n)\n"));
 }
 
 /// A borrow dropped with `_` where a view is taken apart is gone, and so is its loan: the source
 /// may be moved straight after, for a `ref` and a `mut` field alike. Before that it is still lent.
 #[test]
 fn a_borrow_dropped_where_a_view_is_taken_apart_ends_its_loan() {
-    accepts(&go_held("v: View(data: c, n: 1)\nv is View(_, n)\n"));
-    accepts(&go_held("v := View(data: c, n: 1)\nv is (_, n)\n"));
-    accepts(&go_held("v: MutView(data: c)\nv is MutView(_)\n"));
+    accepts(&go_held("v: View(data: c, n: 1)\nv is View(n, ...)\n"));
+    accepts(&go_held("v := View(data: c, n: 1)\nv is (n, ...)\n"));
+    accepts(&go_held("v: MutView(data: c)\nv is MutView(...)\n"));
     accepts(&go_held(
-        "v: MutView(data: c)\nv.data.x :: 1\nv is MutView(_)\npoke(c)\n",
+        "v: MutView(data: c)\nv.data.x :: 1\nv is MutView(...)\npoke(c)\n",
     ));
     rejects(
-        &go_held("v: View(data: c, n: 1)\neat(c)\nv is View(_, n)\n"),
+        &go_held("v: View(data: c, n: 1)\neat(c)\nv is View(n, ...)\n"),
         SourceCheckError::BorrowConflict,
     );
 }
@@ -268,7 +268,7 @@ fn a_view_of_a_borrowed_parameter_can_be_returned() {
 #[test]
 fn a_view_cannot_be_stored_where_it_outlives_its_source() {
     let source = format!(
-        "{BASE}go(flag in 0 to 1):\n  a: Cell(x: 1)\n  outer: View(data: a, n: 0)\n  when flag = 0\n    inner: Cell(x: 2)\n    outer :: View(data: inner, n: 1)\n    eat(inner)\n  outer is View(d, n)\n  eat(a)\n  return\n"
+        "{BASE}go(flag in 0 to 1):\n  a: Cell(x: 1)\n  outer: View(data: a, n: 0)\n  when flag = 0\n    inner: Cell(x: 2)\n    outer :: View(data: inner, n: 1)\n    eat(inner)\n  outer is View(d: data, n)\n  eat(a)\n  return\n"
     );
     rejects(&source, SourceCheckError::BorrowEscape);
     let into_parameter = format!(
@@ -280,7 +280,7 @@ fn a_view_cannot_be_stored_where_it_outlives_its_source() {
 #[test]
 fn a_view_may_be_passed_to_a_function() {
     let source = format!(
-        "{BASE}use_view(v View):\n  v is View(d, n)\n  look(d)\n  return\n\
+        "{BASE}use_view(v View):\n  v is View(d: data, n)\n  look(d)\n  return\n\
          peek(v ref View): return\n\
          go(flag in 0 to 1):\n  c: Cell(x: 3)\n  poke(c)\n  when flag = 0\n    v: View(data: c, n: 1)\n    peek(v)\n    use_view(v)\n  eat(c)\n  return\n"
     );

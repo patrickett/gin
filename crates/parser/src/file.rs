@@ -330,7 +330,8 @@ impl Cursor<'_, '_> {
                 if self.current() != Some(Token::String) {
                     return Err(self.error("#infix requires an operator string: #infix('+')"));
                 }
-                let operator = self.advance()?.span_id;
+                let spelling = self.current_spelling();
+                let operator = Spanned::new(spelling, self.advance()?.span_id);
                 if self.current() != Some(Token::ParenClose) {
                     return Err(self.error("expected ')' after the #infix operator"));
                 }

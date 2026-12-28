@@ -39,7 +39,7 @@ fn shorthand_matches_field_names_not_argument_positions() {
             "Pair has left in 0 to 16, right in 0 to 16
 read(left in 0 to 16, right in 0 to 16) in 0 to 16 and = left:
     pair: Pair({arguments})
-    pair is Pair(first, second)
+    pair is Pair(first: left, second: right)
     return first
 "
         );
@@ -205,31 +205,23 @@ make Product: return Product(value)
 }
 
 #[test]
-fn bare_constructor_arguments_still_validate_their_source_spelling() {
-    let text = "Full(element) has value element
-make(element Type, value element) Full(element): return Full(value)
+fn a_pattern_takes_fields_by_name_in_either_order() {
+    let source = "Point has x in 0 to 9, y in 10 to 19
+read(point Point) in 10 to 19:
+    point is Point(y, x)
+    return y
 ";
-    let mut source = parser::parse_strict(text).unwrap();
-    let Item::Binding(binding) = &mut source.items.last_mut().unwrap().value else {
-        panic!("make binding");
-    };
-    let Expr::Block(block) = &mut binding.value.as_mut().unwrap().expression.value else {
-        panic!("body");
-    };
-    let ast::Statement::Return(ret) = &mut block.statements[0].value else {
-        panic!("return");
-    };
-    let Expr::Call { arguments, .. } = &mut ret.value.as_mut().unwrap().value else {
-        panic!("constructor");
-    };
-    let Argument::Positional(value) = &mut arguments.value[0].value else {
-        panic!("bare argument");
-    };
-    value.value = Expr::Name("other".into());
-    let before = source.clone();
-    assert_eq!(
-        check_file(&source, Limits::default()).unwrap_err(),
-        SourceCheckError::Malformed
-    );
-    assert_eq!(source, before);
+    check(source).unwrap();
+    let renamed = source
+        .replace("Point(y, x)", "Point(a, b)")
+        .replace("return y", "return b");
+    assert_eq!(check(&renamed), Err(SourceCheckError::Type));
+}
+
+#[test]
+fn a_case_of_several_fields_does_not_take_its_first_by_position() {
+    let source = "Shape is .Pair(first in 0 to 9, second in 0 to 9)
+make(second in 0 to 9) Shape: .Pair(second, first: 1)
+";
+    check(source).unwrap();
 }

@@ -1,8 +1,26 @@
-use ast::{DeclarationKind, Expr, Item, SourceFile, SyntaxNodeKind, TypeBody, TypeMember};
+use ast::{Expr, Item, SourceFile, SyntaxNodeKind, TypeBody, TypeMember};
 
-const SUM_TYPES: &str = include_str!("../../test-fixtures/fixtures/type_sum_generic_payloads.gin");
-const STORAGE: &str =
-    include_str!("../../test-fixtures/fixtures/box_storage_growth_copy_append.gin");
+const SUM_TYPES: &str = include_str!("fixtures/type_sum_generic_payloads.gin");
+const STORAGE: &str = include_str!("fixtures/box_storage_growth_copy_append.gin");
+
+/// Names of the bindings and types whose source contains `span`, outermost first.
+fn owners(file: &ast::SourceFile, span: ast::Span) -> Vec<&str> {
+    file.syntax_nodes()
+        .into_iter()
+        .filter(|(node, _)| node.span.start() <= span.start() && span.end() <= node.span.end())
+        .filter_map(|(node, _)| match node.kind {
+            SyntaxNodeKind::Binding(binding) => Some(binding.name.value.as_str()),
+            SyntaxNodeKind::TypeDeclaration(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn assert_written(file: &ast::SourceFile, span: ast::SpanId, text: &str, start: usize) {
+    let span = file.span_table.get(span);
+    assert_eq!(span.extract(&file.text), text);
+    assert_eq!(span.start(), start);
+}
 
 // These fixtures also contain unsupported ranges, ownership, and control flow. Select complete
 // supported declarations from the original bytes, rather than rewriting them into lookalikes.
@@ -25,16 +43,23 @@ fn real_sum_type_snippet_retains_or_calls_extensions_and_queries() {
     let source = snippet(SUM_TYPES, "Error is Empty or Full\n", "Holder has\n");
     let file = parser::parse_strict(source).expect("supported sum type fixture snippet");
     assert_eq!(file.text.as_ref(), source);
-    let outline: Vec<_> = file
-        .declaration_outline()
-        .map(|entry| (entry.name, entry.kind, entry.name_span.extract(source)))
+    let types: Vec<_> = file
+        .items
+        .iter()
+        .map(|item| {
+            let Item::Type(declaration) = &item.value else {
+                panic!("only types");
+            };
+            let written = file.span_table.get(declaration.name.span_id);
+            (declaration.name.value.as_str(), written.extract(source))
+        })
         .collect();
     assert_eq!(
-        outline,
+        types,
         [
-            ("Error", DeclarationKind::Type, "Error"),
-            ("Attempt", DeclarationKind::Type, "Attempt"),
-            ("Attempt", DeclarationKind::Type, "Attempt"),
+            ("Error", "Error"),
+            ("Attempt", "Attempt"),
+            ("Attempt", "Attempt"),
         ]
     );
     let TypeBody::Is(expression) = &declaration(&file, 1).body.value else {
@@ -47,20 +72,31 @@ fn real_sum_type_snippet_retains_or_calls_extensions_and_queries() {
     assert!(matches!(right.value, Expr::Call { .. }));
     let parameters = declaration(&file, 1).parameters.as_ref().unwrap();
     assert_eq!(parameters.value[0].value.name.value, "element");
-    let hit = file
-        .node_at_offset(source.find("Block(element)").unwrap())
-        .unwrap();
-    assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("Block")));
-    assert_eq!(hit.declarations.len(), 1);
-    assert_eq!(hit.declarations[0].name, "Attempt");
-    let hit = file.node_at_offset(source.find("return").unwrap()).unwrap();
-    assert_eq!(
-        hit.declarations
-            .iter()
-            .map(|entry| entry.name)
-            .collect::<Vec<_>>(),
-        ["Attempt", "finish"]
+    let Expr::Call { callee, .. } = &left.value else {
+        unreachable!();
+    };
+    assert!(matches!(&callee.value, Expr::Name(name) if name == "Block"));
+    assert_written(
+        &file,
+        callee.span_id,
+        "Block",
+        source.find("Block(element)").unwrap(),
     );
+    assert_eq!(
+        owners(&file, file.span_table.get(callee.span_id)),
+        ["Attempt"]
+    );
+    let offset = source.find("return").unwrap();
+    let statement = file
+        .syntax_nodes()
+        .into_iter()
+        .find(|(node, _)| {
+            matches!(node.kind, SyntaxNodeKind::Statement(_)) && node.span.start() == offset
+        })
+        .expect("return statement")
+        .0;
+    assert!(statement.span.extract(source).starts_with("return"));
+    assert_eq!(owners(&file, statement.span), ["Attempt", "finish"]);
 }
 
 #[test]
@@ -100,23 +136,31 @@ fn real_generic_has_snippet_retains_fields_method_and_receiver() {
         method.value.as_ref().unwrap().expression.value,
         Expr::Block(_)
     ));
-    let hit = file
-        .node_at_offset(source.find("Count(element)").unwrap())
-        .unwrap();
-    assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("Count")));
+    let TypeMember::Binding(count) = &members[1].value else {
+        unreachable!();
+    };
+    let Some(ast::Annotation::Expression(expression)) = count
+        .annotation
+        .as_ref()
+        .map(|annotation| &annotation.value)
+    else {
+        panic!("written field type");
+    };
+    let Expr::Call { callee, .. } = &expression.value else {
+        panic!("type call");
+    };
+    assert!(matches!(&callee.value, Expr::Name(name) if name == "Count"));
+    assert_written(
+        &file,
+        callee.span_id,
+        "Count",
+        source.find("Count(element)").unwrap(),
+    );
     assert_eq!(
-        hit.declarations
-            .iter()
-            .map(|entry| entry.name)
-            .collect::<Vec<_>>(),
+        owners(&file, file.span_table.get(callee.span_id)),
         ["Block", "count"]
     );
-    assert_eq!(
-        file.declaration_outline()
-            .map(|entry| entry.name)
-            .collect::<Vec<_>>(),
-        ["Block"]
-    );
+    assert_eq!(declaration.name.value, "Block");
 }
 
 #[test]
@@ -127,17 +171,25 @@ fn real_inline_method_line_retains_source_body_and_outline() {
         .expect("real inline Marker declaration");
     let file = parser::parse_strict(source).expect("supported inline method fixture line");
     assert_eq!(source, "Marker has release(self): return\n");
-    let hit = file.node_at_offset(source.find("self").unwrap()).unwrap();
-    assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("self")));
+    assert_eq!(file.items.len(), 1);
+    let TypeBody::Has(members) = &declaration(&file, 0).body.value else {
+        panic!("inline has");
+    };
+    let TypeMember::Binding(release) = &members[0].value else {
+        panic!("method");
+    };
+    let receiver = &release.parameters.as_ref().unwrap().value[0].value.name;
+    assert_eq!(receiver.value, "self");
+    assert_written(
+        &file,
+        receiver.span_id,
+        "self",
+        source.find("self").unwrap(),
+    );
     assert_eq!(
-        hit.declarations
-            .iter()
-            .map(|entry| entry.name)
-            .collect::<Vec<_>>(),
+        owners(&file, file.span_table.get(receiver.span_id)),
         ["Marker", "release"]
     );
-    let outline: Vec<_> = file.declaration_outline().collect();
-    assert_eq!(outline.len(), 1);
-    assert_eq!(outline[0].name, "Marker");
-    assert_eq!(outline[0].span.extract(source), source.trim_end());
+    assert_eq!(declaration(&file, 0).name.value, "Marker");
+    assert_written(&file, file.items[0].span_id, source.trim_end(), 0);
 }

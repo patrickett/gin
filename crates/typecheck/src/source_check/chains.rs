@@ -145,17 +145,10 @@ impl<'a> Checker<'a> {
     /// `when c then a else b` whose condition combines variant tests: see the module comment.
     pub(super) fn compound_conditional(
         &mut self,
-        expression: &'a Expression,
         case: &'a ConditionalExpression,
         expected: Option<SourceType>,
         pending: &mut Vec<EvalTask<'a>>,
     ) -> Result<()> {
-        self.child(expression.span_id, case.condition.span_id)?;
-        self.child(expression.span_id, case.then_branch.span_id)?;
-        self.child(expression.span_id, case.else_branch.span_id)?;
-        self.token(case.when_keyword, "when")?;
-        self.token(case.then_keyword, "then")?;
-        self.token(case.else_keyword, "else")?;
         self.charge(3)?;
         let site = Site::Conditional {
             then: &case.then_branch,
@@ -178,24 +171,13 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Malformed);
         };
         self.charge(4)?;
-        if index == 0 {
-            if chain.arms.is_empty() {
-                return Err(SourceCheckError::Malformed);
-            }
-            self.child(expression.span_id, chain.when_keyword)?;
-            self.keyword(chain.when_keyword, "when")?;
-            self.child(expression.span_id, chain.else_keyword)?;
-            self.keyword(chain.else_keyword, "else")?;
-            self.child(expression.span_id, chain.otherwise.span_id)?;
+        if chain.arms.is_empty() {
+            return Err(SourceCheckError::Malformed);
         }
         let Some(arm) = chain.arms.get(index) else {
             pending.push(EvalTask::Expression(&chain.otherwise, expected, false));
             return Ok(());
         };
-        self.child(expression.span_id, arm.span_id)?;
-        self.child(arm.span_id, arm.condition.span_id)?;
-        self.arm_then(arm.span_id, arm.then_keyword)?;
-        self.child(arm.span_id, arm.value.value.span_id)?;
         let site = Site::Chain { expression, index };
         let frame = self.cond_start(&arm.condition, site, expected)?;
         pending.push(EvalTask::Cond(Box::new(frame)));
@@ -439,12 +421,12 @@ impl<'a> Checker<'a> {
         let SourceType::Aggregate { .. } = subject.ty else {
             return Err(SourceCheckError::Type);
         };
-        let case = self.pattern_case(pattern, test.pattern.span_id, &variants, subject.sum)?;
+        let case = self.pattern_case(pattern, &variants, subject.sum)?;
         let matched = case == subject.ty;
         if matched != negated {
             if matched {
                 let linear = self.holds_linear(subject);
-                self.bind_pattern(pattern, test.pattern.span_id, subject)?;
+                self.bind_pattern(pattern, subject)?;
                 if place
                     && let Expr::Name(name) = &test.subject.value
                     && linear

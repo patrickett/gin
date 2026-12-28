@@ -10,5 +10,4 @@ workspace = true
 memchr = "2"
 span = { workspace = true }
 ariadne = { version = "0.5.1", features = ["auto-color"] }
-serde = { workspace = true }
 thiserror = { workspace = true }

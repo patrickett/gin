@@ -29,7 +29,7 @@ WinMut has
 
 fn holder(methods: &str) -> String {
     format!(
-        "{PRELUDE}Holder has\n    _base Address\n    _count in 0 to 100\n    length(self ref) in 0 to 100: return self._count\n    grow(self mut where self._count < 100) where self._count :: self._count + 1:\n        self._count :: self._count + 1\n        return\n    end(self):\n        self is Holder(base, count)\n        return\n{methods}"
+        "{PRELUDE}Holder has\n    _base Address\n    _count in 0 to 100\n    length(self ref) in 0 to 100: return self._count\n    grow(self mut where self._count < 100) where self._count :: self._count + 1:\n        self._count :: self._count + 1\n        return\n    end(self):\n        self is Holder(base: _base, count: _count)\n        return\n{methods}"
     )
 }
 

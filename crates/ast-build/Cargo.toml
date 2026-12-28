@@ -1,0 +1,16 @@
+[package]
+name = "ast-build"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Builds Gin syntax trees directly, for tests of everything after the parser"
+
+[lints]
+workspace = true
+
+[dependencies]
+ast = { workspace = true }
+lexer = { workspace = true }
+
+[dev-dependencies]
+parser = { workspace = true }

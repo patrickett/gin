@@ -26,7 +26,7 @@ fn unsafe_integer_programs_do_not_emit_artifacts() {
                 input: input.clone(),
                 output: Some(artifact.clone()),
                 emit,
-                target: Some(test_fixtures::host_target_triple()),
+                target: Some(flask::Triple::host().to_string()),
                 ..Default::default()
             });
             assert!(

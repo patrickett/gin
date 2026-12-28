@@ -20,7 +20,9 @@ fn redundant(file: &SourceFile, binding: &Binding) -> Option<Span> {
         return None;
     }
     let span = file.span_table.get(parameters.span_id);
-    let first = file.tokens.partition_point(|token| token.span.start() < span.start());
+    let first = file
+        .tokens
+        .partition_point(|token| token.span.start() < span.start());
     let written = file.tokens.get(first..first + 2)?;
     let empty = written[0].kind == SourceTokenKind::ParenOpen
         && written[1].kind == SourceTokenKind::ParenClose
@@ -71,10 +73,15 @@ fn removals(file: &SourceFile, spans: &[Span]) -> Vec<Edit> {
     spans
         .iter()
         .map(|span| {
-            let next = file.tokens.partition_point(|token| token.span.start() < span.end());
+            let next = file
+                .tokens
+                .partition_point(|token| token.span.start() < span.end());
             let glued = file.tokens.get(next).is_some_and(|token| {
                 token.span.start() == span.end()
-                    && !matches!(token.kind, SourceTokenKind::Newline | SourceTokenKind::Colon)
+                    && !matches!(
+                        token.kind,
+                        SourceTokenKind::Newline | SourceTokenKind::Colon
+                    )
             });
             Edit {
                 span: *span,

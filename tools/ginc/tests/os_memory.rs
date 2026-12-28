@@ -161,7 +161,7 @@ fn a_region_is_cut_in_two_and_the_bytes_of_both_are_written() {
 
 #[test]
 fn a_region_keeps_its_bytes_while_they_are_lent_and_is_given_back() {
-    let start = "core.os.macho use Byte\n\nset(b mut [Byte; 1]):\n    b.[0] :: 1\n    return\n\n#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, block)\n    memory: block\n    when memory.length < 16 return finish(lease, memory)\n";
+    let start = "core.os.macho use Byte\n\nset(b mut [Byte; 1]):\n    b.[0] :: 1\n    return\n\n#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, block: memory)\n    memory: block\n    when memory.length < 16 return finish(lease, memory)\n";
     for (rest, code) in [
         (
             "    low mut [Byte; 1]: memory.bytes.[0; 1]\n    high mut [Byte; 1]: memory.bytes.[0; 1]\n    set(low)\n    set(high)\n    finish(lease, memory)\n",

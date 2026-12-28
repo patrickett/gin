@@ -159,7 +159,7 @@ struct Surface {
     exports: BTreeMap<String, Node>,
     constants: BTreeMap<String, Node>,
     aliases: BTreeMap<String, Node>,
-    traits: BTreeMap<String, (String, Node)>,
+    traits: BTreeMap<String, (Vec<Node>, Node)>,
     accessors: BTreeSet<Vec<u8>>,
 }
 
@@ -300,7 +300,7 @@ impl Surface {
             let fields = record(&node, TRAIT, 3)?;
             traits.insert(
                 string(&fields[0])?,
-                (string(&fields[1])?, fields[2].clone()),
+                (list(&fields[1])?.to_vec(), fields[2].clone()),
             );
         }
         let mut accessors = BTreeSet::new();
@@ -833,40 +833,28 @@ fn layout(
     );
 }
 
-/// A trait's methods and whether each has a default body, from its declaration text.
-fn trait_methods(text: &str) -> Option<BTreeMap<String, (bool, String)>> {
-    let source = parser::parse_strict(text).ok()?;
+/// A trait's methods, whether each has a default body, and what each promises.
+fn trait_methods(declaration: &[Node]) -> Option<BTreeMap<String, (bool, Vec<Node>)>> {
+    let file = syntax_nodes::read(declaration, 0)?;
+    let ast::Item::Type(declaration) = &file.items[0].value else {
+        return None;
+    };
+    let ast::TypeBody::Has(members) = &declaration.body.value else {
+        return None;
+    };
     let mut methods = BTreeMap::new();
-    for item in &source.items {
-        let ast::Item::Type(declaration) = &item.value else {
-            continue;
-        };
-        let ast::TypeBody::Has(members) = &declaration.body.value else {
-            continue;
-        };
-        for member in members {
-            if let ast::TypeMember::Binding(binding) = &member.value {
-                let span = source.span_table.get(member.span_id);
-                let written = text.get(span.start()..span.end()).unwrap_or_default();
-                // The header is what the method promises; a body is a default.
-                let header = written
-                    .split(':')
-                    .next()
-                    .unwrap_or_default()
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                methods.insert(
-                    binding.name.value.clone(),
-                    (binding.value.is_some(), header),
-                );
-            }
+    for member in members {
+        if let ast::TypeMember::Binding(method) = &member.value {
+            methods.insert(
+                method.name.value.clone(),
+                (method.value.is_some(), syntax_nodes::write_header(method)),
+            );
         }
     }
     Some(methods)
 }
 
-fn trait_change(verdict: &mut Verdict, old: &(String, Node), new: &(String, Node)) {
+fn trait_change(verdict: &mut Verdict, old: &(Vec<Node>, Node), new: &(Vec<Node>, Node)) {
     let (Some(a), Some(b)) = (trait_methods(&old.0), trait_methods(&new.0)) else {
         verdict.say(
             Compatibility::Unknown,

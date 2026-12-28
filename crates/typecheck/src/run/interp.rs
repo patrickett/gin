@@ -18,12 +18,15 @@
 //! applied to, then the lengths its body works out from them, and only `Call` type arguments,
 //! `BoundCall` and number parameters look at them.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use i256::I256;
 
-use super::{Error, Modules, RtType, Source, Tag, Value};
+use super::handover::Handover;
+use super::{Error, Modules, Source, Tag, Value};
+use crate::ConcreteType;
 use crate::source_check::{
     CheckedSourceBody, CheckedSourceBodyKind as Kind, CheckedSourceLoopCarry, CheckedSourceModule,
     MatchRegion, SourceType, apply, compare, regions, wrap_into,
@@ -62,6 +65,8 @@ pub struct Interpreter<'p, S: Source<'p> = Modules<'p>> {
     depth: usize,
     /// The functions being run, outermost first.
     stack: Vec<&'p str>,
+    /// By body, worked out the first time it runs.
+    handovers: HashMap<*const CheckedSourceBody, Rc<Handover>>,
 }
 
 /// One function being run.
@@ -70,7 +75,7 @@ struct Frame<'p, S: Source<'p>> {
     name: &'p str,
     body: &'p CheckedSourceBody,
     arguments: Vec<Value<S::Tag>>,
-    env: Rc<Vec<RtType>>,
+    env: Rc<Vec<ConcreteType>>,
     values: Vec<Option<Value<S::Tag>>>,
     /// For a `Call` node: the `mut` parameters after the call.
     outs: Vec<Option<Vec<Value<S::Tag>>>>,
@@ -83,6 +88,7 @@ struct Frame<'p, S: Source<'p>> {
     lent: Vec<bool>,
     /// The calls whose array is, or is held by, one they were given.
     borrowed: Vec<bool>,
+    handover: Rc<Handover>,
 }
 
 impl<'p> Interpreter<'p, Modules<'p>> {
@@ -122,7 +128,7 @@ impl<'p> Interpreter<'p, Modules<'p>> {
     pub fn call(
         &mut self,
         name: &str,
-        types: &[RtType],
+        types: &[ConcreteType],
         arguments: &[Value],
     ) -> Result<Outcome, Error> {
         let (root, module) = self.source.root();
@@ -166,6 +172,7 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
             spent: 0,
             depth: 0,
             stack: Vec::new(),
+            handovers: HashMap::new(),
         }
     }
 
@@ -178,8 +185,9 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
         at: S::At,
         name: &'p str,
         body: &'p CheckedSourceBody,
-        types: Vec<RtType>,
+        types: Vec<ConcreteType>,
         arguments: Vec<Value<S::Tag>>,
+        handover: Rc<Handover>,
     ) -> Frame<'p, S> {
         let count = body.expressions.len();
         Frame {
@@ -194,6 +202,7 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
             nesting: None,
             lent: vec![false; count],
             borrowed: vec![false; count],
+            handover,
         }
     }
 
@@ -202,7 +211,14 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
         let missing = || Error::NoBody(String::new());
         let function = self.source.info(at).ok_or_else(missing)?;
         let body = function.body.ok_or_else(missing)?;
-        let mut frame = Self::frame(at, function.name, body, Vec::new(), Vec::new());
+        let mut frame = Self::frame(
+            at,
+            function.name,
+            body,
+            Vec::new(),
+            Vec::new(),
+            Rc::default(),
+        );
         self.eval(&mut frame, id)
     }
 
@@ -212,7 +228,7 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
     pub fn invoke(
         &mut self,
         at: S::At,
-        mut types: Vec<RtType>,
+        mut types: Vec<ConcreteType>,
         arguments: Vec<Value<S::Tag>>,
     ) -> Result<Outcome<S::Tag>, Error> {
         let Some(function) = self.source.info(at) else {
@@ -232,19 +248,26 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
         }
         for length in &body.lengths {
             let number = length.value(|index| match types.get(index as usize) {
-                Some(RtType::Integer(SourceType::Integer { lower, upper })) if lower == upper => {
+                Some(ConcreteType::Integer(SourceType::Integer { lower, upper }))
+                    if lower == upper =>
+                {
                     Some(*lower)
                 }
                 _ => None,
             });
-            types.push(number.map_or(RtType::Unit, |number| {
-                RtType::Integer(SourceType::Integer {
+            types.push(number.map_or(ConcreteType::Unit, |number| {
+                ConcreteType::Integer(SourceType::Integer {
                     lower: number,
                     upper: number,
                 })
             }));
         }
-        let mut frame = Self::frame(at, function.name, body, types, arguments);
+        let handover = self
+            .handovers
+            .entry(std::ptr::from_ref(body))
+            .or_insert_with(|| Rc::new(Handover::new(body)))
+            .clone();
+        let mut frame = Self::frame(at, function.name, body, types, arguments, handover);
         self.depth += 1;
         self.stack.push(function.name);
         let result = self
@@ -380,7 +403,7 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
     /// The number the type parameter `generic` of the running function stands for.
     fn number(frame: &Frame<'p, S>, node: u32, generic: u32) -> Result<I256, Error> {
         match frame.env.get(generic as usize) {
-            Some(RtType::Integer(SourceType::Integer { lower, upper })) if lower == upper => {
+            Some(ConcreteType::Integer(SourceType::Integer { lower, upper })) if lower == upper => {
                 Ok(*lower)
             }
             _ => Err(Self::inconsistent(
@@ -434,9 +457,10 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
             Kind::Return { value } => self.eval(frame, *value)?,
             Kind::Block { result, .. } => self.eval(frame, *result)?,
             Kind::Parameter { index } => {
-                let Some(value) = frame.arguments.get(*index as usize).cloned() else {
+                let Some(argument) = frame.arguments.get_mut(*index as usize) else {
                     return Err(Self::inconsistent(frame, id, "a parameter given nothing"));
                 };
+                let value = Self::take(argument, frame.handover.alone(id));
                 if let (SourceType::Integer { lower, upper }, Value::Integer(n)) = (expr.ty, &value)
                     && (*n < lower || *n > upper)
                 {
@@ -676,7 +700,7 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
             } => {
                 let mut values = Vec::with_capacity(arguments.len());
                 for argument in arguments {
-                    values.push(self.eval(frame, *argument)?);
+                    values.push(self.argument(frame, *argument)?);
                 }
                 let mut types = Vec::with_capacity(type_arguments.len());
                 for ty in type_arguments {
@@ -703,13 +727,13 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
             } => {
                 let mut values = Vec::with_capacity(arguments.len());
                 for argument in arguments {
-                    values.push(self.eval(frame, *argument)?);
+                    values.push(self.argument(frame, *argument)?);
                 }
                 let given = frame.env.get(*generic as usize);
                 let found = given.and_then(|given| self.source.bound_method(given, method));
                 let Some((provider, implicit)) = found else {
                     return Err(Error::BoundNotSatisfied {
-                        ty: given.map_or("?".to_owned(), RtType::spell),
+                        ty: given.map_or("?".to_owned(), ConcreteType::spell),
                         method: method.clone(),
                     });
                 };
@@ -717,9 +741,9 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
             }
             Kind::CallOut { call, index } => {
                 self.eval(frame, *call)?;
-                let outs = frame.outs[*call as usize].as_ref();
-                match outs.and_then(|outs| outs.get(*index as usize)) {
-                    Some(value) => value.clone(),
+                let outs = frame.outs[*call as usize].as_mut();
+                match outs.and_then(|outs| outs.get_mut(*index as usize)) {
+                    Some(value) => Self::take(value, frame.handover.alone(id)),
                     None => {
                         return Err(Self::inconsistent(
                             frame,
@@ -827,10 +851,10 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
             Kind::LoopResult { looped, index } => {
                 self.eval(frame, *looped)?;
                 match frame.finals[*looped as usize]
-                    .as_ref()
-                    .and_then(|f| f.get(*index as usize))
+                    .as_mut()
+                    .and_then(|f| f.get_mut(*index as usize))
                 {
-                    Some(value) => value.clone(),
+                    Some(value) => Self::take(value, frame.handover.alone(id)),
                     None => {
                         return Err(Self::inconsistent(
                             frame,
@@ -923,11 +947,22 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
         frame: &mut Frame<'p, S>,
         id: u32,
         callee: S::At,
-        types: Vec<RtType>,
+        types: Vec<ConcreteType>,
         arguments: &[u32],
         values: Vec<Value<S::Tag>>,
     ) -> Result<Value<S::Tag>, Error> {
-        let given = values.clone();
+        let arrays: Vec<bool> = values
+            .iter()
+            .map(|value| matches!(value, Value::Array(_)))
+            .collect();
+        // Held only where the result may be one of them: an array still held is copied on write.
+        let given = match frame.body.expressions[id as usize].ty {
+            SourceType::Unit
+            | SourceType::Integer { .. }
+            | SourceType::Aggregate { .. }
+            | SourceType::Sum { .. } => Vec::new(),
+            _ => values.clone(),
+        };
         let outcome = self.invoke(callee, types, values)?;
         if let Value::Array(result) = &outcome.value {
             frame.borrowed[id as usize] = given
@@ -938,7 +973,7 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
         let body = self.source.info(callee).and_then(|function| function.body);
         for &parameter in body.map_or(&[][..], |body| &body.mutated) {
             let node = arguments[parameter as usize];
-            if !matches!(given[parameter as usize], Value::Array(_)) {
+            if !arrays[parameter as usize] {
                 continue;
             }
             if !Self::holds_array(frame, node) {
@@ -948,6 +983,24 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
         }
         frame.outs[id as usize] = Some(outcome.mutated);
         Ok(outcome.value)
+    }
+
+    /// What `held` holds, given up when nothing else will ask for it.
+    fn take(held: &mut Value<S::Tag>, last: bool) -> Value<S::Tag> {
+        if last {
+            std::mem::replace(held, Value::Unit)
+        } else {
+            held.clone()
+        }
+    }
+
+    /// The value of `id` for a call, given up by this frame when only the call reads it.
+    fn argument(&mut self, frame: &mut Frame<'p, S>, id: u32) -> Result<Value<S::Tag>, Error> {
+        let value = self.eval(frame, id)?;
+        if frame.handover.once(id) {
+            frame.values[id as usize] = None;
+        }
+        Ok(value)
     }
 
     fn match_region(body: &CheckedSourceBody, id: u32) -> Option<MatchRegion> {
@@ -1010,6 +1063,7 @@ mod tests {
             nesting: None,
             lent: vec![false],
             borrowed: vec![false],
+            handover: Rc::default(),
         };
         let mut interpreter = Interpreter::new(&program);
         let error = interpreter.eval(&mut frame, 0).unwrap_err();

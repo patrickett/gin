@@ -45,9 +45,6 @@ impl<'a> Checker<'a> {
         if !Self::is_borrow_prefix(prefix) {
             return Ok(None);
         }
-        self.span(annotation.span_id)?;
-        self.child(annotation.span_id, expression.span_id)?;
-        self.borrow_prefix_syntax(expression, prefix)?;
         let kind = if prefix.keyword.value == TypePrefixKind::Mut {
             BorrowKind::Exclusive
         } else {
@@ -69,7 +66,6 @@ impl<'a> Checker<'a> {
             })
             .collect();
         if local && let Some((array, _)) = self.local_length(annotation)? {
-            self.array_syntax(&prefix.target, array)?;
             if array.elements.len() != 1 {
                 return Err(SourceCheckError::Type);
             }
@@ -125,7 +121,7 @@ impl<'a> Checker<'a> {
             let detail = format!(
                 "`{}` is not proved to have length `{}`",
                 local.name.value,
-                self.text_of(length.span_id).unwrap_or_default()
+                self.quoted(length)
             );
             return Err(self.explain(SourceCheckError::Type, detail));
         }
@@ -178,10 +174,10 @@ impl<'a> Checker<'a> {
                     }
                 }
                 _ => {
-                    self.charge(self.proof.lent_leaves.len())?;
-                    if !self.proof.lent_leaves.contains(&(next.span_id, exclusive)) {
-                        self.proof.lent_leaves.push((next.span_id, exclusive));
-                    }
+                    self.proof
+                        .lent_leaves
+                        .entry(next.span_id)
+                        .or_insert(exclusive);
                 }
             }
         }
@@ -192,14 +188,8 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether `expression` is one of the values a declared borrow lends, and of which kind.
-    pub(super) fn lent_leaf(&mut self, span: SpanId) -> Result<Option<bool>> {
-        self.charge(self.proof.lent_leaves.len())?;
-        Ok(self
-            .proof
-            .lent_leaves
-            .iter()
-            .find(|(at, _)| *at == span)
-            .map(|(_, exclusive)| *exclusive))
+    pub(super) fn lent_leaf(&self, span: SpanId) -> Option<bool> {
+        self.proof.lent_leaves.get(&span).copied()
     }
 
     /// A value a declared borrow lends, reached: a place, a part of an array or one element of
@@ -271,7 +261,7 @@ impl<'a> Checker<'a> {
                 .is_some_and(|owner| self.proof.owners[owner].passing == calls::Passing::Ref),
         };
         if shared {
-            let written = self.text_of(place.span_id).unwrap_or_default();
+            let written = self.quoted(place);
             let detail = if written == name.as_str() {
                 format!("`{name}` is lent `ref`: it cannot be lent where `mut` is declared")
             } else {
@@ -322,7 +312,7 @@ impl<'a> Checker<'a> {
         } else {
             format!("`{name}` is bound with `:=`")
         };
-        let written = self.text_of(place.span_id).unwrap_or_default();
+        let written = self.quoted(place);
         let detail = if written == name.as_str() {
             format!("{held}, so it cannot be lent where `mut` is declared")
         } else {
@@ -403,9 +393,9 @@ impl<'a> Checker<'a> {
         kind: BorrowKind,
         operator: BindingOperator,
         written: Option<SpanId>,
-        given: SpanId,
+        given: &'a Expression,
     ) -> Result<()> {
-        let value = self.text_of(given).unwrap_or_default();
+        let value = self.quoted(given);
         let ty = written.and_then(|span| self.text_of(span));
         let detail = match (kind, operator) {
             (BorrowKind::Shared, BindingOperator::Colon) => {
@@ -454,7 +444,7 @@ impl<'a> Checker<'a> {
         span: SpanId,
         result_borrow: Option<BorrowKind>,
     ) -> Result<()> {
-        let Some(exclusive) = self.lent_leaf(span)? else {
+        let Some(exclusive) = self.lent_leaf(span) else {
             return Ok(());
         };
         match result_borrow {
@@ -462,7 +452,7 @@ impl<'a> Checker<'a> {
             Some(BorrowKind::Shared) if exclusive => {
                 let detail = format!(
                     "`{}` returns a `ref` borrow, which cannot be lent where `mut` is declared",
-                    self.text_of(span).unwrap_or_default()
+                    self.text_of(span).unwrap_or("this call")
                 );
                 Err(self.explain(SourceCheckError::BorrowConflict, detail))
             }
@@ -485,7 +475,7 @@ impl<'a> Checker<'a> {
         }
         let detail = format!(
             "`{}` is a value, not a place, so a `{}` borrow has nothing to lend: give a place, or a call whose result is a borrow",
-            self.text_of(expression.span_id).unwrap_or_default(),
+            self.quoted(expression),
             if exclusive { "mut" } else { "ref" }
         );
         Err(self.explain(SourceCheckError::Type, detail))
@@ -500,12 +490,6 @@ impl<'a> Checker<'a> {
         select: &'a SelectExpression,
         exclusive: bool,
     ) -> Result<Value> {
-        self.child(expression.span_id, select.base.span_id)?;
-        self.child(expression.span_id, select.index.span_id)?;
-        for (span, token) in [(select.dot, "."), (select.open, "["), (select.close, "]")] {
-            self.child(expression.span_id, span)?;
-            self.token(span, token)?;
-        }
         let index = self.expression(&select.index)?;
         let index = self.domain_number(index)?;
         let index = self.scalar_facts(index)?;
@@ -556,7 +540,7 @@ impl<'a> Checker<'a> {
         if let Some(owner) = value.owner {
             // The element lives in the lent array, not here: nothing for the body to end,
             // and callers get a fresh stand-in of its type.
-            self.proof.owners[owner].drained = true;
+            self.proof.owners[owner].owed.drained = true;
             self.proof.owners[owner].passing = if exclusive {
                 calls::Passing::Mut
             } else {
@@ -648,7 +632,7 @@ impl<'a> Checker<'a> {
         if let (Some(kind), Some(owner)) = (interface.result_borrow, result.owner)
             && !actual.iter().any(|argument| argument.owner == Some(owner))
         {
-            self.proof.owners[owner].live = false;
+            self.proof.owners[owner].owed.live = false;
             self.proof.owners[owner].passing = match kind {
                 BorrowKind::Shared => calls::Passing::Ref,
                 BorrowKind::Exclusive => calls::Passing::Mut,
@@ -684,14 +668,16 @@ impl<'a> Checker<'a> {
                 && !matches!(expression.value, Expr::Select(_))
                 && let Some(owner) = argument.owner
             {
-                let source = self.text_of(expression.span_id).unwrap_or_default();
+                let source = self.quoted(expression);
                 let lent = &mut self.proof.owners[owner].lent;
                 let index = lent.len() as u32;
-                lent.push(loans::Loan::temporary(source));
+                lent.push(loans::Loan::temporary(&source));
                 take(LoanRef { owner, index }, &mut loans);
             }
             // A shared view needs no second hold on its own slot; an exclusive one does.
-            if (inner.is_empty() || exclusive_inner) && self.is_place(expression)? {
+            let lent =
+                self.is_place(expression)? || self.is_lent_element(expression, source.exclusive)?;
+            if (inner.is_empty() || exclusive_inner) && lent {
                 let lent = self.borrow_handle(expression, source.exclusive)?;
                 if let Some(handle) = lent.borrow {
                     take(handle, &mut loans);

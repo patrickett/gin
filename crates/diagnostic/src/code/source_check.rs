@@ -38,7 +38,7 @@ pub enum SourceCheckCode {
     WorldLimit,
     /// An explicit `#todo` hole: accepted, and runs until it is reached.
     Hole,
-    /// A statement's value is dropped without `_:`.
+    /// A statement computes a value and nothing uses it.
     UnusedValue,
     /// A function's last line is `return value`, which the value alone says.
     RedundantReturn,

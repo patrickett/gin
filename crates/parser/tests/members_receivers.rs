@@ -1,7 +1,26 @@
 use ast::{
-    Annotation, Binding, Convention, Expr, Item, SourceFile, Statement, SyntaxNodeKind, TypeBody,
+    Annotation, Binding, Convention, Expr, Item, SourceFile, SpanId, Statement, TypeBody,
     TypeMember, TypePrefixKind,
 };
+
+fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
+    let span = file.span_table.get(span);
+    (span.start(), span.extract(&file.text))
+}
+fn assert_declares(file: &SourceFile, name: &str, offset: usize) {
+    assert!(
+        file.items
+            .iter()
+            .any(|item| matches!(&item.value, Item::Binding(binding)
+        if written(file, binding.name.span_id) == (offset, name)))
+    );
+}
+fn type_name(file: &SourceFile) -> &str {
+    let Item::Type(declaration) = &file.items[0].value else {
+        panic!("type declaration");
+    };
+    &declaration.name.value
+}
 
 fn binding(file: &SourceFile, index: usize) -> &Binding {
     let Item::Binding(binding) = &file.items[index].value else {
@@ -104,26 +123,29 @@ fn type_prefix_and_parameter_keywords_have_distinct_query_roles_and_owners() {
     assert!(field.parameters.is_none());
     let keyword = own_type(field).keyword.span_id;
     assert_eq!(file.span_table.get(keyword).extract(source), "mut");
-    let hit = file.node_at_offset(source.find("mut").unwrap()).unwrap();
-    assert!(matches!(
-        hit.node.kind,
-        SyntaxNodeKind::TypePrefixKeyword(_)
-    ));
-    let owners: Vec<_> = hit.declarations.iter().map(|owner| owner.name).collect();
-    assert_eq!(owners, ["Thing", "field"]);
-    for (word, expected) in [("ref Byte", Convention::Ref), ("mut Byte", Convention::Mut)] {
-        let hit = file.node_at_offset(source.find(word).unwrap()).unwrap();
-        let SyntaxNodeKind::Convention(convention) = hit.node.kind else {
-            panic!("written parameter convention: {hit:?}");
-        };
-        assert_eq!(convention.value, expected);
-        assert!(
-            hit.ancestors
-                .iter()
-                .any(|node| { matches!(node.kind, SyntaxNodeKind::Parameter(_)) })
+    assert_eq!(
+        written(&file, keyword),
+        (source.find("mut").unwrap(), "mut")
+    );
+    assert_eq!([type_name(&file), &field.name.value], ["Thing", "field"]);
+    let method = declarations[1];
+    assert_eq!([type_name(&file), &method.name.value], ["Thing", "method"]);
+    let parameters = &method.parameters.as_ref().unwrap().value;
+    for (index, (parameter, word, expected)) in [
+        ("self ", "ref", Convention::Ref),
+        ("value ", "mut", Convention::Mut),
+        ("moved ", "mut", Convention::Mut),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let convention = parameters[index].value.convention.as_ref().unwrap();
+        let keyword = &convention.value.keyword;
+        assert_eq!(keyword.value, expected);
+        assert_eq!(
+            written(&file, keyword.span_id),
+            (source.find(parameter).unwrap() + parameter.len(), word)
         );
-        let owners: Vec<_> = hit.declarations.iter().map(|owner| owner.name).collect();
-        assert_eq!(owners, ["Thing", "method"]);
     }
     assert!(binding(&file, 1).annotation.is_some());
     assert!(declarations[1].annotation.is_some());
@@ -286,14 +308,7 @@ fn malformed_and_deferred_conventions_are_diagnosed_without_losing_later_source(
         let output = parser::parse(&source).expect(&source);
         assert!(output.has_errors(), "{source}");
         assert!(parser::parse_strict(&source).is_err(), "{source}");
-        let hit = output
-            .file
-            .node_at_offset(source.find("later").unwrap())
-            .unwrap();
-        assert!(
-            matches!(hit.node.kind, SyntaxNodeKind::Name("later")),
-            "{source}"
-        );
+        assert_declares(&output.file, "later", source.find("later").unwrap());
     }
 }
 
@@ -424,7 +439,15 @@ fn bare_constraints_do_not_reclassify_ordinary_boolean_expression_statements() {
             Expr::Binary { ref operator, .. } if operator.value == ast::BinaryOperator::And
         ));
     }
-    let names: Vec<_> = file.declaration_outline().map(|entry| entry.name).collect();
+    let names: Vec<_> = file
+        .items
+        .iter()
+        .filter_map(|item| match &item.value {
+            Item::Binding(binding) => Some(binding.name.value.as_str()),
+            Item::Type(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect();
     assert_eq!(names, ["main"]);
 }
 
@@ -433,13 +456,14 @@ fn missing_owned_annotations_keep_eof_and_inline_member_boundaries() {
     let source = "Thing has\n    field mut\n        -- hé 🦀\n        ";
     let output = parser::parse(source).unwrap();
     assert!(output.has_errors());
-    let hit = output.file.node_at_offset(source.len()).unwrap();
-    assert!(matches!(
-        hit.node.kind,
-        SyntaxNodeKind::Expression(expression) if expression.value == Expr::Missing
-    ));
-    assert_eq!(hit.node.span.start(), source.len());
-    assert_eq!(hit.declarations.last().unwrap().name, "field");
+    let field = members(&output.file, 0)[0];
+    assert_eq!(field.name.value, "field");
+    let target = &own_type(field).target;
+    assert_eq!(target.value, Expr::Missing);
+    assert_eq!(
+        output.file.span_table.get(target.span_id).to_range(),
+        source.len()..source.len()
+    );
     let source = "Thing has field mut, next Int\nlater := 2\n";
     let output = parser::parse(source).unwrap();
     assert!(output.has_errors());
@@ -469,15 +493,10 @@ later := 2
         Expr::Call { .. }
     ));
     assert_eq!(fields[2].name.value, "next");
-    let hit = output
-        .file
-        .node_at_offset(source.find("mut").unwrap())
-        .unwrap();
-    assert!(matches!(
-        hit.node.kind,
-        SyntaxNodeKind::TypePrefixKeyword(_)
-    ));
-    assert_eq!(hit.declarations.last().unwrap().name, "field");
+    assert_eq!(
+        written(&output.file, own_type(fields[1]).keyword.span_id),
+        (source.find("mut").unwrap(), "mut")
+    );
 }
 
 #[test]
@@ -512,15 +531,24 @@ later := 1
             .iter()
             .any(|entry| matches!(entry.value, TypeMember::Error))
     );
-    let hit = output
-        .file
-        .node_at_offset(source.find("mut").unwrap())
+    let field = entries
+        .iter()
+        .find_map(|entry| match &entry.value {
+            TypeMember::Binding(binding) if binding.name.value == "field" => Some(binding),
+            _ => None,
+        })
         .unwrap();
-    assert!(matches!(
-        hit.node.kind,
-        SyntaxNodeKind::TypePrefixKeyword(_)
-    ));
-    assert_eq!(hit.declarations.last().unwrap().name, "field");
+    let Annotation::Expression(annotation) = &field.annotation.as_ref().unwrap().value else {
+        panic!("written type annotation");
+    };
+    let Expr::PrefixedType(prefix) = &annotation.value else {
+        panic!("written type prefix");
+    };
+    assert_eq!(prefix.keyword.value, TypePrefixKind::Mut);
+    assert_eq!(
+        written(&output.file, prefix.keyword.span_id),
+        (source.find("mut").unwrap(), "mut")
+    );
     assert_eq!(binding(&output.file, 1).name.value, "later");
 }
 
@@ -540,9 +568,18 @@ fn balanced_parameter_conventions_are_not_recovered_as_owned_fields() {
     ] {
         let file = parser::parse_strict(source).expect(source);
         assert_eq!(file.items.len(), 1);
-        for (offset, _) in source.match_indices("mut") {
-            let hit = file.node_at_offset(offset).unwrap();
-            assert!(matches!(hit.node.kind, SyntaxNodeKind::Convention(_)));
-        }
+        let bindings = match &file.items[0].value {
+            Item::Binding(binding) => vec![binding.as_ref()],
+            _ => members(&file, 0),
+        };
+        let keywords: Vec<_> = bindings
+            .iter()
+            .flat_map(|binding| &binding.parameters.as_ref().unwrap().value)
+            .map(|parameter| {
+                let convention = parameter.value.convention.as_ref().unwrap();
+                written(&file, convention.value.keyword.span_id)
+            })
+            .collect();
+        assert_eq!(keywords, source.match_indices("mut").collect::<Vec<_>>());
     }
 }

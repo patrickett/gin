@@ -8,7 +8,7 @@
 //!
 //! Diagnostics are constructed via the builder pattern, e.g.:
 //! ```ignore
-//! Diagnostic::new(SymbolCode::Unknown, "unknown symbol `Foo`")
+//! Diagnostic::new(SourceCheckCode::Type, "unknown symbol `Foo`")
 //!     .with_arg("name", "Foo")
 //!     .with_help("add an import for `Foo`")
 //!     .at_span_id(span_id, &span_table)
@@ -208,7 +208,7 @@ impl Diagnostic {
 
     /// Attach a structured key-value pair for IDE quickfix extraction.
     ///
-    /// Example: `Diagnostic::new(SymbolCode::Unknown, …).with_arg("name", "Foo")`
+    /// Example: `Diagnostic::new(SourceCheckCode::Type, …).with_arg("name", "Foo")`
     /// allows the LSP handler to do `diag.arg("name") → Some("Foo")` in O(1).
     pub fn with_arg(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.details_mut().args.push((key.into(), value.into()));

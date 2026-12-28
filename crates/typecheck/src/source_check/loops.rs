@@ -36,9 +36,7 @@ pub(super) struct Frame<'a> {
 
 struct FramedOwner {
     id: usize,
-    live: bool,
-    moved: Vec<u32>,
-    drained: bool,
+    owed: obligation::Obligation,
 }
 
 #[derive(Default)]
@@ -54,7 +52,7 @@ pub(super) struct Iteration<'a> {
     names: state::Names<'a>,
     inventory: Vec<FramedOwner>,
     /// Existing owners in this element's subtree, not unrelated captured obligations.
-    current: Vec<bool>,
+    current: holding::Held,
     owners_before: usize,
     values_before: usize,
 }
@@ -73,7 +71,7 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Type);
         }
         if let LoopExpression::While { .. } = loop_expression {
-            self.while_loop(expression, loop_expression)?;
+            self.while_loop(loop_expression)?;
             values.push(self.proof.returned_value.take().unwrap_or_else(Value::unit));
             return Ok(());
         }
@@ -88,20 +86,10 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Unsupported);
         };
         if !visited {
-            self.loop_syntax(expression, loop_expression)?;
             let exits = matches!(&iterable.value, Expr::Range { .. });
             let branches = self.loop_exit_free(body, exits)?;
-            if let Expr::Range {
-                start,
-                to_keyword,
-                end,
-            } = &iterable.value
-            {
+            if let Expr::Range { start, end, .. } = &iterable.value {
                 // A count that is not known cannot be unrolled: the body is checked once.
-                self.span(iterable.span_id)?;
-                self.child(iterable.span_id, start.span_id)?;
-                self.child(iterable.span_id, end.span_id)?;
-                self.keyword(*to_keyword, "to")?;
                 self.charge(3)?;
                 let binder = self.name(binder)?;
                 // With an invariant the bounds are related to their operands (`k - 1` to `k`), so
@@ -168,31 +156,20 @@ impl<'a> Checker<'a> {
     ///
     /// A condition that cannot hold at the head cannot hold on entry either, because the head
     /// state spans the entry state, so the loop never runs and the state is the entry state.
-    fn while_loop(
-        &mut self,
-        expression: &'a Expression,
-        loop_expression: &'a LoopExpression,
-    ) -> Result<()> {
+    fn while_loop(&mut self, loop_expression: &'a LoopExpression) -> Result<()> {
         let LoopExpression::While {
-            while_keyword,
             condition,
             invariant,
-            do_keyword,
+
             body,
+            ..
         } = loop_expression
         else {
             return Err(SourceCheckError::Unsupported);
         };
         let (connective, leaves) =
             guards::conditions(condition).ok_or(SourceCheckError::Unsupported)?;
-        self.keyword(*while_keyword, "while")?;
-        self.keyword(*do_keyword, "do")?;
-        self.child(expression.span_id, *while_keyword)?;
-        self.child(expression.span_id, condition.span_id)?;
-        self.child(expression.span_id, *do_keyword)?;
-        self.child(expression.span_id, body.span_id)?;
         self.condition_syntax(condition)?;
-        self.invariant_syntax(expression, invariant.as_ref())?;
         let names: Vec<&str> = self.proof.names.iter().map(|(name, _)| *name).collect();
         let invariant = self.invariant_relations(invariant.as_ref(), &names)?;
         let scan = self.loop_scan(body, true)?;
@@ -271,12 +248,7 @@ impl<'a> Checker<'a> {
         // The head: what holds before the condition is assumed, and what the loop ends in.
         // The operands already have their identities, so facts about them survive its restore.
         let owners_before = self.proof.owners.len();
-        let owners: Vec<(bool, usize, bool)> = self
-            .proof
-            .owners
-            .iter()
-            .map(|owner| (owner.live, owner.moved.len(), owner.drained))
-            .collect();
+        let owners = self.obligations();
         self.charge(owners.len())?;
         let head = self.validation_state()?;
         let head_assignable = self.proof.assignable.clone();
@@ -353,20 +325,6 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// The invariant's syntax joins the loop's: its keyword and condition are children of it.
-    pub(super) fn invariant_syntax(
-        &mut self,
-        loop_expression: &'a Expression,
-        invariant: Option<&'a ast::LoopInvariant>,
-    ) -> Result<()> {
-        if let Some(invariant) = invariant {
-            self.keyword(invariant.where_keyword, "where")?;
-            self.child(loop_expression.span_id, invariant.where_keyword)?;
-            self.child(loop_expression.span_id, invariant.condition.span_id)?;
-        }
-        Ok(())
-    }
-
     /// The name now stands for `value`: a loop's counter for the next pass.
     fn rebind(&mut self, name: &'a str, value: Value) -> Result<()> {
         let position = self
@@ -398,7 +356,6 @@ impl<'a> Checker<'a> {
             self.charge(2)?;
             match &expression.value {
                 Expr::Group(inner) => {
-                    self.group_syntax(expression, inner)?;
                     pending.push(inner);
                 }
                 Expr::Binary {
@@ -406,10 +363,6 @@ impl<'a> Checker<'a> {
                     operator,
                     right,
                 } if operator.value == BinaryOperator::And => {
-                    self.child(expression.span_id, left.span_id)?;
-                    self.child(expression.span_id, operator.span_id)?;
-                    self.child(expression.span_id, right.span_id)?;
-                    self.keyword(operator.span_id, "and")?;
                     pending.extend([right.as_ref(), left.as_ref()]);
                 }
                 Expr::Binary { operator, .. }
@@ -559,12 +512,7 @@ impl<'a> Checker<'a> {
         let guards = self.proof.integer_guards.clone();
         let assignable = self.proof.assignable.clone();
         let owners_before = self.proof.owners.len();
-        let entry: Vec<(bool, usize, bool)> = self
-            .proof
-            .owners
-            .iter()
-            .map(|owner| (owner.live, owner.moved.len(), owner.drained))
-            .collect();
+        let entry = self.obligations();
         self.charge(names.len() + entry.len())?;
 
         // The counter lies between the bounds, and each fact says so for the body only.
@@ -633,6 +581,15 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// What every owner owes now, for a pass of a loop to be held to.
+    pub(super) fn obligations(&self) -> Vec<obligation::Obligation> {
+        self.proof
+            .owners
+            .iter()
+            .map(|owner| owner.owed.clone())
+            .collect()
+    }
+
     /// One pass must leave every outer owner as it found it, or the next pass would use a
     /// value already moved, and must end everything it made itself.
     ///
@@ -643,7 +600,7 @@ impl<'a> Checker<'a> {
     pub(super) fn loop_pass_obligations(
         &mut self,
         names: &[(&'a str, Value)],
-        entry: &[(bool, usize, bool)],
+        entry: &[obligation::Obligation],
         owners_before: usize,
     ) -> Result<()> {
         self.pass_left_empty(names.len())?;
@@ -673,55 +630,47 @@ impl<'a> Checker<'a> {
             }
         }
         self.charge(entry.len() + refilled.len())?;
-        let status = |owner: &aggregates::Owner| (owner.live, owner.moved.len(), owner.drained);
-        let changed = |was: (bool, usize, bool), now: (bool, usize, bool)| {
-            if was.0 && !now.0 {
-                SourceCheckError::UseAfterMove
+        let unchanged = |was: &obligation::Obligation, now: &obligation::Obligation| {
+            if now == was {
+                Ok(())
+            } else if was.live && !now.live {
+                Err(SourceCheckError::UseAfterMove)
             } else {
-                SourceCheckError::Unconsumed
+                Err(SourceCheckError::Unconsumed)
             }
         };
         for &(old, new) in &refilled {
-            let now = status(&self.proof.owners[new]);
-            if now != entry[old] {
-                return Err(changed(entry[old], now));
-            }
+            unchanged(&entry[old], &self.proof.owners[new].owed)?;
         }
         for (index, was) in entry.iter().enumerate() {
-            let now = status(&self.proof.owners[index]);
+            let now = &self.proof.owners[index].owed;
             if refilled.iter().any(|&(_, new)| new == index) {
                 continue;
             }
             if refilled.iter().any(|&(old, _)| old == index) {
-                if now.0 {
+                if now.live {
                     return Err(SourceCheckError::Unconsumed);
                 }
                 continue;
             }
-            if now != *was {
-                return Err(changed(*was, now));
-            }
+            unchanged(was, now)?;
         }
         // ...and end whatever it made itself.
         if (owners_before..self.proof.owners.len()).any(|owner| {
-            self.proof.owners[owner].live && !refilled.iter().any(|&(_, new)| new == owner)
+            self.proof.owners[owner].owed.live && !refilled.iter().any(|&(_, new)| new == owner)
         }) {
             return Err(SourceCheckError::Unconsumed);
         }
         let held: Vec<_> = refilled
             .iter()
-            .map(|&(_, new)| {
-                let owner = &self.proof.owners[new];
-                (owner.live, owner.moved.clone(), owner.drained)
-            })
+            .map(|&(_, new)| self.proof.owners[new].owed.clone())
             .collect();
-        for (&(old, _), (live, moved, drained)) in refilled.iter().zip(held) {
-            let owner = &mut self.proof.owners[old];
-            (owner.live, owner.moved, owner.drained) = (live, moved, drained);
+        for (&(old, _), owed) in refilled.iter().zip(held) {
+            self.proof.owners[old].owed = owed;
         }
         for &(_, new) in &refilled {
             if !refilled.iter().any(|&(old, _)| old == new) {
-                self.proof.owners[new].live = false;
+                self.proof.owners[new].owed.live = false;
             }
         }
         Ok(())
@@ -736,37 +685,18 @@ impl<'a> Checker<'a> {
         (old != new && before.available && now.available && record && linear).then_some((old, new))
     }
 
-    /// Whether each owner is held by one of the first `outer` names, itself or inside one.
-    fn held_by_names(&mut self, outer: usize) -> Result<Vec<bool>> {
-        let mut held = vec![false; self.proof.owners.len()];
-        let mut pending: Vec<usize> = self.proof.names[..outer]
-            .iter()
-            .filter(|(_, value)| value.available)
-            .filter_map(|(_, value)| value.owner)
-            .collect();
-        while let Some(owner) = pending.pop() {
-            self.charge(1)?;
-            if std::mem::replace(&mut held[owner], true) {
-                continue;
-            }
-            self.charge(self.proof.owners[owner].children.len())?;
-            pending.extend(
-                self.proof.owners[owner]
-                    .children
-                    .iter()
-                    .filter_map(|child| child.owner),
-            );
-        }
-        Ok(held)
-    }
-
     /// A pass of a loop whose passes run one after another must end every value it made, but
     /// for one it left in a local declared before the loop, in place of a value it ended.
     fn pass_made_unended(&mut self, outer: usize, owners_before: usize) -> Result<()> {
         self.charge(self.proof.owners.len())?;
-        let held = self.held_by_names(outer)?;
+        let locals = self.proof.names[..outer].iter().map(|(_, value)| value);
+        let held = holding::Holding {
+            owners: &self.proof.owners,
+            through: |_| true,
+        }
+        .reach(locals.filter(|value| value.available), &mut self.remaining)?;
         if (owners_before..self.proof.owners.len())
-            .any(|owner| self.proof.owners[owner].live && !held[owner])
+            .any(|owner| self.proof.owners[owner].owed.live && !held.owner(owner))
         {
             return Err(SourceCheckError::Unconsumed);
         }
@@ -1026,49 +956,6 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    fn loop_syntax(
-        &mut self,
-        expression: &'a Expression,
-        loop_expression: &'a LoopExpression,
-    ) -> Result<()> {
-        let LoopExpression::For {
-            for_keyword,
-            binder,
-            in_keyword,
-            iterable,
-            invariant,
-            do_keyword,
-            body,
-        } = loop_expression
-        else {
-            return Err(SourceCheckError::Unsupported);
-        };
-        self.name(binder)?;
-        for (span, keyword) in [
-            (*for_keyword, "for"),
-            (*in_keyword, "in"),
-            (*do_keyword, "do"),
-        ] {
-            self.keyword(span, keyword)?;
-        }
-        let range = self.range_of(expression.span_id);
-        let mut cursor = range.start;
-        let mut parts = vec![*for_keyword, binder.span_id, *in_keyword, iterable.span_id];
-        if let Some(invariant) = invariant {
-            self.keyword(invariant.where_keyword, "where")?;
-            parts.push(invariant.where_keyword);
-            parts.push(invariant.condition.span_id);
-        }
-        parts.extend([*do_keyword, body.span_id]);
-        for span in parts {
-            self.child(expression.span_id, span)?;
-            let part = self.range_of(span);
-            self.syntax_trivia(part.file, cursor, part.start)?;
-            cursor = part.end;
-        }
-        self.syntax_trivia(range.file, cursor, range.end)
-    }
-
     /// Unit has no element type. Accept only a written no-op, never a binder witness.
     fn loop_empty_body(&mut self, root: &'a Expression) -> Result<()> {
         let mut pending = vec![root];
@@ -1076,14 +963,10 @@ impl<'a> Checker<'a> {
             self.charge(1)?;
             match &body.value {
                 Expr::Group(child) => {
-                    self.group_syntax(body, child)?;
                     pending.push(child);
                 }
-                Expr::Sequence(sequence) if sequence.elements.is_empty() => {
-                    self.sequence_syntax(body, sequence)?;
-                }
+                Expr::Sequence(sequence) if sequence.elements.is_empty() => {}
                 Expr::Block(block) => {
-                    self.block_syntax(body, block)?;
                     self.charge(block.statements.len())?;
                     for statement in &block.statements {
                         let Statement::Expression(child) = &statement.value else {
@@ -1130,7 +1013,7 @@ impl<'a> Checker<'a> {
         exits: bool,
     ) -> Result<()> {
         match &expression.value {
-            Expr::Name(_) | Expr::Literal(_) => {}
+            Expr::Name(_) | Expr::Literal(..) => {}
             Expr::Group(child)
             | Expr::Unary { operand: child, .. }
             | Expr::Cast { value: child, .. } => {
@@ -1324,20 +1207,20 @@ impl<'a> Checker<'a> {
         self.charge(1)?;
         let owner = frame.iterable.owner.ok_or(SourceCheckError::Type)?;
         assert!(frame.next <= frame.count);
-        assert!(!self.proof.owners[owner].drained);
+        assert!(!self.proof.owners[owner].owed.drained);
         if frame.next == frame.count {
-            self.proof.owners[owner].drained = true;
+            self.proof.owners[owner].owed.drained = true;
             self.release(frame.iterable)?;
             values.push(Value::unit());
             return Ok(());
         }
         let child = self.array_child(frame.iterable, frame.next)?;
-        self.charge(self.proof.owners[owner].moved.len() + 1)?;
+        self.charge(self.proof.owners[owner].owed.moved.len() + 1)?;
         assert_eq!(
-            self.proof.owners[owner].moved.last().copied(),
+            self.proof.owners[owner].owed.moved.last().copied(),
             frame.next.checked_sub(1)
         );
-        self.proof.owners[owner].moved.push(frame.next);
+        self.proof.owners[owner].owed.moved.push(frame.next);
         let iteration = self.loop_iteration(frame, child, values.len())?;
         let body = iteration.frame.body;
         pending.push(EvalTask::LoopEnd(Box::new(iteration)));
@@ -1352,7 +1235,11 @@ impl<'a> Checker<'a> {
         values_before: usize,
     ) -> Result<Iteration<'a>> {
         let owners_before = self.proof.owners.len();
-        let current = self.loop_current(child, owners_before)?;
+        let current = holding::Holding {
+            owners: &self.proof.owners,
+            through: |_| true,
+        }
+        .reach([child].iter(), &mut self.remaining)?;
         let inventory = self.loop_inventory(&frame, &current)?;
         self.charge(self.proof.names.len() * 2)?;
         let names = self.proof.names.clone();
@@ -1368,43 +1255,22 @@ impl<'a> Checker<'a> {
         })
     }
 
-    fn loop_current(&mut self, child: Value, count: usize) -> Result<Vec<bool>> {
-        self.charge(count + 1)?;
-        let mut current = vec![false; count];
-        let mut pending: Vec<_> = child.owner.into_iter().collect();
-        while let Some(owner) = pending.pop() {
-            self.charge(1)?;
-            assert!(owner < count);
-            if current[owner] {
-                continue;
-            }
-            current[owner] = true;
-            self.charge(self.proof.owners[owner].children.len())?;
-            pending.extend(
-                self.proof.owners[owner]
-                    .children
-                    .iter()
-                    .filter_map(|child| child.owner),
-            );
-        }
-        Ok(current)
-    }
-
-    fn loop_inventory(&mut self, frame: &Frame<'a>, current: &[bool]) -> Result<Vec<FramedOwner>> {
-        assert_eq!(current.len(), self.proof.owners.len());
+    fn loop_inventory(
+        &mut self,
+        frame: &Frame<'a>,
+        current: &holding::Held,
+    ) -> Result<Vec<FramedOwner>> {
         let root = frame.iterable.owner.ok_or(SourceCheckError::Type)?;
         let mut inventory = Vec::new();
-        for (id, selected) in current.iter().enumerate() {
+        for id in 0..self.proof.owners.len() {
             self.charge(1)?;
-            if id == root || *selected {
+            if id == root || current.owner(id) {
                 continue;
             }
-            self.charge(self.proof.owners[id].moved.len() + 1)?;
+            self.charge(self.proof.owners[id].owed.moved.len() + 1)?;
             inventory.push(FramedOwner {
                 id,
-                live: self.proof.owners[id].live,
-                moved: self.proof.owners[id].moved.clone(),
-                drained: self.proof.owners[id].drained,
+                owed: self.proof.owners[id].owed.clone(),
             });
         }
         Ok(inventory)
@@ -1437,14 +1303,14 @@ impl<'a> Checker<'a> {
 
     fn loop_accounted(&mut self, iteration: &Iteration<'a>) -> Result<()> {
         self.charge(self.proof.owners.len())?;
-        for (owner, current) in iteration.current.iter().enumerate() {
-            if *current && self.proof.owners[owner].live {
+        for owner in iteration.current.owners() {
+            if self.proof.owners[owner].owed.live {
                 return Err(SourceCheckError::Unconsumed);
             }
         }
         if self.proof.owners[iteration.owners_before..]
             .iter()
-            .any(|owner| owner.live)
+            .any(|owner| owner.owed.live)
         {
             return Err(SourceCheckError::Unconsumed);
         }
@@ -1456,7 +1322,7 @@ impl<'a> Checker<'a> {
                 && value.available
                 && value
                     .owner
-                    .is_some_and(|owner| self.proof.owners[owner].live)
+                    .is_some_and(|owner| self.proof.owners[owner].owed.live)
             {
                 return Err(SourceCheckError::Unconsumed);
             }
@@ -1485,12 +1351,9 @@ impl<'a> Checker<'a> {
             }
         }
         for before in &iteration.inventory {
-            self.charge(before.moved.len() + 1)?;
+            self.charge(before.owed.moved.len() + 1)?;
             let after = &self.proof.owners[before.id];
-            if before.live != after.live
-                || before.drained != after.drained
-                || before.moved != after.moved
-            {
+            if before.owed != after.owed {
                 return Err(SourceCheckError::UseAfterMove);
             }
         }
@@ -1686,89 +1549,6 @@ mod tests {
         let client =
             check_module("consumer", &source, &[&library], crate::Limits::default()).unwrap();
         assert_eq!(client.summaries("observe").len(), 2);
-    }
-
-    #[test]
-    fn an_empty_body_node_cannot_hide_nontrivia_written_body_source() {
-        let mut source = parser::parse_strict(concat!(
-            "f():\n",
-            "  for value in () do\n",
-            "    unknown\n",
-            "  return\n",
-        ))
-        .unwrap();
-        let Item::Binding(binding) = &mut source.items[0].value else {
-            unreachable!()
-        };
-        let Expr::Block(block) = &mut binding.value.as_mut().unwrap().expression.value else {
-            unreachable!()
-        };
-        let Statement::Expression(expression) = &mut block.statements[0].value else {
-            unreachable!()
-        };
-        let Expr::Loop(loop_expression) = &mut expression.value else {
-            unreachable!()
-        };
-        let LoopExpression::For { body, .. } = loop_expression.as_mut() else {
-            unreachable!()
-        };
-        let Expr::Block(block) = &mut body.value else {
-            unreachable!()
-        };
-        block.statements.clear();
-        assert_eq!(
-            check_file(&source, crate::Limits::default()),
-            Err(SourceCheckError::Malformed)
-        );
-    }
-
-    #[test]
-    fn loop_blocks_cannot_erase_or_reclassify_written_returns() {
-        let text = format!(
-            "{TOKEN}{}",
-            concat!(
-                "f(values (Token, Token)):\n",
-                "  for value in values do\n",
-                "    consume(value)\n",
-                "    return ()\n",
-                "  return\n",
-            )
-        );
-        for erase in [false, true] {
-            let mut source = parser::parse_strict(&text).unwrap();
-            let Item::Binding(binding) = &mut source.items.last_mut().unwrap().value else {
-                unreachable!()
-            };
-            let Expr::Block(block) = &mut binding.value.as_mut().unwrap().expression.value else {
-                unreachable!()
-            };
-            let Statement::Expression(expression) = &mut block.statements[0].value else {
-                unreachable!()
-            };
-            let Expr::Loop(loop_expression) = &mut expression.value else {
-                unreachable!()
-            };
-            let LoopExpression::For { body, .. } = loop_expression.as_mut() else {
-                unreachable!()
-            };
-            let Expr::Block(block) = &mut body.value else {
-                unreachable!()
-            };
-            if erase {
-                block.statements.pop();
-            } else {
-                let statement = block.statements.last_mut().unwrap();
-                let Statement::Return(returned) = &mut statement.value else {
-                    unreachable!()
-                };
-                statement.value = Statement::Expression(returned.value.take().unwrap());
-            }
-            assert_eq!(
-                check_file(&source, crate::Limits::default()),
-                Err(SourceCheckError::Malformed),
-                "erase={erase}"
-            );
-        }
     }
 
     #[test]

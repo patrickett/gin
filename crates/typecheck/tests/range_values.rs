@@ -137,7 +137,7 @@ fn a_value_is_not_taken_apart_as_a_range() {
         Err(SourceCheckError::Unsupported)
     );
     check(&with(
-        "Pair has\n    a Byte\n    b Byte\nfirst(p Pair) Byte:\n    p is (low, _high)\n    return low",
+        "Pair has\n    a Byte\n    b Byte\nfirst(p Pair) Byte:\n    p is (low: a, _high: b)\n    return low",
     ))
     .unwrap();
 }

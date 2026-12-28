@@ -1,7 +1,26 @@
-use ast::{Annotation, Expr, Item, SourceFile, SyntaxNodeKind};
+use ast::{Annotation, DomainBase, Expr, Item, SourceFile, SyntaxNodeKind};
 
-const CORE_BOX: &str = include_str!("../../test-fixtures/fixtures/box_storage_core_box.gin");
-const MEMORY: &str = include_str!("../../test-fixtures/fixtures/machine_memory_binary_copy.gin");
+const CORE_BOX: &str = include_str!("fixtures/box_storage_core_box.gin");
+const MEMORY: &str = include_str!("fixtures/machine_memory_binary_copy.gin");
+
+/// Names of the bindings and types whose source contains `span`, outermost first.
+fn owners(file: &ast::SourceFile, span: ast::Span) -> Vec<&str> {
+    file.syntax_nodes()
+        .into_iter()
+        .filter(|(node, _)| node.span.start() <= span.start() && span.end() <= node.span.end())
+        .filter_map(|(node, _)| match node.kind {
+            SyntaxNodeKind::Binding(binding) => Some(binding.name.value.as_str()),
+            SyntaxNodeKind::TypeDeclaration(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn assert_written(file: &ast::SourceFile, span: ast::SpanId, text: &str, start: usize) {
+    let span = file.span_table.get(span);
+    assert_eq!(span.extract(&file.text), text);
+    assert_eq!(span.start(), start);
+}
 
 fn original_line<'a>(fixture: &'a str, expected: &str) -> &'a str {
     let line = fixture
@@ -56,14 +75,27 @@ fn original_replace_function_lines_keep_parameter_and_return_annotations() {
         assert_eq!(file.text.as_ref(), source);
         assert_eq!(file.items.len(), 1);
         check_expression_annotations(&file, "Byte");
-        for (offset, _) in source.match_indices("Byte") {
-            let hit = file.node_at_offset(offset).unwrap();
-            assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("Byte")));
-            assert_eq!(hit.declarations.last().unwrap().name, name);
-            assert!(
-                hit.ancestors
-                    .iter()
-                    .any(|node| matches!(node.kind, SyntaxNodeKind::Annotation(_)))
+        let Item::Binding(binding) = &file.items[0].value else {
+            panic!("original function binding");
+        };
+        let annotations = binding
+            .parameters
+            .as_ref()
+            .unwrap()
+            .value
+            .iter()
+            .map(|parameter| parameter.value.annotation.as_ref().unwrap())
+            .chain(binding.annotation.as_ref());
+        let offsets: Vec<_> = source.match_indices("Byte").map(|(at, _)| at).collect();
+        assert_eq!(offsets.len(), 3);
+        for (annotation, offset) in annotations.zip(offsets) {
+            let Annotation::Expression(expression) = &annotation.value else {
+                panic!("named annotation");
+            };
+            assert_written(&file, expression.span_id, "Byte", offset);
+            assert_eq!(
+                owners(&file, file.span_table.get(expression.span_id)),
+                [name]
             );
         }
     }
@@ -104,7 +136,13 @@ fn original_noncanonical_local_line_recovers_a_domain_annotation() {
         file.span_table.get(annotation.span_id).extract(source),
         "is in Byte"
     );
-    let hit = file.node_at_offset(source.find("Byte").unwrap()).unwrap();
-    assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("Byte")));
-    assert_eq!(hit.declarations.last().unwrap().name, "recovered");
+    let DomainBase::Expression(base) = &domain.value.base.value else {
+        panic!("named domain");
+    };
+    assert_eq!(base.value, Expr::Name("Byte".into()));
+    assert_written(&file, base.span_id, "Byte", source.find("Byte").unwrap());
+    assert_eq!(
+        owners(&file, file.span_table.get(base.span_id)),
+        ["recovered"]
+    );
 }

@@ -3597,8 +3597,17 @@
               "type": "SEQ",
               "members": [
                 {
-                  "type": "SYMBOL",
-                  "name": "field_binder"
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "SYMBOL",
+                      "name": "field_binder"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "rest_pattern"
+                    }
+                  ]
                 },
                 {
                   "type": "REPEAT",
@@ -3619,8 +3628,17 @@
                         ]
                       },
                       {
-                        "type": "SYMBOL",
-                        "name": "field_binder"
+                        "type": "CHOICE",
+                        "members": [
+                          {
+                            "type": "SYMBOL",
+                            "name": "field_binder"
+                          },
+                          {
+                            "type": "SYMBOL",
+                            "name": "rest_pattern"
+                          }
+                        ]
                       }
                     ]
                   }
@@ -3658,6 +3676,10 @@
           "value": ")"
         }
       ]
+    },
+    "rest_pattern": {
+      "type": "STRING",
+      "value": "..."
     },
     "bare_binders": {
       "type": "SEQ",
@@ -6646,6 +6668,10 @@
                     {
                       "type": "SYMBOL",
                       "name": "_expression"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "rest_pattern"
                     }
                   ]
                 },
@@ -6677,6 +6703,10 @@
                           {
                             "type": "SYMBOL",
                             "name": "_expression"
+                          },
+                          {
+                            "type": "SYMBOL",
+                            "name": "rest_pattern"
                           }
                         ]
                       }

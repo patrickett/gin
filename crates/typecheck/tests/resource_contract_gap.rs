@@ -38,7 +38,7 @@ fn scalar_record_construction_does_not_currently_require_a_memory_resource() {
 
     let descriptors = check("storage.boundary", DESCRIPTORS, &[]).unwrap();
     let without_acquisition = LIBRARY.replace(
-        "    acquire(bytes) is Extent(base, size)\n",
+        "    acquire(bytes) is Extent(base, size: bytes)\n",
         "    base: 0\n    size: bytes\n",
     );
     assert_ne!(without_acquisition, LIBRARY);

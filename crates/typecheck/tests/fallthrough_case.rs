@@ -79,7 +79,7 @@ Outcome is .Fine or .Failed(Code)
 
 rank(o Outcome) in 0 to 1: when o is
     .Fine then 0
-    .Failed(_) then 1
+    .Failed(...) then 1
 
 ";
 
@@ -100,12 +100,13 @@ fn narrowing_to_the_member_applies_only_inside_the_arm() {
 #[test]
 fn an_arm_that_returns_keeps_its_old_meaning() {
     let source = format!(
-        "{OUTCOME}run(o Outcome) in 0 to 1:\n    when o is .Failed(_)\n        return 1\n    return 0\n"
+        "{OUTCOME}run(o Outcome) in 0 to 1:\n    when o is .Failed(...)\n        return 1\n    return 0\n"
     );
     assert_eq!(check(&source), Ok(()));
     // A guard that returns still needs something after it at the start of a function.
-    let last =
-        format!("{OUTCOME}run(o Outcome) in 0 to 1:\n    when o is .Failed(_)\n        return 1\n");
+    let last = format!(
+        "{OUTCOME}run(o Outcome) in 0 to 1:\n    when o is .Failed(...)\n        return 1\n"
+    );
     assert!(check(&last).is_err());
 }
 

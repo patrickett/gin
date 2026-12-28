@@ -1,8 +1,7 @@
 //! Parenthesized sequence syntax and both positional projections share owned places.
-use ast::{Expr, Expression, Item, SourceFile, Statement};
 use typecheck::{
     CheckedSourceInstanceHead, CheckedSourceModule, Limits, SourceCheckError, SourceType,
-    check_file, check_module,
+    check_module,
 };
 
 const LIBRARY: &str = include_str!("../examples/sequences.gin");
@@ -343,52 +342,4 @@ roundtrip(first Marker, second Marker) (Marker, Marker):
             SourceCheckError::Privacy
         );
     }
-}
-
-fn returned_expression(source: &mut SourceFile) -> &mut Expression {
-    let Item::Binding(binding) = &mut source.items.last_mut().unwrap().value else {
-        panic!("function binding");
-    };
-    let Expr::Block(block) = &mut binding.value.as_mut().unwrap().expression.value else {
-        panic!("return block");
-    };
-    let Statement::Return(returned) = &mut block.statements[0].value else {
-        panic!("return statement");
-    };
-    returned.value.as_mut().expect("return value")
-}
-
-#[test]
-fn manual_asts_cannot_erase_or_reclassify_written_sequence_elements() {
-    let mut erased = parser::parse_strict("f: return (1, 2)\n").unwrap();
-    let Expr::Sequence(sequence) = &mut returned_expression(&mut erased).value else {
-        panic!("sequence");
-    };
-    sequence.elements.clear();
-    sequence.separators.clear();
-    assert_eq!(
-        check_file(&erased, Limits::default()),
-        Err(SourceCheckError::Malformed)
-    );
-
-    let mut grouped = parser::parse_strict("Marker has\nf Marker: return (Marker,)\n").unwrap();
-    let returned = returned_expression(&mut grouped);
-    let Expr::Sequence(sequence) = &returned.value else {
-        panic!("singleton sequence");
-    };
-    returned.value = Expr::Group(Box::new(sequence.elements[0].clone()));
-    assert_eq!(
-        check_file(&grouped, Limits::default()),
-        Err(SourceCheckError::Malformed)
-    );
-
-    let mut reordered = parser::parse_strict("f() ((), ()): return ((), ())\n").unwrap();
-    let Expr::Sequence(sequence) = &mut returned_expression(&mut reordered).value else {
-        panic!("sequence");
-    };
-    sequence.elements.swap(0, 1);
-    assert_eq!(
-        check_file(&reordered, Limits::default()),
-        Err(SourceCheckError::Malformed)
-    );
 }

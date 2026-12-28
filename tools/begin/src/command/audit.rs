@@ -8,11 +8,10 @@ pub fn begin_audit(config: FlaskConfig) {
         let config = config
             .with_workspace_requirements(&root)
             .map_err(|e| e.to_string())?;
-        if config.minimum_version_selection
-            && config
-                .registry_minimum_requirements()
-                .map_err(|e| e.to_string())?
-                .is_empty()
+        if config
+            .registry_minimum_requirements()
+            .map_err(|e| e.to_string())?
+            .is_empty()
         {
             return Ok(());
         }
