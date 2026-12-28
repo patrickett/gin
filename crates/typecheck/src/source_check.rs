@@ -707,6 +707,8 @@ struct Checker<'a> {
     /// The statements among those that call a function.
     called_statements: std::collections::HashSet<SpanId>,
     recording_folds: Vec<CheckedSourceCallee>,
+    /// How each choice of the body being recorded was last recorded (`body::choices`).
+    recording_plans: std::collections::HashMap<(SpanId, usize), body::ChoicePlan>,
     /// Compile-time queries (`#size(T)`, `#alignment(T)`) the checker
     /// settled to one number, by the expression's span, for the recorder to emit as constants.
     query_values: Vec<(SpanId, I256)>,
@@ -852,6 +854,7 @@ impl<'a> Checker<'a> {
             discarded_calls: std::collections::HashSet::new(),
             called_statements: std::collections::HashSet::new(),
             recording_folds: Vec::new(),
+            recording_plans: std::collections::HashMap::new(),
             query_values: Vec::new(),
             target: limits.target.clone(),
             remaining: limits.work_max,

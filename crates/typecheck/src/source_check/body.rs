@@ -12,7 +12,11 @@ use i256::I256;
 use num_traits::ToPrimitive;
 use skipped_arms::Part;
 
+pub(super) use choices::ChoicePlan;
+use choices::{Arm, Leaving, PLAN_PASSES_MAX, Side};
+
 mod chain_records;
+mod choices;
 mod templates;
 
 /// An executable checked body for one function.
@@ -1007,6 +1011,7 @@ impl<'a> Checker<'a> {
         self.recording_decline = None;
         self.recording_at = None;
         self.recording_folds.clear();
+        self.recording_plans.clear();
         self.recording_aliases.clear();
         let mut mutated = Vec::new();
         self.recording_mutated.clear();
@@ -1480,15 +1485,15 @@ impl<'a> Checker<'a> {
                         scope,
                     );
                 }
-                use super::guards::Connective;
-                let (connective, leaves) = super::guards::conditions(&case.condition)?;
-                let mut narrowing = Vec::new();
-                for leaf in &leaves {
-                    narrowing.push(self.record_leaf(leaf, parameter_count, depth, arena, scope)?);
-                }
-                if let [test] = narrowing.as_slice()
-                    && let Some(truth) = Self::recorded_test_truth(test, arena)
-                {
+                let condition = self.record_condition(
+                    &case.condition,
+                    false,
+                    parameter_count,
+                    depth,
+                    arena,
+                    scope,
+                )?;
+                if let Some(truth) = condition.decided(arena) {
                     let branch = if truth {
                         &case.then_branch
                     } else {
@@ -1496,187 +1501,23 @@ impl<'a> Checker<'a> {
                     };
                     return self.record_expr(branch, parameter_count, depth + 1, arena, scope);
                 }
-                // An arm that changes a local of the enclosing body gives it beside its value: the
-                // arms are recorded once to learn which, then again ending in bundles.
-                let tests = self.combine_tests(narrowing.clone(), connective, span, arena)?;
-                // The tests are one comparison (a membership, a chain of plain comparisons
-                // counted), so each arm is a branch of its own.
-                let [choice] = tests.as_slice() else {
-                    return None;
-                };
-                let choice = choice.clone();
-                // A chain tells one side only: `a and b` holding tells both, failing tells neither.
-                let then_truth = connective == Connective::And || leaves.len() == 1;
-                let else_truth = connective == Connective::Or || leaves.len() == 1;
-                let kept = scope.len();
-                let start = arena.len();
-                let saved = (self.conversion_mark(), self.recording_folds.len());
-                let mut changed: Vec<usize> = Vec::new();
-                let mut lead: Option<SourceType> = None;
-                // The type each arm is converted to and the type of the choice, once known: each
-                // arm is then converted inside its own run of nodes, which a branch can hold.
-                let mut joined: Option<(Option<SourceType>, Option<SourceType>, SourceType)> = None;
-                for pass in 0..2 {
-                    // Each value is typed by what the test tells of the numbers it compares.
-                    let then_start = arena.len() as u32;
-                    let mut inside = scope.clone();
-                    if then_truth {
-                        for (leaf, test) in leaves.iter().zip(&narrowing) {
-                            self.narrow_by_test(
-                                leaf,
-                                test,
-                                true,
-                                parameter_count,
-                                arena,
-                                &mut inside,
-                            );
-                        }
-                    }
-                    let narrowed = inside.clone();
-                    let mut then_branch = self.record_expr(
-                        &case.then_branch,
-                        parameter_count,
-                        depth + 1,
-                        arena,
-                        &mut inside,
-                    )?;
-                    let mut found: Vec<usize> =
-                        (0..kept).filter(|&i| inside[i] != narrowed[i]).collect();
-                    if let Some(ty) = lead {
-                        then_branch = self.lead_to(then_branch, ty, span, arena)?;
-                        then_branch = self.arm_bundle(
-                            Some(then_branch),
-                            &changed,
-                            &inside,
-                            &narrowed,
-                            scope,
-                            span,
-                            arena,
-                        )?;
-                        self.bundle_lead_as(then_branch, ty, arena)?;
-                    }
-                    if let Some((Some(to), _, _)) = joined {
-                        then_branch = self.arm_as(then_branch, to, span, arena)?;
-                    }
-                    let else_start = arena.len() as u32;
-                    let mut inside = scope.clone();
-                    if else_truth {
-                        for (leaf, test) in leaves.iter().zip(&narrowing) {
-                            self.narrow_by_test(
-                                leaf,
-                                test,
-                                false,
-                                parameter_count,
-                                arena,
-                                &mut inside,
-                            );
-                        }
-                    }
-                    let narrowed = inside.clone();
-                    let mut else_branch = self.record_expr(
-                        &case.else_branch,
-                        parameter_count,
-                        depth + 1,
-                        arena,
-                        &mut inside,
-                    )?;
-                    found.extend((0..kept).filter(|&i| inside[i] != narrowed[i]));
-                    found.sort_unstable();
-                    found.dedup();
-                    if let Some(ty) = lead {
-                        else_branch = self.lead_to(else_branch, ty, span, arena)?;
-                        else_branch = self.arm_bundle(
-                            Some(else_branch),
-                            &changed,
-                            &inside,
-                            &narrowed,
-                            scope,
-                            span,
-                            arena,
-                        )?;
-                        self.bundle_lead_as(else_branch, ty, arena)?;
-                    }
-                    if let Some((_, Some(to), _)) = joined {
-                        else_branch = self.arm_as(else_branch, to, span, arena)?;
-                    }
-                    if found != changed {
-                        if pass == 1 {
-                            return None;
-                        }
-                        // The value's type both arms are widened to: one type, or a joined range.
-                        let arms = || [then_branch, else_branch].into_iter();
-                        lead = Some(
-                            join(arena, arms())
-                                .or_else(|| self.sum_of(arena, arms()))
-                                .or_else(|| self.sum_of_generic(arena, arms()))?,
-                        );
-                        arena.truncate(start);
-                        self.rewind_conversions(saved.0);
-                        self.recording_folds.truncate(saved.1);
-                        changed = found;
-                        continue;
-                    }
-                    // One comparison owns its arms.
-                    let region = SelectRegion {
-                        then_start,
-                        else_start,
-                        exclusive: true,
-                    };
-                    let chosen = if let Some((_, _, ty)) = joined {
-                        self.build_select(
-                            &choice,
-                            then_branch,
-                            else_branch,
-                            ty,
-                            span,
-                            Some(region),
-                            arena,
-                        )?
-                    } else if lead.is_none() {
-                        let arms = self.join_arms(then_branch, else_branch, span, arena, true)?;
-                        // The `then` arm converted after the `else` arm is not its own run of
-                        // nodes: the arms are recorded again, each converting itself.
-                        if arms.then_to.is_some() && pass == 0 {
-                            joined = Some((arms.then_to, arms.other_to, arms.ty));
-                            arena.truncate(start);
-                            self.rewind_conversions(saved.0);
-                            self.recording_folds.truncate(saved.1);
-                            continue;
-                        }
-                        self.build_select(
-                            &choice,
-                            arms.then,
-                            arms.other,
-                            arms.ty,
-                            span,
-                            Some(region),
-                            arena,
-                        )?
-                    } else {
-                        self.select_node(
-                            &choice,
-                            then_branch,
-                            else_branch,
-                            span,
-                            Some(region),
-                            arena,
-                        )?
-                    };
-                    if changed.is_empty() {
-                        return Some(chosen);
-                    }
-                    self.unpack_changed(&changed, 1, chosen, scope, span, arena)?;
-                    return Some(push(
-                        arena,
-                        span,
-                        lead?,
-                        CheckedSourceBodyKind::Part {
-                            bundle: chosen,
-                            index: 0,
-                        },
-                    ));
-                }
-                None
+                let sides = [(true, &case.then_branch), (false, &case.else_branch)].map(
+                    |(holds, value)| Side {
+                        arm: Arm::Value(value),
+                        facts: condition.told(holds),
+                        holds,
+                        member: None,
+                    },
+                );
+                self.record_choice(
+                    (span, 0),
+                    &condition.test,
+                    sides,
+                    parameter_count,
+                    depth,
+                    arena,
+                    scope,
+                )
             }
             Expr::Member { base, name }
                 if matches!(&base.value, Expr::Name(union)
@@ -1830,6 +1671,37 @@ impl<'a> Checker<'a> {
                     ty,
                     CheckedSourceBodyKind::RepeatArray { element, count },
                 ))
+            }
+            Expr::Array(array)
+                if array.length.is_none()
+                    && !array.labels.is_empty()
+                    && array.labels.iter().all(Option::is_some) =>
+            {
+                let ty = self.info_of(span)?.result;
+                let SourceType::Aggregate { id } = ty else {
+                    return None;
+                };
+                let schema = self.module.instances[id as usize].schema();
+                let fields = &self.module.layouts[schema].schema.fields;
+                let given = array
+                    .labels
+                    .iter()
+                    .flatten()
+                    .zip(&array.elements)
+                    .map(|(label, value)| {
+                        let index = fields.iter().position(|field| field.name == label.value)?;
+                        Some((index, value))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                self.record_fields(
+                    expression,
+                    (schema, ty),
+                    &given,
+                    parameter_count,
+                    depth,
+                    arena,
+                    scope,
+                )
             }
             // `[a, b, c]`: each element converted to the element type the checker settled.
             Expr::Array(array)
@@ -3880,8 +3752,7 @@ impl<'a> Checker<'a> {
         if names.len() != arguments.value.len() {
             return None;
         }
-        // Fields are named, so values are recorded in written order and placed by name.
-        let mut fields: Vec<Option<u32>> = vec![None; names.len()];
+        let mut given = Vec::with_capacity(names.len());
         for (position, argument) in arguments.value.iter().enumerate() {
             let (field, value) = match &argument.value {
                 Argument::Named { name, value } => (name.value.as_str(), value),
@@ -3903,9 +3774,38 @@ impl<'a> Checker<'a> {
                 },
             };
             let index = names.iter().position(|candidate| candidate == field)?;
+            given.push((index, value));
+        }
+        self.record_fields(
+            expression,
+            (schema, ty),
+            &given,
+            parameter_count,
+            depth,
+            arena,
+            scope,
+        )
+    }
+
+    /// The record `ty` of `given`, each a field and its value: recorded in the order written and
+    /// placed by field.
+    #[allow(clippy::too_many_arguments)]
+    fn record_fields(
+        &mut self,
+        expression: &'a Expression,
+        (schema, ty): (usize, SourceType),
+        given: &[(usize, &'a Expression)],
+        parameter_count: usize,
+        depth: usize,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &mut Scope<'a>,
+    ) -> Option<u32> {
+        let types = self.written_field_types(ty, schema)?;
+        let mut fields: Vec<Option<u32>> = vec![None; types.len()];
+        for &(index, value) in given {
             let id = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
             let field = &self.module.layouts[schema].schema.fields[index];
-            let (declared, borrow) = (field.ty, field.borrow);
+            let (declared, borrow) = (types[index], field.borrow);
             let held = field.holds_address();
             if borrow.is_some() {
                 self.lend_static(value, id, arena, scope)?;
@@ -4274,6 +4174,56 @@ impl<'a> Checker<'a> {
             }
             return None;
         }
+        let span = expression.span_id;
+        let start = self.rewind_point(arena);
+        let mut plan = self.kept_plan((span, 0), scope.len());
+        for _ in 0..PLAN_PASSES_MAX {
+            let mut leaving = Leaving {
+                plan: &plan,
+                outer: scope.clone(),
+                found: Vec::new(),
+                values: Vec::new(),
+            };
+            let chosen = self.record_match_pass(
+                expression,
+                case,
+                subject,
+                &mut leaving,
+                parameter_count,
+                depth,
+                arena,
+                &mut scope.clone(),
+            );
+            let (found, values) = (leaving.found, leaving.values);
+            // What the arms change may be all that kept this pass from being recorded.
+            let wanted = self.plan_of(found, &values, arena)?;
+            if wanted != plan {
+                self.rewind_to(&start, arena);
+                plan = wanted;
+                continue;
+            }
+            let value =
+                self.unpack_choice(&plan.changed, plan.lead, chosen?, scope, span, arena)?;
+            self.recording_plans.insert((span, 0), plan);
+            return Some(value);
+        }
+        None
+    }
+
+    /// The arms of a case over `subject`, each left as the plan of `leaving` says.
+    #[allow(clippy::too_many_arguments)]
+    fn record_match_pass(
+        &mut self,
+        expression: &'a Expression,
+        case: &'a MatchExpression,
+        subject: u32,
+        leaving: &mut Leaving<'a, '_>,
+        parameter_count: usize,
+        depth: usize,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &mut Scope<'a>,
+    ) -> Option<u32> {
+        let span = expression.span_id;
         let known = match &arena[subject as usize].kind {
             CheckedSourceBodyKind::Construct { schema, .. } => Some(*schema),
             _ => None,
@@ -4294,9 +4244,6 @@ impl<'a> Checker<'a> {
         // body is a match over that payload, at the place of the first.
         let mut groups: Vec<(u32, NestedGroup)> = Vec::new();
         let mut group_places: Vec<(usize, usize)> = Vec::new();
-        // An arm runs only when its member is the subject's, so what it assigns to an outer
-        // local would be recorded as if every path did. Such an arm is left unrecorded.
-        let outer = scope.clone();
         // Guarded arms waiting for the unguarded arm of the same member (and inner members) that
         // ends them: each becomes a choice, its guard's test picking its body over the rest.
         // They must be adjacent to it, so the nodes of each choice's branches are its own.
@@ -4366,9 +4313,7 @@ impl<'a> Checker<'a> {
                 let body =
                     self.record_expr(&arm.value.body, parameter_count, depth + 1, arena, scope)?;
                 scope.truncate(locals);
-                if *scope != outer {
-                    return None;
-                }
+                let body = self.leave_arm(body, leaving, scope, span, arena)?;
                 // The arms that split the numbers become one arm, at the place of the first.
                 if number_arms.is_empty() {
                     starts.push(arm_start);
@@ -4422,9 +4367,7 @@ impl<'a> Checker<'a> {
                         arena,
                         scope,
                     )?;
-                    if *scope != outer {
-                        return None;
-                    }
+                    let body = self.leave_arm(body, leaving, scope, span, arena)?;
                     starts.push(start);
                     arms.push(CheckedSourceMatchArm {
                         schema,
@@ -4461,9 +4404,7 @@ impl<'a> Checker<'a> {
                 }
                 let body =
                     self.record_expr(&arm.value.body, parameter_count, depth + 1, arena, scope)?;
-                if *scope != outer {
-                    return None;
-                }
+                let body = self.leave_arm(body, leaving, scope, span, arena)?;
                 starts.push(arm_start);
                 arms.push(CheckedSourceMatchArm {
                     schema,
@@ -4514,9 +4455,7 @@ impl<'a> Checker<'a> {
                         scope,
                     )?;
                     scope.truncate(locals);
-                    if *scope != outer {
-                        return None;
-                    }
+                    let body = self.leave_arm(body, leaving, scope, span, arena)?;
                     starts.push(start);
                     arms.push(CheckedSourceMatchArm {
                         schema,
@@ -4606,7 +4545,7 @@ impl<'a> Checker<'a> {
                         depth,
                         arena,
                         scope,
-                        &outer,
+                        leaving,
                     )?;
                     pending.push(entry);
                     scope.truncate(locals);
@@ -4615,9 +4554,7 @@ impl<'a> Checker<'a> {
                 let mut body =
                     self.record_expr(&arm.value.body, parameter_count, depth + 1, arena, scope)?;
                 scope.truncate(locals);
-                if *scope != outer {
-                    return None;
-                }
+                body = self.leave_arm(body, leaving, scope, span, arena)?;
                 body = self.close_guards(&mut pending, body, expression.span_id, arena)?;
                 let at = match groups
                     .iter()
@@ -4653,7 +4590,7 @@ impl<'a> Checker<'a> {
                     depth,
                     arena,
                     scope,
-                    &outer,
+                    leaving,
                 )?;
                 pending.push(entry);
                 scope.truncate(locals);
@@ -4662,9 +4599,7 @@ impl<'a> Checker<'a> {
             let mut body =
                 self.record_expr(&arm.value.body, parameter_count, depth + 1, arena, scope)?;
             scope.truncate(locals);
-            if *scope != outer {
-                return None;
-            }
+            body = self.leave_arm(body, leaving, scope, span, arena)?;
             body = self.close_guards(&mut pending, body, expression.span_id, arena)?;
             starts.push(arm_start);
             arms.push(CheckedSourceMatchArm {
@@ -4876,25 +4811,34 @@ impl<'a> Checker<'a> {
         depth: usize,
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
-        outer: &Scope<'a>,
+        leaving: &mut Leaving<'a, '_>,
     ) -> Option<((u32, Vec<(usize, &'a str)>), ExitTest, u32, SelectRegion)> {
-        let (_, leaves) = super::guards::conditions(&guard.condition)?;
-        let [leaf] = leaves[..] else {
-            return None;
-        };
-        let test = self.record_leaf(&leaf, parameter_count, depth, arena, scope)?;
-        let choice = self.single_comparison(&test, guard.condition.span_id, arena)?;
+        let recorded = self.record_condition(
+            &guard.condition,
+            false,
+            parameter_count,
+            depth,
+            arena,
+            scope,
+        )?;
         let then_start = arena.len() as u32;
         let mut inside = scope.clone();
-        self.narrow_by_test(&leaf, &test, true, parameter_count, arena, &mut inside);
-        let value = self.record_expr(body, parameter_count, depth + 1, arena, &mut inside)?;
-        if inside[..outer.len()] != outer[..] {
-            return None;
+        for (leaf, test) in recorded.told(true) {
+            self.narrow_by_test(leaf, test, true, parameter_count, arena, &mut inside);
         }
+        let narrowed = inside.clone();
+        let value = self.record_expr(body, parameter_count, depth + 1, arena, &mut inside)?;
+        // A local only narrowed here is as the guard left it.
+        for at in 0..scope.len() {
+            if inside[at] == narrowed[at] {
+                inside.set_node(at, scope[at].1);
+            }
+        }
+        let value = self.leave_arm(value, leaving, &mut inside, guard.condition.span_id, arena)?;
         let else_start = arena.len() as u32;
         Some((
             key,
-            choice,
+            recorded.test,
             value,
             SelectRegion {
                 then_start,
@@ -5597,82 +5541,26 @@ impl<'a> Checker<'a> {
         let MatchPattern::Variant(pattern) = &test.pattern.value else {
             return None;
         };
-        let subject = self.record_expr(&test.subject, parameter_count, depth + 1, arena, scope)?;
-        let subject_ty = arena[subject as usize].ty;
-        let schema = self.recorded_pattern(subject_ty, &pattern.constructor.value)?;
-        let mut members = Vec::new();
-        for variant in self.recorded_variants(subject_ty) {
-            let SourceType::Aggregate { id } = variant else {
-                return None;
-            };
-            members.push(self.module.instances[id as usize].schema());
-        }
-        if members.is_empty() {
-            members.push(schema);
-        }
-        let known = match &arena[subject as usize].kind {
-            CheckedSourceBodyKind::Construct { schema, .. } => Some(*schema as usize),
-            _ => None,
-        };
-        // The branch taken where the member is the pattern's, and where it is not.
+        let (choice, member) =
+            self.record_member_test(&test.subject, pattern, parameter_count, depth, arena, scope)?;
         let (on_member, off_member) = if negated {
             (&case.else_branch, &case.then_branch)
         } else {
             (&case.then_branch, &case.else_branch)
         };
-        let locals = scope.len();
-        let before = scope.clone();
-        let member_start = arena.len() as u32;
-        if !negated {
-            self.bind_fields(subject, schema, pattern.fields.as_ref(), arena, scope)?;
-        }
-        let member_value = self.record_expr(on_member, parameter_count, depth + 1, arena, scope)?;
-        scope.truncate(locals);
-        // An arm that changes a local of the enclosing body (a `mut` receiver or argument it
-        // lends) would need that local selected between the arms; it is declined, not dropped.
-        if known == Some(schema) {
-            return Some(member_value);
-        }
-        if self.arm_changed_mut(&before, scope) {
-            return None;
-        }
-        let other_start = arena.len() as u32;
-        let other_value = self.record_expr(off_member, parameter_count, depth + 1, arena, scope)?;
-        if known.is_some() {
-            return Some(other_value);
-        }
-        if self.arm_changed_mut(&before, scope) {
-            return None;
-        }
-        let (cases, named) = self.split_members(subject_ty, schema, Some(pattern), &members)?;
-        let arms: Vec<CheckedSourceMatchArm> = cases
-            .into_iter()
-            .map(|(layout, case)| CheckedSourceMatchArm {
-                schema: layout,
-                case,
-                body: if case == named {
-                    member_value
-                } else {
-                    other_value
-                },
-            })
-            .collect();
-        let bodies = || [member_value, other_value].into_iter();
-        let ty = join(arena, bodies()).or_else(|| self.sum_of(arena, bodies()))?;
-        Some(push(
+        self.record_member_choice(
+            (span, 0),
+            &choice,
+            [
+                (Arm::Value(on_member), (!negated).then_some(member)),
+                (Arm::Value(off_member), None),
+            ],
+            member,
+            parameter_count,
+            depth,
             arena,
-            span,
-            ty,
-            CheckedSourceBodyKind::Match {
-                subject,
-                arms,
-                region: Some(MatchRegion {
-                    member_body: member_value,
-                    member_start,
-                    other_start,
-                }),
-            },
-        ))
+            scope,
+        )
     }
 
     /// The recorded comparison for a relation, and whether it is the negation of it: a recorded
@@ -6398,17 +6286,9 @@ impl<'a> Checker<'a> {
         };
         let exit = match test {
             Test::Condition(condition) => {
-                let (connective, leaves) = super::guards::conditions(condition)?;
-                let mut tests = Vec::new();
-                for (at, leaf) in leaves.iter().enumerate() {
-                    let before = self.conversions_recorded;
-                    tests.push(self.record_leaf(leaf, parameter_count, depth, arena, scope)?);
-                    self.recorded_arm((condition.span_id, at, Part::Operands), before);
-                }
-                let [test] = &self.combine_tests(tests, connective, span, arena)?[..] else {
-                    return None;
-                };
-                (test.clone(), None)
+                let condition =
+                    self.record_condition(condition, true, parameter_count, depth, arena, scope)?;
+                (condition.test, None)
             }
             Test::Pattern(when) => {
                 if when.else_branch.is_some() {
@@ -6533,120 +6413,6 @@ impl<'a> Checker<'a> {
         false
     }
 
-    /// `when c then ... return a` followed by `rest`, which ends in a return of its own: the
-    /// body is `a` when the comparison holds and what `rest` returns when it does not, so the
-    /// recorded value is a `Select`, folded when the comparison is decided. Both arms run (the
-    /// recorder has no lazy arms yet), which is only sound because the arms are pure; a lowering
-    /// that cannot prove that refuses the body.
-    #[allow(clippy::too_many_arguments)]
-    /// The tests of a guard as one comparison of a count: each test is 1 where it holds and 0 where
-    /// it does not (a choice between two numbers), and the guard holds when every one is 1 (`and`)
-    /// or one is (`or`). A guard of one plain comparison is left as it is. With a single test an
-    /// arm can be put in a branch of its own, which a chain of tests sharing arms cannot be.
-    fn combine_tests(
-        &mut self,
-        tests: Vec<ExitTest>,
-        connective: super::guards::Connective,
-        span: SpanId,
-        arena: &mut Vec<CheckedSourceBodyExpr>,
-    ) -> Option<Vec<ExitTest>> {
-        use super::guards::Relation;
-        let plain = |test: &ExitTest| {
-            matches!(test, ExitTest::Compare { relation, upper: None, .. }
-                if !matches!(relation, Relation::Within | Relation::Outside))
-        };
-        if tests.len() == 1 && plain(&tests[0]) {
-            return Some(tests);
-        }
-        let one = push_integer(arena, span, I256::ONE);
-        let zero = push_integer(arena, span, I256::ZERO);
-        let mut flags = Vec::new();
-        for test in &tests {
-            let ExitTest::Compare {
-                relation,
-                left,
-                right,
-                upper,
-            } = test
-            else {
-                return Some(tests);
-            };
-            let flag = match (relation, upper) {
-                (Relation::Within | Relation::Outside, Some(upper)) => {
-                    let below = ExitTest::Compare {
-                        relation: Relation::GreaterOrEqual,
-                        left: *left,
-                        right: *right,
-                        upper: None,
-                    };
-                    let above = ExitTest::Compare {
-                        relation: Relation::LessOrEqual,
-                        left: *left,
-                        right: *upper,
-                        upper: None,
-                    };
-                    let a = self.select_node(&below, one, zero, span, None, arena)?;
-                    let b = self.select_node(&above, one, zero, span, None, arena)?;
-                    let start = arena.len();
-                    let sum =
-                        record_arithmetic(CheckedArithmetic::Add, span, start, (a, b), arena)?;
-                    let two = push_integer(arena, span, I256::from(2));
-                    let both = ExitTest::Compare {
-                        relation: if *relation == Relation::Within {
-                            Relation::Equal
-                        } else {
-                            Relation::Less
-                        },
-                        left: sum,
-                        right: two,
-                        upper: None,
-                    };
-                    self.select_node(&both, one, zero, span, None, arena)?
-                }
-                (_, None) => self.select_node(test, one, zero, span, None, arena)?,
-                _ => return None,
-            };
-            flags.push(flag);
-        }
-        let mut sum = flags[0];
-        for &flag in &flags[1..] {
-            let start = arena.len();
-            sum = record_arithmetic(CheckedArithmetic::Add, span, start, (sum, flag), arena)?;
-        }
-        let (relation, bound) = match connective {
-            super::guards::Connective::And => (Relation::Equal, flags.len() as i64),
-            super::guards::Connective::Or => (Relation::GreaterOrEqual, 1),
-        };
-        let right = push_integer(arena, span, I256::from(bound));
-        Some(vec![ExitTest::Compare {
-            relation,
-            left: sum,
-            right,
-            upper: None,
-        }])
-    }
-
-    /// `test` as one comparison: a membership (`x is in D`, two comparisons sharing their arms)
-    /// as whether a flag that is 1 inside the range is 1 (see `combine_tests`), so the arms of
-    /// the choice it makes belong to that one choice and each can be a branch of its own.
-    fn single_comparison(
-        &mut self,
-        test: &ExitTest,
-        span: SpanId,
-        arena: &mut Vec<CheckedSourceBodyExpr>,
-    ) -> Option<ExitTest> {
-        if !matches!(test, ExitTest::Compare { upper: Some(_), .. }) {
-            return Some(test.clone());
-        }
-        let mut tests = self.combine_tests(
-            vec![test.clone()],
-            super::guards::Connective::And,
-            span,
-            arena,
-        )?;
-        tests.pop()
-    }
-
     /// Inside the arm a test guards, the number it compares is known to satisfy it: the name is
     /// rebound to the same value typed by what the test says (`x > 9` makes `x` at least 10), so
     /// arithmetic in the arm is typed by the values it can see, as the checker proved it. The
@@ -6755,6 +6521,10 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `when c then ... return a` followed by `rest`, which ends in a return of its own: the
+    /// body is `a` when the condition holds and what `rest` returns when it does not, so the
+    /// recorded value is a `Select`, folded when the condition is decided.
+    #[allow(clippy::too_many_arguments)]
     fn record_guard(
         &mut self,
         when: &'a WhenStatement,
@@ -6769,17 +6539,10 @@ impl<'a> Checker<'a> {
         if depth != 0 || when.else_branch.is_some() {
             return None;
         }
-        let (connective, leaves) = super::guards::conditions(&when.condition)?;
-        let mut tests = Vec::new();
+        let recorded =
+            self.record_condition(&when.condition, true, parameter_count, depth, arena, scope)?;
         let condition = when.condition.span_id;
-        for (at, leaf) in leaves.iter().enumerate() {
-            let before = self.conversions_recorded;
-            tests.push(self.record_leaf(leaf, parameter_count, depth, arena, scope)?);
-            self.recorded_arm((condition, at, Part::Operands), before);
-        }
-        if let [test] = tests.as_slice()
-            && let Some(truth) = Self::recorded_test_truth(test, arena)
-        {
+        if let Some(truth) = recorded.decided(arena) {
             let branch = if truth {
                 &when.then_block.value.statements
             } else {
@@ -6787,18 +6550,9 @@ impl<'a> Checker<'a> {
             };
             return self.record_branch(branch, parameter_count, depth, arena, &mut scope.clone());
         }
-        let narrowing: Vec<ExitTest> = tests.clone();
-        let tests = self.combine_tests(tests, connective, span, arena)?;
-        use super::guards::Connective;
-        // What the test tells of a number on each path: the arm taken when it holds knows the
-        // relation, the rest of the block knows its negation (a chain tells one side only).
-        let then_truth = connective == Connective::And || leaves.len() == 1;
-        let rest_truth = connective == Connective::Or || leaves.len() == 1;
         let mut inside = scope.clone();
-        if then_truth {
-            for (leaf, test) in leaves.iter().zip(&narrowing) {
-                self.narrow_by_test(leaf, test, true, parameter_count, arena, &mut inside);
-            }
+        for (leaf, test) in recorded.told(true) {
+            self.narrow_by_test(leaf, test, true, parameter_count, arena, &mut inside);
         }
         let then_start = arena.len() as u32;
         let before = self.conversions_recorded;
@@ -6815,10 +6569,8 @@ impl<'a> Checker<'a> {
         // before it would be in the `then` arm's, which the rest never runs.
         let else_start = arena.len() as u32;
         let mut inside = scope.clone();
-        if rest_truth {
-            for (leaf, test) in leaves.iter().zip(&narrowing) {
-                self.narrow_by_test(leaf, test, false, parameter_count, arena, &mut inside);
-            }
+        for (leaf, test) in recorded.told(false) {
+            self.narrow_by_test(leaf, test, false, parameter_count, arena, &mut inside);
         }
         let before = self.conversions_recorded;
         let else_branch = self.record_branch(rest, parameter_count, depth, arena, &mut inside)?;
@@ -6829,24 +6581,19 @@ impl<'a> Checker<'a> {
             self.recording_outputs_differ = true;
             return None;
         }
-        // A single comparison owns its arms; a chain shares them between its selects.
         let region = SelectRegion {
             then_start,
             else_start,
-            exclusive: tests.len() == 1,
+            exclusive: true,
         };
-        // `a and b` is `a ? (b ? then : rest) : rest` and `a or b` is `a ? then : (b ? then :
-        // rest)`: the same two nodes are shared, never copied.
-        let mut chosen = None;
-        for test in tests.into_iter().rev() {
-            let (on_hold, on_fail) = match (connective, chosen) {
-                (_, None) => (then_branch, else_branch),
-                (super::guards::Connective::And, Some(inner)) => (inner, else_branch),
-                (super::guards::Connective::Or, Some(inner)) => (then_branch, inner),
-            };
-            chosen = Some(self.select_node(&test, on_hold, on_fail, span, Some(region), arena)?);
-        }
-        chosen
+        self.select_node(
+            &recorded.test,
+            then_branch,
+            else_branch,
+            span,
+            Some(region),
+            arena,
+        )
     }
 
     /// `when c then ... else ...` with branches that fall through. The branches are recorded
@@ -6866,11 +6613,15 @@ impl<'a> Checker<'a> {
         let [leaf] = leaves[..] else {
             return None;
         };
+        let entered = scope.clone();
         let test = self.record_leaf(&leaf, parameter_count, depth, arena, scope)?;
+        let told = choices::still_names(&leaf, &entered, scope);
         let start = arena.len();
         let kept = scope.len();
         let mut then_scope = scope.clone();
-        self.narrow_by_test(&leaf, &test, true, parameter_count, arena, &mut then_scope);
+        if told {
+            self.narrow_by_test(&leaf, &test, true, parameter_count, arena, &mut then_scope);
+        }
         let then_narrowed = then_scope.clone();
         let condition = when.condition.span_id;
         let before = self.conversions_recorded;
@@ -6883,7 +6634,9 @@ impl<'a> Checker<'a> {
         )?;
         self.recorded_arm((condition, 0, Part::Then), before);
         let mut else_scope = scope.clone();
-        self.narrow_by_test(&leaf, &test, false, parameter_count, arena, &mut else_scope);
+        if told {
+            self.narrow_by_test(&leaf, &test, false, parameter_count, arena, &mut else_scope);
+        }
         let else_narrowed = else_scope.clone();
         let before = self.conversions_recorded;
         if let Some(branch) = &when.else_branch {
@@ -7111,7 +6864,9 @@ impl<'a> Checker<'a> {
         let (connective, leaves) = super::guards::conditions(&when.condition)?;
         let leaf = leaves.get(at)?;
         let rest = at + 1 < leaves.len();
+        let entered = scope.clone();
         let narrowing = self.record_leaf(leaf, parameter_count, depth, arena, scope)?;
+        let told = choices::still_names(leaf, &entered, scope);
         let test = &self.single_comparison(&narrowing, when.when_keyword, arena)?;
         let condition = when.condition.span_id;
         let kept = scope.len();
@@ -7123,7 +6878,9 @@ impl<'a> Checker<'a> {
         for pass in 0..2 {
             let then_start = arena.len() as u32;
             let mut inside = scope.clone();
-            self.narrow_by_test(leaf, &narrowing, true, parameter_count, arena, &mut inside);
+            if told {
+                self.narrow_by_test(leaf, &narrowing, true, parameter_count, arena, &mut inside);
+            }
             let narrowed = inside.clone();
             let before = self.conversions_recorded;
             if connective == Connective::And && rest {
@@ -7157,7 +6914,9 @@ impl<'a> Checker<'a> {
             )?;
             let else_start = arena.len() as u32;
             let mut inside = scope.clone();
-            self.narrow_by_test(leaf, &narrowing, false, parameter_count, arena, &mut inside);
+            if told {
+                self.narrow_by_test(leaf, &narrowing, false, parameter_count, arena, &mut inside);
+            }
             let narrowed = inside.clone();
             let before = self.conversions_recorded;
             if connective == Connective::Or && rest {
@@ -8333,62 +8092,89 @@ impl<'a> Checker<'a> {
     ) -> Option<u32> {
         // A body that can `return` carries two more values: whether it has, and what it
         // returned. They start as "not yet" and the result's lowest value.
+        let span = expression.span_id;
         let exits = Self::body_returns(body);
         if exits {
             self.begin_exit_state(expression.span_id, arena, scope)?;
         }
+        let entry = self.rewind_point(arena);
+        let before = scope.clone();
+        let (comparison, negated, first_left, first_right) =
+            self.record_loop_test(condition, parameter_count, depth, arena, scope)?;
+        let first = ExitTest::Compare {
+            relation: if negated {
+                super::guards::Relation::NotEqual
+            } else {
+                super::guards::Relation::from_infix(comparison)?
+            },
+            left: first_left,
+            right: first_right,
+            upper: None,
+        };
+        let known = known_integer(arena, first_left).is_some()
+            && known_integer(arena, first_right).is_some();
+        let never = known && Self::recorded_test_truth(&first, arena) == Some(false);
+        // A condition that changes a local changes it before the body and once more than the body
+        // runs: it is made once before the loop and again at the end of each pass, and the loop
+        // goes on while the number it gave last (`%test`) is 1.
+        let changing = *scope != before;
+        let tested_at = scope.len();
+        if changing {
+            if never {
+                return Some(push(
+                    arena,
+                    span,
+                    SourceType::Unit,
+                    CheckedSourceBodyKind::Unit,
+                ));
+            }
+            let flag = self.flag_of(&first, span, arena)?;
+            scope.push(("%test", flag));
+            self.rewind_conversions(entry.conversions());
+        } else {
+            self.rewind_to(&entry, arena);
+            if never {
+                return Some(push(
+                    arena,
+                    span,
+                    SourceType::Unit,
+                    CheckedSourceBodyKind::Unit,
+                ));
+            }
+        }
+        let pass = |this: &mut Self,
+                    arena: &mut Vec<CheckedSourceBodyExpr>,
+                    scope: &mut Scope<'a>| {
+            this.record_loop_body(body, parameter_count, depth, arena, scope)?;
+            if !changing {
+                return Some(());
+            }
+            let mut test = |this: &mut Self,
+                            arena: &mut Vec<CheckedSourceBodyExpr>,
+                            scope: &mut Scope<'a>| {
+                let recorded =
+                    this.record_condition(condition, false, parameter_count, depth, arena, scope)?;
+                scope.set_node(tested_at, this.flag_of(&recorded.test, span, arena)?);
+                Some(())
+            };
+            if exits {
+                this.record_unless_returned(tested_at + 1, span, arena, scope, &mut test)
+            } else {
+                test(this, arena, scope)
+            }
+        };
         // First find which outer locals a pass assigns, then record for real with those
         // standing for the value carried in.
         let outer = scope.clone();
         let mark = arena.len();
         let saved = (self.conversion_mark(), self.recording_effects);
-        let probed = self.record_loop_body(body, parameter_count, depth, arena, scope);
-        let changed: Vec<usize> = (0..outer.len())
-            .filter(|index| scope.get(*index) != outer.get(*index))
-            .collect();
+        let probed = pass(self, arena, scope);
+        let changed = choices::differing(outer.len(), &outer, scope);
         arena.truncate(mark);
         *scope = outer.clone();
         self.rewind_conversions(saved.0);
         self.recording_effects = saved.1;
         probed?;
-
-        // A condition that is false for the values the loop is entered with never runs it.
-        let entry = arena.len();
-        let (comparison, negated, first_left, first_right) = self.record_loop_test(
-            condition,
-            expression.span_id,
-            parameter_count,
-            depth,
-            arena,
-            scope,
-        )?;
-        let never = match (
-            known_integer(arena, first_left),
-            known_integer(arena, first_right),
-        ) {
-            (Some(left), Some(right)) => {
-                let fails = match comparison {
-                    InfixOperator::Equal => left != right,
-                    InfixOperator::Less => left >= right,
-                    InfixOperator::LessOrEqual => left > right,
-                    InfixOperator::Greater => left <= right,
-                    InfixOperator::GreaterOrEqual => left < right,
-                    _ => return None,
-                };
-                // A negated comparison runs the loop where the plain one fails.
-                Some(fails != negated)
-            }
-            _ => None,
-        };
-        arena.truncate(entry);
-        if never == Some(true) {
-            return Some(push(
-                arena,
-                expression.span_id,
-                SourceType::Unit,
-                CheckedSourceBodyKind::Unit,
-            ));
-        }
 
         let body_start = arena.len();
         let mut carried = Vec::new();
@@ -8415,18 +8201,16 @@ impl<'a> Checker<'a> {
                 next: placeholder,
             });
         }
-        let (_, _, left, right) = self.record_loop_test(
-            condition,
-            expression.span_id,
-            parameter_count,
-            depth,
-            arena,
-            scope,
-        )?;
+        let (comparison, negated, left, right) = if changing {
+            let one = push_integer(arena, span, I256::ONE);
+            (InfixOperator::Equal, false, scope[tested_at].1, one)
+        } else {
+            self.record_loop_test(condition, parameter_count, depth, arena, scope)?
+        };
         let split = arena.len();
         // The rest of a pass after a `return` is the other arm of its guard (`record_loop_exit`),
         // so a body that returns may run effects: they run only on a pass that did not return.
-        self.record_loop_body(body, parameter_count, depth, arena, scope)?;
+        pass(self, arena, scope)?;
         for (carry, &index) in carried.iter_mut().zip(&changed) {
             carry.next = scope[index].1;
             // What a pass leaves must fit what the next one assumes. A record is carried
@@ -8494,34 +8278,28 @@ impl<'a> Checker<'a> {
             );
             scope.set_node(position, node);
         }
+        scope.truncate(tested_at);
         Some(looped)
     }
 
     /// A loop's condition as the one comparison a `While` holds: a single comparison of two
-    /// numbers as written, or a chain of tests (`and`, `or`, `is in`) as a count of the tests
-    /// that hold compared with how many must (see `combine_tests`).
+    /// numbers as written, or whether the number a chain of them makes is 1 (`choices`).
     fn record_loop_test(
         &mut self,
         condition: &'a Expression,
-        span: SpanId,
         parameter_count: usize,
         depth: usize,
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
     ) -> Option<(InfixOperator, bool, u32, u32)> {
-        let (connective, leaves) = super::guards::conditions(condition)?;
-        let mut tests = Vec::new();
-        for leaf in &leaves {
-            tests.push(self.record_leaf(leaf, parameter_count, depth, arena, scope)?);
-        }
-        let [
-            ExitTest::Compare {
-                relation,
-                left,
-                right,
-                upper: None,
-            },
-        ] = self.combine_tests(tests, connective, span, arena)?[..]
+        let recorded =
+            self.record_condition(condition, false, parameter_count, depth, arena, scope)?;
+        let ExitTest::Compare {
+            relation,
+            left,
+            right,
+            upper: None,
+        } = recorded.test
         else {
             return None;
         };
@@ -8546,6 +8324,25 @@ impl<'a> Checker<'a> {
         if !exits {
             return self.record_loop_body(body, parameter_count, depth, arena, scope);
         }
+        self.record_unless_returned(kept, span, arena, scope, &mut |this, arena, scope| {
+            this.record_loop_body(body, parameter_count, depth, arena, scope)
+        })
+    }
+
+    /// What `record` records, run only while `%done` is 0; otherwise each of the first `kept`
+    /// locals is as it was.
+    fn record_unless_returned(
+        &mut self,
+        kept: usize,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &mut Scope<'a>,
+        record: &mut dyn FnMut(
+            &mut Self,
+            &mut Vec<CheckedSourceBodyExpr>,
+            &mut Scope<'a>,
+        ) -> Option<()>,
+    ) -> Option<()> {
         let (done_at, _) = Self::exit_state(scope)?;
         let zero = push_integer(arena, span, I256::ZERO);
         let test = ExitTest::Compare {
@@ -8560,7 +8357,7 @@ impl<'a> Checker<'a> {
         for pass in 0..2 {
             let then_start = arena.len() as u32;
             let mut inside = scope.clone();
-            self.record_loop_body(body, parameter_count, depth, arena, &mut inside)?;
+            record(self, arena, &mut inside)?;
             let found: Vec<usize> = (0..kept).filter(|&i| inside[i] != scope[i]).collect();
             let then_value = self.arm_bundle(None, &changed, &inside, scope, scope, span, arena)?;
             let else_start = arena.len() as u32;

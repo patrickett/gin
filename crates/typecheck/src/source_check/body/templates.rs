@@ -681,22 +681,13 @@ impl<'a> Checker<'a> {
         ty: SourceType,
         schema: usize,
     ) -> Option<Vec<SourceType>> {
-        let layout = &self.module.layouts.get(schema)?.schema;
-        let held: Vec<bool> = layout
+        let types = self.written_field_types(ty, schema)?;
+        let held: Vec<bool> = self.module.layouts[schema]
+            .schema
             .fields
             .iter()
             .map(CheckedSourceField::holds_address)
             .collect();
-        let types: Vec<SourceType> = if layout.parameters.is_empty() {
-            layout.fields.iter().map(|field| field.ty).collect()
-        } else {
-            let arguments = self.member_arguments(ty, schema)?;
-            layout
-                .fields
-                .iter()
-                .map(|field| self.peek_substitute(field.ty, &arguments))
-                .collect::<Option<_>>()?
-        };
         types
             .into_iter()
             .zip(held)
@@ -707,6 +698,24 @@ impl<'a> Checker<'a> {
                     Some(ty)
                 }
             })
+            .collect()
+    }
+
+    /// The type of each field of `ty`, a field lent `mut` having the type of the place it lends.
+    pub(super) fn written_field_types(
+        &mut self,
+        ty: SourceType,
+        schema: usize,
+    ) -> Option<Vec<SourceType>> {
+        let layout = &self.module.layouts.get(schema)?.schema;
+        if layout.parameters.is_empty() {
+            return Some(layout.fields.iter().map(|field| field.ty).collect());
+        }
+        let arguments = self.member_arguments(ty, schema)?;
+        layout
+            .fields
+            .iter()
+            .map(|field| self.peek_substitute(field.ty, &arguments))
             .collect()
     }
 
