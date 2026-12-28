@@ -80,12 +80,12 @@ impl Context<'_> {
         let layout = typecheck::record_layout_in_file(self.file, *ty)?;
         for (field, place) in aggregate.fields.iter().zip(&layout.fields) {
             let offset = base.checked_add(place.offset)?;
-            match self.memory_element(&field.ty) {
+            match self.memory_element(&field.stored()) {
                 Some((bits, signed)) if place.size * 8 == u64::from(bits) => {
                     fields.push((offset, bits, signed));
                 }
                 Some(_) => return None,
-                None => self.memory_fields(&field.ty, offset, fields)?,
+                None => self.memory_fields(&field.stored(), offset, fields)?,
             }
         }
         Some(())

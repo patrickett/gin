@@ -960,6 +960,16 @@ impl<'a> World<'a> {
                             chain: chain(),
                         });
                     };
+                    let signature = &provider.0.checked().functions[provider.1 as usize];
+                    if !signature.addressed.is_empty() {
+                        return Err(MonoError::Unsupported {
+                            what: format!(
+                                "calling `{}` through its trait, since it hands on the place of a number or record it is lent",
+                                signature.name
+                            ),
+                            chain: chain(),
+                        });
+                    }
                     // The provider's type parameters are its type's own (a method of a generic
                     // type reads them from the receiver), then the ones the call wrote.
                     let wanted = provider.0.checked().functions[provider.1 as usize]
@@ -1194,7 +1204,7 @@ impl<'a> World<'a> {
                     AggregateKind::Record => {
                         let mut total = 0;
                         for field in &aggregate.fields {
-                            total += self.flat_width(field.ty)?;
+                            total += self.flat_width(field.stored())?;
                         }
                         Some(total.max(usize::from(aggregate.fields.is_empty())))
                     }
@@ -1204,7 +1214,7 @@ impl<'a> World<'a> {
                             let member = self.schema_of(*variant)?;
                             let mut total = 0;
                             for field in &self.file.aggregates[member as usize].fields {
-                                total += self.flat_width(field.ty)?;
+                                total += self.flat_width(field.stored())?;
                             }
                             widest = widest.max(total);
                         }

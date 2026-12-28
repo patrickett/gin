@@ -8,6 +8,14 @@
 //! that declares it. A multiple of 8192 is a multiple of 4096.
 use super::*;
 
+/// `result = number % modulus`: where the result is known to be 0, the number is a multiple.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Remainder {
+    pub result: u32,
+    pub number: u32,
+    pub modulus: I256,
+}
+
 impl<'a> Checker<'a> {
     /// The claims a domain declaration makes, with their constants worked out.
     pub(super) fn domain_claims(
@@ -108,8 +116,20 @@ impl<'a> Checker<'a> {
         let Some(identity) = value.identity else {
             return Ok(false);
         };
-        Ok(self.proof.multiples.iter().any(|(known, held)| {
-            *known == identity && held.checked_rem(modulus) == Some(I256::ZERO)
+        let divides = |held: I256| held.checked_rem(modulus) == Some(I256::ZERO);
+        if self
+            .proof
+            .multiples
+            .iter()
+            .any(|(known, held)| *known == identity && divides(*held))
+        {
+            return Ok(true);
+        }
+        self.charge(self.proof.remainders.len())?;
+        Ok(self.proof.remainders.iter().any(|remainder| {
+            remainder.number == identity
+                && divides(remainder.modulus)
+                && self.proof.scalars.get(remainder.result) == Some((I256::ZERO, I256::ZERO))
         }))
     }
 

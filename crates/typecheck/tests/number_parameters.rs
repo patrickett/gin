@@ -565,3 +565,36 @@ fn a_length_claimed_a_multiple_is_shown_to_be_one() {
         assert_eq!(checked, expected, "{call}");
     }
 }
+
+#[test]
+fn a_remainder_known_to_be_zero_shows_a_multiple() {
+    let base = "f(n in 0 to 64 where n % 4 = 0) in 0 to 255: 0\ng(m in 0 to 64) in 0 to 255:\n";
+    for (body, proved) in [
+        ("    when m % 4 = 0 then f(m) else 1\n", true),
+        ("    when m % 8 = 0 then f(m) else 1\n", true),
+        ("    when m % 4 < 1 then f(m) else 1\n", true),
+        ("    when not m % 4 = 0 return 1\n    f(m)\n", true),
+        (
+            "    rest: m % 4\n    when rest = 0 then f(m) else 1\n",
+            true,
+        ),
+        ("    when m % 4 = 0 then 1 else f(m)\n", false),
+        ("    when m % 2 = 0 then f(m) else 1\n", false),
+        ("    when m % 4 = 1 then f(m) else 1\n", false),
+        ("    when m > 3 or m % 4 = 0 then f(m) else 1\n", false),
+        ("    when m % 4 = 0\n        f(m)\n    f(m)\n", false),
+        (
+            "    k in 0 to 64: m\n    rest: k % 4\n    k :: 7\n    when rest = 0 then f(k) else 1\n",
+            false,
+        ),
+    ] {
+        let file = parser::parse_strict(&format!("{base}{body}")).unwrap();
+        let checked = typecheck::check_file(&file, typecheck::Limits::default()).map(|_| ());
+        let expected = if proved {
+            Ok(())
+        } else {
+            Err(typecheck::SourceCheckError::Unproved)
+        };
+        assert_eq!(checked, expected, "{body}");
+    }
+}

@@ -526,9 +526,6 @@ impl<'a> Checker<'a> {
             ) || array
                 .owner
                 .is_some_and(|owner| self.proof.owners[owner].passing.borrows());
-        if !dynamic {
-            return Err(SourceCheckError::Unsupported);
-        }
         let extent = self.extent_of(array)?;
         if index.lower < I256::ZERO || !self.proves_below(index, extent)? {
             let detail = "cannot prove the index is within the array".to_owned();
@@ -540,13 +537,22 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Unsupported);
         };
         if row {
-            if exclusive {
-                self.forget_array(&select.base)?;
-            }
             // The recorder lends the row where it lives, not a copy of it.
             self.note_array(expression, element);
         }
         let mut value = self.fresh_value(element)?;
+        // The checker follows each element of an array held here, so one that must be consumed
+        // is not lent: what is known of it would be forgotten.
+        if !dynamic
+            && value
+                .owner
+                .is_some_and(|owner| !self.proof.owners[owner].unrestricted)
+        {
+            return Err(SourceCheckError::Unsupported);
+        }
+        if exclusive && (row || !dynamic) {
+            self.forget_array(&select.base)?;
+        }
         if let Some(owner) = value.owner {
             // The element lives in the lent array, not here: nothing for the body to end,
             // and callers get a fresh stand-in of its type.

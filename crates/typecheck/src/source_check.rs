@@ -2,6 +2,7 @@
 use ast::*;
 use i256::I256;
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 mod aggregates;
@@ -322,6 +323,31 @@ pub struct CheckedSourceField {
     pub length: Option<u32>,
 }
 
+/// How the address of a place is kept: a whole register.
+fn address_type() -> SourceType {
+    SourceType::Integer {
+        lower: I256::ZERO,
+        upper: I256::from(u64::MAX),
+    }
+}
+
+impl CheckedSourceField {
+    /// Whether the field holds the address of its place: lent `mut`, it is written there. An array
+    /// is its address whoever holds it, and what is lent `ref` is held as a copy.
+    pub fn holds_address(&self) -> bool {
+        self.borrow == Some(BorrowKind::Exclusive) && !matches!(self.ty, SourceType::Array { .. })
+    }
+
+    /// The type of what a value of the record keeps for the field: `ty`, or an address.
+    pub fn stored(&self) -> SourceType {
+        if self.holds_address() {
+            address_type()
+        } else {
+            self.ty
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedSourceInstance {
     pub head: CheckedSourceInstanceHead,
@@ -390,6 +416,10 @@ pub struct CheckedSourceFunction {
     /// holds when the function returns, after its result, in this order; a call gives
     /// each back to the place it was lent from.
     pub mutated: Vec<u32>,
+    /// The parameters declared `mut` whose place outlives the call, in what it gives back or in
+    /// another argument: each is passed as the address of the place, typed so in `parameters`,
+    /// and is not in `mutated`.
+    pub addressed: Vec<u32>,
     pub type_parameters: Vec<String>,
     /// Beside each type parameter, the trait an argument must provide; empty when none has one.
     pub type_bounds: Vec<Option<String>>,
@@ -619,13 +649,11 @@ struct Checker<'a> {
     /// The locals declared a borrow of a local or a field path of one, by name and the node
     /// they were bound to: each is that place, read where it is and written there.
     recording_aliases: Vec<(&'a str, u32, &'a Expression)>,
-    /// The locals a pattern took from a field declared `mut` whose place is not known, by name and
-    /// node: a number or record is copied there, so writing one would not reach its place.
-    recording_copies: Vec<(&'a str, u32)>,
-    /// The fields declared `mut` of records the recording built that lend a local or a field
-    /// path of one, by the record's node, the field's index, the node the field was given and
-    /// the span of the record's node: each is that place, read where it is and written there.
-    recording_field_aliases: Vec<(u32, u32, u32, SpanId, &'a Expression)>,
+    /// The locals of the body being recorded that a field declared `mut` is lent: each is kept in
+    /// memory from where it is bound, so that the field holds its address.
+    recording_cells: BTreeSet<String>,
+    /// The `mut` parameters, by position, that the body hands on the place of.
+    recording_addressed: BTreeSet<u32>,
     recording_outputs_differ: bool,
     /// The declared type of each `mut` parameter, in `recording_mutated` order.
     recording_output_types: Vec<SourceType>,
@@ -762,8 +790,8 @@ impl<'a> Checker<'a> {
             recording_tail_blocks: Vec::new(),
             recording_lent: Vec::new(),
             recording_aliases: Vec::new(),
-            recording_copies: Vec::new(),
-            recording_field_aliases: Vec::new(),
+            recording_cells: BTreeSet::new(),
+            recording_addressed: BTreeSet::new(),
             recording_outputs_differ: false,
             recording_output_types: Vec::new(),
             detail: None,

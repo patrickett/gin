@@ -55,3 +55,27 @@ fn two_results_may_not_share_a_name() {
         Err(SourceCheckError::Duplicate)
     );
 }
+
+#[test]
+fn a_promise_about_a_field_of_a_field_is_proved_and_used() {
+    let program = |promise: &str| {
+        format!(
+            "#unrestricted\nSize is in 0 to 1000\nPiece has\n    length Size\nHalves has\n    front Piece\n    back Piece\n\
+             split(piece Piece, at Size where at <= piece.length) halves Halves where {promise}:\n    piece is Piece(length)\n    Halves(front: Piece(length: at), back: Piece(length: length - at))\n\
+             need(piece Piece where piece.length >= 8):\n    piece is Piece(length)\n    return\n\
+             both(piece Piece where piece.length >= 16):\n    split(piece, 8) is Halves(front, back)\n    need(front)\n    need(back)\n    return\n"
+        )
+    };
+    let check = |source: &str| {
+        let file = parser::parse_strict(source).unwrap();
+        typecheck::check_file(&file, typecheck::Limits::default()).map(|_| ())
+    };
+    let kept = "halves.front.length = at and halves.back.length = piece.length - at";
+    assert_eq!(check(&program(kept)), Ok(()));
+    let unproved = Err(typecheck::SourceCheckError::Unproved);
+    assert_eq!(check(&program("halves.front.length = at")), unproved);
+    assert_eq!(
+        check(&program("halves.back.length = piece.length")),
+        unproved
+    );
+}

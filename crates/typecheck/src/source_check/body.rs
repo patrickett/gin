@@ -518,6 +518,15 @@ fn reload_place(node: u32, span: SpanId, arena: &mut Vec<CheckedSourceBodyExpr>)
     }
 }
 
+/// Make `node`, just recorded, a read of its place: a local bound to it holds what was read, not
+/// the place.
+fn read_place(node: u32, arena: &mut [CheckedSourceBodyExpr]) {
+    let expression = &mut arena[node as usize];
+    if let CheckedSourceBodyKind::ElementBorrow { pointer, index } = expression.kind {
+        expression.kind = CheckedSourceBodyKind::Load { pointer, index };
+    }
+}
+
 /// The value a node already holds at compile time: an integer, or a record of such.
 fn constant(arena: &[CheckedSourceBodyExpr], id: u32) -> Option<eval::Evaluated> {
     match &arena[id as usize].kind {
@@ -904,6 +913,27 @@ impl<'a> Checker<'a> {
         binding: &'a Binding,
         parameter_count: usize,
     ) -> Option<CheckedSourceBody> {
+        self.recording_cells.clear();
+        self.recording_addressed.clear();
+        let conversions = self.conversion_mark();
+        loop {
+            let placed =
+                |checker: &Self| checker.recording_cells.len() + checker.recording_addressed.len();
+            let before = placed(self);
+            let recorded = self.record_body_exits(binding, parameter_count);
+            if recorded.is_some() || placed(self) == before {
+                return recorded;
+            }
+            // The place of a local is lent: it has one from where the local is bound.
+            self.rewind_conversions(conversions);
+        }
+    }
+
+    fn record_body_exits(
+        &mut self,
+        binding: &'a Binding,
+        parameter_count: usize,
+    ) -> Option<CheckedSourceBody> {
         self.recording_bundle = false;
         self.recording_outputs_differ = false;
         let conversions = self.conversion_mark();
@@ -941,9 +971,7 @@ impl<'a> Checker<'a> {
         self.recording_at = None;
         self.recording_folds.clear();
         self.recording_aliases.clear();
-        self.recording_copies.clear();
         let mut mutated = Vec::new();
-        self.recording_field_aliases.clear();
         self.recording_mutated.clear();
         self.recording_output_types.clear();
         self.recording_outputs = None;
@@ -951,7 +979,7 @@ impl<'a> Checker<'a> {
         // caller gets back the value it holds where the body returns. The leading roles of a
         // method of a generic type are its type parameters: they are no values and have no name.
         let mut value_index = 0usize;
-        for (index, passing) in self.proof.parameter_passing.iter().enumerate() {
+        for (index, passing) in self.proof.parameter_passing.clone().iter().enumerate() {
             if !matches!(
                 self.proof.parameter_roles.get(index),
                 Some(calls::Parameter::Value(_))
@@ -973,6 +1001,7 @@ impl<'a> Checker<'a> {
                     value.ty,
                     CheckedSourceBodyKind::Parameter { index: at as u32 },
                 );
+                let node = self.kept_local(name, node, &mut expressions)?;
                 scope.push((name, node));
                 continue;
             }
@@ -1000,6 +1029,18 @@ impl<'a> Checker<'a> {
                 ty,
                 CheckedSourceBodyKind::Parameter { index: at as u32 },
             );
+            if self.recording_addressed.contains(&(at as u32)) {
+                let span = binding.name.span_id;
+                expressions[node as usize].ty = self.slice_type(ty).ok()?;
+                let index = push_integer(&mut expressions, span, I256::ZERO);
+                let kind = CheckedSourceBodyKind::ElementBorrow {
+                    pointer: node,
+                    index,
+                };
+                scope.push((name, push(&mut expressions, span, ty, kind)));
+                continue;
+            }
+            let node = self.kept_local(name, node, &mut expressions)?;
             scope.push((name, node));
             self.recording_mutated.push(name);
             mutated.push(at as u32);
@@ -1023,7 +1064,7 @@ impl<'a> Checker<'a> {
             // A value written straight as the body is returned, so it converts like a return.
             match self.recording_result {
                 Some(result) if !block => {
-                    self.record_result(written, root, result, &mut expressions)?
+                    self.record_result(written, root, result, &mut expressions, &scope)?
                 }
                 _ => root,
             }
@@ -1067,7 +1108,7 @@ impl<'a> Checker<'a> {
             self.recording_lent.swap_remove(at);
             let recorded = self.record_expr(expression, parameter_count, depth, arena, scope);
             self.recording_lent.push(expression.span_id);
-            return self.lent_address(expression, recorded?, arena);
+            return self.lent_address(expression, recorded?, arena, scope);
         }
         let recorded = self.record_expr_inner(expression, parameter_count, depth, arena, scope);
         if recorded.is_none() && self.recording_decline.is_none() {
@@ -1296,8 +1337,7 @@ impl<'a> Checker<'a> {
                         },
                     ));
                 }
-                let node = self.record_name(name, span, parameter_count, arena, scope)?;
-                self.record_current(node, span, parameter_count, depth, arena, scope)
+                self.record_name(name, span, parameter_count, arena, scope)
             }
             Expr::Match(case) => {
                 self.record_match(expression, case, parameter_count, depth, arena, scope)
@@ -1881,11 +1921,23 @@ impl<'a> Checker<'a> {
     /// lends, or of the place a borrowing call handed back. Any other value has no place.
     fn lent_address(
         &mut self,
-        written: &Expression,
+        written: &'a Expression,
         node: u32,
         arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &Scope<'a>,
     ) -> Option<u32> {
         let node = lent_element(written, node, arena);
+        if let Some(place) = named_place(written)
+            && !matches!(
+                arena[node as usize].kind,
+                CheckedSourceBodyKind::ElementBorrow { .. }
+            )
+        {
+            let ty = arena[node as usize].ty;
+            let (root, _) = self.aliased_place(place, scope)?;
+            self.outliving_parameter(root)?;
+            return self.lent_field(written, node, ty, arena, scope);
+        }
         let CheckedSourceBodyKind::ElementBorrow { pointer, index } = arena[node as usize].kind
         else {
             return None;
@@ -1906,10 +1958,11 @@ impl<'a> Checker<'a> {
     /// type represents that address, reusing the same typed element arithmetic as array views.
     fn record_result(
         &mut self,
-        written: &Expression,
+        written: &'a Expression,
         node: u32,
         expected: SourceType,
         arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &Scope<'a>,
     ) -> Option<u32> {
         let span = written.span_id;
         if self.proof.result_borrow.is_none() {
@@ -1923,20 +1976,27 @@ impl<'a> Checker<'a> {
         if arena[node as usize].ty != expected {
             return None;
         }
-        let CheckedSourceBodyKind::ElementBorrow { pointer, index } = arena[node as usize].kind
-        else {
-            return None;
+        // A local that is no `mut` parameter has no place outside the function.
+        let (root, _) = match arena[node as usize].kind {
+            CheckedSourceBodyKind::ElementBorrow { .. } => ("", Vec::new()),
+            _ => self.aliased_place(named_place(written)?, scope)?,
         };
-        let ty = self.slice_type(expected).ok()?;
-        Some(push(
-            arena,
-            span,
-            ty,
-            CheckedSourceBodyKind::SubArray {
-                base: pointer,
-                start: index,
-            },
-        ))
+        let placed = root.is_empty()
+            || self.outliving_parameter(root).is_some()
+            || scope
+                .iter()
+                .rev()
+                .find(|(local, _)| *local == root)
+                .is_some_and(|(_, node)| {
+                    matches!(
+                        arena[*node as usize].kind,
+                        CheckedSourceBodyKind::ElementBorrow { .. }
+                    )
+                });
+        if !placed {
+            return None;
+        }
+        self.lent_field(written, node, expected, arena, scope)
     }
 
     /// `written`, recorded as `node`, read or lent and never written: a constant or a text is kept
@@ -2332,19 +2392,7 @@ impl<'a> Checker<'a> {
             .fields
             .iter()
             .position(|field| field.name == name.value)?;
-        let ty = layout.fields[index].ty;
-        if let CheckedSourceBodyKind::Construct { fields, .. } = &arena[record as usize].kind {
-            return fields.get(index).copied();
-        }
-        Some(push(
-            arena,
-            expression.span_id,
-            ty,
-            CheckedSourceBodyKind::Field {
-                record,
-                index: u32::try_from(index).ok()?,
-            },
-        ))
+        self.record_field_at(record, schema, index, expression.span_id, arena)
     }
 
     /// `p.sum` written without parentheses: a call that supplies only the receiver.
@@ -2428,16 +2476,7 @@ impl<'a> Checker<'a> {
                         .fields
                         .iter()
                         .position(|f| f.name == segment)?;
-                    let field_ty = self.module.layouts[schema].schema.fields[index].ty;
-                    current = push(
-                        arena,
-                        span,
-                        field_ty,
-                        CheckedSourceBodyKind::Field {
-                            record: current,
-                            index: u32::try_from(index).ok()?,
-                        },
-                    );
+                    current = self.record_field_at(current, schema, index, span, arena)?;
                 } else {
                     current = self.record_generic_field_named(span, current, segment, arena)?;
                 }
@@ -2680,13 +2719,25 @@ impl<'a> Checker<'a> {
             }
             ids.push(id);
         }
-        for (id, parameter) in ids.iter_mut().zip(&interface.parameters) {
+        for (at, (id, parameter)) in ids.iter_mut().zip(&interface.parameters).enumerate() {
             let calls::Parameter::Value(expected) = parameter else {
                 return None;
             };
+            if interface.signature.addressed.contains(&(at as u32)) {
+                let place = match at.checked_sub(usize::from(receiver.is_some())) {
+                    None => receiver_place?,
+                    Some(at) => match &arguments[at].value {
+                        Argument::Positional(value) => value,
+                        _ => return None,
+                    },
+                };
+                *id = self.lent_field(place, *id, *expected, arena, scope)?;
+                continue;
+            }
             *id = self.coerce(*id, *expected, expression.span_id, arena)?;
         }
         if mutated.is_empty()
+            && interface.signature.addressed.is_empty()
             && let (Some(value), _) = self.fold_call(function, &interface, &ids, arena)
             && self.recordable_value(
                 &value,
@@ -2790,7 +2841,33 @@ impl<'a> Checker<'a> {
                 self.record_element_handed_back(value, span, call, index, ty, arena)?;
                 continue;
             }
-            let (root, path) = self.aliased_place(value, scope, arena)?;
+            // A borrow another call handed back: what came back goes where it is.
+            if assign::split_place(value).is_none() {
+                let CheckedSourceBodyKind::Call { arguments, .. } = &arena[call as usize].kind
+                else {
+                    return None;
+                };
+                let lent = *arguments.get(parameter as usize)?;
+                let CheckedSourceBodyKind::ElementBorrow {
+                    pointer,
+                    index: element,
+                } = arena[lent as usize].kind
+                else {
+                    return None;
+                };
+                let index = u32::try_from(index).ok()?;
+                let kind = CheckedSourceBodyKind::CallOut { call, index };
+                let value = push(arena, span, ty, kind);
+                self.recording_effects = true;
+                let kind = CheckedSourceBodyKind::Store {
+                    pointer,
+                    index: element,
+                    value,
+                };
+                push(arena, span, SourceType::Unit, kind);
+                continue;
+            }
+            let (root, path) = self.aliased_place(value, scope)?;
             let position = scope.iter().rposition(|(local, _)| *local == root)?;
             let declared = arena[scope[position].1 as usize].ty;
             // A sum narrowed to a member is not a plain record: its registers differ.
@@ -2806,8 +2883,7 @@ impl<'a> Checker<'a> {
                     index: u32::try_from(index).ok()?,
                 },
             );
-            let old = scope[position].1;
-            let new = if path.is_empty() {
+            if path.is_empty() {
                 if declared != ty {
                     out = push(
                         arena,
@@ -2816,12 +2892,10 @@ impl<'a> Checker<'a> {
                         CheckedSourceBodyKind::Widen { operand: out },
                     );
                 }
-                out
+                self.record_rebind(position, out, span, arena, scope);
             } else {
-                let current = reload_place(old, span, arena);
-                self.replace_field(current, &path, out, span, arena)?
-            };
-            self.record_rebind(position, new, span, arena, scope);
+                self.record_field_write(position, &path, out, span, arena, scope)?;
+            }
         }
         Some(())
     }
@@ -3771,7 +3845,6 @@ impl<'a> Checker<'a> {
         }
         // Fields are named, so values are recorded in written order and placed by name.
         let mut fields: Vec<Option<u32>> = vec![None; names.len()];
-        let mut lent = Vec::new();
         for (position, argument) in arguments.value.iter().enumerate() {
             let (field, value) = match &argument.value {
                 Argument::Named { name, value } => (name.value.as_str(), value),
@@ -3792,21 +3865,24 @@ impl<'a> Checker<'a> {
             let id = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
             let field = &self.module.layouts[schema].schema.fields[index];
             let (declared, borrow) = (field.ty, field.borrow);
+            let held = field.holds_address();
             if borrow.is_some() {
                 self.lend_static(value, id, arena, scope)?;
             }
-            let id = match borrow.map(|kind| (kind, lent_place(value, id, arena))) {
-                Some((_, Some(id)))
-                    if matches!(arena[id as usize].ty, SourceType::Array { .. }) =>
-                {
+            if held {
+                let id = self.lent_field(value, id, declared, arena, scope)?;
+                if fields[index].replace(id).is_some() {
+                    return None;
+                }
+                continue;
+            }
+            let id = match borrow.map(|_| lent_place(value, id, arena)) {
+                Some(Some(id)) if matches!(arena[id as usize].ty, SourceType::Array { .. }) => {
                     self.coerce(id, declared, value.span_id, arena)?
                 }
-                Some((_, Some(id))) => id,
-                Some((kind, None)) => {
-                    let place = named_place(value)?;
-                    if kind == BorrowKind::Exclusive {
-                        lent.push((index, place));
-                    }
+                Some(Some(id)) => id,
+                Some(None) => {
+                    named_place(value)?;
                     self.coerce(id, declared, value.span_id, arena)?
                 }
                 None => self.coerce(id, declared, value.span_id, arena)?,
@@ -3816,7 +3892,7 @@ impl<'a> Checker<'a> {
             }
         }
         let fields = fields.into_iter().collect::<Option<Vec<_>>>()?;
-        let record = push(
+        Some(push(
             arena,
             expression.span_id,
             ty,
@@ -3824,9 +3900,7 @@ impl<'a> Checker<'a> {
                 schema: schema as u32,
                 fields,
             },
-        );
-        self.note_lent_fields(record, &lent, arena);
-        Some(record)
+        ))
     }
 
     /// `value is Name(a, b)`: bind each binder to the matching field of the record.
@@ -3934,15 +4008,7 @@ impl<'a> Checker<'a> {
                     push(arena, binder.span_id, types[index], kind)
                 }
             };
-            if let Some(place) = self.field_alias(record, index, arena) {
-                self.recording_aliases
-                    .push((binder.value.as_str(), node, place));
-            } else if !matches!(types[index], SourceType::Array { .. })
-                && self.module.layouts[schema].schema.fields[index].borrow
-                    == Some(BorrowKind::Exclusive)
-            {
-                self.recording_copies.push((binder.value.as_str(), node));
-            }
+            let node = self.opened(node, schema, index, binder.span_id, arena)?;
             scope.push((binder.value.as_str(), node));
         }
         Some(())
@@ -5088,7 +5154,7 @@ impl<'a> Checker<'a> {
                 };
                 match self.recording_result {
                     Some(result) => {
-                        let node = self.record_result(value, node, result, arena)?;
+                        let node = self.record_result(value, node, result, arena, scope)?;
                         // A number the checker proved to fit the result, computed in a
                         // wider range (a chain whose arms reach past 64 bits): it takes
                         // the result's range, which lowering cuts back to a register.
@@ -5123,7 +5189,7 @@ impl<'a> Checker<'a> {
                         .iter()
                         .rev()
                         .find(|(local, _)| local == name)
-                        .map(|(_, node)| *node)
+                        .map(|(_, node)| reload_place(*node, span, arena))
                 })
                 .collect::<Option<Vec<_>>>()?;
             if self.recording_bundle {
@@ -5317,7 +5383,11 @@ impl<'a> Checker<'a> {
                             );
                         }
                     }
-                    scope.push((local.name.value.as_str(), node));
+                    let name = local.name.value.as_str();
+                    if !lent {
+                        node = self.kept_local(name, node, arena)?;
+                    }
+                    scope.push((name, node));
                 }
                 // Its value is unused, but its node stays in the arena and so still runs.
                 Statement::Expression(value) => {
@@ -7130,9 +7200,7 @@ impl<'a> Checker<'a> {
 
     /// What an arm of a conditional gives: its value (`lead`, or nothing) when no local changes,
     /// else the bundle of that value and each changed local's value on the arm (the value from
-    /// before the conditional where the arm left it), typed as the local was. A changed local
-    /// that holds a record with a field lending a place `mut` is declined: after the choice its
-    /// field would be a copy, not the place.
+    /// before the conditional where the arm left it), typed as the local was.
     #[allow(clippy::too_many_arguments)]
     fn arm_bundle(
         &mut self,
@@ -7162,11 +7230,6 @@ impl<'a> Checker<'a> {
             } else {
                 before[index].1
             };
-            // TODO(lent-field-recording): join a record whose field lends a place `mut` by the
-            // place, so a view given a new value in one arm is recorded rather than declined.
-            if self.holds_lent_fields(node, arena) {
-                return None;
-            }
             let declared = arena[before[index].1 as usize].ty;
             // A member where the local holds a sum (`%ret` given `Gone` of a `Pick`) stays itself:
             // the bundle is typed by the sum, and lowering puts the member in the sum's shape.
@@ -7514,7 +7577,7 @@ impl<'a> Checker<'a> {
             );
             return Some(());
         }
-        let (root, path) = self.aliased_place(&assign.place, scope, arena)?;
+        let (root, path) = self.aliased_place(&assign.place, scope)?;
         // A `mut` parameter is a borrow of the caller's value: no recorded form yet.
         let position = scope.iter().rposition(|(local, _)| *local == root)?;
         let node = match &assign.compound {
@@ -7539,8 +7602,12 @@ impl<'a> Checker<'a> {
                 }
             }
         };
+        if !path.is_empty() {
+            let span = assign.value.span_id;
+            return self.record_field_write(position, &path, node, span, arena, scope);
+        }
         let old = scope[position].1;
-        let new = if path.is_empty() {
+        let new = {
             let expected = arena[old as usize].ty;
             let new = self.coerce(node, expected, assign.value.span_id, arena)?;
             // An integer local keeps the range it is declared to hold.
@@ -7555,9 +7622,6 @@ impl<'a> Checker<'a> {
             } else {
                 new
             }
-        } else {
-            let current = reload_place(old, assign.place.span_id, arena);
-            self.replace_field(current, &path, node, assign.value.span_id, arena)?
         };
         self.record_rebind(position, new, assign.place.span_id, arena, scope);
         Some(())
@@ -7573,184 +7637,285 @@ impl<'a> Checker<'a> {
             .map(|(_, _, place)| *place)
     }
 
-    /// A place written or lent `mut` as its root local and field path, with each borrow of a
-    /// named place it is reached through followed to that place: a local declared one, or a
-    /// field of a record the recording built. `None` past a field declared `mut` that cannot be
-    /// followed so, since a write through it would reach only a copy.
+    /// A place written or lent `mut` as its root local and field path, with each local declared a
+    /// borrow of a named place followed to that place.
     fn aliased_place(
         &self,
         place: &'a Expression,
         scope: &Scope<'a>,
-        arena: &[CheckedSourceBodyExpr],
     ) -> Option<(&'a str, Vec<&'a Name>)> {
         let (mut root, mut path) = assign::split_place(place)?;
-        let copied = |root: &str| {
-            let named = scope.iter().rev().find(|(local, _)| *local == root);
-            named.is_some_and(|named| self.recording_copies.contains(named))
-        };
-        for _ in 0..=self.recording_aliases.len() + self.recording_field_aliases.len() {
-            let (aliased, rest) = match self.recorded_alias(root, scope) {
-                Some(aliased) => (aliased, 0),
-                None if copied(root) => return None,
-                None => match self.lent_through(root, &path, scope, arena)? {
-                    Some((hop, aliased)) => (aliased, hop + 1),
-                    None => return Some((root, path)),
-                },
+        for _ in 0..=self.recording_aliases.len() {
+            let Some(aliased) = self.recorded_alias(root, scope) else {
+                return Some((root, path));
             };
             let (next, mut prefix) = assign::split_place(aliased)?;
-            prefix.extend_from_slice(&path[rest..]);
+            prefix.extend_from_slice(&path);
             (root, path) = (next, prefix);
         }
         None
     }
 
-    /// The first field on `path` from the local `root` that lends a local or a field path of one
-    /// `mut`, as its position on the path and that place. `None` at any other field declared
-    /// `mut` of a value that is not an array: the recording holds a copy there, not the place.
-    fn lent_through(
-        &self,
-        root: &str,
-        path: &[&'a Name],
-        scope: &Scope<'a>,
-        arena: &[CheckedSourceBodyExpr],
-    ) -> Option<Option<(usize, &'a Expression)>> {
-        let Some(&(_, start)) = scope.iter().rev().find(|(local, _)| *local == root) else {
-            return Some(None);
-        };
-        let (mut node, mut ty) = (Some(start), arena[start as usize].ty);
-        for (hop, name) in path.iter().enumerate() {
-            let SourceType::Aggregate { id } = ty else {
-                return Some(None);
-            };
-            let schema = self.module.instances.get(id as usize)?.schema();
-            let layout = &self.module.layouts.get(schema)?.schema;
-            let index = layout
-                .fields
-                .iter()
-                .position(|field| field.name == name.value)?;
-            if let Some(place) = node.and_then(|record| self.field_alias(record, index, arena)) {
-                return Some(Some((hop, place)));
-            }
-            ty = *self.field_types_of(ty, schema)?.get(index)?;
-            if layout.fields[index].borrow == Some(BorrowKind::Exclusive)
-                && !matches!(ty, SourceType::Array { .. })
-            {
-                return None;
-            }
-            node = node.and_then(|record| match &arena[record as usize].kind {
-                CheckedSourceBodyKind::Construct { fields, .. } => fields.get(index).copied(),
-                _ => None,
-            });
-        }
-        Some(None)
-    }
-
-    /// The place the field at `index` of `record` lends `mut`, when the recording built that
-    /// record with the field lending a local or a field path of one.
-    fn field_alias(
-        &self,
-        record: u32,
-        index: usize,
-        arena: &[CheckedSourceBodyExpr],
-    ) -> Option<&'a Expression> {
-        let built = arena.get(record as usize)?;
-        let CheckedSourceBodyKind::Construct { fields, .. } = &built.kind else {
-            return None;
-        };
-        let given = *fields.get(index)?;
-        self.recording_field_aliases
-            .iter()
-            .rev()
-            .find(|(at, field, value, span, _)| {
-                (*at, *field as usize, *value, *span) == (record, index, given, built.span)
-            })
-            .map(|(.., place)| *place)
-    }
-
-    /// Note that each field at `lent` of the record `record` the recording built lends its place.
-    fn note_lent_fields(
+    /// `node`, the value the local `name` starts with: itself, or the place of a memory cell
+    /// holding it when a field is lent the local.
+    fn kept_local(
         &mut self,
-        record: u32,
-        lent: &[(usize, &'a Expression)],
-        arena: &[CheckedSourceBodyExpr],
-    ) {
-        let CheckedSourceBodyKind::Construct { fields, .. } = &arena[record as usize].kind else {
-            return;
-        };
-        let span = arena[record as usize].span;
-        for &(index, place) in lent {
-            self.recording_field_aliases
-                .push((record, index as u32, fields[index], span, place));
-        }
-    }
-
-    /// Whether `node` is a record the recording built with a field that lends a place `mut`, or
-    /// holds one: the value it holds there is a copy that only reading the place keeps current.
-    fn holds_lent_fields(&self, node: u32, arena: &[CheckedSourceBodyExpr]) -> bool {
-        if self.recording_field_aliases.is_empty() {
-            return false;
-        }
-        let CheckedSourceBodyKind::Construct { fields, .. } = &arena[node as usize].kind else {
-            return false;
-        };
-        fields.iter().enumerate().any(|(index, &field)| {
-            self.field_alias(node, index, arena).is_some() || self.holds_lent_fields(field, arena)
-        })
-    }
-
-    /// `record` with each field that lends a place `mut`, in it or in a record it holds, read
-    /// from that place again: what was written through the field went there, not to the copy
-    /// the record was built with.
-    fn record_current(
-        &mut self,
-        record: u32,
-        span: SpanId,
-        parameter_count: usize,
-        depth: usize,
+        name: &str,
+        node: u32,
         arena: &mut Vec<CheckedSourceBodyExpr>,
-        scope: &mut Scope<'a>,
     ) -> Option<u32> {
-        if self.recording_field_aliases.is_empty() {
-            return Some(record);
+        let CheckedSourceBodyExpr { span, ty, .. } = arena[node as usize];
+        if !self.recording_cells.contains(name) || matches!(ty, SourceType::Array { .. }) {
+            return Some(node);
         }
-        if depth > RECORD_DEPTH_MAX {
-            return None;
-        }
-        let CheckedSourceBodyKind::Construct { schema, fields } = &arena[record as usize].kind
-        else {
-            return Some(record);
-        };
-        let (schema, fields) = (*schema, fields.clone());
-        let mut current = Vec::with_capacity(fields.len());
-        let mut lent = Vec::new();
-        for (index, &field) in fields.iter().enumerate() {
-            let value = match self.field_alias(record, index, arena) {
-                Some(place) => {
-                    lent.push((index, place));
-                    let read = self.record_expr(place, parameter_count, depth + 1, arena, scope)?;
-                    self.coerce(read, arena[field as usize].ty, span, arena)?
-                }
-                None => {
-                    self.record_current(field, span, parameter_count, depth + 1, arena, scope)?
-                }
-            };
-            current.push(value);
-        }
-        if current == fields {
-            return Some(record);
-        }
-        let ty = arena[record as usize].ty;
-        let node = push(
+        self.recording_effects = true;
+        let head = CheckedSourceInstanceHead::Array { extent: 1 };
+        let cell = self.intern_instance(head, vec![ty]).ok()?;
+        let elements = vec![node];
+        let pointer = push(
             arena,
             span,
-            ty,
-            CheckedSourceBodyKind::Construct {
-                schema,
-                fields: current,
-            },
+            cell,
+            CheckedSourceBodyKind::ArrayLiteral { elements },
         );
-        self.note_lent_fields(node, &lent, arena);
-        Some(node)
+        let index = push_integer(arena, span, I256::ZERO);
+        let kind = CheckedSourceBodyKind::ElementBorrow { pointer, index };
+        Some(push(arena, span, ty, kind))
+    }
+
+    /// The address of the place `written`, read as `node`, for a field declared `mut declared`. A
+    /// local not kept in memory yet has none: the body is recorded again with it kept.
+    pub(super) fn lent_field(
+        &mut self,
+        written: &'a Expression,
+        node: u32,
+        declared: SourceType,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &Scope<'a>,
+    ) -> Option<u32> {
+        let span = written.span_id;
+        let node = lent_element(written, node, arena);
+        let slice = self.slice_type(declared).ok()?;
+        let address = |place: u32, arena: &mut Vec<CheckedSourceBodyExpr>| {
+            let CheckedSourceBodyKind::ElementBorrow { pointer, index } =
+                arena[place as usize].kind
+            else {
+                return None;
+            };
+            let kind = CheckedSourceBodyKind::SubArray {
+                base: pointer,
+                start: index,
+            };
+            Some((kind, arena[place as usize].ty))
+        };
+        if let Some((kind, ty)) = address(node, arena) {
+            return (ty == declared).then(|| push(arena, span, slice, kind));
+        }
+        let (root, path) = self.aliased_place(named_place(written)?, scope)?;
+        let (_, local) = *scope.iter().rev().find(|(local, _)| *local == root)?;
+        let (place, path) = match self.place_through(local, &path, span, arena)? {
+            Some((place, passed)) => (place, &path[passed..]),
+            None => (local, &path[..]),
+        };
+        let Some((kind, whole)) = address(place, arena) else {
+            match self.outliving_parameter(root) {
+                Some(parameter) => {
+                    self.recording_addressed.insert(parameter);
+                }
+                None => {
+                    self.recording_cells.insert(root.to_owned());
+                }
+            }
+            return None;
+        };
+        let (offset, ty) = self.field_offset(whole, path)?;
+        if ty != declared {
+            return None;
+        }
+        // The field is that many bytes into its record.
+        let byte = SourceType::Integer {
+            lower: I256::ZERO,
+            upper: I256::from(u8::MAX),
+        };
+        let bytes = self.slice_type(byte).ok()?;
+        let records = self.slice_type(whole).ok()?;
+        let operand = push(arena, span, records, kind);
+        let base = push(arena, span, bytes, CheckedSourceBodyKind::Widen { operand });
+        let start = push_integer(arena, span, I256::from(offset));
+        let operand = push(
+            arena,
+            span,
+            bytes,
+            CheckedSourceBodyKind::SubArray { base, start },
+        );
+        Some(push(
+            arena,
+            span,
+            slice,
+            CheckedSourceBodyKind::Widen { operand },
+        ))
+    }
+
+    /// Whether `name` is a `mut` parameter given as the address of its place.
+    fn is_addressed(&self, name: &str) -> bool {
+        self.outliving_parameter(name)
+            .is_some_and(|parameter| self.recording_addressed.contains(&parameter))
+    }
+
+    /// The position of the `mut` parameter `name`, when its place may be held once the function
+    /// returns: by the result, or by what another `mut` parameter holds.
+    fn outliving_parameter(&self, name: &str) -> Option<u32> {
+        let passing = self
+            .proof
+            .parameter_passing
+            .iter()
+            .zip(&self.proof.parameter_roles)
+            .filter(|(_, role)| matches!(role, calls::Parameter::Value(_)))
+            .map(|(passing, _)| *passing);
+        let lent: Vec<_> = passing
+            .zip(self.proof.names.iter())
+            .enumerate()
+            .filter(|(_, (passing, _))| *passing == calls::Passing::Mut)
+            .map(|(at, (_, (name, value)))| (at as u32, *name, value.ty))
+            .collect();
+        let (at, ..) = *lent.iter().find(|(_, other, _)| *other == name)?;
+        let holders = lent.iter().map(|(.., ty)| *ty).chain(self.recording_result);
+        let result = self.proof.result_borrow.is_some();
+        (result || holders.into_iter().any(|ty| self.keeps_address(ty, 0))).then_some(at)
+    }
+
+    /// Whether a value of type `ty` may hold the address of a place lent `mut` to a field.
+    fn keeps_address(&self, ty: SourceType, depth: usize) -> bool {
+        if depth > 16 {
+            return true;
+        }
+        let deeper = |ty: SourceType| self.keeps_address(ty, depth + 1);
+        let (SourceType::Aggregate { id }
+        | SourceType::Sum { id }
+        | SourceType::Array { id }
+        | SourceType::Sequence { id }) = ty
+        else {
+            return false;
+        };
+        let Some(instance) = self.module.instances.get(id as usize) else {
+            return true;
+        };
+        if instance.arguments.iter().copied().any(deeper) {
+            return true;
+        }
+        let CheckedSourceInstanceHead::Nominal { schema } = instance.head else {
+            return false;
+        };
+        let schema = &self.module.layouts[schema as usize].schema;
+        schema
+            .fields
+            .iter()
+            .any(|field| field.holds_address() || deeper(field.ty))
+            || schema.variants.iter().copied().any(deeper)
+    }
+
+    /// The record field `name` of a value of type `ty`: its schema and its position.
+    fn named_field(&self, ty: SourceType, name: &Name) -> Option<(usize, usize)> {
+        let SourceType::Aggregate { id } = ty else {
+            return None;
+        };
+        let schema = self.module.instances.get(id as usize)?.schema();
+        let layout = &self.module.layouts.get(schema)?.schema;
+        if layout.kind == AggregateKind::Domain {
+            return None;
+        }
+        let index = layout
+            .fields
+            .iter()
+            .position(|field| field.name == name.value)?;
+        Some((schema, index))
+    }
+
+    /// How many bytes into a value of type `ty` the field at `path` sits, and its type.
+    fn field_offset(&mut self, mut ty: SourceType, path: &[&Name]) -> Option<(u64, SourceType)> {
+        let mut offset = 0;
+        for name in path {
+            let (schema, index) = self.named_field(ty, name)?;
+            offset += self.record_places(ty).ok()??.get(index)?.offset;
+            ty = *self.field_types_of(ty, schema)?.get(index)?;
+        }
+        Some((offset, ty))
+    }
+
+    /// The place the last field on `path` from the local held as `node` that holds an address is
+    /// the address of, and how much of the path it takes. `Some(None)` when no field on it does.
+    #[allow(clippy::type_complexity)]
+    fn place_through(
+        &mut self,
+        node: u32,
+        path: &[&'a Name],
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<Option<(u32, usize)>> {
+        let mut found = None;
+        let mut current = None;
+        let mut ty = arena[node as usize].ty;
+        let mut from = 0;
+        for (at, name) in path.iter().enumerate() {
+            let Some((schema, index)) = self.named_field(ty, name) else {
+                return Some(found);
+            };
+            let field = &self.module.layouts[schema].schema.fields[index];
+            if !field.holds_address() {
+                ty = *self.field_types_of(ty, schema)?.get(index)?;
+                continue;
+            }
+            let mut record = reload_place(current.unwrap_or(node), span, arena);
+            for name in &path[from..=at] {
+                let (schema, index) = self.named_field(arena[record as usize].ty, name)?;
+                let kept = self.record_kept(record, schema, index, span, arena)?;
+                record = self.opened(kept, schema, index, span, arena)?;
+            }
+            ty = arena[record as usize].ty;
+            from = at + 1;
+            current = Some(record);
+            found = Some((record, from));
+        }
+        Some(found)
+    }
+
+    /// Give the place `path` from the local at `position` of the scope the value `value`: the local
+    /// names a record rebuilt around it, or it is stored where a field on the path says.
+    #[allow(clippy::too_many_arguments)]
+    fn record_field_write(
+        &mut self,
+        position: usize,
+        path: &[&'a Name],
+        value: u32,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &mut Scope<'a>,
+    ) -> Option<()> {
+        let old = scope[position].1;
+        let Some((place, passed)) = self.place_through(old, path, span, arena)? else {
+            let current = reload_place(old, span, arena);
+            let new = self.replace_field(current, path, value, span, arena)?;
+            self.record_rebind(position, new, span, arena, scope);
+            return Some(());
+        };
+        let CheckedSourceBodyKind::ElementBorrow { pointer, index } = arena[place as usize].kind
+        else {
+            return None;
+        };
+        let value = if passed == path.len() {
+            self.coerce(value, arena[place as usize].ty, span, arena)?
+        } else {
+            let current = reload_place(place, span, arena);
+            self.replace_field(current, &path[passed..], value, span, arena)?
+        };
+        self.recording_effects = true;
+        let kind = CheckedSourceBodyKind::Store {
+            pointer,
+            index,
+            value,
+        };
+        push(arena, span, SourceType::Unit, kind);
+        Some(())
     }
 
     /// Assigning to a borrowed local writes its source place; an owned local is SSA rebinding.
@@ -7806,8 +7971,7 @@ impl<'a> Checker<'a> {
         })
     }
 
-    /// The record `record` with the field at `path` replaced by `value`, each other field that
-    /// lends a place still lending it.
+    /// The record `record` with the field at `path` replaced by `value`.
     fn replace_field(
         &mut self,
         record: u32,
@@ -7857,11 +8021,7 @@ impl<'a> Checker<'a> {
         } else {
             self.replace_field(fields[index], rest, value, span, arena)?
         };
-        let lent: Vec<_> = (0..fields.len())
-            .filter(|&position| position != index)
-            .filter_map(|position| Some((position, self.field_alias(record, position, arena)?)))
-            .collect();
-        let rebuilt = push(
+        Some(push(
             arena,
             span,
             ty,
@@ -7869,19 +8029,12 @@ impl<'a> Checker<'a> {
                 schema: u32::try_from(schema).ok()?,
                 fields,
             },
-        );
-        self.note_lent_fields(rebuilt, &lent, arena);
-        Some(rebuilt)
+        ))
     }
 
     /// `for i in lo to hi do body`. With both bounds known and a small count, the passes are
     /// recorded one after another, each with its counter a constant. Otherwise the body is
     /// recorded once as a `Loop`, carrying the integer locals it assigns from pass to pass.
-    ///
-    /// No loop is recorded while a local holds a record with a field that lends a place `mut`,
-    /// nor one whose pass leaves such a record in a local: what a pass writes through the field
-    /// must reach the place in every later pass and after the loop, and the recording does not
-    /// carry it there.
     fn record_loop(
         &mut self,
         expression: &'a Expression,
@@ -7891,14 +8044,6 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
     ) -> Option<u32> {
-        // TODO(lent-field-recording): record these loops, carrying what a pass writes through a
-        // field into its place, now that the checker keeps such loans across a loop.
-        if scope
-            .iter()
-            .any(|(_, node)| self.holds_lent_fields(*node, arena))
-        {
-            return None;
-        }
         if let LoopExpression::While {
             condition, body, ..
         } = loop_expression
@@ -8092,9 +8237,6 @@ impl<'a> Checker<'a> {
         )?;
         for (carry, &index) in carried.iter_mut().zip(&changed) {
             carry.next = scope[index].1;
-            if self.holds_lent_fields(carry.next, arena) {
-                return None;
-            }
             // What a pass leaves must fit what the next one assumes. A record is carried
             // whole: what the pass leaves is of the same type.
             let (placeholder_ty, next_ty) = (
@@ -8266,9 +8408,6 @@ impl<'a> Checker<'a> {
         self.record_loop_body(body, parameter_count, depth, arena, scope)?;
         for (carry, &index) in carried.iter_mut().zip(&changed) {
             carry.next = scope[index].1;
-            if self.holds_lent_fields(carry.next, arena) {
-                return None;
-            }
             // What a pass leaves must fit what the next one assumes. A record is carried
             // whole: what the pass leaves is of the same type.
             let (placeholder_ty, next_ty) = (
@@ -8572,7 +8711,12 @@ impl<'a> Checker<'a> {
         if let Some((_, node)) = scope.iter().rev().find(|(local, _)| *local == name) {
             // A borrowed element local keeps its place, not a snapshot. Reload on every
             // read, including after calls or writes through that borrow.
-            return Some(reload_place(*node, span, arena));
+            let owned = self.recording_cells.contains(name) || self.is_addressed(name);
+            let node = reload_place(*node, span, arena);
+            if owned {
+                read_place(node, arena);
+            }
+            return Some(node);
         }
         let Some(position) = self
             .proof

@@ -176,26 +176,20 @@ fn a_write_through_a_borrow_reaches_the_array_it_names() {
 }
 
 #[test]
-fn a_borrowed_number_taken_from_a_record_of_unknown_origin_is_not_written() {
-    let directory = tempfile::tempdir().unwrap();
-    let package = directory.path().join("app");
-    let source = format!(
-        "{TYPES}
-set(view CountView):
-    view is CountView(count)
-    raise(count)
-    return
-
-#entry
-start(n in 0 to 9) in 0 to 255:
-    x Count: 3
-    set(CountView(count: x))
-    x
-"
-    );
-    support::write_program(&package, "app", &source);
-    let output = build(&package, &directory.path().join("program"));
-    assert!(!output.status.success());
-    let message = String::from_utf8_lossy(&output.stderr);
-    assert!(message.contains("recorded for `set`"), "{message}");
+fn an_else_block_runs_where_the_case_is_not_taken() {
+    let start = "    x Count: 3\n    m: option(n)\n    when m is .Some(v)\n";
+    check(&[
+        (
+            &format!("{start}        x :: v as Count\n    else\n        x :: 9\n    x"),
+            [9, 7],
+        ),
+        (
+            &format!("{start}        x :: v as Count\n    else\n        raise(x)\n    x"),
+            [50, 7],
+        ),
+        (
+            "    x [Byte; 4]: [1; 4]\n    m: option(n)\n    when m is .Some(v)\n        x.[1] :: v as Byte\n    else\n        fill(x, 9)\n    x.[1]",
+            [9, 7],
+        ),
+    ]);
 }

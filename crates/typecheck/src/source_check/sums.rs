@@ -18,6 +18,7 @@ pub(super) struct ValidationState<'a> {
     pub(super) scalars: scalars::Scalars,
     pub(super) integer_guards: Vec<(u32, I256)>,
     pub(super) multiples: Vec<(u32, I256)>,
+    pub(super) remainders: Vec<modular::Remainder>,
     pub(super) next_identity: u32,
 }
 
@@ -30,6 +31,7 @@ impl<'a> ProofState<'a> {
             scalars: self.scalars.clone(),
             integer_guards: self.integer_guards.clone(),
             multiples: self.multiples.clone(),
+            remainders: self.remainders.clone(),
             next_identity: self.next_identity,
         }
     }
@@ -41,6 +43,7 @@ impl<'a> ProofState<'a> {
         self.scalars = state.scalars;
         self.integer_guards = state.integer_guards;
         self.multiples = state.multiples;
+        self.remainders = state.remainders;
         self.next_identity = state.next_identity;
         // Identities are reused after a restore: equations about the ones made since are gone,
         // but for the numbers lengths are given, which are the function's wherever first written.
@@ -2224,6 +2227,14 @@ impl<'a> Checker<'a> {
         }
         let mut function = function.expect("at least one verified world");
         function.body = self.body.take().map(std::sync::Arc::new);
+        if function.body.is_some() {
+            let signature = &mut function.signature;
+            signature.addressed = self.recording_addressed.iter().copied().collect();
+            for &parameter in &signature.addressed {
+                signature.mutated.retain(|mutated| *mutated != parameter);
+                signature.parameters[parameter as usize] = address_type();
+            }
+        }
         function.decline = self.recorded_decline.take();
         function.folds = std::mem::take(&mut self.recorded_folds);
         Ok(function)
@@ -3878,11 +3889,13 @@ impl<'a> Checker<'a> {
                 Statement::WhenIs(when) => {
                     // The guard form: the block returns, so the rest of the function is the other
                     // case, and the statement starts the function's block with something after
-                    // it. A block that falls through is a one-armed case: the world where the
-                    // subject is the member runs it and goes on, the others pass it over
+                    // it. A block that falls through is a case on the member: the world where the
+                    // subject is it runs the block and goes on, the others run the `else` block
                     // (`case_guards.rs`).
                     let returns = guards::returns(&when.then_block.value);
-                    if when.else_branch.is_some()
+                    let otherwise = when.else_branch.as_ref();
+                    if otherwise
+                        .is_some_and(|branch| returns || guards::returns(&branch.block.value))
                         || (returns
                             && (base != 0
                                 || (index + 1 == statements.len() && self.proof.loop_depth == 0)))

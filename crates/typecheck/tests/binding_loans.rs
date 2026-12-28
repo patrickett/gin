@@ -610,3 +610,61 @@ fn a_borrow_in_a_union_case_is_kept_as_any_other() {
         refused(&format!("{CASES}{body}"), error);
     }
 }
+
+#[test]
+fn a_record_written_through_still_borrows_the_place_it_was_lent() {
+    use typecheck::SourceCheckError::{BorrowConflict, Unproved};
+    let base = "#unrestricted\nCount is in 0 to 200\nView has\n    count mut Count\n\
+        set(count mut Count):\n    count :: 9\n    return\n\
+        end(view View):\n    view is View(count)\n    return\n\
+        small(count Count where count <= 5): return\n\
+        run() in 0 to 255:\n    x Count: 0\n    m: View(count: x)\n";
+    for (body, expected) in [
+        ("    m.count :: 5\n    m.count :: 9\n    x\n", Ok(())),
+        (
+            "    m.count :: 5\n    end(m)\n    x :: 3\n    small(x)\n    x\n",
+            Ok(()),
+        ),
+        (
+            "    m.count :: 5\n    x :: 3\n    m.count :: 9\n    small(x)\n    x\n",
+            Err(BorrowConflict),
+        ),
+        (
+            "    set(m.count)\n    x :: 3\n    m.count :: 9\n    small(x)\n    x\n",
+            Err(BorrowConflict),
+        ),
+        (
+            "    m.count :: 5\n    y: x\n    m.count :: 9\n    y\n",
+            Err(BorrowConflict),
+        ),
+        (
+            "    m.count :: 9\n    end(m)\n    small(x)\n    x\n",
+            Err(Unproved),
+        ),
+    ] {
+        let file = parser::parse_strict(&format!("{base}{body}")).unwrap();
+        let checked = typecheck::check_file(&file, typecheck::Limits::default()).map(|_| ());
+        assert_eq!(checked, expected, "{body}");
+    }
+}
+
+#[test]
+fn a_lent_element_is_held_and_what_was_known_of_it_is_forgotten() {
+    use typecheck::SourceCheckError::{BorrowConflict, Unproved};
+    let base = "#unrestricted\nCount is in 0 to 200\n\
+        small(count Count where count <= 5): return\n\
+        run() in 0 to 255:\n    q [Count; 3]: [1; 3]\n    e mut Count: q.[1]\n";
+    for (body, expected) in [
+        (
+            "    e :: 9\n    q.[1] :: 3\n    small(q.[1])\n    0\n",
+            Ok(()),
+        ),
+        ("    e :: 9\n    small(q.[1])\n    0\n", Err(Unproved)),
+        ("    q.[1] :: 3\n    e :: 9\n    0\n", Err(BorrowConflict)),
+        ("    y: q.[1]\n    e :: y\n    0\n", Err(BorrowConflict)),
+    ] {
+        let file = parser::parse_strict(&format!("{base}{body}")).unwrap();
+        let checked = typecheck::check_file(&file, typecheck::Limits::default()).map(|_| ());
+        assert_eq!(checked, expected, "{body}");
+    }
+}

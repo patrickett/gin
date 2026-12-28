@@ -44,29 +44,12 @@ impl<'a> Checker<'a> {
                 Ok(Some((bytes, bytes)))
             }
             SourceType::Aggregate { id } => {
-                let instance = self.module.instances[id as usize].clone();
-                let schema = instance.schema();
                 if let Some((lower, upper)) = self.domain_bounds_of(ty) {
                     return self.layout_of(SourceType::Integer { lower, upper });
                 }
-                let fields: Vec<SourceType> = self.module.layouts[schema]
-                    .schema
-                    .fields
-                    .iter()
-                    .map(|field| field.ty)
-                    .collect();
-                let mut placed = Vec::with_capacity(fields.len());
-                for field in fields {
-                    let field = self.substitute(field, &instance.arguments)?;
-                    let Some((size, alignment)) = self.layout_of(field)? else {
-                        return Ok(None);
-                    };
-                    let (Some(size), Some(alignment)) = (size.to_u64(), alignment.to_u64()) else {
-                        return Ok(None);
-                    };
-                    placed.push((size, alignment));
-                }
-                let record = place_fields(&placed);
+                let Some(record) = self.record_layout_of(id)? else {
+                    return Ok(None);
+                };
                 Ok(Some((
                     I256::from(record.size),
                     I256::from(record.alignment),
@@ -77,6 +60,37 @@ impl<'a> Checker<'a> {
                 .map(|sum| (I256::from(sum.size), I256::from(sum.alignment)))),
             _ => Ok(None),
         }
+    }
+
+    /// Where each field of the record `ty` sits, in declared order.
+    pub(super) fn record_places(&mut self, ty: SourceType) -> Result<Option<Vec<MemoryPlace>>> {
+        let SourceType::Aggregate { id } = ty else {
+            return Ok(None);
+        };
+        Ok(self.record_layout_of(id)?.map(|record| record.fields))
+    }
+
+    fn record_layout_of(&mut self, id: u32) -> Result<Option<RecordMemoryLayout>> {
+        let instance = self.module.instances[id as usize].clone();
+        let schema = instance.schema();
+        let fields: Vec<SourceType> = self.module.layouts[schema]
+            .schema
+            .fields
+            .iter()
+            .map(CheckedSourceField::stored)
+            .collect();
+        let mut placed = Vec::with_capacity(fields.len());
+        for field in fields {
+            let field = self.substitute(field, &instance.arguments)?;
+            let Some((size, alignment)) = self.layout_of(field)? else {
+                return Ok(None);
+            };
+            let (Some(size), Some(alignment)) = (size.to_u64(), alignment.to_u64()) else {
+                return Ok(None);
+            };
+            placed.push((size, alignment));
+        }
+        Ok(Some(place_fields(&placed)))
     }
 
     /// The memory layout of the sum `ty`, or `None` when a member's layout is not defined.
@@ -127,7 +141,7 @@ impl<'a> Checker<'a> {
                     .schema
                     .fields
                     .iter()
-                    .map(|field| field.ty)
+                    .map(CheckedSourceField::stored)
                     .collect();
                 let mut shapes = Vec::with_capacity(fields.len());
                 for field in fields {
@@ -256,7 +270,7 @@ pub fn record_layout_in_file(
     let placed: Option<Vec<(u64, u64)>> = aggregate
         .fields
         .iter()
-        .map(|field| layout_in_file(file, substitute_in_file(file, field.ty, arguments)?))
+        .map(|field| layout_in_file(file, substitute_in_file(file, field.stored(), arguments)?))
         .collect();
     Some(place_fields(&placed?))
 }

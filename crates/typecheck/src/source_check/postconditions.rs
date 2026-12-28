@@ -351,6 +351,39 @@ impl<'a> Checker<'a> {
         Ok(output)
     }
 
+    /// What a caller may assume of the claim `relation`, which is proved apart from this:
+    /// `a and b` is two claims, and one the caller cannot read is left out.
+    pub(super) fn claim_constraints(
+        &mut self,
+        relation: &'a Expression,
+        names: &[&str],
+        output: &mut Vec<contracts::Constraint>,
+    ) -> Result<()> {
+        let mut parts = vec![relation];
+        while let Some(part) = parts.pop() {
+            match &part.value {
+                Expr::Group(inner) => parts.push(inner),
+                Expr::Binary {
+                    left,
+                    operator,
+                    right,
+                } if operator.value == BinaryOperator::And => {
+                    parts.push(right);
+                    parts.push(left);
+                }
+                _ => {
+                    let before = output.len();
+                    match self.relation_constraint(part, names, output) {
+                        Err(SourceCheckError::Budget) => return Err(SourceCheckError::Budget),
+                        Ok(()) => {}
+                        Err(_) => output.truncate(before),
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Each claim must hold where the function returns, with the result bound to the name the
     /// header gives it. An unnamed result is only compared, in the leading-operator form.
     pub(super) fn claims_exit(
@@ -464,13 +497,7 @@ impl<'a> Checker<'a> {
             let mut post = Vec::new();
             for item in &contract.value.items {
                 if let ClauseItem::Claim(RefinementPredicate::Expression(relation)) = &item.value {
-                    // Every claim here is proved below; one the caller cannot read is left out.
-                    let before = post.len();
-                    match self.relation_constraint(relation, &names, &mut post) {
-                        Err(SourceCheckError::Budget) => return Err(SourceCheckError::Budget),
-                        Ok(()) => {}
-                        Err(_) => post.truncate(before),
-                    }
+                    self.claim_constraints(relation, &names, &mut post)?;
                 }
             }
             self.proof.postconditions = post;

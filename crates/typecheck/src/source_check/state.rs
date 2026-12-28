@@ -249,6 +249,7 @@ pub(super) struct ProofState<'a> {
     pub(super) integer_guards: Vec<(u32, I256)>,
     /// `(identity, modulus)`: the number is known to be a multiple of the modulus.
     pub(super) multiples: Vec<(u32, I256)>,
+    pub(super) remainders: Vec<modular::Remainder>,
     pub(super) next_identity: u32,
     pub(super) parameter_roles: Vec<calls::Parameter>,
     /// Parallel to `parameter_roles`.
@@ -369,6 +370,7 @@ impl ProofState<'_> {
         self.scalars.clear();
         self.integer_guards.clear();
         self.multiples.clear();
+        self.remainders.clear();
         self.clauses.clear();
         self.variant_clauses.clear();
         self.exit_variant = None;

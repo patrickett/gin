@@ -456,6 +456,14 @@ impl<'a> Checker<'a> {
             stored.integer_domain = Some((lower, upper));
         }
         stored.available = true;
+        // A value written through a `mut` field goes to the place the field still borrows.
+        if let Some(handle) = self.proof.owners[owner].children[index].borrow
+            && self
+                .loan_of(handle)
+                .is_some_and(|loan| loan.exclusive && !loan.raw)
+        {
+            stored.borrow = Some(handle);
+        }
         self.proof.owners[owner].children[index] = stored;
         let mut children = self.proof.owners[owner].children.clone();
         // A callee's effects leave the record's invariants holding (the callee checked its own
@@ -507,6 +515,8 @@ impl<'a> Checker<'a> {
                 if self.proof.owners[owner].unrestricted {
                     let fresh = self.input_value(value.ty)?;
                     if let (None, Some(made)) = (value.borrow, fresh.owner) {
+                        // A borrowed parameter still names the caller's place.
+                        self.proof.owners[made].passing = self.proof.owners[owner].passing;
                         self.carry_loans(owner, made)?;
                     }
                     self.proof.names[index].1 = Value {
@@ -552,7 +562,7 @@ impl<'a> Checker<'a> {
         let owner = holder.owner.ok_or(SourceCheckError::Type)?;
         let declared = self.instance_fields(id)?[index];
         let old = self.proof.owners[owner].children[index];
-        let fresh = match declared {
+        let mut fresh = match declared {
             SourceType::Integer { lower, upper } => {
                 let mut fresh = self.fresh_value(declared)?;
                 fresh.integer_domain = Some((lower, upper));
@@ -582,6 +592,10 @@ impl<'a> Checker<'a> {
             }
             _ => return Err(SourceCheckError::Unsupported),
         };
+        fresh.borrow = old.borrow;
+        if let (None, Some(from), Some(made)) = (old.borrow, old.owner, fresh.owner) {
+            self.carry_loans(from, made)?;
+        }
         self.proof.owners[owner].children[index] = fresh;
         // A callee keeps the record's own invariants, so they are known to hold again (once
         // every effect of the call is stored, when effects are being applied).

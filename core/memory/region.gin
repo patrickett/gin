@@ -10,7 +10,8 @@ Region has
     _owned   Owned
 
     --- Cuts the region in two: its first `at` bytes, and the rest.
-    split(self, at Address where at <= self.length) Halves:
+    split(self, at Address where at <= self.length) halves Halves
+        where halves.front.length = at and halves.back.length = self.length - at:
         self is Region(address: _address, length, bytes, owned: _owned)
         owned is Owned
         Halves(

@@ -540,7 +540,7 @@ impl Context<'_> {
                         for (position, field) in fields.iter().enumerate() {
                             let value = values.get(*field as usize)?.clone()?;
                             let given = &body.expressions[*field as usize].ty;
-                            let expected = &declared.get(position)?.ty;
+                            let expected = &declared.get(position)?.stored();
                             let (value, kinds) = self.field_registers(
                                 &value,
                                 given,
@@ -585,7 +585,7 @@ impl Context<'_> {
                         for (position, field) in fields.iter().enumerate() {
                             let value = values.get(*field as usize)?.clone()?;
                             let given = &body.expressions[*field as usize].ty;
-                            let expected = &declared.get(position)?.ty;
+                            let expected = &declared.get(position)?.stored();
                             let (value, kinds) = self.field_registers(
                                 &value,
                                 given,

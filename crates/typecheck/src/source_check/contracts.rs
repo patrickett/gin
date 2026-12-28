@@ -579,6 +579,17 @@ impl<'a> Checker<'a> {
             self.group_syntax(expression, child)?;
             expression = child;
         }
+        // `halves.back.length`: `back` of `halves`, then its `length`.
+        if let Expr::Member {
+            base: inner,
+            name: held,
+        } = &expression.value
+        {
+            self.child(expression.span_id, inner.span_id)?;
+            self.child(expression.span_id, held.span_id)?;
+            let value = self.projection(inner, held)?;
+            return self.projection_value(value, name);
+        }
         let Expr::Name(base_name) = &expression.value else {
             return Err(SourceCheckError::Unsupported);
         };

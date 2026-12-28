@@ -245,6 +245,7 @@ impl<'a> Checker<'a> {
                 .filter(|(_, (_, passing))| **passing == Passing::Mut)
                 .map(|(index, _)| index as u32)
                 .collect(),
+            addressed: Vec::new(),
             type_parameters: self.checked_type_parameters()?,
             type_bounds: self.checked_type_bounds(),
             lengths: self.result_lengths(result)?,
@@ -1738,31 +1739,7 @@ impl<'a> Checker<'a> {
             let mut post = Vec::new();
             for item in &contract.value.items {
                 if let ClauseItem::Claim(RefinementPredicate::Expression(relation)) = &item.value {
-                    // `(a and b)` is two claims.
-                    let mut parts = vec![relation];
-                    while let Some(part) = parts.pop() {
-                        match &part.value {
-                            Expr::Group(inner) => parts.push(inner),
-                            Expr::Binary {
-                                left,
-                                operator,
-                                right,
-                            } if operator.value == BinaryOperator::And => {
-                                parts.push(right);
-                                parts.push(left);
-                            }
-                            _ => {
-                                let before = post.len();
-                                match self.relation_constraint(part, &names, &mut post) {
-                                    Err(SourceCheckError::Budget) => {
-                                        return Err(SourceCheckError::Budget);
-                                    }
-                                    Ok(()) => {}
-                                    Err(_) => post.truncate(before),
-                                }
-                            }
-                        }
-                    }
+                    self.claim_constraints(relation, &names, &mut post)?;
                 }
             }
             self.proof.names.truncate(mark);

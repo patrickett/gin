@@ -2381,6 +2381,7 @@ impl Build<'_> {
             span: SpanId::INVALID,
             parameters: each(&s[4], |ty| self.ty(ty, which))?,
             mutated: each(&s[5], small)?,
+            addressed: Vec::new(),
             type_parameters: each(&s[6], string)?,
             type_bounds: each(&s[7], |bound| optional(bound, string))?,
             lengths: lengths(&s[10])?,
@@ -2430,6 +2431,17 @@ impl Build<'_> {
                 _ => Err(shape("effect")),
             })
         })?;
+        let mut signature = signature;
+        signature.addressed = parameters
+            .iter()
+            .zip(&passing)
+            .filter(|(parameter, _)| matches!(parameter, Parameter::Value(_)))
+            .zip(0..)
+            .filter(|((_, passing), at)| {
+                **passing == Passing::Mut && !signature.mutated.contains(at)
+            })
+            .map(|(_, at)| at)
+            .collect();
         let function = Function {
             signature,
             parameters,

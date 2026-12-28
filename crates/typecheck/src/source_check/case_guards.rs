@@ -36,6 +36,9 @@ impl<'a> Checker<'a> {
             self.child(span, when.subject.span_id)?;
             self.child(span, when.pattern.span_id)?;
             self.child(span, when.then_block.span_id)?;
+            if let Some(branch) = &when.else_branch {
+                self.child(span, branch.block.span_id)?;
+            }
             self.charge(4)?;
             pending.push(EvalTask::CaseGuard(when, span, expected, base, true));
             if !place {
@@ -67,7 +70,18 @@ impl<'a> Checker<'a> {
                 self.charge_flow()?;
                 self.obligate(owner);
             }
-            return Ok(());
+            let Some(branch) = &when.else_branch else {
+                return Ok(());
+            };
+            self.charge(self.proof.names.len())?;
+            pending.push(EvalTask::Scope(self.proof.names.clone(), Vec::new()));
+            return self.statement_tasks(
+                branch.block.span_id,
+                &branch.block.value.statements,
+                None,
+                usize::MAX,
+                pending,
+            );
         }
         // The claims of this member hold in the world where it is the one.
         self.apply_claims(subject)?;
