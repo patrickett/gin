@@ -1,4 +1,33 @@
-use ast::{Annotation, AnnotationKeyword, Expr, Item, SourceFile, SyntaxNodeKind, TypeBody};
+use ast::{Annotation, Expr, Item, SourceFile, SpanId, SyntaxNodeKind, TypeBody, TypeMember};
+
+fn outline(file: &SourceFile) -> Vec<&str> {
+    file.items
+        .iter()
+        .filter_map(|item| match &item.value {
+            Item::Binding(binding) => Some(binding.name.value.as_str()),
+            Item::Type(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
+    let span = file.span_table.get(span);
+    (span.start(), span.extract(&file.text))
+}
+fn assert_declares(file: &SourceFile, name: &str, offset: usize) {
+    assert!(
+        file.items
+            .iter()
+            .any(|item| matches!(&item.value, Item::Binding(binding)
+        if written(file, binding.name.span_id) == (offset, name)))
+    );
+}
+fn is_keyword(annotation: &ast::Spanned<Annotation>) -> Option<SpanId> {
+    let Annotation::Domain { is_keyword, .. } = &annotation.value else {
+        panic!("domain annotation");
+    };
+    *is_keyword
+}
 
 fn annotation(file: &SourceFile, index: usize) -> &Annotation {
     let Item::Binding(binding) = &file.items[index].value else {
@@ -39,12 +68,7 @@ read(value in Byte) Byte: return value
     ));
     assert!(matches!(annotation(&file, 2), Annotation::Expression(_)));
     assert_eq!(file.text.as_ref(), source);
-    assert_eq!(
-        file.declaration_outline()
-            .map(|entry| entry.name)
-            .collect::<Vec<_>>(),
-        ["Byte", "count", "read"]
-    );
+    assert_eq!(outline(&file), ["Byte", "count", "read"]);
 }
 
 #[test]
@@ -68,13 +92,46 @@ Thing has
             }
         ));
     }
-    for offset in 0..=source.len() {
-        let hit = file.node_at_offset(offset).unwrap();
-        assert!(!matches!(
-            hit.node.kind,
-            SyntaxNodeKind::AnnotationKeyword(_)
-        ));
-        assert!(source.get(hit.node.span.to_range()).is_some());
+    let Item::Binding(read) = &file.items[1].value else {
+        panic!("function");
+    };
+    let Expr::Block(body) = &read.value.as_ref().unwrap().expression.value else {
+        panic!("body");
+    };
+    let ast::Statement::Binding(local) = &body.statements[0].value else {
+        panic!("local");
+    };
+    let Item::Type(generic) = &file.items[2].value else {
+        panic!("generic");
+    };
+    let Item::Type(thing) = &file.items[3].value else {
+        panic!("type");
+    };
+    let TypeBody::Has(members) = &thing.body.value else {
+        panic!("members");
+    };
+    let TypeMember::Binding(method) = &members[0].value else {
+        panic!("method");
+    };
+    for annotation in [
+        read.parameters.as_ref().unwrap().value[0]
+            .value
+            .annotation
+            .as_ref(),
+        local.annotation.as_ref(),
+        generic.parameters.as_ref().unwrap().value[0]
+            .value
+            .annotation
+            .as_ref(),
+        method.parameters.as_ref().unwrap().value[1]
+            .value
+            .annotation
+            .as_ref(),
+    ] {
+        assert!(is_keyword(annotation.unwrap()).is_none());
+    }
+    for (node, _) in file.syntax_nodes() {
+        assert!(source.get(node.span.to_range()).is_some());
     }
 }
 
@@ -99,17 +156,26 @@ fn old_header_is_in_is_recovered_faithfully_but_is_not_strict_syntax() {
                     .as_ref()
                     .is_some_and(|help| help.contains("in"))
             );
-            let hit = output.file.node_at_offset(diagnostic.span.start()).unwrap();
-            assert!(matches!(
-                hit.node.kind,
-                SyntaxNodeKind::AnnotationKeyword(AnnotationKeyword::Is)
-            ));
         }
-        let names: Vec<_> = output
-            .file
-            .declaration_outline()
-            .map(|entry| entry.name)
+        let (parameters, annotation) = match &output.file.items[1].value {
+            Item::Binding(binding) => (binding.parameters.as_ref(), binding.annotation.as_ref()),
+            Item::Type(declaration) => (declaration.parameters.as_ref(), None),
+            other => panic!("unexpected item: {other:?}"),
+        };
+        let keywords: Vec<_> = parameters
+            .iter()
+            .flat_map(|parameters| &parameters.value)
+            .filter_map(|parameter| parameter.value.annotation.as_ref())
+            .chain(annotation)
+            .map(|annotation| written(&output.file, is_keyword(annotation).unwrap()))
             .collect();
+        let diagnosed: Vec<_> = output
+            .diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.span.start(), "is"))
+            .collect();
+        assert_eq!(keywords, diagnosed);
+        let names = outline(&output.file);
         assert_eq!(names.last(), Some(&"later"));
         assert!(parser::parse_strict(&source).is_err());
     }
@@ -127,19 +193,8 @@ fn noncanonical_header_diagnostics_do_not_discard_domains_or_later_items() {
             ..
         }
     ));
-    assert_eq!(
-        output
-            .file
-            .declaration_outline()
-            .map(|entry| entry.name)
-            .collect::<Vec<_>>(),
-        ["value", "Next", "later"]
-    );
-    let hit = output
-        .file
-        .node_at_offset(source.find("later").unwrap())
-        .unwrap();
-    assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("later")));
+    assert_eq!(outline(&output.file), ["value", "Next", "later"]);
+    assert_declares(&output.file, "later", source.find("later").unwrap());
 }
 
 #[test]
@@ -164,13 +219,24 @@ fn canonical_header_holes_remain_owned_at_close_paren_and_eof() {
         let output = parser::parse(source).unwrap();
         assert!(output.has_errors());
         let offset = source.find(')').unwrap_or(source.len());
-        let hit = output.file.node_at_offset(offset).unwrap();
-        assert!(matches!(
-            hit.node.kind,
-            SyntaxNodeKind::Expression(expression) if expression.value == Expr::Missing
-        ));
-        assert!(hit.node.span.is_empty());
-        assert!(!hit.declarations.is_empty());
+        let nodes = output.file.syntax_nodes();
+        let (_, mut parent) = *nodes
+            .iter()
+            .find(|(node, _)| {
+                matches!(node.kind, SyntaxNodeKind::Expression(expression)
+                    if expression.value == Expr::Missing)
+                    && node.span.to_range() == (offset..offset)
+            })
+            .expect("missing expression");
+        let mut owned = false;
+        while let Some(index) = parent {
+            owned |= matches!(
+                nodes[index].0.kind,
+                SyntaxNodeKind::Binding(_) | SyntaxNodeKind::TypeDeclaration(_)
+            );
+            parent = nodes[index].1;
+        }
+        assert!(owned);
     }
 }
 

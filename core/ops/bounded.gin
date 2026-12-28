@@ -2,10 +2,10 @@
 Bounded has
     #inline
     min Self:
-        domain of Self is lower to _
+        domain of Self is lower to upper
         lower as Self
 
     #inline
     max Self:
-        domain of Self is _ to upper
+        domain of Self is lower to upper
         upper as Self

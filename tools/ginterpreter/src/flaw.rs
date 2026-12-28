@@ -164,7 +164,7 @@ pub fn fact_json(fact: &SourceFact) -> Value {
 }
 
 pub fn fact_text(fact: &SourceFact) -> String {
-    ginc::fact_claim(fact)
+    package::fact_claim(fact)
 }
 
 pub fn param_json(p: &ParamInfo) -> Value {

@@ -58,7 +58,7 @@ impl<'a> Checker<'a> {
         if let Expr::Name(name) = &select.base.value
             && let Some(index) = self.local_position(name)?
             && let Some(owner) = self.proof.names[index].1.owner
-            && !self.proof.owners[owner].moved.is_empty()
+            && !self.proof.owners[owner].owed.moved.is_empty()
         {
             return Ok(None);
         }
@@ -79,12 +79,6 @@ impl<'a> Checker<'a> {
         let Expr::Select(select) = &place.value else {
             return Err(SourceCheckError::Malformed);
         };
-        self.child(place.span_id, select.base.span_id)?;
-        self.child(place.span_id, select.index.span_id)?;
-        for (span, token) in [(select.dot, "."), (select.open, "["), (select.close, "]")] {
-            self.child(place.span_id, span)?;
-            self.token(span, token)?;
-        }
         let index = self.expression(&select.index)?;
         let index = self.domain_number(index)?;
         let index = self.scalar_facts(index)?;
@@ -129,7 +123,7 @@ impl<'a> Checker<'a> {
         if matches!(element, SourceType::Generic { .. })
             && let Some(owner) = value.owner
         {
-            self.proof.owners[owner].drained = true;
+            self.proof.owners[owner].owed.drained = true;
         }
         Ok(value)
     }

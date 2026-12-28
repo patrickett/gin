@@ -346,9 +346,6 @@ impl<'a> Checker<'a> {
         dependencies: &[&CheckedSourceModule],
         remaps: &[Dependency],
     ) -> Result<()> {
-        let statement = import.statement;
-        self.child(import.span, statement.pattern.span_id)?;
-        self.child(import.span, statement.value.span_id)?;
         let (Some(path), Some(fields)) = (&import.path, import.fields) else {
             let detail = "only a module path, like `core.memory`, comes before `use`".to_owned();
             return Err(self.explain(SourceCheckError::Unsupported, detail));
@@ -367,7 +364,7 @@ impl<'a> Checker<'a> {
             }
             return Ok(());
         }
-        let module = self.module_path(path, statement.value.span_id)?;
+        let module = self.module_path(path)?;
         self.charge_product(dependencies.len(), module.len() + 1)?;
         let index = dependencies
             .iter()
@@ -382,11 +379,10 @@ impl<'a> Checker<'a> {
         )
     }
 
-    fn module_path(&mut self, path: &[Name], parent: SpanId) -> Result<String> {
+    fn module_path(&mut self, path: &[Name]) -> Result<String> {
         self.charge(path.len())?;
         let mut output = String::new();
         for component in path {
-            self.child(parent, component.span_id)?;
             let component = component.value.as_str();
             self.charge(component.len() + 1)?;
             if !output.is_empty() {
@@ -394,7 +390,6 @@ impl<'a> Checker<'a> {
             }
             output.push_str(component);
         }
-        self.token(parent, &output)?;
         Ok(output)
     }
 
@@ -407,7 +402,6 @@ impl<'a> Checker<'a> {
         remap: &Dependency,
     ) -> Result<()> {
         for (binder, field) in fields.named() {
-            self.child(parent, binder.span_id)?;
             let name = self.name(binder)?;
             let field = self.name(field)?;
             // A trait comes as its own declaration (see `imported_traits`), not as a symbol.

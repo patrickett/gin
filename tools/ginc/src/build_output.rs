@@ -10,7 +10,6 @@ pub(crate) struct CompilationTimings {
     total_start: std::time::Instant,
     phases: Vec<(&'static str, std::time::Duration)>,
     json_path: Option<PathBuf>,
-    pub(crate) object_cache_hit: Option<bool>,
 }
 
 impl CompilationTimings {
@@ -20,7 +19,6 @@ impl CompilationTimings {
             total_start: std::time::Instant::now(),
             phases: Vec::new(),
             json_path,
-            object_cache_hit: None,
         }
     }
 
@@ -30,19 +28,11 @@ impl CompilationTimings {
 
     pub(crate) fn run<T>(&mut self, name: &'static str, action: impl FnOnce() -> T) -> T {
         let phase = match name {
-            "discover-sources" => compiler_profile::Phase::Discover,
-            "read-sources" => compiler_profile::Phase::Read,
-            "parse" => compiler_profile::Phase::Parse,
-            "front-end" => compiler_profile::Phase::FrontEnd,
-            "typecheck-diagnostics" => compiler_profile::Phase::Diagnostics,
-            "mlir-lowering" => compiler_profile::Phase::Mlir,
-            "artifact-key" | "toolchain-identity" => compiler_profile::Phase::ArtifactKey,
-            "object-cache-lookup" => compiler_profile::Phase::ObjectCache,
-            "linking" | "link" => compiler_profile::Phase::Linking,
             "load" => compiler_profile::Phase::Read,
             "check" => compiler_profile::Phase::FrontEnd,
             "lower" => compiler_profile::Phase::Mlir,
             "object" => compiler_profile::Phase::NativeEmission,
+            "link" => compiler_profile::Phase::Linking,
             _ => compiler_profile::Phase::Other,
         };
         let _profile = compiler_profile::span(phase);
@@ -66,7 +56,6 @@ impl CompilationTimings {
             let report = serde_json::json!({
                 "schema_version": 1,
                 "total_seconds": elapsed.as_secs_f64(),
-                "object_cache_hit": self.object_cache_hit,
                 "phases": phases,
             });
             if let Err(error) = std::fs::write(path, report.to_string()) {
@@ -77,7 +66,7 @@ impl CompilationTimings {
             return;
         }
 
-        crate::build_output::timings(&self.phases, elapsed, self.object_cache_hit);
+        crate::build_output::timings(&self.phases, elapsed);
     }
 
     pub(crate) fn record(&mut self, name: &'static str, duration: std::time::Duration) {
@@ -162,15 +151,14 @@ fn status(label: &str, message: &str, failed: bool) {
     }
 }
 
-pub(crate) fn timings(phases: &[(&str, Duration)], total: Duration, cache: Option<bool>) {
-    let _ = write_timings(&mut std::io::stderr().lock(), phases, total, cache);
+pub(crate) fn timings(phases: &[(&str, Duration)], total: Duration) {
+    let _ = write_timings(&mut std::io::stderr().lock(), phases, total);
 }
 
 fn write_timings(
     out: &mut impl Write,
     phases: &[(&str, Duration)],
     total: Duration,
-    cache: Option<bool>,
 ) -> std::io::Result<()> {
     writeln!(
         out,
@@ -201,13 +189,6 @@ fn write_timings(
             share * 100.0
         )?;
     }
-    if let Some(hit) = cache {
-        writeln!(
-            out,
-            "             Object cache: {}",
-            if hit { "hit" } else { "miss or disabled" }
-        )?;
-    }
     Ok(())
 }
 
@@ -216,19 +197,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn timing_table_accounts_for_unmeasured_time_and_cache_hits() {
+    fn timing_table_accounts_for_unmeasured_time() {
         let mut output = Vec::new();
         write_timings(
             &mut output,
             &[("front-end", Duration::from_millis(75))],
             Duration::from_millis(100),
-            Some(true),
         )
         .unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains("100.00 ms total"));
         assert!(output.contains("75.0%"));
         assert!(output.contains("25.0%"));
-        assert!(output.contains("Object cache: hit"));
     }
 }

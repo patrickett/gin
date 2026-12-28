@@ -3,6 +3,12 @@ use ast::{
     VariantPattern,
 };
 
+fn declares(file: &SourceFile, name: &str) -> bool {
+    file.items
+        .iter()
+        .any(|item| matches!(&item.value, Item::Binding(binding) if binding.name.value == name))
+}
+
 fn value(file: &SourceFile, index: usize) -> &Expression {
     let Item::Binding(binding) = &file.items[index].value else {
         panic!("binding")
@@ -72,12 +78,16 @@ fn ordinary_cases_in_returns_and_local_initializers_keep_source_facts() {
         .value;
     assert_eq!(binders[0].value, binders[1].value);
     assert_ne!(binders[0].span_id, binders[1].span_id);
-    assert_eq!(
-        file.declaration_outline()
-            .map(|entry| entry.name)
-            .collect::<Vec<_>>(),
-        ["Slot", "inspect", "later"]
-    );
+    let names: Vec<_> = file
+        .items
+        .iter()
+        .map(|item| match &item.value {
+            Item::Binding(binding) => binding.name.value.as_str(),
+            Item::Type(declaration) => declaration.name.value.as_str(),
+            other => panic!("declaration: {other:?}"),
+        })
+        .collect();
+    assert_eq!(names, ["Slot", "inspect", "later"]);
     for (id, spelling) in [
         (first.when_keyword, "when"),
         (first.is_keyword, "is"),
@@ -121,7 +131,7 @@ fn nested_cases_and_ordinary_arm_blocks_share_the_iterative_stack() {
 }
 
 #[test]
-fn arm_binder_queries_have_only_their_own_arm_as_ancestor() {
+fn arm_binders_lie_inside_only_their_own_arm() {
     let source =
         "inspect: when slot is\n    Full(first) then first\n    Full(second) then second\n";
     let file = parser::parse_strict(source).unwrap();
@@ -129,23 +139,20 @@ fn arm_binder_queries_have_only_their_own_arm_as_ancestor() {
     for arm in &outer.arms.value {
         let fields = variant(&arm.value.pattern.value).fields.as_ref().unwrap();
         let binder = &fields.binders.value[0];
-        let hit = file
-            .node_at_offset(file.span_table.get(binder.span_id).start())
-            .unwrap();
-        assert!(matches!(hit.node.kind, SyntaxNodeKind::PatternBinder(_)));
-        let arms: Vec<_> = hit
-            .ancestors
-            .iter()
-            .filter_map(|node| {
-                if let SyntaxNodeKind::MatchArm(ancestor) = node.kind {
-                    Some(ancestor.span_id)
-                } else {
-                    None
+        let span = file.span_table.get(binder.span_id);
+        assert_eq!(span.start(), source.find(&binder.value).unwrap());
+        assert_eq!(span.extract(source), binder.value);
+        let arms: Vec<_> = file
+            .syntax_nodes()
+            .into_iter()
+            .filter_map(|(node, _)| match node.kind {
+                SyntaxNodeKind::MatchArm(found) if node.span.contains(span.start()) => {
+                    Some(found.span_id)
                 }
+                _ => None,
             })
             .collect();
         assert_eq!(arms, [arm.span_id]);
-        assert_eq!(hit.declarations.last().unwrap().name, binder.value);
     }
 }
 
@@ -306,23 +313,12 @@ fn stray_arm_body_delimiters_recover_without_restarting_at_the_same_token() {
     )
     .expect("syntax recovery, not budget refusal or step-bound panic");
     assert!(output.has_errors());
-    assert!(
-        output
-            .file
-            .declaration_outline()
-            .any(|entry| entry.name == "later")
-    );
+    assert!(declares(&output.file, "later"));
     for suffix in [")", ",", ")", "then", "is", "when", "(", "Empty then )"] {
         let source = format!("inspect: when slot is\n    Empty\n        {suffix}\nlater := 2\n");
         let output = parser::parse(&source).expect(&source);
         assert!(output.has_errors(), "{source}");
-        assert!(
-            output
-                .file
-                .declaration_outline()
-                .any(|entry| entry.name == "later"),
-            "{source}"
-        );
+        assert!(declares(&output.file, "later"), "{source}");
     }
 }
 
@@ -334,12 +330,7 @@ fn nested_layout_subject_missing_outer_is_preserves_the_next_declaration() {
     let outer = case(value(&output.file, 0));
     assert!(output.file.span_table.get(outer.is_keyword).is_empty());
     assert!(matches!(outer.subject.value, Expr::Match(_)));
-    assert!(
-        output
-            .file
-            .declaration_outline()
-            .any(|entry| entry.name == "later")
-    );
+    assert!(declares(&output.file, "later"));
 }
 
 #[test]
@@ -356,12 +347,7 @@ fn unsupported_parenthesized_case_layout_is_explicit_and_preserves_later_items()
                 .message
                 .contains("case arm layout inside parenthesized calls/groups")
         }));
-        assert!(
-            output
-                .file
-                .declaration_outline()
-                .any(|entry| entry.name == "later")
-        );
+        assert!(declares(&output.file, "later"));
     }
 }
 
@@ -388,9 +374,7 @@ fn short_malformed_arm_body_token_combinations_always_make_progress() {
                 let output = std::panic::catch_unwind(|| parser::parse(&source))
                     .unwrap_or_else(|_| panic!("parser panicked on {source:?}"))
                     .expect(&source);
-                for offset in 0..=source.len() {
-                    output.file.node_at_offset(offset).unwrap();
-                }
+                output.file.syntax_nodes();
             }
         }
     }
@@ -437,12 +421,7 @@ fn case_header_and_parameter_default_reentry_is_explicitly_unsupported() {
                 .message
                 .contains("case expressions are unsupported in headers and parameter defaults")
         }));
-        assert!(
-            output
-                .file
-                .declaration_outline()
-                .any(|entry| entry.name == "later")
-        );
+        assert!(declares(&output.file, "later"));
     }
 }
 
@@ -457,12 +436,6 @@ fn unsupported_patterns_and_guards_recover_before_later_declarations() {
         let source = format!("inspect: when slot is\n    {arm}\nlater := 2\n");
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors(), "{arm}");
-        assert!(
-            output
-                .file
-                .declaration_outline()
-                .any(|entry| entry.name == "later"),
-            "{arm}"
-        );
+        assert!(declares(&output.file, "later"), "{arm}");
     }
 }

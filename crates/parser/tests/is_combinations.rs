@@ -176,10 +176,7 @@ fn recovery_keeps_later_declarations() {
     let source = "f(a Pick) Int:\n    return when a is X and then 1 else 2\nlater := 2\n";
     let output = parser::parse(source).unwrap();
     assert!(output.has_errors());
-    assert!(
-        output
-            .file
-            .declaration_outline()
-            .any(|entry| entry.name == "later")
-    );
+    assert!(output.file.items.iter().any(|item| {
+        matches!(&item.value, Item::Binding(binding) if binding.name.value == "later")
+    }));
 }

@@ -80,8 +80,6 @@ fn build_status_uses_stderr_and_timings_are_opt_in() {
                 assert!(text.contains(phase), "{phase}: {text}");
             }
             assert!(text.contains('%'));
-            // The new stack has no object cache, so it claims no outcome for one.
-            assert!(!text.contains("Object cache"), "{text}");
         }
     }
 }
@@ -165,7 +163,6 @@ fn the_timing_report_is_json_with_the_new_phases_and_hides_status() {
     assert!(!stderr(&output).contains("Compiling") && !stderr(&output).contains("Finished"));
     let report = report(&timings);
     assert_eq!(report["schema_version"], 1);
-    assert!(report["object_cache_hit"].is_null());
     assert!(report["total_seconds"].as_f64().unwrap() > 0.0);
     let names = phase_names(&report);
     for phase in ["load", "check", "lower", "object", "link"] {

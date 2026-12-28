@@ -83,7 +83,7 @@ pub(super) fn is_constant(binding: &Binding) -> bool {
 /// checking its expression as a function of no parameters.
 pub(super) fn integer_form(root: &Expression) -> bool {
     match &root.value {
-        Expr::Name(_) | Expr::Literal(LiteralKind::Integer) => true,
+        Expr::Name(_) | Expr::Literal(LiteralKind::Integer, _) => true,
         Expr::Group(child) => integer_form(child),
         Expr::Unary { operator, operand } => {
             operator.value == UnaryOperator::Negate && integer_form(operand)
@@ -96,7 +96,7 @@ pub(super) fn integer_form(root: &Expression) -> bool {
 impl<'a> Checker<'a> {
     /// Declare a module-level constant. Its value is computed later, on first use.
     pub(super) fn declare_constant(&mut self, binding: &'a Binding, parent: SpanId) -> Result<()> {
-        self.binding_spans(binding, parent)?;
+        self.binding_spans(binding)?;
         let name = binding.name.value.as_str();
         self.unique_symbol(name)?;
         self.reserve_name(name)?;
@@ -334,7 +334,9 @@ impl<'a> Checker<'a> {
             .value
             .as_ref()
             .ok_or(SourceCheckError::MissingBody)?;
-        self.token(body.operator.span_id, ":=")?;
+        if body.operator.value != BindingOperator::ColonEquals {
+            return Err(SourceCheckError::Malformed);
+        }
         let value = self.constant_expression(&body.expression);
         self.module.constants.depth -= 1;
         let value = value?;
@@ -342,33 +344,32 @@ impl<'a> Checker<'a> {
         Ok(value)
     }
 
-    /// The exact integer `root` denotes.
+    /// The exact integer `root` denotes. Closed expressions only: no local facts or calls.
     pub(super) fn constant_expression(&mut self, root: &'a Expression) -> Result<I256> {
         self.charge(1)?;
         let mut tasks = vec![(root, false)];
         let mut values: Vec<I256> = Vec::new();
         while let Some((expression, visited)) = tasks.pop() {
             self.charge(1)?;
-            let text = self.span(expression.span_id)?;
             match &expression.value {
                 Expr::Name(name) => {
-                    if text != name {
-                        return Err(SourceCheckError::Malformed);
-                    }
                     self.charge(name.len())?;
                     values.push(self.constant_number(name, expression.span_id)?);
                 }
-                Expr::Literal(LiteralKind::Integer) => values.push(self.integer(text, false)?),
+                Expr::Literal(LiteralKind::Integer, _) => {
+                    let text = literal_spelling(expression)?;
+                    values.push(self.integer(text, false)?);
+                }
                 Expr::Group(child) => {
-                    self.group_syntax(expression, child)?;
                     self.charge(1)?;
                     tasks.push((child, false));
                 }
                 Expr::Unary { operator, operand } if operator.value == UnaryOperator::Negate => {
-                    self.child(expression.span_id, operator.span_id)?;
-                    self.child(expression.span_id, operand.span_id)?;
-                    self.token(operator.span_id, "-")?;
-                    if visited {
+                    if matches!(operand.value, Expr::Literal(LiteralKind::Integer, _)) {
+                        // Signed as one literal: the least number has no positive twin.
+                        let text = literal_spelling(operand)?;
+                        values.push(self.integer(text, true)?);
+                    } else if visited {
                         let value = values.pop().ok_or(SourceCheckError::Malformed)?;
                         values.push(value.checked_neg().ok_or(SourceCheckError::Overflow)?);
                     } else {
@@ -382,10 +383,6 @@ impl<'a> Checker<'a> {
                     operator,
                     right,
                 } => {
-                    self.child(expression.span_id, left.span_id)?;
-                    self.child(expression.span_id, operator.span_id)?;
-                    self.child(expression.span_id, right.span_id)?;
-                    self.token(operator.span_id, binary_symbol(operator.value)?)?;
                     if visited {
                         let right = values.pop().ok_or(SourceCheckError::Malformed)?;
                         let left = values.pop().ok_or(SourceCheckError::Malformed)?;
@@ -491,7 +488,7 @@ impl<'a> Checker<'a> {
         self.explain(SourceCheckError::Unsupported, detail)
     }
 
-    fn constant_binary(
+    pub(super) fn constant_binary(
         &mut self,
         operator: BinaryOperator,
         left: I256,
@@ -517,24 +514,11 @@ impl<'a> Checker<'a> {
             eval::Exact::Overflow => {
                 let detail = format!(
                     "`{left} {} {right}` has no exact value here",
-                    binary_symbol(operator).unwrap_or("?")
+                    operator.symbol()
                 );
                 Err(self.explain(overflow, detail))
             }
             eval::Exact::NotArithmetic => Err(SourceCheckError::Unsupported),
         }
     }
-}
-
-fn binary_symbol(operator: BinaryOperator) -> Result<&'static str> {
-    Ok(match operator {
-        BinaryOperator::Add => "+",
-        BinaryOperator::Subtract => "-",
-        BinaryOperator::Multiply => "*",
-        BinaryOperator::Divide => "/",
-        BinaryOperator::Remainder => "%",
-        BinaryOperator::ShiftLeft => "<<",
-        BinaryOperator::ShiftRight => ">>",
-        _ => return Err(SourceCheckError::Unsupported),
-    })
 }

@@ -1,8 +1,7 @@
 use std::cell::Cell;
 
 use ast::{
-    Annotation, CollectionPunctuation, Expr, Expression, Item, LoopExpression, LoopKeyword,
-    SourceFile, SpanId, Statement, SyntaxNodeKind, TypeBody,
+    Annotation, Expr, Expression, Item, LoopExpression, SourceFile, SpanId, Statement, TypeBody,
 };
 use parser::{ParseFailure, ParseLimit, ParseLimits, ParseOptions, parse_with_options};
 
@@ -15,6 +14,17 @@ fn value(file: &SourceFile, index: usize) -> &Expression {
 
 fn spelling(file: &SourceFile, span: SpanId) -> &str {
     file.span_table.get(span).extract(&file.text)
+}
+
+fn outline(file: &SourceFile) -> Vec<&str> {
+    file.items
+        .iter()
+        .filter_map(|item| match &item.value {
+            Item::Binding(binding) => Some(binding.name.value.as_str()),
+            Item::Type(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
@@ -249,18 +259,8 @@ fn missing_lengths_indices_and_closes_are_distinct_from_absence() {
         let source = format!("x := {incomplete}\nlater := 2\n");
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors());
-        assert_eq!(
-            output
-                .file
-                .declaration_outline()
-                .map(|entry| entry.name)
-                .collect::<Vec<_>>(),
-            ["x", "later"],
-            "{source}",
-        );
-        for offset in 0..=source.len() {
-            output.file.node_at_offset(offset).unwrap();
-        }
+        assert_eq!(outline(&output.file), ["x", "later"], "{source}");
+        output.file.syntax_nodes();
     }
 }
 
@@ -284,10 +284,7 @@ fn unsupported_collection_and_loop_forms_diagnose_and_keep_later_items() {
         let source = format!("{rejected}later := 2\n");
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors(), "{source}");
-        assert_eq!(
-            output.file.declaration_outline().last().unwrap().name,
-            "later"
-        );
+        assert_eq!(outline(&output.file).last(), Some(&"later"));
     }
 }
 
@@ -302,10 +299,7 @@ fn missing_loop_keywords_and_bodies_recover_before_sibling_declarations() {
     ] {
         let output = parser::parse(source).unwrap();
         assert!(output.has_errors(), "{source}");
-        assert_eq!(
-            output.file.declaration_outline().last().unwrap().name,
-            "later"
-        );
+        assert_eq!(outline(&output.file).last(), Some(&"later"));
         let Item::Expression(expression) = &output.file.items[0].value else {
             panic!("loop retained: {source}")
         };
@@ -318,9 +312,7 @@ fn missing_loop_keywords_and_bodies_recover_before_sibling_declarations() {
         };
         assert_eq!(body.value, Expr::Missing);
         assert!(output.file.span_table.get(body.span_id).is_empty());
-        for offset in 0..=source.len() {
-            output.file.node_at_offset(offset).unwrap();
-        }
+        output.file.syntax_nodes();
     }
 }
 
@@ -351,20 +343,11 @@ fn for_and_while_require_do_and_retain_missing_keyword_body_and_later_declaratio
             let span = output.file.span_table.get(do_keyword);
             assert_eq!(span.extract(&source), if written { "do" } else { "" });
             assert_eq!(span.is_empty(), !written);
-            let hit = output.file.node_at_offset(span.start()).unwrap();
-            assert!(matches!(
-                hit.node.kind,
-                SyntaxNodeKind::LoopKeyword(LoopKeyword::Do)
-            ));
-            assert_eq!(hit.node.span, span);
             let Expr::Block(block) = &body.value else {
                 panic!("indented body retained with or without do")
             };
             assert_eq!(block.statements.len(), 2);
-            assert_eq!(
-                output.file.declaration_outline().last().unwrap().name,
-                "later",
-            );
+            assert_eq!(outline(&output.file).last(), Some(&"later"));
             if !written {
                 assert!(
                     output.diagnostics.iter().any(|diagnostic| {
@@ -385,15 +368,7 @@ fn missing_loop_body_in_case_subject_preserves_the_following_declaration() {
     ] {
         let output = parser::parse(source).unwrap();
         assert!(output.has_errors(), "{source}");
-        assert_eq!(
-            output
-                .file
-                .declaration_outline()
-                .map(|entry| entry.name)
-                .collect::<Vec<_>>(),
-            ["bad", "later"],
-            "{source}",
-        );
+        assert_eq!(outline(&output.file), ["bad", "later"], "{source}");
         let Expr::Match(case) = &value(&output.file, 0).value else {
             panic!("case structure retained")
         };
@@ -405,9 +380,7 @@ fn missing_loop_body_in_case_subject_preserves_the_following_declaration() {
             LoopExpression::For { body, .. } | LoopExpression::While { body, .. } => body,
         };
         assert_eq!(body.value, Expr::Missing);
-        for offset in 0..=source.len() {
-            output.file.node_at_offset(offset).unwrap();
-        }
+        output.file.syntax_nodes();
         assert!(parser::parse_strict(source).is_err());
     }
 }
@@ -422,16 +395,10 @@ fn malformed_collection_and_loop_token_combinations_always_make_progress() {
             for third in tokens {
                 let source = format!("bad := {first} {second} {third}\nlater := 2\n");
                 let output = parser::parse(&source).unwrap();
-                for offset in 0..=source.len() {
-                    output.file.node_at_offset(offset).unwrap();
-                }
+                output.file.syntax_nodes();
                 assert_eq!(
-                    output
-                        .file
-                        .declaration_outline()
-                        .last()
-                        .map(|entry| entry.name),
-                    Some("later"),
+                    outline(&output.file).last(),
+                    Some(&"later"),
                     "{source}\n{output:?}"
                 );
             }
@@ -440,7 +407,7 @@ fn malformed_collection_and_loop_token_combinations_always_make_progress() {
 }
 
 #[test]
-fn borrowed_queries_expose_collection_punctuation_keywords_and_utf8_containment() {
+fn collection_punctuation_and_loop_keywords_keep_exact_utf8_spans() {
     let source = concat!(
         "--- hé 🦀\nmain:\n",
         "    for item in 0 to 1 do\n",
@@ -448,45 +415,71 @@ fn borrowed_queries_expose_collection_punctuation_keywords_and_utf8_containment(
         "            return ['hé🦀', data.[item; count]]\n",
     );
     let file = parser::parse_strict(source).unwrap();
-    for (spelling, expected) in [
-        ("[", CollectionPunctuation::Open),
-        (",", CollectionPunctuation::Comma),
-        (";", CollectionPunctuation::Semicolon),
-        (".", CollectionPunctuation::Dot),
-        ("]", CollectionPunctuation::Close),
-    ] {
-        let hit = file.node_at_offset(source.find(spelling).unwrap()).unwrap();
-        assert!(
-            matches!(hit.node.kind, SyntaxNodeKind::CollectionPunctuation(found) if found == expected)
-        );
-        assert_eq!(hit.node.span.extract(source), spelling);
-    }
-    for (spelling, expected) in [
-        ("for", LoopKeyword::For),
-        ("in", LoopKeyword::In),
-        ("while", LoopKeyword::While),
-        ("do", LoopKeyword::Do),
-    ] {
-        let offset = if spelling == "in" {
-            source.find(" in ").unwrap() + 1
-        } else {
-            source.find(spelling).unwrap()
+    let written = |span: SpanId, spelled: &str, offset: usize| {
+        assert_eq!(spelling(&file, span), spelled);
+        assert_eq!(file.span_table.get(span).start(), offset, "{spelled}");
+    };
+    let at = |spelled: &str| source.find(spelled).unwrap();
+    let only_loop = |block: &Expression| {
+        let Expr::Block(block) = &block.value else {
+            panic!("body")
         };
-        let hit = file.node_at_offset(offset).unwrap();
-        assert!(matches!(hit.node.kind, SyntaxNodeKind::LoopKeyword(found) if found == expected));
-        assert_eq!(hit.node.span.extract(source), spelling);
-    }
-    let binder = file.node_at_offset(source.find("item").unwrap()).unwrap();
-    assert!(matches!(binder.node.kind, SyntaxNodeKind::LoopBinder(name) if name.value == "item"));
-    let range = file.node_at_offset(source.find("to").unwrap()).unwrap();
-    assert!(matches!(range.node.kind, SyntaxNodeKind::RangeKeyword));
-    for offset in 0..=source.len() {
-        if source.is_char_boundary(offset) {
-            file.node_at_offset(offset).unwrap();
-        } else {
-            assert!(file.node_at_offset(offset).is_none());
-        }
-    }
+        let Statement::Expression(expression) = &block.statements[0].value else {
+            panic!("loop statement")
+        };
+        let Expr::Loop(loop_expression) = &expression.value else {
+            panic!("loop")
+        };
+        loop_expression.as_ref().clone()
+    };
+    let LoopExpression::For {
+        for_keyword,
+        binder,
+        in_keyword,
+        iterable,
+        do_keyword,
+        body,
+        ..
+    } = only_loop(value(&file, 0))
+    else {
+        panic!("for")
+    };
+    written(for_keyword, "for", at("for"));
+    written(binder.span_id, "item", at("item"));
+    assert_eq!(binder.value, "item");
+    written(in_keyword, "in", at(" in ") + 1);
+    let Expr::Range { to_keyword, .. } = iterable.value else {
+        panic!("range")
+    };
+    written(to_keyword, "to", at("to"));
+    written(do_keyword, "do", at("do"));
+    let LoopExpression::While {
+        while_keyword,
+        body,
+        ..
+    } = only_loop(&body)
+    else {
+        panic!("while")
+    };
+    written(while_keyword, "while", at("while"));
+    let Expr::Block(block) = &body.value else {
+        panic!("while body")
+    };
+    let Statement::Return(returned) = &block.statements[0].value else {
+        panic!("return")
+    };
+    let Expr::Array(array) = &returned.value.as_ref().unwrap().value else {
+        panic!("array")
+    };
+    let Expr::Select(select) = &array.elements[1].value else {
+        panic!("slice")
+    };
+    written(array.open, "[", at("["));
+    written(array.separators[0], ",", at(","));
+    written(select.length.as_ref().unwrap().separator, ";", at(";"));
+    written(select.dot, ".", at("."));
+    written(select.close, "]", at("]"));
+    file.syntax_nodes();
 }
 
 #[test]

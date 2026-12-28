@@ -134,7 +134,7 @@ attempt(n in 0 to 9) Outcome:
     return .Failure(n as Code)
 
 code_of(n in 0 to 9) in 0 to 9: return when attempt(n) is .Failure(code) then code else 0
-ignores(n in 0 to 9) in 0 to 1: return when attempt(n) is .Failure(_) then 1 else 0
+ignores(n in 0 to 9) in 0 to 1: return when attempt(n) is .Failure(...) then 1 else 0
 ";
     ok(source);
 }

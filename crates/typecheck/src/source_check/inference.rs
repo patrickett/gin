@@ -68,8 +68,6 @@ impl<'a> Checker<'a> {
         let (SourceType::Aggregate { id } | SourceType::Sum { id }) = ty else {
             return Err(SourceCheckError::Type);
         };
-        self.child(callee.span_id, base.span_id)?;
-        self.child(callee.span_id, name.span_id)?;
         self.name(name)?;
         let schema = self.module.instances[id as usize].schema();
         let owner = self.module.layouts[schema].schema.name.clone();
@@ -165,13 +163,9 @@ impl<'a> Checker<'a> {
         }
         let mut supplied: Vec<&'a Expression> = receiver.into_iter().collect();
         for argument in list {
-            if let Some(arguments) = arguments {
-                self.child(arguments.span_id, argument.span_id)?;
-            }
             let Argument::Positional(value) = &argument.value else {
                 return Err(SourceCheckError::Type);
             };
-            self.child(argument.span_id, value.span_id)?;
             supplied.push(value);
         }
         let mut supplied = supplied.into_iter();
@@ -225,7 +219,7 @@ impl<'a> Checker<'a> {
                 } else {
                     self.written_rows(argument, template)?
                 };
-                let place = passing.borrows() && self.is_lent_place(argument)?;
+                let place = self.is_lent_place(argument, passing)?;
                 if place {
                     pending.push(EvalTask::Borrow(argument, passing == Passing::Mut));
                 } else {
@@ -238,6 +232,7 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Malformed);
         }
         let mut actual = values.split_off(values.len() - expressions.len());
+        self.still_lent(&expressions, &passing, &actual)?;
         self.give_arguments(&expressions, &passing, &actual)?;
         let mut measured = false;
         // Arguments first: they are what the call is given.
@@ -330,7 +325,8 @@ impl<'a> Checker<'a> {
             );
             return Err(self.explain(SourceCheckError::Type, detail));
         }
-        let value = self.apply_outcomes(&interface.summaries, &actual, &types)?;
+        let value =
+            self.apply_call_outcomes(expression.span_id, &interface.summaries, &actual, &types)?;
         self.apply_effects(
             interface.effects.as_deref(),
             &expressions,

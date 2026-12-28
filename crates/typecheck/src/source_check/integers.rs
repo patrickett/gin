@@ -80,17 +80,12 @@ impl<'a> Checker<'a> {
         Ok(value)
     }
 
-    pub(super) fn integer_pattern(
-        &mut self,
-        pattern: &'a Expression,
-        span: SpanId,
-    ) -> Result<I256> {
-        self.child(span, pattern.span_id)?;
+    pub(super) fn integer_pattern(&mut self, pattern: &'a Expression) -> Result<I256> {
         match &pattern.value {
-            Expr::Literal(LiteralKind::Integer) => {}
+            Expr::Literal(LiteralKind::Integer, _) => {}
             Expr::Unary { operator, operand }
                 if operator.value == UnaryOperator::Negate
-                    && matches!(operand.value, Expr::Literal(LiteralKind::Integer)) => {}
+                    && matches!(operand.value, Expr::Literal(LiteralKind::Integer, _)) => {}
             _ => return Err(SourceCheckError::Type),
         }
         let value = self.expression(pattern)?;
@@ -125,21 +120,15 @@ impl<'a> Checker<'a> {
         pending: &mut Vec<aggregates::EvalTask<'a>>,
     ) -> Result<()> {
         use aggregates::EvalTask;
-        self.token(case.when_keyword, "when")?;
-        self.token(case.is_keyword, "is")?;
         self.charge_product(case.arms.value.len(), 3)?;
         let subject = self.scalar_facts(subject)?;
         let (lower, upper) = subject.integer_domain.ok_or(SourceCheckError::Type)?;
         let mut numbers = Vec::new();
         for arm in &case.arms.value {
-            self.child(case.arms.span_id, arm.span_id)?;
-            self.child(arm.span_id, arm.pattern.span_id)?;
-            self.arm_then(arm.span_id, arm.then_keyword)?;
-            self.child(arm.span_id, arm.body.span_id)?;
             let MatchPattern::Integer(pattern) = &arm.pattern.value else {
                 return Err(SourceCheckError::Type);
             };
-            let number = self.integer_pattern(pattern, arm.pattern.span_id)?;
+            let number = self.integer_pattern(pattern)?;
             if number < lower || number > upper {
                 return Err(SourceCheckError::Type);
             }

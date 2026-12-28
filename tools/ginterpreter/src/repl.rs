@@ -190,13 +190,6 @@ fn command_line(
             Ok(ty) => writeln!(out, "{ty}")?,
             Err(flaws) => print_flaws(&flaws),
         },
-        "flaws" => {
-            if session.last_flaws.is_empty() {
-                writeln!(out, "no flaws")?;
-            } else {
-                print_flaws(&session.last_flaws.clone());
-            }
-        }
         "holes" => {
             let checked = session.holes();
             print_flaws(&checked.flaws);
@@ -379,13 +372,13 @@ pub fn run_batch(
     Ok(succeeded)
 }
 
-/// Read submissions from `input` (a terminal gets line editing) until it ends or `:quit`.
+/// Read submissions from `input` (a terminal gets line editing) until it ends or `$quit`.
 pub fn run(session: &mut Session, out: &mut impl Write) -> std::io::Result<()> {
     let interactive = std::io::stdin().is_terminal();
     if interactive {
         writeln!(
             out,
-            "ginterpreter: a Gin session. :help for commands, :quit to leave."
+            "ginterpreter: a Gin session. $help for commands, $quit to leave."
         )?;
         let mut editor = match rustyline::DefaultEditor::new() {
             Ok(editor) => editor,

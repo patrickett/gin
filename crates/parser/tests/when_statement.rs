@@ -259,7 +259,7 @@ fn a_one_armed_case_with_a_returning_block_is_a_statement() {
 
 #[test]
 fn the_subject_may_be_a_call_and_the_block_may_be_indented() {
-    let source = "f() in 0 to 1:\n    when step(3) is Failed(_)\n        cleanup()\n        return 1\n    return 0\n";
+    let source = "f() in 0 to 1:\n    when step(3) is Failed(...)\n        cleanup()\n        return 1\n    return 0\n";
     let file = parser::parse_strict(source).unwrap();
     let case = when_is(&file, 0);
     assert!(matches!(case.subject.value, Expr::Call { .. }));
@@ -288,7 +288,7 @@ fn a_one_armed_case_may_sit_in_a_loop_body() {
 /// A case whose arms follow on their own lines is still a full case, an expression.
 #[test]
 fn a_full_case_with_arms_is_not_a_one_armed_case() {
-    let source = "f(r Result) in 0 to 1: when r is\n    .Failed(_) then 1\n    .Done then 0\n";
+    let source = "f(r Result) in 0 to 1: when r is\n    .Failed(...) then 1\n    .Done then 0\n";
     let file = parser::parse_strict(source).unwrap();
     let Item::Binding(binding) = &file.items[0].value else {
         panic!("function")

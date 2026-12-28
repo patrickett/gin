@@ -41,9 +41,6 @@ pub struct Args {
     pub max_errors: Option<usize>,
     #[arg(long, value_enum, default_value = "own")]
     pub warnings: crate::reporting::WarningScope,
-    /// Disable artifact reuse. Has no effect when no cache is available.
-    #[arg(long)]
-    pub no_cache: bool,
     /// Print per-phase timings, also enabled by GINC_TIMINGS.
     #[arg(long)]
     pub timings: bool,

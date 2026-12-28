@@ -28,7 +28,7 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        let count = self.array_constant(&length.value)?;
+        let count = self.constant_expression(&length.value)?;
         if count < I256::ZERO {
             return Err(SourceCheckError::Type);
         }
@@ -69,7 +69,9 @@ impl<'a> Checker<'a> {
         self.note_array(expression, ty);
         let value = self.fresh_value(ty)?;
         let owner = value.owner.ok_or(SourceCheckError::Type)?;
-        self.proof.owners[owner].drained = extent == 0 || free || self.is_row_of_copies(element);
+        if extent == 0 || free || self.is_row_of_copies(element) {
+            self.proof.owners[owner].owed.drained = true;
+        }
         self.obligate(owner);
         values.push(value);
         Ok(())
@@ -126,7 +128,7 @@ impl<'a> Checker<'a> {
         let value = self.fresh_value(ty)?;
         let owner = value.owner.ok_or(SourceCheckError::Type)?;
         self.bind_sized_extent(owner, ty);
-        self.proof.owners[owner].drained = true;
+        self.proof.owners[owner].owed.drained = true;
         self.obligate(owner);
         values.push(value);
         Ok(())

@@ -110,7 +110,7 @@ fn not_covers_an_is_test() {
 /// The statement forms are unchanged: a one-armed case and a full case.
 #[test]
 fn is_after_when_still_starts_a_case() {
-    let one = "f(r Result) in 0 to 1:\n    when r is Failed(_) return 1\n    return 0\n";
+    let one = "f(r Result) in 0 to 1:\n    when r is Failed(...) return 1\n    return 0\n";
     let file = parser::parse_strict(one).unwrap();
     let Item::Binding(binding) = &file.items[0].value else {
         panic!("binding")
@@ -119,7 +119,7 @@ fn is_after_when_still_starts_a_case() {
         panic!("block")
     };
     assert!(matches!(block.statements[0].value, Statement::WhenIs(_)));
-    let full = "f(r Result) in 0 to 1: when r is\n    .Failed(_) then 1\n    .Done then 0\n";
+    let full = "f(r Result) in 0 to 1: when r is\n    .Failed(...) then 1\n    .Done then 0\n";
     assert!(matches!(parse(full).value, Expr::Match(_)));
 }
 
@@ -155,7 +155,7 @@ fn arms(source: &str) -> Vec<ast::MatchArm> {
 #[test]
 fn an_arm_may_return_on_its_own_line() {
     let arms = arms(
-        "release(self):\n    when self is\n        Pushed return\n        Failed(_) return 1\n",
+        "release(self):\n    when self is\n        Pushed return\n        Failed(...) return 1\n",
     );
     for arm in arms {
         let Expr::Block(block) = &arm.body.value else {

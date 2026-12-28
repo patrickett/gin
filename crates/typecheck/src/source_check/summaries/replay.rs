@@ -45,14 +45,14 @@ impl<'s> InputBindings<'s> {
                 && let Some(owner) = value.owner
             {
                 // The callee ended this generic value; it is the caller's no more.
-                checker.proof.owners[owner].drained = true;
-                checker.proof.owners[owner].live = false;
+                checker.proof.owners[owner].owed.drained = true;
+                checker.proof.owners[owner].owed.live = false;
             }
             if summary.dispositions[index] == Disposition::Stored
                 && let Some(owner) = value.owner
             {
                 checker.proof.owners[owner].stored = true;
-                checker.proof.owners[owner].live = false;
+                checker.proof.owners[owner].owed.live = false;
             }
             if summary.dispositions[index] == Disposition::Unpacked {
                 if matches!(
@@ -60,7 +60,7 @@ impl<'s> InputBindings<'s> {
                     SourceType::Array { .. } | SourceType::Sequence { .. }
                 ) {
                     let owner = value.owner.ok_or(SourceCheckError::Type)?;
-                    checker.proof.owners[owner].drained = true;
+                    checker.proof.owners[owner].owed.drained = true;
                 } else {
                     checker.materialize_children(value)?;
                 }
@@ -292,7 +292,7 @@ impl<'s> OutputAttachment<'s> {
                 if output.produced
                     && let Some(owner) = value.owner
                 {
-                    checker.proof.owners[owner].drained = true;
+                    checker.proof.owners[owner].owed.drained = true;
                 }
                 if matches!(ty, SourceType::Integer { .. }) {
                     value.lower = output.lower;

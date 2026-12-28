@@ -31,7 +31,8 @@ fn a_negated_literal_on_its_own_line_is_an_unused_value() {
     );
 }
 
-/// D2: `g()` then `(g())`, the Go/JS/Lua case. Both results are dropped.
+/// D2: `g()` then `(g())`, the Go/JS/Lua case. A bare call is written for what it does; the
+/// grouped one reads as if it belonged to the line above, so it is reported.
 #[test]
 fn a_grouped_call_on_its_own_line_is_an_unused_value() {
     assert_eq!(
@@ -39,7 +40,7 @@ fn a_grouped_call_on_its_own_line_is_an_unused_value() {
             "g() {N}: return 1\nf(x {N}) {N}:\n    g()\n    (g())\n    return x\n"
         ))
         .unwrap(),
-        ["g()", "(g())"]
+        ["(g())"]
     );
 }
 
@@ -52,10 +53,10 @@ fn the_last_line_of_a_function_is_its_result_not_an_unused_value() {
 }
 
 #[test]
-fn a_value_bound_to_underscore_is_dropped_on_purpose() {
+fn a_call_written_as_a_statement_is_not_an_unused_value() {
     assert_eq!(
         unused(&format!(
-            "g() {N}: return 1\nf(x {N}) {N}:\n    _: g()\n    return x\n"
+            "g() {N}: return 1\nf(x {N}) {N}:\n    g()\n    return x\n"
         ))
         .unwrap(),
         Vec::<String>::new()

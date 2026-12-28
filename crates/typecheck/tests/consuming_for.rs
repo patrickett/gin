@@ -1,6 +1,5 @@
 //! Consuming sequence loops account for each original position and captured owner.
-use ast::{Block, Expr, Item, LoopExpression, SourceFile, Statement};
-use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_file, check_module};
+use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_module};
 
 const LIBRARY: &str = include_str!("../examples/consuming-for.gin");
 const CLIENT: &str = include_str!("../examples/consuming-for-client.gin");
@@ -230,63 +229,6 @@ shadow_original(value Token, values (Token, Token)):
 "
     );
     check("app.outer_shadow", &text, &[]).unwrap();
-}
-
-fn loop_body(source: &mut SourceFile) -> &mut Block {
-    let Item::Binding(binding) = &mut source.items.last_mut().unwrap().value else {
-        panic!("loop function");
-    };
-    let Expr::Block(function) = &mut binding.value.as_mut().unwrap().expression.value else {
-        panic!("function block");
-    };
-    let Statement::Expression(expression) = &mut function.statements[0].value else {
-        panic!("loop statement");
-    };
-    let Expr::Loop(loop_expression) = &mut expression.value else {
-        panic!("loop");
-    };
-    let LoopExpression::For { body, .. } = loop_expression.as_mut() else {
-        panic!("for");
-    };
-    let Expr::Block(body) = &mut body.value else {
-        panic!("loop block");
-    };
-    body
-}
-
-#[test]
-fn manual_asts_cannot_hide_a_written_early_return() {
-    let text = format!(
-        "{LIBRARY}
-bad(values (Token, Token)):
-    for value in values do
-        consume(value)
-        return ()
-    return
-"
-    );
-    let source = parser::parse_strict(&text).unwrap();
-    assert_eq!(
-        check_file(&source, Limits::default()).unwrap_err(),
-        SourceCheckError::Unsupported
-    );
-    for erase in [false, true] {
-        let mut changed = source.clone();
-        let body = loop_body(&mut changed);
-        if erase {
-            body.statements.remove(1);
-        } else {
-            let Statement::Return(returned) = &body.statements[1].value else {
-                panic!("written return");
-            };
-            let unit = returned.value.clone().unwrap();
-            body.statements[1].value = Statement::Expression(unit);
-        }
-        assert_eq!(
-            check_file(&changed, Limits::default()).unwrap_err(),
-            SourceCheckError::Malformed
-        );
-    }
 }
 
 #[test]

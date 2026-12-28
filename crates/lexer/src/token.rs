@@ -42,6 +42,7 @@ kinds! {
     ColonColon, ColonEq, ColonSemi, Comma, Comment, CurlyClose, CurlyOpen,
     Dedent, DocComment, ModuleDocComment, Dot, Eq, EqEq, Float,
     FormatStringDelim, Greater, GreaterEq, Id, Indent, Infer, Int, Less,
+    Underscore,
     LessEq, MalformedInt, MalformedFloat, Minus, Newline, NotEq,
     ParenClose, ParenOpen, Percent, Pipe, Plus, Pound, Question,
     ShiftLeft, ShiftRight, Slash, SlashOr, Star, String, Tag,

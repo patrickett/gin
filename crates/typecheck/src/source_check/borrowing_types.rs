@@ -33,7 +33,7 @@ impl<'a> Checker<'a> {
         };
         let value = match &prefix.target.value {
             Expr::Name(name) => self.local_position(name).ok().flatten().is_some(),
-            Expr::Literal(_) | Expr::Unary { .. } => true,
+            Expr::Literal(..) | Expr::Unary { .. } => true,
             _ => false,
         };
         let names_type = !value && self.resolve_type(&prefix.target, scope).is_ok();
@@ -49,29 +49,6 @@ impl<'a> Checker<'a> {
         self.explain(SourceCheckError::Type, detail)
     }
 
-    /// The keyword and operand of a `ref T` / `mut T` field type, with their spans in place.
-    pub(super) fn borrow_prefix_syntax(
-        &mut self,
-        expression: &'a Expression,
-        prefix: &'a PrefixedType,
-    ) -> Result<()> {
-        self.child(expression.span_id, prefix.keyword.span_id)?;
-        self.child(expression.span_id, prefix.target.span_id)?;
-        let word = if prefix.keyword.value == TypePrefixKind::Mut {
-            "mut"
-        } else {
-            "ref"
-        };
-        self.keyword(prefix.keyword.span_id, word)?;
-        let range = self.range_of(expression.span_id);
-        let keyword = self.range_of(prefix.keyword.span_id);
-        let target = self.range_of(prefix.target.span_id);
-        if range.start != keyword.start || range.end != target.end {
-            return Err(SourceCheckError::Malformed);
-        }
-        self.syntax_trivia(target.file, keyword.end, target.start)
-    }
-
     /// What a union case written `.Name(type)` holds, and its borrow when written `ref T` / `mut T`.
     pub(super) fn resolve_payload(
         &mut self,
@@ -84,7 +61,6 @@ impl<'a> Checker<'a> {
         if !Self::is_borrow_prefix(prefix) {
             return Ok((self.resolve_type(written, scope)?, None));
         }
-        self.borrow_prefix_syntax(written, prefix)?;
         let ty = self.resolve_type(&prefix.target, scope)?;
         Ok((ty, Some(Self::borrow_kind(prefix))))
     }
@@ -112,9 +88,6 @@ impl<'a> Checker<'a> {
             if let Expr::PrefixedType(prefix) = &expression.value
                 && Self::is_borrow_prefix(prefix)
             {
-                self.span(annotation.span_id)?;
-                self.child(annotation.span_id, expression.span_id)?;
-                self.borrow_prefix_syntax(expression, prefix)?;
                 self.charge(1)?;
                 borrow = Some(Self::borrow_kind(prefix));
                 written = Some(&prefix.target);
@@ -122,20 +95,16 @@ impl<'a> Checker<'a> {
         }
         if let Some(target) = written {
             // Only an array whose length names a sibling needs its own resolution.
-            if Self::names_sibling_length(target, scope, siblings) {
+            if Self::names_sibling_length(target, scope, siblings)
+                && let Some((ty, length)) = self.dependent_array(target, scope, siblings)?
+            {
+                // An array whose length is a field's value has no size of its own, so it
+                // can only be reached through a borrow of storage somewhere else.
                 if borrow.is_none() {
-                    self.span(annotation.span_id)?;
-                    self.child(annotation.span_id, target.span_id)?;
+                    let detail = "an array with a dynamic length cannot be owned: write `ref` or `mut` before it".to_owned();
+                    return Err(self.explain(SourceCheckError::Type, detail));
                 }
-                if let Some((ty, length)) = self.dependent_array(target, scope, siblings)? {
-                    // An array whose length is a field's value has no size of its own, so it
-                    // can only be reached through a borrow of storage somewhere else.
-                    if borrow.is_none() {
-                        let detail = "an array with a dynamic length cannot be owned: write `ref` or `mut` before it".to_owned();
-                        return Err(self.explain(SourceCheckError::Type, detail));
-                    }
-                    return Ok((ty, borrow, Some(length)));
-                }
+                return Ok((ty, borrow, Some(length)));
             }
             if borrow.is_some() {
                 let ty = self

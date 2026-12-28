@@ -316,7 +316,7 @@ grow(n Small) Checked(Small): when n = 9 then .Failed(.Overflow) else .Value((n 
 run(n in 0 to 9) in 0 to 9:
     when grow(n) is
         .Value(v) then v
-        .Failed(_) then 0
+        .Failed(...) then 0
 ";
     run_every_input(source, "run", |n| if n == 9 { 0 } else { n + 1 });
 }
@@ -342,7 +342,7 @@ run(n in 0 to 9) in 0 to 9:
     s Small: n
     when s.grow() is
         .Value(v) then v
-        .Failed(_) then 0
+        .Failed(...) then 0
 ";
     run_every_input(source, "run", |n| if n == 9 { 0 } else { n + 1 });
 }

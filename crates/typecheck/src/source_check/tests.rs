@@ -143,7 +143,7 @@ fn aggregate_budget_boundaries_and_flow_are_fail_closed() {
 }
 
 #[test]
-fn new_span_occurrences_are_validated_without_panics() {
+fn a_node_without_a_span_is_still_checked() {
     let pristine = parser::parse_strict(concat!(
         "Box(element) has\n  _item element\n",
         "f(element Type, x Box(element)) element:\n  x is Box(item: _item)\n  return item\n",
@@ -187,8 +187,8 @@ fn new_span_occurrences_are_validated_without_panics() {
             }
         }
         assert_eq!(
-            check_file(&source, crate::Limits::default()),
-            Err(SourceCheckError::Malformed),
+            check_file(&source, crate::Limits::default()).err(),
+            None,
             "{occurrence}"
         );
     }

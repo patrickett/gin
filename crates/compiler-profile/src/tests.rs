@@ -8,7 +8,7 @@ static ALLOCATOR: TrackingAllocator<std::alloc::System> = TrackingAllocator(std:
 fn nested_time_is_not_double_counted() {
     let (_, report) = capture(|| {
         let _parent = span(Phase::FrontEnd);
-        let _child = span(Phase::Lex);
+        let _child = span(Phase::Read);
         std::hint::black_box(43);
     });
     let sum: f64 = report.phases.iter().map(|phase| phase.self_seconds).sum();
@@ -23,7 +23,7 @@ fn nested_time_is_not_double_counted() {
         report
             .phases
             .iter()
-            .find(|p| p.name == "lex")
+            .find(|p| p.name == "read-sources")
             .unwrap()
             .calls,
         1
@@ -34,21 +34,21 @@ fn nested_time_is_not_double_counted() {
 #[test]
 fn worker_context_and_unwinding_restore_the_caller() {
     let (_, report) = capture(|| {
-        let _parent = span(Phase::Lowering);
+        let _parent = span(Phase::Mlir);
         let context = Context::current().unwrap();
         std::thread::spawn(move || {
             let _attached = context.enter();
-            let _child = span(Phase::References);
+            let _child = span(Phase::Linking);
         })
         .join()
         .unwrap();
         let _ = std::panic::catch_unwind(|| {
-            let _child = span(Phase::Lex);
+            let _child = span(Phase::Read);
             panic!("test unwind");
         });
-        assert_eq!(Context::current().unwrap().phase.name(), "lowering");
+        assert_eq!(Context::current().unwrap().phase.name(), "mlir-lowering");
     });
-    assert!(report.phases.iter().any(|p| p.name == "references"));
+    assert!(report.phases.iter().any(|p| p.name == "linking"));
     assert!(Context::current().is_none());
 }
 
@@ -58,11 +58,11 @@ fn capture_unwind_and_nested_capture_are_isolated() {
     assert!(Context::current().is_none());
     let (_, outer) = capture(|| {
         let (_, inner) = capture(|| {
-            let _span = span(Phase::Lex);
+            let _span = span(Phase::Read);
         });
-        assert!(inner.phases.iter().any(|p| p.name == "lex"));
+        assert!(inner.phases.iter().any(|p| p.name == "read-sources"));
     });
-    assert!(!outer.phases.iter().any(|p| p.name == "lex"));
+    assert!(!outer.phases.iter().any(|p| p.name == "read-sources"));
 }
 
 #[cfg(feature = "allocations")]
@@ -70,7 +70,7 @@ fn capture_unwind_and_nested_capture_are_isolated() {
 fn allocation_growth_and_cross_phase_free_are_attributed_once() {
     let (_, report) = capture(|| {
         let mut bytes = {
-            let _span = span(Phase::Lex);
+            let _span = span(Phase::Read);
             std::hint::black_box(vec![0u8; 1024])
         };
         {
@@ -80,7 +80,11 @@ fn allocation_growth_and_cross_phase_free_are_attributed_once() {
             drop(bytes);
         }
     });
-    let lex = report.phases.iter().find(|p| p.name == "lex").unwrap();
+    let lex = report
+        .phases
+        .iter()
+        .find(|p| p.name == "read-sources")
+        .unwrap();
     let parse = report.phases.iter().find(|p| p.name == "parse").unwrap();
     assert!(report.allocation_tracking);
     assert_eq!(lex.allocated_bytes, 1024);
@@ -99,14 +103,18 @@ fn worker_allocations_follow_the_attached_phase() {
         let context = Context::current().unwrap();
         std::thread::spawn(move || {
             let _attached = context.enter();
-            let _phase = span(Phase::Lex);
+            let _phase = span(Phase::Read);
             let bytes = std::hint::black_box(vec![0u8; 512]);
             std::hint::black_box(&bytes);
         })
         .join()
         .unwrap();
     });
-    let lex = report.phases.iter().find(|p| p.name == "lex").unwrap();
+    let lex = report
+        .phases
+        .iter()
+        .find(|p| p.name == "read-sources")
+        .unwrap();
     assert_eq!(lex.allocated_bytes, 512);
     assert_eq!(lex.freed_bytes, 512);
 }

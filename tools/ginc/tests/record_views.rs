@@ -82,7 +82,7 @@ cell(n in 0 to 9) in 0 to 9:
     w := Peek(data: y)
     a := w.data.n
     b := look(w.data)
-    w is Peek(_)
+    w is Peek(...)
     (take(y) + a + b) % 10
 
 #entry
@@ -103,7 +103,7 @@ start(n in 0 to 9) in 0 to 99:
     x: Outer(inner: Cell(n: n), k: 3)
     w := Peek(data: x.inner)
     a := look(w.data)
-    w is Peek(_)
+    w is Peek(...)
     x is Outer(inner, k)
     take(inner) * 10 + (a + k) % 10
 ",
@@ -124,7 +124,7 @@ start(n in 0 to 9) in 0 to 99:
     w: View(data: y)
     w.data.n :: (w.data.n + 3) % 10
     a := w.data.n
-    w is View(_)
+    w is View(...)
     take(y) * 10 + a
 ",
         &[(0, 33), (1, 44), (6, 99), (7, 0), (9, 22)],
@@ -136,7 +136,7 @@ start(n in 0 to 9) in 0 to 99:
     p: Pair(left: n, right: 1)
     e: Edit(data: p)
     e.data.left :: (e.data.left + e.data.right) % 10
-    e is Edit(_)
+    e is Edit(...)
     p.left * 10 + p.right
 ",
         &[(0, 11), (4, 51), (8, 91), (9, 1)],
@@ -156,7 +156,7 @@ start(n in 0 to 9) in 0 to 99:
     bump(w.data)
     bump(w.data)
     a := look(w.data)
-    w is View(_)
+    w is View(...)
     take(y) * 10 + a
 ",
         &[(0, 22), (3, 55), (7, 99), (8, 0), (9, 11)],
@@ -175,7 +175,7 @@ start(n in 0 to 9) in 0 to 99:
     w: View(data: x.inner)
     w.data.n :: (w.data.n + 1) % 10
     bump(w.data)
-    w is View(_)
+    w is View(...)
     x is Outer(inner, k)
     take(inner) * 10 + k
 ",
@@ -198,7 +198,7 @@ start(n in 0 to 9) in 0 to 9:
         w: View(data: y)
         bump(w.data)
         w.data.n :: (w.data.n + 2) % 10
-        w is View(_)
+        w is View(...)
     take(y)
 ",
         &looped,
@@ -214,7 +214,7 @@ start(n in 0 to 9) in 0 to 9:
         w: View(data: y)
         bump(w.data)
         w.data.n :: (w.data.n + 2) % 10
-        w is View(_)
+        w is View(...)
     take(y)
 ",
         &looped,
@@ -230,7 +230,7 @@ start(n in 0 to 9) in 0 to 99:
     v: w
     bump(v.data)
     a := look(v.data)
-    v is View(_)
+    v is View(...)
     take(y) * 10 + a
 ",
         &[(0, 11), (4, 55), (5, 77), (8, 0), (9, 11)],
@@ -289,10 +289,10 @@ start(n in 0 to 9) in 0 to 99:
     z: Cell(n: 5)
     w: View(data: y)
     bump(w.data)
-    w is View(_)
+    w is View(...)
     w :: View(data: z)
     w.data.n :: (w.data.n + n) % 10
-    w is View(_)
+    w is View(...)
     take(y) * 10 + take(z)
 ",
         &[(0, 15), (1, 26), (4, 59), (5, 60), (9, 4)],

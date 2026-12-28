@@ -1,7 +1,58 @@
-use ast::{Argument, Expr, Item, SourceFile, SyntaxNodeKind};
+use ast::{
+    Argument, Binding, Expr, Item, SourceFile, SpanId, Statement, SyntaxNodeKind, TypeBody,
+    TypeMember,
+};
 
 fn outline(file: &SourceFile) -> Vec<&str> {
-    file.declaration_outline().map(|entry| entry.name).collect()
+    file.items
+        .iter()
+        .filter_map(|item| match &item.value {
+            Item::Binding(binding) => Some(binding.name.value.as_str()),
+            Item::Type(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
+    let span = file.span_table.get(span);
+    (span.start(), span.extract(&file.text))
+}
+fn body(binding: &Binding) -> &[ast::Spanned<Statement>] {
+    let Expr::Block(block) = &binding.value.as_ref().unwrap().expression.value else {
+        panic!("body");
+    };
+    &block.statements
+}
+fn local(statement: &ast::Spanned<Statement>) -> &Binding {
+    let Statement::Binding(binding) = &statement.value else {
+        panic!("local binding");
+    };
+    binding
+}
+fn item_name(file: &SourceFile, index: usize) -> (usize, &str) {
+    match &file.items[index].value {
+        Item::Binding(binding) => written(file, binding.name.span_id),
+        Item::Type(declaration) => written(file, declaration.name.span_id),
+        other => panic!("declaration: {other:?}"),
+    }
+}
+fn binding(file: &SourceFile, index: usize) -> &Binding {
+    let Item::Binding(binding) = &file.items[index].value else {
+        panic!("binding");
+    };
+    binding
+}
+fn member(file: &SourceFile, index: usize) -> (&str, &Binding) {
+    let Item::Type(declaration) = &file.items[0].value else {
+        panic!("type");
+    };
+    let TypeBody::Has(members) = &declaration.body.value else {
+        panic!("members");
+    };
+    let TypeMember::Binding(member) = &members[index].value else {
+        panic!("member");
+    };
+    (&declaration.name.value, member)
 }
 
 #[test]
@@ -11,15 +62,14 @@ fn end_headers_sever_expression_lists_before_a_stray_close() {
         let output = parser::parse(&source).unwrap();
         assert!(output.has_errors());
         assert_eq!(outline(&output.file), ["value", "next", "later"]);
-        let hit = output
-            .file
-            .node_at_offset(source.find("end").unwrap())
-            .unwrap();
-        assert!(matches!(
-            hit.node.kind, SyntaxNodeKind::BindingConvention(keyword)
-                if keyword.value == ast::BindingConvention::End
-        ));
-        assert_eq!(hit.declarations[0].name, "next");
+        let next = binding(&output.file, 1);
+        let keyword = next.convention.as_ref().unwrap();
+        assert_eq!(keyword.value, ast::BindingConvention::End);
+        assert_eq!(
+            written(&output.file, keyword.span_id),
+            (source.find("end").unwrap(), "end")
+        );
+        assert_eq!(next.name.value, "next");
         assert!(parser::parse_strict(&source).is_err());
     }
 }
@@ -52,9 +102,7 @@ fn missing_close_preserves_all_supported_following_headers() {
         let offset = source
             .find(header.split(['(', ' ', ':']).next().unwrap())
             .unwrap();
-        let hit = output.file.node_at_offset(offset).unwrap();
-        assert!(matches!(hit.node.kind, SyntaxNodeKind::Name(name) if name == expected));
-        assert_eq!(hit.declarations[0].name, expected);
+        assert_eq!(item_name(&output.file, 1), (offset, expected));
         let first = output.file.span_table.get(output.file.items[0].span_id);
         assert!(first.end() <= offset);
         assert!(parser::parse_strict(&source).is_err());
@@ -79,18 +127,25 @@ last := 4
     let output = parser::parse(source).unwrap();
     assert!(output.has_errors());
     assert_eq!(outline(&output.file), ["Thing", "main", "last"]);
-    for (needle, expected) in [
-        ("next:", vec!["Thing", "read", "next"]),
-        ("field Int", vec!["Thing", "field"]),
-        ("local(x)", vec!["main", "local"]),
-    ] {
-        let hit = output
-            .file
-            .node_at_offset(source.find(needle).unwrap())
-            .unwrap();
-        let owners: Vec<_> = hit.declarations.iter().map(|entry| entry.name).collect();
-        assert_eq!(owners, expected);
-    }
+    let (thing, read) = member(&output.file, 0);
+    let next = local(&body(read)[1]);
+    assert_eq!([thing, &read.name.value], ["Thing", "read"]);
+    assert_eq!(
+        written(&output.file, next.name.span_id),
+        (source.find("next:").unwrap(), "next")
+    );
+    let (_, field) = member(&output.file, 1);
+    assert_eq!(
+        written(&output.file, field.name.span_id),
+        (source.find("field Int").unwrap(), "field")
+    );
+    let main = binding(&output.file, 1);
+    let nested = local(&body(main)[1]);
+    assert_eq!(main.name.value, "main");
+    assert_eq!(
+        written(&output.file, nested.name.span_id),
+        (source.find("local(x)").unwrap(), "local")
+    );
 }
 
 #[test]
@@ -107,17 +162,14 @@ fn lower_indented_headers_close_the_old_scope_before_parsing() {
         } else {
             "next"
         };
-        let hit = output
-            .file
-            .node_at_offset(source.find(needle).unwrap())
-            .unwrap();
-        assert_eq!(hit.declarations.last().unwrap().name, needle);
-        let owners: Vec<_> = hit.declarations.iter().map(|entry| entry.name).collect();
-        if needle == "field" {
-            assert_eq!(owners, ["Thing", "field"]);
+        let name = if needle == "field" {
+            let (thing, field) = member(&output.file, 1);
+            assert_eq!(thing, "Thing");
+            written(&output.file, field.name.span_id)
         } else {
-            assert_eq!(owners, ["next"]);
-        }
+            item_name(&output.file, 1)
+        };
+        assert_eq!(name, (source.find(needle).unwrap(), needle));
         assert_eq!(outline(&output.file).last(), Some(&"last"));
     }
 }
@@ -132,18 +184,11 @@ fn balanced_multiline_named_arguments_win_even_at_the_statement_indentation() {
         "fn(\nname: 2\n): return name\n",
     ] {
         let file = parser::parse_strict(source).expect(source);
-        assert!(
-            file.node_at_offset(
-                source
-                    .find("name:")
-                    .or_else(|| source.find("label:"))
-                    .unwrap()
-            )
-            .unwrap()
-            .declarations
-            .iter()
-            .all(|entry| !matches!(entry.name, "name" | "label"))
-        );
+        assert!(file.syntax_nodes().iter().all(|(node, _)| !matches!(
+            node.kind,
+            SyntaxNodeKind::Binding(binding)
+                if matches!(binding.name.value.as_str(), "name" | "label")
+        )));
     }
 }
 
@@ -172,11 +217,11 @@ fn tabs_and_comment_only_lines_do_not_change_the_recovery_owner_column() {
     let output = parser::parse(source).unwrap();
     assert!(output.has_errors());
     assert_eq!(outline(&output.file), ["main", "last"]);
-    let hit = output
-        .file
-        .node_at_offset(source.find("next:").unwrap())
-        .unwrap();
-    assert_eq!(hit.declarations.last().unwrap().name, "next");
+    let next = local(&body(binding(&output.file, 0))[1]);
+    assert_eq!(
+        written(&output.file, next.name.span_id),
+        (source.find("next:").unwrap(), "next")
+    );
 }
 
 #[test]
@@ -193,7 +238,7 @@ fn many_unclosed_calls_and_colon_headers_do_not_accumulate_nesting_depth() {
     };
     let output = parser::parse_with_options(&source, options).unwrap();
     assert!(output.has_errors());
-    assert_eq!(output.file.declaration_outline().count(), 2_000);
+    assert_eq!(outline(&output.file).len(), 2_000);
 }
 
 #[test]
@@ -206,9 +251,7 @@ fn a_stray_close_after_a_hard_boundary_cannot_hide_an_earlier_declaration() {
         assert_eq!(&declarations[..2], ["value", "next"], "{source}");
         assert_eq!(declarations.last(), Some(&"after"));
         let offset = source.find("next:").unwrap();
-        let hit = output.file.node_at_offset(offset).unwrap();
-        assert!(matches!(hit.node.kind, SyntaxNodeKind::Name("next")));
-        assert_eq!(hit.declarations[0].name, "next");
+        assert_eq!(item_name(&output.file, 1), (offset, "next"));
         assert!(
             output
                 .file
@@ -230,11 +273,10 @@ fn long_blank_runs_preserve_balanced_and_recovered_call_context() {
     let output = parser::parse(&incomplete).unwrap();
     assert!(output.has_errors());
     assert_eq!(outline(&output.file), ["value", "next", "last"]);
-    let next = output
-        .file
-        .node_at_offset(incomplete.find("next:").unwrap())
-        .unwrap();
-    assert_eq!(next.declarations.last().unwrap().name, "next");
+    assert_eq!(
+        item_name(&output.file, 1),
+        (incomplete.find("next:").unwrap(), "next")
+    );
 }
 
 /// A `name(...) where ...` header ends an unclosed expression list.

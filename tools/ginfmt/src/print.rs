@@ -206,6 +206,9 @@ fn space_before(tokens: &[Tok], index: usize) -> bool {
     if matches!(prev.kind, K::ParenOpen | K::BracketOpen | K::Dot) {
         return false;
     }
+    if prev.kind == K::Comma && next.kind == K::Infer {
+        return true;
+    }
     if as_written(prev.kind) || as_written(next.kind) {
         return !adjacent;
     }

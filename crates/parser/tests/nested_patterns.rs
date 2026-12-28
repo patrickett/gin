@@ -9,7 +9,7 @@ fn a_case_arm_may_nest_a_pattern() {
 
 #[test]
 fn deeper_nesting_parses() {
-    parser::parse_strict("f(r Result) in 0 to 2: return when r is\n    Done(Full(Inner(v))) then 0\n    Done(Full(_)) then 1\n    Empty then 2\n").unwrap_or_else(|d| panic!("{d:?}"));
+    parser::parse_strict("f(r Result) in 0 to 2: return when r is\n    Done(Full(Inner(v))) then 0\n    Done(Full(...)) then 1\n    Empty then 2\n").unwrap_or_else(|d| panic!("{d:?}"));
 }
 
 #[test]
@@ -39,7 +39,7 @@ fn message(source: &str) -> String {
 
 #[test]
 fn the_labeled_form_puts_the_pattern_first() {
-    let ok = "f(s Step) in 0 to 2: return when s is\n    Done(Full(v): value, _: tag) and v > 1 then 1\n    Done(Empty: value, _: tag) then 0\n";
+    let ok = "f(s Step) in 0 to 2: return when s is\n    Done(Full(v): value, ...) and v > 1 then 1\n    Done(Empty: value, ...) then 0\n";
     let file = parser::parse_strict(ok).unwrap_or_else(|d| panic!("{d:?}"));
     assert!(format!("{file:?}").contains("nested: [Some("));
     // Negative control: the construction order (`field: Pattern`) is rejected in a pattern with

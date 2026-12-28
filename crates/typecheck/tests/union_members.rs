@@ -355,7 +355,7 @@ const USE: &str = "\
 f(s Small) in 0 to 9:
     when s.grow() is
         .Value(v) then v
-        .Failed(_) then 0
+        .Failed(...) then 0
 ";
 
 #[test]
@@ -371,7 +371,7 @@ fn each_provider_takes_the_list_over_its_own_type() {
     let text = format!(
         "{GROW}\nSmall has Grow\n    grow(self):\n        n in domain of Self: self\n        when n = 9 then .Failed(.Overflow) else .Value((n + 1) as Self)\n\n\
          Big has Grow\n    grow(self):\n        n in domain of Self: self\n        when n = 99 then .Failed(.Overflow) else .Value((n + 1) as Self)\n\n{USE}\
-         g(b Big) in 0 to 99:\n    when b.grow() is\n        .Value(v) then v\n        .Failed(_) then 0\n"
+         g(b Big) in 0 to 99:\n    when b.grow() is\n        .Value(v) then v\n        .Failed(...) then 0\n"
     );
     accepts(&text);
 }

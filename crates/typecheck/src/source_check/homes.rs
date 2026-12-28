@@ -1,6 +1,7 @@
 //! Where each layout and function of a capsule was defined, so that lowering can name a type or a
 //! function across modules without the instance ids or table indexes of any one module.
 use super::*;
+use crate::source_check::CheckedSourceCallee;
 
 /// Parallel to the capsule's full `layouts` and `functions` tables (own, then imported).
 #[derive(Debug, Default)]
@@ -80,6 +81,31 @@ impl CheckedSourceModule {
             .functions
             .get(function)
             .map(|(module, index)| (module.as_str(), *index))
+    }
+
+    /// The module that defines what a body of this module calls, and the function's index there.
+    /// `dependency` finds a module by name.
+    pub fn callee_home<'m>(
+        &'m self,
+        callee: CheckedSourceCallee,
+        dependency: impl FnOnce(&str) -> Option<&'m CheckedSourceModule>,
+    ) -> Option<(&'m str, u32)> {
+        match callee {
+            CheckedSourceCallee::Local { function } => self.function_home(function as usize),
+            CheckedSourceCallee::Dependency {
+                dependency: slot,
+                function,
+            } => dependency(self.dependency_name(slot as usize)?)?.function_home(function as usize),
+        }
+    }
+
+    /// The function of this module that is `method` of its type `type_name`.
+    pub fn method_index(&self, type_name: &str, method: &str) -> Option<usize> {
+        let wanted = format!("{type_name}.{method}");
+        let functions = &self.checked().functions;
+        functions
+            .iter()
+            .position(|function| function.name == wanted)
     }
 
     /// The name of the dependency a `CheckedSourceCallee::Dependency` of this module's bodies names.

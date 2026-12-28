@@ -149,3 +149,71 @@ fn multiplication_trait_hover_shows_its_signature() {
         "{hover}"
     );
 }
+
+fn shown(text: &str, offset: usize) -> Option<String> {
+    let state = HoverState::new("main.gin", text);
+    let index = LineIndex::new(text);
+    match hover(&state, text, &index, offset)?.contents {
+        HoverContents::Markup(markup) => Some(markup.value),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_method_is_found_at_its_name_and_not_inside_its_marker() {
+    let text = concat!(
+        "#unrestricted\nPoint has\n    x in 0 to 9\n",
+        "    --- The x of the line.\n    #inline\n    line(self) in 0 to 9: self.x\n",
+        "line() in 0 to 9: 1\n",
+    );
+    let card = shown(text, text.find("line(self)").unwrap()).unwrap();
+    assert!(card.contains("main.Point"), "{card}");
+    assert!(card.contains("The x of the line."), "{card}");
+    let marker = shown(text, text.find("inline").unwrap()).unwrap();
+    assert!(marker.starts_with("```gin\n#inline\n```"), "{marker}");
+}
+
+#[test]
+fn a_marker_shows_the_argument_it_is_written_with() {
+    let text = concat!(
+        "#unrestricted\nPoint has\n    x in 0 to 9\n",
+        "    #infix( '+' )\n    plus(self, other Self) Self: self\n",
+    );
+    for at in ["#infix", "infix"] {
+        let card = shown(text, text.find(at).unwrap()).unwrap();
+        assert!(card.starts_with("```gin\n#infix( '+' )\n```"), "{card}");
+    }
+}
+
+#[test]
+fn a_case_of_a_generic_instance_hovers_as_that_case() {
+    let text = concat!(
+        "#unrestricted\nMaybe(x) is .Some(value x) or .None\n",
+        "#unrestricted\nOther is .None or .All\n",
+        "f(m Maybe(Other)) in 0 to 1:\n    when m is\n",
+        "        Maybe(Other).None then 0\n        else 1\n",
+        "g() Other: Other\n    .None\n",
+    );
+    let card = shown(text, text.find("None then").unwrap()).unwrap();
+    assert!(card.contains("Maybe\n"), "{card}");
+    let card = shown(text, text.rfind("None").unwrap()).unwrap();
+    assert!(card.contains("Other\n"), "{card}");
+}
+
+#[test]
+fn a_flawed_type_and_constant_are_shown_without_their_comments() {
+    let text = concat!(
+        "Shape has -- of two\n    sides Missing\n",
+        "--- How many.\n---- a rule\n--- Not over.\nlimit in 0 to 9: missing -- why\n",
+        "f(): Shape\n",
+    );
+    let card = shown(text, text.rfind("Shape").unwrap()).unwrap();
+    assert!(
+        card.contains("```gin\nShape has\n    sides Missing\n```"),
+        "{card}"
+    );
+    let card = shown(text, text.find("limit").unwrap()).unwrap();
+    assert!(card.contains("limit in 0 to 9: missing\n```"), "{card}");
+    assert!(card.ends_with("Not over."), "{card}");
+    assert!(!card.contains("How many"), "{card}");
+}

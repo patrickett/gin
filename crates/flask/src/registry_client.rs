@@ -110,9 +110,6 @@ impl RegistryClient<HttpsTransport> {
 }
 
 impl<T: RegistryTransport> RegistryClient<T> {
-    pub fn registry_name(&self) -> &str {
-        &self.settings.trust.registry
-    }
     pub fn new(home: GinHome, settings: RegistrySettings, transport: T) -> Self {
         Self {
             home,
@@ -166,30 +163,12 @@ impl<T: RegistryTransport> RegistryClient<T> {
 
     pub fn resolve(&self, config: &FlaskConfig, now: u64) -> io::Result<PackageResolution> {
         let metadata = self.metadata(now, true)?;
-        if config.minimum_version_selection {
-            return self.resolve_with_metadata(config, now, &metadata);
-        }
-        self.resolve_exact(config, now, &metadata)
+        self.resolve_with_metadata(config, now, &metadata)
     }
 
     fn policy(&self, now: u64, metadata: &VerifiedSnapshot) -> io::Result<SecurityPolicy> {
         metadata
             .policy(now, self.settings.cooldown_seconds)
-            .map_err(error)
-    }
-
-    fn resolve_exact(
-        &self,
-        config: &FlaskConfig,
-        now: u64,
-        metadata: &VerifiedSnapshot,
-    ) -> io::Result<PackageResolution> {
-        metadata
-            .registry()
-            .resolve(
-                &config.registry_requirements().map_err(error)?,
-                self.policy(now, metadata)?,
-            )
             .map_err(error)
     }
 
@@ -199,44 +178,25 @@ impl<T: RegistryTransport> RegistryClient<T> {
         now: u64,
         metadata: &VerifiedSnapshot,
     ) -> io::Result<PackageResolution> {
-        if config.minimum_version_selection {
-            config.validate_resolution().map_err(error)?;
-            return metadata
-                .registry()
-                .resolve_minimum(
-                    &config.registry_minimum_requirements().map_err(error)?,
-                    self.policy(now, metadata)?,
-                )
-                .map_err(error);
-        }
-        let resolution = config
-            .resolution
-            .as_ref()
-            .ok_or_else(|| error("manifest has no resolution; run begin update"))?;
         metadata
             .registry()
-            .validate_resolution(
-                &config.registry_requirements().map_err(error)?,
-                resolution,
+            .resolve_minimum(
+                &config.registry_minimum_requirements().map_err(error)?,
                 self.policy(now, metadata)?,
             )
-            .map_err(error)?;
-        Ok(resolution.clone())
+            .map_err(error)
     }
 
     pub fn update(&self, config: &FlaskConfig, now: u64) -> io::Result<PackageResolution> {
         let metadata = self.metadata(now, true)?;
-        if config.minimum_version_selection {
-            return metadata
-                .registry()
-                .update_minimum(
-                    &config.registry_minimum_requirements().map_err(error)?,
-                    None,
-                    self.policy(now, &metadata)?,
-                )
-                .map_err(error);
-        }
-        self.resolve_exact(config, now, &metadata)
+        metadata
+            .registry()
+            .update_minimum(
+                &config.registry_minimum_requirements().map_err(error)?,
+                None,
+                self.policy(now, &metadata)?,
+            )
+            .map_err(error)
     }
 
     pub fn audit(&self, config: &FlaskConfig, now: u64) -> io::Result<()> {
@@ -252,9 +212,6 @@ impl<T: RegistryTransport> RegistryClient<T> {
         now: u64,
     ) -> io::Result<PackageResolution> {
         let metadata = self.metadata(now, true)?;
-        if !config.minimum_version_selection {
-            return Err(error("targeted updates require mod.flask"));
-        }
         metadata
             .registry()
             .update_minimum(
@@ -292,31 +249,6 @@ impl<T: RegistryTransport> RegistryClient<T> {
             verify_tree(&destination, &entries)?;
         }
         Ok(resolution)
-    }
-
-    pub fn interface(
-        &self,
-        name: &str,
-        version: &semver::Version,
-        now: u64,
-    ) -> io::Result<Vec<u8>> {
-        let metadata = self.metadata(now, true)?;
-        let release = metadata.registry().release(name, version).map_err(error)?;
-        metadata
-            .registry()
-            .check(release, self.policy(now, &metadata)?)
-            .map_err(error)?;
-        let bytes = self.transport.fetch(
-            &format!("v1/blobs/{}", release.interface_sha256),
-            ARCHIVE_LIMIT,
-        )?;
-        use sha2::{Digest, Sha256};
-        if bytes.len() > ARCHIVE_LIMIT
-            || format!("{:x}", Sha256::digest(&bytes)) != release.interface_sha256
-        {
-            return Err(error("interface digest mismatch"));
-        }
-        Ok(bytes)
     }
 
     fn archive(&self, release: &Release) -> io::Result<Vec<u8>> {
@@ -407,13 +339,9 @@ pub(crate) fn release_files(
         FlaskConfig::parse_manifest(std::str::from_utf8(raw).map_err(error)?).map_err(error)?;
     let requirements_match = match &release.minimum_dependencies {
         Some(requirements) => {
-            manifest.minimum_version_selection
-                && manifest.registry_minimum_requirements().map_err(error)? == *requirements
+            manifest.registry_minimum_requirements().map_err(error)? == *requirements
         }
-        None => {
-            !manifest.minimum_version_selection
-                && manifest.registry_requirements().map_err(error)? == release.dependencies
-        }
+        None => false,
     };
     if manifest.name != release.name
         || manifest.version != release.version.to_string()

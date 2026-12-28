@@ -20,7 +20,7 @@ Table has
     cells [Byte; 4]
     third(self ref) Byte: self.cells.[2]
     end(self):
-        self is Table(_)
+        self is Table(...)
         return
 
 #unchecked

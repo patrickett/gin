@@ -130,23 +130,38 @@ fn malformed_imports_recover_at_following_declaration() {
 }
 
 #[test]
-fn import_queries_locate_written_names_without_fabricating_declarations() {
+fn import_names_keep_their_positions_without_fabricating_declarations() {
     let source = "core.string use Label: Text, parse\nThing is Int\n";
     let file = parser::parse_strict(source).unwrap();
-    for name in ["Text", "Label", "parse"] {
-        let hit = file.node_at_offset(source.find(name).unwrap()).unwrap();
-        assert!(
-            hit.ancestors
-                .iter()
-                .any(|node| matches!(node.kind, ast::SyntaxNodeKind::Destructure(_)))
+    let fields = imports(&file)[0].pattern.value.fields().unwrap();
+    let named: Vec<_> = fields.named().collect();
+    let written = [
+        ("Text", named[0].1),
+        ("Label", named[0].0),
+        ("parse", named[1].0),
+    ];
+    for (name, spelled) in written {
+        assert_eq!(spelled.value, name);
+        assert_eq!(spelling(&file, spelled.span_id), name);
+        assert_eq!(
+            file.span_table.get(spelled.span_id).start(),
+            source.find(name).unwrap()
         );
     }
-    let outline: Vec<_> = file.declaration_outline().map(|entry| entry.name).collect();
-    assert_eq!(outline, ["Thing"]);
+    let declared: Vec<_> = file
+        .items
+        .iter()
+        .filter_map(|item| match &item.value {
+            Item::Binding(binding) => Some(binding.name.value.as_str()),
+            Item::Type(declaration) => Some(declaration.name.value.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(declared, ["Thing"]);
 }
 
 #[test]
-fn every_import_edit_prefix_remains_queryable() {
+fn every_import_edit_prefix_keeps_valid_spans() {
     let source = "core.café use (\n    Label: Text\n    parse\n)\nThing is Int\n";
     for end in 0..=source.len() {
         if !source.is_char_boundary(end) {
@@ -154,17 +169,12 @@ fn every_import_edit_prefix_remains_queryable() {
         }
         let prefix = &source[..end];
         let output = parser::parse(prefix).expect("bounded import edit");
-        for offset in 0..=end {
-            let hit = output.file.node_at_offset(offset);
-            if !prefix.is_char_boundary(offset) {
-                assert!(hit.is_none());
-                continue;
-            }
-            let hit = hit.unwrap();
-            assert!(prefix.get(hit.node.span.to_range()).is_some());
-            for ancestor in hit.ancestors {
-                assert!(ancestor.span.start() <= hit.node.span.start());
-                assert!(hit.node.span.end() <= ancestor.span.end());
+        let nodes = output.file.syntax_nodes();
+        for (node, parent) in &nodes {
+            assert!(prefix.get(node.span.to_range()).is_some());
+            if let Some(parent) = *parent {
+                assert!(nodes[parent].0.span.start() <= node.span.start());
+                assert!(node.span.end() <= nodes[parent].0.span.end());
             }
         }
         for diagnostic in &output.diagnostics {

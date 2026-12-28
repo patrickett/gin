@@ -221,7 +221,6 @@ fn check_rejects_native_options_even_when_explicitly_defaulted() {
     let options: &[&[&str]] = &[
         &["--profile", "release"],
         &["--output", "do-not-create"],
-        &["--no-cache"],
         &["--fast-llvm"],
     ];
     for options in options {

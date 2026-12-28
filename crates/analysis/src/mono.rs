@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use typecheck::{
     AggregateKind, CheckedSourceBody, CheckedSourceBodyKind, CheckedSourceCallee,
     CheckedSourceFile, CheckedSourceFunction, CheckedSourceInstance, CheckedSourceInstanceHead,
-    CheckedSourceModule, Length, SourceType,
+    CheckedSourceModule, ConcreteType, Length, SourceType,
 };
 
 /// What instantiation may cost. A generic function itself has no size; each instance does.
@@ -106,79 +106,18 @@ impl<'a> Program<'a> {
     }
 }
 
-/// A type with no parameter left, spelled by where its pieces were declared so that every
-/// module names it alike.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum MonoType {
-    Unit,
-    Integer(SourceType),
-    Nominal {
-        home: String,
-        name: String,
-        args: Vec<MonoType>,
-    },
-    Array {
-        extent: u32,
-        element: Box<MonoType>,
-    },
-    /// `[element; len]` whose length is a sibling field: the address of the first element.
-    Slice(Box<MonoType>),
-    Sequence(Vec<MonoType>),
-}
-
-impl MonoType {
-    fn depth(&self) -> u32 {
-        1 + match self {
-            Self::Nominal { args, .. } => args.iter().map(Self::depth).max().unwrap_or(0),
-            Self::Sequence(elements) => elements.iter().map(Self::depth).max().unwrap_or(0),
-            Self::Array { element, .. } | Self::Slice(element) => element.depth(),
-            Self::Unit | Self::Integer(_) => 0,
-        }
-    }
-
-    fn nodes(&self) -> u32 {
-        1 + match self {
-            Self::Nominal { args, .. } => args.iter().map(Self::nodes).sum(),
-            Self::Sequence(elements) => elements.iter().map(Self::nodes).sum(),
-            Self::Array { element, .. } | Self::Slice(element) => element.nodes(),
-            Self::Unit | Self::Integer(_) => 0,
-        }
-    }
-
-    pub fn spell(&self) -> String {
-        match self {
-            Self::Unit => "()".to_owned(),
-            Self::Integer(SourceType::Integer { lower, upper }) => format!("i<{lower}..{upper}>"),
-            Self::Integer(_) => "i<?>".to_owned(),
-            Self::Nominal { home, name, args } if args.is_empty() => format!("{home}.{name}"),
-            Self::Nominal { home, name, args } => {
-                format!("{home}.{name}<{}>", spell_all(args))
-            }
-            Self::Array { extent, element } => format!("[{extent}]{}", element.spell()),
-            Self::Slice(element) => format!("[..]{}", element.spell()),
-            Self::Sequence(elements) => format!("seq({})", spell_all(elements)),
-        }
-    }
-}
-
-fn spell_all(types: &[MonoType]) -> String {
-    types
-        .iter()
-        .map(MonoType::spell)
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
 /// `arguments`, the written ones a call gives, then the number each length is for them.
-fn with_lengths(arguments: &[MonoType], lengths: &[Length]) -> Option<Vec<MonoType>> {
+fn with_lengths(arguments: &[ConcreteType], lengths: &[Length]) -> Option<Vec<ConcreteType>> {
     let number = |index: u32| match arguments.get(index as usize)? {
-        MonoType::Integer(SourceType::Integer { lower, upper }) if lower == upper => Some(*lower),
+        ConcreteType::Integer(SourceType::Integer { lower, upper }) if lower == upper => {
+            Some(*lower)
+        }
         _ => None,
     };
     let mut all = arguments.to_vec();
     for length in lengths {
         let value = length.value(number)?;
-        all.push(MonoType::Integer(SourceType::Integer {
+        all.push(ConcreteType::Integer(SourceType::Integer {
             lower: value,
             upper: value,
         }));
@@ -192,7 +131,7 @@ pub struct InstanceKey {
     /// The module that defines the function, and the function's index in its own functions.
     pub module: String,
     pub function: u32,
-    pub arguments: Vec<MonoType>,
+    pub arguments: Vec<ConcreteType>,
 }
 
 /// Who asked for an instance, for the chain an error prints.
@@ -216,7 +155,7 @@ pub struct World<'a> {
     pub file: CheckedSourceFile,
     /// Function-table indexes that are only declared here, defined by another module.
     pub external: BTreeSet<usize>,
-    types: BTreeMap<MonoType, SourceType>,
+    types: BTreeMap<ConcreteType, SourceType>,
     instances: BTreeMap<InstanceKey, usize>,
     requesters: BTreeMap<usize, Requester>,
     stubs: BTreeMap<(String, u32), usize>,
@@ -310,7 +249,7 @@ impl<'a> World<'a> {
                 AggregateKind::Sum => SourceType::Sum { id },
                 _ => SourceType::Aggregate { id },
             };
-            let key = MonoType::Nominal {
+            let key = ConcreteType::Nominal {
                 home: home.to_owned(),
                 name: aggregate.name.clone(),
                 args: Vec::new(),
@@ -354,7 +293,7 @@ impl<'a> World<'a> {
         &mut self,
         frame: &CheckedSourceModule,
         types: &[SourceType],
-        arguments: &[MonoType],
+        arguments: &[ConcreteType],
         chain: &dyn Fn() -> String,
     ) -> Result<Vec<SourceType>, MonoError> {
         types
@@ -369,10 +308,10 @@ impl<'a> World<'a> {
         &mut self,
         frame: &CheckedSourceModule,
         ty: SourceType,
-        arguments: &[MonoType],
+        arguments: &[ConcreteType],
         chain: &dyn Fn() -> String,
     ) -> Result<SourceType, MonoError> {
-        let mono = self.canonical(frame, ty, arguments, 0, chain)?;
+        let mono = self.canonical(frame, ty, arguments, chain)?;
         self.intern(&mono, chain)
     }
 
@@ -380,77 +319,21 @@ impl<'a> World<'a> {
         &self,
         frame: &CheckedSourceModule,
         ty: SourceType,
-        arguments: &[MonoType],
-        depth: u32,
+        arguments: &[ConcreteType],
         chain: &dyn Fn() -> String,
-    ) -> Result<MonoType, MonoError> {
-        let unsupported = |what: &str| MonoError::Unsupported {
-            what: what.to_owned(),
-            chain: chain(),
-        };
-        if depth > self.limits.type_depth_max * 4 {
-            return Err(unsupported("a type nested too deeply"));
-        }
-        let id = match ty {
-            SourceType::Unit => return Ok(MonoType::Unit),
-            SourceType::Integer { .. } => return Ok(MonoType::Integer(ty)),
-            SourceType::Generic { index } => {
-                return arguments
-                    .get(index as usize)
-                    .cloned()
-                    .ok_or_else(|| unsupported("a type parameter with no argument"));
+    ) -> Result<ConcreteType, MonoError> {
+        ConcreteType::of(frame, ty, arguments, self.limits.type_depth_max * 4).map_err(|what| {
+            MonoError::Unsupported {
+                what: what.to_owned(),
+                chain: chain(),
             }
-            SourceType::Aggregate { id }
-            | SourceType::Sum { id }
-            | SourceType::Array { id }
-            | SourceType::Sequence { id } => id,
-        };
-        let file = frame.checked();
-        let instance = file
-            .instances
-            .get(id as usize)
-            .ok_or_else(|| unsupported("an unknown type"))?;
-        let mut args = Vec::with_capacity(instance.arguments.len());
-        for argument in &instance.arguments {
-            args.push(self.canonical(frame, *argument, arguments, depth + 1, chain)?);
-        }
-        Ok(match instance.head {
-            CheckedSourceInstanceHead::Nominal { schema } => MonoType::Nominal {
-                home: frame
-                    .layout_home(schema as usize)
-                    .ok_or_else(|| unsupported("a type with no home"))?
-                    .to_owned(),
-                name: file.aggregates[schema as usize].name.clone(),
-                args,
-            },
-            CheckedSourceInstanceHead::Array { extent } if args.len() == 1 => MonoType::Array {
-                extent,
-                element: Box::new(args.remove(0)),
-            },
-            CheckedSourceInstanceHead::Slice if args.len() == 1 => {
-                MonoType::Slice(Box::new(args.remove(0)))
-            }
-            // `[element; capacity]` once the instance gives `capacity` its number.
-            CheckedSourceInstanceHead::Sized => match args.as_slice() {
-                [_, MonoType::Integer(SourceType::Integer { lower, upper })] if lower == upper => {
-                    let extent = u32::try_from(lower.as_i128())
-                        .map_err(|_| unsupported("an array longer than a type can say"))?;
-                    MonoType::Array {
-                        extent,
-                        element: Box::new(args.remove(0)),
-                    }
-                }
-                _ => return Err(unsupported("an array whose length is not a number")),
-            },
-            CheckedSourceInstanceHead::Sequence => MonoType::Sequence(args),
-            _ => return Err(unsupported("a type with no machine form")),
         })
     }
 
     /// The type of this world that is `mono`, made if it is new.
     fn intern(
         &mut self,
-        mono: &MonoType,
+        mono: &ConcreteType,
         chain: &dyn Fn() -> String,
     ) -> Result<SourceType, MonoError> {
         if let Some(ty) = self.types.get(mono) {
@@ -461,9 +344,9 @@ impl<'a> World<'a> {
             chain: chain(),
         };
         let ty = match mono {
-            MonoType::Unit => SourceType::Unit,
-            MonoType::Integer(ty) => *ty,
-            MonoType::Nominal { home, name, args } => {
+            ConcreteType::Unit => SourceType::Unit,
+            ConcreteType::Integer(ty) => *ty,
+            ConcreteType::Nominal { home, name, args } => {
                 let module = self.program.module(home).ok_or_else(|| {
                     unsupported(&format!("module `{home}` is not part of the build"))
                 })?;
@@ -495,10 +378,10 @@ impl<'a> World<'a> {
                 if !args.is_empty()
                     && shell.discriminant.is_none()
                     && aggregate.kind != AggregateKind::Sum
-                    && !name.ends_with(".#number")
+                    && !name.ends_with(typecheck::NUMBER_SUFFIX)
                 {
                     shell.discriminant = Some(typecheck::Discriminant::Integer(
-                        tag_hash(&spell(mono)).into(),
+                        tag_hash(&mono.spell()).into(),
                     ));
                 }
                 shell.parameters.clear();
@@ -529,16 +412,16 @@ impl<'a> World<'a> {
                 }
                 return Ok(ty);
             }
-            MonoType::Array { extent, element } => self.structural(
+            ConcreteType::Array { extent, element } => self.structural(
                 CheckedSourceInstanceHead::Array { extent: *extent },
                 &[element],
                 chain,
             )?,
-            MonoType::Slice(element) => {
+            ConcreteType::Slice(element) => {
                 self.structural(CheckedSourceInstanceHead::Slice, &[element], chain)?
             }
-            MonoType::Sequence(elements) => {
-                let elements: Vec<&MonoType> = elements.iter().collect();
+            ConcreteType::Sequence(elements) => {
+                let elements: Vec<&ConcreteType> = elements.iter().collect();
                 self.structural(CheckedSourceInstanceHead::Sequence, &elements, chain)?
             }
         };
@@ -549,7 +432,7 @@ impl<'a> World<'a> {
     fn structural(
         &mut self,
         head: CheckedSourceInstanceHead,
-        elements: &[&MonoType],
+        elements: &[&ConcreteType],
         chain: &dyn Fn() -> String,
     ) -> Result<SourceType, MonoError> {
         let mut arguments = Vec::new();
@@ -572,18 +455,7 @@ impl<'a> World<'a> {
         frame: &CheckedSourceModule,
         callee: CheckedSourceCallee,
     ) -> Option<(&'a CheckedSourceModule, u32)> {
-        let (home, index) = match callee {
-            CheckedSourceCallee::Local { function } => frame.function_home(function as usize)?,
-            CheckedSourceCallee::Dependency {
-                dependency,
-                function,
-            } => {
-                let dependency = self
-                    .program
-                    .module(frame.dependency_name(dependency as usize)?)?;
-                dependency.function_home(function as usize)?
-            }
-        };
+        let (home, index) = frame.callee_home(callee, |name| self.program.module(name))?;
         Some((self.program.module(home)?, index))
     }
 
@@ -592,7 +464,7 @@ impl<'a> World<'a> {
     fn callee(
         &mut self,
         (module, index): (&'a CheckedSourceModule, u32),
-        arguments: &[MonoType],
+        arguments: &[ConcreteType],
         requester: &Requester,
     ) -> Result<CheckedSourceCallee, MonoError> {
         let function = &module.checked().functions[index as usize];
@@ -700,7 +572,7 @@ impl<'a> World<'a> {
             chain: format!(
                 "`{}<{}>` requested by {}",
                 template.name,
-                spell_all(&key.arguments),
+                ConcreteType::qualified_list(&key.arguments),
                 self.chain_of(requester)
             ),
         };
@@ -715,7 +587,7 @@ impl<'a> World<'a> {
             });
         }
         for argument in &key.arguments {
-            if matches!(argument, MonoType::Unit) {
+            if matches!(argument, ConcreteType::Unit) {
                 return Err(MonoError::Unsupported {
                     what: "unit cannot be a type argument".to_owned(),
                     chain: self.chain_of(requester),
@@ -728,7 +600,7 @@ impl<'a> World<'a> {
                 ));
             }
         }
-        if key.arguments.iter().map(MonoType::nodes).sum::<u32>() > self.limits.type_nodes_max {
+        if key.arguments.iter().map(ConcreteType::nodes).sum::<u32>() > self.limits.type_nodes_max {
             return Err(limit(
                 "the size of the type arguments",
                 self.limits.type_nodes_max.into(),
@@ -757,7 +629,11 @@ impl<'a> World<'a> {
     }
 
     fn mangle(&mut self, key: &InstanceKey, name: &str) -> String {
-        let full = format!("{}.{name}<{}>", key.module, spell_all(&key.arguments));
+        let full = format!(
+            "{}.{name}<{}>",
+            key.module,
+            ConcreteType::qualified_list(&key.arguments)
+        );
         let symbol = if full.len() > SYMBOL_LEN_MAX {
             use sha2::{Digest, Sha256};
             let digest = Sha256::digest(full.as_bytes());
@@ -826,7 +702,7 @@ impl<'a> World<'a> {
         &mut self,
         frame: &'a CheckedSourceModule,
         body: &CheckedSourceBody,
-        arguments: &[MonoType],
+        arguments: &[ConcreteType],
         requester: &Requester,
     ) -> Result<CheckedSourceBody, MonoError> {
         self.body_nodes = self
@@ -862,7 +738,7 @@ impl<'a> World<'a> {
                             })?;
                     let applied = type_arguments
                         .iter()
-                        .map(|ty| self.canonical(frame, *ty, arguments, 0, &chain))
+                        .map(|ty| self.canonical(frame, *ty, arguments, &chain))
                         .collect::<Result<Vec<_>, _>>()?;
                     let callee = self.callee(target, &applied, requester)?;
                     rewritten.expressions[id].kind = CheckedSourceBodyKind::Call {
@@ -885,7 +761,7 @@ impl<'a> World<'a> {
                 }
                 // The number the instance gives the number parameter.
                 CheckedSourceBodyKind::NumberParameter { generic } => {
-                    let Some(MonoType::Integer(SourceType::Integer { lower, upper })) =
+                    let Some(ConcreteType::Integer(SourceType::Integer { lower, upper })) =
                         arguments.get(*generic as usize)
                     else {
                         return Err(MonoError::Unsupported {
@@ -908,7 +784,7 @@ impl<'a> World<'a> {
                 // As many copies as the instance gives the number parameter.
                 CheckedSourceBodyKind::RepeatSized { element, generic } => {
                     let count = match arguments.get(*generic as usize) {
-                        Some(MonoType::Integer(SourceType::Integer { lower, upper }))
+                        Some(ConcreteType::Integer(SourceType::Integer { lower, upper }))
                             if lower == upper =>
                         {
                             u32::try_from(lower.as_i128()).ok()
@@ -933,29 +809,23 @@ impl<'a> World<'a> {
                     arguments: operands,
                     trait_arguments,
                 } => {
-                    let Some(MonoType::Nominal { home, name, args }) =
+                    let Some(ConcreteType::Nominal { home, name, args }) =
                         arguments.get(*generic as usize)
                     else {
                         return Err(MonoError::BoundNotSatisfied {
                             ty: arguments
                                 .get(*generic as usize)
-                                .map_or("?".to_owned(), MonoType::spell),
+                                .map_or("?".to_owned(), ConcreteType::qualified),
                             method: method.clone(),
                             chain: chain(),
                         });
                     };
                     let provider = self.program.module(home).and_then(|module| {
-                        let wanted = format!("{name}.{method}");
-                        let index = module
-                            .checked()
-                            .functions
-                            .iter()
-                            .position(|f| f.name == wanted)?;
-                        Some((module, index as u32))
+                        Some((module, module.method_index(name, method)? as u32))
                     });
                     let Some(provider) = provider else {
                         return Err(MonoError::BoundNotSatisfied {
-                            ty: arguments[*generic as usize].spell(),
+                            ty: arguments[*generic as usize].qualified(),
                             method: method.clone(),
                             chain: chain(),
                         });
@@ -972,7 +842,7 @@ impl<'a> World<'a> {
                     };
                     if wanted > implicit.len() {
                         for written in trait_arguments {
-                            implicit.push(self.canonical(frame, *written, arguments, 0, &chain)?);
+                            implicit.push(self.canonical(frame, *written, arguments, &chain)?);
                         }
                     }
                     let callee = self.callee(provider, &implicit, requester)?;
@@ -1024,7 +894,7 @@ impl<'a> World<'a> {
                         // The arm's own case instance names its layout here: a union may hold
                         // two instances of one layout.
                         let case = self
-                            .canonical(frame, arm.case, arguments, 0, &chain)
+                            .canonical(frame, arm.case, arguments, &chain)
                             .and_then(|case| self.intern(&case, &chain));
                         match case
                             .ok()
@@ -1084,7 +954,7 @@ impl<'a> World<'a> {
         frame: &CheckedSourceModule,
         subject: SourceType,
         schema: u32,
-        arguments: &[MonoType],
+        arguments: &[ConcreteType],
         chain: &dyn Fn() -> String,
     ) -> Result<u32, MonoError> {
         let unsupported = |what: &str| MonoError::Unsupported {
@@ -1102,11 +972,11 @@ impl<'a> World<'a> {
                 let (Some(name), Some(home)) = (name, home) else {
                     return Err(unsupported("a match arm with no layout"));
                 };
-                let sum = self.canonical(frame, subject, arguments, 0, chain)?;
+                let sum = self.canonical(frame, subject, arguments, chain)?;
                 self.member_named(&sum, &home, &name, 0, chain)?
                     .ok_or_else(|| unsupported("a match arm that is not a member"))?
             }
-            other => self.canonical(frame, other, arguments, 0, chain)?,
+            other => self.canonical(frame, other, arguments, chain)?,
         };
         let ty = self.intern(&member, chain)?;
         self.schema_of(ty)
@@ -1117,13 +987,13 @@ impl<'a> World<'a> {
     /// cases, else one a type parameter member brought (a record, or a union's case).
     fn member_named(
         &mut self,
-        sum: &MonoType,
+        sum: &ConcreteType,
         home: &str,
         name: &str,
         depth: u32,
         chain: &dyn Fn() -> String,
-    ) -> Result<Option<MonoType>, MonoError> {
-        let MonoType::Nominal {
+    ) -> Result<Option<ConcreteType>, MonoError> {
+        let ConcreteType::Nominal {
             home: sum_home,
             name: sum_name,
             args,
@@ -1157,8 +1027,8 @@ impl<'a> World<'a> {
             if matches!(template, SourceType::Generic { .. }) {
                 continue;
             }
-            let made = self.canonical(module, *template, args, depth + 1, chain)?;
-            if matches!(&made, MonoType::Nominal { home: h, name: n, .. } if h == home && n == name)
+            let made = self.canonical(module, *template, args, chain)?;
+            if matches!(&made, ConcreteType::Nominal { home: h, name: n, .. } if h == home && n == name)
             {
                 return Ok(Some(made));
             }
@@ -1170,7 +1040,7 @@ impl<'a> World<'a> {
             let Some(argument) = args.get(*index as usize) else {
                 continue;
             };
-            if matches!(argument, MonoType::Nominal { home: h, name: n, .. } if h == home && n == name)
+            if matches!(argument, ConcreteType::Nominal { home: h, name: n, .. } if h == home && n == name)
             {
                 return Ok(Some(argument.clone()));
             }
@@ -1238,21 +1108,6 @@ pub fn tag_hash(spelled: &str) -> i64 {
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     hash as i64
-}
-
-/// A concrete type spelled out by name, the same in every module: `Maybe(Point)`.
-pub fn spell(mono: &MonoType) -> String {
-    let list = |types: &[MonoType]| types.iter().map(spell).collect::<Vec<_>>().join(", ");
-    match mono {
-        MonoType::Unit => "()".to_owned(),
-        MonoType::Integer(SourceType::Integer { lower, upper }) => format!("{lower} to {upper}"),
-        MonoType::Integer(other) => format!("{other:?}"),
-        MonoType::Nominal { name, args, .. } if args.is_empty() => name.clone(),
-        MonoType::Nominal { name, args, .. } => format!("{name}({})", list(args)),
-        MonoType::Array { extent, element } => format!("[{}; {extent}]", spell(element)),
-        MonoType::Slice(element) => format!("[{}]", spell(element)),
-        MonoType::Sequence(elements) => format!("({})", list(elements)),
-    }
 }
 
 #[cfg(test)]

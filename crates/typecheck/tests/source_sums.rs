@@ -546,40 +546,6 @@ roundtrip(element Type, slot Slot(element)) Slot(element):
 }
 
 #[test]
-fn malformed_manual_case_tokens_reject_without_panicking_or_mutating_source() {
-    use ast::{Expr, Item, Statement};
-
-    let text = format!(
-        "{SIMPLE}
-rebuild(element Type, slot Slot(element)) Slot(element):
-    return when slot is
-        .Empty then .Empty
-        .Full(value) then .Full(value)
-"
-    );
-    let mut source = parser::parse_strict(&text).unwrap();
-    let Item::Binding(binding) = &mut source.items.last_mut().unwrap().value else {
-        panic!("rebuild function");
-    };
-    let Expr::Block(block) = &mut binding.value.as_mut().unwrap().expression.value else {
-        panic!("body");
-    };
-    let Statement::Return(ret) = &mut block.statements[0].value else {
-        panic!("return");
-    };
-    let Expr::Match(case) = &mut ret.value.as_mut().unwrap().value else {
-        panic!("case expression");
-    };
-    case.arms.value[0].then_keyword = Some(case.when_keyword);
-    let before = source.clone();
-    let result = std::panic::catch_unwind(|| {
-        check_module("example.manual", &source, &[], Limits::default())
-    });
-    assert_eq!(result.unwrap().unwrap_err(), SourceCheckError::Malformed);
-    assert_eq!(source, before);
-}
-
-#[test]
 fn sum_work_and_flow_limits_reject_instead_of_dropping_a_variant() {
     let source = parser::parse_strict(LIBRARY).unwrap();
     let before = source.clone();

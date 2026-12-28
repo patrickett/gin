@@ -65,8 +65,8 @@ fn every_gin_file_of_the_repository_prints_as_written() {
 fn a_spans_written_form_is_its_text() {
     let output = parser::parse("answer := 42\n").expect("parse completed");
     let file = output.file;
-    let hit = file.node_at_offset(2).expect("a node");
-    assert_eq!(file.text_of(hit.node.span), "answer");
+    let hit = file.nodes_at(2).pop().expect("a node");
+    assert_eq!(file.text_of(hit.span), "answer");
 }
 
 fn leaves(source: &str) -> (ast::SourceFile, ast::Leaves) {

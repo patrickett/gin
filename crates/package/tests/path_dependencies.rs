@@ -3,7 +3,7 @@
 //! `#dependencies` entries of the form `core: "../core"` name a package by the directory it
 //! lives in. An import whose first segment is a dependency's name loads that package's module,
 //! below its own root; the dependency is a package like any other, with its own manifest and
-//! its own dependencies. Registry and git dependencies are not supported and say so.
+//! its own dependencies. Registry dependencies are not supported and say so.
 use std::fs;
 use std::path::Path;
 
