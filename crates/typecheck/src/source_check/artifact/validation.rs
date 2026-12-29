@@ -32,6 +32,7 @@ pub(super) fn instances(
             CheckedSourceInstanceHead::Array { .. } | CheckedSourceInstanceHead::Slice => 1,
             CheckedSourceInstanceHead::Sized => 2,
             CheckedSourceInstanceHead::Sequence => continue,
+            CheckedSourceInstanceHead::Function => instance.arguments.len().max(1),
         };
         if instance.arguments.len() != arity {
             return Err(shape("type argument arity"));

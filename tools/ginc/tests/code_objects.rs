@@ -484,3 +484,20 @@ start(process Process):
     let messages = String::from_utf8_lossy(&output.stderr);
     assert!(messages.contains("source-check-unproved"), "{messages}");
 }
+
+#[test]
+fn a_function_type_leaves_out_the_names_nothing_reads() {
+    let main = "\
+core.os.arm64 use Word, move_wide, return_to_caller, x0
+core.os.macho use function
+core.os.darwin use Process
+
+#unchecked
+seven: function('app.seven', [move_wide(x0, 7), return_to_caller()]) as (Word, Word) Word
+
+#entry
+start(process Process): process.exit(seven(1, 2))
+";
+    let (program, _directory) = built(main);
+    assert_eq!(Command::new(&program).status().unwrap().code(), Some(7));
+}

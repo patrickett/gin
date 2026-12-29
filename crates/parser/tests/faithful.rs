@@ -38,7 +38,7 @@ fn unheld(file: &SourceFile) -> Vec<String> {
     let mut unheld = Vec::new();
     let mut returns = 0;
     let mut previous = None;
-    for token in &file.tokens {
+    for (index, token) in file.tokens.iter().enumerate() {
         use TokenKind as Kind;
         let marked = previous == Some(Kind::Pound);
         previous = Some(token.kind);
@@ -53,6 +53,14 @@ fn unheld(file: &SourceFile) -> Vec<String> {
             | Kind::And
             | Kind::In
             | Kind::To => true,
+            // `Type has ()` ends with its `()`: no members are held as none.
+            Kind::ParenOpen
+                if index > 0
+                    && file.tokens[index - 1].kind == Kind::Has
+                    && file.tokens[index + 1].kind == Kind::ParenClose =>
+            {
+                ends.contains(&file.tokens[index + 1].span.end())
+            }
             Kind::ParenOpen
             | Kind::ParenClose
             | Kind::Has

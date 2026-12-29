@@ -102,6 +102,7 @@ impl<'a> Checker<'a> {
             | CheckedSourceInstanceHead::Slice
             | CheckedSourceInstanceHead::Sized => SourceType::Array { id },
             CheckedSourceInstanceHead::Sequence => SourceType::Sequence { id },
+            CheckedSourceInstanceHead::Function => SourceType::Function { id },
         }
     }
 

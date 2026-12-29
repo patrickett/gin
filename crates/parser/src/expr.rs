@@ -4,6 +4,7 @@ use ast::{Argument, BinaryOperator, Expr, Expression, LiteralKind, Name, SpanId,
 use lexer::TokenKind as Token;
 
 use crate::cursor::{Cursor, ParseResult};
+use crate::declaration::ParameterList;
 use crate::operators::{binary_operator, is_comparison, precedence};
 use crate::{ParseFailure, ParseLimit};
 
@@ -834,27 +835,65 @@ impl Cursor<'_, '_> {
                 ),
                 _ => false,
             }
+            || after_cast && self.result_follows_parentheses()
     }
 
-    /// `(file Word, length Word) Word`: parameters as a function declares them, then its result.
+    /// Whether a type is written after the `)` that closes the `(` here, on its line:
+    /// `(Word) Word` is a function type where `(Word)` is a type in parentheses.
+    pub(crate) fn result_follows_parentheses(&self) -> bool {
+        let mut depth = 0usize;
+        for (index, token) in self.tokens[self.position..].iter().enumerate() {
+            match token.value {
+                Token::ParenOpen => depth += 1,
+                Token::ParenClose if depth == 1 => {
+                    return matches!(
+                        self.peek(index + 1),
+                        Some(
+                            Token::Id
+                                | Token::Tag
+                                | Token::SelfTag
+                                | Token::In
+                                | Token::Ref
+                                | Token::Mut
+                                | Token::ParenOpen
+                                | Token::BracketOpen
+                        )
+                    );
+                }
+                Token::ParenClose => depth -= 1,
+                _ => {}
+            }
+        }
+        false
+    }
+
     fn parse_function_type(&mut self, frame: &mut Frame) -> ParseResult<()> {
-        let parameters = self.parse_parameters(false)?;
+        let expression = self.function_type()?;
+        frame.values.push(Value {
+            expression,
+            depth: 1,
+        });
+        Ok(())
+    }
+
+    /// `(file Word, length Word) Word`: parameters as a function declares them, whose names may
+    /// be left out, then its result.
+    pub(crate) fn function_type(&mut self) -> ParseResult<Expression> {
+        self.function_types += 1;
+        self.check_expression_depth(self.function_types)?;
+        let parameters = self.parse_parameters(ParameterList::FunctionType)?;
         let start = parameters.span_id;
         let result = self.parse_optional_annotation(false)?;
         let end = result.as_ref().map_or(start, |result| result.span_id);
-        let expression = self.node(
+        self.function_types -= 1;
+        Ok(self.node(
             Expr::FunctionType {
                 parameters,
                 result: result.map(Box::new),
             },
             start,
             end,
-        );
-        frame.values.push(Value {
-            expression,
-            depth: 1,
-        });
-        Ok(())
+        ))
     }
 
     fn open_expression(&mut self, frames: &mut Vec<Frame>) -> ParseResult<()> {

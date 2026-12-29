@@ -6248,8 +6248,13 @@
         "type": "SEQ",
         "members": [
           {
-            "type": "SYMBOL",
-            "name": "parameters"
+            "type": "ALIAS",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_payload"
+            },
+            "named": true,
+            "value": "parameters"
           },
           {
             "type": "CHOICE",
@@ -7649,6 +7654,10 @@
     }
   ],
   "conflicts": [
+    [
+      "_type_hint",
+      "_unnamed_field"
+    ],
     [
       "proposition_condition",
       "_expression"

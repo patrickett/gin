@@ -1222,6 +1222,11 @@ impl<'a> Checker<'a> {
                 }
                 let node = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
                 let to = self.cast_target(target).ok()?;
+                // `file as (Word) Word`: the value is still the bytes of the file.
+                if matches!(to, SourceType::Function { .. }) {
+                    let kind = CheckedSourceBodyKind::Widen { operand: node };
+                    return Some(push(arena, expression.span_id, to, kind));
+                }
                 // A domain written as another domain: its number first, then that number built
                 // into the target. The checker counts the one conversion, so the first step is
                 // not counted.

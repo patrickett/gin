@@ -107,7 +107,8 @@ impl ConcreteType {
             SourceType::Aggregate { id }
             | SourceType::Sum { id }
             | SourceType::Array { id }
-            | SourceType::Sequence { id } => id,
+            | SourceType::Sequence { id }
+            | SourceType::Function { id } => id,
         };
         let depth_max = depth_max.checked_sub(1).ok_or("a type nested too deeply")?;
         let file = module.checked();
@@ -133,7 +134,8 @@ impl ConcreteType {
             SourceType::Aggregate { id }
             | SourceType::Sum { id }
             | SourceType::Array { id }
-            | SourceType::Sequence { id } => id,
+            | SourceType::Sequence { id }
+            | SourceType::Function { id } => id,
         };
         let instance = file.instances.get(id as usize)?;
         let args = instance.arguments.iter().map(|ty| Self::unhomed(file, *ty));

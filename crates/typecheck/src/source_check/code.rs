@@ -21,18 +21,164 @@ impl<'a> Checker<'a> {
             }
             let span = declaration.binding.name.span_id;
             let name = declaration.binding.name.value.as_str();
+            let function = self.module.functions[index].clone();
+            let function = function.ok_or(SourceCheckError::Malformed)?;
+            let unit = self.code_unit(function.signature.result).unwrap_or(0);
             let code = self
-                .fold_code(index, name, dependencies)
+                .fold_code(function.body.as_deref(), unit, name, dependencies)
                 .map_err(|error| self.failure(error, span))?;
             self.module.codes.push((index - 1, code));
+        }
+        for (index, body) in std::mem::take(&mut self.module.made_codes) {
+            let binding = bindings[index].binding;
+            let code = self
+                .fold_code(body.as_deref(), 1, &binding.name.value, dependencies)
+                .map_err(|error| self.failure(error, binding.name.span_id))?;
+            self.module.codes.push((index, code));
         }
         Ok(())
     }
 
-    /// The code part at `index` evaluated and read as the bytes of an object file.
+    /// Whether `binding`, `seven: assemble(...)`, is given what a function returning a function
+    /// type makes.
+    pub(super) fn is_made_code(&mut self, binding: &'a Binding) -> Result<bool> {
+        if diagnostics::declared_parameters(binding).is_some() || binding.annotation.is_some() {
+            return Ok(false);
+        }
+        let Some(value) = &binding.value else {
+            return Ok(false);
+        };
+        let Expr::Call { callee, .. } = &value.expression.value else {
+            return Ok(false);
+        };
+        let Expr::Name(maker) = &callee.value else {
+            return Ok(false);
+        };
+        let Some(maker) = self.lookup_symbol(maker, true)? else {
+            return Ok(false);
+        };
+        Ok(self.module.functions[maker]
+            .as_ref()
+            .is_some_and(|maker| matches!(maker.signature.result, SourceType::Function { .. })))
+    }
+
+    /// The function a binding defines whose value, worked out by `value`, has a function type:
+    /// the parameters and result of that type, and the value's bytes for code.
+    pub(super) fn made_code(
+        &mut self,
+        value: calls::Function,
+        index: usize,
+    ) -> Result<calls::Function> {
+        let SourceType::Function { id } = value.signature.result else {
+            return Err(SourceCheckError::Malformed);
+        };
+        let mut parameters = self.module.instances[id as usize].arguments.clone();
+        let result = parameters.pop().ok_or(SourceCheckError::Malformed)?;
+        self.charge(parameters.len() * 3 + 1)?;
+        self.proof.begin_body();
+        for ty in &parameters {
+            let input = self.input_value(*ty)?;
+            self.proof.names.push(("", input));
+            self.proof
+                .parameter_roles
+                .push(calls::Parameter::Value(*ty));
+            self.proof.parameter_passing.push(calls::Passing::Owner);
+        }
+        self.declared_interface(parameters.clone(), Some(result))?;
+        let summary = self
+            .proof
+            .summary
+            .take()
+            .ok_or(SourceCheckError::Malformed)?;
+        let positions = std::mem::take(&mut self.proof.parameter_roles);
+        let passing = std::mem::take(&mut self.proof.parameter_passing);
+        self.module.made_codes.push((index, value.body.clone()));
+        Ok(calls::Function {
+            signature: CheckedSourceFunction {
+                parameters,
+                result,
+                code: Some(MachineCode {
+                    unit: 1,
+                    units: Vec::new(),
+                }),
+                ..value.signature
+            },
+            result_sources: self.published_result_sources(true, result, &positions, &passing),
+            parameters: positions,
+            passing,
+            summaries: vec![summary],
+            body: None,
+            decline: None,
+            folds: Vec::new(),
+            ..value
+        })
+    }
+
+    /// `file as (Word) Word`: the bytes of an object file, trusted to define a function of that
+    /// type.
+    pub(super) fn code_value(&mut self, code: Value, target: &'a Expression) -> Result<Value> {
+        if self.code_unit(code.ty) != Some(1) {
+            let detail = format!(
+                "only the bytes of an object file are given a function type, but this is {}",
+                self.type_phrase(code.ty)
+            );
+            return Err(self.explain(SourceCheckError::Type, detail));
+        }
+        let ty = self.cast_target(target)?;
+        self.release(code)?;
+        self.fresh_value(ty)
+    }
+
+    /// The type `(a) r` names. Claims on a parameter have no place in it, nor has lending: a value
+    /// of the type is called knowing only what it takes and gives.
+    pub(super) fn function_type(
+        &mut self,
+        parameters: &'a Spanned<Vec<Spanned<ast::Parameter>>>,
+        result: Option<&'a Spanned<Annotation>>,
+        scope: &[(&'a str, SourceType)],
+    ) -> Result<SourceType> {
+        self.charge(parameters.value.len() + 1)?;
+        let mut types = Vec::new();
+        for parameter in &parameters.value {
+            let parameter = &parameter.value;
+            let annotation = parameter
+                .annotation
+                .as_ref()
+                .ok_or(SourceCheckError::Type)?;
+            if parameter.convention.is_some() || parameter.default.is_some() {
+                let detail = "a function type here takes each parameter by value".to_owned();
+                return Err(self.explain(SourceCheckError::Unsupported, detail));
+            }
+            types.push(self.function_type_part(annotation, scope)?);
+        }
+        types.push(match result {
+            Some(result) => self.function_type_part(result, scope)?,
+            None => SourceType::Unit,
+        });
+        self.intern_instance(CheckedSourceInstanceHead::Function, types)
+    }
+
+    fn function_type_part(
+        &mut self,
+        annotation: &'a Spanned<Annotation>,
+        scope: &[(&'a str, SourceType)],
+    ) -> Result<SourceType> {
+        if !matches!(
+            annotation.value,
+            Annotation::Expression(_) | Annotation::Domain { .. }
+        ) {
+            let detail = "a function type here makes no claims".to_owned();
+            return Err(self.explain(SourceCheckError::Unsupported, detail));
+        }
+        self.resolve_annotation(annotation, scope)
+    }
+
+    /// The code `body` works out, read as the bytes of an object file: numbers of `unit` bytes,
+    /// or of no such size when 0.
     fn fold_code(
         &mut self,
-        index: usize,
+        body: Option<&CheckedSourceBody>,
+        unit: u8,
         name: &str,
         dependencies: &[&CheckedSourceModule],
     ) -> Result<MachineCode> {
@@ -49,13 +195,10 @@ impl<'a> Checker<'a> {
             );
             checker.explain(SourceCheckError::Type, detail)
         };
-        let function = self.module.functions[index]
-            .clone()
-            .ok_or(SourceCheckError::Malformed)?;
-        let Some(unit) = self.code_unit(function.signature.result) else {
+        if unit == 0 {
             return Err(not_code(self));
-        };
-        let Some(body) = function.body.as_deref() else {
+        }
+        let Some(body) = body else {
             return Err(unknown(self, None));
         };
         let resolver = self.module_bodies(dependencies);

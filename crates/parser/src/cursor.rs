@@ -33,6 +33,8 @@ pub(crate) struct Cursor<'source, 'cancel> {
     /// Whether the annotation being read is a field's or a parameter's, where `where` begins
     /// its claims. On a result, `where` begins the function's contract instead.
     pub(crate) claim_where: bool,
+    /// How many function types are open around the token here.
+    pub(crate) function_types: u16,
     pub spans: SpanTable,
     pub comments: Vec<Spanned<CommentKind>>,
     pub diagnostics: Vec<Diagnostic>,
@@ -82,6 +84,7 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
             expression_layout_end: None,
             expression_seed: None,
             claim_where: false,
+            function_types: 0,
             spans,
             comments: Vec::new(),
             diagnostics: Vec::new(),

@@ -19,7 +19,8 @@ pub fn show_type(file: &CheckedSourceFile, ty: SourceType, type_parameters: &[St
         SourceType::Aggregate { id }
         | SourceType::Sum { id }
         | SourceType::Array { id }
-        | SourceType::Sequence { id } => {
+        | SourceType::Sequence { id }
+        | SourceType::Function { id } => {
             use CheckedSourceInstanceHead as Head;
             let Some(instance) = file.instances.get(id as usize) else {
                 return "?".to_owned();
@@ -42,6 +43,14 @@ pub fn show_type(file: &CheckedSourceFile, ty: SourceType, type_parameters: &[St
                     all(&instance.arguments[..1.min(instance.arguments.len())])
                 ),
                 Head::Sequence => format!("seq({})", all(&instance.arguments)),
+                Head::Function => match instance.arguments.split_last() {
+                    Some((result, taken)) => format!(
+                        "({}) {}",
+                        all(taken),
+                        show_type(file, *result, type_parameters)
+                    ),
+                    None => "function".to_owned(),
+                },
             }
         }
     }

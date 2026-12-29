@@ -417,7 +417,8 @@ impl<'a> Checker<'a> {
             if let SourceType::Aggregate { id }
             | SourceType::Sum { id }
             | SourceType::Array { id }
-            | SourceType::Sequence { id } = ty
+            | SourceType::Sequence { id }
+            | SourceType::Function { id } = ty
             {
                 let instance = &self.module.instances[id as usize];
                 let count = instance.arguments.len();
@@ -805,6 +806,9 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
+                Expr::FunctionType { parameters, result } => {
+                    values.push(self.function_type(parameters, result.as_deref(), scope)?);
+                }
                 Expr::Array(array) if self.symbolic_extent(array, scope)?.is_some() => {
                     // `[element; capacity]` with `capacity` a number parameter.
                     let number = self
@@ -988,6 +992,7 @@ impl<'a> Checker<'a> {
                 }
                 arguments.len()
             }
+            CheckedSourceInstanceHead::Function => arguments.len().max(1),
         };
         if count != arguments.len() {
             return Err(SourceCheckError::Type);
@@ -1024,7 +1029,8 @@ impl<'a> Checker<'a> {
                     SourceType::Aggregate { id }
                     | SourceType::Sum { id }
                     | SourceType::Array { id }
-                    | SourceType::Sequence { id } => match self.module.instances.get(id as usize) {
+                    | SourceType::Sequence { id }
+                    | SourceType::Function { id } => match self.module.instances.get(id as usize) {
                         Some(instance) => pending.extend_from_slice(&instance.arguments),
                         // A field not laid out yet: take every parameter to be held.
                         None => held.extend(0..arguments.len() as u32),
@@ -1309,6 +1315,7 @@ impl<'a> Checker<'a> {
             SourceType::Generic { .. } => "a generic type".to_owned(),
             SourceType::Array { .. } => "an array".to_owned(),
             SourceType::Sequence { .. } => "a sequence".to_owned(),
+            SourceType::Function { .. } => "a function".to_owned(),
         }
     }
 
@@ -1359,7 +1366,9 @@ impl<'a> Checker<'a> {
     /// not positively known to be unrestricted stays linear.
     pub(super) fn capability_of(&self, ty: SourceType) -> Capability {
         match ty {
-            SourceType::Integer { .. } | SourceType::Unit => Capability::Unrestricted,
+            SourceType::Integer { .. } | SourceType::Unit | SourceType::Function { .. } => {
+                Capability::Unrestricted
+            }
             SourceType::Aggregate { id } | SourceType::Sum { id } => self
                 .module
                 .instances
@@ -1836,6 +1845,19 @@ impl<'a> Checker<'a> {
                 // No query has members.
                 Expr::Member { base, .. } if matches!(base.value, Expr::Query { .. }) => {
                     return Err(SourceCheckError::Unsupported);
+                }
+                Expr::Cast { value, target, .. }
+                    if matches!(target.value, Expr::FunctionType { .. }) =>
+                {
+                    if visited {
+                        let code = values.pop().ok_or(SourceCheckError::Malformed)?;
+                        values.push(self.code_value(code, target)?);
+                    } else {
+                        self.require_acceptance(expression.span_id, "running bytes as a function")?;
+                        self.charge(2)?;
+                        pending.push(EvalTask::Expression(expression, expected, true));
+                        pending.push(EvalTask::Expression(value, None, false));
+                    }
                 }
                 Expr::Cast { value, target, .. } => {
                     if visited {
@@ -2830,7 +2852,8 @@ impl<'a> Checker<'a> {
                 SourceType::Aggregate { id }
                 | SourceType::Sum { id }
                 | SourceType::Array { id }
-                | SourceType::Sequence { id } => {
+                | SourceType::Sequence { id }
+                | SourceType::Function { id } => {
                     self.charge(self.module.instances[id as usize].arguments.len())?;
                     pending.extend_from_slice(&self.module.instances[id as usize].arguments);
                 }
@@ -2889,7 +2912,8 @@ impl<'a> Checker<'a> {
                 (SourceType::Aggregate { id: left }, SourceType::Aggregate { id: right })
                 | (SourceType::Sum { id: left }, SourceType::Sum { id: right })
                 | (SourceType::Array { id: left }, SourceType::Array { id: right })
-                | (SourceType::Sequence { id: left }, SourceType::Sequence { id: right }) => {
+                | (SourceType::Sequence { id: left }, SourceType::Sequence { id: right })
+                | (SourceType::Function { id: left }, SourceType::Function { id: right }) => {
                     let left = left as usize;
                     let right = right as usize;
                     if self.module.instances[left].head != self.module.instances[right].head {

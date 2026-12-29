@@ -115,3 +115,29 @@ first(place Address) Word:
           (identifier)
           (literal
             (number)))))))
+
+==================
+a parameter may leave out its name
+==================
+
+seven: code as (Word) Word
+next: 1
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (cast_expression
+      (identifier)
+      (function_type
+        (parameters
+          (parameter
+            (tag
+              (type_identifier))))
+        (tag
+          (type_identifier)))))
+  (bind_statement
+    (identifier)
+    (literal
+      (number))))

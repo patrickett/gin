@@ -377,6 +377,8 @@ pub enum CheckedSourceInstanceHead {
     /// `Array { extent }`; see `numbers.rs`.
     Sized,
     Sequence,
+    /// A function type: the last argument is its result, those before it its parameters.
+    Function,
 }
 
 /// The name the code of `write: code as ...` is checked under: no written name can reach it.
@@ -536,6 +538,11 @@ pub enum SourceType {
     },
     /// Structural heterogeneous positions in the shared instance arena.
     Sequence {
+        id: u32,
+    },
+    /// `(Word) Word`, in the shared instance arena: what each parameter is, then the result. Its
+    /// values exist only while compiling, as the object file that defines the function.
+    Function {
         id: u32,
     },
 }
@@ -1378,7 +1385,11 @@ impl<'a> Checker<'a> {
                 return Err(SourceCheckError::Unsupported);
             }
             let passing = self.parameter_passing(written)?;
-            let name = self.name(&parameter.name)?;
+            let unnamed = parameter.name.value.is_empty();
+            let name = match unnamed {
+                true => "",
+                false => self.name(&parameter.name)?,
+            };
             if declarations::receiver_annotation(&parameter.annotation)
                 && name == "self"
                 && checked_parameters.is_empty()
@@ -1482,7 +1493,11 @@ impl<'a> Checker<'a> {
                 value.integer_domain = Some((value.lower, value.upper));
             }
             self.set_passing(value, passing);
-            self.insert(name, value)?;
+            if unnamed {
+                self.proof.names.push((name, value));
+            } else {
+                self.insert(name, value)?;
+            }
             if passing == calls::Passing::Mut {
                 self.mark_assignable(name);
             }

@@ -332,7 +332,8 @@ fn within(ty: SourceType, value: &Evaluated) -> bool {
             lower <= *value && *value <= upper
         }
         (SourceType::Aggregate { .. } | SourceType::Sum { .. }, Evaluated::Record { .. }) => true,
-        (SourceType::Array { .. }, Evaluated::Array(_)) => true,
+        // A function made while compiling is the bytes of its object file.
+        (SourceType::Array { .. } | SourceType::Function { .. }, Evaluated::Array(_)) => true,
         _ => false,
     }
 }

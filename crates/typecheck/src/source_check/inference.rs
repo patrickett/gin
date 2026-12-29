@@ -107,7 +107,8 @@ impl<'a> Checker<'a> {
                 SourceType::Aggregate { id }
                 | SourceType::Sum { id }
                 | SourceType::Array { id }
-                | SourceType::Sequence { id } => {
+                | SourceType::Sequence { id }
+                | SourceType::Function { id } => {
                     let arguments = &self.module.instances[id as usize].arguments;
                     self.charge(arguments.len())?;
                     pending.extend_from_slice(&self.module.instances[id as usize].arguments);

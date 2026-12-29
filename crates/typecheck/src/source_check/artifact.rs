@@ -209,6 +209,8 @@ tags! {
     RETIRED_TEXT_EQUAL = 161 => "text-equal",
     K_STATIC_ARRAY = 162 => "static-array",
     K_ARRAYS_EQUAL = 163 => "arrays-equal",
+    HEAD_FUNCTION = 164 => "function-head",
+    TY_FUNCTION = 165 => "function-type",
 }
 
 /// Stable numbers of the small enums. Each pair of functions must stay inverse.
@@ -466,6 +468,7 @@ impl<'m> Table<'m> {
             CheckedSourceInstanceHead::Slice => Node::record(HEAD_SLICE, Vec::new()),
             CheckedSourceInstanceHead::Sized => Node::record(HEAD_SIZED, Vec::new()),
             CheckedSourceInstanceHead::Sequence => Node::record(HEAD_SEQUENCE, Vec::new()),
+            CheckedSourceInstanceHead::Function => Node::record(HEAD_FUNCTION, Vec::new()),
         };
         let number = self.instances.len() as u64;
         self.instances
@@ -487,6 +490,7 @@ impl<'m> Table<'m> {
             SourceType::Sum { id } => Node::record(TY_SUM, vec![self.instance(id)]),
             SourceType::Array { id } => Node::record(TY_ARRAY, vec![self.instance(id)]),
             SourceType::Sequence { id } => Node::record(TY_SEQUENCE, vec![self.instance(id)]),
+            SourceType::Function { id } => Node::record(TY_FUNCTION, vec![self.instance(id)]),
         }
     }
 
@@ -2059,6 +2063,9 @@ impl Build<'_> {
                 Node::Record(HEAD_SEQUENCE, head) if head.is_empty() => {
                     CheckedSourceInstanceHead::Sequence
                 }
+                Node::Record(HEAD_FUNCTION, head) if head.is_empty() => {
+                    CheckedSourceInstanceHead::Function
+                }
                 _ => return Err(shape("type head")),
             };
             // An argument names only entries before this one, so the table has no cycle.
@@ -2113,6 +2120,7 @@ impl Build<'_> {
                 | CheckedSourceInstanceHead::Slice
                 | CheckedSourceInstanceHead::Sized => kind == TY_ARRAY,
                 CheckedSourceInstanceHead::Sequence => kind == TY_SEQUENCE,
+                CheckedSourceInstanceHead::Function => kind == TY_FUNCTION,
             };
             if fits {
                 Ok(id)
@@ -2137,6 +2145,9 @@ impl Build<'_> {
             },
             TY_SUM => SourceType::Sum { id: id(TY_SUM)? },
             TY_ARRAY => SourceType::Array { id: id(TY_ARRAY)? },
+            TY_FUNCTION => SourceType::Function {
+                id: id(TY_FUNCTION)?,
+            },
             TY_SEQUENCE => SourceType::Sequence {
                 id: id(TY_SEQUENCE)?,
             },

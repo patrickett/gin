@@ -4,6 +4,7 @@ use ast::{SpanId, Spanned, TypeBody, TypeDeclaration, TypeMember};
 use lexer::TokenKind as Token;
 
 use crate::cursor::{Cursor, ParseResult};
+use crate::declaration::ParameterList;
 use crate::declaration::{BindingContext, ParsedBinding};
 
 pub(crate) enum ParsedType {
@@ -41,7 +42,7 @@ impl Cursor<'_, '_> {
         let name = self.parse_name()?;
         let start = name.span_id;
         let parameters = if self.current() == Some(Token::ParenOpen) {
-            Some(self.parse_parameters(false)?)
+            Some(self.parse_parameters(ParameterList::TypeHead)?)
         } else {
             None
         };

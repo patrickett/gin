@@ -142,7 +142,8 @@ impl<'a> Checker<'a> {
                 head @ (CheckedSourceInstanceHead::Array { .. }
                 | CheckedSourceInstanceHead::Slice
                 | CheckedSourceInstanceHead::Sized
-                | CheckedSourceInstanceHead::Sequence) => head,
+                | CheckedSourceInstanceHead::Sequence
+                | CheckedSourceInstanceHead::Function) => head,
             };
             types.push(self.intern_instance(head, arguments)?);
         }

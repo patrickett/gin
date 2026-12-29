@@ -157,7 +157,9 @@ impl Inputs {
         let mut dispositions = Vec::new();
         for (index, input) in self.nodes.iter().enumerate() {
             let disposition = match input.ty {
-                SourceType::Integer { .. } | SourceType::Unit => Disposition::Scalar,
+                SourceType::Integer { .. } | SourceType::Unit | SourceType::Function { .. } => {
+                    Disposition::Scalar
+                }
                 // Unrestricted values carry no obligation, so nothing needs to consume them,
                 // a view owns nothing it holds, and an array of such elements has nothing to end.
                 SourceType::Aggregate { .. }

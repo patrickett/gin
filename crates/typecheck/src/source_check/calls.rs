@@ -906,7 +906,8 @@ impl<'a> Checker<'a> {
             SourceType::Aggregate { id }
             | SourceType::Sum { id }
             | SourceType::Array { id }
-            | SourceType::Sequence { id } => id,
+            | SourceType::Sequence { id }
+            | SourceType::Function { id } => id,
             _ => unreachable!("scalar substitution returned above"),
         };
         self.charge(1)?;
@@ -937,7 +938,8 @@ impl<'a> Checker<'a> {
                 SourceType::Aggregate { id }
                 | SourceType::Sum { id }
                 | SourceType::Array { id }
-                | SourceType::Sequence { id } => {
+                | SourceType::Sequence { id }
+                | SourceType::Function { id } => {
                     let head = self.module.instances[id as usize].head;
                     let count = self.module.instances[id as usize].arguments.len();
                     self.charge(count + 1)?;
@@ -1435,8 +1437,12 @@ impl<'a> Checker<'a> {
     ) -> DiagnosticResult<()> {
         self.proof.infix = binding.infix;
         // A constant that is not an integer is a function of nothing, its type inferred.
-        self.proof.infer_result =
-            binding.provided || binding.code_part || constants::is_constant(binding.binding);
+        self.proof.infer_result = binding.provided
+            || binding.code_part
+            || constants::is_constant(binding.binding)
+            || self
+                .is_made_code(binding.binding)
+                .map_err(|error| self.failure(error, binding.span))?;
         self.proof.code_part = binding.code_part;
         self.proof.trait_results = binding.trait_results.clone();
         self.proof.abstract_trait = binding.abstract_trait;
@@ -1471,9 +1477,17 @@ impl<'a> Checker<'a> {
             }
             (None, None) => binding.binding.name.value.clone(),
         };
-        let function = self
+        let mut function = self
             .function_worlds(binding.binding, parameters_max)
             .map_err(|error| self.failure(error, binding.span))?;
+        if binding.receiver.is_none()
+            && diagnostics::declared_parameters(binding.binding).is_none()
+            && matches!(function.signature.result, SourceType::Function { .. })
+        {
+            function = self
+                .made_code(function, index)
+                .map_err(|error| self.failure(error, binding.span))?;
+        }
         self.module.functions[index] = Some(Rc::new(function));
         Ok(())
     }

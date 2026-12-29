@@ -68,7 +68,8 @@ impl<'a> Checker<'a> {
             let (SourceType::Aggregate { id }
             | SourceType::Sum { id }
             | SourceType::Array { id }
-            | SourceType::Sequence { id }) = ty
+            | SourceType::Sequence { id }
+            | SourceType::Function { id }) = ty
             else {
                 continue;
             };
@@ -207,7 +208,7 @@ pub(super) fn remap_type(ty: SourceType, instances: &[SourceType]) -> SourceType
         | SourceType::Sum { id }
         | SourceType::Array { id }
         // An instance only the exporter's bodies name is no type the importer knows.
-        | SourceType::Sequence { id } => instances
+        | SourceType::Sequence { id } | SourceType::Function { id } => instances
             .get(id as usize)
             .copied()
             .unwrap_or(SourceType::Unit),

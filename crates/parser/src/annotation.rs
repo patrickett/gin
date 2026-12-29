@@ -25,6 +25,11 @@ impl Cursor<'_, '_> {
             }
             Some(Token::Where) if self.claim_where => self.parse_baseless_refinement()?,
             Some(Token::And) => self.parse_baseless_refinement()?,
+            Some(Token::ParenOpen) if self.result_follows_parentheses() => {
+                let expression = self.function_type()?;
+                let span = expression.span_id;
+                Spanned::new(Annotation::Expression(expression), span)
+            }
             Some(
                 Token::Id
                 | Token::Tag

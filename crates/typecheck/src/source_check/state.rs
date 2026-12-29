@@ -47,6 +47,8 @@ pub(super) struct ModuleState<'a> {
     pub(super) imported_names: std::collections::HashMap<symbols::Sym, usize>,
     /// The machine code each `write: code as ...` folds to: (the function, its code).
     pub(super) codes: Vec<(usize, MachineCode)>,
+    /// The body that works out the code of each binding given a value of a function type.
+    pub(super) made_codes: Vec<(usize, Option<std::sync::Arc<CheckedSourceBody>>)>,
     /// Variants a union declared itself: (union schema, bare name, layout). Not in
     /// `type_names`: a variant is found through its union.
     pub(super) union_variants: Vec<(usize, &'a str, usize)>,

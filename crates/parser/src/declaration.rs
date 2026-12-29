@@ -42,6 +42,17 @@ pub(crate) fn header_end(binding: &Binding) -> SpanId {
         .unwrap_or(binding.name.span_id)
 }
 
+/// Whose parameters a list in parentheses is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParameterList {
+    /// A function's or a method's, which may begin with `self`.
+    Declaration,
+    /// A type's, `Box(element)`.
+    TypeHead,
+    /// A function type's, whose names may be left out.
+    FunctionType,
+}
+
 impl Cursor<'_, '_> {
     pub fn starts_binding(&self) -> bool {
         if !matches!(self.current(), Some(Token::Id)) {
@@ -140,7 +151,7 @@ impl Cursor<'_, '_> {
         let implied =
             !has_parameters && context == BindingContext::Member && self.header_has_colon();
         let parameters = if has_parameters {
-            Some(self.parse_parameters(true)?)
+            Some(self.parse_parameters(ParameterList::Declaration)?)
         } else if implied {
             // A member with a `:` body is a method: `name:` is `name():`.
             Some(Spanned::new(Vec::new(), self.missing_span()))
@@ -504,7 +515,7 @@ impl Cursor<'_, '_> {
 
     pub(crate) fn parse_parameters(
         &mut self,
-        allow_receiver: bool,
+        list: ParameterList,
     ) -> ParseResult<Spanned<Vec<Spanned<Parameter>>>> {
         let start = self.advance()?.span_id;
         let mut parameters = Vec::new();
@@ -514,8 +525,10 @@ impl Cursor<'_, '_> {
                 let end = self.advance()?.span_id;
                 return Ok(self.node(parameters, start, end));
             }
-            let named = self.current() == Some(Token::Id);
-            let receiver = allow_receiver && self.current() == Some(Token::SelfInstance);
+            let unnamed = list == ParameterList::FunctionType && self.parameter_is_unnamed();
+            let named = unnamed || self.current() == Some(Token::Id);
+            let receiver =
+                list == ParameterList::Declaration && self.current() == Some(Token::SelfInstance);
             if !named && !receiver {
                 return Err(self.error("only named parameters are supported in this source slice"));
             }
@@ -523,10 +536,15 @@ impl Cursor<'_, '_> {
             let name = if receiver {
                 let span = self.advance()?.span_id;
                 Spanned::new("self".to_owned(), span)
+            } else if unnamed {
+                Spanned::new(String::new(), self.missing_span())
             } else {
                 self.parse_name()?
             };
-            let parameter_start = name.span_id;
+            let parameter_start = match unnamed {
+                true => self.tokens[self.position].span_id,
+                false => name.span_id,
+            };
             let convention = self.parse_optional_convention()?;
             let outer = std::mem::replace(&mut self.claim_where, true);
             let annotation = self.parse_optional_annotation(false);
@@ -563,6 +581,26 @@ impl Cursor<'_, '_> {
             }
         }
         unreachable!("each parameter consumes at least one token");
+    }
+
+    /// Whether the parameter here is only its type: `Word`, `ref [Byte; 4]`, or a name alone,
+    /// which in a function type is a type and never a new one.
+    fn parameter_is_unnamed(&self) -> bool {
+        match self.current() {
+            Some(Token::Id) => matches!(
+                self.peek(1),
+                Some(Token::Comma | Token::ParenClose | Token::Newline)
+            ),
+            Some(
+                Token::Tag
+                | Token::In
+                | Token::Ref
+                | Token::Mut
+                | Token::ParenOpen
+                | Token::BracketOpen,
+            ) => true,
+            _ => false,
+        }
     }
 
     fn parse_optional_convention(&mut self) -> ParseResult<Option<Spanned<ParameterConvention>>> {
