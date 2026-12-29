@@ -63,6 +63,30 @@ pub(super) struct Held {
     owners: Vec<obligation::Obligation>,
 }
 
+/// One comparison of a `while` condition, as a pass comes to it: the ones before it have all held
+/// (`and`) or all failed (`or`), and the ones after it have not run.
+struct Reached<'a> {
+    /// The state once its operands are evaluated and before it is decided.
+    state: sums::ValidationState<'a>,
+    left: Value,
+    right: guards::Operand,
+    relation: guards::Relation,
+}
+
+impl Reached<'_> {
+    fn possible(&self, holds: bool) -> bool {
+        self.told(holds).possible(self.left, self.right)
+    }
+
+    fn told(&self, holds: bool) -> guards::Relation {
+        if holds {
+            self.relation
+        } else {
+            self.relation.negate()
+        }
+    }
+}
+
 impl<'a> Checker<'a> {
     pub(super) fn loop_tasks(
         &mut self,
@@ -161,7 +185,8 @@ impl<'a> Checker<'a> {
     /// declared domain says it.
     ///
     /// A condition that cannot hold at the head cannot hold on entry either, because the head
-    /// state spans the entry state, so the loop never runs and the state is the entry state.
+    /// state spans the entry state, so the loop never runs and the state is the entry state. That
+    /// says nothing of a condition that writes, or that fails only for one outcome of a call.
     fn while_loop(&mut self, loop_expression: &'a LoopExpression) -> Result<()> {
         let LoopExpression::While {
             condition,
@@ -181,8 +206,6 @@ impl<'a> Checker<'a> {
         let scan = self.loop_scan(body, true)?;
         let mut modified = scan.modified;
         let written = self.loop_scan(condition, true)?.modified;
-        // A comparison after the first may not be reached, and then writes nothing.
-        let unsure = leaves.len() > 1 && !written.is_empty();
         modified.extend(&written);
         self.charge(8 + modified.len())?;
 
@@ -199,15 +222,10 @@ impl<'a> Checker<'a> {
             self.unchanged_leaves_with(body.span_id, &modified, &entry_leaves, |this| {
                 this.assume_invariant(&invariant)?;
                 if connective == guards::Connective::And || !written.is_empty() {
-                    for leaf in &leaves {
-                        let left = this.evaluate(leaf.left, None)?;
-                        let left = this.condition_number(left)?;
-                        this.scalar(left)?;
-                        let left = this.ensure_identity(left)?;
-                        let right = this.evaluate_operand(leaf.right, leaf.relation)?;
-                        if connective == guards::Connective::And {
-                            this.assume_relation(leaf.relation, left, right)?;
-                        }
+                    let reached = this.reach_comparisons(condition, connective, &leaves)?;
+                    if connective == guards::Connective::And {
+                        let last = reached.last().ok_or(SourceCheckError::Malformed)?;
+                        this.assume_relation(last.relation, last.left, last.right)?;
                     }
                 }
                 this.loop_body(body)
@@ -218,79 +236,61 @@ impl<'a> Checker<'a> {
         self.assume_invariant(&invariant)?;
         let head_leaves = self.assume_frame(&kept)?;
         let held = self.held()?;
-        let mut tests = Vec::with_capacity(leaves.len());
-        for leaf in &leaves {
-            let left = self.evaluate(leaf.left, None)?;
-            let left = self.condition_number(left)?;
-            self.scalar(left)?;
-            let left = self.ensure_identity(left)?;
-            let right = self.evaluate_operand(leaf.right, leaf.relation)?;
-            tests.push((left, right, leaf.relation));
-        }
+        let choices = self.replay.choice_cursor;
+        let reached = self.reach_comparisons(condition, connective, &leaves)?;
+        let decided = self.replay.choice_cursor == choices;
         self.still_held(
             &held,
             "the condition of a `while` runs before every pass, so it may not consume a value",
         )?;
-        let holds: Vec<usize> = (0..tests.len())
-            .filter(|&index| tests[index].2.possible(tests[index].0, tests[index].1))
-            .collect();
+        let all = reached.len() == leaves.len();
+        let last = reached.last().ok_or(SourceCheckError::Malformed)?;
+        // The comparisons the body may be entered from, and those the loop may end at.
+        let (enters, ends): (Vec<usize>, Vec<usize>) = {
+            let any = |holds: bool| {
+                let possible = |&index: &usize| reached[index].possible(holds);
+                (0..reached.len()).filter(possible).collect::<Vec<_>>()
+            };
+            let only_last = |holds: bool| {
+                let possible = all && last.possible(holds);
+                possible.then_some(reached.len() - 1).into_iter().collect()
+            };
+            match connective {
+                guards::Connective::And => (only_last(true), any(false)),
+                guards::Connective::Or => (any(true), only_last(false)),
+            }
+        };
         // TODO: a body that never runs is never checked, so a mistake in it goes unreported.
-        let enters = match connective {
-            guards::Connective::And => holds.len() == tests.len(),
-            guards::Connective::Or => !holds.is_empty(),
-        };
-        if !enters {
-            self.proof.restore_validation(entry);
-            self.proof.assignable = entry_assignable;
-            return Ok(());
+        if enters.is_empty() {
+            if written.is_empty() && decided {
+                self.proof.restore_validation(entry);
+                self.proof.assignable = entry_assignable;
+                return Ok(());
+            }
+            return self.while_exit(reached, &ends);
         }
-        let fails: Vec<usize> = (0..tests.len())
-            .filter(|&index| {
-                tests[index]
-                    .2
-                    .negate()
-                    .possible(tests[index].0, tests[index].1)
-            })
-            .collect();
-        let exits = match connective {
-            guards::Connective::And => !fails.is_empty(),
-            guards::Connective::Or => fails.len() == tests.len(),
-        };
         // A return in the entered body must not erase a world where the condition fails.
         // Choose before running the body so its owners, facts and return evidence stay there.
-        if scan.ends_path && exits && self.choose(2)? == 1 {
-            self.while_exit(connective, &tests, &fails)?;
-            if unsure {
-                self.forget_named(Some(&written))?;
-            }
-            return Ok(());
+        if scan.ends_path && !ends.is_empty() && self.choose(2)? == 1 {
+            return self.while_exit(reached, &ends);
         }
-        // The head: what holds before the condition is assumed, and what the loop ends in.
-        // The operands already have their identities, so facts about them survive its restore.
+        // The body is checked once for each comparison it may be entered from, in the state that
+        // comparison was decided in. The state keeps clear of the numbers made since, which the
+        // later comparisons still stand for where the loop ends.
+        let next_identity = self.proof.next_identity;
+        let from = &reached[enters[self.choose(enters.len())?]];
+        let (left, right, relation) = (from.left, from.right, from.relation);
+        let mut state = from.state.clone();
+        state.next_identity = next_identity;
+        self.charge(state.names.len() + state.owners.len() + state.facts.len())?;
+        self.proof.restore_validation(state);
         let owners_before = self.proof.owners.len();
         let owners = self.obligations();
         self.charge(owners.len())?;
-        let head = self.validation_state()?;
         let head_assignable = self.proof.assignable.clone();
-        let head_names = head.names.clone();
+        let head_names = self.proof.names.clone();
         let head_loans = self.loans_by_local(head_names.len())?;
-        match connective {
-            // Every comparison holds inside the body ...
-            guards::Connective::And => {
-                for &(left, right, relation) in &tests {
-                    self.assume_relation(relation, left, right)?;
-                }
-            }
-            // ... or, for `or`, one of them does: the body is checked once for each.
-            guards::Connective::Or => {
-                let picked = holds[self.choose(holds.len())?];
-                let (left, right, relation) = tests[picked];
-                self.assume_relation(relation, left, right)?;
-            }
-        }
-        if unsure && connective == guards::Connective::Or {
-            self.forget_named(Some(&written))?;
-        }
+        self.assume_relation(relation, left, right)?;
         let result = self.loop_body(body)?;
         if self.proof.returned {
             // The path ended in the body with a `return`; nothing after the loop runs on it.
@@ -308,13 +308,47 @@ impl<'a> Checker<'a> {
 
         // The loop ends when the condition fails, at a head state like the one it started from.
         // Ownership was checked above; the numbers are exactly the head's.
-        self.proof.restore_validation(head);
         self.proof.assignable = head_assignable;
-        self.while_exit(connective, &tests, &fails)?;
-        if unsure {
-            self.forget_named(Some(&written))?;
+        self.while_exit(reached, &ends)
+    }
+
+    /// The comparisons of a `while` condition, each evaluated knowing how the ones before it
+    /// were decided. One that cannot go on to the next is the last.
+    fn reach_comparisons(
+        &mut self,
+        condition: &'a Expression,
+        connective: guards::Connective,
+        leaves: &[guards::Leaf<'a>],
+    ) -> Result<Vec<Reached<'a>>> {
+        let goes_on = connective == guards::Connective::And;
+        let part = |index| (condition.span_id, index, skipped_arms::Part::Operands);
+        self.skipped_arms.visit(condition.span_id, 0);
+        let mut reached: Vec<Reached<'a>> = Vec::with_capacity(leaves.len());
+        for (index, leaf) in leaves.iter().enumerate() {
+            if let Some(before) = reached.last() {
+                if !before.possible(goes_on) {
+                    for later in index..leaves.len() {
+                        self.skipped_arms.note(part(later), false);
+                    }
+                    break;
+                }
+                let (relation, left, right) = (before.told(goes_on), before.left, before.right);
+                self.assume_relation(relation, left, right)?;
+            }
+            self.skipped_arms.note(part(index), true);
+            let left = self.evaluate(leaf.left, None)?;
+            let left = self.condition_number(left)?;
+            self.scalar(left)?;
+            let left = self.ensure_identity(left)?;
+            let right = self.evaluate_operand(leaf.right, leaf.relation)?;
+            reached.push(Reached {
+                state: self.validation_state()?,
+                left,
+                right,
+                relation: leaf.relation,
+            });
         }
-        Ok(())
+        Ok(reached)
     }
 
     /// What each local and each owner holds now.
@@ -350,39 +384,26 @@ impl<'a> Checker<'a> {
         self.forget_named(Some(&written))
     }
 
-    /// Continue only in a world where the head condition fails.
-    fn while_exit(
-        &mut self,
-        connective: guards::Connective,
-        tests: &[(Value, guards::Operand, guards::Relation)],
-        fails: &[usize],
-    ) -> Result<()> {
-        match connective {
-            // `or` ends when every comparison has failed ...
-            guards::Connective::Or if fails.len() == tests.len() => {
-                for &(left, right, relation) in tests {
-                    self.assume_relation(relation.negate(), left, right)?;
-                }
-            }
-            // ... `and` when any one has.
-            guards::Connective::And if !fails.is_empty() => {
-                let picked = fails[self.choose(fails.len())?];
-                let (left, right, relation) = tests[picked];
-                self.assume_relation(relation.negate(), left, right)?;
-            }
+    /// Go on from where the condition fails: at one of the comparisons at `ends`, in the state it
+    /// was decided in.
+    fn while_exit(&mut self, mut reached: Vec<Reached<'a>>, ends: &[usize]) -> Result<()> {
+        if ends.is_empty() {
             // The condition always holds: the loop does not end, so nothing after it runs. The
             // path stops here as at a `return`; what it gives is never seen, so it is a value of
             // whatever the function gives.
-            _ => {
-                let given = match self.proof.result_expected {
-                    Some(ty) if ty != SourceType::Unit => self.fresh_value(ty)?,
-                    _ => Value::unit(),
-                };
-                self.proof.returned = true;
-                self.proof.returned_value = Some(given);
-            }
+            let last = reached.pop().ok_or(SourceCheckError::Malformed)?;
+            self.proof.restore_validation(last.state);
+            let given = match self.proof.result_expected {
+                Some(ty) if ty != SourceType::Unit => self.fresh_value(ty)?,
+                _ => Value::unit(),
+            };
+            self.proof.returned = true;
+            self.proof.returned_value = Some(given);
+            return Ok(());
         }
-        Ok(())
+        let at = reached.swap_remove(ends[self.choose(ends.len())?]);
+        self.proof.restore_validation(at.state);
+        self.assume_relation(at.relation.negate(), at.left, at.right)
     }
 
     /// The name now stands for `value`: a loop's counter for the next pass.

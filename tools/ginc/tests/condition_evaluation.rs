@@ -447,3 +447,159 @@ start(n in 0 to 9) in 0 to 255:
         [10, 20, 20, 20, 20, 20, 20, 20, 20, 20],
     );
 }
+
+#[test]
+fn a_while_condition_reads_an_element_its_first_comparison_puts_in_bounds() {
+    runs(
+        "\
+#unrestricted
+Digit is in 0 to 9
+get(a ref [Digit; 2], i in 0 to 1) in 0 to 9: a.[i]
+
+#entry
+start(n in 0 to 9) in 0 to 255:
+    a [Digit; 2]: [1, 1]
+    i in 0 to 9: 0
+    while i < 2 and i < n and get(a, i) = 1 do
+        i :: i + 1
+    i
+",
+        [0, 1, 2, 2, 2, 2, 2, 2, 2, 2],
+    );
+}
+
+#[test]
+fn a_later_comparison_of_a_while_knows_the_earlier_ones_hold() {
+    runs(
+        "\
+#unrestricted
+Small is in 0 to 4
+one(i Small) in 0 to 9: 1
+
+#entry
+start(n in 0 to 9) in 0 to 255:
+    i in 0 to 9: 0
+    while i < n and i < 5 and one(i) = 1 do
+        i :: i + 1
+    i
+",
+        [0, 1, 2, 3, 4, 5, 5, 5, 5, 5],
+    );
+}
+
+#[test]
+fn a_later_comparison_of_a_while_knows_the_earlier_ones_of_an_or_failed() {
+    runs(
+        "\
+one(i in 2 to 9) in 0 to 9: i
+
+#entry
+start(n in 0 to 9) in 0 to 255:
+    i in 0 to 9: 0
+    while i < 2 or one(i) < n do
+        i :: when i < 9 then i + 1 else 9
+    i
+",
+        [2, 2, 2, 3, 4, 5, 6, 7, 8, 9],
+    );
+}
+
+#[test]
+fn a_negated_or_goes_on_like_an_and() {
+    runs(
+        "\
+one(i in 0 to 1) in 0 to 9: 1
+
+#entry
+start(n in 0 to 9) in 0 to 255:
+    i in 0 to 9: 0
+    while not (i >= n or i >= 2 or one(i) > 1) do
+        i :: i + 1
+    i
+",
+        [0, 1, 2, 2, 2, 2, 2, 2, 2, 2],
+    );
+}
+
+#[test]
+fn a_comparison_of_a_while_that_is_never_reached_still_builds() {
+    runs(
+        "\
+#unrestricted
+Small is in 0 to 9
+one(i Small) in 0 to 9: 1
+
+#entry
+start(n in 0 to 9) in 0 to 255:
+    i in 0 to 9: 0
+    j in 0 to 0: 0
+    while j > 0 and one(n) = 1 do
+        i :: 1
+    i
+",
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    );
+}
+
+#[test]
+fn loops_with_joined_conditions_nest() {
+    runs(
+        "\
+one(i in 0 to 1) in 0 to 9: 1
+two(i in 0 to 2) in 0 to 9: 1
+
+#entry
+start(n in 0 to 9) in 0 to 255:
+    s in 0 to 100: 0
+    j in 0 to 9: 0
+    while j < n and j < 3 and two(j) = 1 do
+        i in 0 to 9: 0
+        while i < n and i < 2 and one(i) = 1 do
+            i :: i + 1
+            s :: when s < 100 then s + 1 else 100
+        j :: j + 1
+    s
+",
+        [0, 1, 4, 6, 6, 6, 6, 6, 6, 6],
+    );
+}
+
+#[test]
+fn a_return_in_a_while_with_a_joined_condition_keeps_both_ends() {
+    runs(
+        "\
+low(i in 0 to 1) in 0 to 9: i
+
+#entry
+start(n in 0 to 9) in 0 to 255:
+    i in 0 to 9: 0
+    while i < n and i < 2 and low(i) < 5 do
+        when i = 1 return 77
+        i :: i + 1
+    i
+",
+        [0, 1, 77, 77, 77, 77, 77, 77, 77, 77],
+    );
+}
+
+#[test]
+fn a_linear_value_outlives_a_while_with_a_joined_condition() {
+    runs(
+        "\
+Tok has n in 0 to 9
+eat(t Tok) in 0 to 9:
+    t is Tok(n)
+    n
+one(i in 0 to 1) in 0 to 9: 1
+
+#entry
+start(n in 0 to 9) in 0 to 255:
+    t: Tok(n: 4)
+    i in 0 to 9: 0
+    while i < n and i < 2 and one(i) = 1 do
+        i :: i + 1
+    i + eat(t)
+",
+        [4, 5, 6, 6, 6, 6, 6, 6, 6, 6],
+    );
+}

@@ -8153,7 +8153,7 @@ impl<'a> Checker<'a> {
                             arena: &mut Vec<CheckedSourceBodyExpr>,
                             scope: &mut Scope<'a>| {
                 let recorded =
-                    this.record_condition(condition, false, parameter_count, depth, arena, scope)?;
+                    this.record_condition(condition, true, parameter_count, depth, arena, scope)?;
                 scope.set_node(tested_at, this.flag_of(&recorded.test, span, arena)?);
                 Some(())
             };
@@ -8293,7 +8293,7 @@ impl<'a> Checker<'a> {
         scope: &mut Scope<'a>,
     ) -> Option<(InfixOperator, bool, u32, u32)> {
         let recorded =
-            self.record_condition(condition, false, parameter_count, depth, arena, scope)?;
+            self.record_condition(condition, true, parameter_count, depth, arena, scope)?;
         let ExitTest::Compare {
             relation,
             left,
