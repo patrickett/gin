@@ -5147,6 +5147,19 @@ impl<'a> Checker<'a> {
             }
             None => push(arena, span, SourceType::Unit, CheckedSourceBodyKind::Unit),
         };
+        self.leave_with(value, span, depth, arena, scope, statements)
+    }
+
+    /// Leaves the function with `value`, already recorded, and what each `mut` parameter holds.
+    fn leave_with(
+        &mut self,
+        value: u32,
+        span: SpanId,
+        depth: usize,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &mut Scope<'a>,
+        statements: &mut Vec<u32>,
+    ) -> Option<()> {
         let mut bundled = None;
         if depth == 0 {
             let outputs = self
@@ -5367,6 +5380,16 @@ impl<'a> Checker<'a> {
                     self.recording_unit_tail = saved;
                     recorded?;
                     // What follows a loop is a part of its own: a loop that returns skips it.
+                    if depth == 0 && Self::exit_state(scope).is_some() {
+                        return self.record_after_exit(
+                            value,
+                            &block[index + 1..],
+                            parameter_count,
+                            arena,
+                            scope,
+                            statements,
+                        );
+                    }
                     if let Some(body) = for_body(value) {
                         let before = self.conversions_recorded;
                         self.record_statements(
@@ -6113,7 +6136,13 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
     ) -> Option<u32> {
         let mut parts = Vec::with_capacity(outputs.len() + 1);
-        parts.push(value);
+        // Every exit's bundle has one type, so a number takes the range the function declares.
+        parts.push(match (arena[value as usize].ty, self.recording_result) {
+            (SourceType::Integer { .. }, Some(result @ SourceType::Integer { .. })) => {
+                self.widened_to(value, result, span, arena)?
+            }
+            _ => value,
+        });
         for (index, output) in outputs.iter().enumerate() {
             let declared = *self.recording_output_types.get(index)?;
             parts.push(self.widened_to(*output, declared, span, arena)?);
@@ -6234,7 +6263,61 @@ impl<'a> Checker<'a> {
         Some(())
     }
 
-    /// After a loop that can `return`: `done == 1 ? ret : value`.
+    /// The `rest` of the function after `looped`, a loop that can `return`: a choice that leaves
+    /// with what the loop returned when it did, and otherwise runs `rest`.
+    fn record_after_exit(
+        &mut self,
+        looped: &'a Expression,
+        rest: &'a [Spanned<Statement>],
+        parameter_count: usize,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &mut Scope<'a>,
+        statements: &mut Vec<u32>,
+    ) -> Option<()> {
+        let span = looped.span_id;
+        let (done_at, ret_at) = Self::exit_state(scope)?;
+        let (done, ret) = (scope[done_at].1, scope[ret_at].1);
+        if (done_at + 1, ret_at + 1) != (ret_at, scope.len()) {
+            return None;
+        }
+        scope.truncate(done_at);
+        let right = push_integer(arena, span, I256::ONE);
+        let test = ExitTest::Compare {
+            relation: super::guards::Relation::Equal,
+            left: done,
+            right,
+            upper: None,
+        };
+        let then_start = arena.len() as u32;
+        let mut returns = Vec::new();
+        self.leave_with(ret, span, 0, arena, scope, &mut returns)?;
+        let CheckedSourceBodyKind::Return { value: left } = arena[*returns.last()? as usize].kind
+        else {
+            return None;
+        };
+        let else_start = arena.len() as u32;
+        let before = self.conversions_recorded;
+        let other = self.record_branch(rest, parameter_count, 0, arena, &mut scope.clone())?;
+        if let Some(body) = for_body(looped) {
+            self.recorded_arm((body.span_id, 0, Part::Else), before);
+        }
+        let region = SelectRegion {
+            then_start,
+            else_start,
+            exclusive: true,
+        };
+        let value = self.select_node(&test, left, other, span, Some(region), arena)?;
+        let ty = arena[value as usize].ty;
+        statements.push(push(
+            arena,
+            span,
+            ty,
+            CheckedSourceBodyKind::Return { value },
+        ));
+        Some(())
+    }
+
+    /// After a loop that can `return` and ends the function: `done == 1 ? ret : value`.
     fn wrap_exit(
         &mut self,
         value: u32,
