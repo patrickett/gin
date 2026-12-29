@@ -1488,12 +1488,13 @@ pub(crate) fn comparison_predicate(
 
 /// Whether the array made at `id` may still be held in a later pass of a loop around it: one of
 /// the loop's carried values is more than numbers. A slot is made once for the function, so the
-/// later pass would write over an array still in use.
+/// later pass would write over an array still in use. An array carried by itself is the one the
+/// loop was entered with (`same_place` in the checker), never one made in a pass.
 fn outlives_pass(body: &CheckedSourceBody, id: usize) -> bool {
-    let numbers = |node: u32| {
+    let holds_no_new_array = |node: u32| {
         matches!(
             body.expressions[node as usize].ty,
-            SourceType::Integer { .. } | SourceType::Unit
+            SourceType::Integer { .. } | SourceType::Unit | SourceType::Array { .. }
         )
     };
     body.expressions
@@ -1511,9 +1512,9 @@ fn outlives_pass(body: &CheckedSourceBody, id: usize) -> bool {
                 ..
             } => {
                 (*body_start as usize..at).contains(&id)
-                    && !carried
-                        .iter()
-                        .all(|carry| numbers(carry.placeholder) && numbers(carry.next))
+                    && !carried.iter().all(|carry| {
+                        holds_no_new_array(carry.placeholder) && holds_no_new_array(carry.next)
+                    })
             }
             _ => false,
         })

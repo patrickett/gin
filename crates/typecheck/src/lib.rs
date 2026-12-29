@@ -11,6 +11,7 @@ pub use source_check::layout_queries::{
     MemoryPlace, RecordMemoryLayout, SumEncoding, SumMemoryLayout, ValueRun, arithmetic_type,
     integer_node, layout_in_file, record_layout_in_file, sum_layout_in_file, sum_members_in_file,
 };
+pub use source_check::origins::origins;
 pub use source_check::regions;
 
 pub use interface_codec::{Expectation as ArtifactExpectation, ModuleId};

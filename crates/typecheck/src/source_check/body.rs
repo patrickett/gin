@@ -4931,6 +4931,22 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// The function `callee` names: the reverse of `callee_ref`.
+    fn called(&self, callee: CheckedSourceCallee) -> Option<&calls::Function> {
+        let own = self.module.functions.len() - self.module.imported.len();
+        let function = match callee {
+            CheckedSourceCallee::Local { function } => function as usize,
+            CheckedSourceCallee::Dependency {
+                dependency,
+                function,
+            } => {
+                let named = (dependency, function);
+                own + self.module.imported.iter().position(|at| *at == named)?
+            }
+        };
+        self.module.functions.get(function)?.as_deref()
+    }
+
     /// Whether an arm has changed a `mut` parameter of the body (a call that lends it `mut`, or an
     /// assignment): the value graph selects only the arms' values, so the change would be lost.
     fn arm_changed_mut(&self, before: &Scope<'a>, after: &Scope<'a>) -> bool {
@@ -8071,10 +8087,11 @@ impl<'a> Checker<'a> {
         for &index in &changed {
             let initial = outer[index].1;
             let ty = arena[initial as usize].ty;
-            // A number, or a record or sum (carried as its registers).
+            // A number, a record or sum (carried as its registers), or an array (as its address).
             let (SourceType::Integer { .. }
             | SourceType::Aggregate { .. }
-            | SourceType::Sum { .. }) = ty
+            | SourceType::Sum { .. }
+            | SourceType::Array { .. }) = ty
             else {
                 return None;
             };
@@ -8104,34 +8121,7 @@ impl<'a> Checker<'a> {
         )?;
         for (carry, &index) in carried.iter_mut().zip(&changed) {
             carry.next = scope[index].1;
-            // What a pass leaves must fit what the next one assumes. A record is carried
-            // whole: what the pass leaves is of the same type.
-            let (placeholder_ty, next_ty) = (
-                arena[carry.placeholder as usize].ty,
-                arena[carry.next as usize].ty,
-            );
-            if matches!(
-                placeholder_ty,
-                SourceType::Aggregate { .. } | SourceType::Sum { .. }
-            ) {
-                if placeholder_ty != next_ty {
-                    return None;
-                }
-                continue;
-            }
-            let (
-                SourceType::Integer { lower, upper },
-                SourceType::Integer {
-                    lower: low,
-                    upper: high,
-                },
-            ) = (placeholder_ty, next_ty)
-            else {
-                return None;
-            };
-            if low < lower || high > upper {
-                return None;
-            }
+            self.carries_on(carry, arena)?;
         }
         *scope = outer;
         let looped = push(
@@ -8160,6 +8150,62 @@ impl<'a> Checker<'a> {
             scope.set_node(position, node);
         }
         Some(looped)
+    }
+
+    /// Whether `ty` is an array whose length its type gives. A call lent one writes it in place,
+    /// even to put a whole other array there.
+    fn known_length(&self, ty: SourceType) -> bool {
+        let SourceType::Array { id } = ty else {
+            return false;
+        };
+        self.module
+            .instances
+            .get(id as usize)
+            .is_some_and(|instance| {
+                matches!(
+                    instance.head,
+                    CheckedSourceInstanceHead::Array { .. } | CheckedSourceInstanceHead::Sized
+                )
+            })
+    }
+
+    /// What a pass leaves must fit what the next one assumes: a number stays in its range, a
+    /// record or sum keeps its type, and an array stays where it is, since a pass that puts
+    /// another array in its place would need it copied there.
+    fn carries_on(
+        &self,
+        carry: &CheckedSourceLoopCarry,
+        arena: &[CheckedSourceBodyExpr],
+    ) -> Option<()> {
+        let held = arena[carry.placeholder as usize].ty;
+        let left = arena[carry.next as usize].ty;
+        let fits = match (held, left) {
+            (
+                SourceType::Integer { lower, upper },
+                SourceType::Integer {
+                    lower: low,
+                    upper: high,
+                },
+            ) => lower <= low && high <= upper,
+            (SourceType::Array { .. }, _) => {
+                held == left && self.same_place(carry.next, carry.placeholder, arena)
+            }
+            (SourceType::Aggregate { .. } | SourceType::Sum { .. }, _) => held == left,
+            _ => false,
+        };
+        fits.then_some(())
+    }
+
+    /// Whether the array `node` is at the address `place` is at, whichever way it was reached:
+    /// handed back by the calls it was lent to, or left as it was.
+    fn same_place(&self, node: u32, place: u32, arena: &[CheckedSourceBodyExpr]) -> bool {
+        let lent = |callee, output: u32| {
+            let signature = &self.called(callee)?.signature;
+            let parameter = *signature.mutated.get(output as usize)?;
+            self.known_length(*signature.parameters.get(parameter as usize)?)
+                .then_some(parameter)
+        };
+        super::origins::origins(arena, node, &lent) == BTreeSet::from([place])
     }
 
     /// `while`: the locals a pass assigns are carried, each standing for the value it entered
@@ -8269,10 +8315,11 @@ impl<'a> Checker<'a> {
         for &index in &changed {
             let initial = outer[index].1;
             let ty = arena[initial as usize].ty;
-            // A number, or a record or sum (carried as its registers).
+            // A number, a record or sum (carried as its registers), or an array (as its address).
             let (SourceType::Integer { .. }
             | SourceType::Aggregate { .. }
-            | SourceType::Sum { .. }) = ty
+            | SourceType::Sum { .. }
+            | SourceType::Array { .. }) = ty
             else {
                 return None;
             };
@@ -8301,37 +8348,7 @@ impl<'a> Checker<'a> {
         pass(self, arena, scope)?;
         for (carry, &index) in carried.iter_mut().zip(&changed) {
             carry.next = scope[index].1;
-            // What a pass leaves must fit what the next one assumes. A record is carried
-            // whole: what the pass leaves is of the same type.
-            let (placeholder_ty, next_ty) = (
-                arena[carry.placeholder as usize].ty,
-                arena[carry.next as usize].ty,
-            );
-            if matches!(
-                placeholder_ty,
-                SourceType::Aggregate { .. } | SourceType::Sum { .. }
-            ) {
-                if placeholder_ty != next_ty {
-                    return None;
-                }
-                continue;
-            }
-            let (
-                SourceType::Integer { lower, upper },
-                SourceType::Integer {
-                    lower: low,
-                    upper: high,
-                },
-            ) = (
-                arena[carry.placeholder as usize].ty,
-                arena[carry.next as usize].ty,
-            )
-            else {
-                return None;
-            };
-            if low < lower || high > upper {
-                return None;
-            }
+            self.carries_on(carry, arena)?;
         }
         let exit_position = changed
             .iter()

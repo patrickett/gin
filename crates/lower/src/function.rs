@@ -155,16 +155,19 @@ impl Context<'_> {
         // A `mut` parameter hands back the array it was given, written in place: an array put in
         // its place by the body is copied into the given one (its own slot ends here).
         let mut position = result_width;
-        for &index in &function.mutated {
+        let mut copies = Vec::new();
+        let mut written = BTreeSet::new();
+        for (at, &index) in function.mutated.iter().enumerate() {
             let ty = function
                 .parameters
                 .get(index as usize)
                 .ok_or_else(unsupported)?;
             let width = self.register_width(ty).ok_or_else(unsupported)?;
+            let output = *body.outputs.get(at).ok_or_else(unsupported)?;
             for (k, (register, bytes)) in self
                 .array_slots(ty)
                 .ok_or_else(unsupported)?
-                .iter()
+                .into_iter()
                 .enumerate()
             {
                 let given = if width == 1 {
@@ -173,15 +176,37 @@ impl Context<'_> {
                     format!("%arg{index}_{register}")
                 };
                 let now = returning
-                    .get(position + register)
-                    .cloned()
+                    .get_mut(position + register)
                     .ok_or_else(unsupported)?;
-                if now != given {
-                    copy_bytes(&format!("m{index}_{k}"), &now, &given, *bytes, &mut ops);
-                    returning[position + register] = given;
+                if *now == given {
+                    continue;
                 }
+                let mut source = std::mem::replace(now, given.clone());
+                // An array copied into before this one is copied out of is read first: two
+                // parameters may have traded arrays.
+                let overwritten = match self.given_places(body, output) {
+                    Some(places) => places
+                        .iter()
+                        .any(|place| *place != index && written.contains(place)),
+                    None => !written.is_empty(),
+                };
+                if overwritten {
+                    let kept = format!("%keep{index}_{k}");
+                    self.slots.borrow_mut().extend([
+                        format!("    {kept}_n = llvm.mlir.constant({bytes} : i64) : i64"),
+                        format!("    {kept}_p = llvm.alloca {kept}_n x i8 : (i64) -> !llvm.ptr"),
+                        format!("    {kept} = llvm.ptrtoint {kept}_p : !llvm.ptr to i64"),
+                    ]);
+                    copy_bytes(&format!("k{index}_{k}"), &source, &kept, bytes, &mut ops);
+                    source = kept;
+                }
+                copies.push((format!("m{index}_{k}"), source, given, bytes));
+                written.insert(index);
             }
             position += width;
+        }
+        for (name, source, given, bytes) in copies {
+            copy_bytes(&name, &source, &given, bytes, &mut ops);
         }
         if returning.is_empty() {
             ops.push("    return".to_string());
@@ -213,6 +238,29 @@ impl Context<'_> {
             result,
             ops.join("\n")
         ))
+    }
+
+    /// The parameters whose places the arrays of `output` may be at, `None` when that is not
+    /// known. An array made in this function or by a call is at none of them.
+    fn given_places(&self, body: &CheckedSourceBody, output: u32) -> Option<BTreeSet<u32>> {
+        use CheckedSourceBodyKind as Kind;
+        let lent = |callee, output: u32| {
+            let target = self.callee(callee)?.1;
+            target.mutated.get(output as usize).copied()
+        };
+        let mut places = BTreeSet::new();
+        for origin in typecheck::origins(&body.expressions, output, &lent) {
+            match &body.expressions[origin as usize].kind {
+                Kind::Parameter { index } => {
+                    places.insert(*index);
+                }
+                Kind::ArrayLiteral { .. } | Kind::StaticArray { .. } | Kind::RepeatArray { .. } => {
+                }
+                Kind::Call { callee, .. } if self.callee(*callee)?.1.result_borrow.is_none() => {}
+                _ => return None,
+            }
+        }
+        Some(places)
     }
 
     /// The arena is postorder, so one forward pass sees every operand before its user.
