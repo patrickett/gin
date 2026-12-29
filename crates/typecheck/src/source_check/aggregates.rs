@@ -2353,7 +2353,9 @@ impl<'a> Checker<'a> {
                     (index, None)
                 }
             },
-            Expr::Member { base: owner, .. } if !self.names_union(owner)? => {
+            Expr::Member { base: owner, .. }
+                if !self.names_union(owner)? && self.is_place(base)? =>
+            {
                 let field = match self.project_place(base) {
                     Ok(field) => field,
                     Err(SourceCheckError::UnknownName) => return Ok(None),

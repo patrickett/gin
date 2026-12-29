@@ -1546,11 +1546,11 @@ impl<'a> Checker<'a> {
                 ))
             }
             // `Maybe(Point).None`: the case of one instance of a union, whose type the checker
-            // noted where it built it.
+            // noted where it built it. A method called on a value is noted with its type arguments.
             Expr::Member { base, .. }
                 if matches!(&base.value, Expr::Call { callee, .. } if matches!(callee.value, Expr::Name(_)))
                     && self.info_of(span).is_some_and(|info| {
-                        matches!(info.result, SourceType::Aggregate { .. })
+                        info.types.is_empty() && matches!(info.result, SourceType::Aggregate { .. })
                     }) =>
             {
                 let ty = self.info_of(span)?.result;
@@ -2499,10 +2499,10 @@ impl<'a> Checker<'a> {
             callee: written, ..
         } = &base.value
         {
-            let Expr::Name(written) = &written.value else {
-                return None;
-            };
-            if let Some(schema) = self.recorded_generic_schema(written) {
+            if let Expr::Name(written) = &written.value
+                && !self.built_a_value(base)
+                && let Some(schema) = self.recorded_generic_schema(written)
+            {
                 let owner = self.module.layouts[schema].schema.name.clone();
                 let (function, interface) = self.recorded_method_of(&owner, method)?;
                 return Some((function, interface, None));

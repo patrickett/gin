@@ -172,3 +172,159 @@ fn a_variants_result_still_proves_the_claims_of_the_variant_it_returns() {
     let text = "#unrestricted\nCode is in 0 to 9\n\nok(n in 0 to 9) .Reserved(Code) where (n >= 1) or .Failed(Code):\n    return .Reserved(n as Code)\n";
     assert_eq!(outcome(text), Err(SourceCheckError::Unproved));
 }
+
+const GENERIC: &str = "\
+Sized has
+    size(self ref) in 0 to 9
+
+#unrestricted
+Leaf has Sized
+    n in 0 to 9
+    size(self ref) in 0 to 9: self.n
+
+#unrestricted
+Pair(first has Sized, second has Sized) has Sized
+    left first
+    right second
+    size(self ref) in 0 to 9: (self.left.size + self.right.size) % 10
+
+#unrestricted
+Div(kids has Sized) has Sized
+    inner kids
+    more(self end) Div(Pair(kids, Leaf)):
+        self is Div(inner)
+        Div(inner: Pair(left: inner, right: Leaf(n: 1)))
+    child(self end, next has Sized, value next) Div(Pair(kids, next)):
+        self is Div(inner)
+        Div(inner: Pair(left: inner, right: value))
+    size(self ref) in 0 to 9: self.inner.size
+
+div(n in 0 to 9) Div(Leaf): Div(inner: Leaf(n: n))
+
+";
+
+fn built(value: &str) -> Result<(), SourceCheckError> {
+    check(&format!(
+        "{GENERIC}answer() in 0 to 9:\n    page: {value}\n    page.size\n"
+    ))
+}
+
+#[test]
+fn a_chain_on_a_generic_record_reads_its_type_arguments_from_each_result() {
+    for value in [
+        "Div(inner: Leaf(n: 2)).more",
+        "Div(inner: Leaf(n: 2)).more.more",
+        "div(2).more",
+        "div(2).child(Leaf(n: 3)).more",
+        "Div(inner: Leaf(n: 2)).child(Leaf(n: 3)).child(Leaf(n: 4))",
+        "Div(inner: Leaf(n: 2)).child(Leaf, Leaf(n: 3)).more",
+        "(Div(inner: Leaf(n: 2)).child(Leaf(n: 3))).child(Leaf(n: 4))",
+        "Div(inner: Leaf(n: 2)).child(Div(inner: Leaf(n: 3)).more)",
+    ] {
+        assert_eq!(built(value), Ok(()), "{value}");
+    }
+}
+
+/// `Div(inner)` gives the field `inner` the local of that name, so it is a value too.
+#[test]
+fn a_chain_may_start_at_a_record_built_from_locals() {
+    for value in [
+        "Div(inner).more",
+        "Div(inner).child(Leaf(n: 3))",
+        "Div(inner).child(Leaf(n: 3)).more",
+    ] {
+        let text = format!(
+            "{GENERIC}answer() in 0 to 9:\n    inner: Leaf(n: 2)\n    page: {value}\n    page.size\n"
+        );
+        assert_eq!(check(&text), Ok(()), "{value}");
+    }
+}
+
+/// In a generic body the leaves are of a type parameter.
+#[test]
+fn a_chain_in_a_generic_body_reads_its_type_arguments_too() {
+    for value in ["Div(inner).more.more", "Div(inner: inner).more.more"] {
+        let text = format!(
+            "{GENERIC}wrap(kids has Sized, inner kids) Div(Pair(Pair(kids, Leaf), Leaf)): {value}\n"
+        );
+        assert_eq!(check(&text), Ok(()), "{value}");
+    }
+}
+
+#[test]
+fn a_chain_on_a_generic_record_has_the_type_its_links_build() {
+    let typed = |ty: &str| {
+        check(&format!(
+            "{GENERIC}answer() in 0 to 9:\n    page {ty}: Div(inner: Leaf(n: 2)).more.more\n    page.size\n"
+        ))
+    };
+    assert_eq!(typed("Div(Pair(Pair(Leaf, Leaf), Leaf))"), Ok(()));
+    assert!(typed("Div(Pair(Leaf, Leaf))").is_err());
+}
+
+#[test]
+fn a_chain_on_a_generic_record_refuses_what_a_binding_would() {
+    for value in [
+        "Div(inner: Leaf(n: 2)).missing",
+        "Div(inner: Leaf(n: 2)).more.missing",
+        "Div(inner: Leaf(n: 2)).child",
+        "Div(inner: Leaf(n: 2)).child(4)",
+    ] {
+        assert!(built(value).is_err(), "{value}");
+    }
+}
+
+const COUNTED: &str = "\
+#unrestricted
+Leaf has
+    n in 0 to 9
+
+#unrestricted
+Count(kids) has
+    inner kids
+    links in 0 to 9
+    more(self end where self.links < 9) out Count(kids) where out.links = self.links + 1:
+        self is Count(inner, links)
+        Count(inner: inner, links: links + 1)
+
+";
+
+/// What a link proves of its result is known to the next link, as it is when each is bound.
+#[test]
+fn a_link_of_a_generic_chain_keeps_the_claims_of_its_result() {
+    for body in [
+        "    a: Count(inner: Leaf(n: 1), links: 0)\n    b: a.more\n    c: b.more\n    c.links\n",
+        "    c: Count(inner: Leaf(n: 1), links: 0).more.more\n    c.links\n",
+    ] {
+        let text = format!("{COUNTED}two() in 2 to 2:\n{body}");
+        assert_eq!(check(&text), Ok(()), "{body}");
+    }
+}
+
+#[test]
+fn a_generic_chain_too_long_for_the_precondition_is_refused() {
+    let text = format!(
+        "{COUNTED}ten() in 0 to 9:\n    c: Count(inner: Leaf(n: 1), links: 8).more.more\n    c.links\n"
+    );
+    assert_eq!(check(&text), Err(SourceCheckError::Unproved));
+}
+
+/// Leaving the type argument out does not let a `ref` borrow be written through.
+#[test]
+fn a_ref_borrow_is_not_lent_mut_whether_or_not_the_type_argument_is_written() {
+    for (call, borrow, expected) in [
+        ("clear(Leaf, count)", "mut", Ok(())),
+        ("clear(count)", "mut", Ok(())),
+        (
+            "clear(Leaf, count)",
+            "ref",
+            Err(SourceCheckError::BorrowConflict),
+        ),
+        ("clear(count)", "ref", Err(SourceCheckError::BorrowConflict)),
+    ] {
+        let text = format!(
+            "{COUNTED}clear(kids, count mut Count(kids)):\n    count.links :: 0\n    return\n\nouter(count {borrow} Count(Leaf)):\n    {call}\n    return\n"
+        );
+        assert_eq!(check(&text), expected, "{call} {borrow}");
+    }
+}
