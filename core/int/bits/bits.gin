@@ -1,0 +1,51 @@
+core.os.arm64 use Word
+core.os.macho use (
+    EntryOne
+    EntryTwo
+    One
+    Routine
+    Two
+    assemble_one
+    assemble_two
+    begin_one
+    begin_two
+    count: count_leading_zeros
+    discard
+    high: multiply_high
+    return_to_caller
+    reverse: reverse_bytes
+)
+
+--- What of `left * right` is past its low 64 bits.
+multiply_high: assemble_two('core.int.bits.multiply_high', _multiply_high_routine())
+
+_multiply_high_routine Routine(Two):
+    entry: begin_two()
+    entry is EntryTwo(code, first, second)
+    product: high(code, first, second)
+    discard(code, second)
+    return_to_caller(code, product)
+
+--- How many bits of `number` are 0 before its highest 1: 64 when it is 0.
+leading_zeros(number Word) in 0 to 64:
+    zeros: _leading_zeros(number)
+    when zeros < 64
+        then zeros
+        else 64
+
+_leading_zeros: assemble_one('core.int.bits._leading_zeros', _leading_zeros_routine())
+
+_leading_zeros_routine Routine(One):
+    entry: begin_one()
+    entry is EntryOne(code, first)
+    zeros: count(code, first)
+    return_to_caller(code, zeros)
+
+--- The 8 bytes of a number, last first.
+reverse_bytes: assemble_one('core.int.bits.reverse_bytes', _reverse_bytes_routine())
+
+_reverse_bytes_routine Routine(One):
+    entry: begin_one()
+    entry is EntryOne(code, first)
+    reversed: reverse(code, first)
+    return_to_caller(code, reversed)

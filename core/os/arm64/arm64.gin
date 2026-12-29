@@ -47,6 +47,49 @@ move_wide(target Register, value in 0 to 0xFFFF) Instruction:
     number in domain of Register: target
     (0xD2800000 + value * 32 + number) as Instruction
 
+--- Puts what `source` holds in `target`.
+move(target Register, source Register) Instruction: _three(0xAA0003E0, target, 0, source)
+
+--- Puts `left + right` in `target`, dropping the carry.
+add(target Register, left Register, right Register) Instruction:
+    _three(0x8B000000, target, left, right)
+
+--- Puts `left - right` in `target`, dropping the borrow.
+subtract(target Register, left Register, right Register) Instruction:
+    _three(0xCB000000, target, left, right)
+
+--- Puts the low 64 bits of `left * right` in `target`.
+multiply(target Register, left Register, right Register) Instruction:
+    _three(0x9B007C00, target, left, right)
+
+--- Puts the high 64 bits of `left * right` in `target`.
+multiply_high(target Register, left Register, right Register) Instruction:
+    _three(0x9BC07C00, target, left, right)
+
+--- Puts how many bits of `source` are 0 before its highest 1 in `target`: 64 when it is 0.
+count_leading_zeros(target Register, source Register) Instruction:
+    _three(0xDAC01000, target, source, 0)
+
+--- Puts the 8 bytes of `source` in `target`, last first.
+reverse_bytes(target Register, source Register) Instruction: _three(0xDAC00C00, target, source, 0)
+
+--- Sets the flags to how `left` and `right` compare.
+compare(left Register, right Register) Instruction: _three(0xEB00001F, 0, left, right)
+
+--- Jumps `offset` instructions on when the flags say `condition`. An offset past 0x3FFFF goes back,
+--- by what it is short of 0x80000.
+branch_when(condition in 0 to 15, offset in 0 to 0x7FFFF) Instruction:
+    (0x54000000 + offset * 32 + condition) as Instruction
+
+--- What no processor runs, with `value` to tell one from another.
+undefined(value in 0 to 0xFFFF) Instruction: value as Instruction
+
+_three(form in 0 to 0xEB00001F, target Register, left Register, right Register) Instruction:
+    place in domain of Register: target
+    first in domain of Register: left
+    second in domain of Register: right
+    (form + second * 65536 + first * 32 + place) as Instruction
+
 --- Traps to the kernel with `value`.
 supervisor_call(value in 0 to 0xFFFF) Instruction: (0xD4000001 + value * 32) as Instruction
 

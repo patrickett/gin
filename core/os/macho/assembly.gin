@@ -1,0 +1,611 @@
+core.os.arm64 use (
+    Instruction
+    Word
+    add_registers: add
+    back: return_to_caller
+    branch_when
+    breakpoint
+    compare
+    count_registers: count_leading_zeros
+    high_registers: multiply_high
+    move
+    move_wide
+    multiply_registers: multiply
+    reverse_registers: reverse_bytes
+    subtract_registers: subtract
+    undefined
+)
+core.os.macho.macho use Byte, function
+
+--- When a register was written: after how many instructions, or 34 when nothing needs it.
+#unrestricted
+Since is in 0 to 34
+
+--- A place for a number: a register to 15, the flags at 16, and 17 for no place.
+#unrestricted
+Slot is in 0 to 17
+
+--- How many numbers a function takes, or registers hold at a label.
+One has ()
+Two has ()
+Three has ()
+
+--- A function half written, which `takes` what it says. Only `return_to_caller` finishes it.
+---
+--- A count of 33 is a function that cannot be finished: it did not fit, ran out of registers, or
+--- was given a register or a label of another function, or came to a label with registers that do
+--- not hold what it says.
+---
+--- Labels are among the words, as instructions that no processor runs: 0 begins a loop, and `k + 1`
+--- is where the jump at `k` goes. A jump back says the place of its label, plus 1. `_linked` takes
+--- the labels out and aims the jumps.
+Code(takes) has
+    _words   [Instruction; 32]
+    _count   in 0 to 33
+    _written [Since; 17]
+
+--- A register holding a number: which one, and the instructions up to the one that wrote it. In
+--- code that begins with the same instructions and has not written the register since, it holds the
+--- same number.
+Held has
+    _number  in 0 to 17
+    _written in 0 to 33
+    _words   [Instruction; 32]
+
+--- The flags, set by comparing two numbers: a jump that is given them jumps when the test holds.
+Test has
+    _flags     Held
+    _condition in 0 to 15
+
+--- A label further on, which a jump goes to: where the jump is, what every register held there, and
+--- the registers of the numbers it brings, as many as `holds` says. Code must come to it.
+Ahead(holds) has
+    _at      in 0 to 33
+    _written [Since; 17]
+    _words   [Instruction; 32]
+    _targets [Slot; 3]
+
+--- The label at the start of a loop, whose registers hold as many numbers as `holds` says each time
+--- around. Code must jump back to it.
+Behind(holds) has
+    _at      in 0 to 33
+    _written [Since; 17]
+    _words   [Instruction; 32]
+    _targets [Slot; 3]
+
+EntryOne has
+    code  Code(One)
+    first Held
+
+EntryTwo has
+    code   Code(Two)
+    first  Held
+    second Held
+
+EntryThree has
+    code   Code(Three)
+    first  Held
+    second Held
+    third  Held
+
+--- A finished function, which `takes` what it says and gives a number.
+Routine(takes) has
+    _words [Instruction; 32]
+    _count in 0 to 33
+
+begin_one EntryOne: EntryOne(code: _begin(One, 1), first: _argument(0))
+
+begin_two EntryTwo:
+    EntryTwo(code: _begin(Two, 2), first: _argument(0), second: _argument(1))
+
+begin_three EntryThree:
+    EntryThree(
+        code: _begin(Three, 3)
+        first: _argument(0)
+        second: _argument(1)
+        third: _argument(2)
+    )
+
+--- Puts `value` in a free register.
+load(takes, code mut Code(takes), value in 0 to 0xFFFF) Held:
+    target: _free(code)
+    _write(code, target, move_wide(target, value))
+
+--- Puts the number `held` holds in a free register too.
+copy(takes, code mut Code(takes), held ref Held) Held:
+    source: _read(code, held)
+    target: _free(code)
+    _write(code, target, move(target, source))
+
+--- Adds `right` to `left`, whose register then holds the sum.
+add(takes, code mut Code(takes), left Held, right ref Held) Held:
+    second: _read(code, right)
+    first: _take(code, left)
+    _write(code, first, add_registers(first, first, second))
+
+--- Takes `right` from `left`, whose register then holds what is left.
+subtract(takes, code mut Code(takes), left Held, right ref Held) Held:
+    second: _read(code, right)
+    first: _take(code, left)
+    _write(code, first, subtract_registers(first, first, second))
+
+--- Multiplies `left` by `right`; the register of `left` then holds the product.
+multiply(takes, code mut Code(takes), left Held, right ref Held) Held:
+    second: _read(code, right)
+    first: _take(code, left)
+    _write(code, first, multiply_registers(first, first, second))
+
+--- Multiplies `left` by `right`; the register of `left` then holds what of the product is past its
+--- low 64 bits.
+multiply_high(takes, code mut Code(takes), left Held, right ref Held) Held:
+    second: _read(code, right)
+    first: _take(code, left)
+    _write(code, first, high_registers(first, first, second))
+
+--- Counts the bits of `held` that are 0 before its highest 1; its register then holds the count.
+count_leading_zeros(takes, code mut Code(takes), held Held) Held:
+    number: _take(code, held)
+    _write(code, number, count_registers(number, number))
+
+--- Turns the 8 bytes `held` holds around, last first.
+reverse_bytes(takes, code mut Code(takes), held Held) Held:
+    number: _take(code, held)
+    _write(code, number, reverse_registers(number, number))
+
+--- Frees the register `held` is.
+discard(takes, code mut Code(takes), held Held):
+    number: _take(code, held)
+
+--- Holds when `left` is `right`.
+test_equal(takes, code mut Code(takes), left ref Held, right ref Held) Test:
+    _test(code, left, right, 0)
+
+--- Holds when `left` is not `right`.
+test_different(takes, code mut Code(takes), left ref Held, right ref Held) Test:
+    _test(code, left, right, 1)
+
+--- Holds when `left` is less than `right`.
+test_less(takes, code mut Code(takes), left ref Held, right ref Held) Test:
+    _test(code, left, right, 3)
+
+--- Holds when `left` is `right` or more.
+test_not_less(takes, code mut Code(takes), left ref Held, right ref Held) Test:
+    _test(code, left, right, 2)
+
+--- Jumps ahead when `test` holds, bringing the number `first` holds.
+jump_one(takes, code mut Code(takes), test Test, first ref Held) Ahead(One):
+    targets: _slots(_read(code, first), 17, 17)
+    _jump(One, takes, code, test, targets)
+
+--- Jumps ahead when `test` holds, bringing the numbers `first` and `second` hold.
+jump_two(takes, code mut Code(takes), test Test, first ref Held, second ref Held) Ahead(Two):
+    targets: _slots(_read(code, first), _read(code, second), 17)
+    _jump(Two, takes, code, test, targets)
+
+--- Where `label` is. `first` is then the register the jump brought, with what it brought, or with
+--- what `first` held without a jump. Any other register still held must have been held at the jump.
+arrive_one(takes, code mut Code(takes), label Ahead(One), first mut Held):
+    sources: _slots(_give(code, first), 17, 17)
+    targets: _arrive(code, label, sources, 1)
+    first :: _hold(code, targets.[0])
+
+arrive_two(takes, code mut Code(takes), label Ahead(Two), first mut Held, second mut Held):
+    sources: _slots(_give(code, first), _give(code, second), 17)
+    targets: _arrive(code, label, sources, 2)
+    first :: _hold(code, targets.[0])
+    second :: _hold(code, targets.[1])
+
+--- Begins a loop that changes `first`, which holds what it does now the first time around.
+loop_one(takes, code mut Code(takes), first mut Held) Behind(One):
+    targets: _slots(_give(code, first), 17, 17)
+    label: _loop(One, takes, code, targets, 1)
+    first :: _hold(code, targets.[0])
+    label
+
+loop_two(takes, code mut Code(takes), first mut Held, second mut Held) Behind(Two):
+    targets: _slots(_give(code, first), _give(code, second), 17)
+    label: _loop(Two, takes, code, targets, 2)
+    first :: _hold(code, targets.[0])
+    second :: _hold(code, targets.[1])
+    label
+
+loop_three(
+    takes
+    code mut Code(takes)
+    first mut Held
+    second mut Held
+    third mut Held
+) Behind(Three):
+    targets: _slots(_give(code, first), _give(code, second), _give(code, third))
+    label: _loop(Three, takes, code, targets, 3)
+    first :: _hold(code, targets.[0])
+    second :: _hold(code, targets.[1])
+    third :: _hold(code, targets.[2])
+    label
+
+--- Goes around again with what `first` holds when `test` holds, and on when not. Every other
+--- register held at the start of the loop must hold what it did.
+repeat_one(takes, code mut Code(takes), label Behind(One), test Test, first mut Held):
+    sources: _slots(_give(code, first), 17, 17)
+    targets: _repeat(code, label, test, sources, 1)
+    first :: _hold(code, targets.[0])
+
+repeat_two(
+    takes
+    code mut Code(takes)
+    label Behind(Two)
+    test Test
+    first mut Held
+    second mut Held
+):
+    sources: _slots(_give(code, first), _give(code, second), 17)
+    targets: _repeat(code, label, test, sources, 2)
+    first :: _hold(code, targets.[0])
+    second :: _hold(code, targets.[1])
+
+repeat_three(
+    takes
+    code mut Code(takes)
+    label Behind(Three)
+    test Test
+    first mut Held
+    second mut Held
+    third mut Held
+):
+    sources: _slots(_give(code, first), _give(code, second), _give(code, third))
+    targets: _repeat(code, label, test, sources, 3)
+    first :: _hold(code, targets.[0])
+    second :: _hold(code, targets.[1])
+    third :: _hold(code, targets.[2])
+
+--- Goes back to the caller with `result`, which ends the function.
+return_to_caller(takes, code Code(takes), result Held) Routine(takes):
+    last: code
+    source: _take(last, result)
+    placed: _write(last, 0, move(0, source))
+    zero: _take(last, placed)
+    last is Code(words: _words, count: _count, written: _written)
+    _linked(_with(words, count, back()), _after(count))
+
+--- The function `routine` is, under the symbol `name`. What its numbers mean is for the function
+--- that calls it to say.
+#unchecked
+assemble_one(n in 1 to 255, name ref [Byte; n], routine Routine(One)) (Word) Word:
+    routine is Routine(words: _words, count: _count)
+    when count <= 32
+        return function(name, words) as (Word) Word
+    #todo
+
+#unchecked
+assemble_two(n in 1 to 255, name ref [Byte; n], routine Routine(Two)) (Word, Word) Word:
+    routine is Routine(words: _words, count: _count)
+    when count <= 32
+        return function(name, words) as (Word, Word) Word
+    #todo
+
+#unchecked
+assemble_three(n in 1 to 255, name ref [Byte; n], routine Routine(Three)) (Word, Word, Word) Word:
+    routine is Routine(words: _words, count: _count)
+    when count <= 32
+        return function(name, words) as (Word, Word, Word) Word
+    #todo
+
+--- Code whose first `arguments` registers hold its arguments. A register written at 34 is free.
+_begin(takes, arguments in 1 to 3) Code(takes):
+    written: [34 as Since; 17]
+    for k in 0 to 15 do
+        when k < arguments
+            written.[k] :: 0 as Since
+    Code(_words: [breakpoint(0); 32], _count: 0, _written: written)
+
+_argument(number in 0 to 2) Held:
+    Held(_number: number, _written: 0, _words: [breakpoint(0); 32])
+
+--- The lowest free register, or 17 when there is none.
+_free(takes, code ref Code(takes)) in 0 to 17:
+    free in 0 to 17: 17
+    for k in 0 to 15 do
+        when code._written.[15 - k] = 34
+            free :: 15 - k
+    free
+
+--- The register `held` is. The code is spoiled when that is not a register of its own.
+_read(takes, code mut Code(takes), held ref Held) in 0 to 17:
+    code is Code(words: _words, count: _count, written: _written)
+    kept: _kept(words, count, written, held)
+    code :: Code(_words: words, _count: kept, _written: written)
+    held._number
+
+--- `count` when `held` was written in code that begins as `words` does and is still there, else 33.
+_kept(
+    words ref [Instruction; 32]
+    count in 0 to 33
+    written ref [Since; 17]
+    held ref Held
+) in 0 to 33:
+    kept in 0 to 33: _begun(words, count, held._words, held._written)
+    for k in 0 to 16 do
+        when k = held._number and written.[k] < held._written
+            kept :: 33
+        when k = held._number and written.[k] > held._written
+            kept :: 33
+    kept
+
+--- `count` when the first `length` of `words` are those of `before`, else 33. A `length` of 33 is of
+--- a function that cannot be finished.
+_begun(
+    words ref [Instruction; 32]
+    count in 0 to 33
+    before ref [Instruction; 32]
+    length in 0 to 33
+) in 0 to 33:
+    kept in 0 to 33: count
+    when length = 33
+        kept :: 33
+    for k in 0 to 31 do
+        when k < length and words.[k] < before.[k]
+            kept :: 33
+        when k < length and words.[k] > before.[k]
+            kept :: 33
+    kept
+
+--- The register `held` is, which is free from then on.
+_take(takes, code mut Code(takes), held Held) in 0 to 17:
+    number: _give(code, held)
+    _mark(code, number, 34)
+    number
+
+--- The register `held` is, which nothing holds from then on but which is not free yet.
+_give(takes, code mut Code(takes), held Held) in 0 to 17:
+    number: _read(code, held)
+    held is Held(at: _number, since: _written, before: _words)
+    number
+
+--- What `number` holds now.
+_hold(takes, code ref Code(takes), number in 0 to 17) Held:
+    since in 0 to 33: 33
+    when number < 17
+        written: code._written.[number]
+        when written < 34
+            since :: written
+    words: _with(code._words, 33, breakpoint(0))
+    Held(_number: number, _written: since, _words: words)
+
+--- Writes `instruction`, which puts a number in `target`. There is no register 17 to put it in.
+_write(takes, code mut Code(takes), target in 0 to 17, instruction Instruction) Held:
+    _put(code, target, instruction)
+    _hold(code, target)
+
+_put(takes, code mut Code(takes), target in 0 to 17, instruction Instruction):
+    _append(code, instruction)
+    when target = 17
+        _spoil(code)
+    now: code._count
+    _mark(code, target, now)
+
+_append(takes, code mut Code(takes), instruction Instruction):
+    code is Code(words: _words, count: _count, written: _written)
+    code :: Code(_words: _with(words, count, instruction), _count: _after(count), _written: written)
+
+_spoil(takes, code mut Code(takes)):
+    code is Code(words: _words, count: _count, written: _written)
+    code :: Code(_words: words, _count: 33, _written: written)
+
+_mark(takes, code mut Code(takes), number in 0 to 17, since Since):
+    code is Code(words: _words, count: _count, written: _written)
+    code :: Code(_words: words, _count: count, _written: _marked(written, number, since))
+
+_marked(written ref [Since; 17], at in 0 to 17, since Since) [Since; 17]:
+    next: [since; 17]
+    for k in 0 to 16 do
+        next.[k] :: written.[k]
+    when at < 17
+        next.[at] :: since
+    next
+
+_slots(first in 0 to 17, second in 0 to 17, third in 0 to 17) [Slot; 3]:
+    [first as Slot, second as Slot, third as Slot]
+
+--- `number` when it is free, else 17.
+_open(takes, code ref Code(takes), number in 0 to 17) in 0 to 17:
+    open in 0 to 17: 17
+    when number < 17
+        when code._written.[number] = 34
+            open :: number
+    open
+
+_test(
+    takes
+    code mut Code(takes)
+    left ref Held
+    right ref Held
+    condition in 0 to 15
+) Test:
+    first: _read(code, left)
+    second: _read(code, right)
+    flags: _open(code, 16)
+    Test(_flags: _write(code, flags, compare(first, second)), _condition: condition)
+
+--- The condition of `test`, whose flags are free from then on.
+_condition_of(takes, code mut Code(takes), test Test) in 0 to 15:
+    test is Test(flags: _flags, condition: _condition)
+    number: _take(code, flags)
+    condition
+
+_jump(holds, takes, code mut Code(takes), test Test, targets [Slot; 3]) Ahead(holds):
+    condition: _condition_of(code, test)
+    when targets.[0] = targets.[1]
+        _spoil(code)
+    at: code._count
+    _append(code, branch_when(condition, 0))
+    written: _marked(code._written, 17, 34)
+    words: _with(code._words, 33, breakpoint(0))
+    Ahead(_at: at, _written: written, _words: words, _targets: targets)
+
+_arrive(
+    holds
+    takes
+    code mut Code(takes)
+    label Ahead(holds)
+    sources [Slot; 3]
+    n in 1 to 3
+) [Slot; 3]:
+    label is Ahead(at: _at, written: _written, words: _words, targets: _targets)
+    _belong(code, words, _after(at))
+    _settle(code, targets, sources, n)
+    now: _marked(code._written, 17, 34)
+    _agree(code, now, written, targets)
+    _append(code, undefined(at + 1))
+    _renew(code, targets, n)
+    targets
+
+_loop(holds, takes, code mut Code(takes), targets ref [Slot; 3], n in 1 to 3) Behind(holds):
+    at: code._count
+    _append(code, undefined(0))
+    _renew(code, targets, n)
+    written: _marked(code._written, 17, 34)
+    words: _with(code._words, 33, breakpoint(0))
+    kept: [targets.[0], targets.[1], targets.[2]]
+    Behind(_at: at, _written: written, _words: words, _targets: kept)
+
+_repeat(
+    holds
+    takes
+    code mut Code(takes)
+    label Behind(holds)
+    test Test
+    sources [Slot; 3]
+    n in 1 to 3
+) [Slot; 3]:
+    label is Behind(at: _at, written: _written, words: _words, targets: _targets)
+    _belong(code, words, _after(at))
+    _settle(code, targets, sources, n)
+    condition: _condition_of(code, test)
+    now: _marked(code._written, 17, 34)
+    _agree(code, written, now, targets)
+    _append(code, branch_when(condition, at + 1))
+    _renew(code, targets, n)
+    targets
+
+--- Spoils the code when it does not begin with the first `length` of `before`.
+_belong(takes, code mut Code(takes), before ref [Instruction; 32], length in 0 to 33):
+    code is Code(words: _words, count: _count, written: _written)
+    kept: _begun(words, count, before, length)
+    code :: Code(_words: words, _count: kept, _written: written)
+
+--- Spoils the code when a register `held` says is held, other than `targets`, is not what it is in
+--- `there`.
+_agree(
+    takes
+    code mut Code(takes)
+    held [Since; 17]
+    there [Since; 17]
+    targets ref [Slot; 3]
+):
+    wrong in 0 to 1: 0
+    for k in 0 to 16 do
+        target in 0 to 1: 0
+        for i in 0 to 2 do
+            when targets.[i] = k
+                target :: 1
+        when target = 0 and held.[k] < 34
+            when held.[k] < there.[k]
+                wrong :: 1
+            when held.[k] > there.[k]
+                wrong :: 1
+    when wrong = 1
+        _spoil(code)
+
+--- `targets` hold numbers written just now.
+_renew(takes, code mut Code(takes), targets ref [Slot; 3], n in 1 to 3):
+    now: code._count
+    for i in 0 to 2 do
+        when i < n
+            _mark(code, targets.[i], now)
+
+--- Moves the first `n` of `sources` to the same of `targets`. What is in the way moves to a free
+--- register first, and spoils the code when it is not one of `sources`.
+_settle(
+    takes
+    code mut Code(takes)
+    targets ref [Slot; 3]
+    sources [Slot; 3]
+    n in 1 to 3
+):
+    from: [17 as Slot; 3]
+    for i in 0 to 2 do
+        from.[i] :: sources.[i]
+    for i in 0 to 2 do
+        away in 0 to 1: 1
+        when from.[i] = targets.[i] or i >= n
+            away :: 0
+        for j in 0 to 2 do
+            when away = 1 and j > i and j < n and from.[j] = targets.[i]
+                spare: _spare(code, targets)
+                _shift(code, spare, from.[j])
+                from.[j] :: spare as Slot
+        when away = 1
+            target: _open(code, targets.[i])
+            _shift(code, target, from.[i])
+
+_shift(takes, code mut Code(takes), target in 0 to 17, source in 0 to 17):
+    _put(code, target, move(target, source))
+    _mark(code, source, 34)
+
+--- The lowest free register that is not one of `targets`, or 17.
+_spare(takes, code ref Code(takes), targets ref [Slot; 3]) in 0 to 17:
+    spare in 0 to 17: 17
+    for k in 0 to 15 do
+        clear in 0 to 1: 1
+        for i in 0 to 2 do
+            when targets.[i] = 15 - k
+                clear :: 0
+        when clear = 1 and code._written.[15 - k] = 34
+            spare :: 15 - k
+    spare
+
+--- The function `words` are without their labels, and with each jump aimed at its own.
+_linked(takes, words [Instruction; 32], count in 0 to 33) Routine(takes):
+    places: [0 as Since; 32]
+    length in 0 to 32: 0
+    for k in 0 to 31 do
+        places.[k] :: length as Since
+        word in domain of Instruction: words.[k]
+        when k < count and word > 0xFFFF and length < 32
+            length :: length + 1
+    aims: [34 as Since; 32]
+    for k in 0 to 31 do
+        word in domain of Instruction: words.[k]
+        when k < count and word >= 1 and word <= 32
+            aims.[word - 1] :: places.[k]
+        when k < count and word >= 0x54000020 and word < 0x54000420
+            aims.[k] :: places.[(word - 0x54000020) / 32]
+    linked: [breakpoint(0); 32]
+    kept in 0 to 33: count
+    for k in 0 to 31 do
+        word in domain of Instruction: words.[k]
+        place in domain of Since: places.[k]
+        when k < count and word > 0xFFFF and place < 32
+            linked.[place] :: words.[k]
+            when word >= 0x54000000 and word < 0x54000420
+                aim in domain of Since: aims.[k]
+                linked.[place] :: branch_when(word % 16, (aim + 0x80000 - place) % 0x80000)
+                when aim = 34
+                    kept :: 33
+    Routine(_words: linked, _count: kept)
+
+--- The count after one more instruction.
+_after(count in 0 to 33) in 0 to 33:
+    next in 0 to 33: 33
+    when count < 33
+        next :: count + 1
+    next
+
+--- `words` with `instruction` at `at`, or as they are when there is no such place.
+_with(words ref [Instruction; 32], at in 0 to 33, instruction Instruction) [Instruction; 32]:
+    next: [instruction; 32]
+    for k in 0 to 31 do
+        next.[k] :: words.[k]
+    when at < 32
+        next.[at] :: instruction
+    next

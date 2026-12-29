@@ -451,105 +451,51 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
         if self.spent > self.limits.fuel {
             return Err(Error::OutOfFuel(self.limits.fuel));
         }
-        let body = frame.body;
-        let expr = &body.expressions[id as usize];
+        // Each family has a frame of its own: a run nests one per value it waits for.
+        let expr = &frame.body.expressions[id as usize];
         let value = match &expr.kind {
-            Kind::Return { value } => self.eval(frame, *value)?,
-            Kind::Block { result, .. } => self.eval(frame, *result)?,
-            Kind::Parameter { index } => {
-                let Some(argument) = frame.arguments.get_mut(*index as usize) else {
-                    return Err(Self::inconsistent(frame, id, "a parameter given nothing"));
-                };
-                let value = Self::take(argument, frame.handover.alone(id));
-                if let (SourceType::Integer { lower, upper }, Value::Integer(n)) = (expr.ty, &value)
-                    && (*n < lower || *n > upper)
-                {
-                    return Err(Error::ArgumentOutOfDomain {
-                        function: frame.name.to_owned(),
-                        value: *n,
-                        lower,
-                        upper,
-                    });
-                }
-                value
+            Kind::Return { value }
+            | Kind::Block { result: value, .. }
+            | Kind::Widen { operand: value } => self.eval(frame, *value)?,
+            Kind::Construct { .. }
+            | Kind::Bundle { .. }
+            | Kind::Part { .. }
+            | Kind::Field { .. }
+            | Kind::VariantField { .. } => self.part(frame, id)?,
+            Kind::Match { .. } | Kind::Select { .. } => self.chosen(frame, id)?,
+            Kind::Call { .. } | Kind::BoundCall { .. } | Kind::CallOut { .. } => {
+                self.called(frame, id)?
             }
-            Kind::Integer(value) => Value::Integer(*value),
-            Kind::Unit => Value::Unit,
-            Kind::NumberParameter { generic } => Value::Integer(Self::number(frame, id, *generic)?),
-            Kind::ArraysEqual { left, right, .. } => {
-                let sides = [*left, *right].map(|side| Ok(self.eval(frame, side)?.numbers()));
-                let [left, right] = sides;
-                let (Some(left), Some(right)) = (left?, right?) else {
-                    let what = "a comparison of something other than arrays of numbers";
-                    return Err(Self::inconsistent(frame, id, what));
-                };
-                Value::Integer(I256::from(u8::from(left == right)))
+            Kind::Loop { .. }
+            | Kind::While { .. }
+            | Kind::LoopCounter
+            | Kind::LoopCarried
+            | Kind::LoopResult { .. } => self.looped(frame, id)?,
+            Kind::Load { .. } | Kind::ElementBorrow { .. } | Kind::Store { .. } => {
+                self.memory(frame, id)?
             }
-            Kind::ArrayLiteral { elements } | Kind::StaticArray { elements } => {
-                let mut values = Vec::with_capacity(elements.len());
-                for element in elements {
-                    values.push(self.eval(frame, *element)?);
-                }
-                Value::Array(Arc::new(values))
-            }
-            Kind::RepeatArray { element, count } => {
-                Value::Array(Arc::new(vec![self.eval(frame, *element)?; *count as usize]))
-            }
-            Kind::RepeatSized { element, generic } => {
-                let count = Self::number(frame, id, *generic)?;
-                let count = usize::try_from(count.as_i128()).map_err(|_| {
-                    Self::inconsistent(frame, id, "an array of a negative number of elements")
-                })?;
-                Value::Array(Arc::new(vec![self.eval(frame, *element)?; count]))
-            }
-            // A part of an array is an address into it, not a value of its own.
-            Kind::SubArray { .. } => {
-                return Err(Error::Unsupported {
-                    what: "a part of an array",
-                    function: frame.name.to_owned(),
-                });
-            }
-            Kind::Layout { .. } => {
-                return Err(Error::Unsupported {
-                    what: "a size that depends on a type parameter",
-                    function: frame.name.to_owned(),
-                });
-            }
-            Kind::Hole => {
-                return Err(Error::HoleReached {
-                    function: frame.name.to_owned(),
-                    arguments: frame.arguments.iter().map(Value::brief).collect(),
-                    node: id,
-                    stack: self.stack.iter().map(|name| (*name).to_owned()).collect(),
-                });
-            }
-            Kind::Binary {
-                operator,
-                left,
-                right,
-            } => {
-                let left = self.integer(frame, *left)?;
-                let right = self.integer(frame, *right)?;
-                let result = apply(*operator, left, right).ok_or_else(|| {
-                    Self::inconsistent(frame, id, "arithmetic left the checker's integer width")
-                })?;
-                Value::Integer(result)
-            }
-            Kind::Wrap { operand } => {
-                let SourceType::Integer { lower, upper } = expr.ty else {
-                    return Err(Self::inconsistent(
-                        frame,
-                        id,
-                        "a wrap into a type that is not an integer domain",
-                    ));
-                };
-                let operand = self.integer(frame, *operand)?;
-                let wrapped = wrap_into(operand, lower, upper).ok_or_else(|| {
-                    Self::inconsistent(frame, id, "a wrap wider than the checker's integers")
-                })?;
-                Value::Integer(wrapped)
-            }
-            Kind::Widen { operand } => self.eval(frame, *operand)?,
+            _ => self.plain(frame, id)?,
+        };
+        // The checker proved every integer node inside its domain. Re-check that claim.
+        if let (SourceType::Integer { lower, upper }, Value::Integer(n)) = (expr.ty, &value)
+            && (*n < lower || *n > upper)
+        {
+            return Err(Error::DomainViolated {
+                function: frame.name.to_owned(),
+                node: id,
+                value: *n,
+                lower,
+                upper,
+            });
+        }
+        frame.values[id as usize] = Some(value.clone());
+        Ok(value)
+    }
+
+    /// A record or bundle made, or a part of one read.
+    fn part(&mut self, frame: &mut Frame<'p, S>, id: u32) -> Result<Value<S::Tag>, Error> {
+        let expr = &frame.body.expressions[id as usize];
+        Ok(match &expr.kind {
             Kind::Construct { schema, fields } => {
                 let tag = self
                     .source
@@ -562,13 +508,6 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                     tag,
                     fields: values,
                 }
-            }
-            Kind::Undefined => {
-                return Err(Self::inconsistent(
-                    frame,
-                    id,
-                    "a value that is never read was read",
-                ));
             }
             // A bundle is an untagged record of its parts.
             Kind::Bundle { parts } => {
@@ -624,6 +563,14 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                     ));
                 }
             },
+            _ => return Err(Self::inconsistent(frame, id, "a node of another family")),
+        })
+    }
+
+    /// The arm a choice takes.
+    fn chosen(&mut self, frame: &mut Frame<'p, S>, id: u32) -> Result<Value<S::Tag>, Error> {
+        let expr = &frame.body.expressions[id as usize];
+        Ok(match &expr.kind {
             Kind::Match { subject, arms, .. } => {
                 let Value::Record { tag, .. } = self.eval(frame, *subject)? else {
                     return Err(Self::inconsistent(
@@ -656,8 +603,8 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                 };
                 if let (Some(nesting), Some(region), Some((member, others))) = (
                     &frame.nesting,
-                    Self::match_region(body, id),
-                    self.lazy_arms(frame.at, body, id as usize),
+                    Self::match_region(frame.body, id),
+                    self.lazy_arms(frame.at, frame.body, id as usize),
                 ) {
                     let range = if arm == region.member_body {
                         member
@@ -685,7 +632,7 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                 if let (Some(nesting), Some(_), Some((taken, other))) = (
                     &frame.nesting,
                     region,
-                    self.lazy_arms(frame.at, body, id as usize),
+                    self.lazy_arms(frame.at, frame.body, id as usize),
                 ) {
                     let range = if holds { taken } else { other };
                     let level = nesting[id as usize] + 1;
@@ -693,6 +640,14 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                 }
                 self.eval(frame, if holds { *then_branch } else { *else_branch })?
             }
+            _ => return Err(Self::inconsistent(frame, id, "a node of another family")),
+        })
+    }
+
+    /// A call, or what it left in a `mut` parameter.
+    fn called(&mut self, frame: &mut Frame<'p, S>, id: u32) -> Result<Value<S::Tag>, Error> {
+        let expr = &frame.body.expressions[id as usize];
+        Ok(match &expr.kind {
             Kind::Call {
                 callee,
                 arguments,
@@ -753,6 +708,14 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                     }
                 }
             }
+            _ => return Err(Self::inconsistent(frame, id, "a node of another family")),
+        })
+    }
+
+    /// A loop run to its end, or a value it carried out.
+    fn looped(&mut self, frame: &mut Frame<'p, S>, id: u32) -> Result<Value<S::Tag>, Error> {
+        let expr = &frame.body.expressions[id as usize];
+        Ok(match &expr.kind {
             Kind::Loop {
                 start,
                 end,
@@ -864,6 +827,14 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                     }
                 }
             }
+            _ => return Err(Self::inconsistent(frame, id, "a node of another family")),
+        })
+    }
+
+    /// An element of an array, read or written.
+    fn memory(&mut self, frame: &mut Frame<'p, S>, id: u32) -> Result<Value<S::Tag>, Error> {
+        let expr = &frame.body.expressions[id as usize];
+        Ok(match &expr.kind {
             // An element of an array the run holds, read where it is.
             Kind::Load { pointer, index } | Kind::ElementBorrow { pointer, index } => {
                 let at = self.element(frame, id, *pointer, *index)?;
@@ -890,21 +861,116 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                 }
                 Value::Unit
             }
-        };
-        // The checker proved every integer node inside its domain. Re-check that claim.
-        if let (SourceType::Integer { lower, upper }, Value::Integer(n)) = (expr.ty, &value)
-            && (*n < lower || *n > upper)
-        {
-            return Err(Error::DomainViolated {
-                function: frame.name.to_owned(),
-                node: id,
-                value: *n,
-                lower,
-                upper,
-            });
-        }
-        frame.values[id as usize] = Some(value.clone());
-        Ok(value)
+            _ => return Err(Self::inconsistent(frame, id, "a node of another family")),
+        })
+    }
+
+    /// A node that is none of the others.
+    fn plain(&mut self, frame: &mut Frame<'p, S>, id: u32) -> Result<Value<S::Tag>, Error> {
+        let expr = &frame.body.expressions[id as usize];
+        Ok(match &expr.kind {
+            Kind::Parameter { index } => {
+                let Some(argument) = frame.arguments.get_mut(*index as usize) else {
+                    return Err(Self::inconsistent(frame, id, "a parameter given nothing"));
+                };
+                let value = Self::take(argument, frame.handover.alone(id));
+                if let (SourceType::Integer { lower, upper }, Value::Integer(n)) = (expr.ty, &value)
+                    && (*n < lower || *n > upper)
+                {
+                    return Err(Error::ArgumentOutOfDomain {
+                        function: frame.name.to_owned(),
+                        value: *n,
+                        lower,
+                        upper,
+                    });
+                }
+                value
+            }
+            Kind::Integer(value) => Value::Integer(*value),
+            Kind::Unit => Value::Unit,
+            Kind::NumberParameter { generic } => Value::Integer(Self::number(frame, id, *generic)?),
+            Kind::ArraysEqual { left, right, .. } => {
+                let sides = [*left, *right].map(|side| Ok(self.eval(frame, side)?.numbers()));
+                let [left, right] = sides;
+                let (Some(left), Some(right)) = (left?, right?) else {
+                    let what = "a comparison of something other than arrays of numbers";
+                    return Err(Self::inconsistent(frame, id, what));
+                };
+                Value::Integer(I256::from(u8::from(left == right)))
+            }
+            Kind::ArrayLiteral { elements } | Kind::StaticArray { elements } => {
+                let mut values = Vec::with_capacity(elements.len());
+                for element in elements {
+                    values.push(self.eval(frame, *element)?);
+                }
+                Value::Array(Arc::new(values))
+            }
+            Kind::RepeatArray { element, count } => {
+                Value::Array(Arc::new(vec![self.eval(frame, *element)?; *count as usize]))
+            }
+            Kind::RepeatSized { element, generic } => {
+                let count = Self::number(frame, id, *generic)?;
+                let count = usize::try_from(count.as_i128()).map_err(|_| {
+                    Self::inconsistent(frame, id, "an array of a negative number of elements")
+                })?;
+                Value::Array(Arc::new(vec![self.eval(frame, *element)?; count]))
+            }
+            // A part of an array is an address into it, not a value of its own.
+            Kind::SubArray { .. } => {
+                return Err(Error::Unsupported {
+                    what: "a part of an array",
+                    function: frame.name.to_owned(),
+                });
+            }
+            Kind::Layout { .. } => {
+                return Err(Error::Unsupported {
+                    what: "a size that depends on a type parameter",
+                    function: frame.name.to_owned(),
+                });
+            }
+            Kind::Hole => {
+                return Err(Error::HoleReached {
+                    function: frame.name.to_owned(),
+                    arguments: frame.arguments.iter().map(Value::brief).collect(),
+                    node: id,
+                    stack: self.stack.iter().map(|name| (*name).to_owned()).collect(),
+                });
+            }
+            Kind::Binary {
+                operator,
+                left,
+                right,
+            } => {
+                let left = self.integer(frame, *left)?;
+                let right = self.integer(frame, *right)?;
+                let result = apply(*operator, left, right).ok_or_else(|| {
+                    Self::inconsistent(frame, id, "arithmetic left the checker's integer width")
+                })?;
+                Value::Integer(result)
+            }
+            Kind::Wrap { operand } => {
+                let SourceType::Integer { lower, upper } = expr.ty else {
+                    return Err(Self::inconsistent(
+                        frame,
+                        id,
+                        "a wrap into a type that is not an integer domain",
+                    ));
+                };
+                let operand = self.integer(frame, *operand)?;
+                let wrapped = wrap_into(operand, lower, upper).ok_or_else(|| {
+                    Self::inconsistent(frame, id, "a wrap wider than the checker's integers")
+                })?;
+                Value::Integer(wrapped)
+            }
+            Kind::Undefined => {
+                return Err(Self::inconsistent(
+                    frame,
+                    id,
+                    "a value that is never read was read",
+                ));
+            }
+            _ => return Err(Self::inconsistent(frame, id, "a node of another family")),
+        })
     }
 
     fn copied_array(frame: &Frame<'p, S>) -> Error {

@@ -485,6 +485,255 @@ start(process Process):
     assert!(messages.contains("source-check-unproved"), "{messages}");
 }
 
+/// Machine code written with each register as a linear value whose type says which one it is: the
+/// kernel's `exit` takes x0 and x16 loaded, and ends both.
+const REGISTERS: &str = "\
+core.os.darwin use Process
+core.os.arm64 use Instruction, Register, move_wide, return_to_caller, supervisor_call
+core.os.macho use function
+
+#unrestricted
+X0 is in 0 to 0
+#unrestricted
+X16 is in 16 to 16
+
+Free(register) has
+    _number Register
+
+Loaded(register) has
+    _number Register
+
+load(register Type, words mut [Instruction; 3], at in 0 to 2, free Free(register), value in 0 to 0xFFFF) Loaded(register):
+    free is Free(number: _number)
+    words.[at] :: move_wide(number, value)
+    Loaded(_number: number)
+
+quit_call(words mut [Instruction; 3], at in 0 to 2, status Loaded(X0), number Loaded(X16)):
+    status is Loaded(a: _number)
+    number is Loaded(b: _number)
+    words.[at] :: supervisor_call(0x80)
+
+quit() [Instruction; 3]:
+    words: [return_to_caller(); 3]
+    x0 Free(X0): Free(_number: 0)
+    x16 Free(X16): Free(_number: 16)
+    status: load(X0, words, 0, x0, 9)
+    number: load(X16, words, 1, x16, 1)
+    quit_call(words, 2, status, number)
+    words
+
+#unchecked
+leave: function('app.leave', quit()) as (process Process)
+
+#entry
+start(process Process): leave(process)
+";
+
+#[test]
+fn registers_are_linear_values_while_code_is_worked_out() {
+    let (program, _directory) = built(REGISTERS);
+    assert_eq!(Command::new(&program).status().unwrap().code(), Some(9));
+    let call = "quit_call(words, 2, status, number)";
+    for (instead, code) in [
+        ("quit_call(words, 2, number, status)", "source-check-type"),
+        (
+            "words.[2] :: supervisor_call(0x80)",
+            "source-check-unconsumed",
+        ),
+        (
+            "quit_call(words, 2, status, number)\n    quit_call(words, 2, status, number)",
+            "source-check-use-after-move",
+        ),
+    ] {
+        let source = REGISTERS.replace(call, instead);
+        assert_ne!(source, REGISTERS);
+        let directory = tempfile::tempdir().unwrap();
+        let output = compile(directory.path(), &source);
+        assert!(!output.status.success(), "{source}");
+        let messages = String::from_utf8_lossy(&output.stderr);
+        assert!(messages.contains(code), "{instead}\n{messages}");
+    }
+}
+
+/// `_weigh` is machine code of three `Word`s; `weigh` is what says the first is a `Key`, by taking
+/// one apart and making another.
+const ROUTINE: &str = "\
+core.os.arm64 use Word
+core.os.darwin use Process
+core.os.macho use EntryOne, EntryThree, Held, One, Routine, Three, add, assemble_one, assemble_three, begin_one, begin_three, copy, discard, load, multiply, return_to_caller, subtract
+
+weigh_routine() Routine(Three):
+    entry: begin_three()
+    entry is EntryThree(code, first, second, third)
+    product: multiply(code, first, second)
+    sum: add(code, product, third)
+    discard(code, second)
+    discard(code, third)
+    return_to_caller(code, sum)
+
+_weigh: assemble_three('app._weigh', weigh_routine())
+
+Key has
+    _number Word
+
+open(number Word) Key: Key(_number: number)
+
+weigh(key Key, times Word, more Word) Key:
+    key is Key(number: _number)
+    Key(_number: _weigh(number, times, more))
+
+close(key Key) Word:
+    key is Key(number: _number)
+    number
+
+#entry
+start(process Process):
+    key: open(6)
+    process.exit(close(weigh(key, 7, 3)))
+";
+
+/// A program that exits with what a routine of one number, whose steps are `steps`, makes of 6.
+fn one(steps: &str) -> String {
+    let head = &ROUTINE[..ROUTINE.find("weigh_routine()").unwrap()];
+    format!(
+        "{head}routine() Routine(One):
+    entry: begin_one()
+    entry is EntryOne(code, first)
+{steps}
+
+f: assemble_one('app.f', routine())
+
+#entry
+start(process Process): process.exit(f(6))
+"
+    )
+}
+
+#[test]
+fn a_routine_uses_registers_by_what_they_hold() {
+    let all: String = (0..15)
+        .map(|k| format!("    a{k}: load(code, {k})\n"))
+        .chain((0..15).map(|k| match k {
+            0 => "    s0: add(code, first, a0)\n".to_owned(),
+            _ => format!("    s{k}: add(code, s{}, a{k})\n", k - 1),
+        }))
+        .chain((0..15).map(|k| format!("    discard(code, a{k})\n")))
+        .chain(["    return_to_caller(code, s14)".to_owned()])
+        .collect();
+    for (source, status) in [
+        (ROUTINE.to_owned(), 45),
+        (one("    return_to_caller(code, first)"), 6),
+        (
+            one(
+                "    nine: load(code, 9)\n    left: subtract(code, nine, first)\n    discard(code, first)\n    return_to_caller(code, left)",
+            ),
+            3,
+        ),
+        (
+            one(
+                "    again: copy(code, first)\n    square: multiply(code, again, first)\n    discard(code, first)\n    return_to_caller(code, square)",
+            ),
+            36,
+        ),
+        (one(&all), 111),
+    ] {
+        let (program, _directory) = built(&source);
+        let exit = Command::new(&program).status().unwrap().code();
+        assert_eq!(exit, Some(status), "{source}");
+    }
+}
+
+#[test]
+fn a_routine_never_misuses_a_register() {
+    let back = "    return_to_caller(code, sum)";
+    for (from, to, code) in [
+        // Every register is used up, once, and the code is finished once.
+        ("    discard(code, third)\n", "", "source-check-unconsumed"),
+        (
+            "add(code, product, third)",
+            "add(code, first, third)",
+            "source-check-use-after-move",
+        ),
+        (
+            "add(code, product, third)",
+            "add(code, product, first)",
+            "source-check-use-after-move",
+        ),
+        (
+            back,
+            "    done: return_to_caller(code, sum)\n    late: load(code, 1)\n    done",
+            "source-check-use-after-move",
+        ),
+        (back, "    sum", "source-check-type"),
+        // Nothing but the assembler makes a register or a routine.
+        (
+            back,
+            "    return_to_caller(code, Held(number: 0, written: 0, words: 0))",
+            "source-check-privacy",
+        ),
+        (
+            back,
+            "    Routine(words: 1, count: 1)",
+            "source-check-privacy",
+        ),
+        // The type is the routine's, and a `Key` is not its number.
+        ("Routine(Three)", "Routine(One)", "source-check-type"),
+        (
+            "_weigh(number, times, more)",
+            "_weigh(number, times)",
+            "source-check-type",
+        ),
+        (
+            "close(weigh(key, 7, 3))",
+            "_weigh(key, 7, 3)",
+            "source-check-type",
+        ),
+        (
+            "_weigh: ",
+            "raw() (Word) Word: [0xD65F03C0 as Word; 1] as (Word) Word\n\n_weigh: ",
+            "source-check-missing-acceptance",
+        ),
+    ] {
+        refused(&ROUTINE.replacen(from, to, 1), code);
+    }
+}
+
+/// More registers than there are, more instructions than fit, and a register of another routine
+/// are found when the code is worked out.
+#[test]
+fn a_routine_that_cannot_be_assembled_is_refused() {
+    let many: String = (0..16)
+        .map(|k| format!("    a{k}: load(code, {k})\n"))
+        .chain((0..16).map(|k| format!("    discard(code, a{k})\n")))
+        .chain(["    return_to_caller(code, first)".to_owned()])
+        .collect();
+    let long: String = (0..32)
+        .map(|k| format!("    a{k}: load(code, {k})\n    discard(code, a{k})\n"))
+        .chain(["    return_to_caller(code, first)".to_owned()])
+        .collect();
+    // Both hold a number in register 1, written by the first instruction, but not the same one.
+    let mixed = "    other: begin_one()
+    other is EntryOne(theirs: code, x: first)
+    a: load(code, 3)
+    b: load(theirs, 4)
+    discard(code, first)
+    discard(theirs, x)
+    unused: assemble_one('app.unused', return_to_caller(theirs, a))
+    return_to_caller(code, b)";
+    for steps in [&many, &long, mixed] {
+        refused(&one(steps), "reached a `#todo`");
+    }
+}
+
+fn refused(source: &str, code: &str) {
+    assert_ne!(source, ROUTINE);
+    let directory = tempfile::tempdir().unwrap();
+    let output = compile(directory.path(), source);
+    assert!(!output.status.success(), "{source}");
+    let messages = String::from_utf8_lossy(&output.stderr);
+    assert!(messages.contains(code), "{code}\n{source}\n{messages}");
+}
+
 #[test]
 fn a_function_type_leaves_out_the_names_nothing_reads() {
     let main = "\
