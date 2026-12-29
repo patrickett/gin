@@ -1,3 +1,4 @@
+use crate::llvm::{self, LlvmModule, TargetMachine};
 use diagnostic::Diagnostic;
 use diagnostic::code::CodegenCode;
 use melior::{
@@ -9,13 +10,10 @@ use melior::{
     },
     pass,
 };
-use std::cell::OnceCell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
 use strum::Display;
-
-// AArch64 GlobalISel and its fallback disagree on stack slots for byte-array arguments.
 
 /// Build profile for optimization levels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Display)]
@@ -32,31 +30,6 @@ pub(crate) fn codegen_internal(message: impl Into<String>) -> Diagnostic {
     Diagnostic::new(CodegenCode::Internal, message.into())
         .with_help("an internal compiler error occurred")
         .at_span(diagnostic::Span::new(0, 0))
-}
-
-fn run_tool(
-    command: &mut Command,
-    input: Option<&[u8]>,
-    spawn_label: &str,
-    status_message: impl FnOnce(&std::process::Output) -> String,
-    symptoms: &mut Vec<Diagnostic>,
-) -> Option<std::process::Output> {
-    let result = match input {
-        Some(input) => crate::process::run_with_input(command, input),
-        None => command.output(),
-    };
-    let output = match result {
-        Ok(output) => output,
-        Err(error) => {
-            symptoms.push(codegen_internal(format!("{spawn_label}: {error}")));
-            return None;
-        }
-    };
-    if output.status.success() {
-        return Some(output);
-    }
-    symptoms.push(codegen_internal(status_message(&output)));
-    None
 }
 
 impl Profile {
@@ -84,15 +57,13 @@ impl std::str::FromStr for Profile {
 /// A native compiler that owns an MLIR context and manages the compilation pipeline.
 pub struct NativeCompiler {
     context: Context,
-    mlir_translate: OnceCell<PathBuf>,
 }
 
 impl Default for NativeCompiler {
     fn default() -> Self {
-        Self {
-            context: Self::create_context(),
-            mlir_translate: OnceCell::new(),
-        }
+        let context = Self::create_context();
+        llvm::register_translations(&context);
+        Self { context }
     }
 }
 
@@ -117,50 +88,44 @@ fn rename_passthrough(module: &mut Module) {
 }
 
 impl NativeCompiler {
-    pub(crate) fn prepare_mlir_text(
+    /// Lower a module's text to LLVM's own form.
+    pub(crate) fn lower_text(
         &self,
         text: &str,
         profile: Profile,
         fast: bool,
         symptoms: &mut Vec<Diagnostic>,
-    ) -> Option<String> {
-        let Some(module) = Module::parse(&self.context, text) else {
+    ) -> Option<LlvmModule> {
+        let Some(mut module) = Module::parse(&self.context, text) else {
             symptoms.push(codegen_internal(
                 "Failed to parse MLIR text for native emission",
             ));
             return None;
         };
-        self.prepare_module(&module, profile, fast, symptoms)
-    }
-
-    fn prepare_module(
-        &self,
-        module: &Module,
-        profile: Profile,
-        fast: bool,
-        symptoms: &mut Vec<Diagnostic>,
-    ) -> Option<String> {
-        let mut fixed_module = match self.reparse_for_backend(module) {
-            Ok(module) => module,
-            Err(diagnostic) => {
-                symptoms.push(*diagnostic);
-                return None;
-            }
-        };
+        if let Err(diagnostic) = crate::stack::verify_stack_storage(&module) {
+            symptoms.push(diagnostic);
+            return None;
+        }
 
         let optimization_profile =
             compiler_profile::span(compiler_profile::Phase::MlirOptimization);
-        if !self.optimize(&mut fixed_module, profile, fast, symptoms) {
+        if !self.optimize(&mut module, profile, fast, symptoms) {
             return None;
         }
         drop(optimization_profile);
 
         let _lowering_profile = compiler_profile::span(compiler_profile::Phase::LlvmLowering);
-        if !self.lower_to_llvm(&mut fixed_module, symptoms) {
+        if !self.lower_to_llvm(&mut module, symptoms) {
             return None;
         }
-        rename_passthrough(&mut fixed_module);
-        Some(fixed_module.as_operation().to_string())
+        rename_passthrough(&mut module);
+        LlvmModule::translate(&self.context, &module)
+            .map_err(|error| {
+                symptoms.push(codegen_internal(format!(
+                    "Translating to LLVM IR failed: {error}"
+                )));
+            })
+            .ok()
     }
 
     /// Run MLIR optimization passes appropriate for the build profile.
@@ -217,19 +182,6 @@ impl NativeCompiler {
         }
     }
 
-    pub(crate) fn reparse_for_backend<'a>(
-        &'a self,
-        module: &Module,
-    ) -> Result<Module<'a>, Box<Diagnostic>> {
-        crate::stack::verify_stack_storage(module).map_err(Box::new)?;
-        let mlir_text = module.as_operation().to_string();
-        Module::parse(&self.context, &mlir_text).ok_or_else(|| {
-            Box::new(codegen_internal(
-                "Failed to re-parse MLIR module for backend",
-            ))
-        })
-    }
-
     /// An MLIR context that knows the dialects the lowering writes and those they pass through.
     /// Every other dialect would be linked into the compiler and loaded for each context.
     pub fn create_context() -> Context {
@@ -262,7 +214,7 @@ impl NativeCompiler {
     ) -> (bool, Vec<Diagnostic>) {
         assert!(!objects.is_empty(), "linking needs at least one object");
         let mut symptoms = Vec::new();
-        let triple = target.map_or_else(host_triple, str::to_owned);
+        let triple = target.map_or_else(llvm::host_triple, str::to_owned);
         if !darwin(&triple) {
             symptoms.push(codegen_internal(format!(
                 "linking for '{triple}' is not supported: only Darwin targets link today"
@@ -285,20 +237,17 @@ impl NativeCompiler {
             .args(["-dead_strip", "-o"])
             .arg(output)
             .args(objects);
-        let linked = run_tool(
-            &mut command,
-            None,
-            "Failed to run linker 'ld'",
-            |result| {
-                format!(
-                    "Linking failed (exit {}):\n{}",
-                    result.status.code().unwrap_or(-1),
-                    String::from_utf8_lossy(&result.stderr)
-                )
-            },
-            &mut symptoms,
-        );
-        (linked.is_some(), symptoms)
+        let failure = match command.output() {
+            Ok(result) if result.status.success() => return (true, symptoms),
+            Ok(result) => format!(
+                "Linking failed (exit {}):\n{}",
+                result.status.code().unwrap_or(-1),
+                String::from_utf8_lossy(&result.stderr)
+            ),
+            Err(error) => format!("Failed to run linker 'ld': {error}"),
+        };
+        symptoms.push(codegen_internal(failure));
+        (false, symptoms)
     }
 
     /// Where the Darwin SDK is, asked of `xcrun` once: libSystem is found inside it.
@@ -318,176 +267,38 @@ impl NativeCompiler {
         }
         sdk.as_deref()
     }
-
-    /// Find an LLVM/MLIR tool on PATH or in common Homebrew locations.
-    pub(crate) fn find_tool(name: &str, symptoms: &mut Vec<Diagnostic>) -> Option<PathBuf> {
-        // Looked up, not run: starting one of these tools takes longer than its work on a module.
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let homebrew = ["/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin"];
-        let found = std::env::split_paths(&path)
-            .chain(homebrew.map(PathBuf::from))
-            .map(|directory| directory.join(name))
-            .find(|tool| is_executable(tool));
-        if let Some(tool) = found {
-            return Some(tool);
-        }
-
-        symptoms.push(codegen_internal(format!(
-            "'{name}' not found. Install LLVM or add it to PATH."
-        )));
-        None
-    }
-
-    /// Translate LLVM-dialect MLIR text to LLVM IR using `mlir-translate`.
-    pub(crate) fn mlir_to_llvm_ir(
-        &self,
-        mlir_text: &str,
-        split_marker: Option<&str>,
-        symptoms: &mut Vec<Diagnostic>,
-    ) -> Option<String> {
-        let mlir_translate = match self.mlir_translate.get() {
-            Some(tool) => tool,
-            None => {
-                let tool = Self::find_tool("mlir-translate", symptoms)?;
-                self.mlir_translate.get_or_init(|| tool)
-            }
-        };
-
-        let mut cmd = Command::new(mlir_translate);
-        cmd.arg("--mlir-to-llvmir");
-        if let Some(marker) = split_marker {
-            cmd.arg(format!("--split-input-file={marker}"));
-            cmd.arg(format!("--output-split-marker={marker}"));
-        }
-        let output = run_tool(
-            &mut cmd,
-            Some(mlir_text.as_bytes()),
-            "mlir-translate failed",
-            |output| {
-                format!(
-                    "mlir-translate failed (exit {}):\n{}",
-                    output.status.code().unwrap_or(-1),
-                    String::from_utf8_lossy(&output.stderr)
-                )
-            },
-            symptoms,
-        )?;
-
-        match String::from_utf8(output.stdout) {
-            Ok(s) => Some(s),
-            Err(e) => {
-                symptoms.push(codegen_internal(format!(
-                    "mlir-translate output is not UTF-8: {e}"
-                )));
-                None
-            }
-        }
-    }
-
-    /// Compile LLVM IR text to an object file: `opt` optimizes it, unless optimizing is off, and
-    /// `llc` makes machine code of it.
-    pub(crate) fn compile_llvm_ir_to_object(
-        llvm_ir: &str,
-        obj_path: &Path,
-        profile: Profile,
-        fast: bool,
-        target: Option<&str>,
-        symptoms: &mut Vec<Diagnostic>,
-    ) -> bool {
-        static OPT: OnceLock<Option<PathBuf>> = OnceLock::new();
-        static LLC: OnceLock<Option<PathBuf>> = OnceLock::new();
-        let mut tool = |cell: &'static OnceLock<Option<PathBuf>>, name: &str| {
-            let found = cell.get_or_init(|| Self::find_tool(name, &mut Vec::new()));
-            if found.is_none() {
-                Self::find_tool(name, symptoms);
-            }
-            found.as_deref()
-        };
-        let optimize = !fast && profile == Profile::Release;
-        let (Some(opt), Some(llc)) = (tool(&OPT, "opt"), tool(&LLC, "llc")) else {
-            return false;
-        };
-        let target = target.map(|target| object_triple(target, default_triple(llc)));
-        let failed = |stage: &'static str| {
-            move |result: &std::process::Output| {
-                format!(
-                    "{stage} for {} failed (exit {}):\n{}",
-                    obj_path.display(),
-                    result.status.code().unwrap_or(-1),
-                    String::from_utf8_lossy(&result.stderr)
-                )
-            }
-        };
-        let optimized;
-        let input = if optimize {
-            let mut command = Command::new(opt);
-            command.args(["-passes=default<O2>", "-o", "-"]);
-            if let Some(triple) = &target {
-                command.arg(format!("-mtriple={triple}"));
-            }
-            let Some(output) = run_tool(
-                &mut command,
-                Some(llvm_ir.as_bytes()),
-                "Failed to run 'opt'",
-                failed("Optimizing LLVM IR"),
-                symptoms,
-            ) else {
-                return false;
-            };
-            optimized = output.stdout;
-            optimized.as_slice()
-        } else {
-            llvm_ir.as_bytes()
-        };
-        let mut command = Command::new(llc);
-        command
-            .arg(if optimize { "-O2" } else { "-O0" })
-            .args(["--global-isel=false", "--expand-div-rem-bits=64"])
-            .args(["-filetype=obj", "-o"])
-            .arg(obj_path);
-        if let Some(triple) = &target {
-            command.arg(format!("-mtriple={triple}"));
-        }
-        run_tool(
-            &mut command,
-            Some(input),
-            "Failed to run 'llc'",
-            failed("Compiling LLVM IR"),
-            symptoms,
-        )
-        .is_some()
-    }
 }
 
-fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    path.metadata()
-        .is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
+/// Make an object file of `module`, optimized first unless optimizing is off.
+pub(crate) fn write_object(
+    mut module: LlvmModule,
+    path: &Path,
+    profile: Profile,
+    fast: bool,
+    target: Option<&str>,
+) -> Result<(), Diagnostic> {
+    let profile = if fast { Profile::Debug } else { profile };
+    let host = llvm::host_triple();
+    let triple = target.map_or_else(|| host.clone(), |target| object_triple(target, &host));
+    let compile = || {
+        let machine = TargetMachine::new(&triple, profile)?;
+        if profile == Profile::Release {
+            module.optimize(&machine)?;
+        }
+        module.write_object(&machine, path)
+    };
+    compile()
+        .map_err(|error| codegen_internal(format!("Compiling {} failed: {error}", path.display())))
 }
 
-/// What `llc` compiles for when it is given no target: this machine, with the version of the
-/// operating system it runs.
-fn default_triple(llc: &Path) -> Option<&'static str> {
-    static DEFAULT: OnceLock<Option<String>> = OnceLock::new();
-    DEFAULT
-        .get_or_init(|| {
-            let output = Command::new(llc).arg("--version").output().ok()?;
-            String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .find_map(|line| line.trim().strip_prefix("Default target: "))
-                .map(str::to_owned)
-        })
-        .as_deref()
-}
-
-/// The triple `llc` is given for `target`. A target on the operating system this machine runs
-/// that names no version of it is compiled for the version this machine runs, as a build for
-/// this machine is: the linker reads the platform from the object, and `llc` writes one only
-/// for a system whose version it knows.
-fn object_triple(target: &str, default: Option<&str>) -> String {
+/// The triple compiled for when `target` is asked for and this machine is `host`. A target on the
+/// operating system this machine runs that names no version of it is compiled for the version
+/// this machine runs, as a build for this machine is: the linker reads the platform from the
+/// object, and LLVM writes one only for a system whose version it knows.
+fn object_triple(target: &str, host: &str) -> String {
     let versioned = || {
         let (architecture, system) = target.split_once('-')?;
-        let (_, running) = default?.split_once('-')?;
+        let (_, running) = host.split_once('-')?;
         let version = running.strip_prefix(system)?;
         let known = version.starts_with(|first: char| first.is_ascii_digit())
             && version
@@ -503,21 +314,13 @@ fn darwin(triple: &str) -> bool {
     triple.split('-').nth(1) == Some("apple")
 }
 
-fn host_triple() -> String {
-    let arch = std::env::consts::ARCH;
-    match std::env::consts::OS {
-        "macos" => format!("{arch}-apple-darwin"),
-        os => format!("{arch}-unknown-{os}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_target_on_this_machines_system_takes_the_version_it_runs() {
-        let mac = Some("arm64-apple-darwin27.2.0");
+        let mac = "arm64-apple-darwin27.2.0";
         assert_eq!(
             object_triple("x86_64-apple-darwin", mac),
             "x86_64-apple-darwin27.2.0"
@@ -526,16 +329,11 @@ mod tests {
         for other in ["x86_64-apple-macosx11.0.0", "x86_64-unknown-linux-gnu"] {
             assert_eq!(object_triple(other, mac), other);
         }
-        // A system `llc` knows no version of gives none, and neither does an `llc` that does not
-        // say what it compiles for.
-        let linux = Some("x86_64-unknown-linux-gnu");
+        // A system that names no version gives none.
+        let linux = "x86_64-unknown-linux-gnu";
         assert_eq!(
             object_triple("aarch64-unknown-linux-gnu", linux),
             "aarch64-unknown-linux-gnu"
-        );
-        assert_eq!(
-            object_triple("x86_64-apple-darwin", None),
-            "x86_64-apple-darwin"
         );
     }
 
@@ -548,13 +346,10 @@ mod tests {
   }
 }";
         let mut symptoms = Vec::new();
-        let lowered = compiler
-            .prepare_mlir_text(module, Profile::Debug, false, &mut symptoms)
-            .unwrap_or_else(|| panic!("{symptoms:?}"));
-        assert!(!lowered.contains("llvm.passthrough"), "{lowered}");
         let ir = compiler
-            .mlir_to_llvm_ir(&lowered, None, &mut symptoms)
-            .unwrap_or_else(|| panic!("{symptoms:?}"));
+            .lower_text(module, Profile::Debug, false, &mut symptoms)
+            .unwrap_or_else(|| panic!("{symptoms:?}"))
+            .text();
         let attributes = ir
             .lines()
             .find(|line| line.starts_with("attributes #"))

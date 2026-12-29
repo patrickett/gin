@@ -1,11 +1,13 @@
-use crate::emit::codegen_internal;
+use crate::emit::{codegen_internal, write_object};
+use crate::llvm::LlvmModule;
 use crate::{NativeCompiler, Profile};
 use diagnostic::Diagnostic;
 use std::path::Path;
 
 const MODULES_PER_BATCH_MAX: usize = 32;
 const COMPILER_WORKERS_MAX: usize = 4;
-const SPLIT_MARKER: &str = "// gin-native-module-boundary";
+/// LLVM's passes recurse over a function, so a worker gets more than a thread has by default.
+const WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
 
 impl NativeCompiler {
     pub fn native_from_mlir_texts(
@@ -24,109 +26,76 @@ impl NativeCompiler {
             return (false, symptoms);
         }
         for batch in modules.chunks(MODULES_PER_BATCH_MAX) {
-            let prepared: Option<Vec<_>> = batch
+            let lowered: Option<Vec<_>> = batch
                 .iter()
-                .map(|(text, _)| self.prepare_mlir_text(text, profile, fast, &mut symptoms))
+                .map(|(text, _)| self.lower_text(text, profile, fast, &mut symptoms))
                 .collect();
-            let Some(prepared) = prepared else {
+            let Some(lowered) = lowered else {
                 return (false, symptoms);
             };
-            let Some(translated) = self.translate_batch(&prepared, &mut symptoms) else {
-                return (false, symptoms);
-            };
-            if !compile_batch(&translated, batch, profile, fast, target, &mut symptoms) {
+            if !compile_batch(lowered, batch, profile, fast, target, &mut symptoms) {
                 return (false, symptoms);
             }
         }
         (true, symptoms)
     }
-
-    fn translate_batch(
-        &self,
-        modules: &[String],
-        symptoms: &mut Vec<Diagnostic>,
-    ) -> Option<Vec<String>> {
-        assert!(!modules.is_empty());
-        assert!(modules.len() <= MODULES_PER_BATCH_MAX);
-        let _profile = compiler_profile::span(compiler_profile::Phase::LlvmLowering);
-        if modules.len() == 1 || modules.iter().any(|text| text.contains(SPLIT_MARKER)) {
-            return modules
-                .iter()
-                .map(|text| self.mlir_to_llvm_ir(text, None, symptoms))
-                .collect();
-        }
-        let separator = format!("\n{SPLIT_MARKER}\n");
-        let input = modules.join(&separator);
-        let output = self.mlir_to_llvm_ir(&input, Some(SPLIT_MARKER), symptoms)?;
-        let translated: Vec<_> = output.split(&separator).map(str::to_owned).collect();
-        if translated.len() != modules.len() {
-            symptoms.push(codegen_internal(format!(
-                "mlir-translate returned {} modules for {} inputs",
-                translated.len(),
-                modules.len()
-            )));
-            return None;
-        }
-        Some(translated)
-    }
 }
 
+/// Each worker takes every `workers`th module.
 fn compile_batch(
-    translated: &[String],
+    lowered: Vec<LlvmModule>,
     modules: &[(&str, &Path)],
     profile: Profile,
     fast: bool,
     target: Option<&str>,
     symptoms: &mut Vec<Diagnostic>,
 ) -> bool {
-    assert_eq!(translated.len(), modules.len());
+    assert_eq!(lowered.len(), modules.len());
     assert!(modules.len() <= MODULES_PER_BATCH_MAX);
     let workers = std::thread::available_parallelism()
         .map_or(1, usize::from)
         .min(COMPILER_WORKERS_MAX)
         .min(modules.len());
+    let mut shares: Vec<Vec<_>> = (0..workers).map(|_| Vec::new()).collect();
+    for (index, module) in lowered.into_iter().enumerate() {
+        shares[index % workers].push((index, module));
+    }
     let context = compiler_profile::Context::current();
-    let results = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..workers)
-            .map(|worker| {
+    let mut failures: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = shares
+            .into_iter()
+            .map(|share| {
                 let context = context.clone();
-                scope.spawn(move || {
+                let worker = std::thread::Builder::new().stack_size(WORKER_STACK_BYTES);
+                let compile = move || {
                     let _context = context.as_ref().map(compiler_profile::Context::enter);
-                    (worker..modules.len())
-                        .step_by(workers)
-                        .map(|index| {
+                    share
+                        .into_iter()
+                        .filter_map(|(index, module)| {
                             let _profile =
                                 compiler_profile::span(compiler_profile::Phase::ObjectEmission);
-                            let mut symptoms = Vec::new();
-                            let emitted = NativeCompiler::compile_llvm_ir_to_object(
-                                &translated[index],
-                                modules[index].1,
-                                profile,
-                                fast,
-                                target,
-                                &mut symptoms,
-                            );
-                            (index, emitted, symptoms)
+                            write_object(module, modules[index].1, profile, fast, target)
+                                .err()
+                                .map(|failure| (index, failure))
                         })
                         .collect::<Vec<_>>()
-                })
+                };
+                worker
+                    .spawn_scoped(scope, compile)
+                    .expect("a compiler worker starts")
             })
             .collect();
-        let mut results: Vec<_> = handles
+        handles
             .into_iter()
             .flat_map(|handle| {
                 handle
                     .join()
                     .expect("object compiler worker must not panic")
             })
-            .collect();
-        results.sort_by_key(|(index, _, _)| *index);
-        results
+            .collect()
     });
-    let mut emitted = true;
-    for (_, success, diagnostics) in results {
-        emitted &= success;
-        symptoms.extend(diagnostics);
-    }
+    failures.sort_by_key(|(index, _)| *index);
+    let emitted = failures.is_empty();
+    symptoms.extend(failures.into_iter().map(|(_, failure)| failure));
     emitted
 }

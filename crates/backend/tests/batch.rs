@@ -89,35 +89,6 @@ fn modules_keep_private_symbols_and_cross_module_calls() {
 }
 
 #[test]
-fn a_literal_containing_the_split_marker_is_preserved() {
-    let directory = tempfile::tempdir().unwrap();
-    let marker = "// gin-native-module-boundary";
-    let text = format!(
-        "module {{
-        llvm.mlir.global private constant @text(\"{marker}\") : !llvm.array<{} x i8>
-    }}",
-        marker.len()
-    );
-    let data = directory.path().join("data.o");
-    let main = directory.path().join("main.o");
-    let compiler = NativeCompiler::default();
-    let (emitted, diagnostics) = compiler.native_from_mlir_texts(
-        &[(&text, &data), (main_module(), &main)],
-        Profile::Debug,
-        false,
-        None,
-    );
-    assert!(emitted, "{diagnostics:?}");
-    let bytes = std::fs::read(&data).unwrap();
-    assert!(
-        bytes
-            .windows(marker.len())
-            .any(|bytes| bytes == marker.as_bytes())
-    );
-    assert_runs(&[&data, &main], directory.path());
-}
-
-#[test]
 fn compiler_failures_are_collected_in_module_order() {
     let directory = tempfile::tempdir().unwrap();
     let first = directory.path().join("missing-first/first.o");
@@ -176,4 +147,37 @@ fn duplicate_output_paths_are_rejected_before_compilation() {
     assert!(!emitted);
     assert!(format!("{diagnostics:?}").contains("object output paths must be distinct"));
     assert!(!path.exists());
+}
+
+#[test]
+fn a_target_without_a_code_generator_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("one.o");
+    let (emitted, diagnostics) = NativeCompiler::default().native_from_mlir_texts(
+        &[(status_module(), &path)],
+        Profile::Debug,
+        false,
+        Some("riscv64-unknown-none"),
+    );
+    assert!(!emitted);
+    assert!(format!("{diagnostics:?}").contains("riscv64-unknown-none"));
+    assert!(!path.exists());
+}
+
+/// What LLVM cannot take is a failure to report, not the end of the process.
+#[test]
+fn a_module_llvm_refuses_is_reported() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("one.o");
+    let (emitted, diagnostics) = NativeCompiler::default().native_from_mlir_texts(
+        &[(
+            "module { llvm.func @f() attributes { passthrough = [\"no_such_attribute\", [\"align\"]] } { llvm.return } }",
+            &path,
+        )],
+        Profile::Debug,
+        false,
+        None,
+    );
+    assert!(!emitted);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
 }

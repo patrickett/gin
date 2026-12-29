@@ -36,49 +36,42 @@ fn write_package(root: &Path, modules: usize, functions_per_module: usize) {
     .unwrap();
 }
 
+/// Whatever LLVM the machine has is not asked: its version need not be the one `ginc` is built on.
 #[test]
-fn modules_share_bounded_translator_batches() {
-    let found = Command::new("sh")
-        .args(["-c", "command -v mlir-translate"])
-        .output()
-        .unwrap();
-    assert!(found.status.success(), "{found:?}");
-    let translator = String::from_utf8(found.stdout).unwrap();
+fn a_build_runs_no_llvm_tools() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     write_package(root, 50, 1);
     let bin = root.join("bin");
     std::fs::create_dir(&bin).unwrap();
-    let wrapper = bin.join("mlir-translate");
-    std::fs::write(
-        &wrapper,
-        "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$GIN_TOOL_LOG\"\n\
-         exec \"$GIN_REAL_TRANSLATOR\" \"$@\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let log = root.join("tools.log");
+    for tool in ["mlir-translate", "opt", "llc"] {
+        let wrapper = bin.join(tool);
+        std::fs::write(
+            &wrapper,
+            "#!/bin/sh\nprintf '%s\\n' \"$0\" >> \"$GIN_TOOL_LOG\"\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let path = std::env::join_paths(
         std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
     .unwrap();
-    let log = root.join("translator.log");
-    let executable = root.join("program");
-    let compilation = Command::new(env!("CARGO_BIN_EXE_ginc"))
-        .env("PATH", path)
-        .env("GIN_TOOL_LOG", &log)
-        .env("GIN_REAL_TRANSLATOR", translator.trim())
-        .args(["--emit", "exe", "--quiet", "--output"])
-        .arg(&executable)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(compilation.status.success(), "{compilation:?}");
-    assert_eq!(Command::new(executable).status().unwrap().code(), Some(23));
-    let calls = std::fs::read_to_string(log).unwrap();
-    assert_eq!(
-        calls.lines().collect::<Vec<_>>(),
-        ["--mlir-to-llvmir", "--mlir-to-llvmir"]
-    );
+    for profile in ["debug", "release"] {
+        let executable = root.join(profile);
+        let compilation = Command::new(env!("CARGO_BIN_EXE_ginc"))
+            .env("PATH", &path)
+            .env("GIN_TOOL_LOG", &log)
+            .args(["--emit", "exe", "--quiet", "--profile", profile, "--output"])
+            .arg(&executable)
+            .arg(root)
+            .output()
+            .unwrap();
+        assert!(compilation.status.success(), "{compilation:?}");
+        assert_eq!(Command::new(executable).status().unwrap().code(), Some(23));
+    }
+    assert!(!log.exists(), "{:?}", std::fs::read_to_string(log));
 }
 
 #[test]
