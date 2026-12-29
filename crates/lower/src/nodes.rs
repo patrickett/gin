@@ -228,9 +228,11 @@ impl Context<'_> {
                             Some(self.out_of_register(&name, &expr.ty, &format!("tn{id}"), ops));
                         continue;
                     }
-                    if operands.iter().all(|ty| fits_wide(ty))
-                        && fits_wide(&expr.ty)
-                        && (is_wide(&expr.ty) || operands.iter().any(|ty| is_wide(ty)))
+                    // No one reading of a 64-bit register holds every number here, though each may
+                    // fit one by itself (a `U64` and a number that may be negative).
+                    let together = [operands[0], operands[1], &expr.ty];
+                    if together.iter().all(|ty| fits_wide(ty))
+                        && !together.iter().all(|ty| fits_i64(ty))
                     {
                         let operation = match operator {
                             CheckedArithmetic::Add => "arith.addi",
@@ -307,7 +309,6 @@ impl Context<'_> {
                     // Worked in a width that holds both operands and the result: as they are
                     // held when only the low bits matter, else read as signed. A shift by as
                     // much as that width or more is worked in the whole register.
-                    let together = [operands[0], operands[1], &expr.ty];
                     let mut width = match modular_operation(*operator) {
                         Some(_) => together
                             .iter()
