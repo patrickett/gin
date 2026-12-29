@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::Command;
 
 const PRELUDE: &str = "\
-core.memory use Address, Apart, Carved, Empty, Full, Joined, Region, Room, Span, Taken, carve, dissolve, fill, join, region, release, take
+core.memory use Address, Apart, Carved, Empty, Full, Joined, Region, Room, Span, Taken, carve, dissolve, fill, join, release, take
 core.os.memory use Lease, Reserved, Returned, give_back, leak, reserve
 
 #unrestricted
@@ -208,14 +208,6 @@ fn a_region_and_a_slot_are_not_built_from_a_number_outside_the_library() {
     refused(
         "put(value Token) Full(Token): fill(Token, 12345, value)\n",
         "source-check-type",
-    );
-}
-
-#[test]
-fn a_region_must_be_proved_to_end_inside_the_address_space() {
-    refused(
-        "#unchecked\nany(address Address, length Address) Region: region(address, length)\n",
-        "source-check-unproved",
     );
 }
 

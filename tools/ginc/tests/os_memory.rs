@@ -180,3 +180,27 @@ fn a_region_keeps_its_bytes_while_they_are_lent_and_is_given_back() {
         refused(&format!("{start}{rest}"), code);
     }
 }
+
+/// The region is as long as was asked for, or empty when the operating system gave nothing.
+#[test]
+fn a_region_is_only_what_the_system_granted() {
+    let main = "\
+longer(bytes in 0 to 18446744073709551615) in 0 to 1:
+    reserve(bytes) is Reserved(lease, memory)
+    long: when memory.length = bytes then 1 else 0
+    kept: finish(lease, memory)
+    when kept = 0 then long else 0
+
+#entry
+start() in 0 to 255: longer(16384) * 4 + longer(0) * 2 + longer(18446744073709551615)
+";
+    assert_eq!(runs(main), Some(6));
+}
+
+#[test]
+fn a_grant_is_not_made_up() {
+    refused(
+        "core.memory use Granted, accept\n\n#entry\nstart() in 0 to 255:\n    span: dissolve(accept(Granted(address: 4096), 16))\n    0\n",
+        "source-check-privacy",
+    );
+}

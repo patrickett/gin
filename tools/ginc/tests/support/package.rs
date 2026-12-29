@@ -106,7 +106,7 @@ fn entered(source: &str) -> (String, bool) {
     };
     let newline = if after.ends_with('\n') { "" } else { "\n" };
     let main = format!(
-        "core.os.darwin use Process\n{before}{after}{newline}\n#entry\nenter():\n    process := Process.begin()\n{input}    process.exit({call})\n"
+        "core.os.darwin use Process\n{before}{after}{newline}\n#entry\nenter(process Process):\n{input}    process.exit({call})\n"
     );
     (main, !input.is_empty())
 }

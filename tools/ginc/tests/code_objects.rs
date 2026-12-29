@@ -65,21 +65,26 @@ fn imports(program: &Path) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-/// A program that writes `length` bytes of an array to `file` and exits with what `field` of the
-/// answer holds.
-fn program(file: u32, length: u32, field: &str) -> String {
-    format!(
-        "\
-core.os.darwin use Process, write
+/// Writes to its standard output through a file of its own, and exits with how many bytes went, or
+/// with the error number when it has no output.
+const WRITES: &str = "\
+core.os.arm64 use Word
+core.os.darwin use File, Opened, Process, duplicate, write
+
+say(file File) Word:
+    written: write(file, 'hello\\n', 6)
+    closed: file.close
+    written.value
+
+none(number Word) Word: number + 100
 
 #entry
-start():
-    process := Process.begin()
-    written: write({file}, 'hello', {length})
-    process.exit(written.{field} % 256)
-"
-    )
-}
+start(process Process):
+    status: when duplicate(1) is
+        .Open(file) then say(file)
+        .Failed(number) then none(number)
+    process.exit(status)
+";
 
 #[test]
 fn a_function_of_libsystem_is_called_through_an_object_that_gin_built() {
@@ -124,16 +129,12 @@ core.os.darwin use Process
 seven: function('app.seven', [move_wide(x0, 7), return_to_caller()]) as () Word
 
 #entry
-start():
-    process := Process.begin()
+start(process Process):
     process.exit(seven())
 ";
     let (program, _directory) = built(main);
     assert_eq!(Command::new(&program).status().unwrap().code(), Some(7));
-    assert_eq!(
-        imports(&program),
-        "__NSGetArgc\n__NSGetArgv\n__NSGetEnviron\n_exit\n"
-    );
+    assert_eq!(imports(&program), "_exit\n");
 }
 
 #[test]
@@ -152,8 +153,7 @@ body() [Instruction; 16384]:
 seven: function('app.seven', body()) as () Word
 
 #entry
-start():
-    process := Process.begin()
+start(process Process):
     process.exit(seven())
 ";
     let (program, _directory) = built(main);
@@ -237,9 +237,10 @@ start() in 0 to 255: put(1, 0) % 256
 
 #[test]
 fn only_the_code_a_program_calls_is_linked() {
-    let (output, mlir) = build(&program(1, 0, "value"));
-    assert_eq!(output.status.code(), Some(0), "{mlir}");
-    let (program, _directory) = built(&program(1, 0, "value"));
+    let (output, mlir) = build(WRITES);
+    assert_eq!(output.stdout, b"hello\n");
+    assert_eq!(output.status.code(), Some(6), "{mlir}");
+    let (program, _directory) = built(WRITES);
     let imports = imports(&program);
     assert!(imports.contains("_write\n"), "{imports}");
     assert!(imports.contains("_exit\n"), "{imports}");
@@ -247,7 +248,7 @@ fn only_the_code_a_program_calls_is_linked() {
     let symbols = Command::new("nm").arg(&program).output().unwrap();
     let symbols = String::from_utf8_lossy(&symbols.stdout);
     assert!(!symbols.contains("core.os.macho."), "{symbols}");
-    assert!(!symbols.contains("libsystem_map"), "{symbols}");
+    assert!(!symbols.contains("os.memory._map"), "{symbols}");
 }
 
 /// `read` writes into an array the program owns, through its address: the array is where it was
@@ -266,8 +267,7 @@ Byte is in 0 to 255
 read: import('app.read', 'read', '-lSystem') as (file Word, buffer mut [Byte; 4], length Word) Word
 
 #entry
-start():
-    process := Process.begin()
+start(process Process):
     buffer: [0 as Byte; 4]
     got: read(0, buffer, 4)
     status: when buffer.[2] = 67 then got else 200
@@ -300,12 +300,58 @@ bump: import('app.bump', 'read', '-lSystem') as (file mut Word) Word
 
 #[test]
 fn a_failure_answers_the_error_number_libsystem_left() {
-    let (output, _) = build(&program(99, 0, "failed"));
-    assert_eq!(output.status.code(), Some(1));
-    let (output, _) = build(&program(99, 0, "value"));
-    assert_eq!(output.status.code(), Some(9), "EBADF");
-    let (output, _) = build(&program(1, 0, "failed"));
-    assert_eq!(output.status.code(), Some(0));
+    let (program, _directory) = built(WRITES);
+    let status = Command::new("sh")
+        .args(["-c", "exec \"$0\" >&-"])
+        .arg(&program)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(109), "EBADF");
+}
+
+/// What the operating system gives has one owner, and only marked code makes one.
+#[test]
+fn what_the_system_gives_is_not_forged_dropped_or_used_twice() {
+    let file = "core.os.darwin use File, Process, seek\n";
+    let memory = "core.memory use Region, dissolve\n";
+    for (source, code) in [
+        (
+            format!("{file}forge() File: File(number: 1)\n"),
+            "source-check-privacy",
+        ),
+        (
+            format!("{file}forge() Process: Process(count: 0, arguments: 0, environment: 0)\n"),
+            "source-check-privacy",
+        ),
+        (
+            format!("{memory}forge() Region: Region(address: 4096, length: 8)\n"),
+            "source-check-privacy",
+        ),
+        (
+            "core.os.darwin use _exit\nleave(): _exit(0)\n".to_owned(),
+            "source-check-unknown-name",
+        ),
+        (
+            "core.memory use region\n".to_owned(),
+            "source-check-unknown-name",
+        ),
+        (
+            format!("{file}lose(file File) in 0 to 1: 0\n"),
+            "source-check-unconsumed",
+        ),
+        (
+            format!(
+                "{file}again(file File) in 0 to 1:\n    first: file.close\n    second: file.close\n    0\n"
+            ),
+            "source-check-use-after-move",
+        ),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let output = compile(directory.path(), &source);
+        assert!(!output.status.success(), "{source}");
+        let messages = String::from_utf8_lossy(&output.stderr);
+        assert!(messages.contains(code), "{source}\n{messages}");
+    }
 }
 
 #[test]
@@ -313,16 +359,35 @@ fn the_system_reads_and_writes_only_arrays_the_program_lends() {
     let echo = |length: u32| {
         format!(
             "\
-core.os.darwin use Process, read, write
+core.os.arm64 use Word
+core.os.darwin use File, Opened, Process, duplicate, read, write
 core.os.macho use Byte
 
-#entry
-start():
-    process := Process.begin()
+echo(input File, output File) Word:
     buffer: [0 as Byte; 8]
-    got: read(0, buffer, {length})
-    sent: write(1, buffer, 4)
-    process.exit(got.value % 10 * 10 + sent.value % 10)
+    got: read(input, buffer, {length})
+    sent: write(output, buffer, 4)
+    first: input.close
+    second: output.close
+    got.value % 10 * 10 + sent.value % 10
+
+lost(file File) Word:
+    closed: file.close
+    100
+
+none(number Word) Word: number + 100
+
+from(input File) Word:
+    when duplicate(1) is
+        .Open(output) then echo(input, output)
+        .Failed(number) then lost(input)
+
+#entry
+start(process Process):
+    status: when duplicate(0) is
+        .Open(input) then from(input)
+        .Failed(number) then none(number)
+    process.exit(status)
 "
         )
     };
@@ -338,7 +403,7 @@ start():
     assert_eq!(output.status.code(), Some(44));
     assert_eq!(output.stdout, b"ABCD");
 
-    let number = echo(8).replace("read(0, buffer, 8)", "read(0, 4096, 8)");
+    let number = echo(8).replace("read(input, buffer, 8)", "read(input, 4096, 8)");
     for (main, refusal) in [
         (echo(9), "source-check-unproved"),
         (number, "source-check-type"),
@@ -359,8 +424,7 @@ fn a_program_ends_the_process_it_begins() {
 core.os.darwin use Process
 
 #entry
-start():
-    process := Process.begin()
+start(process Process):
     count: process.count
     process.exit(count * 10)
 ";
@@ -371,8 +435,7 @@ start():
 core.os.darwin use Process
 
 #entry
-start():
-    process := Process.begin()
+start(process Process):
     count: process.count
     count
 ";
@@ -400,8 +463,7 @@ put: import('app.put', 'write', '-lSystem')
     as (n in 1 to 255, file Word, text ref [Byte; n], length Word where <= n) Word
 
 #entry
-start():
-    process := Process.begin()
+start(process Process):
     first: put(1, 'one\\n', 4)
     second: put(1, 'three\\n', 6)
     process.exit((first % 100) + (second % 100))

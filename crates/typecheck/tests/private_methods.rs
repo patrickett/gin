@@ -65,3 +65,21 @@ fn a_private_method_is_marked_in_the_published_signature() {
     assert!(find("Counter._bumped").private);
     assert!(!find("Counter.public").private);
 }
+
+const SECRET: &str = "_secret() in 0 to 9: 3\nshown() in 0 to 9: _secret()\n";
+
+#[test]
+fn a_private_function_is_not_callable_from_an_importer() {
+    let library = check("case.lib", SECRET, &[]).expect("the library checks");
+    for client in [
+        "case.lib use _secret\nread() in 0 to 9: _secret()\n",
+        "read() in 0 to 9: case.lib._secret()\n",
+    ] {
+        assert!(
+            check("case.client", client, &[&library]).is_err(),
+            "{client}"
+        );
+    }
+    let client = "case.lib use shown\nread() in 0 to 9: shown()\n";
+    assert!(check("case.client", client, &[&library]).is_ok());
+}

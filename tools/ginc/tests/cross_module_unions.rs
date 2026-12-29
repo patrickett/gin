@@ -14,15 +14,22 @@ fn write(root: &Path, path: &str, text: &str) {
 /// Appended to each app: `run(n)` for the `n` its input's size names, one byte of the answer at
 /// a time, the low one for a size below 10.
 const DRIVER: &str = "
-core.os.darwin use exit, seek
+core.os.arm64 use Word
+core.os.darwin use File, Opened, Process, duplicate, seek
+
+size(input File) Word:
+    end: seek(input, 0, 2)
+    closed: input.close
+    end.value
 
 #entry
-start() in 0 to 255:
-    end: seek(0, 0, 2)
-    asked: end.value
+start(process Process):
+    asked: when duplicate(0) is
+        .Open(input) then size(input)
+        .Failed(number) then number
     value: run(asked % 10)
-    when asked < 10 then exit(value % 256) else exit(value / 256)
-    0
+    status: when asked < 10 then value % 256 else value / 256
+    process.exit(status)
 ";
 
 /// `app.run(n)` for each `n` in `0..10`, with `library` as module `lib.util`.

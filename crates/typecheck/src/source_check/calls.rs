@@ -233,7 +233,7 @@ impl<'a> Checker<'a> {
             provided_by: None,
             code,
             infix: self.proof.infix,
-            private: self.proof.receiver.is_some() && binding.is_private(),
+            private: binding.is_private(),
             name,
             span: binding.name.span_id,
             parameters,

@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 const MAIN: &str = "\
-core.os.darwin use exit
+core.os.darwin use Process
 
 #unrestricted
 Byte is in 0 to 255
@@ -18,12 +18,10 @@ filled(value Byte) [Byte; 600]: [value; 600]
 spread(a in 0 to 1099511627775, b in 0 to 1099511627775) in 0 to 255: a * b / 1000037 % 256
 
 #entry
-start() in 0 to 255:
+start(process Process):
     table: filled(9)
-    when table.[0] = 9 and table.[599] = 9
-        then exit(spread(1099511627775, 1000003))
-        else exit(1)
-    0
+    status: when table.[0] = 9 and table.[599] = 9 then spread(1099511627775, 1000003) else 1
+    process.exit(status)
 ";
 
 fn build(profile: &str) -> (tempfile::TempDir, std::process::Output) {
@@ -66,7 +64,7 @@ fn a_program_imports_only_what_it_calls_and_runs() {
         );
         let symbols = Command::new("nm").arg(&program).output().unwrap();
         let symbols = String::from_utf8_lossy(&symbols.stdout);
-        assert!(symbols.contains("core.os.darwin.exit"), "{symbols}");
+        assert!(symbols.contains("core.os.darwin._exit"), "{symbols}");
         assert!(!symbols.contains("core.os.arm64."), "{profile}: {symbols}");
         assert!(!symbols.contains("core.os.macho."), "{profile}: {symbols}");
         let status = Command::new(&program).status().unwrap();

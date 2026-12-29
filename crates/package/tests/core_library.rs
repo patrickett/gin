@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use package::{GraphLimits, Package, PackageError};
-use typecheck::{Limits, SourceCheckError};
+use typecheck::SourceCheckError;
 
 fn core() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core")
@@ -24,12 +24,7 @@ fn copy(from: &Path, to: &Path) {
 
 fn check_all(root: &Path) -> Result<package::CheckedPackage, PackageError> {
     let package = Package::open(root).expect("core manifest opens");
-    let limits = Limits {
-        target: package.target_triple(),
-        // `core.os.macho` needs 117,200, just over the default.
-        work_max: 120_000,
-        ..Limits::default()
-    };
+    let limits = package::package_limits(package.target_triple());
     package.check_all(GraphLimits::default(), limits)
 }
 
