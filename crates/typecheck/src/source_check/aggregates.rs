@@ -1283,7 +1283,7 @@ impl<'a> Checker<'a> {
             }
         }
         self.mark_borrowed_children(id, &children);
-        self.set_input_extents(id, &children);
+        self.set_input_extents(id, &children)?;
         self.proof.owners[owner].children = children;
         self.proof.owners[owner].materialized = true;
         Ok(())
@@ -2701,8 +2701,11 @@ impl<'a> Checker<'a> {
                 if fields.len() == 1 && fields[0].name.is_empty() {
                     return Ok((0, value));
                 }
-                // A variant's first payload is positional even when it has a name.
-                if position == 0 && !fields.is_empty() && self.is_declared_variant(schema) {
+                let names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
+                if position == 0
+                    && self.is_declared_variant(schema)
+                    && super::sums::leads_payload(&names, &value.value)
+                {
                     return Ok((0, value));
                 }
                 let Expr::Name(name) = &value.value else {

@@ -62,7 +62,12 @@ impl<'a> Checker<'a> {
                 self.charge_flow()?;
                 self.obligate(owner);
             }
-            return Ok(());
+            let Some(branch) = &when.else_branch else {
+                return Ok(());
+            };
+            self.charge(self.proof.names.len())?;
+            pending.push(EvalTask::Scope(self.proof.names.clone(), Vec::new()));
+            return self.statement_tasks(&branch.block.value.statements, None, usize::MAX, pending);
         }
         // The claims of this member hold in the world where it is the one.
         self.apply_claims(subject)?;

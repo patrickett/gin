@@ -306,6 +306,7 @@ structs! {
     Transition { place, operator, value }
     Block { statements }
     ReturnStatement { value }
+    TemplateStatement { call, parts }
     AssignStatement { place, compound, operator, value }
     DestructureStatement { value, keyword, pattern }
     WhenStatement { when_keyword, condition, then_block, else_branch }
@@ -333,6 +334,7 @@ structs! {
 
 enums! {
     TypeBody { 1 Is(root), 2 Domain(domain), 3 Has(members) }
+    TemplatePart { 1 Text(value), 2 Hole(value) }
     TypeMember { 1 Binding(binding), 2 Provision(name), 3 ProvisionApplied(applied), 4 Error }
     FieldAttribute {
         1 Infix { hash, keyword, open, operator, close },
@@ -375,7 +377,7 @@ enums! {
     DestructurePattern { 1 Case(pattern), 2 Fields(fields), 3 Ends(fields) }
     Statement {
         1 Binding(binding), 2 Assign(assign), 3 Destructure(destructure), 4 Expression(value),
-        5 Return(returned), 6 When(when), 7 WhenIs(when), 8 Error,
+        5 Return(returned), 6 When(when), 7 WhenIs(when), 8 Error, 9 Template(template),
     }
     Expr {
         1 Name(name), 2 PrefixedType(prefixed), 3 Literal(kind, spelling), 4 Member { base, name },
@@ -399,7 +401,7 @@ trees! {
     NumericSelectExpression LoopInvariant TypeBody TypeMember FieldAttribute BindingConvention
     Convention TypePrefixKind BindingOperator Annotation DomainBase RefinementPredicate ClauseItem
     Argument LiteralKind UnaryOperator BinaryOperator SequenceDelimiters LoopExpression
-    MatchPattern DestructurePattern Statement
+    MatchPattern DestructurePattern Statement TemplateStatement TemplatePart
 }
 
 /// What `method` promises, apart from a body it gives by default.

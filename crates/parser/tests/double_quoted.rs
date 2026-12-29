@@ -1,5 +1,4 @@
-//! `"..."` is a format string. With nothing to interpolate it is plain text, the same literal as
-//! `'...'`; an interpolation hole (`\( ... )`) is reported, not parsed, until its grammar is
+//! `"..."` and `'...'` are the same string literal; an interpolation hole (`\( ... )`) is reported, not parsed, until its grammar is
 //! decided.
 use ast::{Expr, Item, LiteralKind, SourceFile};
 

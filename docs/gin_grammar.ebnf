@@ -185,7 +185,7 @@ NestedPattern         = MatchPattern ;                                       (* 
 VariantPattern        = [ Token::Tag [ Token::ParenOpen Expression { Token::Comma Expression } Token::ParenClose ] ]
                         [ Token::Dot ] Token::Tag [ PatternFields ] ;
 PatternFields         = Token::ParenOpen [ PatternField { ItemSep PatternField } [ ItemSep ] ] Token::ParenClose ;
-PatternField          = Token::Id [ Token::Colon Token::Id ]                 (* binder: field *)
+PatternField          = Token::Id [ Token::Colon Token::Id ]                 (* binder: field; bare, the field of that name *)
                       | VariantPattern [ Token::Colon Token::Id ] ;          (* in a case arm only *)
 
 (* Layout

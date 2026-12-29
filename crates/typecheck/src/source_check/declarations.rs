@@ -45,14 +45,11 @@ impl<'a> Checker<'a> {
                 return Err(SourceCheckError::Unsupported);
             };
             let spelled = written.value.as_str();
-            let found = spelled
-                .strip_prefix('\'')
-                .and_then(|text| text.strip_suffix('\''))
-                .and_then(|text| {
-                    InfixOperator::ALL
-                        .into_iter()
-                        .find(|op| op.symbol() == text)
-                });
+            let found = quoted(spelled).and_then(|text| {
+                InfixOperator::ALL
+                    .into_iter()
+                    .find(|op| op.symbol() == text)
+            });
             let Some(found) = found else {
                 let detail = format!(
                     "`#infix({spelled})` is not supported on `{}`: use one of {}",
@@ -654,7 +651,24 @@ pub(super) fn receiver_annotation(annotation: &Option<Spanned<Annotation>>) -> b
     }
 }
 
-/// The field an inline nullary accessor returns: `name(self ...) T: return self.field`, where the
+/// The value a method gives when giving it is all the method does: `return self.field`, or
+/// `self.field` as its last and only expression.
+fn sole_value(method: &Binding) -> Option<&Expression> {
+    let body = &method.value.as_ref()?.expression;
+    let Expr::Block(block) = &body.value else {
+        return method.annotation.as_ref().map(|_| body);
+    };
+    let [statement] = block.statements.as_slice() else {
+        return None;
+    };
+    match &statement.value {
+        Statement::Return(returned) => returned.value.as_ref(),
+        Statement::Expression(value) => method.annotation.as_ref().map(|_| value),
+        _ => None,
+    }
+}
+
+/// The field an inline nullary accessor returns: `name(self ...) T: self.field`, where the
 /// returned value may also pass through `.as_num` and `as T`, which change the type of the
 /// number and never its value. Anything else is not an accessor a claim may unfold.
 pub(super) fn accessor_field(method: &Binding) -> Option<String> {
@@ -662,16 +676,7 @@ pub(super) fn accessor_field(method: &Binding) -> Option<String> {
     if parameters.value.len() != 1 || parameters.value[0].value.name.value != "self" {
         return None;
     }
-    let Expr::Block(block) = &method.value.as_ref()?.expression.value else {
-        return None;
-    };
-    let [statement] = block.statements.as_slice() else {
-        return None;
-    };
-    let Statement::Return(returned) = &statement.value else {
-        return None;
-    };
-    let mut current = returned.value.as_ref()?;
+    let mut current = sole_value(method)?;
     loop {
         match &current.value {
             Expr::Cast { value, .. } => current = value,
@@ -699,23 +704,13 @@ pub(super) fn accessor_field(method: &Binding) -> Option<String> {
     }
 }
 
-/// An accessor whose body is exactly `return self.field`: reading it is reading the field, with
+/// An accessor whose body is exactly `self.field`: reading it is reading the field, with
 /// the field's own type.
 pub(super) fn plain_accessor(method: &Binding) -> bool {
-    let Some(Expr::Block(block)) = method.value.as_ref().map(|value| &value.expression.value)
-    else {
-        return false;
-    };
-    let [statement] = block.statements.as_slice() else {
-        return false;
-    };
-    let Statement::Return(returned) = &statement.value else {
-        return false;
-    };
     // `self.field`, or a chain of members from `self` (`self.bytes.length`): a pure read of the
     // receiver. Each hop is a field or another such accessor, resolved when it is read; a hop
     // that is not (a method that computes) makes the read an ordinary call again.
-    let mut part = returned.value.as_ref().map(|value| &value.value);
+    let mut part = sole_value(method).map(|value| &value.value);
     let mut hops = 0;
     while let Some(Expr::Member { base, .. }) = part {
         hops += 1;

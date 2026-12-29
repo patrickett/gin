@@ -830,6 +830,16 @@ impl<'a> World<'a> {
                             chain: chain(),
                         });
                     };
+                    let signature = &provider.0.checked().functions[provider.1 as usize];
+                    if !signature.addressed.is_empty() {
+                        return Err(MonoError::Unsupported {
+                            what: format!(
+                                "calling `{}` through its trait, since it hands on the place of a number or record it is lent",
+                                signature.name
+                            ),
+                            chain: chain(),
+                        });
+                    }
                     // The provider's type parameters are its type's own (a method of a generic
                     // type reads them from the receiver), then the ones the call wrote.
                     let wanted = provider.0.checked().functions[provider.1 as usize]
@@ -1064,7 +1074,7 @@ impl<'a> World<'a> {
                     AggregateKind::Record => {
                         let mut total = 0;
                         for field in &aggregate.fields {
-                            total += self.flat_width(field.ty)?;
+                            total += self.flat_width(field.stored())?;
                         }
                         Some(total.max(usize::from(aggregate.fields.is_empty())))
                     }
@@ -1074,7 +1084,7 @@ impl<'a> World<'a> {
                             let member = self.schema_of(*variant)?;
                             let mut total = 0;
                             for field in &self.file.aggregates[member as usize].fields {
-                                total += self.flat_width(field.ty)?;
+                                total += self.flat_width(field.stored())?;
                             }
                             widest = widest.max(total);
                         }
@@ -1117,7 +1127,7 @@ mod tests {
 
     // Recursion between functions is refused by the checker, so a program cannot ask for an
     // ever larger instance; the limits are exercised with small ones instead.
-    const NESTED: &str = "#unrestricted\nWord has value in 0 to 255\n\nPair(element) has\n    left element\n    right element\n\ninner(shape, p shape) shape: return p\n\nouter(element, a element, b element) Pair(element):\n    return inner(Pair(element), Pair(left: a, right: b))\n\n#entry\nstart() in 0 to 255:\n    r := outer(Word, Word(value: 4), Word(value: 6))\n    r is Pair(l, m)\n    return m.value\n";
+    const NESTED: &str = "#unrestricted\nWord has value in 0 to 255\n\nPair(element) has\n    left element\n    right element\n\ninner(shape, p shape) shape: return p\n\nouter(element, a element, b element) Pair(element):\n    return inner(Pair(element), Pair(left: a, right: b))\n\n#entry\nstart() in 0 to 255:\n    r := outer(Word, Word(value: 4), Word(value: 6))\n    r is Pair(l: left, m: right)\n    return m.value\n";
 
     fn build(limits: MonoLimits) -> Result<usize, String> {
         let source = parser::parse_strict(NESTED).expect("parses");

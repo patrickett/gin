@@ -1,7 +1,7 @@
 use ast::{CommentKind, FileSymbols, FileSymbolsBuilder, Span, SpanId, SpanTable, Spanned};
 use diagnostic::code::{LexCode, SyntaxCode};
 use diagnostic::{Diagnostic, DiagnosticCode};
-use lexer::{FormatString, Lexer, Token as RawToken, TokenKind as Token};
+use lexer::{Lexer, Token as RawToken, TokenKind as Token};
 
 use crate::{ParseFailure, ParseLimit, ParseOptions};
 
@@ -22,6 +22,8 @@ pub(crate) struct Cursor<'source, 'cancel> {
     pub source: &'source str,
     pub tokens: Vec<Spanned<Token>>,
     pub lexed: Vec<RawToken>,
+    /// Templates not yet expanded into statements.
+    pub templates: std::collections::BTreeMap<usize, crate::template::Template>,
     pub parenthesis_closes: Vec<Option<usize>>,
     pub statement_starts: Vec<bool>,
     pub position: usize,
@@ -73,6 +75,7 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
             source,
             tokens: Vec::new(),
             lexed: Vec::new(),
+            templates: Default::default(),
             parenthesis_closes: Vec::new(),
             statement_starts: Vec::new(),
             position: 0,
@@ -85,61 +88,50 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
             options,
         };
         let mut lexer = Lexer::new(source);
-        for count in 0..=options.limits.tokens_max {
+        // A template's pieces and the code in its holes count as the tokens they are.
+        let mut counted = 0u32;
+        for _ in 0..=options.limits.tokens_max {
             options.checkpoint(Span::new(0, 0))?;
             let Some(token) = lexer.next_raw() else {
                 return cursor.lex_finish();
             };
-            if count == options.limits.tokens_max {
+            if counted >= options.limits.tokens_max {
                 return Err(ParseFailure::LimitExceeded {
                     limit: ParseLimit::Tokens,
                     maximum: options.limits.tokens_max,
                     span: token.span,
                 });
             }
-            // A `"` opens a format string, whose text is read here, from the source, not lexed:
-            // an apostrophe or a character that is no token is just text in it.
-            if token.kind == Token::FormatStringDelim {
-                let string = FormatString::scan(source, token.span.to_range().start);
-                lexer.skip_to(string.end);
-                cursor.lexed.push(RawToken {
-                    kind: Token::String,
-                    span: Span::new(string.start, string.end),
-                });
-                cursor.finish_format_string(string)?;
-                continue;
+            let before = cursor.lexed.len();
+            if token.kind == Token::Template {
+                cursor.lex_template(token);
+            } else {
+                cursor.lexed.push(token);
             }
-            cursor.lexed.push(token);
+            let added = (cursor.lexed.len() - before) as u32;
+            counted = counted.saturating_add(added);
+            if counted > options.limits.tokens_max {
+                return Err(ParseFailure::LimitExceeded {
+                    limit: ParseLimit::Tokens,
+                    maximum: options.limits.tokens_max,
+                    span: token.span,
+                });
+            }
             cursor.accept_raw_token(token)?;
         }
         unreachable!("the token budget either finishes or refuses the parse");
     }
 
-    /// The text of a format string as one string token. A hole is reported, not parsed: the
-    /// interpolation grammar is not decided.
-    // TODO(interpolation): choose the hole grammar and a streaming, budgeted representation
-    // before accepting holes; a source delimiter must not trigger an unbounded token batch.
-    fn finish_format_string(&mut self, string: FormatString) -> Result<(), ParseFailure> {
-        let written = Span::new(string.start, string.end);
-        if !string.closed {
-            self.record(
-                Diagnostic::new(
-                    DiagnosticCode::Lex(LexCode::UnclosedString),
-                    "unclosed string literal",
-                )
-                .at_span(written),
-            )?;
-        } else if string.hole {
+    pub(crate) fn refuse_templates(&mut self) -> Result<(), ParseFailure> {
+        for template in std::mem::take(&mut self.templates).into_values() {
             self.record(
                 Diagnostic::new(
                     SyntaxCode::UnexpectedTokenInFormatString,
-                    "format string interpolation is not supported yet",
+                    "a template is only the argument of a method call on a line of its own",
                 )
-                .at_span(written),
+                .at_span(template.span),
             )?;
         }
-        let span = self.spans.insert(written);
-        self.tokens.push(Spanned::new(Token::String, span));
         Ok(())
     }
 
@@ -165,6 +157,7 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
             Token::MalformedInt => self.tokens.push(Spanned::new(Token::Int, span)),
             Token::MalformedFloat => self.tokens.push(Spanned::new(Token::Float, span)),
             Token::UnterminatedString => self.tokens.push(Spanned::new(Token::String, span)),
+            Token::Template => self.tokens.push(Spanned::new(Token::String, span)),
             kind => self.tokens.push(Spanned::new(kind, span)),
         }
         Ok(())

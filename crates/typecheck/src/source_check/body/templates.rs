@@ -251,6 +251,11 @@ impl<'a> Checker<'a> {
                         }
                     };
                     let expected = self.peek_substitute(*template, &info.types)?;
+                    if interface.signature.addressed.contains(&(ids.len() as u32)) {
+                        let place = (*places.last()?)?;
+                        ids.push(self.lent_field(place, node, expected, arena, scope)?);
+                        continue;
+                    }
                     ids.push(self.coerce(node, expected, expression.span_id, arena)?);
                 }
             }
@@ -581,9 +586,13 @@ impl<'a> Checker<'a> {
                 let (field, value) = match &argument.value {
                     Argument::Named { name, value } => (name.value.as_str(), value),
                     Argument::Typed { .. } => return None,
-                    // A variant's first payload is positional even when it has a name.
                     Argument::Positional(value)
-                        if position == 0 && self.is_declared_variant(schema) =>
+                        if position == 0
+                            && self.is_declared_variant(schema)
+                            && super::super::sums::leads_payload(
+                                &names.iter().map(String::as_str).collect::<Vec<_>>(),
+                                &value.value,
+                            ) =>
                     {
                         (names.first()?.as_str(), value)
                     }
@@ -598,7 +607,11 @@ impl<'a> Checker<'a> {
                 )
             };
             let id = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
-            let id = self.coerce(id, *types.get(index)?, value.span_id, arena)?;
+            let field = *types.get(index)?;
+            let id = match self.held_place(schema, index, field) {
+                Some(place) => self.lent_field(value, id, place, arena, scope)?,
+                None => self.coerce(id, field, value.span_id, arena)?,
+            };
             if fields[index].replace(id).is_some() {
                 return None;
             }
@@ -661,8 +674,39 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The types of the fields of `schema` in a value of type `ty`.
-    pub(super) fn field_types_of(&self, ty: SourceType, schema: usize) -> Option<Vec<SourceType>> {
+    /// The types of what a value of type `ty` keeps for the fields of `schema`: a field that holds
+    /// an address is a slice there, and `opened` is its place.
+    pub(super) fn field_types_of(
+        &mut self,
+        ty: SourceType,
+        schema: usize,
+    ) -> Option<Vec<SourceType>> {
+        let types = self.written_field_types(ty, schema)?;
+        let held: Vec<bool> = self.module.layouts[schema]
+            .schema
+            .fields
+            .iter()
+            .map(CheckedSourceField::holds_address)
+            .collect();
+        types
+            .into_iter()
+            .zip(held)
+            .map(|(ty, held)| {
+                if held {
+                    self.slice_type(ty).ok()
+                } else {
+                    Some(ty)
+                }
+            })
+            .collect()
+    }
+
+    /// The type of each field of `ty`, a field lent `mut` having the type of the place it lends.
+    pub(super) fn written_field_types(
+        &mut self,
+        ty: SourceType,
+        schema: usize,
+    ) -> Option<Vec<SourceType>> {
         let layout = &self.module.layouts.get(schema)?.schema;
         if layout.parameters.is_empty() {
             return Some(layout.fields.iter().map(|field| field.ty).collect());
@@ -673,6 +717,78 @@ impl<'a> Checker<'a> {
             .iter()
             .map(|field| self.peek_substitute(field.ty, &arguments))
             .collect()
+    }
+
+    /// The type of the place the field at `index` of `schema`, kept as `kept`, holds the address
+    /// of, when it holds one.
+    fn held_place(&self, schema: usize, index: usize, kept: SourceType) -> Option<SourceType> {
+        let field = &self.module.layouts[schema].schema.fields[index];
+        let SourceType::Array { id } = kept else {
+            return None;
+        };
+        let instance = self.module.instances.get(id as usize)?;
+        field
+            .holds_address()
+            .then(|| instance.arguments.first().copied())?
+    }
+
+    /// The field at `index` of the record `record`, made of `schema`, as an expression reads it:
+    /// its value, or what the place the field holds the address of holds now.
+    pub(super) fn record_field_at(
+        &mut self,
+        record: u32,
+        schema: usize,
+        index: usize,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        let node = self.record_kept(record, schema, index, span, arena)?;
+        let node = self.opened(node, schema, index, span, arena)?;
+        if self.module.layouts[schema].schema.fields[index].holds_address() {
+            read_place(node, arena);
+        }
+        Some(node)
+    }
+
+    /// What the record keeps for the field at `index`.
+    pub(super) fn record_kept(
+        &mut self,
+        record: u32,
+        schema: usize,
+        index: usize,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        if let CheckedSourceBodyKind::Construct { fields, .. } = &arena[record as usize].kind {
+            return fields.get(index).copied();
+        }
+        let ty = *self
+            .field_types_of(arena[record as usize].ty, schema)?
+            .get(index)?;
+        let index = u32::try_from(index).ok()?;
+        let kind = CheckedSourceBodyKind::Field { record, index };
+        Some(push(arena, span, ty, kind))
+    }
+
+    /// `node`, kept for the field at `index` of `schema`: the place it is the address of, when the
+    /// field holds one, else itself.
+    pub(super) fn opened(
+        &mut self,
+        node: u32,
+        schema: usize,
+        index: usize,
+        span: SpanId,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        let Some(element) = self.held_place(schema, index, arena[node as usize].ty) else {
+            return Some(node);
+        };
+        let index = push_integer(arena, span, I256::ZERO);
+        let kind = CheckedSourceBodyKind::ElementBorrow {
+            pointer: node,
+            index,
+        };
+        Some(push(arena, span, element, kind))
     }
 
     /// `record.field` of a generic record.
@@ -703,19 +819,7 @@ impl<'a> Checker<'a> {
             return None;
         }
         let index = layout.fields.iter().position(|field| field.name == name)?;
-        let field = self.field_types_of(ty, schema)?[index];
-        if let CheckedSourceBodyKind::Construct { fields, .. } = &arena[record as usize].kind {
-            return fields.get(index).copied();
-        }
-        Some(push(
-            arena,
-            span,
-            field,
-            CheckedSourceBodyKind::Field {
-                record,
-                index: u32::try_from(index).ok()?,
-            },
-        ))
+        self.record_field_at(record, schema, index, span, arena)
     }
 
     /// The generic sum whose members include the type of every node, for the value a `when`

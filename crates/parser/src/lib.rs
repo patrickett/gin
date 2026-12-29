@@ -11,6 +11,7 @@ mod layout;
 mod operators;
 mod options;
 mod pattern;
+mod template;
 mod types;
 mod when;
 
@@ -88,6 +89,7 @@ fn parse_with_spans(
     if cursor.spans.overflowed() {
         return Err(cursor.span_limit_failure());
     }
+    cursor.refuse_templates()?;
     let text: std::sync::Arc<str> = source.into();
     Ok(ParseOutput {
         file: SourceFile {

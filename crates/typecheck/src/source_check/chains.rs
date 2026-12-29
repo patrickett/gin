@@ -16,6 +16,7 @@
 use super::*;
 use aggregates::EvalTask;
 use guards::{Connective, Leaf, Relation};
+use loops::Held;
 use sums::ValidationState;
 
 #[derive(Clone, Copy)]
@@ -38,8 +39,11 @@ pub(super) enum Site<'a> {
     },
     /// The guard of a case arm. The arm's body and scope are already pending, `base` deep. Where
     /// the guard fails they are dropped and the state before the arm returns for the next arm
-    /// of the same member. `snapshot` is `None` when the arm is only checked, not selected.
+    /// of the same member, but for what evaluating the guard changed. `snapshot` is `None` when
+    /// the arm is only checked, not selected.
     Guard {
+        condition: &'a Expression,
+        held: Held,
         base: usize,
         rest: Vec<&'a MatchArm>,
         subject: Value,
@@ -206,6 +210,8 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Malformed);
         }
         let site = Site::Guard {
+            condition: &guard.condition,
+            held: self.held()?,
             base,
             rest: rest.unwrap_or_default(),
             subject,
@@ -480,6 +486,8 @@ impl<'a> Checker<'a> {
                 }
             }
             Site::Guard {
+                condition,
+                held,
                 base,
                 rest,
                 subject,
@@ -487,10 +495,16 @@ impl<'a> Checker<'a> {
             } => {
                 if !truth {
                     let snapshot = snapshot.ok_or(SourceCheckError::Malformed)?;
+                    self.still_held(
+                        &held,
+                        "a guard that fails leaves its value to the next arm, so it may not consume one",
+                    )?;
                     // The arm's body and its scope end are dropped, and the state before the
                     // arm returns for the next arm of the same member.
                     pending.truncate(base - 2);
                     self.proof.restore_validation(*snapshot);
+                    // The guard ran, whatever it decided.
+                    self.forget_written(condition)?;
                     self.candidate_tasks(rest, subject, expected, pending)?;
                 }
             }

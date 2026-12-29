@@ -17,7 +17,7 @@ Container(element) has
 make(lower in 0 to 16, upper in 0 to 16 where >= lower) Bounds:
     return Bounds(_lower: lower, upper: upper)
 read_upper(bounds Bounds) in 0 to 16:
-    bounds is Bounds(lower, upper)
+    bounds is Bounds(lower: _lower, upper)
     return upper
 ";
 
@@ -238,7 +238,8 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // (4611, 16) -> (4614, 16), 2026-12-20: each statement is followed by a task that ends the
         // locals holding loans that nothing after it reads (`liveness.rs`), one unit of work each.
         // 2026-12-23: every case here costs less: the tree is no longer compared with its text.
-        ("schemas", parse(SCHEMAS), &[][..], (2611, 16)),
+        // (2611, 16) -> (2618, 16): patterns take fields by name (`sums.rs`, `field_order`).
+        ("schemas", parse(SCHEMAS), &[][..], (2618, 16)),
         // 2262 -> 2313: an importer copies the library's accessors (G4) and reads a plain
         // accessor of an imported type as its field.
         // 2313 -> 2264, 2026-11-04: the imported library has two fewer schemas (see "schemas").
@@ -258,7 +259,8 @@ fn successful_schema_and_import_budget_thresholds_are_frozen() {
         // (2285, 7) -> (2268, 7), 2026-12-19: merged with `lib.ops use Add`, names taken from a module.
         // (2268, 7) -> (2269, 7), 2026-12-20: a task after each statement ends unread loans (see "schemas").
         // (1973, 7) -> (1969, 7), 2026-12-25: a name nothing in the body binds is no local (`calls.rs`, `Scopes`).
-        ("client", parse(CLIENT), &[&library][..], (1969, 7)),
+        // (1969, 7) -> (1971, 7): patterns take fields by name (`sums.rs`, `field_order`).
+        ("client", parse(CLIENT), &[&library][..], (1971, 7)),
     ] {
         let work = minimum(&source, dependencies, false, None);
         let flow = minimum(&source, dependencies, true, None);

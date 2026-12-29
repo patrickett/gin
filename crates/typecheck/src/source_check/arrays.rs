@@ -187,6 +187,7 @@ impl<'a> Checker<'a> {
         {
             return self.dynamic_select(select, index);
         }
+        self.read_guard(value)?;
         self.position_of(&select.base, value, index.lower)
     }
 

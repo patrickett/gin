@@ -53,6 +53,7 @@ impl<'a> Checker<'a> {
                     self.pack_indexed(schema, Some(ty), indices, children)?
                 }
             };
+            self.note_type(expression, packed.ty);
             values.push(packed);
             return Ok(());
         }

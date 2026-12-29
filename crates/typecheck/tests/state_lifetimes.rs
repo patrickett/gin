@@ -141,7 +141,8 @@ fn shared_work_and_flow_boundaries_are_characterized_before_state_moves() {
         // every other value, not by the one for claims.
         // (6521, 135) -> (6536, 135), 2026-12-20: a task after each statement ends unread loans (see "scalars").
         // (4956, 135) -> (4948, 135), 2026-12-25: a name nothing in the body binds is no local (`calls.rs`, `Scopes`).
-        ("worlds", WORLDS, &[][..], (4948, 135)),
+        // (4948, 135) -> (4950, 135): patterns take fields by name (`sums.rs`, `field_order`).
+        ("worlds", WORLDS, &[][..], (4950, 135)),
         // 2226 -> 2227: a constant stored by a transition is given an identity (one charge).
         // (2280, 12) -> (2294, 12), 2026-11-28: a summary records the ranges of a record argument's numbers.
         // (2294, 12) -> (2143, 12), 2026-12-13: intervals and facts by identity (see "scalars").
@@ -157,7 +158,8 @@ fn shared_work_and_flow_boundaries_are_characterized_before_state_moves() {
         // (2381, 19) -> (2364, 19), 2026-12-19: merged with `lib.ops use Add`, names taken from a module.
         // (2364, 19) -> (2367, 19), 2026-12-20: a task after each statement ends unread loans (see "scalars").
         // (1766, 19) -> (1760, 19), 2026-12-25: a name nothing in the body binds is no local (`calls.rs`, `Scopes`).
-        ("imports", CLIENT, &[&dependency][..], (1760, 19)),
+        // (1760, 19) -> (1762, 19): patterns take fields by name (`sums.rs`, `field_order`).
+        ("imports", CLIENT, &[&dependency][..], (1762, 19)),
     ];
     for (name, text, dependencies, expected) in cases {
         let work = minimum(text, dependencies, false);

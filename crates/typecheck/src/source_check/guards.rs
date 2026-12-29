@@ -52,6 +52,17 @@ impl Relation {
         })
     }
 
+    pub(super) fn from_infix(operator: InfixOperator) -> Option<Self> {
+        Some(match operator {
+            InfixOperator::Equal => Self::Equal,
+            InfixOperator::Less => Self::Less,
+            InfixOperator::LessOrEqual => Self::LessOrEqual,
+            InfixOperator::Greater => Self::Greater,
+            InfixOperator::GreaterOrEqual => Self::GreaterOrEqual,
+            _ => return None,
+        })
+    }
+
     pub(super) fn negate(self) -> Self {
         match self {
             Self::Equal => Self::NotEqual,

@@ -21,6 +21,9 @@ pub(crate) struct Tok {
     pub kind: K,
     pub start: usize,
     pub end: usize,
+    /// A piece of a template ending at its `\(`, or beginning at its `)`.
+    pub opens_hole: bool,
+    pub closes_hole: bool,
 }
 
 impl Tok {
@@ -63,6 +66,10 @@ pub(crate) fn tokens_of(file: &SourceFile) -> Vec<Tok> {
             kind: token.kind,
             start: token.span.start(),
             end: token.span.end(),
+            opens_hole: token.kind == K::String
+                && file.text[token.span.to_range()].ends_with("\\("),
+            closes_hole: token.kind == K::String
+                && file.text[token.span.to_range()].starts_with(')'),
         })
         .collect()
 }
@@ -149,7 +156,7 @@ fn operand_end(kind: K) -> bool {
             | K::Int
             | K::Float
             | K::String
-            | K::FormatStringDelim
+            | K::Template
             | K::ParenClose
             | K::BracketClose
             | K::SelfInstance
@@ -180,6 +187,9 @@ fn space_before(tokens: &[Tok], index: usize) -> bool {
     let adjacent = prev.end == next.start;
     if next.is_comment() {
         return true;
+    }
+    if prev.opens_hole || next.closes_hole {
+        return false;
     }
     if is_prefix(tokens, index - 1) && next.kind != K::Minus {
         return false;

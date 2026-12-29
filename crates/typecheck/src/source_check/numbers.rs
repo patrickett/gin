@@ -759,40 +759,47 @@ impl<'a> Checker<'a> {
         let mut output = Vec::with_capacity(constraints.len());
         for constraint in constraints {
             let mut constraint = constraint.clone();
-            constraint.right = self.substitute_term(&constraint.right, types)?;
-            // The left side of a claim over arithmetic (`count * #size(item)`) names the type
-            // arguments too.
+            constraint.right = self.given_term(&constraint.right, types)?;
+            // The left side of a claim over arithmetic (`count * #size(item)`) or over a number
+            // parameter itself names the type arguments too.
             if let Some(term) = &constraint.left_term {
-                constraint.left_term = Some(self.substitute_term(term, types)?);
-            }
-            if let Term::Number(index) = constraint.right {
-                match types.get(index as usize) {
-                    Some(SourceType::Integer { lower, upper }) if lower == upper => {
-                        constraint.right = Term::Constant(*lower);
-                    }
-                    // The caller's own abstract number: its scalar stands in, so the claim is
-                    // proved from what the caller knows.
-                    Some(generic @ SourceType::Generic { .. }) => {
-                        let identity = self
-                            .is_number_generic(*generic)
-                            .and_then(|number| number.value)
-                            .and_then(|value| value.identity);
-                        let Some(identity) = identity else {
-                            return Err(SourceCheckError::Unsupported);
-                        };
-                        constraint.right = Term::Identity(identity);
-                    }
-                    _ => {
-                        let detail =
-                            "a claim over a number parameter needs the number the call supplies"
-                                .to_owned();
-                        return Err(self.explain(SourceCheckError::Unsupported, detail));
-                    }
-                }
+                constraint.left_term = Some(self.given_term(term, types)?);
             }
             output.push(constraint);
         }
         Ok(output)
+    }
+
+    /// `term` with each number parameter of the callee replaced by the number the call gives it.
+    fn given_term(&mut self, term: &Term, types: &[SourceType]) -> Result<Term> {
+        self.charge(1)?;
+        match term {
+            Term::Arithmetic(operator, left, right) => Ok(Term::Arithmetic(
+                *operator,
+                Box::new(self.given_term(left, types)?),
+                Box::new(self.given_term(right, types)?),
+            )),
+            Term::Number(index) => match types.get(*index as usize) {
+                Some(SourceType::Integer { lower, upper }) if lower == upper => {
+                    Ok(Term::Constant(*lower))
+                }
+                // The caller's own abstract number: its scalar stands in, so the claim is
+                // proved from what the caller knows.
+                Some(generic @ SourceType::Generic { .. }) => self
+                    .is_number_generic(*generic)
+                    .and_then(|number| number.value)
+                    .and_then(|value| value.identity)
+                    .map(Term::Identity)
+                    .ok_or(SourceCheckError::Unsupported),
+                _ => {
+                    let detail =
+                        "a claim over a number parameter needs the number the call supplies"
+                            .to_owned();
+                    Err(self.explain(SourceCheckError::Unsupported, detail))
+                }
+            },
+            other => self.substitute_term(other, types),
+        }
     }
 }
 
@@ -889,15 +896,15 @@ impl<'a> Checker<'a> {
             && let Expr::Name(name) = &inner.value
             && self.constant_expression(right)? == I256::ZERO
         {
-            let slot = names
-                .iter()
-                .position(|other| *other == name)
-                .ok_or(SourceCheckError::UnknownName)?;
+            let (slot, left_term) = match names.iter().position(|other| *other == name) {
+                Some(slot) => (slot, None),
+                None => (0, Some(self.number_term(name)?)),
+            };
             let modulus = self.constant_expression(modulus)?;
             output.push(Constraint {
                 left: slot,
                 left_field: None,
-                left_term: None,
+                left_term,
                 modulus: Some(modulus),
                 operator: operator.value,
                 right: Term::Constant(I256::ZERO),
@@ -959,15 +966,17 @@ impl<'a> Checker<'a> {
         let Expr::Name(name) = &left.value else {
             return Err(SourceCheckError::Unsupported);
         };
-        let slot = names
-            .iter()
-            .position(|other| *other == name)
-            .ok_or(SourceCheckError::UnknownName)?;
+        let slot = names.iter().position(|other| *other == name);
+        // Not a value the call is given: a number parameter.
+        let left_term = match slot {
+            Some(_) => None,
+            None => Some(self.number_term(name)?),
+        };
         let right = self.contract_term(right, names)?;
         output.push(Constraint {
-            left: slot,
+            left: slot.unwrap_or(0),
             left_field: None,
-            left_term: None,
+            left_term,
             modulus: None,
             operator: operator.value,
             right,
@@ -1034,8 +1043,9 @@ impl<'a> Checker<'a> {
         self.charge(self.module.layouts[schema].schema.fields.len())?;
         let layout = &self.module.layouts[schema].schema;
         let owner = layout.name.clone();
-        let own_schema = self.proof.receiver_schema == Some(schema);
-        // A field is read directly only by its own type; any other claim names an accessor.
+        // A private field is read by its own module, in a header as in a body; a claim of
+        // another module names an accessor.
+        let own_module = schema < self.module.schemas.len();
         let mut written = field.value.clone();
         let direct = layout
             .fields
@@ -1085,7 +1095,7 @@ impl<'a> Checker<'a> {
         if layout.kind == AggregateKind::Domain {
             return Err(SourceCheckError::Privacy);
         }
-        if direct.is_some() && layout.fields[position].private && !own_schema {
+        if direct.is_some() && layout.fields[position].private && !own_module {
             return Err(SourceCheckError::Privacy);
         }
         Ok(Term::Path {
@@ -1313,7 +1323,7 @@ impl<'a> Checker<'a> {
                 return Err(SourceCheckError::Privacy);
             }
             if let Some(position) = layout.fields.iter().position(|field| field.name == member) {
-                if layout.fields[position].private && self.proof.receiver_schema != Some(schema) {
+                if layout.fields[position].private && schema >= self.module.schemas.len() {
                     return Err(SourceCheckError::Privacy);
                 }
                 path.push(position as u32);

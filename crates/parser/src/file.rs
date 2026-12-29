@@ -166,11 +166,13 @@ impl Cursor<'_, '_> {
                 let expression = self.parse_expression()?;
                 self.require_line_end()?;
                 let span = expression.span_id;
-                append_statement(
-                    items,
-                    bodies,
-                    Spanned::new(Statement::Expression(expression), span),
-                );
+                let statement = Spanned::new(Statement::Expression(expression), span);
+                let statement = if in_statements(bodies) {
+                    self.template_statement(statement)?
+                } else {
+                    statement
+                };
+                append_statement(items, bodies, statement);
             }
         }
         Ok(())

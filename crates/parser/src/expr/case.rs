@@ -840,13 +840,17 @@ impl Cursor<'_, '_> {
             }
             FrameKind::StatementValue(head) => {
                 let (statement, statement_depth) = self.case_statement(head, value)?;
-                let FrameKind::Block {
-                    statements, depth, ..
-                } = &mut frames.last_mut().expect("block").kind
+                let FrameKind::Block { depth, .. } = &mut frames.last_mut().expect("block").kind
                 else {
                     unreachable!()
                 };
                 *depth = (*depth).max(statement_depth);
+                let statement = self.template_statement(statement)?;
+                let FrameKind::Block { statements, .. } =
+                    &mut frames.last_mut().expect("block").kind
+                else {
+                    unreachable!()
+                };
                 statements.push(statement);
             }
             _ => unreachable!("only case value continuations finish here"),

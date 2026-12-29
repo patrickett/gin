@@ -515,3 +515,53 @@ run(n in 0 to 1) in 0 to 255:
         [5, 9],
     )]);
 }
+
+#[test]
+fn a_length_as_wide_as_an_address_is_worked_with() {
+    check(&[(
+        r"Bytes has
+    length in 0 to 18446744073709551615
+    bytes mut [Byte; length]
+sixth(b Bytes) in 0 to 255:
+    b is Bytes(length, bytes)
+    when length = 7 then bytes.[5] else 1
+last(b mut Bytes) in 0 to 255:
+    when b.length < 8 return 0
+    n: b.length
+    b.bytes.[n - 2] :: 6
+    b.bytes.[n - 1] :: 7
+    part: sixth(Bytes(length: n - 1, bytes: b.bytes.[1; n - 1]))
+    when part = 6 then b.bytes.[n - 1] else 1
+run(n in 0 to 1) in 0 to 255:
+    x [Byte; 8]: [0; 8]
+    b: Bytes(length: 8, bytes: x.[0; 8])
+    seen: last(b)
+    when seen <= 200 then seen + n else 201
+",
+        [7, 8],
+    )]);
+}
+
+#[test]
+fn a_borrow_in_a_union_case_is_read_and_written_through() {
+    check(&[(
+        r"Lent is .Pair(a mut [Byte; 4], b ref [Byte; 4]) or .One(mut [Byte; 4]) or .None
+pick(x mut [Byte; 4], y ref [Byte; 4], n in 0 to 3) Lent:
+    when n = 0 return Lent.One(x)
+    Lent.Pair(a: x, b: y)
+set(m Lent):
+    when m is .Pair(a, b)
+        a.[1] :: b.[2]
+        return
+    when m is .One(v)
+        v.[1] :: 9
+    return
+run(n in 0 to 3) in 0 to 255:
+    x [Byte; 4]: [1; 4]
+    y [Byte; 4]: [5; 4]
+    set(pick(x, y, n))
+    x.[1]
+",
+        [9, 5],
+    )]);
+}

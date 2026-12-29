@@ -1,7 +1,7 @@
 //! Ordinary calls consume only verified interfaces, including for local forward calls.
 use super::*;
 use aggregates::EvalTask;
-use contracts::Constraint;
+use contracts::{Constraint, Term};
 use diagnostics::{CODE_SUFFIX, DiagnosticResult, FunctionDeclaration};
 
 /// The names a place is reached by, root first: `a.b.c` is `[a, b, c]`.
@@ -166,7 +166,7 @@ impl<'a> Checker<'a> {
             return Err(SourceCheckError::Malformed);
         }
         let mut names = Vec::new();
-        let mut annotations = Vec::new();
+        let mut annotations: Vec<(Term, &'a Spanned<Annotation>)> = Vec::new();
         for (index, (parameter, position)) in written.iter().zip(&positions[implicit..]).enumerate()
         {
             // Only a method's bare receiver and an instruction's literal omit an annotation.
@@ -189,16 +189,19 @@ impl<'a> Checker<'a> {
                         .ok_or(SourceCheckError::Type)?,
                 )
             };
-            if matches!(position, Parameter::Value(_)) {
-                names.push(parameter.name.value.as_str());
-                annotations.push(annotation);
-            }
+            let subject = match position {
+                Parameter::Value(_) => {
+                    names.push(parameter.name.value.as_str());
+                    Some(Term::Slot(names.len() - 1))
+                }
+                // A number an array of the header is as long as.
+                Parameter::Type => self.number_term(&parameter.name.value).ok(),
+            };
+            annotations.extend(subject.zip(annotation));
         }
         let mut constraints = Vec::new();
-        for (index, annotation) in annotations.iter().enumerate() {
-            if let Some(annotation) = annotation {
-                self.compile_constraints(annotation, index, &names, &mut constraints)?;
-            }
+        for (subject, annotation) in &annotations {
+            self.compile_constraints(annotation, subject, &names, &mut constraints)?;
         }
         let name = match self.proof.receiver {
             _ if self.proof.abstract_trait.is_some() => format!(
@@ -242,6 +245,7 @@ impl<'a> Checker<'a> {
                 .filter(|(_, (_, passing))| **passing == Passing::Mut)
                 .map(|(index, _)| index as u32)
                 .collect(),
+            addressed: Vec::new(),
             type_parameters: self.checked_type_parameters()?,
             type_bounds: self.checked_type_bounds(),
             lengths: self.result_lengths(result)?,
@@ -645,7 +649,7 @@ impl<'a> Checker<'a> {
                     left_term: None,
                     modulus: None,
                     operator: BinaryOperator::Equal,
-                    right: contracts::Term::Slot(1),
+                    right: Term::Slot(1),
                 };
                 transition_claims.push((member, vec![claim], vec![post, expected]));
             }
@@ -1744,31 +1748,7 @@ impl<'a> Checker<'a> {
             let mut post = Vec::new();
             for item in &contract.value.items {
                 if let ClauseItem::Claim(RefinementPredicate::Expression(relation)) = &item.value {
-                    // `(a and b)` is two claims.
-                    let mut parts = vec![relation];
-                    while let Some(part) = parts.pop() {
-                        match &part.value {
-                            Expr::Group(inner) => parts.push(inner),
-                            Expr::Binary {
-                                left,
-                                operator,
-                                right,
-                            } if operator.value == BinaryOperator::And => {
-                                parts.push(right);
-                                parts.push(left);
-                            }
-                            _ => {
-                                let before = post.len();
-                                match self.relation_constraint(part, &names, &mut post) {
-                                    Err(SourceCheckError::Budget) => {
-                                        return Err(SourceCheckError::Budget);
-                                    }
-                                    Ok(()) => {}
-                                    Err(_) => post.truncate(before),
-                                }
-                            }
-                        }
-                    }
+                    self.claim_constraints(relation, &names, &mut post)?;
                 }
             }
             self.proof.names.truncate(mark);

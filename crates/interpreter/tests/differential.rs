@@ -357,7 +357,7 @@ fn entry_cases() -> Vec<Entry> {
         ),
         case(
             "methods of a generic record",
-            format!("{WORD}#unrestricted\nByte has value in 0 to 15\n\nPair(element) has\n    left element\n    right element\n\n    swap(self) Pair(element):\n        self is Pair(left, right)\n        Pair(left: right, right: left)\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    p := Pair(left: Word(value: 3), right: Word(value: n))\n    p.swap() is Pair(left, right)\n    q := Pair(left: Byte(value: 1), right: Byte(value: n))\n    q.swap() is Pair(a, b)\n    return left.value * 10 + a.value\n"),
+            format!("{WORD}#unrestricted\nByte has value in 0 to 15\n\nPair(element) has\n    left element\n    right element\n\n    swap(self) Pair(element):\n        self is Pair(left, right)\n        Pair(left: right, right: left)\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    p := Pair(left: Word(value: 3), right: Word(value: n))\n    p.swap() is Pair(left, right)\n    q := Pair(left: Byte(value: 1), right: Byte(value: n))\n    q.swap() is Pair(a: left, b: right)\n    return left.value * 10 + a.value\n"),
             |n| n * 10 + n,
         ),
         case(
@@ -372,7 +372,7 @@ fn entry_cases() -> Vec<Entry> {
         ),
         case(
             "generic calling another with a different instantiation",
-            format!("{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\ninner(shape, p shape) shape: return p\n\nouter(element, a element, b element) Pair(element):\n    return inner(Pair(element), Pair(left: a, right: b))\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    r := outer(Word, Word(value: 4), Word(value: n))\n    r is Pair(l, m)\n    return l.value * 10 + m.value\n"),
+            format!("{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\ninner(shape, p shape) shape: return p\n\nouter(element, a element, b element) Pair(element):\n    return inner(Pair(element), Pair(left: a, right: b))\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    r := outer(Word, Word(value: 4), Word(value: n))\n    r is Pair(l: left, m: right)\n    return l.value * 10 + m.value\n"),
             |n| 40 + n,
         ),
         case(
@@ -382,7 +382,7 @@ fn entry_cases() -> Vec<Entry> {
         ),
         case(
             "function of a generic type called through the type",
-            format!("{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\n    make(left element, right element) Pair(element): return Pair(left: left, right: right)\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    p := Pair.make(Word(value: 3), Word(value: n))\n    q := Pair(Word).make(Word(value: 1), Word(value: 2))\n    p is Pair(a, b)\n    q is Pair(c, d)\n    return b.value * 10 + c.value\n"),
+            format!("{WORD}#unrestricted\nPair(element) has\n    left element\n    right element\n\n    make(left element, right element) Pair(element): return Pair(left: left, right: right)\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    p := Pair.make(Word(value: 3), Word(value: n))\n    q := Pair(Word).make(Word(value: 1), Word(value: 2))\n    p is Pair(a: left, b: right)\n    q is Pair(c: left, d: right)\n    return b.value * 10 + c.value\n"),
             |n| n * 10 + 1,
         ),
         case(
@@ -502,7 +502,7 @@ local_tag() in 0 to 255:
 fn generics_run_across_modules() {
     let cases: [(&str, Oracle); 3] = [
         (
-            "lib.util use id\nlib.util use Pair\n\n#unrestricted\nWord has value in 0 to 255\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    w := id(Word, Word(value: n))\n    p := Pair(left: Word(value: 1), right: Word(value: n))\n    p.swap() is Pair(l, r)\n    return w.value + l.value * 10\n",
+            "lib.util use id\nlib.util use Pair\n\n#unrestricted\nWord has value in 0 to 255\n\n#entry\nstart(n in 0 to 9) in 0 to 255:\n    w := id(Word, Word(value: n))\n    p := Pair(left: Word(value: 1), right: Word(value: n))\n    p.swap() is Pair(l: left, r: right)\n    return w.value + l.value * 10\n",
             |n| n * 11,
         ),
         (

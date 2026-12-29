@@ -1,11 +1,42 @@
 core.memory.pointer use Address, Pointer
 core.memory.slot use Empty
+core.os.macho use Byte
 
---- `length` bytes at `address` that the program owns, that nothing else uses and that hold
---- no value.
+--- `length` bytes that the program owns, that nothing else uses and that hold no value.
 Region has
     _address Address
-    _length  Address where _address + _length <= Address.max
+    length   Address where _address + length <= Address.max
+    bytes    mut [Byte; length]
+    _owned   Owned
+
+    --- Cuts the region in two: its first `at` bytes, and the rest.
+    split(self, at Address where at <= self.length) halves Halves
+        where halves.front.length = at and halves.back.length = self.length - at:
+        self is Region(address: _address, length, bytes, owned: _owned)
+        owned is Owned
+        Halves(
+            front: Region(
+                _address: address
+                length: at
+                bytes: bytes.[0; at]
+                _owned: Owned
+            )
+            back: Region(
+                _address: address + at
+                length: length - at
+                bytes: bytes.[at; length - at]
+                _owned: Owned
+            )
+        )
+
+--- What makes a region something to give back: bytes alone are only borrowed, and could be
+--- forgotten.
+Owned has
+
+--- What `split` gives back: the first bytes of the region, and the rest.
+Halves has
+    front Region
+    back  Region
 
 --- Vouches that `length` bytes at `address` are memory the program owns, that nothing else
 --- uses and that hold no value.
@@ -19,7 +50,9 @@ Region has
 region(
     address Address
     length Address where address + length <= Address.max
-) Region: Region(_address: address, _length: length)
+) Region:
+    bytes: address as mut [Byte; length]
+    Region(_address: address, length: length, bytes: bytes, _owned: Owned)
 
 --- Room for one `element` cut from the front of a region, and the bytes after it.
 Room(element) has
@@ -36,14 +69,24 @@ Carved(element) is .Cut(Room(element)) or .Whole(Region)
 --- arithmetic stays in range, not that it is the right arithmetic.
 #unchecked
 carve(element Type, region Region) Carved(element):
-    region is Region(address: _address, length: _length)
+    region is Region(address: _address, length, bytes, owned: _owned)
     size: #size(element)
     when address > 0 and length >= size and address % #alignment(element) = 0
         then Carved.Cut(Room(
             slot: Empty(_address: address as Pointer(element))
-            rest: Region(_address: address + size, _length: length - size)
+            rest: Region(
+                _address: address + size
+                length: length - size
+                bytes: bytes.[size; length - size]
+                _owned: owned
+            )
         ))
-        else Carved.Whole(Region(_address: address, _length: length))
+        else Carved.Whole(Region(
+            _address: address
+            length: length
+            bytes: bytes
+            _owned: owned
+        ))
 
 --- Gives the room back as a region of the element's size.
 ---
@@ -51,7 +94,7 @@ carve(element Type, region Region) Carved(element):
 #unchecked
 release(element Type, slot Empty(element)) Region:
     slot is Empty(address: _address)
-    Region(_address: address as Address, _length: #size(element))
+    region(address as Address, #size(element))
 
 --- Two regions that `join` could not make one: they are not next to each other.
 Apart has
@@ -69,7 +112,8 @@ Span has
 
 --- Gives the region up, for handing its memory back to whoever it came from.
 dissolve(region Region) Span:
-    region is Region(address: _address, length: _length)
+    region is Region(address: _address, length, bytes, owned: _owned)
+    owned is Owned
     Span(address: address, length: length)
 
 --- Makes one region of two when the second begins where the first ends.
@@ -80,8 +124,8 @@ join(first Region, second Region) Joined:
     a: dissolve(first)
     b: dissolve(second)
     when a.address + a.length = b.address
-        then Joined.One(Region(_address: a.address, _length: a.length + b.length))
+        then Joined.One(region(a.address, a.length + b.length))
         else Joined.Two(Apart(
-            first: Region(_address: a.address, _length: a.length)
-            second: Region(_address: b.address, _length: b.length)
+            first: region(a.address, a.length)
+            second: region(b.address, b.length)
         ))

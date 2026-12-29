@@ -57,6 +57,12 @@ pub(super) struct Iteration<'a> {
     values_before: usize,
 }
 
+/// Which locals are available, and what each owner owes.
+pub(super) struct Held {
+    names: Vec<bool>,
+    owners: Vec<obligation::Obligation>,
+}
+
 impl<'a> Checker<'a> {
     pub(super) fn loop_tasks(
         &mut self,
@@ -174,7 +180,10 @@ impl<'a> Checker<'a> {
         let invariant = self.invariant_relations(invariant.as_ref(), &names)?;
         let scan = self.loop_scan(body, true)?;
         let mut modified = scan.modified;
-        modified.extend(self.loop_scan(condition, true)?.modified);
+        let written = self.loop_scan(condition, true)?.modified;
+        // A comparison after the first may not be reached, and then writes nothing.
+        let unsure = leaves.len() > 1 && !written.is_empty();
+        modified.extend(&written);
         self.charge(8 + modified.len())?;
 
         // The invariant holds on entry, before anything is forgotten.
@@ -189,14 +198,16 @@ impl<'a> Checker<'a> {
         } else {
             self.unchanged_leaves_with(body.span_id, &modified, &entry_leaves, |this| {
                 this.assume_invariant(&invariant)?;
-                if connective == guards::Connective::And {
+                if connective == guards::Connective::And || !written.is_empty() {
                     for leaf in &leaves {
                         let left = this.evaluate(leaf.left, None)?;
                         let left = this.condition_number(left)?;
                         this.scalar(left)?;
                         let left = this.ensure_identity(left)?;
                         let right = this.evaluate_operand(leaf.right, leaf.relation)?;
-                        this.assume_relation(leaf.relation, left, right)?;
+                        if connective == guards::Connective::And {
+                            this.assume_relation(leaf.relation, left, right)?;
+                        }
                     }
                 }
                 this.loop_body(body)
@@ -206,6 +217,7 @@ impl<'a> Checker<'a> {
         // At the head of a pass the invariant holds of whatever the body changed.
         self.assume_invariant(&invariant)?;
         let head_leaves = self.assume_frame(&kept)?;
+        let held = self.held()?;
         let mut tests = Vec::with_capacity(leaves.len());
         for leaf in &leaves {
             let left = self.evaluate(leaf.left, None)?;
@@ -215,6 +227,10 @@ impl<'a> Checker<'a> {
             let right = self.evaluate_operand(leaf.right, leaf.relation)?;
             tests.push((left, right, leaf.relation));
         }
+        self.still_held(
+            &held,
+            "the condition of a `while` runs before every pass, so it may not consume a value",
+        )?;
         let holds: Vec<usize> = (0..tests.len())
             .filter(|&index| tests[index].2.possible(tests[index].0, tests[index].1))
             .collect();
@@ -243,7 +259,11 @@ impl<'a> Checker<'a> {
         // A return in the entered body must not erase a world where the condition fails.
         // Choose before running the body so its owners, facts and return evidence stay there.
         if scan.ends_path && exits && self.choose(2)? == 1 {
-            return self.while_exit(connective, &tests, &fails);
+            self.while_exit(connective, &tests, &fails)?;
+            if unsure {
+                self.forget_named(Some(&written))?;
+            }
+            return Ok(());
         }
         // The head: what holds before the condition is assumed, and what the loop ends in.
         // The operands already have their identities, so facts about them survive its restore.
@@ -268,6 +288,9 @@ impl<'a> Checker<'a> {
                 self.assume_relation(relation, left, right)?;
             }
         }
+        if unsure && connective == guards::Connective::Or {
+            self.forget_named(Some(&written))?;
+        }
         let result = self.loop_body(body)?;
         if self.proof.returned {
             // The path ended in the body with a `return`; nothing after the loop runs on it.
@@ -287,7 +310,44 @@ impl<'a> Checker<'a> {
         // Ownership was checked above; the numbers are exactly the head's.
         self.proof.restore_validation(head);
         self.proof.assignable = head_assignable;
-        self.while_exit(connective, &tests, &fails)
+        self.while_exit(connective, &tests, &fails)?;
+        if unsure {
+            self.forget_named(Some(&written))?;
+        }
+        Ok(())
+    }
+
+    /// What each local and each owner holds now.
+    pub(super) fn held(&mut self) -> Result<Held> {
+        self.charge(self.proof.names.len() + self.proof.owners.len())?;
+        Ok(Held {
+            names: self
+                .proof
+                .names
+                .iter()
+                .map(|(_, value)| value.available)
+                .collect(),
+            owners: self.obligations(),
+        })
+    }
+
+    /// Nothing that was held at `before` has been consumed since.
+    pub(super) fn still_held(&mut self, before: &Held, detail: &str) -> Result<()> {
+        let now = self.held()?;
+        let moved = |was: &[bool], now: &[bool]| was.iter().zip(now).any(|(was, now)| *was && !now);
+        if moved(&before.names, &now.names)
+            || before.owners.iter().zip(&now.owners).any(|(a, b)| a != b)
+        {
+            return Err(self.explain(SourceCheckError::UseAfterMove, detail.to_owned()));
+        }
+        Ok(())
+    }
+
+    /// Forget what is known of the locals `condition` may write: whether it ran is not known.
+    pub(super) fn forget_written(&mut self, condition: &'a Expression) -> Result<()> {
+        let written = self.loop_scan(condition, true)?.modified;
+        self.charge(written.len())?;
+        self.forget_named(Some(&written))
     }
 
     /// Continue only in a world where the head condition fails.
@@ -1146,7 +1206,9 @@ impl<'a> Checker<'a> {
         self.charge(block.statements.len())?;
         for statement in &block.statements {
             match &statement.value {
-                Statement::Error => return Err(SourceCheckError::Unsupported),
+                Statement::Error | Statement::Template(_) => {
+                    return Err(SourceCheckError::Unsupported);
+                }
                 // A `return` ends the path from inside the loop. Only `while` and range loops
                 // may hold one; a loop over a sequence consumes it and cannot.
                 Statement::Return(returned) => {

@@ -49,6 +49,30 @@ impl<'a> Checker<'a> {
         self.explain(SourceCheckError::Type, detail)
     }
 
+    /// What a union case written `.Name(type)` holds, and its borrow when written `ref T` / `mut T`.
+    pub(super) fn resolve_payload(
+        &mut self,
+        written: &'a Expression,
+        scope: &[(&'a str, SourceType)],
+    ) -> Result<(SourceType, Option<BorrowKind>)> {
+        let Expr::PrefixedType(prefix) = &written.value else {
+            return Ok((self.resolve_type(written, scope)?, None));
+        };
+        if !Self::is_borrow_prefix(prefix) {
+            return Ok((self.resolve_type(written, scope)?, None));
+        }
+        let ty = self.resolve_type(&prefix.target, scope)?;
+        Ok((ty, Some(Self::borrow_kind(prefix))))
+    }
+
+    fn borrow_kind(prefix: &PrefixedType) -> BorrowKind {
+        if prefix.keyword.value == TypePrefixKind::Mut {
+            BorrowKind::Exclusive
+        } else {
+            BorrowKind::Shared
+        }
+    }
+
     /// A field's declared type, the borrow it holds when written `ref T` / `mut T`, and the
     /// sibling field that is its length when written `[element; len]`.
     pub(super) fn resolve_field_annotation(
@@ -65,11 +89,7 @@ impl<'a> Checker<'a> {
                 && Self::is_borrow_prefix(prefix)
             {
                 self.charge(1)?;
-                borrow = Some(if prefix.keyword.value == TypePrefixKind::Mut {
-                    BorrowKind::Exclusive
-                } else {
-                    BorrowKind::Shared
-                });
+                borrow = Some(Self::borrow_kind(prefix));
                 written = Some(&prefix.target);
             }
         }

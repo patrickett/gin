@@ -158,10 +158,14 @@ impl<'a> Checker<'a> {
     pub(super) fn compile_constraints(
         &mut self,
         annotation: &'a Spanned<Annotation>,
-        left: usize,
+        subject: &Term,
         names: &[&str],
         output: &mut Vec<Constraint>,
     ) -> Result<()> {
+        let (left, left_term) = match subject {
+            Term::Slot(slot) => (*slot, None),
+            term => (0, Some(term.clone())),
+        };
         // `n in 0 to 9 and < 5` and `n Length and n <= capacity` refine the same way.
         let refinements = match &annotation.value {
             Annotation::Domain { domain, .. } => &domain.refinements,
@@ -177,7 +181,7 @@ impl<'a> Checker<'a> {
                     output.push(Constraint {
                         left,
                         left_field: None,
-                        left_term: None,
+                        left_term: left_term.clone(),
                         modulus: None,
                         operator: operator.value,
                         right,
@@ -205,7 +209,7 @@ impl<'a> Checker<'a> {
                     output.push(Constraint {
                         left,
                         left_field: None,
-                        left_term: None,
+                        left_term: left_term.clone(),
                         modulus: None,
                         operator,
                         right,
@@ -426,6 +430,11 @@ impl<'a> Checker<'a> {
     ) -> Result<()> {
         self.charge(constraints.len())?;
         for constraint in constraints {
+            if let (Some(term), Some(modulus)) = (&constraint.left_term, constraint.modulus) {
+                let number = self.term_value(term, values)?;
+                self.multiple_claim(number, modulus, assume)?;
+                continue;
+            }
             if let Some(term) = &constraint.left_term {
                 // Nothing can be assumed of a product by itself; at a use it must be shown.
                 if !assume {
@@ -447,12 +456,7 @@ impl<'a> Checker<'a> {
             }
             if let Some(modulus) = constraint.modulus {
                 let number = self.open_number(left)?;
-                if assume {
-                    self.note_multiple(number, modulus)?;
-                } else if !self.proves_multiple(number, modulus)? {
-                    let detail = format!("this number is not shown to be a multiple of {modulus}");
-                    return Err(self.explain(SourceCheckError::Unproved, detail));
-                }
+                self.multiple_claim(number, modulus, assume)?;
                 continue;
             }
             // Assuming `n = first + count`: the right side is related to its operands, so the
@@ -483,6 +487,17 @@ impl<'a> Checker<'a> {
             } else {
                 self.compare(constraint.operator, numeric, right)?;
             }
+        }
+        Ok(())
+    }
+
+    fn multiple_claim(&mut self, number: Value, modulus: I256, assume: bool) -> Result<()> {
+        if assume {
+            return self.note_multiple(number, modulus);
+        }
+        if !self.proves_multiple(number, modulus)? {
+            let detail = format!("this number is not shown to be a multiple of {modulus}");
+            return Err(self.explain(SourceCheckError::Unproved, detail));
         }
         Ok(())
     }
@@ -540,6 +555,15 @@ impl<'a> Checker<'a> {
                 break;
             };
             expression = child;
+        }
+        // `halves.back.length`: `back` of `halves`, then its `length`.
+        if let Expr::Member {
+            base: inner,
+            name: held,
+        } = &expression.value
+        {
+            let value = self.projection(inner, held)?;
+            return self.projection_value(value, name);
         }
         let Expr::Name(base_name) = &expression.value else {
             return Err(SourceCheckError::Unsupported);

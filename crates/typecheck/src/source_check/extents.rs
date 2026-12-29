@@ -26,7 +26,7 @@ impl<'a> Checker<'a> {
     pub(super) fn text_contents(&mut self, written: &'a str) -> Result<Cow<'a, str>> {
         quoted(written).ok_or_else(|| {
             let detail = format!(
-                "{written} has a backslash that starts no escape: a text has `\\n`, `\\r`, `\\t`, `\\0`, `\\\\` and, in double quotes, `\\\"`"
+                "{written} has a backslash that starts no escape: a text has `\\n`, `\\r`, `\\t`, `\\0`, `\\\\`, `\\\"` and `\\'`"
             );
             self.explain(SourceCheckError::Unsupported, detail)
         })
@@ -121,23 +121,25 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// Give each dependent array of a record the identity of its length child.
-    pub(super) fn set_input_extents(&mut self, id: u32, children: &[Value]) {
+    /// Give each dependent array of a record the identity of its length child. A length known
+    /// exactly has none of its own, so it is given one.
+    pub(super) fn set_input_extents(&mut self, id: u32, children: &[Value]) -> Result<()> {
         let schema = self.module.instances[id as usize].schema();
         for (index, child) in children.iter().enumerate() {
             let Some(position) = self.module.layouts[schema].schema.fields[index].length else {
                 continue;
             };
             // A length held in a named domain is the number inside it.
-            let identity = children
+            let length = *children
                 .get(position as usize)
-                .copied()
-                .and_then(|sibling| self.domain_number(sibling).ok())
-                .and_then(|number| number.identity);
-            if let (Some(owner), Some(identity)) = (child.owner, identity) {
-                self.proof.owners[owner].extent = Some(identity);
+                .ok_or(SourceCheckError::Type)?;
+            let length = self.domain_number(length)?;
+            let length = self.ensure_identity(length)?;
+            if let Some(owner) = child.owner {
+                self.proof.owners[owner].extent = length.identity;
             }
         }
+        Ok(())
     }
 
     /// The bounds of the length of `value` when it is a view: an array whose length belongs to

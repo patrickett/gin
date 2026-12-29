@@ -45,6 +45,7 @@ Some(
         ],
         root: 2,
         outputs: [],
+        mutated: [],
         lengths: [],
     },
 )

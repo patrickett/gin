@@ -27,6 +27,7 @@ mod expr;
 mod item;
 mod shape;
 mod symbols;
+mod template;
 mod trivia;
 mod type_prefix;
 mod visit;
@@ -43,8 +44,8 @@ pub use expr::{
     Argument, AssignStatement, BinaryOperator, Block, ChainArm, ChainExpression, ClauseItem,
     ConditionalExpression, Contract, DestructurePattern, DestructureStatement, ElseBranch, Expr,
     Expression, Guard, IsTest, LiteralKind, MatchArm, MatchExpression, MatchPattern, PatternFields,
-    ReturnStatement, Statement, Transition, UnaryOperator, VariantPattern, WhenIsStatement,
-    WhenStatement,
+    ReturnStatement, Statement, TemplatePart, TemplateStatement, Transition, UnaryOperator,
+    VariantPattern, WhenIsStatement, WhenStatement,
 };
 pub use item::{
     Binding, BindingConvention, BindingOperator, BindingValue, Convention, ExtraResult,

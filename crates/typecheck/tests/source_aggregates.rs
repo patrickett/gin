@@ -221,8 +221,8 @@ fn nested_aggregate_payloads_survive_sequential_unpack_and_rebuild() {
     let source = format!(
         "{WINDOW}
 nested(element Type, value Window(Window(element))) Window(Window(element)):
-    value is Window(inner, lower, upper)
-    inner is Window(payload, inner_lower, inner_upper)
+    value is Window(inner: _payload, lower: _lower, upper: _upper)
+    inner is Window(payload: _payload, inner_lower: _lower, inner_upper: _upper)
     inside: Window(_payload: payload, _lower: inner_lower, _upper: inner_upper)
     return Window(_payload: inside, _lower: lower, _upper: upper)
 "
@@ -235,8 +235,8 @@ fn same_named_fields_on_distinct_inputs_do_not_share_proof_identity() {
     let source = format!(
         "{WINDOW}
 cross(element Type, first Window(element), second Window(element)) Window(element):
-    first is Window(first_payload, first_lower, first_upper)
-    second is Window(second_payload, second_lower, second_upper)
+    first is Window(first_payload: _payload, first_lower: _lower, first_upper: _upper)
+    second is Window(second_payload: _payload, second_lower: _lower, second_upper: _upper)
     result: Window(_payload: first_payload, _lower: first_lower, _upper: second_upper)
     return result
 "
@@ -314,7 +314,7 @@ fn all_three_child_permutations_preserve_ownership_and_duplicates_reject() {
     second element
     third element
 permute(element Type, triple Triple(element)) Triple(element):
-    triple is Triple(a, b, c)
+    triple is Triple(a: first, b: second, c: third)
     return Triple(first: {}, second: {}, third: {})
 ",
                     names[first], names[second], names[third]

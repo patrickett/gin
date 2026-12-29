@@ -501,3 +501,100 @@ fn a_length_keeps_its_number_in_every_world() {
     sizes.sort();
     assert_eq!(sizes, [of_first(1, 1), of_first(30, 1)]);
 }
+
+#[test]
+fn a_claim_on_the_length_of_an_array_is_proved_at_the_call_and_known_in_the_body() {
+    let base = "#unrestricted\nByte is in 0 to 255\n\
+        g(m in 0 to 100, n in 0 to 50 where <= m, b ref [Byte; n], c ref [Byte; m]) in 0 to 255:\n    when n > 0 return c.[n - 1]\n    0\n";
+    for (call, proved) in [
+        (
+            "go(b ref [Byte; 8], c ref [Byte; 9]) in 0 to 255: g(9, 8, b, c)\n",
+            true,
+        ),
+        (
+            "go(b ref [Byte; 8], c ref [Byte; 7]) in 0 to 255: g(7, 8, b, c)\n",
+            false,
+        ),
+        (
+            "go(x in 0 to 50, z in 0 to 50, b ref [Byte; x], c ref [Byte; z]) in 0 to 255: g(z, x, b, c)\n",
+            false,
+        ),
+        (
+            "go(x in 0 to 50, z in 0 to 50, b ref [Byte; x], c ref [Byte; z]) in 0 to 255:\n    when x <= z return g(z, x, b, c)\n    0\n",
+            true,
+        ),
+    ] {
+        let file = parser::parse_strict(&format!("{base}{call}")).unwrap();
+        let checked = typecheck::check_file(&file, typecheck::Limits::default()).map(|_| ());
+        let expected = if proved {
+            Ok(())
+        } else {
+            Err(typecheck::SourceCheckError::Unproved)
+        };
+        assert_eq!(checked, expected, "{call}");
+    }
+}
+
+#[test]
+fn a_length_claimed_a_multiple_is_shown_to_be_one() {
+    let base = "#unrestricted\nByte is in 0 to 255\n\
+        f(n in 0 to 64 where n % 4 = 0, b ref [Byte; n]) in 0 to 255: 0\n";
+    for (call, proved) in [
+        ("g(b ref [Byte; 8]) in 0 to 255: f(8, b)\n", true),
+        ("g(b ref [Byte; 7]) in 0 to 255: f(7, b)\n", false),
+        (
+            "g(m in 0 to 64 where m % 8 = 0, b ref [Byte; m]) in 0 to 255: f(m, b)\n",
+            true,
+        ),
+        (
+            "g(m in 0 to 64 where m % 2 = 0, b ref [Byte; m]) in 0 to 255: f(m, b)\n",
+            false,
+        ),
+        (
+            "g(m in 0 to 64, b ref [Byte; m]) in 0 to 255: f(m, b)\n",
+            false,
+        ),
+    ] {
+        let file = parser::parse_strict(&format!("{base}{call}")).unwrap();
+        let checked = typecheck::check_file(&file, typecheck::Limits::default()).map(|_| ());
+        let expected = if proved {
+            Ok(())
+        } else {
+            Err(typecheck::SourceCheckError::Unproved)
+        };
+        assert_eq!(checked, expected, "{call}");
+    }
+}
+
+#[test]
+fn a_remainder_known_to_be_zero_shows_a_multiple() {
+    let base = "f(n in 0 to 64 where n % 4 = 0) in 0 to 255: 0\ng(m in 0 to 64) in 0 to 255:\n";
+    for (body, proved) in [
+        ("    when m % 4 = 0 then f(m) else 1\n", true),
+        ("    when m % 8 = 0 then f(m) else 1\n", true),
+        ("    when m % 4 < 1 then f(m) else 1\n", true),
+        ("    when not m % 4 = 0 return 1\n    f(m)\n", true),
+        (
+            "    rest: m % 4\n    when rest = 0 then f(m) else 1\n",
+            true,
+        ),
+        ("    when m % 4 = 0 then 1 else f(m)\n", false),
+        ("    when m % 2 = 0 then f(m) else 1\n", false),
+        ("    when m % 4 = 1 then f(m) else 1\n", false),
+        ("    when m > 3 or m % 4 = 0 then f(m) else 1\n", false),
+        ("    when m % 4 = 0\n        f(m)\n    f(m)\n", false),
+        (
+            "    k in 0 to 64: m\n    rest: k % 4\n    k :: 7\n    when rest = 0 then f(k) else 1\n",
+            false,
+        ),
+    ] {
+        let file = parser::parse_strict(&format!("{base}{body}")).unwrap();
+        let checked = typecheck::check_file(&file, typecheck::Limits::default()).map(|_| ());
+        let expected = if proved {
+            Ok(())
+        } else {
+            Err(typecheck::SourceCheckError::Unproved)
+        };
+        assert_eq!(checked, expected, "{body}");
+    }
+}

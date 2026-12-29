@@ -2,6 +2,7 @@
 use ast::*;
 use i256::I256;
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 mod aggregates;
@@ -328,6 +329,31 @@ pub struct CheckedSourceField {
     pub length: Option<u32>,
 }
 
+/// How the address of a place is kept: a whole register.
+fn address_type() -> SourceType {
+    SourceType::Integer {
+        lower: I256::ZERO,
+        upper: I256::from(u64::MAX),
+    }
+}
+
+impl CheckedSourceField {
+    /// Whether the field holds the address of its place: lent `mut`, it is written there. An array
+    /// is its address whoever holds it, and what is lent `ref` is held as a copy.
+    pub fn holds_address(&self) -> bool {
+        self.borrow == Some(BorrowKind::Exclusive) && !matches!(self.ty, SourceType::Array { .. })
+    }
+
+    /// The type of what a value of the record keeps for the field: `ty`, or an address.
+    pub fn stored(&self) -> SourceType {
+        if self.holds_address() {
+            address_type()
+        } else {
+            self.ty
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedSourceInstance {
     pub head: CheckedSourceInstanceHead,
@@ -396,6 +422,10 @@ pub struct CheckedSourceFunction {
     /// holds when the function returns, after its result, in this order; a call gives
     /// each back to the place it was lent from.
     pub mutated: Vec<u32>,
+    /// The parameters declared `mut` whose place outlives the call, in what it gives back or in
+    /// another argument: each is passed as the address of the place, typed so in `parameters`,
+    /// and is not in `mutated`.
+    pub addressed: Vec<u32>,
     pub type_parameters: Vec<String>,
     /// Beside each type parameter, the trait an argument must provide; empty when none has one.
     pub type_bounds: Vec<Option<String>>,
@@ -435,13 +465,29 @@ impl Length {
 
 type FunctionInfo = std::collections::BTreeMap<(SpanId, Option<usize>), Option<state::CallInfo>>;
 
-/// The contents of a text literal, in single quotes or in double quotes (a format string with
-/// nothing to interpolate): what is between the quotes, each escape the character it stands for.
+/// The contents of a text literal, in either quote: what is between the quotes, each escape the character it stands for.
 /// `None` for a quote of its own kind inside, or a backslash that starts no escape.
 pub(crate) fn quoted(written: &str) -> Option<Cow<'_, str>> {
-    let quote = written.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
-    let text = written.strip_prefix(quote)?.strip_suffix(quote)?;
-    if !text.contains([quote, '\\']) {
+    // A piece of a template ends at a `\(`, begins at the `)` of one, or both.
+    let opens = written.strip_suffix("\\(");
+    let quoted = opens.unwrap_or(written);
+    let first = quoted
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '\'' | '"' | ')'))?;
+    let text = &quoted[1..];
+    let (text, quote) = match opens {
+        // Its quote is not in the piece, and the scanner has already matched the two.
+        Some(_) => (text, None),
+        None => {
+            let last = text.chars().last().filter(|c| matches!(c, '\'' | '"'))?;
+            if first != ')' && first != last {
+                return None;
+            }
+            (&text[..text.len() - 1], (first != ')').then_some(last))
+        }
+    };
+    if !text.contains('\\') && !quote.is_some_and(|quote| text.contains(quote)) {
         return Some(Cow::Borrowed(text));
     }
     let mut contents = String::with_capacity(text.len());
@@ -455,9 +501,10 @@ pub(crate) fn quoted(written: &str) -> Option<Cow<'_, str>> {
                 '0' => '\0',
                 '\\' => '\\',
                 '"' => '"',
+                '\'' => '\'',
                 _ => return None,
             },
-            _ if next == quote => return None,
+            _ if Some(next) == quote => return None,
             _ => next,
         });
     }
@@ -617,10 +664,11 @@ struct Checker<'a> {
     /// The locals declared a borrow of a local or a field path of one, by name and the node
     /// they were bound to: each is that place, read where it is and written there.
     recording_aliases: Vec<(&'a str, u32, &'a Expression)>,
-    /// The fields declared `mut` of records the recording built that lend a local or a field
-    /// path of one, by the record's node, the field's index, the node the field was given and
-    /// the span of the record's node: each is that place, read where it is and written there.
-    recording_field_aliases: Vec<(u32, u32, u32, SpanId, &'a Expression)>,
+    /// The locals of the body being recorded that a field declared `mut` is lent: each is kept in
+    /// memory from where it is bound, so that the field holds its address.
+    recording_cells: BTreeSet<String>,
+    /// The `mut` parameters, by position, that the body hands on the place of.
+    recording_addressed: BTreeSet<u32>,
     recording_outputs_differ: bool,
     /// The declared type of each `mut` parameter, in `recording_mutated` order.
     recording_output_types: Vec<SourceType>,
@@ -659,6 +707,8 @@ struct Checker<'a> {
     /// The statements among those that call a function.
     called_statements: std::collections::HashSet<SpanId>,
     recording_folds: Vec<CheckedSourceCallee>,
+    /// How each choice of the body being recorded was last recorded (`body::choices`).
+    recording_plans: std::collections::HashMap<(SpanId, usize), body::ChoicePlan>,
     /// Compile-time queries (`#size(T)`, `#alignment(T)`) the checker
     /// settled to one number, by the expression's span, for the recorder to emit as constants.
     query_values: Vec<(SpanId, I256)>,
@@ -777,7 +827,8 @@ impl<'a> Checker<'a> {
             recording_tail_blocks: Vec::new(),
             recording_lent: Vec::new(),
             recording_aliases: Vec::new(),
-            recording_field_aliases: Vec::new(),
+            recording_cells: BTreeSet::new(),
+            recording_addressed: BTreeSet::new(),
             recording_outputs_differ: false,
             recording_output_types: Vec::new(),
             detail: None,
@@ -803,6 +854,7 @@ impl<'a> Checker<'a> {
             discarded_calls: std::collections::HashSet::new(),
             called_statements: std::collections::HashSet::new(),
             recording_folds: Vec::new(),
+            recording_plans: std::collections::HashMap::new(),
             query_values: Vec::new(),
             target: limits.target.clone(),
             remaining: limits.work_max,
@@ -1373,6 +1425,7 @@ impl<'a> Checker<'a> {
                     upper,
                     value: Some(value),
                 });
+                self.number_requirements(written, name)?;
                 self.charge(1)?;
                 self.proof.parameter_roles.push(calls::Parameter::Type);
                 self.proof.parameter_passing.push(passing);
@@ -1449,7 +1502,7 @@ impl<'a> Checker<'a> {
     }
 
     /// How a parameter takes its argument: an owner unless it writes `ref`, `mut`, or
-    /// `end`. The legacy `own` transfer marker and group paths have no meaning here.
+    /// `end`. Group paths have no meaning here.
     fn parameter_passing(
         &mut self,
         written: &Option<Spanned<ParameterConvention>>,
@@ -1531,11 +1584,28 @@ impl<'a> Checker<'a> {
         let mut constraints = Vec::new();
         // A claim about a field of the subject (`buffer.length < cap`) reads the subject's type.
         self.proof.names.push((subject, value));
-        let compiled = self.compile_constraints(annotation, slot, &names, &mut constraints);
+        let term = contracts::Term::Slot(slot);
+        let compiled = self.compile_constraints(annotation, &term, &names, &mut constraints);
         self.proof.names.pop();
         compiled?;
         self.constraints(&constraints, &mut values, true)?;
         Ok(values[slot])
+    }
+
+    /// What is claimed of the number parameter `name`, which is no value of the call: assumed of
+    /// the number itself.
+    fn number_requirements(
+        &mut self,
+        annotation: &'a Spanned<Annotation>,
+        name: &'a str,
+    ) -> Result<()> {
+        let subject = self.number_term(name)?;
+        self.charge_product(self.proof.names.len() + 1, 2)?;
+        let names: Vec<_> = self.proof.names.iter().map(|(name, _)| *name).collect();
+        let mut values: Vec<_> = self.proof.names.iter().map(|(_, value)| *value).collect();
+        let mut constraints = Vec::new();
+        self.compile_constraints(annotation, &subject, &names, &mut constraints)?;
+        self.constraints(&constraints, &mut values, true)
     }
 
     fn bounds(&mut self, annotation: &'a Spanned<Annotation>) -> Result<Value> {

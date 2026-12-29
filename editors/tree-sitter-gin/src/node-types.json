@@ -56,10 +56,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -161,10 +157,6 @@
         },
         {
           "type": "for_expression",
-          "named": true
-        },
-        {
-          "type": "format_string",
           "named": true
         },
         {
@@ -339,10 +331,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -512,10 +500,6 @@
           },
           {
             "type": "for_expression",
-            "named": true
-          },
-          {
-            "type": "format_string",
             "named": true
           },
           {
@@ -737,10 +721,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -883,10 +863,6 @@
           "named": true
         },
         {
-          "type": "format_string",
-          "named": true
-        },
-        {
           "type": "identifier",
           "named": true
         },
@@ -1003,10 +979,6 @@
           },
           {
             "type": "for_expression",
-            "named": true
-          },
-          {
-            "type": "format_string",
             "named": true
           },
           {
@@ -1246,10 +1218,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -1354,10 +1322,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -1453,10 +1417,6 @@
           },
           {
             "type": "for_expression",
-            "named": true
-          },
-          {
-            "type": "format_string",
             "named": true
           },
           {
@@ -1632,10 +1592,6 @@
           },
           {
             "type": "for_expression",
-            "named": true
-          },
-          {
-            "type": "format_string",
             "named": true
           },
           {
@@ -1938,10 +1894,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -2058,10 +2010,6 @@
           },
           {
             "type": "for_expression",
-            "named": true
-          },
-          {
-            "type": "format_string",
             "named": true
           },
           {
@@ -2241,10 +2189,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -2389,10 +2333,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -2508,10 +2448,6 @@
           "named": true
         },
         {
-          "type": "format_string",
-          "named": true
-        },
-        {
           "type": "identifier",
           "named": true
         },
@@ -2589,25 +2525,6 @@
         },
         {
           "type": "while_expression",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "format_string",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "escape_sequence",
-          "named": true
-        },
-        {
-          "type": "unterminated_string",
           "named": true
         }
       ]
@@ -2701,10 +2618,6 @@
           },
           {
             "type": "for_expression",
-            "named": true
-          },
-          {
-            "type": "format_string",
             "named": true
           },
           {
@@ -2812,10 +2725,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -2914,10 +2823,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -3013,10 +2918,6 @@
           },
           {
             "type": "for_expression",
-            "named": true
-          },
-          {
-            "type": "format_string",
             "named": true
           },
           {
@@ -3146,10 +3047,6 @@
           },
           {
             "type": "for_expression",
-            "named": true
-          },
-          {
-            "type": "format_string",
             "named": true
           },
           {
@@ -3361,10 +3258,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -3481,10 +3374,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -3590,10 +3479,6 @@
           },
           {
             "type": "for_expression",
-            "named": true
-          },
-          {
-            "type": "format_string",
             "named": true
           },
           {
@@ -3726,10 +3611,6 @@
           },
           {
             "type": "for_expression",
-            "named": true
-          },
-          {
-            "type": "format_string",
             "named": true
           },
           {
@@ -3978,10 +3859,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -4106,10 +3983,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -4211,10 +4084,6 @@
           },
           {
             "type": "for_expression",
-            "named": true
-          },
-          {
-            "type": "format_string",
             "named": true
           },
           {
@@ -4460,10 +4329,6 @@
           "named": true
         },
         {
-          "type": "format_string",
-          "named": true
-        },
-        {
           "type": "identifier",
           "named": true
         },
@@ -4564,10 +4429,6 @@
         },
         {
           "type": "for_expression",
-          "named": true
-        },
-        {
-          "type": "format_string",
           "named": true
         },
         {
@@ -4724,10 +4585,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -4852,10 +4709,6 @@
         },
         {
           "type": "for_expression",
-          "named": true
-        },
-        {
-          "type": "format_string",
           "named": true
         },
         {
@@ -4985,10 +4838,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -5084,10 +4933,6 @@
           },
           {
             "type": "for_expression",
-            "named": true
-          },
-          {
-            "type": "format_string",
             "named": true
           },
           {
@@ -5349,10 +5194,6 @@
           },
           {
             "type": "for_expression",
-            "named": true
-          },
-          {
-            "type": "format_string",
             "named": true
           },
           {
@@ -5642,10 +5483,6 @@
           "named": true
         },
         {
-          "type": "format_string",
-          "named": true
-        },
-        {
           "type": "identifier",
           "named": true
         },
@@ -5757,10 +5594,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -5856,10 +5689,6 @@
           },
           {
             "type": "for_expression",
-            "named": true
-          },
-          {
-            "type": "format_string",
             "named": true
           },
           {
@@ -5964,10 +5793,6 @@
         },
         {
           "type": "for_expression",
-          "named": true
-        },
-        {
-          "type": "format_string",
           "named": true
         },
         {
@@ -6084,10 +5909,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -6183,10 +6004,6 @@
           },
           {
             "type": "for_expression",
-            "named": true
-          },
-          {
-            "type": "format_string",
             "named": true
           },
           {
@@ -6286,10 +6103,6 @@
         },
         {
           "type": "for_expression",
-          "named": true
-        },
-        {
-          "type": "format_string",
           "named": true
         },
         {
@@ -6397,10 +6210,6 @@
         },
         {
           "type": "for_expression",
-          "named": true
-        },
-        {
-          "type": "format_string",
           "named": true
         },
         {
@@ -6544,10 +6353,6 @@
           "named": true
         },
         {
-          "type": "format_string",
-          "named": true
-        },
-        {
           "type": "identifier",
           "named": true
         },
@@ -6617,6 +6422,25 @@
         },
         {
           "type": "while_expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "string",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "escape_sequence",
+          "named": true
+        },
+        {
+          "type": "unterminated_string",
           "named": true
         }
       ]
@@ -6809,10 +6633,6 @@
           },
           {
             "type": "for_expression",
-            "named": true
-          },
-          {
-            "type": "format_string",
             "named": true
           },
           {
@@ -7082,10 +6902,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -7222,10 +7038,6 @@
         },
         {
           "type": "for_expression",
-          "named": true
-        },
-        {
-          "type": "format_string",
           "named": true
         },
         {
@@ -7368,10 +7180,6 @@
           "named": true
         },
         {
-          "type": "format_string",
-          "named": true
-        },
-        {
           "type": "identifier",
           "named": true
         },
@@ -7475,10 +7283,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -7567,10 +7371,6 @@
         },
         {
           "type": "for_expression",
-          "named": true
-        },
-        {
-          "type": "format_string",
           "named": true
         },
         {
@@ -7749,10 +7549,6 @@
           },
           {
             "type": "for_expression",
-            "named": true
-          },
-          {
-            "type": "format_string",
             "named": true
           },
           {
@@ -7969,10 +7765,6 @@
             "named": true
           },
           {
-            "type": "format_string",
-            "named": true
-          },
-          {
             "type": "identifier",
             "named": true
           },
@@ -8069,10 +7861,6 @@
         },
         {
           "type": "for_expression",
-          "named": true
-        },
-        {
-          "type": "format_string",
           "named": true
         },
         {
@@ -8260,10 +8048,6 @@
           "named": true
         },
         {
-          "type": "format_string",
-          "named": true
-        },
-        {
           "type": "identifier",
           "named": true
         },
@@ -8368,6 +8152,10 @@
   },
   {
     "type": "&:",
+    "named": false
+  },
+  {
+    "type": "'",
     "named": false
   },
   {
@@ -8620,10 +8408,6 @@
   {
     "type": "size",
     "named": false
-  },
-  {
-    "type": "string",
-    "named": true
   },
   {
     "type": "target",

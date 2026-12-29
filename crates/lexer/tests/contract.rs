@@ -131,7 +131,6 @@ fn all_operators_and_longest_matches() {
         (",", Comma),
         ("#", Pound),
         ("?", Question),
-        ("\"", FormatStringDelim),
     ] {
         assert_eq!(scan(source), [(kind, source)]);
     }
@@ -208,14 +207,6 @@ fn comments_newlines_layout_and_format_remain_raw() {
             (Newline, "\n"),
         ]
     );
-    let mut lexer = Lexer::new("\"\\(value\r");
-    let first = lexer.next_raw().unwrap();
-    assert_eq!(first.kind, FormatStringDelim);
-    assert_eq!(first.span.to_range(), 0..1);
-    assert_eq!(lexer.next().unwrap().kind, SlashOr);
-    assert_eq!(lexer.next().unwrap().kind, ParenOpen);
-    assert_eq!(lexer.next().unwrap().kind, Id);
-    assert_eq!(lexer.next().unwrap().kind, Unknown);
 }
 
 #[test]
@@ -243,24 +234,28 @@ fn every_unicode_prefix_advances_and_eof_is_stable() {
     }
 }
 
-/// A consumer that reads a format string's text itself steps the scanner past it.
 #[test]
-fn skip_to_resumes_after_text_the_consumer_read() {
-    let source = "\"it's\" x";
-    let mut lexer = Lexer::new(source);
-    assert_eq!(lexer.next_raw().unwrap().kind, TokenKind::FormatStringDelim);
-    lexer.skip_to(6);
-    let next = lexer.next_raw().unwrap();
-    assert_eq!((next.kind, next.span.extract(source)), (TokenKind::Id, "x"));
+fn either_quote_ends_its_own_string() {
+    use TokenKind::*;
+    assert_eq!(
+        scan(r#""a\"b\\" 'it\'s' "it's" x"#),
+        [
+            (String, r#""a\"b\\""#),
+            (String, r"'it\'s'"),
+            (String, r#""it's""#),
+            (Id, "x"),
+        ]
+    );
 }
 
 #[test]
-fn a_format_string_ends_at_its_closing_quote_or_its_line() {
-    use lexer::FormatString;
-    let closed = FormatString::scan("\"a\\\"b\\\\\" rest", 0);
-    assert_eq!((closed.end, closed.closed, closed.hole), (8, true, false));
-    let open = FormatString::scan("x \"abc\nnext", 2);
-    assert_eq!((open.end, open.closed), (6, false));
-    let hole = FormatString::scan("\"a\\(b)\"", 0);
-    assert!(hole.closed && hole.hole);
+fn a_hole_makes_a_template_and_holds_its_own_strings() {
+    use TokenKind::*;
+    for template in [r#""a\(b)""#, r#""\(f("a)", g(')')))""#, r"'\('\(x)')'"] {
+        assert_eq!(scan(template), [(Template, template)]);
+    }
+    assert_eq!(
+        scan("\"\\(f(\nx"),
+        [(UnterminatedString, "\"\\(f("), (Newline, "\n"), (Id, "x")]
+    );
 }

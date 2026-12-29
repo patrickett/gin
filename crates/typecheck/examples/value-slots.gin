@@ -47,14 +47,14 @@ take_left(element Type, right_state Type,
     pair SlotPair(FullSlot(element), right_state)) Extracted(
         element, SlotPair(EmptySlot, right_state)):
     pair is SlotPair(left: _left, right: _right)
-    take_slot(element, left) is Extracted(value, empty)
+    take_slot(element, left) is Extracted(value, empty: rest)
     return Extracted(value, rest: SlotPair(_left: empty, _right: right))
 
 take_right(element Type, left_state Type,
     pair SlotPair(left_state, FullSlot(element))) Extracted(
         element, SlotPair(left_state, EmptySlot)):
     pair is SlotPair(left: _left, right: _right)
-    take_slot(element, right) is Extracted(value, empty)
+    take_slot(element, right) is Extracted(value, empty: rest)
     return Extracted(value, rest: SlotPair(_left: left, _right: empty))
 
 finish_empty_pair(pair SlotPair(EmptySlot, EmptySlot)):

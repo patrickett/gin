@@ -207,16 +207,21 @@ fn cancellation_is_checked_during_parsing_not_only_lexing() {
 }
 
 #[test]
-fn a_format_string_with_many_holes_is_one_token_and_costs_one() {
-    // The text of a format string is read from the source, so 50,000 holes are one token, not
-    // 200,000: nothing is expanded, and the hole is reported once.
-    let source = format!("\"{}\"", "\\(x)".repeat(50_000));
-    let limits = ParseLimits {
-        tokens_max: 1,
+fn a_template_costs_the_tokens_it_holds() {
+    // A template's holes are read and written out as calls, so they count against the budget
+    // as the code they are.
+    let source = format!("run():\n    out.write(\"{}\")\n", "\\(x)".repeat(50_000));
+    refused(
+        &source,
+        ParseLimits {
+            tokens_max: 1_000,
+            ..Default::default()
+        },
+        ParseLimit::Tokens,
+    );
+    let two = ParseLimits {
+        tokens_max: 2,
         ..Default::default()
     };
-    let output = parse_with_options(&source, options(limits)).expect("within the token budget");
-    assert!(output.has_errors());
-    // The budget still counts the tokens that are there: two strings are two tokens.
-    refused("\"a\" \"b\"", limits, ParseLimit::Tokens);
+    refused("\"a\" \"b\" \"c\"", two, ParseLimit::Tokens);
 }

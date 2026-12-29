@@ -40,10 +40,7 @@ impl<'a> Checker<'a> {
         let (root, fields) = indexed_root(&assign.place).ok_or(SourceCheckError::Malformed)?;
         let position = self.written_local(root)?;
         let held = self.proof.names[position].1;
-        let exclusive = self.proof.assignable.contains(&root)
-            || held
-                .owner
-                .is_some_and(|owner| self.proof.owners[owner].passing == calls::Passing::Mut);
+        let exclusive = self.proof.assignable.contains(&root) || self.holds_mut_borrow(held);
         if !exclusive {
             return Err(SourceCheckError::Immutable);
         }

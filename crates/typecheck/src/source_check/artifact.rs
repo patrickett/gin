@@ -1847,7 +1847,7 @@ impl ArtifactReader {
         for node in payloads {
             let fields = record(node, PAYLOAD, 6)?;
             let at = index(&fields[1])?;
-            let body = optional(&fields[3], |node| build.body(node, &function_index))?;
+            let mut body = optional(&fields[3], |node| build.body(node, &function_index))?;
             let decline = optional(&fields[4], |node| {
                 let parts = record(node, DECLINE, 2)?;
                 Ok(BodyDecline {
@@ -1862,7 +1862,8 @@ impl ArtifactReader {
                 folds.push(build.callee(callee, &function_index)?);
             }
             let function = &mut functions[at];
-            if let Some(body) = &body {
+            if let Some(body) = &mut body {
+                body.mutated.clone_from(&function.signature.mutated);
                 validation::body_parameters(body, &function.signature)?;
             }
             function.body = body.map(Arc::new);
@@ -2382,6 +2383,7 @@ impl Build<'_> {
             span: SpanId::INVALID,
             parameters: each(&s[4], |ty| self.ty(ty, which))?,
             mutated: each(&s[5], small)?,
+            addressed: Vec::new(),
             type_parameters: each(&s[6], string)?,
             type_bounds: each(&s[7], |bound| optional(bound, string))?,
             lengths: lengths(&s[10])?,
@@ -2431,6 +2433,17 @@ impl Build<'_> {
                 _ => Err(shape("effect")),
             })
         })?;
+        let mut signature = signature;
+        signature.addressed = parameters
+            .iter()
+            .zip(&passing)
+            .filter(|(parameter, _)| matches!(parameter, Parameter::Value(_)))
+            .zip(0..)
+            .filter(|((_, passing), at)| {
+                **passing == Passing::Mut && !signature.mutated.contains(at)
+            })
+            .map(|(_, at)| at)
+            .collect();
         let function = Function {
             signature,
             parameters,
@@ -2857,6 +2870,7 @@ impl Build<'_> {
             effects: boolean(&fields[0])?,
             root: id(&fields[1])?,
             outputs: ids(&fields[2])?,
+            mutated: Vec::new(),
             expressions,
             lengths: lengths(&fields[4])?,
         })

@@ -82,7 +82,7 @@ impl<'a> Checker<'a> {
             && self.local_position(name)?.is_some()
         {
             let detail = format!(
-                "`{name} is lower to upper` takes apart a range, which is a type; a value is taken apart by its case or its fields, `{name} is (a, b)`"
+                "`{name} is lower to upper` takes apart a range, which is a type; a value is taken apart by its case or its fields, `{name} is (left, right)`"
             );
             return Err(self.explain(SourceCheckError::Unsupported, detail));
         }

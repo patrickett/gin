@@ -80,12 +80,12 @@ impl Context<'_> {
         let layout = typecheck::record_layout_in_file(self.file, *ty)?;
         for (field, place) in aggregate.fields.iter().zip(&layout.fields) {
             let offset = base.checked_add(place.offset)?;
-            match self.memory_element(&field.ty) {
+            match self.memory_element(&field.stored()) {
                 Some((bits, signed)) if place.size * 8 == u64::from(bits) => {
                     fields.push((offset, bits, signed));
                 }
                 Some(_) => return None,
-                None => self.memory_fields(&field.ty, offset, fields)?,
+                None => self.memory_fields(&field.stored(), offset, fields)?,
             }
         }
         Some(())
@@ -103,7 +103,12 @@ impl Context<'_> {
     ) -> Option<(String, String)> {
         let operand = |node: u32, name: String, ops: &mut Vec<String>| {
             let value = values.get(node as usize)?.as_ref()?;
-            Some(self.to_register(value, &body.expressions[node as usize].ty, &name, ops))
+            let ty = &body.expressions[node as usize].ty;
+            // Proved to be inside the array, so an index worked out in 128 bits fits 64.
+            if self.wide_number(ty) {
+                return Some(convert(value, self.held(ty)?, 64, &name, ops));
+            }
+            Some(self.to_register(value, ty, &name, ops))
         };
         Some((
             operand(pointer, format!("zq{id}"), ops)?,

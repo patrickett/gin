@@ -649,10 +649,21 @@ impl<'a> Checker<'a> {
         {
             return Ok(());
         }
+        // A view made from an address lends memory, not the local the address was in, so the
+        // caller may be given it. Not where the function was lent something: the address may be a
+        // copy of one that belongs to the lender, which would not stay borrowed.
+        let lent = self
+            .proof
+            .parameter_passing
+            .iter()
+            .any(|passing| passing.borrows());
         for handle in self.handles_in(value)? {
             if let Some(loan) = self.loan_of(handle).cloned()
                 && loan.origin == LoanOrigin::Local
             {
+                if loan.raw && !lent {
+                    continue;
+                }
                 let detail = format!(
                     "the returned value borrows local `{}`, which does not outlive it",
                     loan.source

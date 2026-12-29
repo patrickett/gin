@@ -190,7 +190,7 @@ impl Facts<'_> {
                 }
                 let mut offset = base;
                 for field in &aggregate.fields {
-                    let field_ty = match field.ty {
+                    let field_ty = match field.stored() {
                         SourceType::Generic { index } => *instance.arguments.get(index as usize)?,
                         other => other,
                     };
@@ -422,7 +422,7 @@ impl Facts<'_> {
         arguments: &[SourceType],
         depth: usize,
     ) -> Option<Vec<Held>> {
-        match field.ty {
+        match field.stored() {
             SourceType::Generic { index } if field.borrow.is_none() => {
                 self.kinds_of(arguments.get(index as usize)?, depth + 1)
             }
@@ -547,7 +547,7 @@ impl Facts<'_> {
             {
                 1
             } else {
-                self.flat_width(&field.ty, depth + 1)?
+                self.flat_width(&field.stored(), depth + 1)?
             };
         }
         Some(total)
@@ -559,7 +559,7 @@ impl Facts<'_> {
         if field.borrow.is_some() && matches!(field.ty, SourceType::Array { .. }) {
             return Some(1);
         }
-        self.register_width(&field.ty)
+        self.register_width(&field.stored())
     }
 
     /// How many numbers a value of this type is passed as: one for a number, a domain or a
@@ -646,7 +646,7 @@ impl Facts<'_> {
         }
         let mut total = 0;
         for field in &aggregate.fields {
-            total += match field.ty {
+            total += match field.stored() {
                 // A field of a type parameter is the type the instance was made with.
                 SourceType::Generic { index } if field.borrow.is_none() => {
                     self.register_width(instance.arguments.get(index as usize)?)?
@@ -739,7 +739,7 @@ impl Facts<'_> {
         for (field, place) in aggregate.fields.iter().zip(&places) {
             let width = self.member_field_width(field, arguments)?;
             if (place.offset..place.offset + place.size.max(1)).contains(&offset) {
-                let ty = match field.ty {
+                let ty = match field.stored() {
                     SourceType::Generic { index } => *arguments.get(index as usize)?,
                     other => other,
                 };
@@ -1096,7 +1096,7 @@ impl Facts<'_> {
         field: &CheckedSourceField,
         arguments: &[SourceType],
     ) -> Option<usize> {
-        match field.ty {
+        match field.stored() {
             SourceType::Generic { index } if field.borrow.is_none() => {
                 self.register_width(arguments.get(index as usize)?)
             }

@@ -146,7 +146,7 @@ impl Types for Checker<'_> {
             .schema
             .fields
             .iter()
-            .map(|field| field.ty)
+            .map(CheckedSourceField::stored)
             .collect();
         let mut fields = Vec::with_capacity(declared.len());
         for field in declared {
@@ -220,7 +220,7 @@ fn file_nominal(file: &CheckedSourceFile, ty: SourceType) -> Option<Nominal> {
     if aggregate.kind == AggregateKind::Domain {
         return Some(Nominal::Number(made(aggregate.fields.first()?.ty)?));
     }
-    let fields = aggregate.fields.iter().map(|field| made(field.ty));
+    let fields = aggregate.fields.iter().map(|field| made(field.stored()));
     Some(Nominal::Fields(fields.collect::<Option<_>>()?))
 }
 
@@ -247,6 +247,14 @@ impl Checker<'_> {
             let (size, alignment) = shape.place();
             (I256::from(size), I256::from(alignment))
         }))
+    }
+
+    /// Where each field of the record `ty` sits, in declared order.
+    pub(super) fn record_places(&mut self, ty: SourceType) -> Result<Option<Vec<MemoryPlace>>> {
+        let Some(Nominal::Fields(fields)) = self.nominal(ty)? else {
+            return Ok(None);
+        };
+        Ok(shapes(self, &fields, 1)?.map(|fields| Shape::record(&fields).fields))
     }
 
     /// The integer value a member stands for, if it has one: one written (`.Fine = 0`), or the

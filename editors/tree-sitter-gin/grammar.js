@@ -496,7 +496,7 @@ module.exports = grammar({
       $.range_expression, $.domain_expression, $.cast_expression, $.member_expression,
       $.index_expression, $.unary_expression, $.call_expression, $.self_expression,
       $.sequence_literal, $.compile_time_query, $.parenthesized_expression,
-      $.parenthesized_sequence, $.repeat_expression, $.unit_type, $.format_string, $.literal,
+      $.parenthesized_sequence, $.repeat_expression, $.unit_type, $.literal,
       $.self_type, $.case_name, $.type_identifier, $.identifier,
       alias($._tight_binary, $.binary_expression),
     ),
@@ -597,7 +597,6 @@ module.exports = grammar({
         $.parenthesized_sequence,
         $.repeat_expression,
         $.unit_type,
-        $.format_string,
         $.literal,
         $.self_type,
         $.case_name,
@@ -756,14 +755,6 @@ module.exports = grammar({
       field("value", $._expression),
     ),
 
-    format_string: ($) =>
-      seq(
-        '"',
-        repeat(choice($.escape_sequence, $._string_content)),
-        choice('"', $.unterminated_string),
-      ),
-
-    _string_content: ($) => token.immediate(prec(1, /[^"\\\n]+/)),
     // `\(` would open a hole in the text, which the language does not have yet.
     escape_sequence: ($) => token.immediate(seq("\\", /[^(\n]/)),
 
@@ -773,13 +764,21 @@ module.exports = grammar({
 
     float: ($) => /[0-9](_?[0-9])*\.[0-9](_?[0-9])*/,
     number: ($) => choice(/[0-9](_?[0-9])*/, /0[xX][0-9a-fA-F](_?[0-9a-fA-F])*/),
-    string: ($) => token(seq("'", /[^'\n]*/, "'")),
+    string: ($) => choice(quoted($, '"', /[^"\\\n]+/), quoted($, "'", /[^'\\\n]+/)),
 
     identifier: ($) =>
       /[a-z_][a-zA-Z0-9_]*/,
     type_identifier: ($) => /[A-Z][a-zA-Z0-9]*/,
   },
 });
+
+function quoted($, quote, content) {
+  return seq(
+    quote,
+    repeat(choice($.escape_sequence, token.immediate(prec(1, content)))),
+    choice(quote, $.unterminated_string),
+  );
+}
 
 // Each statement begins a line: the scanner gives `_line_begin` before the first word of a line
 // at the indentation of its block, so `values[0]` is never `values` and then `[0]`.

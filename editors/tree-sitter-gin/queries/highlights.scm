@@ -74,8 +74,6 @@
 (string) @string
 (float) @number
 
-; Format strings
-(format_string) @string
 (escape_sequence) @string.escape
 
 ; Comments

@@ -725,6 +725,14 @@ fn check_file(file: &SourceFile) {
                     Statement::Return(returned) => {
                         check_return(file, statement.span_id, returned, &mut work);
                     }
+                    Statement::Template(template) => {
+                        work.push(Work::Expression(statement.span_id, &template.call));
+                        for part in &template.parts {
+                            let (ast::TemplatePart::Text(value) | ast::TemplatePart::Hole(value)) =
+                                part;
+                            contained(file, statement.span_id, value.span_id);
+                        }
+                    }
                     Statement::When(when) => {
                         contained(file, statement.span_id, when.when_keyword);
                         if let Some(branch) = &when.else_branch {

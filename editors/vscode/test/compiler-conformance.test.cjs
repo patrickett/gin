@@ -31,8 +31,6 @@ const scopes = {
   Int: /^number$/,
   Float: /^number$/,
   String: /^string$/,
-  FormatStringDelim: /^string$/,
-  FormatStringText: /^string(\.|$)/,
   Comment: /^comment(\.|$)/,
   DocComment: /^comment(\.|$)/,
   ModuleDocComment: /^comment(\.|$)/,
@@ -56,11 +54,11 @@ const lexicalKinds = new Set([
   'BracketClose', 'BracketOpen', 'Caret', 'Colon', 'ColonColon', 'ColonEq',
   'ColonSemi', 'Comma', 'Comment', 'CurlyClose', 'CurlyOpen', 'Dedent',
   'DocComment', 'ModuleDocComment', 'Dot', 'Eq', 'EqEq', 'Float',
-  'FormatStringDelim', 'Greater', 'GreaterEq', 'Id', 'Indent', 'Infer', 'Int',
+  'Greater', 'GreaterEq', 'Id', 'Indent', 'Infer', 'Int',
   'Less', 'LessEq', 'MalformedInt', 'MalformedFloat', 'Minus', 'Newline',
   'NotEq', 'ParenClose', 'ParenOpen', 'Percent', 'Pipe', 'Plus', 'Pound',
   'Question', 'ShiftLeft', 'ShiftRight', 'Slash', 'SlashOr', 'Star', 'String',
-  'Tag', 'UnterminatedString', 'Unknown',
+  'Tag', 'Template', 'UnterminatedString', 'Unknown',
 ]);
 
 for (const [index, entry] of cases.entries()) {

@@ -49,7 +49,22 @@ impl<'a> Checker<'a> {
         self.charge(8)?;
         let (l, r) = ((left.lower, left.upper), (right.lower, right.upper));
         match result_domain(operator, l, r) {
-            Ok((lower, upper)) => Ok(Value::integer(lower, upper)),
+            Ok((lower, upper)) => {
+                let result = Value::integer(lower, upper);
+                if let (InfixOperator::Remainder, Some(number)) = (operator, left.identity)
+                    && right.lower == right.upper
+                {
+                    let result = self.ensure_identity(result)?;
+                    let identity = result.identity.ok_or(SourceCheckError::Malformed)?;
+                    self.proof.remainders.push(modular::Remainder {
+                        result: identity,
+                        number,
+                        modulus: right.lower,
+                    });
+                    return Ok(result);
+                }
+                Ok(result)
+            }
             Err(DomainFailure::DivisorMayBeZero) => {
                 let detail = "the divisor may be zero here".to_owned();
                 Err(self.explain(SourceCheckError::Unproved, detail))

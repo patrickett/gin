@@ -111,6 +111,10 @@ impl Context<'_> {
         ops: &mut Vec<String>,
     ) -> String {
         match (self.kinds(from), self.kinds(to)) {
+            // Worked out in 128 bits and proved to be a number of `to`, which needs fewer.
+            (Some(from), Some(to)) if from.len() == 1 && to.len() == 1 && from[0].0 > to[0].0 => {
+                convert(value, from[0], to[0].0, name, ops)
+            }
             (Some(from), Some(to)) => {
                 reshape(value, &from, &to, name, ops).unwrap_or_else(|| value.to_owned())
             }

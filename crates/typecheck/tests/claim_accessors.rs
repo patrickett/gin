@@ -219,3 +219,23 @@ Outer has
         );
     }
 }
+
+#[test]
+fn an_accessor_is_one_with_or_without_return() {
+    for body in ["return self._length", "self._length"] {
+        let text = format!(
+            "Region has\n    _length in 0 to 100\n    length(self ref) in 0 to 100: {body}\n    cut(self mut, at in 0 to 100 where at <= self._length): return\n    end(self):\n        self is Region(length: _length)\n        return\ngo(r mut Region):\n    when r.length >= 8\n        r.cut(8)\n    return\n"
+        );
+        assert_eq!(check(&text).map(|_| ()), Ok(()), "{body}");
+        let short = text.replace("r.length >= 8", "r.length >= 7");
+        assert_eq!(check(&short).map(|_| ()), Err(SourceCheckError::Unproved));
+    }
+}
+
+#[test]
+fn a_header_names_a_private_field_of_its_own_module() {
+    let text = "Region has\n    _length in 0 to 100\n    make(length in 0 to 100) Region: Region(_length: length)\ncut(r ref Region, at in 0 to 100 where at <= r._length) in 0 to 100: at\ngo(r ref Region) in 0 to 100:\n    when r._length >= 8 return cut(r, 8)\n    0\n";
+    assert_eq!(check(text).map(|_| ()), Ok(()));
+    let short = text.replace("r._length >= 8", "r._length >= 7");
+    assert_eq!(check(&short).map(|_| ()), Err(SourceCheckError::Unproved));
+}

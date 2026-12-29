@@ -43,7 +43,7 @@ pub struct Binding {
     pub name: Name,
     pub parameters: Option<Spanned<Vec<Spanned<Parameter>>>>,
     /// Written header convention/restriction, not an inferred function classification.
-    /// `None` means unwritten; simple `has` fields keep `own` in their annotation.
+    /// `None` means unwritten.
     pub convention: Option<Spanned<BindingConvention>>,
     /// One written result name, not a body-local binding or resolved symbol.
     /// `None` leaves the result anonymous; visibility is not checked here.

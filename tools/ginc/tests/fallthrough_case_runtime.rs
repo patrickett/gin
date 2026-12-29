@@ -33,7 +33,7 @@ make(n in 0 to 9) .Both(first Cell, second Cell) or .Neither:
 #entry
 main(n in 0 to 9) in 0 to 18:
     return when make(n) is
-        .Both(a, b) then a.value + b.value
+        .Both(a: first, b: second) then a.value + b.value
         .Neither then 0
 ";
 
@@ -54,7 +54,7 @@ fn several_named_payloads_round_trip_natively() {
     }
     // Labeled patterns take the same payloads.
     let labeled = PAIR.replace(
-        "Both(a, b) then a.value + b.value",
+        "Both(a: first, b: second) then a.value + b.value",
         "Both(x: second, y: first) then x.value + y.value",
     );
     let (_directory, program) = build(&labeled).unwrap_or_else(|e| panic!("{e}"));
