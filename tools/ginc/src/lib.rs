@@ -13,5 +13,7 @@ pub fn lower_capsules(
     capsules: &[&typecheck::CheckedSourceModule],
     root: usize,
 ) -> Result<Vec<(String, String)>, String> {
-    build_new::lower_capsules(capsules, Some(root)).map_err(|error| error.to_string())
+    build_new::lower_capsules(capsules, Some(root))
+        .map(|lowered| lowered.texts)
+        .map_err(|error| error.to_string())
 }

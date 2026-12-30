@@ -2,8 +2,8 @@
 //! no lowering for is an error, never a fallback.
 //!
 //! One Gin module lowers to one MLIR module. A call into another Gin module becomes a
-//! `func.call` to a module-qualified symbol plus a private declaration, so modules lower
-//! independently and are joined at link time.
+//! `func.call` to a module-qualified symbol plus a private declaration, and the modules are joined
+//! at link time. Only the functions something calls are lowered.
 //!
 //! A named domain holds exactly one integer, so a domain value lowers to that integer:
 //! building one and reading its integer are both the identity, and only reducing into a
@@ -35,7 +35,7 @@ use analysis::registers::{
     Held, REGISTER_LIMIT, SumForm, WHOLE, fits_i64, fits_register, fits_u64, fits_wide, is_wide,
 };
 use num_traits::ToPrimitive;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use typecheck::{
     AggregateKind, CheckedArithmetic, CheckedSourceBody, CheckedSourceBodyKind,
     CheckedSourceCallee, CheckedSourceFile, CheckedSourceFunction, CheckedSourceInstanceHead,
@@ -57,67 +57,74 @@ pub enum LowerError {
     Generic(String),
 }
 
-/// A single file has no module name, so its symbols stay bare.
+/// One module as MLIR.
+pub struct Lowered {
+    pub text: String,
+    /// The link names of the functions and code outside `text` that it calls.
+    pub calls: BTreeSet<String>,
+}
+
+/// The name `function` of `module` is linked by.
+pub fn link_name(module: &str, function: &CheckedSourceFunction) -> String {
+    qualified(module, &function.name)
+}
+
+/// Whether `function` is lowered under its own name: code is defined by the object file it worked
+/// out, which the linker is given, and a template is lowered once per instance.
+pub fn is_lowered(function: &CheckedSourceFunction) -> bool {
+    !function.is_code_source() && function.code.is_none() && function.type_parameters.is_empty()
+}
+
+/// Every function of a file of its own. It has no module name, so its symbols stay bare.
 pub fn lower_file(file: &CheckedSourceFile) -> Result<String, LowerError> {
-    lower_checked(&Program::new([]), "", file, &[], &BTreeSet::new(), None)
+    let starts = (0..file.functions.len()).filter(|index| is_lowered(&file.functions[*index]));
+    let starts = starts.collect();
+    let externals = BTreeSet::new();
+    let lowered = lower_checked(&Program::new([]), "", file, &[], &externals, None, starts)?;
+    Ok(lowered.text)
 }
 
-/// As `lower_program`, for a library module of an executable: a function that cannot be
-/// lowered is left out and listed, to fail the build only if the program calls it.
-pub fn lower_library(
+/// The functions of `module` whose link names are in `called`, and those of the module they call
+/// in turn. Every module of the build is in view, so that what this one instantiates from the
+/// generic functions of any of them can be found.
+pub fn lower_module(
     program: &Program<'_>,
     module: &CheckedSourceModule,
-    skipped: &mut Vec<Skipped>,
-) -> Result<String, LowerError> {
+    called: &BTreeSet<String>,
+) -> Result<Lowered, LowerError> {
+    let functions = module.checked().functions.iter().enumerate();
+    let starts: BTreeSet<usize> = functions
+        .filter(|(_, function)| {
+            is_lowered(function) && called.contains(&link_name(module.name(), function))
+        })
+        .map(|(index, _)| index)
+        .collect();
+    let world = match !starts.is_empty() && mono::needs_world(module) {
+        true => {
+            let limits = MonoLimits::default();
+            Some(mono::World::build(
+                program,
+                module,
+                limits,
+                starts.iter().copied(),
+            )?)
+        }
+        false => None,
+    };
+    let none = BTreeSet::new();
+    let (file, externals) = match &world {
+        Some(world) => (&world.file, &world.external),
+        None => (module.checked(), &none),
+    };
     let dependencies = program.dependencies(module);
-    if !mono::needs_world(module) {
-        return lower_checked_tolerating(
-            program,
-            module.name(),
-            module.checked(),
-            &dependencies,
-            &BTreeSet::new(),
-            None,
-            Some(skipped),
-        );
-    }
-    let world = mono::World::build(program, module, MonoLimits::default())?;
-    lower_checked_tolerating(
-        program,
-        module.name(),
-        &world.file,
-        &dependencies,
-        &world.external,
-        Some(&world),
-        Some(skipped),
-    )
-}
-
-/// Lower `module` with every module of the build in view, so that what it instantiates from
-/// the generic functions of any of them can be found.
-pub fn lower_program(
-    program: &Program<'_>,
-    module: &CheckedSourceModule,
-) -> Result<String, LowerError> {
-    let dependencies = program.dependencies(module);
-    if !mono::needs_world(module) {
-        return lower_checked(
-            program,
-            module.name(),
-            module.checked(),
-            &dependencies,
-            &BTreeSet::new(),
-            None,
-        );
-    }
-    let world = mono::World::build(program, module, MonoLimits::default())?;
     lower_checked(
         program,
         module.name(),
-        &world.file,
+        file,
         &dependencies,
-        &world.external,
-        Some(&world),
+        externals,
+        world.as_ref(),
+        starts,
     )
 }
 
@@ -127,6 +134,8 @@ struct Context<'a> {
     facts: Facts<'a>,
     /// Functions of `file` that another module defines and this one only calls.
     externals: &'a BTreeSet<usize>,
+    /// The functions of `file` something calls, taken out as each is lowered.
+    called: std::cell::RefCell<BTreeSet<usize>>,
     /// Text literals used at run time, by content: one read-only global each, per module.
     statics: std::cell::RefCell<Vec<Vec<u8>>>,
     /// The nodes of the function being lowered that only say what an array in read-only memory
@@ -158,25 +167,6 @@ struct Declaration {
     parameters: Vec<Option<Held>>,
     /// How each register it gives back is passed.
     results: Vec<Option<Held>>,
-}
-
-fn lower_checked(
-    program: &Program<'_>,
-    module: &str,
-    file: &CheckedSourceFile,
-    dependencies: &[&CheckedSourceModule],
-    externals: &BTreeSet<usize>,
-    world: Option<&mono::World<'_>>,
-) -> Result<String, LowerError> {
-    lower_checked_tolerating(program, module, file, dependencies, externals, world, None)
-}
-
-/// A function that could not be lowered, by symbol, and why. A library module of an executable
-/// may hold functions the program never calls; they are left out, and the build fails only if
-/// some module calls one.
-pub struct Skipped {
-    pub symbol: String,
-    pub error: String,
 }
 
 /// Why function `index` of `module` cannot be compiled, when the program is why: it takes nothing
@@ -213,15 +203,16 @@ fn without_value(program: &Program<'_>, module: &str, index: usize) -> Option<Lo
     )))
 }
 
-fn lower_checked_tolerating(
+/// The functions of `file` at `starts`, and every one those call.
+fn lower_checked(
     program: &Program<'_>,
     module: &str,
     file: &CheckedSourceFile,
     dependencies: &[&CheckedSourceModule],
     externals: &BTreeSet<usize>,
     world: Option<&mono::World<'_>>,
-    mut skipped: Option<&mut Vec<Skipped>>,
-) -> Result<String, LowerError> {
+    starts: BTreeSet<usize>,
+) -> Result<Lowered, LowerError> {
     assert_eq!(file.functions.len(), file.bodies.len());
     let context = Context {
         module,
@@ -231,6 +222,7 @@ fn lower_checked_tolerating(
             world: world.is_some(),
         },
         externals,
+        called: std::cell::RefCell::new(starts),
         statics: std::cell::RefCell::new(Vec::new()),
         slots: std::cell::RefCell::new(Vec::new()),
         kept: std::cell::RefCell::new(BTreeSet::new()),
@@ -248,40 +240,22 @@ fn lower_checked_tolerating(
                 .to_owned(),
         ));
     }
-    // Say which instance does not fit before any function that merely calls it fails.
-    let mut unfit = BTreeSet::new();
-    if let Some(world) = world {
-        for index in (0..file.functions.len()).filter(|index| world.is_instance(*index)) {
-            match (
-                context.check_instance_fits(world, index),
-                skipped.as_deref_mut(),
-            ) {
-                (Ok(()), _) => {}
-                (Err(error), None) => return Err(error),
-                (Err(error), Some(skipped)) => {
-                    unfit.insert(index);
-                    skipped.push(Skipped {
-                        symbol: context.symbol(&file.functions[index].name),
-                        error: error.to_string(),
-                    });
-                }
-            }
-        }
-    }
+    // Why the function at `index` does not fit the registers, when it is an instance.
+    let fits = |index: usize| match world {
+        Some(world) if world.is_instance(index) => context.check_instance_fits(world, index),
+        _ => Ok(()),
+    };
     let mut declarations = Vec::new();
-    let mut pieces: Vec<(String, String)> = Vec::new();
-    for (index, function) in file.functions.iter().enumerate() {
-        // Code is defined by the object file it worked out, which the linker is given. A
-        // template is lowered once per instance, and a stub is defined by its own module.
-        if function.is_code_source()
-            || function.code.is_some()
-            || !function.type_parameters.is_empty()
-            || externals.contains(&index)
-            || unfit.contains(&index)
-        {
+    let mut pieces: BTreeMap<usize, String> = BTreeMap::new();
+    loop {
+        let Some(index) = context.called.borrow_mut().pop_first() else {
+            break;
+        };
+        if pieces.contains_key(&index) {
             continue;
         }
-
+        fits(index)?;
+        let function = &file.functions[index];
         let lowered = match file.bodies[index].as_ref() {
             None => Err(LowerError::MissingBody(
                 match file.declines.iter().find(|(at, _)| *at as usize == index) {
@@ -300,49 +274,16 @@ fn lower_checked_tolerating(
             Some(body) => context
                 .lower_function(function, body, &mut declarations)
                 .map_err(|error| match error {
-                    LowerError::Unsupported { .. } => {
-                        without_value(program, module, index).unwrap_or(error)
-                    }
+                    LowerError::Unsupported { .. } => local_calls(body)
+                        .find_map(|called| fits(called).err())
+                        .or_else(|| without_value(program, module, index))
+                        .unwrap_or(error),
                     _ => error,
                 }),
-        };
-        match (lowered, skipped.as_deref_mut()) {
-            (Ok(lowered), _) => pieces.push((context.symbol(&function.name), lowered)),
-            (Err(error), None) => return Err(error),
-            (Err(error), Some(skipped)) => skipped.push(Skipped {
-                symbol: context.symbol(&function.name),
-                error: error.to_string(),
-            }),
-        }
+        }?;
+        pieces.insert(index, lowered);
     }
-    // A function that calls a left-out one is left out too, to a fixed point: only what the
-    // program calls must lower, and a caller that is itself never called is not one of those.
-    if let Some(skipped) = skipped {
-        loop {
-            let position = pieces.iter().position(|(_, lowered)| {
-                skipped
-                    .iter()
-                    .any(|left_out| lowered.contains(&format!("{}(", left_out.symbol)))
-            });
-            let Some(position) = position else { break };
-            let (symbol, lowered) = pieces.remove(position);
-            let cause = skipped
-                .iter()
-                .find(|left_out| lowered.contains(&format!("{}(", left_out.symbol)))
-                .map(|left_out| left_out.error.clone())
-                .unwrap_or_default();
-            skipped.push(Skipped {
-                symbol,
-                error: cause,
-            });
-        }
-        // What only they called is not called.
-        declarations.retain(|declared| {
-            let called = format!("{}(", declared.symbol);
-            pieces.iter().any(|(_, lowered)| lowered.contains(&called))
-        });
-    }
-    let text: String = pieces.iter().map(|(_, lowered)| lowered.as_str()).collect();
+    let text: String = pieces.into_values().collect();
     let mut output = String::from("module {\n");
     for (index, bytes) in context.statics.borrow().iter().enumerate() {
         let written: String = bytes.iter().map(|byte| format!("\\{byte:02X}")).collect();
@@ -373,7 +314,21 @@ fn lower_checked_tolerating(
     output.push_str(&text);
     output.push_str("}\n");
     verify_mlir(&output)?;
-    Ok(output)
+    Ok(Lowered {
+        text: output,
+        calls: declarations.into_iter().map(|known| known.symbol).collect(),
+    })
+}
+
+/// The functions of its own file `body` names in a call.
+fn local_calls(body: &CheckedSourceBody) -> impl Iterator<Item = usize> {
+    body.expressions.iter().filter_map(|node| match node.kind {
+        CheckedSourceBodyKind::Call {
+            callee: CheckedSourceCallee::Local { function },
+            ..
+        } => Some(function as usize),
+        _ => None,
+    })
 }
 
 /// `value` held in `bits` bits, read as signed: an unsigned value past the signed range keeps

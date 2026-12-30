@@ -36,19 +36,15 @@ fn emit(directory: &std::path::Path, extra: &[&str]) -> Output {
         .unwrap()
 }
 
-/// The constant `pick` returns in the emitted MLIR: which arm of the `when` was taken.
+/// The constant the last function gives in the emitted MLIR, `pick` or the program that calls it: which arm of `pick` was taken.
 fn arm(output: &Output) -> String {
     assert!(output.status.success(), "{output:?}");
     let text = String::from_utf8_lossy(&output.stdout);
     let body = text
         .split("func.func")
-        .find(|f| {
-            f.trim_start().starts_with("@")
-                && f.contains("pick")
-                && !f.contains("start")
-                && f.contains("arith.constant")
-        })
-        .expect("pick is emitted");
+        .filter(|f| f.trim_start().starts_with("@") && f.contains("arith.constant"))
+        .last()
+        .expect("a function that gives a constant");
     let line = body
         .lines()
         .find(|l| l.contains("arith.constant"))

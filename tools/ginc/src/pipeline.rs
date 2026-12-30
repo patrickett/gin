@@ -232,7 +232,7 @@ fn run_package(
         }
         Emit::Mlir => {
             return match timings.run("lower", || crate::build_new::lower_package(&checked)) {
-                Ok(blocks) => write_mlir(args, &blocks),
+                Ok(lowered) => write_mlir(args, &lowered.texts),
                 Err(error) => CompileResult::Failed(error),
             };
         }

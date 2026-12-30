@@ -11,8 +11,8 @@
 //!   named after its canonical key, and
 //! * a function of another module that a body calls is a stub that lowering declares.
 //!
-//! Instances are discovered from the module's non-generic bodies and, transitively, from the
-//! template bodies of whichever capsules define what they request, so a module needs no other
+//! Instances are discovered from the module's non-generic bodies that something calls and,
+//! transitively, from the template bodies of whichever capsules define what they request, so a module needs no other
 //! module to have instantiated anything. Each module emits its own copies as `linkonce_odr` under
 //! one symbol, and the linker keeps one.
 
@@ -141,10 +141,14 @@ enum Requester {
     Instance(usize),
 }
 
-/// A request not yet materialized.
-struct Pending {
-    index: usize,
-    key: InstanceKey,
+/// A body the world needs and does not have yet.
+enum Pending {
+    /// The module's own function at this index.
+    Own(usize),
+    Instance {
+        index: usize,
+        key: InstanceKey,
+    },
 }
 
 /// The concrete world one module is lowered in. See the module comment.
@@ -160,6 +164,8 @@ pub struct World<'a> {
     requesters: BTreeMap<usize, Requester>,
     stubs: BTreeMap<(String, u32), usize>,
     symbols: BTreeMap<String, InstanceKey>,
+    /// The module's own functions that are, or were, in `queue`.
+    own: BTreeSet<usize>,
     queue: VecDeque<Pending>,
     body_nodes: u64,
 }
@@ -179,10 +185,13 @@ pub fn needs_world(module: &CheckedSourceModule) -> bool {
 }
 
 impl<'a> World<'a> {
+    /// The world of the functions of `root` at `starts` and of what they call. A template or code
+    /// among them is left as it is.
     pub fn build(
         program: &'a Program<'a>,
         root: &'a CheckedSourceModule,
         limits: MonoLimits,
+        starts: impl IntoIterator<Item = usize>,
     ) -> Result<Self, MonoError> {
         let mut world = Self {
             program,
@@ -195,33 +204,49 @@ impl<'a> World<'a> {
             requesters: BTreeMap::new(),
             stubs: BTreeMap::new(),
             symbols: BTreeMap::new(),
+            own: BTreeSet::new(),
             queue: VecDeque::new(),
             body_nodes: 0,
         };
         world.seed();
-        let own = root.checked().functions.len();
-        for index in 0..own {
-            let function = &root.checked().functions[index];
-            let chain = || format!("`{}`", function.name);
-            // Templates are lowered per instance.
-            if !function.type_parameters.is_empty() || function.is_code_source() {
-                continue;
-            }
-            let Some(body) = &root.checked().bodies[index] else {
-                continue;
-            };
-            let requester = Requester::Function(function.name.clone());
-            let parameters = world.translate_all(root, &function.parameters, &[], &chain)?;
-            let result = world.translate(root, function.result, &[], &chain)?;
-            let rewritten = world.rewrite_body(root, body, &[], &requester)?;
-            world.file.functions[index].parameters = parameters;
-            world.file.functions[index].result = result;
-            world.file.bodies[index] = Some(rewritten);
+        for index in starts {
+            world.need(index);
         }
         while let Some(pending) = world.queue.pop_front() {
-            world.materialize(pending)?;
+            match pending {
+                Pending::Own(index) => world.translate_own(index)?,
+                Pending::Instance { index, key } => world.materialize(index, key)?,
+            }
         }
         Ok(world)
+    }
+
+    /// The module's own function at `index` is called.
+    fn need(&mut self, index: usize) {
+        if self.own.insert(index) {
+            self.queue.push_back(Pending::Own(index));
+        }
+    }
+
+    fn translate_own(&mut self, index: usize) -> Result<(), MonoError> {
+        let root = self.root;
+        let function = &root.checked().functions[index];
+        // Templates are lowered per instance.
+        if !function.type_parameters.is_empty() || function.is_code_source() {
+            return Ok(());
+        }
+        let Some(body) = &root.checked().bodies[index] else {
+            return Ok(());
+        };
+        let chain = || format!("`{}`", function.name);
+        let requester = Requester::Function(function.name.clone());
+        let parameters = self.translate_all(root, &function.parameters, &[], &chain)?;
+        let result = self.translate(root, function.result, &[], &chain)?;
+        let rewritten = self.rewrite_body(root, body, &[], &requester)?;
+        self.file.functions[index].parameters = parameters;
+        self.file.functions[index].result = result;
+        self.file.bodies[index] = Some(rewritten);
+        Ok(())
     }
 
     /// The module's own types that have no parameters stand for themselves.
@@ -489,6 +514,7 @@ impl<'a> World<'a> {
             });
         }
         if module.name() == self.root.name() {
+            self.need(index as usize);
             return Ok(CheckedSourceCallee::Local { function: index });
         }
         let key = (module.name().to_owned(), index);
@@ -624,7 +650,7 @@ impl<'a> World<'a> {
         self.file.bodies.push(None);
         self.instances.insert(key.clone(), at);
         self.requesters.insert(at, requester.clone());
-        self.queue.push_back(Pending { index: at, key });
+        self.queue.push_back(Pending::Instance { index: at, key });
         Ok(at)
     }
 
@@ -651,8 +677,7 @@ impl<'a> World<'a> {
         format!("{ABSOLUTE}{symbol}")
     }
 
-    fn materialize(&mut self, pending: Pending) -> Result<(), MonoError> {
-        let Pending { index, key } = pending;
+    fn materialize(&mut self, index: usize, key: InstanceKey) -> Result<(), MonoError> {
         let module = self
             .program
             .module(&key.module)
@@ -1127,13 +1152,20 @@ mod tests {
 
     // Recursion between functions is refused by the checker, so a program cannot ask for an
     // ever larger instance; the limits are exercised with small ones instead.
-    const NESTED: &str = "#unrestricted\nWord has value in 0 to 255\n\nPair(element) has\n    left element\n    right element\n\ninner(shape, p shape) shape: return p\n\nouter(element, a element, b element) Pair(element):\n    return inner(Pair(element), Pair(left: a, right: b))\n\n#entry\nstart() in 0 to 255:\n    r := outer(Word, Word(value: 4), Word(value: 6))\n    r is Pair(l: left, m: right)\n    return m.value\n";
+    const NESTED: &str = "#unrestricted\nWord has value in 0 to 255\n\nPair(element) has\n    left element\n    right element\n\ninner(shape, p shape) shape: return p\n\nouter(element, a element, b element) Pair(element):\n    return inner(Pair(element), Pair(left: a, right: b))\n\n#entry\nstart() in 0 to 255:\n    r := outer(Word, Word(value: 4), Word(value: 6))\n    r is Pair(l: left, m: right)\n    return m.value\n\nagain(n in 0 to 255) in 0 to 255:\n    r := outer(Word, Word(value: n), Word(value: n))\n    r is Pair(l: left, m: right)\n    return m.value\n\nthrough(n in 0 to 255) in 0 to 255: again(n)\n";
 
     fn build(limits: MonoLimits) -> Result<usize, String> {
+        build_from(limits, |_| true)
+    }
+
+    /// How many functions the world of those that are `called` has.
+    fn build_from(limits: MonoLimits, called: impl Fn(&str) -> bool) -> Result<usize, String> {
         let source = parser::parse_strict(NESTED).expect("parses");
         let module = check_module("mono", &source, &[], Limits::default()).expect("checks");
         let program = Program::new([&module]);
-        World::build(&program, &module, limits)
+        let functions = module.checked().functions.iter().enumerate();
+        let starts = functions.filter(|(_, function)| called(&function.name));
+        World::build(&program, &module, limits, starts.map(|(index, _)| index))
             .map(|world| world.file.functions.len())
             .map_err(|error| error.to_string())
     }
@@ -1141,6 +1173,19 @@ mod tests {
     #[test]
     fn the_defaults_admit_a_nested_instantiation() {
         assert!(build(MonoLimits::default()).is_ok());
+    }
+
+    #[test]
+    fn only_what_is_called_asks_for_instances() {
+        let limits = MonoLimits {
+            instances_max: 1,
+            ..MonoLimits::default()
+        };
+        assert!(build_from(limits, |name| name == "start").is_err());
+        let own = build_from(limits, |_| false).unwrap();
+        // The call `through` makes is followed.
+        let all = build_from(MonoLimits::default(), |name| name == "through").unwrap();
+        assert_eq!(all, own + 2);
     }
 
     #[test]
