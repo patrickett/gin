@@ -162,13 +162,7 @@ impl PackageHover {
             let capsules = self.program.as_ref();
             let module = &capsules[index];
             let source = &self.modules[index];
-            let files: Vec<&str> = source
-                .files
-                .iter()
-                .map(|f| f.syntax.text.as_ref())
-                .collect();
-            let names: Vec<Option<String>> =
-                source.files.iter().map(|f| f.syntax.name.clone()).collect();
+            let files: Vec<&SourceFile> = source.files.iter().map(|f| &f.syntax).collect();
             let decls: Vec<Decl> = source
                 .files
                 .iter()
@@ -180,7 +174,6 @@ impl PackageHover {
             let scope = QueryScope {
                 module: module.name(),
                 files: &files,
-                names: &names,
                 dependencies: &dependencies,
                 roots: &roots,
                 limits: self.limits.clone(),

@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ast::SourceFile;
 use diagnostic::Diagnostic;
 use package::{FlawKind, LoadedModule, ModuleFlaw, PackageGraph, PackageReport, Removal};
 use typecheck::{
@@ -29,9 +30,11 @@ pub struct Checked {
     pub warnings: Vec<Flaw>,
     /// Present only when the whole text checked.
     pub module: Option<CheckedSourceModule>,
-    /// What did check of a text with flaws: the text with the flawed declarations blanked
+    /// The tree of one file that `module` was checked from.
+    pub tree: Option<SourceFile>,
+    /// What did check of a text with flaws: the file with the flawed declarations blanked
     /// (offsets unchanged) and its module.
-    pub recovered: Option<(Arc<str>, CheckedSourceModule)>,
+    pub recovered: Option<(SourceFile, CheckedSourceModule)>,
 }
 
 impl Checked {
@@ -75,20 +78,17 @@ fn note_flaw(note: &SourceCheckNote, file: &str, source: &Arc<str>, decls: &[Dec
     flaw
 }
 
-/// Check one text. After a flaw, the declaration it is in is set aside and the rest checked
-/// again, so one run reports every independent flaw (the checker itself stops at the first).
-/// Flaws found after a removal say which declarations were set aside: they may be knock-ons.
-/// This is the one-file case of `package::check_recovering`.
+/// Check one text, as [`check_tree`] checks its tree once it parses.
 pub fn check_text(file: &str, text: &str) -> Checked {
-    let source: Arc<str> = Arc::from(text);
-    let parsed = match parser::parse_strict(text) {
-        Ok(parsed) => parsed,
+    match parser::parse_strict(text) {
+        Ok(parsed) => check_tree(file, parsed),
         Err(diagnostics) => {
+            let source: Arc<str> = Arc::from(text);
             let flaws = diagnostics
                 .iter()
                 .map(|d| from_diagnostic("parse", d, file, &source, &[]))
                 .collect();
-            return Checked {
+            Checked {
                 file: file.to_owned(),
                 source,
                 decls: Vec::new(),
@@ -96,10 +96,19 @@ pub fn check_text(file: &str, text: &str) -> Checked {
                 flaws,
                 warnings: Vec::new(),
                 module: None,
+                tree: None,
                 recovered: None,
-            };
+            }
         }
-    };
+    }
+}
+
+/// Check one file's tree. After a flaw, the declaration it is in is set aside and the rest checked
+/// again, so one run reports every independent flaw (the checker itself stops at the first).
+/// Flaws found after a removal say which declarations were set aside: they may be knock-ons.
+/// This is the one-file case of `package::check_recovering`.
+pub fn check_tree(file: &str, parsed: SourceFile) -> Checked {
+    let source = Arc::clone(&parsed.text);
     let decls = declarations(&parsed);
     let names = written_names(&parsed, &decls);
     let recovery = package::check_recovering(
@@ -135,7 +144,10 @@ pub fn check_text(file: &str, text: &str) -> Checked {
             .map(|n| note_flaw(n, file, &source, &decls))
             .collect();
         match recovery.blanked {
-            Some(files) => recovered = Some((Arc::clone(&files[0].text), checked)),
+            Some(files) => {
+                let blanked = files.into_iter().next().expect("the one file");
+                recovered = Some((blanked, checked));
+            }
             None => module = Some(checked),
         }
     }
@@ -148,6 +160,7 @@ pub fn check_text(file: &str, text: &str) -> Checked {
         names,
         flaws,
         warnings,
+        tree: module.is_some().then_some(parsed),
         module,
         recovered,
     }
@@ -180,6 +193,7 @@ fn checked_of(name: &str, flaws: Vec<Flaw>, warnings: Vec<Flaw>) -> Checked {
         flaws,
         warnings,
         module: None,
+        tree: None,
         recovered: None,
     }
 }

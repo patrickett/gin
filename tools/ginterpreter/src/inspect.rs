@@ -3,6 +3,7 @@
 //! compiler lowers by (`analysis::layouts`); nothing is derived a second time. What is not computable yet is a typed "not available because" reason, as in `eval`.
 
 use crate::check::signature;
+use ast::SourceFile;
 use std::collections::BTreeMap;
 use typecheck::show_type;
 
@@ -27,9 +28,7 @@ pub fn unavailable(kind: &str, detail: impl Into<String>) -> Json {
 /// imports. A query is added to the file that declares the type, so it sees what that file sees.
 pub struct QueryScope<'a> {
     pub module: &'a str,
-    pub files: &'a [&'a str],
-    /// Each file's name in the module's directory, as `SourceFile::name` gives it.
-    pub names: &'a [Option<String>],
+    pub files: &'a [&'a SourceFile],
     pub dependencies: &'a [&'a CheckedSourceModule],
     /// The names no name in the module may take, as `LoadedModule::roots` gives them.
     pub roots: &'a [&'a str],
@@ -49,26 +48,16 @@ const QUERY: &str = "__gin_q";
 fn check_query(ctx: &Ctx<'_>, extra: &str) -> Result<CheckedSourceModule, String> {
     let scope = ctx.scope;
     assert!(ctx.host < scope.files.len());
-    let host = format!("{}\n{extra}\n", scope.files[ctx.host]);
-    let mut parsed = Vec::with_capacity(scope.files.len());
-    for (index, text) in scope.files.iter().enumerate() {
-        let text = if index == ctx.host {
-            host.as_str()
-        } else {
-            text
-        };
-        let file = u32::try_from(index).map_err(|_| "the module has too many files".to_owned())?;
-        let parsed_file = parser::parse_strict_file(text, file)
-            .map_err(|_| "the query does not parse".to_owned())?;
-        let name = scope.names.get(index).cloned().flatten();
-        parsed.push(ast::SourceFile {
-            name,
-            ..parsed_file
-        });
-    }
+    let host = format!("{}\n{extra}\n", scope.files[ctx.host].text);
+    let file = u32::try_from(ctx.host).map_err(|_| "the module has too many files".to_owned())?;
+    let queried = parser::parse_strict_file(&host, file)
+        .map_err(|_| "the query does not parse".to_owned())?;
+    let mut files: Vec<SourceFile> = scope.files.iter().map(|&file| file.clone()).collect();
+    let name = files[ctx.host].name.take();
+    files[ctx.host] = SourceFile { name, ..queried };
     typecheck::check_module_files_diagnostic(
         scope.module,
-        &parsed,
+        &files,
         scope.dependencies,
         scope.roots,
         scope.limits.clone(),
@@ -97,15 +86,13 @@ fn query_int(ctx: &Ctx<'_>, declarations: &str, expression: &str) -> Result<i128
 }
 
 /// The file of `files` that declares `name`, or the first.
-fn host_of(files: &[&str], name: &str) -> usize {
+fn host_of(files: &[&SourceFile], name: &str) -> usize {
     files
         .iter()
-        .position(|text| {
-            parser::parse_strict(text).is_ok_and(|file| {
-                crate::source::declarations(&file)
-                    .iter()
-                    .any(|d| d.name == name)
-            })
+        .position(|file| {
+            crate::source::declarations(file)
+                .iter()
+                .any(|d| d.name == name)
         })
         .unwrap_or(0)
 }
@@ -137,14 +124,13 @@ fn claim_text(claim: &DomainClaim) -> String {
 }
 
 pub fn inspect(checked: &Checked, name: &str) -> Json {
-    let Some(module) = &checked.module else {
+    let (Some(module), Some(tree)) = (&checked.module, &checked.tree) else {
         return json!({"found": false, "reason": {"kind": "flawed", "detail": "the session does not check; fix its flaws first"}});
     };
-    let files = [checked.source.as_ref()];
+    let files = [tree];
     let scope = QueryScope {
         module: module.name(),
         files: &files,
-        names: &[],
         roots: &[],
         dependencies: &[],
         limits: package::file_limits(package::host_target()),
@@ -392,19 +378,9 @@ fn choices_json(ctx: &Ctx<'_>, body: &typecheck::CheckedSourceBody) -> Json {
     if choices.is_empty() {
         return json!([]);
     }
-    let tables: Vec<Option<ast::SpanTable>> = ctx
-        .scope
-        .files
-        .iter()
-        .map(|text| {
-            parser::parse_strict(text)
-                .ok()
-                .map(|parsed| parsed.span_table)
-        })
-        .collect();
     let span_of = |node: usize| {
         let id = body.expressions[node].span;
-        let span = tables.get(id.file() as usize)?.as_ref()?.get(id);
+        let span = ctx.scope.files.get(id.file() as usize)?.span_table.get(id);
         (!span.is_empty())
             .then(|| json!({"file": id.file(), "byte_start": span.start(), "byte_end": span.end()}))
     };

@@ -10,7 +10,7 @@ use ast::{
     BinaryOperator, Expr, Expression, Item, LiteralKind, SourceFile, SyntaxNodeKind, TypeBody,
     TypeMember,
 };
-use ginterpreter::check::{Checked, check_text};
+use ginterpreter::check::{Checked, check_text, check_tree};
 use ginterpreter::inspect::{inspect, value_of_function};
 use ginterpreter::source::{Decl, LocalInfo, Member, ParamInfo, declarations};
 use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind};
@@ -153,21 +153,30 @@ fn variant(syntax: &SourceFile, arm: &Expression) -> Option<Variant> {
 
 impl HoverState {
     pub fn new(file: &str, text: &str) -> Self {
-        let mut original = check_text(file, text);
         let syntax = parser::parse(text).ok().map(|output| output.file);
+        Self::of(file, check_text(file, text), syntax)
+    }
+
+    /// The state of a document that is already a tree.
+    pub fn of_tree(file: &str, tree: SourceFile) -> Self {
+        Self::of(file, check_tree(file, tree.clone()), Some(tree))
+    }
+
+    fn of(file: &str, mut original: Checked, syntax: Option<SourceFile>) -> Self {
         let decls = syntax.as_ref().map(declarations).unwrap_or_default();
         let unions = syntax
             .as_ref()
             .map(|s| unions(s, &decls))
             .unwrap_or_default();
-        let blanked = original.recovered.take().map(|(source, module)| Checked {
+        let blanked = original.recovered.take().map(|(tree, module)| Checked {
             file: file.to_owned(),
-            source,
+            source: tree.text.clone(),
             decls: original.decls.clone(),
             names: original.names.clone(),
             flaws: Vec::new(),
             warnings: Vec::new(),
             module: Some(module),
+            tree: Some(tree),
             recovered: None,
         });
         let inspections = inspection_cache(blanked.as_ref().unwrap_or(&original), &decls);
