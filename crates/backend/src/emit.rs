@@ -228,8 +228,9 @@ impl NativeCompiler {
         let Some(sdk) = Self::darwin_sdk(&mut symptoms) else {
             return (false, symptoms);
         };
-        // TODO(compiler-knowledge): ld, its Darwin flags, the SDK root and the Darwin-only check
-        // are known to the compiler; link from Gin code instead, so ginc runs no linker itself.
+        // TODO(compiler-knowledge): ld, its Darwin flags, libSystem, the SDK root and the
+        // Darwin-only check are known to the compiler; link from Gin code instead, so ginc runs no
+        // linker itself.
         let mut command = Command::new("ld");
         command.arg("-syslibroot").arg(sdk);
         // TODO(compiler-knowledge): `#entry` reaches ld as `-e _<module>.<entry>`; let the

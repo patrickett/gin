@@ -51,6 +51,9 @@ State is .Sound or .Faulty(Fault)
 --- Labels are among the words, as instructions that no processor runs: 0 begins a loop, and `k + 1`
 --- is where the jump at `k` goes. A jump back says the place of its label, plus 1. `_linked` takes
 --- the labels out and aims the jumps.
+---
+--- TODO: it holds at most 32 instructions, labels among them, and none of them reads or writes
+--- memory.
 Code(takes) has
     _words   [Instruction; 32]
     _count   in 0 to 32
