@@ -330,12 +330,14 @@ fn names_written_in_a_recorded_body_are_not_dependencies() {
 #[test]
 fn a_value_that_cannot_be_known_gives_the_reason() {
     let r = session(&[
-        declare("pending() in 0 to 9: return #todo\n"),
+        declare(
+            "pending() in 0 to 9:\n    left in 0 to 9: 0\n    while left < 1 do\n        left :: 0\n    left\n",
+        ),
         inspect("pending"),
     ]);
     let value = &r[1]["data"]["value"];
     assert_eq!(value["known"], false);
-    assert_eq!(value["reason"]["kind"], "hole_reached");
+    assert_eq!(value["reason"]["kind"], "out_of_fuel");
 }
 
 #[test]

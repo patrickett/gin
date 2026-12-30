@@ -43,71 +43,55 @@ fn core_reads_the_target_ginc_compiles_for() {
     assert!(!unknown.status.success());
     let messages = messages(&unknown);
     assert!(
-        messages
-            .contains("`register_bits` has no number while compiling: `bits()` reached a `#todo`"),
+        messages.contains("`register_bits` is `UnknownTarget`, not a number"),
         "{messages}"
     );
 }
 
-/// A program that only reads a constant without a value checks, and the build says why it has
-/// none, whichever module the call that stopped is in.
-#[test]
-fn a_build_says_which_call_left_a_constant_without_a_value() {
+/// `main` as a program with a module that gives a width for the text `wide` alone.
+fn program(main: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     std::fs::create_dir(root.join("size")).unwrap();
     std::fs::write(
         root.join("size/size.gin"),
-        "#unrestricted\nByte is in 0 to 255\nwidth(n in 0 to 255, name ref [Byte; n]) in 0 to 64:\n    when name is\n        'wide' then 64\n        else #todo\n",
+        "#unrestricted\nByte is in 0 to 255\n#unrestricted\nWidth is in 0 to 64\n#unrestricted\nUnknown has\n    tried in 0 to 9\nwidth(n in 0 to 255, name ref [Byte; n]) Width or Unknown:\n    when name is\n        'wide' then 64\n        else Unknown(tried: 3)\n",
     )
     .unwrap();
-    std::fs::write(
-        root.join("main.gin"),
-        "app.size use width\n\ntop := width('x')\n\n#entry\nstart() in 0 to 255: top\n",
-    )
-    .unwrap();
+    std::fs::write(root.join("main.gin"), main).unwrap();
     std::fs::write(
         root.join("mod.flask"),
         "#settings\nmodule: \"app\"\nversion: 0.1.0\n\n#dependencies\n",
     )
     .unwrap();
-    let checked = ginc(root, &["--emit", "check"]);
-    assert!(checked.status.success(), "{checked:?}");
-    let built = ginc(root, &["--emit", "mlir"]);
-    assert!(!built.status.success());
-    let messages = messages(&built);
+    directory
+}
+
+/// A constant is the case its value is, so one that is a number is used as one.
+#[test]
+fn a_constant_is_the_case_its_value_is() {
+    let entry = "#entry\nstart() in 0 to 255: top\n";
+    let wide = program(&format!(
+        "app.size use width\n\ntop := width('wide')\n\n{entry}"
+    ));
+    let built = ginc(wide.path(), &["--emit", "mlir"]);
+    assert!(built.status.success(), "{built:?}");
+    let other = program(&format!(
+        "app.size use width\n\ntop := width('x')\n\n{entry}"
+    ));
+    let refused = ginc(other.path(), &["--emit", "check"]);
+    assert!(!refused.status.success());
+    let messages = messages(&refused);
     assert!(
-        messages.contains("`top` cannot be compiled: `width('x')` reached a `#todo`"),
+        messages.contains("is expected here, but this is `Unknown(tried: 3)`"),
         "{messages}"
     );
 }
 
-/// A function that takes a number and calls another with known arguments says which call stops.
+/// Which case a call gives is not settled by its arguments being known: only a constant is.
 #[test]
-fn a_build_says_which_call_with_known_arguments_stops() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
-    std::fs::create_dir(root.join("size")).unwrap();
-    std::fs::write(
-        root.join("size/size.gin"),
-        "#unrestricted\nByte is in 0 to 255\nwidth(n in 0 to 255, name ref [Byte; n]) in 0 to 64:\n    when name is\n        'wide' then 64\n        else #todo\n",
-    )
-    .unwrap();
-    std::fs::write(
-        root.join("main.gin"),
-        "app.size use width\n\nf(n in 0 to 9) in 0 to 99: n + width('x')\n",
-    )
-    .unwrap();
-    std::fs::write(
-        root.join("mod.flask"),
-        "#settings\nmodule: \"app\"\nversion: 0.1.0\n\n#dependencies\n",
-    )
-    .unwrap();
-    let built = ginc(root, &["--emit", "mlir"]);
-    assert!(!built.status.success());
-    let messages = messages(&built);
-    assert!(
-        messages.contains("`f` cannot be compiled: `width('x')` reached a `#todo`"),
-        "{messages}"
-    );
+fn a_call_is_every_case_it_may_be() {
+    let directory = program("app.size use width\n\nf(n in 0 to 9) in 0 to 99: n + width('wide')\n");
+    let refused = ginc(directory.path(), &["--emit", "check"]);
+    assert!(!refused.status.success(), "{refused:?}");
 }

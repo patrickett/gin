@@ -49,10 +49,6 @@ pub enum LowerError {
     MissingBody(String),
     #[error("lowering `{function}` hit an unsupported construct")]
     Unsupported { function: String },
-    #[error(
-        "`{0}` contains a `#todo` hole; a program with a hole can be run by the interpreter but not compiled"
-    )]
-    Hole(String),
     #[error("emitted MLIR failed to verify: {0}")]
     InvalidMlir(String),
     #[error("{0}")]
@@ -217,16 +213,6 @@ fn without_value(program: &Program<'_>, module: &str, index: usize) -> Option<Lo
     )))
 }
 
-/// The first function of `program` that calls into a `#todo` with all it takes known.
-fn reaching_hole(program: &Program<'_>) -> Option<LowerError> {
-    program.modules().iter().rev().find_map(|module| {
-        let functions = 0..module.checked().functions.len();
-        functions
-            .into_iter()
-            .find_map(|index| without_value(program, module.name(), index))
-    })
-}
-
 fn lower_checked_tolerating(
     program: &Program<'_>,
     module: &str,
@@ -263,9 +249,23 @@ fn lower_checked_tolerating(
         ));
     }
     // Say which instance does not fit before any function that merely calls it fails.
+    let mut unfit = BTreeSet::new();
     if let Some(world) = world {
         for index in (0..file.functions.len()).filter(|index| world.is_instance(*index)) {
-            context.check_instance_fits(world, index)?;
+            match (
+                context.check_instance_fits(world, index),
+                skipped.as_deref_mut(),
+            ) {
+                (Ok(()), _) => {}
+                (Err(error), None) => return Err(error),
+                (Err(error), Some(skipped)) => {
+                    unfit.insert(index);
+                    skipped.push(Skipped {
+                        symbol: context.symbol(&file.functions[index].name),
+                        error: error.to_string(),
+                    });
+                }
+            }
         }
     }
     let mut declarations = Vec::new();
@@ -277,6 +277,7 @@ fn lower_checked_tolerating(
             || function.code.is_some()
             || !function.type_parameters.is_empty()
             || externals.contains(&index)
+            || unfit.contains(&index)
         {
             continue;
         }
@@ -302,8 +303,6 @@ fn lower_checked_tolerating(
                     LowerError::Unsupported { .. } => {
                         without_value(program, module, index).unwrap_or(error)
                     }
-                    // The call that reaches the hole says more than the function it is in.
-                    LowerError::Hole(_) => reaching_hole(program).unwrap_or(error),
                     _ => error,
                 }),
         };
@@ -337,6 +336,11 @@ fn lower_checked_tolerating(
                 error: cause,
             });
         }
+        // What only they called is not called.
+        declarations.retain(|declared| {
+            let called = format!("{}(", declared.symbol);
+            pieces.iter().any(|(_, lowered)| lowered.contains(&called))
+        });
     }
     let text: String = pieces.iter().map(|(_, lowered)| lowered.as_str()).collect();
     let mut output = String::from("module {\n");

@@ -296,14 +296,6 @@ bool tree_sitter_gin_external_scanner_scan(void *payload, TSLexer *lexer,
         lexer->get_column(lexer) == scanner->line_column) {
       lexer->mark_end(lexer);
       lexer->advance(lexer, false);
-      static const char todo[] = "todo";
-      unsigned length = 0;
-      while (length < sizeof(todo) - 1 && lexer->lookahead == todo[length]) {
-        lexer->advance(lexer, false);
-        length++;
-      }
-      if (length == sizeof(todo) - 1 && !is_word(lexer->lookahead))
-        return false;
       lexer->result_symbol = DIRECTIVE_START;
       return true;
     }

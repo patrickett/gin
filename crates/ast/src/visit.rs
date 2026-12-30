@@ -325,7 +325,7 @@ macro_rules! walk {
             let outer = self.enter_expression(root);
             let span = root.span_id;
             match &$($m)? root.value {
-        Expr::Literal(..) | Expr::Hole | Expr::Missing => {}
+        Expr::Literal(..) | Expr::Missing => {}
         Expr::Name(name) => self.leaf_text(name, span),
         Expr::Query { name, .. } => self.leaf_name(name),
         Expr::PrefixedType(prefixed) => {

@@ -6,7 +6,6 @@
 //! constant that depends on itself is an error that names it. The value is published with
 //! the checked module, so an importer reads `core.slice.max_length` as the number it is.
 use super::*;
-use diagnostics::FunctionDeclaration;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -133,65 +132,130 @@ impl<'a> Checker<'a> {
             .collect()
     }
 
-    /// Run the checked body of every constant that is not an integer form, and keep the ones that
-    /// give an integer: `bits := when chosen is 'x86_64' then 64 else 32` becomes the number it
-    /// is, as its body and for an importer. Bodies are checked after this module's layouts, so
-    /// only importers can use the number as a bound.
-    pub(super) fn fold_constants(
+    /// A constant that is no integer form, with what its value makes known. A number's body becomes
+    /// the number it is, here and for an importer: `bits := when chosen is 'x86_64' then 64 else
+    /// 32`. Bodies are checked after this module's layouts, so only importers can use the number
+    /// as a bound. A case of a union has the type of that case: `bits := width('a')` is a number
+    /// where `width` gives `Word or Unknown` and this gives 64.
+    pub(super) fn settled_constant(
         &mut self,
-        bindings: &[FunctionDeclaration<'a>],
-        dependencies: &[&CheckedSourceModule],
-    ) -> Result<()> {
-        for (index, declaration) in bindings.iter().enumerate() {
-            if declaration.receiver.is_some() || !is_constant(declaration.binding) {
-                continue;
+        mut function: calls::Function,
+    ) -> Result<calls::Function> {
+        let result = function.signature.result;
+        let cases = match result {
+            SourceType::Sum { id } => self.sum_variants(id)?,
+            _ if self.number_range_of(result).is_some() => vec![result],
+            _ => Vec::new(),
+        };
+        self.charge(1 + cases.len())?;
+        // Which case a union is has to be known; any other constant may be left to the program.
+        let is_case = !cases.is_empty();
+        let fuel = match is_case {
+            true => code::CODE_FUEL,
+            false => body::FOLD_FUEL,
+        };
+        let name = function.signature.name.clone();
+        let (value, reason) = match self.worked_out(function.body.as_deref(), fuel)? {
+            Ok(value) => (Some(value), None),
+            Err(reason) => (None, reason),
+        };
+        if !is_case {
+            if let Some(reason) = reason {
+                self.module.constants.unworked.push((name, reason));
+            } else if let Some(eval::Evaluated::Integer(number)) = value {
+                let body = self.constant_body(&eval::Evaluated::Integer(number), result);
+                function.body = body.map(Into::into);
+                self.module.constants.folded.push((name, number));
             }
-            self.charge(1)?;
-            let Some(body) = self.module.functions[index]
-                .as_ref()
-                .and_then(|function| function.body.clone())
-            else {
-                continue;
-            };
-            let resolver = self.module_bodies(dependencies);
-            let mut fuel = body::FOLD_FUEL;
-            let value = eval::evaluate_value(&body, &[], &resolver, &mut fuel);
-            let mut spent = body::FOLD_FUEL - fuel;
-            let stopped = match value {
-                Some(_) => None,
-                None => {
-                    let mut fuel = body::FOLD_FUEL;
-                    let stopped = eval::what_stops(&body, &resolver, &mut fuel);
-                    spent += body::FOLD_FUEL - fuel;
-                    stopped
-                }
-            };
-            self.charge(spent as usize)?;
-            let name = declaration.binding.name.value.clone();
-            if let Some(reason) = stopped.and_then(|stopped| stopped.reason()) {
-                self.module.constants.unworked.push((name.clone(), reason));
-            }
-            if let Some(eval::Evaluated::Integer(value)) = value {
-                let root = &body.expressions[body.root as usize];
-                let folded = body::CheckedSourceBody {
-                    effects: false,
-                    expressions: vec![body::CheckedSourceBodyExpr {
-                        span: root.span,
-                        ty: root.ty,
-                        kind: body::CheckedSourceBodyKind::Integer(value),
-                    }],
-                    root: 0,
-                    outputs: Vec::new(),
-                    mutated: Vec::new(),
-                    lengths: Vec::new(),
-                };
-                if let Some(function) = self.module.functions[index].as_mut() {
-                    std::rc::Rc::make_mut(function).body = Some(folded.into());
-                }
-                self.module.constants.folded.push((name, value));
-            }
+            return Ok(function);
         }
-        Ok(())
+        let chosen = value.and_then(|value| {
+            let eval::Evaluated::Record { schema, fields } = &value else {
+                return None;
+            };
+            let case = cases.into_iter().find(|case| match case {
+                SourceType::Aggregate { id } => {
+                    self.module.instances[*id as usize].schema() == *schema as usize
+                }
+                _ => false,
+            })?;
+            match fields.as_slice() {
+                [eval::Evaluated::Integer(only)] if self.number_range_of(case).is_some() => {
+                    let (lower, upper) = (*only, *only);
+                    let ty = SourceType::Integer { lower, upper };
+                    Some((eval::Evaluated::Integer(*only), ty))
+                }
+                _ => Some((value, case)),
+            }
+        });
+        let Some((value, ty)) = chosen else {
+            let reason = reason.map_or(String::new(), |reason| format!(": {reason}"));
+            let detail = format!("which case `{name}` is, is not known while compiling{reason}");
+            return Err(self.explain(SourceCheckError::Unsupported, detail));
+        };
+        if let eval::Evaluated::Integer(number) = value {
+            self.module.constants.folded.push((name, number));
+        }
+        let body = self.constant_body(&value, ty);
+        let mut settled = self.known_function(function, Vec::new(), ty)?;
+        settled.body = body.map(Into::into);
+        settled.summaries = vec![self.known_summary(&value, ty)?];
+        Ok(settled)
+    }
+
+    /// The value `body`, which takes no arguments, gives while compiling, or why its run stopped
+    /// where that can be said.
+    pub(super) fn worked_out(
+        &mut self,
+        body: Option<&body::CheckedSourceBody>,
+        fuel: u64,
+    ) -> Result<std::result::Result<eval::Evaluated, Option<String>>> {
+        let Some(body) = body else {
+            return Ok(Err(None));
+        };
+        let mut left = fuel;
+        let value = eval::work_out(body, &self.module_bodies(), &mut left);
+        self.charge((fuel - left) as usize)?;
+        Ok(value.map_err(|stopped| stopped.and_then(|stopped| stopped.reason())))
+    }
+
+    /// What callers know of a constant that is `value`: its type, and each number it holds.
+    fn known_summary(
+        &mut self,
+        value: &eval::Evaluated,
+        ty: SourceType,
+    ) -> Result<summaries::Summary> {
+        self.proof.begin_body();
+        let inputs = self.summary_inputs()?;
+        let returned = self.known_value(value, ty)?;
+        self.release(returned)?;
+        if let Some(owner) = returned.owner {
+            self.proof.owners[owner].owed.drained = true;
+        }
+        self.summarize(&inputs, Some(returned))
+    }
+
+    fn known_value(&mut self, value: &eval::Evaluated, ty: SourceType) -> Result<Value> {
+        match (value, ty) {
+            (eval::Evaluated::Integer(number), _) => {
+                self.view_as(Value::integer(*number, *number), ty)
+            }
+            (eval::Evaluated::Record { fields: values, .. }, SourceType::Aggregate { id }) => {
+                let fields = self.instance_fields(id)?;
+                self.charge(fields.len())?;
+                if fields.len() != values.len() {
+                    return Err(SourceCheckError::Malformed);
+                }
+                let mut children = Vec::with_capacity(fields.len());
+                for (value, field) in values.iter().zip(fields) {
+                    children.push(self.known_value(value, field)?);
+                }
+                let schema = self.module.instances[id as usize].schema();
+                let places = (0..children.len()).collect();
+                self.pack_indexed(schema, Some(ty), places, children)
+            }
+            _ => self.input_value(ty),
+        }
     }
 
     /// The constants of this module whose run stopped, and why.

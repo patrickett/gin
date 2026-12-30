@@ -1319,8 +1319,6 @@ impl Context<'_> {
                     ));
                     Some(format!("%taddr{id}"))
                 }
-                // Refused up front in `lower_function`; never lowered to anything.
-                CheckedSourceBodyKind::Hole => return None,
                 // Resolved to a call of the concrete provider before lowering; none remains here.
                 CheckedSourceBodyKind::BoundCall { .. } => return None,
             };

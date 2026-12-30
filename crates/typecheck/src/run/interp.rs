@@ -928,14 +928,6 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
                     function: frame.name.to_owned(),
                 });
             }
-            Kind::Hole => {
-                return Err(Error::HoleReached {
-                    function: frame.name.to_owned(),
-                    arguments: frame.arguments.iter().map(Value::brief).collect(),
-                    node: id,
-                    stack: self.stack.iter().map(|name| (*name).to_owned()).collect(),
-                });
-            }
             Kind::Binary {
                 operator,
                 left,

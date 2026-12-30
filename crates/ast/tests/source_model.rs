@@ -474,7 +474,7 @@ fn local_bindings_stay_inside_the_source_body() {
 
 #[test]
 fn returns_stay_in_body_order_including_unreachable_syntax() {
-    let mut file = file("main:\n    return 1\n    #todo\n");
+    let mut file = file("main:\n    return 1\n    late\n");
     let value = node(
         &mut file,
         "1",
@@ -487,14 +487,14 @@ fn returns_stay_in_body_order_including_unreachable_syntax() {
         0,
         Statement::Return(ReturnStatement { value: Some(value) }),
     );
-    let hole = node(&mut file, "#todo", 0, Expr::Hole);
-    let hole = Spanned::new(Statement::Expression(hole.clone()), hole.span_id);
+    let late = node(&mut file, "late", 0, Expr::Name("late".into()));
+    let late = Spanned::new(Statement::Expression(late.clone()), late.span_id);
     let block = node(
         &mut file,
-        "return 1\n    #todo",
+        "return 1\n    late",
         0,
         Expr::Block(Block {
-            statements: vec![returned, hole],
+            statements: vec![returned, late],
         }),
     );
     let name = node(&mut file, "main", 0, "main".into());
@@ -527,12 +527,12 @@ fn returns_stay_in_body_order_including_unreachable_syntax() {
     assert!(matches!(
         block.statements[1].value,
         Statement::Expression(Spanned {
-            value: Expr::Hole,
+            value: Expr::Name(_),
             ..
         })
     ));
     assert_eq!(text(&file, &block.statements[0]), "return 1");
-    assert_eq!(text(&file, &block.statements[1]), "#todo");
+    assert_eq!(text(&file, &block.statements[1]), "late");
 }
 
 #[test]

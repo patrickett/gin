@@ -110,7 +110,6 @@ mod category_from_code {
             [
                 "source-check-redundant-terminal",
                 "source-check-unreachable-code",
-                "source-check-hole",
                 "source-check-unused-value",
                 "source-check-redundant-return"
             ]

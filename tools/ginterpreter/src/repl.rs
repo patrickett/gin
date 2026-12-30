@@ -20,7 +20,6 @@ start of a submission. A directive inside an expression (`#size(Point)`) is the 
   $check [path]        the flaws and warnings of the session, or of a file or package
   $eval <expression>   check and evaluate an expression (a bare expression does the same)
   $type <expression>   the type the checker proves for an expression
-  $holes               the `#todo` holes of the session, with expected types, scope and facts
   $scope               what the session defines
   $inspect <name>      shape, size and layout of a type; signature of a function; value of a constant
   $image               definitions, what each uses and what a change would affect
@@ -176,10 +175,9 @@ fn command_line(
             print_flaws(&checked.warnings);
             writeln!(
                 out,
-                "{} flaw(s), {} warning(s), {} hole(s)",
+                "{} flaw(s), {} warning(s)",
                 checked.flaws.len(),
-                checked.warnings.len(),
-                checked.holes.len()
+                checked.warnings.len()
             )?;
         }
         "reset" => {
@@ -190,41 +188,6 @@ fn command_line(
             Ok(ty) => writeln!(out, "{ty}")?,
             Err(flaws) => print_flaws(&flaws),
         },
-        "holes" => {
-            let checked = session.holes();
-            print_flaws(&checked.flaws);
-            if checked.holes.is_empty() {
-                writeln!(out, "no holes")?;
-            }
-            for hole in &checked.holes {
-                writeln!(
-                    out,
-                    "hole in {} at {}:{}: expected {}",
-                    hole.construct,
-                    hole.span.start.0,
-                    hole.span.start.1,
-                    hole.expected.as_deref().unwrap_or("(not published)")
-                )?;
-                for fact in &hole.facts {
-                    writeln!(out, "  known: {fact}")?;
-                }
-                for p in &hole.params {
-                    writeln!(
-                        out,
-                        "  parameter {}{}",
-                        p.name,
-                        p.ty.as_ref().map(|t| format!(" {t}")).unwrap_or_default()
-                    )?;
-                }
-                for (name, ty) in &hole.locals {
-                    writeln!(
-                        out,
-                        "  local {name}{}",
-                        ty.as_ref().map(|t| format!(" {t}")).unwrap_or_default()
-                    )?;
-                }
-            }
-        }
         "scope" => {
             for entry in session.scope() {
                 writeln!(out, "{} {}", entry.kind, entry.signature)?;

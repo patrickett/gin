@@ -129,7 +129,7 @@ fn unknown_tokens_count_toward_work_budgets_before_diagnostic_materialization() 
 
 #[test]
 fn names_and_named_arguments_get_their_spelling_from_the_snapshot() {
-    let source = "value := module.call(first, label: Some)\n#todo\n";
+    let source = "value := module.call(first, label: Some)\nlast\n";
     let output = parser::parse(source).unwrap();
     assert!(!output.has_errors());
     let Item::Binding(binding) = &output.file.items[0].value else {
@@ -151,7 +151,7 @@ fn names_and_named_arguments_get_their_spelling_from_the_snapshot() {
     assert!(matches!(
         output.file.items[1].value,
         Item::Expression(ast::Spanned {
-            value: Expr::Hole,
+            value: Expr::Name(_),
             ..
         })
     ));

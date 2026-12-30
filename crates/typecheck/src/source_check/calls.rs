@@ -1508,6 +1508,10 @@ impl<'a> Checker<'a> {
             function = self
                 .made_code(function, index)
                 .map_err(|error| self.failure(error, binding.span))?;
+        } else if binding.receiver.is_none() && constants::is_constant(binding.binding) {
+            function = self
+                .settled_constant(function)
+                .map_err(|error| self.failure(error, binding.span))?;
         }
         self.module.functions[index] = Some(Rc::new(function));
         Ok(())

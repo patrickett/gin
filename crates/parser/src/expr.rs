@@ -1095,17 +1095,7 @@ impl Cursor<'_, '_> {
             ) => {
                 return self.missing_expression();
             }
-            Some(Token::Pound)
-                if self.peek(1) == Some(Token::Id) && self.peek_spelling(1) == Some("todo") =>
-            {
-                let start = self.advance()?.span_id;
-                let end = self.advance()?.span_id;
-                return Ok(Value {
-                    expression: self.node(Expr::Hole, start, end),
-                    depth: 1,
-                });
-            }
-            // `#name`, a compile-time query; `#todo` above is the hole.
+            // `#name`, a compile-time query.
             Some(Token::Pound) if self.peek(1) == Some(Token::Id) => {
                 let hash = self.advance()?.span_id;
                 let name = self.parse_name()?;

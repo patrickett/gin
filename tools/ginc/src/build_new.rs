@@ -18,8 +18,9 @@ pub(crate) struct BuildOptions {
     pub target: Option<String>,
 }
 
-/// The MLIR text of every module, `(module name, text)` in checking order. The root module is
-/// the program: all of it must lower. A library may hold functions the program never calls.
+/// The MLIR text of every module, `(module name, text)` in checking order. What the program calls
+/// must lower: any module may hold functions that only run while compiling. A root without an
+/// `#entry` calls nothing itself, so all of it must.
 pub(crate) fn lower_package(
     checked: &CheckedPackage,
 ) -> Result<Vec<(String, String)>, CompileFailure> {
@@ -40,7 +41,8 @@ pub(crate) fn lower_capsules(
     let mut skipped = Vec::new();
     let mut texts = Vec::with_capacity(capsules.len());
     for (index, module) in capsules.iter().enumerate() {
-        let lowered = if root == Some(index) {
+        let entry = module.checked().entry;
+        let lowered = if root == Some(index) && entry.is_none() {
             lower::lower_program(&program, module)
         } else {
             lower::lower_library(&program, module, &mut skipped)
@@ -48,9 +50,17 @@ pub(crate) fn lower_capsules(
         let text = lowered.map_err(|error| CompileFailure::Lowering(error.to_string()))?;
         texts.push((module.name().to_owned(), text));
     }
+    let started = root.and_then(|index| {
+        let module = capsules[index];
+        let entry = module.checked().entry?;
+        let name = &module.checked().functions[entry as usize].name;
+        Some(format!("@\"{}.{name}\"", module.name()))
+    });
     for left_out in &skipped {
         let called = format!("{}(", left_out.symbol);
-        if texts.iter().any(|(_, text)| text.contains(&called)) {
+        if started.as_ref() == Some(&left_out.symbol)
+            || texts.iter().any(|(_, text)| text.contains(&called))
+        {
             return Err(CompileFailure::Lowering(left_out.error.clone()));
         }
     }

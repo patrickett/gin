@@ -301,7 +301,6 @@ fn parts<'a>(expression: &'a Expression, parts: &mut Vec<Part<'a>>) {
         | Expr::Query { .. }
         | Expr::Case { .. }
         | Expr::FunctionType { .. }
-        | Expr::Hole
         | Expr::Missing => {}
         Expr::PrefixedType(prefixed) => parts.push(Part::Expression(&prefixed.target)),
         Expr::Member { base: inner, .. }

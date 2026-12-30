@@ -235,8 +235,8 @@ fn duplicate_declarations_and_parameters_survive_in_source_order() {
 }
 
 #[test]
-fn supports_bare_returns_holes_and_eof_without_a_final_newline() {
-    let file = parser::parse_strict("main:\n    return\n    #todo").unwrap();
+fn supports_bare_returns_and_eof_without_a_final_newline() {
+    let file = parser::parse_strict("main:\n    return\n    x").unwrap();
     let Item::Binding(binding) = &file.items[0].value else {
         panic!("expected main");
     };
@@ -250,7 +250,7 @@ fn supports_bare_returns_holes_and_eof_without_a_final_newline() {
     assert!(matches!(
         block.statements[1].value,
         ast::Statement::Expression(Spanned {
-            value: Expr::Hole,
+            value: Expr::Name(_),
             ..
         })
     ));
@@ -342,7 +342,7 @@ fn strict_adapter_rejects_recovered_or_unsupported_source() {
 #[test]
 fn short_token_combinations_do_not_panic_or_hide_errors() {
     let parts = [
-        "x", "1", "'hé'", "(", ")", ":", ":=", "+", ",", ".", "return", "#todo",
+        "x", "1", "'hé'", "(", ")", ":", ":=", "+", ",", ".", "return", "#target",
     ];
     for first in parts {
         for second in parts {

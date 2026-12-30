@@ -103,7 +103,7 @@ impl Cursor<'_, '_> {
                     span_id,
                 ));
             }
-            Some(Token::Pound) if bodies.is_empty() && self.peek_spelling(1) != Some("todo") => {
+            Some(Token::Pound) if bodies.is_empty() => {
                 // Commas and newlines separate directives alike: `#unrestricted, #wrap`
                 // is the same two marker items as two lines.
                 items.push(self.parse_directive()?);

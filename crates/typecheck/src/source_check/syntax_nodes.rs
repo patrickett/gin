@@ -388,7 +388,7 @@ enums! {
         15 Group(inner), 16 Block(block), 17 Array(array), 18 Sequence(sequence),
         19 Repeat(repeat), 20 Select(select), 21 NumericSelect(select),
         22 Range { start, to_keyword, end }, 23 Loop(repeated), 24 Match(case),
-        25 Conditional(case), 26 Chain(chain), 27 Hole, 28 Missing, 29 IncompleteMember { base },
+        25 Conditional(case), 26 Chain(chain), 28 Missing, 29 IncompleteMember { base },
     }
 }
 

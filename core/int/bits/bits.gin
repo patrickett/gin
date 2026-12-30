@@ -2,6 +2,7 @@ core.os.arm64 use Word
 core.os.macho use (
     EntryOne
     EntryTwo
+    Fault
     One
     Routine
     Two
@@ -17,9 +18,11 @@ core.os.macho use (
 )
 
 --- What of `left * right` is past its low 64 bits.
-multiply_high: assemble_two('core.int.bits.multiply_high', _multiply_high_routine())
+multiply_high: assemble_two('core.int.bits.multiply_high', _multiply_high_routine)
 
-_multiply_high_routine Routine(Two):
+_multiply_high_routine := _multiply_high_steps()
+
+_multiply_high_steps() Routine(Two) or Fault:
     entry: begin_two()
     entry is EntryTwo(code, first, second)
     product: high(code, first, second)
@@ -33,18 +36,22 @@ leading_zeros(number Word) in 0 to 64:
         then zeros
         else 64
 
-_leading_zeros: assemble_one('core.int.bits._leading_zeros', _leading_zeros_routine())
+_leading_zeros: assemble_one('core.int.bits._leading_zeros', _leading_zeros_routine)
 
-_leading_zeros_routine Routine(One):
+_leading_zeros_routine := _leading_zeros_steps()
+
+_leading_zeros_steps() Routine(One) or Fault:
     entry: begin_one()
     entry is EntryOne(code, first)
     zeros: count(code, first)
     return_to_caller(code, zeros)
 
 --- The 8 bytes of a number, last first.
-reverse_bytes: assemble_one('core.int.bits.reverse_bytes', _reverse_bytes_routine())
+reverse_bytes: assemble_one('core.int.bits.reverse_bytes', _reverse_bytes_routine)
 
-_reverse_bytes_routine Routine(One):
+_reverse_bytes_routine := _reverse_bytes_steps()
+
+_reverse_bytes_steps() Routine(One) or Fault:
     entry: begin_one()
     entry is EntryOne(code, first)
     reversed: reverse(code, first)

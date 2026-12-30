@@ -201,11 +201,6 @@ fn a_query_may_have_a_member() {
 }
 
 #[test]
-fn the_hole_is_still_a_hole() {
-    assert!(matches!(value_of("x: #todo\n").value, Expr::Hole));
-}
-
-#[test]
 fn domain_of_is_a_prefix_operator_and_a_group_takes_the_member() {
     // Like unary minus it binds after member access, so a member of the range is written on a
     // group, as the draft does.

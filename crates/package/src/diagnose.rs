@@ -67,13 +67,13 @@ pub fn failure_diagnostic(failure: &SourceCheckFailure) -> Diagnostic {
     with_facts(diagnostic, &failure.facts)
 }
 
-/// The diagnostic for a note (a warning), with the facts the checker held at that point.
+/// The diagnostic for a note (a warning).
 pub fn note_diagnostic(note: &SourceCheckNote) -> Diagnostic {
     let mut diagnostic = Diagnostic::new(note_code(note.kind), note.detail.as_str());
     if let Some(span) = note.span {
         diagnostic = diagnostic.at_span(span);
     }
-    with_facts(diagnostic, &note.facts)
+    diagnostic
 }
 
 /// The code a note is reported under; its category (a warning) comes from the code.
@@ -81,7 +81,6 @@ pub fn note_code(kind: SourceCheckNoteKind) -> SourceCheckCode {
     match kind {
         SourceCheckNoteKind::RedundantTerminal => SourceCheckCode::RedundantTerminal,
         SourceCheckNoteKind::UnreachableCode => SourceCheckCode::UnreachableCode,
-        SourceCheckNoteKind::Hole => SourceCheckCode::Hole,
         SourceCheckNoteKind::UnusedValue => SourceCheckCode::UnusedValue,
         SourceCheckNoteKind::RedundantReturn => SourceCheckCode::RedundantReturn,
     }
@@ -228,7 +227,6 @@ mod tests {
         for kind in [
             SourceCheckNoteKind::RedundantTerminal,
             SourceCheckNoteKind::UnreachableCode,
-            SourceCheckNoteKind::Hole,
             SourceCheckNoteKind::UnusedValue,
             SourceCheckNoteKind::RedundantReturn,
         ] {

@@ -32,11 +32,6 @@ enum Operation {
         source: Option<String>,
         path: Option<String>,
     },
-    #[serde(rename = "$holes")]
-    Holes {
-        source: Option<String>,
-        path: Option<String>,
-    },
     #[serde(rename = "$eval")]
     Eval {
         expression: Option<String>,
@@ -224,24 +219,11 @@ fn dispatch(session: &mut Session, id: Value, operation: Operation) -> Response 
                     "complete": checked.flaws.is_empty(),
                     "flaw_count": checked.flaws.len(),
                     "warning_count": checked.warnings.len(),
-                    "hole_count": checked.holes.len(),
                     // The checker stops at its first failure; later flaws were found by setting
                     // the failing declaration aside (see `knock_on_of`).
                     "note": "flaws after the first were found with earlier failing declarations set aside",
                 });
                 Response::ok(id, "$check", data).with(&all)
-            }
-        },
-        Operation::Holes { source, path } => match checked_of(source, path, session) {
-            Err(message) => Response::error(id, "jsonl-invalid-request", message),
-            Ok(checked) => {
-                let all: Vec<&Flaw> = checked.flaws.iter().collect();
-                let data = json!({
-                    // Holes of declarations that did not check cannot be listed.
-                    "complete": checked.flaws.is_empty(),
-                    "holes": checked.holes.iter().map(|h| h.json()).collect::<Vec<_>>(),
-                });
-                Response::ok(id, "$holes", data).with(&all)
             }
         },
         Operation::Eval {
@@ -317,7 +299,7 @@ fn dispatch(session: &mut Session, id: Value, operation: Operation) -> Response 
                 return Response::error(
                     id,
                     "jsonl-invalid-request",
-                    "load takes a .gin file; packages are used with `path` in check, holes and eval",
+                    "load takes a .gin file; packages are used with `path` in check and eval",
                 );
             }
             match read_text(path) {
@@ -392,7 +374,6 @@ fn describe(session: &Session) -> Value {
         "operations": [
             {"name": "$describe", "args": {}},
             {"name": "$check", "args": {"source": "string?", "path": "string? (file or package directory)"}, "note": "no source or path checks the session"},
-            {"name": "$holes", "args": {"source": "string?", "path": "string?"}},
             {"name": "$eval", "args": {"expression": "string?", "call": "string?", "args": "[integer|string|null]", "entry": "bool", "source": "string?", "path": "string?"}, "note": "exactly one of expression, call, entry; null args are unknown inputs"},
             {"name": "$declare", "args": {"source": "string"}, "note": "accepted only if the accumulated module still checks"},
             {"name": "$remove", "args": {"name": "#string"}},

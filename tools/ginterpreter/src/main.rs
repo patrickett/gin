@@ -13,7 +13,7 @@ use ginterpreter::{jsonl, repl};
 #[derive(Parser)]
 #[command(
     version,
-    about = "Check Gin code, list its holes, and evaluate what is known at compile time"
+    about = "Check Gin code and evaluate what is known at compile time"
 )]
 struct Args {
     /// Speak the JSONL protocol on stdio instead of the REPL.

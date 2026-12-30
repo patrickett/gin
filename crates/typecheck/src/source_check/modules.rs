@@ -202,6 +202,7 @@ fn check_files(
     let (extended, trait_work, imported) = imported_traits::extend(files, dependencies)?;
     let all: &[SourceFile] = extended.as_deref().unwrap_or(files);
     let mut checker = Checker::new_module(all, limits.clone());
+    checker.dependencies = dependencies;
     checker.charge(trait_work)?;
     checker.intern_files()?;
     checker.module_names(name, dependencies)?;
@@ -238,8 +239,7 @@ fn check_files(
     checker.resolve_aliases()?;
     let graph = checker.call_graph(&bindings)?;
     checker.check_bodies(&bindings, &graph, limits.parameters_max)?;
-    checker.fold_constants(&bindings, dependencies)?;
-    checker.fold_codes(&bindings, dependencies)?;
+    checker.fold_codes(&bindings)?;
     let traits = checker.exported_traits(files.len(), name)?;
     let mut module = checker.finish_module(name, bindings.len(), dependencies)?;
     module.traits = traits;

@@ -12,13 +12,6 @@ impl Context<'_> {
         let unsupported = || LowerError::Unsupported {
             function: function.name.clone(),
         };
-        if body
-            .expressions
-            .iter()
-            .any(|expr| matches!(expr.kind, CheckedSourceBodyKind::Hole))
-        {
-            return Err(LowerError::Hole(function.name.clone()));
-        }
         // A value too wide for the registers is named as such, not as an unsupported construct.
         for ty in function
             .parameters

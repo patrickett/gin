@@ -588,11 +588,7 @@ impl<'a> Checker<'a> {
         let Statement::Return(ret) = &last.value else {
             return;
         };
-        // A `#todo` hole stays `return #todo`: it is a placeholder for a body, not a value.
-        let Some(value) = &ret.value else {
-            return;
-        };
-        if matches!(value.value, Expr::Hole) {
+        if ret.value.is_none() {
             return;
         }
         let start = self.span_of(last.span_id).start();
@@ -605,7 +601,6 @@ impl<'a> Checker<'a> {
             SourceCheckNoteKind::RedundantReturn,
             Some((keyword, last.span_id.file() as usize)),
             detail,
-            Vec::new(),
         );
     }
 }

@@ -161,7 +161,7 @@ start(process Process):
 }
 
 #[test]
-fn code_that_cannot_be_worked_out_says_what_stopped_it() {
+fn code_that_is_another_case_says_which() {
     let main = "\
 core.os.arm64 use Instruction, Word, return_to_caller
 core.os.macho use function
@@ -169,13 +169,25 @@ core.os.macho use function
 #unrestricted
 Byte is in 0 to 255
 
-words(n in 0 to 255, name ref [Byte; n]) [Instruction; 1]:
+Words has
+    list [Instruction; 1]
+
+#unrestricted
+Unknown has ()
+
+words(n in 0 to 255, name ref [Byte; n]) Words or Unknown:
     when name is
-        'arm' then [return_to_caller()]
-        else #todo
+        'arm' then Words(list: [return_to_caller()])
+        else Unknown()
+
+given := words('other')
+
+listed(words Words) [Instruction; 1]:
+    words is Words(list)
+    list
 
 #unchecked
-seven: function('app.seven', words('other')) as () Word
+seven: function('app.seven', listed(given)) as () Word
 
 #entry
 start() in 0 to 255: seven() % 256
@@ -185,9 +197,7 @@ start() in 0 to 255: seven() % 256
     assert!(!output.status.success());
     let messages = String::from_utf8_lossy(&output.stderr);
     assert!(
-        messages.contains(
-            "the code of `seven` is not known while compiling: `words('other')` reached a `#todo`"
-        ),
+        messages.contains("`Words` is expected here, but this is `Unknown`"),
         "{messages}"
     );
 }
@@ -560,9 +570,9 @@ fn registers_are_linear_values_while_code_is_worked_out() {
 const ROUTINE: &str = "\
 core.os.arm64 use Word
 core.os.darwin use Process
-core.os.macho use EntryOne, EntryThree, Held, One, Routine, Three, add, assemble_one, assemble_three, begin_one, begin_three, copy, discard, load, multiply, return_to_caller, subtract
+core.os.macho use EntryOne, EntryThree, Fault, Held, One, Routine, Three, add, assemble_one, assemble_three, begin_one, begin_three, copy, discard, load, multiply, return_to_caller, subtract
 
-weigh_routine() Routine(Three):
+weigh_steps() Routine(Three) or Fault:
     entry: begin_three()
     entry is EntryThree(code, first, second, third)
     product: multiply(code, first, second)
@@ -571,7 +581,9 @@ weigh_routine() Routine(Three):
     discard(code, third)
     return_to_caller(code, sum)
 
-_weigh: assemble_three('app._weigh', weigh_routine())
+weigh_routine := weigh_steps()
+
+_weigh: assemble_three('app._weigh', weigh_routine)
 
 Key has
     _number Word
@@ -594,14 +606,16 @@ start(process Process):
 
 /// A program that exits with what a routine of one number, whose steps are `steps`, makes of 6.
 fn one(steps: &str) -> String {
-    let head = &ROUTINE[..ROUTINE.find("weigh_routine()").unwrap()];
+    let head = &ROUTINE[..ROUTINE.find("weigh_steps()").unwrap()];
     format!(
-        "{head}routine() Routine(One):
+        "{head}steps() Routine(One) or Fault:
     entry: begin_one()
     entry is EntryOne(code, first)
 {steps}
 
-f: assemble_one('app.f', routine())
+routine := steps()
+
+f: assemble_one('app.f', routine)
 
 #entry
 start(process Process): process.exit(f(6))
@@ -718,10 +732,20 @@ fn a_routine_that_cannot_be_assembled_is_refused() {
     b: load(theirs, 4)
     discard(code, first)
     discard(theirs, x)
-    unused: assemble_one('app.unused', return_to_caller(theirs, a))
-    return_to_caller(code, b)";
-    for steps in [&many, &long, mixed] {
-        refused(&one(steps), "reached a `#todo`");
+    made: return_to_caller(theirs, a)
+    when made is Routine
+        spare: unused(made)
+    return_to_caller(code, b)
+
+unused(routine Routine(One)) in 0 to 1:
+    other: assemble_one('app.unused', routine)
+    0";
+    for (steps, reason) in [
+        (many.as_str(), "but this is `Fault.TooManyRegisters`"),
+        (&long, "but this is `Fault.TooManyInstructions`"),
+        (mixed, "but this is `Fault.RegisterOfAnotherRoutine`"),
+    ] {
+        refused(&one(steps), reason);
     }
 }
 

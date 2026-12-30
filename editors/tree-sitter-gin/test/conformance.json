@@ -60,14 +60,14 @@
     "valid": true
   },
   {
-    "name": "strings have no interpolation yet",
+    "name": "a template holds expressions",
     "source": "msg := \"🫖 \\(outer(inner(1), 'text)')) done\"",
-    "valid": false
+    "valid": true
   },
   {
-    "name": "strings have no multiline interpolation yet",
+    "name": "a template over several lines holds expressions",
     "source": "msg := \"value \\(f(\n    1\n)) done\"\n",
-    "valid": false
+    "valid": true
   },
   {
     "name": "string text and escapes",

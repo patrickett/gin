@@ -17,11 +17,17 @@ msg := "a \"quoted\" \\ line\n"
         (escape_sequence)))))
 
 ==================
-a string has no interpolation yet
-:error
+a template holds expressions
 ==================
 
 msg := "a \(b) c"
 
 ---
 
+(source_file
+  (bind_statement
+    name: (identifier)
+    value: (literal
+      (string
+        (interpolation
+          (identifier))))))

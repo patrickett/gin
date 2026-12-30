@@ -9,8 +9,8 @@ use typecheck::show_type;
 use interpreter::{Interpreter, Program};
 use serde_json::{Value as Json, json};
 use typecheck::{
-    AggregateKind, Borrowing, Capability, CheckedSourceBodyKind, CheckedSourceInstanceHead,
-    CheckedSourceModule, DomainClaim, SourceType,
+    AggregateKind, Borrowing, Capability, CheckedSourceInstanceHead, CheckedSourceModule,
+    DomainClaim, SourceType,
 };
 
 use crate::check::Checked;
@@ -442,7 +442,6 @@ fn function_json(ctx: &Ctx<'_>, name: &str, indexes: &[usize]) -> Json {
                 .collect();
             let body = match &file.bodies[i] {
                 Some(b) => json!({"recorded": true, "nodes": b.expressions.len(), "effects": b.effects,
-                    "holes": b.expressions.iter().filter(|e| matches!(e.kind, CheckedSourceBodyKind::Hole)).count(),
                     "choices": choices_json(ctx, b)}),
                 None if f.code.is_some() => json!({"recorded": false, "reason": {"kind": "machine_code", "detail": "a function of machine code has no body; it is its bytes"}}),
                 None => match file.declines.iter().find(|(at, _)| *at as usize == i) {

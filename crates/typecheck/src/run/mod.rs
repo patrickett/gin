@@ -1,5 +1,5 @@
 //! The evaluator that runs recorded bodies with the full semantics of the language: lazy over
-//! regions, generics as templates with a type environment, `while`, holes, effects forced then
+//! regions, generics as templates with a type environment, `while`, effects forced then
 //! refused, and every integer re-checked against the domain the checker recorded for it.
 //!
 //! It is the one evaluator: the checker's compile-time fold (`source_check::eval`) runs it over

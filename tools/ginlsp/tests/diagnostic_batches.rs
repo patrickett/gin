@@ -26,7 +26,6 @@ fn analysis(flaws: Vec<Flaw>, warnings: Vec<Flaw>) -> Analysis {
             warnings,
             module: None,
             recovered: None,
-            holes: Vec::new(),
         },
         loaded: Vec::new(),
     }
@@ -45,7 +44,7 @@ fn assert_individual_conversion(analysis: &Analysis) {
         expected
             .entry(path)
             .or_default()
-            .push(diagnostic(flaw, None, &uri_of));
+            .push(diagnostic(flaw, &uri_of));
     }
     for diagnostics in expected.values_mut() {
         diagnostics.sort_by_key(|diagnostic| {

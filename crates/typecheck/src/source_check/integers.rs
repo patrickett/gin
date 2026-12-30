@@ -150,6 +150,7 @@ impl<'a> Checker<'a> {
             if index != selected && !feasible.contains(&index) {
                 pending.push(EvalTask::ValidateIntegerArm(
                     &arm.value,
+                    case.subject.span_id,
                     subject,
                     numbers[index],
                     expected,

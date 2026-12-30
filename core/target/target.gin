@@ -5,14 +5,21 @@ triple := #target
 --- The width of a machine register on the target, in bits: the width of an address.
 register_bits := bits()
 
+#unrestricted
+Width is in 8 to 64
+
+--- What `bits` gives for an architecture Gin does not build for.
+#unrestricted
+UnknownTarget has ()
+
 --- The width of a machine register for each architecture Gin builds for, whichever vendor,
 --- system and version the triple goes on to name.
-bits in 8 to 64:
+bits() Width or UnknownTarget:
     when starts(#target, 'aarch64-') = 1
         return 64
     when starts(#target, 'x86_64-') = 1
         return 64
-    #todo
+    UnknownTarget()
 
 #unrestricted
 Byte is in 0 to 255

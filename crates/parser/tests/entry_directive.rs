@@ -63,12 +63,6 @@ fn a_bare_hash_and_trailing_tokens_are_rejected() {
 }
 
 #[test]
-fn the_todo_hole_is_still_an_expression() {
-    let file = parser::parse_strict("main() in 0 to 255: return #todo\n").unwrap();
-    assert!(matches!(file.items[0].value, Item::Binding(_)));
-}
-
-#[test]
 fn a_directive_that_is_not_one_is_an_unknown_query() {
     for removed in ["#load\nf(): return\n", "#store\nf(): return\n"] {
         assert!(parser::parse_strict(removed).is_err(), "{removed}");

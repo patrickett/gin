@@ -227,7 +227,7 @@ impl<'a> Checker<'a> {
         }
         if !matches!(
             expression.value,
-            Expr::Hole | Expr::Missing | Expr::Loop(_) | Expr::Block(_)
+            Expr::Missing | Expr::Loop(_) | Expr::Block(_)
         ) {
             pending.push(aggregates::EvalTask::LentCall(expression, exclusive));
         }

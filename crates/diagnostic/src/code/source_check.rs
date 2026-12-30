@@ -36,8 +36,6 @@ pub enum SourceCheckCode {
     MissingAcceptance,
     /// A function's callee outcomes multiply past the cap on combinations.
     WorldLimit,
-    /// An explicit `#todo` hole: accepted, and runs until it is reached.
-    Hole,
     /// A statement computes a value and nothing uses it.
     UnusedValue,
     /// A function's last line is `return value`, which the value alone says.
@@ -55,7 +53,6 @@ impl Code for SourceCheckCode {
         match self {
             Self::RedundantTerminal
             | Self::UnreachableCode
-            | Self::Hole
             | Self::UnusedValue
             | Self::RedundantReturn => crate::Category::Warn,
             _ => crate::Category::Flaw,
@@ -93,7 +90,6 @@ impl Code for SourceCheckCode {
             Self::BorrowEscape => "borrow-escape",
             Self::MissingAcceptance => "missing-acceptance",
             Self::WorldLimit => "world-limit",
-            Self::Hole => "hole",
             Self::UnusedValue => "unused-value",
             Self::RedundantReturn => "redundant-return",
         }
@@ -132,7 +128,6 @@ impl SourceCheckCode {
             Self::BorrowEscape,
             Self::MissingAcceptance,
             Self::WorldLimit,
-            Self::Hole,
             Self::UnusedValue,
             Self::RedundantReturn,
         ]

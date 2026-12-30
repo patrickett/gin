@@ -98,7 +98,6 @@ impl PackageHover {
         let mut original = package_checked(file, &report);
         original.flaws.retain(|flaw| flaw.file == file);
         original.warnings.retain(|flaw| flaw.file == file);
-        original.holes.retain(|hole| hole.span.file == file);
         let imports = report.graph.imports;
         let mut position = vec![None; imports.len()];
         let mut capsules = Vec::new();

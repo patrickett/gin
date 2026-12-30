@@ -85,7 +85,7 @@
 (attributes (identifier) @attribute)
 (directives (identifier) @attribute)
 (attribute_call name: (identifier) @attribute)
-(compile_time_query ["size" "alignment" "index_bits" "target" "emit" "todo"] @attribute)
+(compile_time_query ["size" "alignment" "index_bits" "target" "emit"] @attribute)
 ; Keywords
 "use" @keyword
 "as" @keyword

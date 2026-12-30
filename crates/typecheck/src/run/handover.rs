@@ -92,7 +92,6 @@ fn operands(kind: &Kind, read: &mut dyn FnMut(u32)) {
         Kind::Parameter { .. }
         | Kind::Integer(_)
         | Kind::Unit
-        | Kind::Hole
         | Kind::Layout { .. }
         | Kind::NumberParameter { .. }
         | Kind::LoopCounter
