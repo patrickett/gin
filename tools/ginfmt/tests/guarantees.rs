@@ -13,6 +13,7 @@ const MESSY: &[&str] = &[
     "core.io   use  (  print_int,read_int )\n\n\n\nrun:\n\tprint_int( 1 )   --tabs\n\treturn 0\n",
     "Box has\n  value element   -- field\n  count   Int\n  take(self) element: return self.value\n",
     "f(a Int,\n      b Int) Int:\n  -- why\n  return a+b -- sum\n",
+    "f(a Int) Int:\n  y: g(a\n     .first() -- why\n     .second( 1 ), a\n   .third)\n  return y\n      .last()\n",
 ];
 
 /// The same source with a different layout: indentation doubled and trailing comments added

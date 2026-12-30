@@ -54,9 +54,10 @@ module.exports = grammar({
     $.doc_comment,
     $.module_doc_comment,
     $._newline,
+    $._member_line,
   ],
 
-  externals: ($) => [$._newline, $.unterminated_string, $._error_recovery, $._indent, $._dedent, $._line_end, $._when_arm_end, $._empty_has_end, $._call_open, $._never, $._same_line, $._directive_start, $._line_begin, $._taken_apart, $._or_line],
+  externals: ($) => [$._newline, $.unterminated_string, $._error_recovery, $._indent, $._dedent, $._line_end, $._when_arm_end, $._empty_has_end, $._call_open, $._never, $._same_line, $._directive_start, $._line_begin, $._taken_apart, $._or_line, $._member_line],
 
   word: ($) => $.identifier,
 

@@ -7675,6 +7675,10 @@
     {
       "type": "SYMBOL",
       "name": "_newline"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_member_line"
     }
   ],
   "conflicts": [
@@ -7864,6 +7868,10 @@
     {
       "type": "SYMBOL",
       "name": "_or_line"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_member_line"
     }
   ],
   "inline": [],
