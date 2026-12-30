@@ -1,9 +1,9 @@
 use crate::{E, Function, Ty, Writer, declaration::binding, expression::spelled};
 use ast::{
-    AssignStatement, BinaryOperator, BindingOperator, BindingValue, Block, DestructurePattern,
-    DestructureStatement, ElseBranch, Expr, Expression, Guard, LoopExpression, LoopInvariant,
-    MatchArm, MatchExpression, MatchPattern, PatternFields, ReturnStatement, SpanId, Spanned,
-    Statement, VariantPattern, WhenStatement,
+    AssignStatement, BinaryOperator, Binding, BindingOperator, BindingValue, Block,
+    DestructurePattern, DestructureStatement, ElseBranch, Expr, Expression, Guard, LoopExpression,
+    LoopInvariant, MatchArm, MatchExpression, MatchPattern, PatternFields, ReturnStatement, SpanId,
+    Spanned, Statement, VariantPattern, WhenStatement,
 };
 use std::rc::Rc;
 
@@ -28,6 +28,7 @@ impl From<E> for S {
 
 impl From<Function> for S {
     fn from(function: Function) -> Self {
+        assert!(!function.is_documented(), "a local has no documentation");
         Self::new(move |writer| Statement::Binding(Box::new(function.write(writer))))
     }
 }
@@ -93,17 +94,28 @@ pub fn fix(name: &str, value: impl Into<E>) -> S {
 fn local(name: &str, ty: Option<Ty>, operator: BindingOperator, value: E) -> S {
     let name = name.to_owned();
     S::new(move |writer| {
-        let mut local = binding(writer.name(&name));
-        if let Some(ty) = &ty {
-            writer.space();
-            local.annotation = Some(ty.write(writer));
-        }
-        if operator == BindingOperator::ColonEquals {
-            writer.space();
-        }
-        local.value = Some(bound(writer, operator, &value));
+        let local = bound_as(writer, &name, ty.as_ref(), operator, &value);
         Statement::Binding(Box::new(local))
     })
+}
+
+pub(crate) fn bound_as(
+    writer: &mut Writer,
+    name: &str,
+    ty: Option<&Ty>,
+    operator: BindingOperator,
+    value: &E,
+) -> Binding {
+    let mut local = binding(writer.name(name));
+    if let Some(ty) = ty {
+        writer.space();
+        local.annotation = Some(ty.write(writer));
+    }
+    if operator == BindingOperator::ColonEquals {
+        writer.space();
+    }
+    local.value = Some(bound(writer, operator, value));
+    local
 }
 
 pub(crate) fn bound(writer: &mut Writer, operator: BindingOperator, value: &E) -> BindingValue {
@@ -164,11 +176,16 @@ pub fn update(place: impl Into<E>, operator: BinaryOperator, value: impl Into<E>
 /// `value is Constructor(binder, ...)`
 #[must_use]
 pub fn take<const N: usize>(value: impl Into<E>, constructor: &str, binders: [&str; N]) -> S {
-    let (value, constructor) = (value.into(), constructor.to_owned());
-    let binders = binders.map(|name| Binder {
-        taken: name.into(),
-        field: None,
-    });
+    let pattern = binders
+        .into_iter()
+        .fold(on(constructor), |pattern, name| pattern.with(name));
+    take_as(value, pattern)
+}
+
+/// `value is Constructor(binder: field, ...)`, the constructor written without its dot
+#[must_use]
+pub fn take_as(value: impl Into<E>, taken: Pattern) -> S {
+    let value = value.into();
     S::new(move |writer| {
         let value = value.write(writer);
         writer.space();
@@ -178,8 +195,8 @@ pub fn take<const N: usize>(value: impl Into<E>, constructor: &str, binders: [&s
             DestructurePattern::Case(VariantPattern {
                 qualifier: None,
                 dot: None,
-                constructor: writer.name(&constructor),
-                fields: Some(fields(writer, &binders, false)),
+                constructor: writer.name(&taken.constructor),
+                fields: Some(fields(writer, &taken.binders, taken.passes)),
             })
         });
         Statement::Destructure(DestructureStatement {

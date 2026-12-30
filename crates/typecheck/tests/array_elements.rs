@@ -1,54 +1,90 @@
 //! Element access through a borrowed array (`data ref [element; len]`): the bound is proved from
 //! the sibling length, a borrow reads without moving, and a linear element is never moved out
 //! by index.
-use typecheck::{CheckedSourceFile, Limits, SourceCheckError, check_file};
+mod support;
 
-fn check(text: &str) -> Result<CheckedSourceFile, SourceCheckError> {
-    let file = parser::parse_strict(text).expect("strict contract fixture");
-    check_file(&file, Limits::default())
+use ast::Convention;
+use ast_build::{
+    E, Function, Source, Ty, array_of, assign, borrowed, function, given, name, record, ret,
+    ret_nothing, source, take, within,
+};
+use support::check;
+use typecheck::SourceCheckError;
+
+fn window(method: Function) -> Source {
+    source()
+        .with(
+            record("Token").field("n", within(0, 9)).method(
+                function("end")
+                    .bare("self")
+                    .body([take("self", "Token", ["n"]), ret_nothing()]),
+            ),
+        )
+        .with(
+            record("Window")
+                .over("element")
+                .field("len", within(0, 100))
+                .field("data", borrowed(array_of("element", "len")))
+                .method(method),
+        )
 }
 
-const TOKEN: &str =
-    "Token has\n    n in 0 to 9\n    end(self):\n        self is Token(n)\n        return\n";
+fn len() -> E {
+    name("self").dot("len")
+}
 
-fn window(method: &str) -> String {
-    format!(
-        "{TOKEN}Window(element) has\n    len in 0 to 100\n    data ref [element; len]\n    {method}\n"
+fn element(index: impl Into<E>) -> E {
+    name("self").dot("data").at(index)
+}
+
+/// `peek(self ref, index ...) ref element`, reading the element at `index`
+fn peek(index: Ty) -> Source {
+    window(
+        function("peek")
+            .passed("self", Convention::Ref)
+            .param("index", index)
+            .gives(borrowed("element"))
+            .body([element("index").into()]),
     )
+}
+
+/// A method of a window that has an element.
+fn of_some(name: &str) -> Function {
+    function(name).passed_as("self", Convention::Ref, given(len().greater(0)))
 }
 
 #[test]
 fn a_borrow_of_an_element_below_the_length_is_accepted() {
-    let source = window(
-        "peek(self ref, index in 0 to 100 where index < self.len) ref element:\n        self.data.[index]",
-    );
-    assert!(check(&source).is_ok(), "{:?}", check(&source));
+    check(&peek(within(0, 100).given(name("index").less(len())))).unwrap();
 }
 
 #[test]
 fn an_index_not_below_the_length_is_unproved() {
-    let source =
-        window("peek(self ref, index in 0 to 100) ref element:\n        self.data.[index]");
-    assert_eq!(check(&source), Err(SourceCheckError::Unproved));
-    let at_length = window(
-        "peek(self ref, index in 0 to 100 where index <= self.len) ref element:\n        self.data.[index]",
+    assert_eq!(
+        check(&peek(within(0, 100))),
+        Err(SourceCheckError::Unproved)
     );
-    assert_eq!(check(&at_length), Err(SourceCheckError::Unproved));
+    assert_eq!(
+        check(&peek(within(0, 100).given(name("index").at_most(len())))),
+        Err(SourceCheckError::Unproved)
+    );
 }
 
 #[test]
 fn a_linear_element_is_not_moved_out_by_index() {
-    let moved = window("steal(self ref where self.len > 0) element:\n        return self.data.[0]");
-    assert_eq!(check(&moved), Err(SourceCheckError::MoveOutOfBorrow));
-    let copied =
-        window("copy_out(self ref where self.len > 0) element:\n        return self.data.[0]");
-    assert_eq!(check(&copied), Err(SourceCheckError::MoveOutOfBorrow));
+    for name in ["steal", "copy_out"] {
+        let moved = of_some(name).gives("element").body([ret(element(0))]);
+        assert_eq!(
+            check(&window(moved)),
+            Err(SourceCheckError::MoveOutOfBorrow)
+        );
+    }
 }
 
 #[test]
 fn a_write_through_a_ref_view_is_refused() {
-    let source = window(
-        "poke(self ref where self.len > 0, value element):\n        self.data.[0] :: value\n        return",
-    );
-    assert!(check(&source).is_err(), "{:?}", check(&source));
+    let poke = of_some("poke")
+        .param("value", "element")
+        .body([assign(element(0), "value"), ret_nothing()]);
+    assert!(check(&window(poke)).is_err());
 }

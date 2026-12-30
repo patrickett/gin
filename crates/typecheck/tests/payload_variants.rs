@@ -1,24 +1,64 @@
 //! `Name(Type)` in a union's `or` list declares a variant holding one value of that type.
-use typecheck::{Limits, SourceCheckError, check_file};
+mod support;
 
-fn check(text: &str) -> Result<(), SourceCheckError> {
-    let source = parser::parse_strict(text).expect("strict source syntax");
-    check_file(&source, Limits::default()).map(|_| ())
+use ast_build::{E, Union, case, function, name, numbers, on, ret, source, union, when_is, within};
+use support::check;
+use typecheck::SourceCheckError;
+
+fn outcome(payload: &str) -> Union {
+    union("Outcome")
+        .case("Opened", [payload])
+        .case("Failed", [])
 }
 
-const COUNT: &str = "#unrestricted\nCount is in 0 to 9\n\n";
+fn step() -> Union {
+    union("Step")
+        .over("element")
+        .case("Yield", ["element"])
+        .case("Done", [])
+}
+
+fn step_of_element() -> E {
+    name("Step").call([name("element")])
+}
 
 #[test]
 fn a_variant_with_a_payload_is_built_and_matched() {
-    check(&format!(
-        "{COUNT}Outcome is .Opened(Count) or .Failed\n\nopen(count Count) Outcome: .Opened(count)\n\nsize(outcome Outcome) in 0 to 9:\n    return when outcome is\n        .Opened(count) then 1\n        .Failed then 0\n"
-    ))
+    check(
+        &source()
+            .with(numbers("Count", 0, 9).unrestricted())
+            .with(outcome("Count"))
+            .with(
+                function("open")
+                    .param("count", "Count")
+                    .gives("Outcome")
+                    .value(case("Opened").call([name("count")])),
+            )
+            .with(
+                function("size")
+                    .param("outcome", "Outcome")
+                    .gives(within(0, 9))
+                    .body([ret(when_is(
+                        "outcome",
+                        [on("Opened").with("count").then(1), on("Failed").then(0)],
+                    ))]),
+            ),
+    )
     .unwrap();
 }
 
 #[test]
 fn a_generic_union_ranges_over_its_parameters() {
-    check("Step(element) is .Yield(element) or .Done\n\nmake(element, value element) Step(element): .Yield(value)\n").unwrap();
+    check(
+        &source().with(step()).with(
+            function("make")
+                .bare("element")
+                .param("value", "element")
+                .gives(step_of_element())
+                .value(case("Yield").call([name("value")])),
+        ),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -26,7 +66,20 @@ fn a_linear_payload_left_in_the_other_arm_is_unconsumed() {
     // `fallback` is owned, and the `Yield` arm never uses it.
     assert_eq!(
         check(
-            "Step(element) is .Yield(element) or .Done\n\ntake(element, step Step(element), fallback element) element:\n    return when step is\n        .Yield(value) then value\n        .Done then fallback\n"
+            &source().with(step()).with(
+                function("take")
+                    .bare("element")
+                    .param("step", step_of_element())
+                    .param("fallback", "element")
+                    .gives("element")
+                    .body([ret(when_is(
+                        "step",
+                        [
+                            on("Yield").with("value").then("value"),
+                            on("Done").then("fallback"),
+                        ],
+                    ))]),
+            )
         ),
         Err(SourceCheckError::Unconsumed)
     );
@@ -34,5 +87,5 @@ fn a_linear_payload_left_in_the_other_arm_is_unconsumed() {
 
 #[test]
 fn a_payload_must_name_a_type() {
-    assert!(check("Outcome is .Opened(Missing) or .Failed\n").is_err());
+    assert!(check(&source().with(outcome("Missing"))).is_err());
 }

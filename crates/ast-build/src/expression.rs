@@ -1,8 +1,9 @@
 use crate::Writer;
 use ast::{
-    Annotation, Argument, BinaryOperator, ConditionalExpression, DomainBase, Expr, Expression,
-    LiteralKind, Refinement, RefinementPredicate, SequenceDelimiters, SequenceExpression, Spanned,
-    TypeDomain, UnaryOperator,
+    Annotation, Argument, ArrayExpression, ArrayLength, BinaryOperator, BindingOperator,
+    ConditionalExpression, DomainBase, Expr, Expression, IsTest, LiteralKind, MatchPattern,
+    PrefixedType, Refinement, RefinementPredicate, SelectExpression, SequenceDelimiters,
+    SequenceExpression, Spanned, TypeDomain, TypePrefixKind, UnaryOperator,
 };
 use std::ops::{Add, Div, Mul, Rem, Sub};
 use std::rc::Rc;
@@ -97,6 +98,23 @@ impl E {
         })
     }
 
+    /// `value.[index]`
+    #[must_use]
+    pub fn at(self, index: impl Into<E>) -> Self {
+        let (base, index) = (self.binding_at_least(ATOM), index.into());
+        Self::new(ATOM, move |writer| {
+            let base = base.write(writer);
+            Expr::Select(Box::new(SelectExpression {
+                base,
+                dot: writer.token("."),
+                open: writer.token("["),
+                index: index.write(writer),
+                length: None,
+                close: writer.token("]"),
+            }))
+        })
+    }
+
     #[must_use]
     pub fn and(self, right: impl Into<E>) -> Self {
         binary(self, BinaryOperator::And, right.into())
@@ -130,6 +148,23 @@ impl E {
     #[must_use]
     pub fn at_least(self, right: impl Into<E>) -> Self {
         binary(self, BinaryOperator::GreaterOrEqual, right.into())
+    }
+
+    /// `value is number`
+    #[must_use]
+    pub fn is(self, number: i128) -> Self {
+        let (subject, number) = (self.binding_at_least(COMPARISON + 1), int(number));
+        Self::new(COMPARISON, move |writer| {
+            let subject = subject.write(writer);
+            writer.space();
+            let is_keyword = writer.token("is");
+            writer.space();
+            Expr::IsTest(Box::new(IsTest {
+                subject,
+                is_keyword,
+                pattern: writer.node(|writer| MatchPattern::Integer(number.write(writer))),
+            }))
+        })
     }
 
     /// `type where condition`
@@ -195,6 +230,80 @@ pub fn group(inner: E) -> E {
         let inner = inner.write(writer);
         writer.token(")");
         Expr::Group(Box::new(inner))
+    })
+}
+
+/// `not condition`
+#[must_use]
+pub fn not(condition: impl Into<E>) -> E {
+    let condition = condition.into().binding_at_least(COMPARISON);
+    E::new(COMPARISON, move |writer| {
+        let operator = writer.node(|writer| {
+            writer.token("not");
+            UnaryOperator::Not
+        });
+        writer.space();
+        Expr::Unary {
+            operator,
+            operand: Box::new(condition.write(writer)),
+        }
+    })
+}
+
+/// `(name type: value)`
+#[must_use]
+pub fn inline(name: &str, ty: impl Into<Ty>, value: impl Into<E>) -> E {
+    let (name, ty, value) = (name.to_owned(), ty.into(), value.into());
+    group(E::open(move |writer| {
+        Expr::Bind(Box::new(crate::statement::bound_as(
+            writer,
+            &name,
+            Some(&ty),
+            BindingOperator::Colon,
+            &value,
+        )))
+    }))
+}
+
+/// `ref type`
+#[must_use]
+pub fn borrowed(ty: impl Into<E>) -> E {
+    let ty = ty.into().binding_at_least(UNARY);
+    E::new(UNARY, move |writer| {
+        let keyword = writer.node(|writer| {
+            writer.token("ref");
+            TypePrefixKind::Ref
+        });
+        writer.space();
+        Expr::PrefixedType(PrefixedType {
+            keyword,
+            group: None,
+            target: Box::new(ty.write(writer)),
+        })
+    })
+}
+
+/// `[element; length]`
+#[must_use]
+pub fn array_of(element: impl Into<E>, length: impl Into<E>) -> E {
+    let (element, length) = (element.into(), length.into());
+    E::new(ATOM, move |writer| {
+        let open = writer.token("[");
+        let elements = vec![element.write(writer)];
+        let separator = writer.token(";");
+        writer.space();
+        let length = Some(ArrayLength {
+            separator,
+            value: length.write(writer),
+        });
+        Expr::Array(Box::new(ArrayExpression {
+            open,
+            elements,
+            labels: vec![None],
+            separators: Vec::new(),
+            length,
+            close: writer.token("]"),
+        }))
     })
 }
 
@@ -322,7 +431,14 @@ pub(crate) fn spelled(operator: BinaryOperator) -> (&'static str, u8) {
 #[derive(Clone)]
 pub struct Ty {
     base: Base,
-    conditions: Vec<E>,
+    conditions: Vec<Condition>,
+}
+
+#[derive(Clone)]
+enum Condition {
+    Holds(E),
+    Compares(BinaryOperator, E),
+    Lies(Ty),
 }
 
 #[derive(Clone)]
@@ -377,8 +493,24 @@ impl Ty {
     /// `type where condition`, and `and condition` for each one after the first
     #[must_use]
     pub fn given(mut self, condition: impl Into<E>) -> Self {
-        self.conditions
-            .push(condition.into().binding_at_least(COMPARISON));
+        self.conditions.push(Condition::Holds(
+            condition.into().binding_at_least(COMPARISON),
+        ));
+        self
+    }
+
+    /// `type and operator value`, comparing what the type is of
+    #[must_use]
+    pub fn that_is(mut self, operator: BinaryOperator, value: impl Into<E>) -> Self {
+        let value = value.into().binding_at_least(COMPARISON + 1);
+        self.conditions.push(Condition::Compares(operator, value));
+        self
+    }
+
+    /// `type and in lower to upper`
+    #[must_use]
+    pub fn also_within(mut self, lower: impl Into<E>, upper: impl Into<E>) -> Self {
+        self.conditions.push(Condition::Lies(within(lower, upper)));
         self
     }
 
@@ -460,13 +592,27 @@ impl Ty {
                 writer.space();
             }
             written.push(writer.node(|writer| {
-                let joiner = writer.token(if index == 0 { "where" } else { "and" });
+                let opens = index == 0 && matches!(condition, Condition::Holds(_));
+                let joiner = writer.token(if opens { "where" } else { "and" });
                 writer.space();
-                Refinement {
-                    joiner,
-                    predicate: writer
-                        .node(|writer| RefinementPredicate::Expression(condition.write(writer))),
-                }
+                let predicate = writer.node(|writer| match condition {
+                    Condition::Holds(condition) => {
+                        RefinementPredicate::Expression(condition.write(writer))
+                    }
+                    Condition::Compares(operator, value) => {
+                        let operator = writer.node(|writer| {
+                            writer.token(spelled(*operator).0);
+                            *operator
+                        });
+                        writer.space();
+                        RefinementPredicate::ImplicitComparison {
+                            operator,
+                            right: value.write(writer),
+                        }
+                    }
+                    Condition::Lies(ty) => RefinementPredicate::ImplicitDomain(ty.domain(writer)),
+                });
+                Refinement { joiner, predicate }
             }));
         }
         written

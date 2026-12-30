@@ -29,9 +29,20 @@ struct Param {
     ty: Option<Ty>,
 }
 
+impl Param {
+    fn new(name: &str, convention: Option<Convention>, ty: Option<Ty>) -> Self {
+        Self {
+            name: name.to_owned(),
+            convention,
+            ty,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Function {
     name: String,
+    documentation: String,
     parameters: Vec<Param>,
     result: Option<Ty>,
     infix: Option<String>,
@@ -51,6 +62,7 @@ enum Body {
 pub fn function(name: &str) -> Function {
     Function {
         name: name.to_owned(),
+        documentation: String::new(),
         parameters: Vec::new(),
         result: None,
         infix: None,
@@ -83,11 +95,7 @@ impl Function {
     }
 
     fn parameter(mut self, name: &str, convention: Option<Convention>, ty: Option<Ty>) -> Self {
-        self.parameters.push(Param {
-            name: name.to_owned(),
-            convention,
-            ty,
-        });
+        self.parameters.push(Param::new(name, convention, ty));
         self
     }
 
@@ -122,6 +130,17 @@ impl Function {
     pub fn required(mut self) -> Self {
         self.body = None;
         self
+    }
+
+    /// `--- text` on the lines above
+    #[must_use]
+    pub fn documented(mut self, text: &str) -> Self {
+        self.documentation = text.to_owned();
+        self
+    }
+
+    pub(crate) fn is_documented(&self) -> bool {
+        !self.documentation.is_empty()
     }
 
     /// `#infix('operator')` on the line above
@@ -324,11 +343,15 @@ pub fn record(name: &str) -> Record {
 impl Record {
     #[must_use]
     pub fn over(mut self, parameter: &str) -> Self {
-        self.parameters.push(Param {
-            name: parameter.to_owned(),
-            convention: None,
-            ty: None,
-        });
+        self.parameters.push(Param::new(parameter, None, None));
+        self
+    }
+
+    /// A parameter with what is written after its name.
+    #[must_use]
+    pub fn over_type(mut self, parameter: &str, ty: impl Into<Ty>) -> Self {
+        self.parameters
+            .push(Param::new(parameter, None, Some(ty.into())));
         self
     }
 
@@ -357,10 +380,6 @@ impl Record {
     }
 
     fn write(&self, writer: &mut Writer) -> TypeDeclaration {
-        assert!(
-            !self.members.is_empty() || !self.provisions.is_empty(),
-            "a record has a member"
-        );
         let name = writer.name(&self.name);
         let parameters =
             (!self.parameters.is_empty()).then(|| parameters(writer, &self.parameters));
@@ -379,6 +398,9 @@ impl Record {
             writer.indented(|writer| {
                 let members = self.members.iter().map(|member| {
                     writer.line();
+                    if let Member::Method(method) = member {
+                        writer.documentation(&method.documentation);
+                    }
                     writer.node(|writer| {
                         TypeMember::Binding(Box::new(match member {
                             Member::Field(name, ty) => {
@@ -410,6 +432,8 @@ pub enum Declaration {
     Domain(String, Ty),
     Union(Union),
     Constant(String, E),
+    Alias(String, E),
+    Documented(String, Box<Declaration>),
     Marked(Marker, Box<Declaration>),
 }
 
@@ -422,25 +446,36 @@ pub enum Marker {
 #[derive(Clone)]
 pub struct Union {
     name: String,
+    parameters: Vec<Param>,
     cases: Vec<UnionCase>,
 }
 
 #[derive(Clone)]
 struct UnionCase {
     name: String,
-    carries: Vec<(Option<String>, E)>,
+    carries: Vec<Carried>,
 }
+
+/// The field's name and whether `in` follows it, then its type.
+type Carried = (Option<(String, bool)>, E);
 
 /// `name is .Case or ...`
 #[must_use]
 pub fn union(name: &str) -> Union {
     Union {
         name: name.to_owned(),
+        parameters: Vec::new(),
         cases: Vec::new(),
     }
 }
 
 impl Union {
+    #[must_use]
+    pub fn over(mut self, parameter: &str) -> Self {
+        self.parameters.push(Param::new(parameter, None, None));
+        self
+    }
+
     /// `.Name(type, ...)`, without the parentheses when it carries nothing
     #[must_use]
     pub fn case<const N: usize>(self, name: &str, carries: [&str; N]) -> Self {
@@ -450,11 +485,30 @@ impl Union {
     /// `.Name(field type, ...)`
     #[must_use]
     pub fn case_named<const N: usize>(self, name: &str, carries: [(&str, &str); N]) -> Self {
-        let carries = carries.map(|(field, ty)| (Some(field.to_owned()), ty.into()));
+        let carries = carries.map(|(field, ty)| (Some((field.to_owned(), false)), ty.into()));
         self.carrying(name, carries.to_vec())
     }
 
-    fn carrying(mut self, name: &str, carries: Vec<(Option<String>, E)>) -> Self {
+    /// `.Name(field in lower to upper, ...)`
+    #[must_use]
+    pub fn case_within<const N: usize>(self, name: &str, carries: [(&str, i32, i32); N]) -> Self {
+        let carries = carries.map(|(field, lower, upper)| {
+            let range = E::open(move |writer| Expr::Range {
+                start: Box::new(E::from(lower).write(writer)),
+                to_keyword: {
+                    writer.space();
+                    let to = writer.token("to");
+                    writer.space();
+                    to
+                },
+                end: Box::new(E::from(upper).write(writer)),
+            });
+            (Some((field.to_owned(), true)), range)
+        });
+        self.carrying(name, carries.to_vec())
+    }
+
+    fn carrying(mut self, name: &str, carries: Vec<Carried>) -> Self {
         self.cases.push(UnionCase {
             name: name.to_owned(),
             carries,
@@ -503,9 +557,13 @@ impl UnionCase {
                 let arguments = writer.separated(&self.carries, |writer, (field, ty)| {
                     writer.node(|writer| match field {
                         None => Argument::Positional(ty.write(writer)),
-                        Some(field) => {
+                        Some((field, ranged)) => {
                             let name = writer.name(field);
                             writer.space();
+                            if *ranged {
+                                writer.token("in");
+                                writer.space();
+                            }
                             Argument::Typed {
                                 name,
                                 annotation: ty.write(writer),
@@ -524,6 +582,12 @@ impl UnionCase {
 #[must_use]
 pub fn numbers(name: &str, lower: impl Into<E>, upper: impl Into<E>) -> Declaration {
     Declaration::Domain(name.to_owned(), crate::within(lower, upper))
+}
+
+/// `name is type`
+#[must_use]
+pub fn alias(name: &str, ty: impl Into<E>) -> Declaration {
+    Declaration::Alias(name.to_owned(), ty.into())
 }
 
 /// `name := value`
@@ -551,6 +615,12 @@ impl From<Union> for Declaration {
 }
 
 impl Declaration {
+    /// `--- text` on the lines above
+    #[must_use]
+    pub fn documented(self, text: &str) -> Self {
+        Self::Documented(text.to_owned(), Box::new(self))
+    }
+
     /// `#unrestricted` on the line above
     #[must_use]
     pub fn unrestricted(self) -> Self {
@@ -578,6 +648,13 @@ impl Declaration {
             writer.line();
             return declaration.items(writer, items);
         }
+        if let Self::Documented(text, declaration) = self {
+            writer.documentation(text);
+            return declaration.items(writer, items);
+        }
+        if let Self::Function(function) = self {
+            writer.documentation(&function.documentation);
+        }
         items.push(writer.node(|writer| self.write(writer)));
     }
 
@@ -585,13 +662,14 @@ impl Declaration {
         match self {
             Self::Function(function) => Item::Binding(Box::new(function.write(writer))),
             Self::Record(record) => Item::Type(Box::new(record.write(writer))),
-            Self::Domain(name, ty) => {
-                is(writer, name, |writer| TypeBody::Domain(ty.domain(writer)))
-            }
-            Self::Union(union) => is(writer, &union.name, |writer| {
+            Self::Domain(name, ty) => is(writer, name, &[], |writer| {
+                TypeBody::Domain(ty.domain(writer))
+            }),
+            Self::Union(union) => is(writer, &union.name, &union.parameters, |writer| {
                 TypeBody::Is(cases(writer, &union.cases))
             }),
-            Self::Marked(..) => unreachable!("written as two items"),
+            Self::Alias(name, ty) => is(writer, name, &[], |writer| TypeBody::Is(ty.write(writer))),
+            Self::Marked(..) | Self::Documented(..) => unreachable!("written by `items`"),
             Self::Constant(name, value) => {
                 let mut constant = binding(writer.name(name));
                 writer.space();
@@ -602,8 +680,14 @@ impl Declaration {
     }
 }
 
-fn is(writer: &mut Writer, name: &str, body: impl FnOnce(&mut Writer) -> TypeBody) -> Item {
+fn is(
+    writer: &mut Writer,
+    name: &str,
+    over: &[Param],
+    body: impl FnOnce(&mut Writer) -> TypeBody,
+) -> Item {
     let name = writer.name(name);
+    let parameters = (!over.is_empty()).then(|| parameters(writer, over));
     writer.space();
     let body = writer.node(|writer| {
         writer.token("is");
@@ -612,7 +696,7 @@ fn is(writer: &mut Writer, name: &str, body: impl FnOnce(&mut Writer) -> TypeBod
     });
     Item::Type(Box::new(TypeDeclaration {
         name,
-        parameters: None,
+        parameters,
         body,
     }))
 }

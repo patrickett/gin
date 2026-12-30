@@ -1,23 +1,46 @@
-//! An indexed place parses; writing one element is a checked place write (`element_writes.rs`).
-use typecheck::{Limits, SourceCheckError, check_module};
+//! Writing one element is a checked place write (`element_writes.rs`).
+mod support;
 
-fn check(text: &str) -> Result<(), SourceCheckError> {
-    let source = parser::parse_strict(text).expect("valid syntax");
-    check_module("case.places", &source, &[], Limits::default()).map(|_| ())
+use ast::Convention;
+use ast_build::{
+    Source, array_of, assign, bind, function, int, name, numbers, record, ret, source, within,
+};
+use support::check;
+use typecheck::SourceCheckError;
+
+/// A function that writes a `Digit` into an array of `element`.
+fn writing_into(element: &str) -> Source {
+    source()
+        .with(numbers("Digit", 0, 9).unrestricted())
+        .with(numbers("Small", 0, 3).unrestricted())
+        .with(
+            function("f")
+                .passed_as("cells", Convention::Mut, array_of(element, 3))
+                .param("n", "Digit")
+                .gives(within(0, 9))
+                .body([assign(name("cells").at(0), "n"), ret(0)]),
+        )
 }
 
 #[test]
 fn writing_an_element_is_a_checked_place_write() {
-    let source = "#unrestricted\nDigit is in 0 to 9\n#unrestricted\nSmall is in 0 to 3\n\nf(cells mut [Digit; 3], n Digit) in 0 to 9:\n    cells.[0] :: n\n    return 0\n";
-    assert_eq!(check(source), Ok(()));
+    check(&writing_into("Digit")).unwrap();
     // The elements are typed by the array's type: a `Digit` is not a `Small`.
-    let wide = "#unrestricted\nDigit is in 0 to 9\n#unrestricted\nSmall is in 0 to 3\n\nf(cells mut [Small; 3], n Digit) in 0 to 9:\n    cells.[0] :: n\n    return 0\n";
-    assert_eq!(check(wide), Err(SourceCheckError::Type));
+    assert_eq!(check(&writing_into("Small")), Err(SourceCheckError::Type));
 }
 
 /// A field path is still a place, and still works.
 #[test]
 fn a_field_path_is_unchanged() {
-    let source = "#unrestricted\nBox has\n    value in 0 to 9\n\nf() in 0 to 9:\n    held: Box(value: 1)\n    held.value :: 4\n    return held.value\n";
-    assert_eq!(check(source), Ok(()));
+    let value = || name("held").dot("value");
+    check(
+        &source()
+            .with(record("Box").field("value", within(0, 9)).unrestricted())
+            .with(function("f").gives(within(0, 9)).body([
+                bind("held", name("Box").call_named([("value", int(1))])),
+                assign(value(), 4),
+                ret(value()),
+            ])),
+    )
+    .unwrap();
 }

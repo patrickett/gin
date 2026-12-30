@@ -1,10 +1,10 @@
 //! A built tree is the one the parser reads from the text written beside it.
 use ast::{BinaryOperator, Convention};
 use ast_build::{
-    Source, assign, binary, bind, bind_as, case, constant, domain_of, fix, for_each, for_range,
-    function, given, holds, int, leaves, name, numbers, on, otherwise, outline, pick, providing,
-    record, ret, ret_nothing, source, take, tuple, union, unit, update, when, when_else, when_is,
-    while_true, within,
+    Source, alias, array_of, assign, binary, bind, bind_as, borrowed, case, constant, domain_of,
+    fix, for_each, for_range, function, given, holds, inline, int, leaves, name, not, numbers, on,
+    otherwise, outline, pick, providing, record, ret, ret_nothing, source, take, take_as, tuple,
+    union, unit, update, when, when_else, when_is, while_true, within,
 };
 
 fn same(source: &Source) {
@@ -214,6 +214,78 @@ fn nested_patterns_and_results_of_several_cases() {
                         when_is("r", arms).into(),
                         ret(case("Kept").call([int(1)])),
                     ]),
+            ),
+    );
+}
+
+#[test]
+fn documentation_aliases_and_tests() {
+    same(
+        &source()
+            .with(
+                numbers("Byte", 0, 255)
+                    .unrestricted()
+                    .documented("Eight bits."),
+            )
+            .with(union("Shape").case_within("Rect", [("w", 0, 9), ("h", -1, 9)]))
+            .with(alias("Bytes", array_of("Byte", 4)))
+            .with(
+                record("Pair").field("a", "Byte").method(
+                    function("sum")
+                        .bare("self")
+                        .infix("+")
+                        .documented("Adds.\nTwice."),
+                ),
+            )
+            .with(function("f").documented("Of `n`.").body([
+                when(not(name("n").is(3)), [ret(1)]),
+                when(not("a").and(not(name("a").or("b"))), [ret(2)]),
+                bind("c", pick((name("n") + 1).is(-2), 1, 2)),
+            ])),
+    );
+}
+
+#[test]
+fn borrows_elements_and_generic_types() {
+    let element = || name("self").dot("data").at(0);
+    same(
+        &source()
+            .with(
+                union("Step")
+                    .over("element")
+                    .case("Yield", ["element"])
+                    .case("Done", []),
+            )
+            .with(record("Empty"))
+            .with(
+                record("Window")
+                    .over("size")
+                    .over_type("element", providing("Release"))
+                    .field("data", borrowed(array_of("element", "len")))
+                    .method(
+                        function("peek")
+                            .passed("self", Convention::Ref)
+                            .gives(borrowed("element"))
+                            .body([assign(element(), 1), element().into()]),
+                    ),
+            )
+            .with(
+                function("f").body([
+                    take_as("p", on("Pair").with_field("b", "right").with("left")),
+                    bind("n", inline("m", within(0, 9), name("a") + 1) + 1),
+                    bind_as(
+                        "y",
+                        within(0, 255)
+                            .that_is(BinaryOperator::Greater, name("a") + 1)
+                            .also_within(100, 200),
+                        155,
+                    ),
+                    bind_as(
+                        "z",
+                        within(0, 255).also_within(1, 2).given(name("z").less(3)),
+                        2,
+                    ),
+                ]),
             ),
     );
 }

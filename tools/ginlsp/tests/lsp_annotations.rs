@@ -1,4 +1,6 @@
-//! Annotation tests over `tests/lsp/*.gin`, driven in-process through `Server::handle`.
+//! Annotation tests over `tests/lsp/*.gin`, driven in-process through `Server::handle`: what the
+//! server says of files, packages, comments and columns. What hovering a part of the syntax says
+//! is asked of a built tree, in `hover_trees`.
 //!
 //! Each `.gin` file is one test. An annotation is a `--` comment that asks the server about the
 //! code on the nearest line above it that is not itself an annotation:
@@ -837,6 +839,24 @@ fn lsp_annotations() {
         report.len(),
         report.join("\n")
     );
+}
+
+/// The files alone in their test that are about the text itself: its comments, its literals and
+/// the width of its characters.
+const ABOUT_TEXT: [&str; 2] = ["keywords_literals.gin", "unicode.gin"];
+
+#[test]
+fn a_test_of_one_file_asks_a_built_tree() {
+    for entry in fs::read_dir(SUITE).expect("the suite directory") {
+        let path = entry.expect("a directory entry").path();
+        let name = path.file_name().expect("a file name").to_string_lossy();
+        let text = fs::read_to_string(&path).expect("a test file");
+        assert!(
+            ABOUT_TEXT.contains(&name.as_ref()) || text.lines().any(|l| l.starts_with("-- file:")),
+            "{name} is one file with no package around it: build its tree with `ast_build` in \
+             tests/hover_trees.rs and ask `hovering(&source).on(name)`"
+        );
+    }
 }
 
 fn scratch(source: &str) -> (tempfile::TempDir, PathBuf) {
