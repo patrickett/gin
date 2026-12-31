@@ -299,19 +299,19 @@ return_to_caller(takes, code Code(takes), result Held) Routine(takes) or Fault:
 --- The function `routine` is, under the symbol `name`. What its numbers mean is for the function
 --- that calls it to say.
 #unchecked
-assemble_one(n in 1 to 255, name ref [Byte; n], routine Routine(One)) (Word) Word:
+assemble_one(n in 1 to 255, name ref [Byte; n], routine Routine(One)) (first Word) Word:
     routine is Routine(words: _words)
-    function(name, words) as (Word) Word
+    function(name, words) as (first Word) Word
 
 #unchecked
-assemble_two(n in 1 to 255, name ref [Byte; n], routine Routine(Two)) (Word, Word) Word:
+assemble_two(n in 1 to 255, name ref [Byte; n], routine Routine(Two)) (first Word, second Word) Word:
     routine is Routine(words: _words)
-    function(name, words) as (Word, Word) Word
+    function(name, words) as (first Word, second Word) Word
 
 #unchecked
-assemble_three(n in 1 to 255, name ref [Byte; n], routine Routine(Three)) (Word, Word, Word) Word:
+assemble_three(n in 1 to 255, name ref [Byte; n], routine Routine(Three)) (first Word, second Word, third Word) Word:
     routine is Routine(words: _words)
-    function(name, words) as (Word, Word, Word) Word
+    function(name, words) as (first Word, second Word, third Word) Word
 
 --- Code whose first `arguments` registers hold its arguments.
 _begin(takes, arguments in 1 to 3) Code(takes):

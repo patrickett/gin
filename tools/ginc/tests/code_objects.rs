@@ -691,7 +691,7 @@ fn a_routine_never_misuses_a_register() {
         ),
         (
             "_weigh: ",
-            "raw() (Word) Word: [0xD65F03C0 as Word; 1] as (Word) Word\n\n_weigh: ",
+            "raw() (value Word) Word: [0xD65F03C0 as Word; 1] as (value Word) Word\n\n_weigh: ",
             "needs-unchecked",
         ),
     ] {
@@ -753,7 +753,7 @@ core.os.macho use function
 core.os.darwin use Process
 
 #unchecked
-seven: function('app.seven', [move_wide(x0, 7), return_to_caller()]) as (Word, Word) Word
+seven: function('app.seven', [move_wide(x0, 7), return_to_caller()]) as (first Word, second Word) Word
 
 #entry
 start(process Process): process.exit(seven(1, 2))

@@ -276,6 +276,9 @@ pub(super) fn body_calls(
                     return Err(super::shape("call arity"));
                 }
             }
+            K::FunctionReference { callee } => {
+                callee_shape(*callee)?;
+            }
             K::CallOut { call, index } => {
                 let K::Call { callee, .. } = body.expressions[*call as usize].kind else {
                     return Err(shape("call output"));

@@ -4099,6 +4099,14 @@ impl<'a> Checker<'a> {
         if let Some(function) = self.call_target(expression)? {
             let interface = self.function_interface(function)?;
             if !interface.parameters.is_empty() {
+                if let Some(expected @ SourceType::Function { id }) = expected {
+                    return self.function_reference(
+                        expression,
+                        function,
+                        &interface,
+                        (expected, id),
+                    );
+                }
                 return Err(self.wrong_count(function, &interface, 0, false));
             }
             let value = self.apply_outcomes(&interface.summaries, &[], &[])?;

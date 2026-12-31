@@ -230,6 +230,45 @@ fn space_before(tokens: &[Tok], index: usize) -> bool {
     true
 }
 
+/// The start offset of each `(` closed up to the name before it: the parameters of a
+/// declaration, where a space would say what is given back, and of a parameter written with a
+/// function type, `f(value Int) Int`.
+fn closed_up_parentheses(file: &SourceFile) -> HashSet<usize> {
+    use ast::{Annotation, Expr, SyntaxNodeKind};
+    let mut found = HashSet::new();
+    for (node, _) in file.syntax_nodes() {
+        let parameters = match node.kind {
+            SyntaxNodeKind::Binding(binding) => {
+                if let Some(written) = &binding.parameters {
+                    let span = written.resolve_span(&file.span_table);
+                    if span.start() < span.end() {
+                        found.insert(span.start());
+                    }
+                }
+                binding.parameters.as_ref()
+            }
+            SyntaxNodeKind::Expression(expression) => match &expression.value {
+                Expr::FunctionType { parameters, .. } => Some(parameters),
+                _ => None,
+            },
+            _ => None,
+        };
+        for parameter in parameters.into_iter().flat_map(|list| &list.value) {
+            let parameter = &parameter.value;
+            let Some(annotation) = &parameter.annotation else {
+                continue;
+            };
+            if parameter.convention.is_none()
+                && matches!(&annotation.value, Annotation::Expression(written)
+                    if matches!(written.value, Expr::FunctionType { .. }))
+            {
+                found.insert(annotation.resolve_span(&file.span_table).start());
+            }
+        }
+    }
+    found
+}
+
 struct FieldLines {
     /// Start offsets of the name token of each field, one per line of a `has` body.
     names: HashSet<usize>,
@@ -433,6 +472,7 @@ pub fn print(source: &str, file: &SourceFile, options: Options) -> String {
     let tokens = tokens_of(file);
     let lines = split_lines(file, &tokens);
     let fields = field_lines(file);
+    let closed_up = closed_up_parentheses(file);
     let mut indents = Indents::new();
     // New indentation of every line, decided in order because it depends on the lines above.
     let mut placed: Vec<usize> = lines
@@ -503,6 +543,8 @@ pub fn print(source: &str, file: &SourceFile, options: Options) -> String {
             } else if index == 1 && name_width[at] > 0 {
                 let first = line.tokens[0];
                 name_width[at] - (first.end - first.start) + 1
+            } else if closed_up.contains(&token.start) {
+                0
             } else {
                 usize::from(space_before(&line.tokens, index))
             };

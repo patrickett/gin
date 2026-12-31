@@ -449,6 +449,10 @@ impl<'a> World<'a> {
                 let elements: Vec<&ConcreteType> = elements.iter().collect();
                 self.structural(CheckedSourceInstanceHead::Sequence, &elements, chain)?
             }
+            ConcreteType::Function(parts) => {
+                let parts: Vec<&ConcreteType> = parts.iter().collect();
+                self.structural(CheckedSourceInstanceHead::Function, &parts, chain)?
+            }
         };
         self.types.insert(mono.clone(), ty);
         Ok(ty)
@@ -470,6 +474,7 @@ impl<'a> World<'a> {
             .push(CheckedSourceInstance { head, arguments });
         Ok(match head {
             CheckedSourceInstanceHead::Sequence => SourceType::Sequence { id },
+            CheckedSourceInstanceHead::Function => SourceType::Function { id },
             _ => SourceType::Array { id },
         })
     }
@@ -771,6 +776,17 @@ impl<'a> World<'a> {
                         arguments: operands.clone(),
                         type_arguments: Vec::new(),
                     };
+                }
+                CheckedSourceBodyKind::FunctionReference { callee } => {
+                    let target =
+                        self.resolve(frame, *callee)
+                            .ok_or_else(|| MonoError::Unsupported {
+                                what: "a function that is not part of the build".to_owned(),
+                                chain: chain(),
+                            })?;
+                    let callee = self.callee(target, &[], requester)?;
+                    rewritten.expressions[id].kind =
+                        CheckedSourceBodyKind::FunctionReference { callee };
                 }
                 // `#size(T)` once `T` is known: the layout of the instance's type.
                 CheckedSourceBodyKind::Layout { queried, alignment } => {

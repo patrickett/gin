@@ -4292,6 +4292,10 @@
         "required": false,
         "types": [
           {
+            "type": "function_type",
+            "named": true
+          },
+          {
             "type": "in_range_type",
             "named": true
           },

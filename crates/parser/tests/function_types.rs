@@ -52,33 +52,25 @@ fn an_expression_in_parentheses_is_still_one() {
     ));
 }
 
-fn unnamed(source: &str) -> Vec<bool> {
-    let Expr::FunctionType { parameters, .. } = cast_target(source) else {
-        panic!("not a function type: {source}");
-    };
-    let empty = |p: &ast::Spanned<ast::Parameter>| p.value.name.value.is_empty();
-    parameters.value.iter().map(empty).collect()
-}
-
 #[test]
-fn a_parameter_may_leave_out_its_name() {
-    assert_eq!(unnamed("f: code as (Word) Word\n"), [true]);
-    assert_eq!(unnamed("f: code as (a) r\n"), [true]);
-    assert_eq!(unnamed("f: code as (a, Word) r\n"), [true, true]);
-    assert_eq!(
-        unnamed("f: code as (ref [Byte; 4], length Word) Word\n"),
-        [true, false]
-    );
-    assert_eq!(unnamed("f: code as (Box(a)) r\n"), [true]);
-    assert_eq!(unnamed("f: code as ((a) r) r\n"), [true]);
+fn a_parameter_is_named_and_typed() {
+    for source in [
+        "f: code as (Word) Word\n",
+        "f: code as (a) r\n",
+        "f: code as (ref [Byte; 4]) Word\n",
+        "make(a, r, body (a) r) r: x\n",
+        "apply(f(Num) Num) Num: 1\n",
+    ] {
+        assert!(parser::parse_strict(source).is_err(), "{source}");
+    }
 }
 
 #[test]
 fn a_function_type_is_written_where_a_type_is() {
     for source in [
-        "make(a, r, x a) (a) r: x\n",
-        "make(a, r, body (a) r) r: x\n",
-        "make() (Word) Word: x\n",
+        "make(a, r, x a) (value a) r: x\n",
+        "make(a, r, body(value a) r) r: x\n",
+        "make() (word Word) Word: x\n",
     ] {
         parser::parse_strict(source).unwrap_or_else(|d| panic!("{source}: {d:?}"));
     }
@@ -88,8 +80,29 @@ fn a_function_type_is_written_where_a_type_is() {
 fn function_types_nest_only_so_deep() {
     let source = format!(
         "f: code as {}Word{}\n",
-        "(".repeat(5000),
+        "(a ".repeat(5000),
         ") r".repeat(5000)
     );
     assert!(parser::parse_strict(&source).is_err());
+}
+
+fn parameter_count(source: &str) -> Option<usize> {
+    let file = parser::parse_strict(source).unwrap_or_else(|d| panic!("{source}: {d:?}"));
+    let Some(Item::Binding(binding)) = file.items.last().map(|item| &item.value) else {
+        panic!("no binding in {source}");
+    };
+    binding.parameters.as_ref().map(|list| list.value.len())
+}
+
+#[test]
+fn a_space_before_a_function_type_declares_the_same_function() {
+    for head in ["g(x Num) Num", "g (x Num) Num"] {
+        assert_eq!(parameter_count(&format!("{head}: x\n")), Some(1), "{head}");
+    }
+}
+
+#[test]
+fn a_space_before_anything_else_gives_the_type() {
+    assert_eq!(parameter_count("spaced (left, right): value\n"), None);
+    assert_eq!(parameter_count("size (Num): value\n"), None);
 }

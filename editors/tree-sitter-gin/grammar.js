@@ -70,7 +70,6 @@ module.exports = grammar({
   },
 
   conflicts: ($) => [
-    [$._type_hint, $._unnamed_field],
     [$.proposition_condition, $._expression],
     [$.declaration_parameters, $._expression],
     [$.named_result, $.type_union],
@@ -382,6 +381,8 @@ module.exports = grammar({
             choice(
               field("type", choice($.proposition_type, $.in_range_type, $.tag, $.sequence_type, $.unit_type, alias($._sequence_of_types, $.parenthesized_sequence))),
               field("type", alias($.identifier, $.type_variable)),
+              // `f(value Num) Num`
+              field("type", alias($._parameter_function_type, $.function_type)),
               seq("has", alias($._one_trait, $.trait_composition)),
               seq(":", field("default", $._expression)),
             ),
@@ -628,8 +629,9 @@ module.exports = grammar({
       ),
 
     // `(file Word, length Word) Word`: parameters as a function declares them, then its result.
-    // `(Word) Word` leaves out names nothing reads.
-    function_type: ($) => prec.right(seq(alias($._payload, $.parameters), optional(choice($._line_end, field("result", $._type_hint))))),
+    function_type: ($) => prec.right(seq($.parameters, optional(choice($._line_end, field("result", $._type_hint))))),
+
+    _parameter_function_type: ($) => prec.right(seq($.parameters, field("result", $._type_hint))),
 
     member_expression: ($) =>
       prec.left(

@@ -453,6 +453,25 @@ impl Context<'_> {
                         }
                     }
                 }
+                CheckedSourceBodyKind::FunctionReference { callee } => {
+                    Some(self.function_address(*callee, id, ops, declarations)?)
+                }
+                CheckedSourceBodyKind::IndirectCall {
+                    function,
+                    arguments,
+                } => {
+                    let SourceType::Function { id: signature } =
+                        body.expressions[*function as usize].ty
+                    else {
+                        return None;
+                    };
+                    let arguments = arguments
+                        .iter()
+                        .map(|argument| values.get(*argument as usize)?.clone())
+                        .collect::<Option<Vec<_>>>()?;
+                    let target = values.get(*function as usize)?.clone()?;
+                    Some(self.indirect_call(signature, &target, &arguments, id, ops)?)
+                }
                 CheckedSourceBodyKind::CallOut { call, index } => {
                     let CheckedSourceBodyKind::Call {
                         callee, arguments, ..

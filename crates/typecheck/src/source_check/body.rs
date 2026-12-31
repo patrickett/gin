@@ -346,6 +346,10 @@ pub enum CheckedSourceBodyKind {
         arguments: Vec<u32>,
         type_arguments: Vec<SourceType>,
     },
+    /// A function of a module as a value: its address.
+    FunctionReference { callee: CheckedSourceCallee },
+    /// A call of the function value `function`, with `arguments` in parameter order.
+    IndirectCall { function: u32, arguments: Vec<u32> },
     /// A call through a bound, `element.release(value)` or `value.release`, where `element` is a
     /// type parameter that must provide a trait. Which function it reaches is known only for a
     /// concrete type: `generic` indexes the body's type parameter that stands for the type, and
@@ -1291,7 +1295,7 @@ impl<'a> Checker<'a> {
                 }
                 let node = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
                 let to = self.cast_target(target).ok()?;
-                // `file as (Word) Word`: the value is still the bytes of the file.
+                // `file as (word Word) Word`: the value is still the bytes of the file.
                 if matches!(to, SourceType::Function { .. }) {
                     let kind = CheckedSourceBodyKind::Widen { operand: node };
                     return Some(push(arena, expression.span_id, to, kind));
@@ -1421,6 +1425,11 @@ impl<'a> Checker<'a> {
             Expr::Name(name) => {
                 if let Some(place) = self.recorded_alias(name, scope) {
                     return self.record_expr(place, parameter_count, depth, arena, scope);
+                }
+                if let Some(&(function, ty)) = self.functions_given.get(&span) {
+                    let callee = self.callee_ref(function)?;
+                    let kind = CheckedSourceBodyKind::FunctionReference { callee };
+                    return Some(push(arena, span, ty, kind));
                 }
                 // A function with no parameters, named alone, is called (`print_newline`).
                 if let Some(target) = self.bare_callee(name, parameter_count, scope) {
@@ -2248,6 +2257,32 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
     ) -> Option<u32> {
+        if let Expr::Name(name) = &callee.value
+            && (scope.contains(name) || self.proof.names.contains(name))
+        {
+            let function = self.record_expr(callee, parameter_count, depth + 1, arena, scope)?;
+            let SourceType::Function { id } = arena[function as usize].ty else {
+                return None;
+            };
+            let parts = self.module.instances[id as usize].arguments.clone();
+            let (result, parameters) = parts.split_last()?;
+            if arguments.value.len() != parameters.len() {
+                return None;
+            }
+            let mut ids = Vec::with_capacity(parameters.len());
+            for (argument, expected) in arguments.value.iter().zip(parameters) {
+                let Argument::Positional(value) = &argument.value else {
+                    return None;
+                };
+                let id = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
+                ids.push(self.coerce(id, *expected, expression.span_id, arena)?);
+            }
+            let kind = CheckedSourceBodyKind::IndirectCall {
+                function,
+                arguments: ids,
+            };
+            return Some(push(arena, expression.span_id, *result, kind));
+        }
         // `Union.Variant(value)`: the variant built with its payload.
         if let Expr::Member { base, name } = &callee.value
             && let Expr::Name(union) = &base.value

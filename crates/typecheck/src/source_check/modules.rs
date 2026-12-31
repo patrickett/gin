@@ -1,6 +1,7 @@
 //! Protected checked snapshots. No dependency AST is retained. The recorded bodies of a
 //! module's own functions are, as shared immutable data, so an importer can evaluate a call
 //! whose arguments are all known (the compile-time evaluation rule) instead of emitting it.
+use super::forwarding;
 use super::*;
 use diagnostics::DiagnosticResult;
 
@@ -202,6 +203,7 @@ fn check_files(
     let (extended, trait_work, imported) = imported_traits::extend(files, dependencies)
         .map_err(|flaw| SourceCheckFailure::bare(flaw.kind))?;
     let all: &[SourceFile] = extended.as_deref().unwrap_or(files);
+    let calls = forwarding::calls(all);
     let mut checker = Checker::new_module(all, limits.clone());
     checker.dependencies = dependencies;
     checker
@@ -224,7 +226,7 @@ fn check_files(
     checker.file_visibility(name, files.len(), &qualified.through_files, &roots)?;
     checker.collect()?;
     checker.prepare_layouts()?;
-    let bindings = checker.function_declarations()?;
+    let mut bindings = checker.function_declarations()?;
     let mut remaps = Vec::new();
     let mut imported_functions = std::collections::HashMap::new();
     for (slot, dependency) in dependencies.iter().enumerate() {
@@ -242,6 +244,9 @@ fn check_files(
         .map_err(|flaw| checker.unplaced(flaw))?;
     checker
         .index_symbols()
+        .map_err(|flaw| checker.unplaced(flaw))?;
+    checker
+        .forward_bodies(&mut bindings, &calls)
         .map_err(|flaw| checker.unplaced(flaw))?;
     checker.evaluate_constants()?;
     checker.declare_union_variants()?;

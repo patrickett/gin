@@ -32,6 +32,8 @@ mod element_writes;
 mod eval;
 mod explain;
 mod extents;
+mod forwarding;
+mod function_values;
 mod guards;
 mod holding;
 mod homes;
@@ -583,7 +585,7 @@ pub enum SourceType {
     Sequence {
         id: u32,
     },
-    /// `(Word) Word`, in the shared instance arena: what each parameter is, then the result. Its
+    /// `(word Word) Word`, in the shared instance arena: what each parameter is, then the result. Its
     /// values exist only while compiling, as the object file that defines the function.
     Function {
         id: u32,
@@ -653,6 +655,8 @@ struct Checker<'a> {
     files: &'a [SourceFile],
     /// The modules this one imports from, by slot.
     dependencies: &'a [&'a CheckedSourceModule],
+    /// By the span of a name given where a function type is wanted: the function, and that type.
+    functions_given: std::collections::HashMap<SpanId, (usize, SourceType)>,
     /// The names of this check, interned. See `symbols.rs`.
     symbols: symbols::Interner,
     /// While a case written with its dot is resolved: a bare case name is refused.
@@ -864,6 +868,7 @@ impl<'a> Checker<'a> {
             recorded_folds: Vec::new(),
             discarded_calls: std::collections::HashSet::new(),
             called_statements: std::collections::HashSet::new(),
+            functions_given: std::collections::HashMap::new(),
             query_values: Vec::new(),
             target: limits.target.clone(),
             remaining: limits.work_max,

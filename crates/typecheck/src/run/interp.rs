@@ -869,6 +869,12 @@ impl<'p, S: Source<'p>> Interpreter<'p, S> {
     fn plain(&mut self, frame: &mut Frame<'p, S>, id: u32) -> Result<Value<S::Tag>, Error> {
         let expr = &frame.body.expressions[id as usize];
         Ok(match &expr.kind {
+            Kind::FunctionReference { .. } | Kind::IndirectCall { .. } => {
+                return Err(Error::Unsupported {
+                    what: "a function passed as a value",
+                    function: frame.name.to_owned(),
+                });
+            }
             Kind::Parameter { index } => {
                 let Some(argument) = frame.arguments.get_mut(*index as usize) else {
                     return Err(Self::inconsistent(frame, id, "a parameter given nothing"));

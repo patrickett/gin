@@ -68,26 +68,8 @@ impl Context<'_> {
         if given_back.len() != results.map_or(0, |(_, count)| count) {
             return None;
         }
-        let foreign = target.code.is_some()
-            || match callee {
-                CheckedSourceCallee::Dependency { .. } => true,
-                CheckedSourceCallee::Local { function } => {
-                    self.externals.contains(&(function as usize))
-                }
-            };
-        if let CheckedSourceCallee::Local { function } = callee
-            && !foreign
-        {
-            self.called.borrow_mut().insert(function as usize);
-        }
-        if foreign && !declarations.iter().any(|known| known.symbol == symbol) {
-            declarations.push(Declaration {
-                symbol: symbol.clone(),
-                attributes: function_attributes(self.purity(callee)),
-                parameters: taken.clone(),
-                results: given_back.clone(),
-            });
-        }
+        let foreign = target.code.is_some() || self.defined_elsewhere(callee);
+        self.reach(callee, foreign, &symbol, &taken, &given_back, declarations);
         let types = |passed: &[Option<Held>]| {
             passed
                 .iter()
@@ -109,6 +91,143 @@ impl Context<'_> {
             operands.join(", ")
         ));
         Some(())
+    }
+
+    fn defined_elsewhere(&self, callee: CheckedSourceCallee) -> bool {
+        match callee {
+            CheckedSourceCallee::Dependency { .. } => true,
+            CheckedSourceCallee::Local { function } => {
+                self.externals.contains(&(function as usize))
+            }
+        }
+    }
+
+    /// Records that `callee` is used: one of this module is lowered too, another is declared.
+    fn reach(
+        &self,
+        callee: CheckedSourceCallee,
+        foreign: bool,
+        symbol: &str,
+        parameters: &[Option<Held>],
+        results: &[Option<Held>],
+        declarations: &mut Vec<Declaration>,
+    ) {
+        if let CheckedSourceCallee::Local { function } = callee
+            && !foreign
+        {
+            self.called.borrow_mut().insert(function as usize);
+        }
+        if foreign && !declarations.iter().any(|known| known.symbol == symbol) {
+            declarations.push(Declaration {
+                symbol: symbol.to_owned(),
+                attributes: function_attributes(self.purity(callee)),
+                parameters: parameters.to_vec(),
+                results: results.to_vec(),
+            });
+        }
+    }
+
+    /// The address of `callee`, held as a number, so it is passed like one.
+    pub(crate) fn function_address(
+        &self,
+        callee: CheckedSourceCallee,
+        id: usize,
+        ops: &mut Vec<String>,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<String> {
+        let (symbol, target) = self.callee(callee)?;
+        let mut taken = Vec::new();
+        for ty in &target.parameters {
+            taken.extend(self.callee_registers(callee, ty)?);
+        }
+        let given_back = self.callee_registers(callee, &target.result)?;
+        let foreign = self.defined_elsewhere(callee);
+        self.reach(callee, foreign, &symbol, &taken, &given_back, declarations);
+        let types = |passed: &[Option<Held>]| {
+            passed
+                .iter()
+                .map(|passed| passed_type(*passed))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let signature = format!("({}) -> {}", types(&taken), types(&given_back));
+        ops.push(format!(
+            "    %fr{id} = func.constant {symbol} : {signature}"
+        ));
+        ops.push(format!(
+            "    %fp{id} = builtin.unrealized_conversion_cast %fr{id} : {signature} to !llvm.ptr"
+        ));
+        ops.push(format!(
+            "    %fa{id} = llvm.ptrtoint %fp{id} : !llvm.ptr to i64"
+        ));
+        Some(format!("%fa{id}"))
+    }
+
+    /// A call of the function whose address is `target`, of the function type `signature`: numbers
+    /// are passed and given back as a direct call of such a function passes them.
+    pub(crate) fn indirect_call(
+        &self,
+        signature: u32,
+        target: &str,
+        arguments: &[String],
+        id: usize,
+        ops: &mut Vec<String>,
+    ) -> Option<String> {
+        let parts = &self.file.instances.get(signature as usize)?.arguments;
+        let (result, parameters) = parts.split_last()?;
+        if parameters.len() != arguments.len() {
+            return None;
+        }
+        let mut passed = Vec::with_capacity(parts.len());
+        for part in parts {
+            let [register] = self.passed_registers(part)?[..] else {
+                return None;
+            };
+            passed.push(register);
+        }
+        let result_passed = passed.pop()?;
+        let taken = passed
+            .iter()
+            .map(|passed| signature_type(*passed))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut operands = Vec::with_capacity(arguments.len());
+        for (at, (argument, (parameter, register))) in arguments
+            .iter()
+            .zip(parameters.iter().zip(&passed))
+            .enumerate()
+        {
+            let held = self.held(parameter)?.0;
+            let bits = register.map_or(64, |register| register.0);
+            operands.push(convert(
+                argument,
+                (held, self.held(parameter)?.1),
+                bits,
+                &format!("ic{id}_{at}"),
+                ops,
+            ));
+        }
+        ops.push(format!(
+            "    %ip{id} = llvm.inttoptr {target} : i64 to !llvm.ptr"
+        ));
+        let back = signature_type(result_passed);
+        let back = match result_passed {
+            Some(_) => format!("({back})"),
+            None => back,
+        };
+        ops.push(format!(
+            "    %ir{id} = llvm.call %ip{id}({}) : !llvm.ptr, ({taken}) -> {back}",
+            operands.join(", ")
+        ));
+        let (bits, signed) = self.held(result)?;
+        let given = result_passed.map_or(64, |register| register.0);
+        Some(convert(
+            &format!("%ir{id}"),
+            (given, signed),
+            bits,
+            &format!("iz{id}"),
+            ops,
+        ))
     }
 
     pub(crate) fn callee(

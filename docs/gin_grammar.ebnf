@@ -86,10 +86,9 @@ ContractItem          = Place Token::ColonColon Expression
    prefixes. A value is never written `ref` or `mut`. *)
 TypeExpr              = { TypePrefix } Expression ;
 TypePrefix            = ( Token::Ref | Token::Mut ) [ GroupPath ] | Token::Own ;
-(* `(file Word) Word`, or `(Word) Word` when nothing reads the name. Outside `as` it needs a result,
-   which tells it from a type in parentheses. A name alone is a type, never a new parameter. *)
-FunctionType          = Token::ParenOpen [ TypeParam { ItemSep TypeParam } [ ItemSep ] ] Token::ParenClose [ Annotation ] ;
-TypeParam             = Param | [ Convention ] Annotation ;
+(* `(file Word) Word`, each parameter named and typed. Outside `as` it needs a result, which
+   tells it from a type in parentheses. *)
+FunctionType          = Token::ParenOpen [ Param { ItemSep Param } [ ItemSep ] ] Token::ParenClose [ Annotation ] ;
 
 (* Statements: the lines of a body *)
 Block                 = Statement { Token::Newline Statement } ;

@@ -183,6 +183,8 @@ tags! {
     K_PART = 131 => "part",
     K_UNDEFINED = 132 => "undefined",
     K_NUMBER_PARAMETER = 133 => "number-parameter",
+    K_FUNCTION_REFERENCE = 134 => "function-reference",
+    K_INDIRECT_CALL = 135 => "indirect-call",
     // Bodies and the payload around them.
     BODY = 140 => "body",
     EXPR = 141 => "expr",
@@ -1014,6 +1016,13 @@ impl<'m> Table<'m> {
                         self.types(type_arguments),
                     ],
                 ),
+                K::FunctionReference { callee } => {
+                    Node::record(K_FUNCTION_REFERENCE, vec![self.callee(callees, *callee)?])
+                }
+                K::IndirectCall {
+                    function,
+                    arguments,
+                } => Node::record(K_INDIRECT_CALL, vec![n(*function), ns(arguments)]),
                 K::BoundCall {
                     generic,
                     method,
@@ -2640,6 +2649,19 @@ impl Build<'_> {
                         callee,
                         arguments: ids(&f[1])?,
                         type_arguments: each(&f[2], |ty| self.ty(ty, Which::Inst))?,
+                    }
+                }
+                K_FUNCTION_REFERENCE => {
+                    arity(1)?;
+                    K::FunctionReference {
+                        callee: self.callee(&f[0], own)?,
+                    }
+                }
+                K_INDIRECT_CALL => {
+                    arity(2)?;
+                    K::IndirectCall {
+                        function: id(&f[0])?,
+                        arguments: ids(&f[1])?,
                     }
                 }
                 K_BOUND_CALL => {

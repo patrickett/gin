@@ -2,7 +2,8 @@
 //! a top-level function or a `has` method that has a `:` body.
 
 use ast::{
-    Binding, BindingOperator, Edit, Item, SourceFile, SourceTokenKind, Span, TypeBody, TypeMember,
+    Annotation, Binding, BindingOperator, Edit, Expr, Item, SourceFile, SourceTokenKind, Span,
+    TypeBody, TypeMember,
 };
 
 use crate::verify;
@@ -11,8 +12,13 @@ use crate::verify;
 fn redundant(file: &SourceFile, binding: &Binding) -> Option<Span> {
     let parameters = binding.parameters.as_ref()?;
     let body = binding.value.as_ref()?;
-    // Further results and alternatives are read only after a written parameter list.
-    let needed = !parameters.value.is_empty()
+    // Further results and alternatives are read only after a written parameter list, and without
+    // one a binding given a function type is made machine code.
+    let returns_function = matches!(&binding.annotation, Some(written)
+        if matches!(&written.value, Annotation::Expression(expression)
+            if matches!(expression.value, Expr::FunctionType { .. })));
+    let needed = returns_function
+        || !parameters.value.is_empty()
         || body.operator.value != BindingOperator::Colon
         || !binding.extra_results.is_empty()
         || !binding.alternatives.is_empty();

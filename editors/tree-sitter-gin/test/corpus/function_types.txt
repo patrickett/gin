@@ -117,27 +117,34 @@ first(place Address) Word:
             (number)))))))
 
 ==================
-a parameter may leave out its name
+a parameter of a function type
 ==================
 
-seven: code as (Word) Word
-next: 1
+apply(f(value Num) Num, x Num) Num: f(x)
 
 ---
 
 (source_file
   (bind_statement
     (identifier)
-    (cast_expression
-      (identifier)
-      (function_type
-        (parameters
-          (parameter
-            (tag
-              (type_identifier))))
+    (parameters
+      (parameter
+        (identifier)
+        (function_type
+          (parameters
+            (parameter
+              (identifier)
+              (tag
+                (type_identifier))))
+          (tag
+            (type_identifier))))
+      (parameter
+        (identifier)
         (tag
-          (type_identifier)))))
-  (bind_statement
-    (identifier)
-    (literal
-      (number))))
+          (type_identifier))))
+    (tag
+      (type_identifier))
+    (call_expression
+      (identifier)
+      (argument_list
+        (identifier)))))

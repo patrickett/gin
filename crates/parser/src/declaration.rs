@@ -42,6 +42,8 @@ pub(crate) fn header_end(binding: &Binding) -> SpanId {
         .unwrap_or(binding.name.span_id)
 }
 
+const UNNAMED: &str = "each parameter of a function type has a name and a type: `(word Word) Word`";
+
 /// Whose parameters a list in parentheses is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ParameterList {
@@ -49,7 +51,7 @@ pub(crate) enum ParameterList {
     Declaration,
     /// A type's, `Box(element)`.
     TypeHead,
-    /// A function type's, whose names may be left out.
+    /// A function type's, each named and typed.
     FunctionType,
 }
 
@@ -134,15 +136,36 @@ impl Cursor<'_, '_> {
     }
 
     pub(crate) fn starts_binding_parameters(&self) -> bool {
-        // Declaration-only adjacency: `f(` has parameters; `field (` has an annotation.
-        // Expression calls do not use this rule.
-        self.current() == Some(Token::Id)
-            && self.peek(1) == Some(Token::ParenOpen)
-            && self.current_span().end()
-                == self
-                    .spans
-                    .get(self.tokens[self.position + 1].span_id)
-                    .start()
+        // Declaration-only adjacency: `f(` has parameters; after a space comes what `f` is
+        // given back. Expression calls do not use this rule.
+        if self.current() != Some(Token::Id) || self.peek(1) != Some(Token::ParenOpen) {
+            return false;
+        }
+        let open = self.tokens[self.position + 1].span_id;
+        self.current_span().end() == self.spans.get(open).start() || self.spaced_function_type()
+    }
+
+    /// `f (x Num) Num`: what `f` is given back is a function, which is to say `f` takes `x`.
+    /// Its names and result tell it from a type in parentheses, `spaced (left, right): value`.
+    fn spaced_function_type(&self) -> bool {
+        let named = match self.peek(2) {
+            Some(Token::ParenClose) => true,
+            Some(Token::Id) => matches!(
+                self.peek(3),
+                Some(
+                    Token::Id
+                        | Token::Tag
+                        | Token::SelfTag
+                        | Token::In
+                        | Token::Ref
+                        | Token::Mut
+                        | Token::ParenOpen
+                        | Token::BracketOpen
+                )
+            ),
+            _ => false,
+        };
+        named && self.result_follows_parentheses_at(self.position + 1)
     }
 
     pub(crate) fn parse_binding_header(&mut self, context: BindingContext) -> ParseResult<Binding> {
@@ -525,10 +548,13 @@ impl Cursor<'_, '_> {
                 let end = self.advance()?.span_id;
                 return Ok(self.node(parameters, start, end));
             }
-            let unnamed = list == ParameterList::FunctionType && self.parameter_is_unnamed();
-            let named = unnamed || self.current() == Some(Token::Id);
+            let named = self.current() == Some(Token::Id);
             let receiver =
                 list == ParameterList::Declaration && self.current() == Some(Token::SelfInstance);
+            let function_type = list == ParameterList::FunctionType;
+            if function_type && !named {
+                return Err(self.error(UNNAMED));
+            }
             if !named && !receiver {
                 return Err(self.error("a parameter starts with its name"));
             }
@@ -536,20 +562,18 @@ impl Cursor<'_, '_> {
             let name = if receiver {
                 let span = self.advance()?.span_id;
                 Spanned::new("self".to_owned(), span)
-            } else if unnamed {
-                Spanned::new(String::new(), self.missing_span())
             } else {
                 self.parse_name()?
             };
-            let parameter_start = match unnamed {
-                true => self.tokens[self.position].span_id,
-                false => name.span_id,
-            };
+            let parameter_start = name.span_id;
             let convention = self.parse_optional_convention()?;
             let outer = std::mem::replace(&mut self.claim_where, true);
             let annotation = self.parse_optional_annotation(false);
             self.claim_where = outer;
             let annotation = annotation?;
+            if function_type && annotation.is_none() {
+                return Err(self.error(UNNAMED));
+            }
             let default = if self.current() == Some(Token::Colon) {
                 if annotation.is_some() {
                     return Err(self.error("typed parameter defaults are not supported"));
@@ -581,26 +605,6 @@ impl Cursor<'_, '_> {
             }
         }
         unreachable!("each parameter consumes at least one token");
-    }
-
-    /// Whether the parameter here is only its type: `Word`, `ref [Byte; 4]`, or a name alone,
-    /// which in a function type is a type and never a new one.
-    fn parameter_is_unnamed(&self) -> bool {
-        match self.current() {
-            Some(Token::Id) => matches!(
-                self.peek(1),
-                Some(Token::Comma | Token::ParenClose | Token::Newline)
-            ),
-            Some(
-                Token::Tag
-                | Token::In
-                | Token::Ref
-                | Token::Mut
-                | Token::ParenOpen
-                | Token::BracketOpen,
-            ) => true,
-            _ => false,
-        }
     }
 
     fn parse_optional_convention(&mut self) -> ParseResult<Option<Spanned<ParameterConvention>>> {

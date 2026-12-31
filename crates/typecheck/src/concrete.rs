@@ -20,6 +20,8 @@ pub enum ConcreteType {
     /// `[element; len]` whose length is a sibling field: the address of the first element.
     Slice(Box<ConcreteType>),
     Sequence(Vec<ConcreteType>),
+    /// What each parameter is, then the result.
+    Function(Vec<ConcreteType>),
 }
 
 impl ConcreteType {
@@ -51,13 +53,16 @@ impl ConcreteType {
             Self::Array { extent, element } => format!("[{}; {extent}]", element.spell()),
             Self::Slice(element) => format!("[{}]", element.spell()),
             Self::Sequence(elements) => format!("({})", list(elements)),
+            Self::Function(parts) => format!("fn({})", list(parts)),
         }
     }
 
     pub fn depth(&self) -> u32 {
         1 + match self {
             Self::Nominal { args, .. } => args.iter().map(Self::depth).max().unwrap_or(0),
-            Self::Sequence(elements) => elements.iter().map(Self::depth).max().unwrap_or(0),
+            Self::Sequence(elements) | Self::Function(elements) => {
+                elements.iter().map(Self::depth).max().unwrap_or(0)
+            }
             Self::Array { element, .. } | Self::Slice(element) => element.depth(),
             Self::Unit | Self::Integer(_) => 0,
         }
@@ -66,7 +71,9 @@ impl ConcreteType {
     pub fn nodes(&self) -> u32 {
         1 + match self {
             Self::Nominal { args, .. } => args.iter().map(Self::nodes).sum(),
-            Self::Sequence(elements) => elements.iter().map(Self::nodes).sum(),
+            Self::Sequence(elements) | Self::Function(elements) => {
+                elements.iter().map(Self::nodes).sum()
+            }
             Self::Array { element, .. } | Self::Slice(element) => element.nodes(),
             Self::Unit | Self::Integer(_) => 0,
         }
@@ -85,6 +92,7 @@ impl ConcreteType {
             Self::Array { extent, element } => format!("[{extent}]{}", element.qualified()),
             Self::Slice(element) => format!("[..]{}", element.qualified()),
             Self::Sequence(elements) => format!("seq({})", Self::qualified_list(elements)),
+            Self::Function(parts) => format!("fn({})", Self::qualified_list(parts)),
         }
     }
 
@@ -182,6 +190,7 @@ fn headed(
             _ => return Err("an array whose length is not a number"),
         },
         CheckedSourceInstanceHead::Sequence => ConcreteType::Sequence(args),
+        CheckedSourceInstanceHead::Function => ConcreteType::Function(args),
         _ => return Err("a type with no machine form"),
     })
 }

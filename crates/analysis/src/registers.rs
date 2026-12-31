@@ -586,7 +586,8 @@ impl Facts<'_> {
         {
             return Some(1);
         }
-        if self.machine_type(ty).is_some() {
+        // A function passed as a value is its address.
+        if self.machine_type(ty).is_some() || matches!(ty, SourceType::Function { .. }) {
             return Some(1);
         }
         if let SourceType::Sum { .. } = ty {

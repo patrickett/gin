@@ -96,7 +96,15 @@ fn operands(kind: &Kind, read: &mut dyn FnMut(u32)) {
         | Kind::NumberParameter { .. }
         | Kind::LoopCounter
         | Kind::LoopCarried
+        | Kind::FunctionReference { .. }
         | Kind::Undefined => {}
+        Kind::IndirectCall {
+            function,
+            arguments,
+        } => {
+            read(*function);
+            arguments.iter().for_each(|id| read(*id));
+        }
         Kind::Return { value: one }
         | Kind::Wrap { operand: one }
         | Kind::Widen { operand: one }

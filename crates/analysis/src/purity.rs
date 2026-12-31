@@ -102,7 +102,9 @@ impl Facts<'_> {
                 CheckedSourceBodyKind::Load { .. }
                 | CheckedSourceBodyKind::ElementBorrow { .. }
                 | CheckedSourceBodyKind::ArraysEqual { .. }
-                | CheckedSourceBodyKind::Store { .. } => purity = Purity::NONE,
+                | CheckedSourceBodyKind::Store { .. }
+                // Which function it reaches is known only where it was passed.
+                | CheckedSourceBodyKind::IndirectCall { .. } => purity = Purity::NONE,
                 _ => {}
             }
         }
@@ -124,7 +126,8 @@ impl Facts<'_> {
             CheckedSourceBodyKind::Load { .. }
             | CheckedSourceBodyKind::ElementBorrow { .. }
             | CheckedSourceBodyKind::ArraysEqual { .. }
-            | CheckedSourceBodyKind::Store { .. } => true,
+            | CheckedSourceBodyKind::Store { .. }
+            | CheckedSourceBodyKind::IndirectCall { .. } => true,
             CheckedSourceBodyKind::Call { callee, .. } => self.callee_has_effects(*callee),
             CheckedSourceBodyKind::Binary { operator, .. } => !operator.speculation_safe(),
             _ => false,
@@ -162,7 +165,9 @@ impl Facts<'_> {
                 CheckedSourceBodyKind::Load { .. }
                 | CheckedSourceBodyKind::ElementBorrow { .. }
                 | CheckedSourceBodyKind::ArraysEqual { .. }
-                | CheckedSourceBodyKind::Store { .. } => return true,
+                | CheckedSourceBodyKind::Store { .. }
+                | CheckedSourceBodyKind::IndirectCall { .. } => return true,
+                CheckedSourceBodyKind::FunctionReference { .. } => {}
                 CheckedSourceBodyKind::Call {
                     callee, arguments, ..
                 } => {

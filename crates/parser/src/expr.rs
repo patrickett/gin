@@ -839,15 +839,19 @@ impl Cursor<'_, '_> {
     }
 
     /// Whether a type is written after the `)` that closes the `(` here, on its line:
-    /// `(Word) Word` is a function type where `(Word)` is a type in parentheses.
+    /// `(word Word) Word` is a function type where `(Word)` is a type in parentheses.
     pub(crate) fn result_follows_parentheses(&self) -> bool {
+        self.result_follows_parentheses_at(self.position)
+    }
+
+    pub(crate) fn result_follows_parentheses_at(&self, open: usize) -> bool {
         let mut depth = 0usize;
-        for (index, token) in self.tokens[self.position..].iter().enumerate() {
+        for (index, token) in self.tokens[open..].iter().enumerate() {
             match token.value {
                 Token::ParenOpen => depth += 1,
                 Token::ParenClose if depth == 1 => {
                     return matches!(
-                        self.peek(index + 1),
+                        self.tokens.get(open + index + 1).map(|next| next.value),
                         Some(
                             Token::Id
                                 | Token::Tag
@@ -876,8 +880,8 @@ impl Cursor<'_, '_> {
         Ok(())
     }
 
-    /// `(file Word, length Word) Word`: parameters as a function declares them, whose names may
-    /// be left out, then its result.
+    /// `(file Word, length Word) Word`: parameters as a function declares them, then its
+    /// result.
     pub(crate) fn function_type(&mut self) -> ParseResult<Expression> {
         self.function_types += 1;
         self.check_expression_depth(self.function_types)?;

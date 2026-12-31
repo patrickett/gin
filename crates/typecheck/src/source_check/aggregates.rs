@@ -2486,6 +2486,9 @@ impl<'a> Checker<'a> {
                 )
             });
         }
+        if let Some(id) = self.local_function(callee)? {
+            return self.indirect_call_tasks(expression, id, arguments, visited, pending, values);
+        }
         let target = if let Some(function) = self.call_target(callee)? {
             Some((function, None, None))
         } else if let Some((function, types, receiver)) = self.bound_target(callee)? {

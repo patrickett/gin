@@ -134,7 +134,7 @@ impl<'a> Checker<'a> {
         })
     }
 
-    /// `file as (Word) Word`: the bytes of an object file, trusted to define a function of that
+    /// `file as (word Word) Word`: the bytes of an object file, trusted to define a function of that
     /// type.
     pub(super) fn code_value(&mut self, code: Value, target: &'a Expression) -> Result<Value> {
         if self.code_unit(code.ty) != Some(1) {
@@ -154,7 +154,7 @@ impl<'a> Checker<'a> {
         self.fresh_value(ty)
     }
 
-    /// The type `(a) r` names. Claims on a parameter have no place in it, nor has lending: a value
+    /// The type `(value a) r` names. Claims on a parameter have no place in it, nor has lending: a value
     /// of the type is called knowing only what it takes and gives.
     pub(super) fn function_type(
         &mut self,
