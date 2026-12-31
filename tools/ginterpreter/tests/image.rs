@@ -496,16 +496,12 @@ fn a_flaw_is_the_one_ginc_reports() {
         &session(&[json!({"id":1,"op":"$check","source":source})])[0]["diagnostics"][0].clone();
     assert_eq!(ours["code"], from_ginc["code"]);
     assert_eq!(ours["message"], from_ginc["message"]);
-    // The primary range ginc prints is our `culprit`; its related range is our `span`.
+    // The primary range ginc prints is our `culprit`.
     assert_eq!(
         ours["culprit"]["byte_start"],
         from_ginc["range"]["byte_start"]
     );
     assert_eq!(ours["culprit"]["byte_end"], from_ginc["range"]["byte_end"]);
-    assert_eq!(
-        ours["span"]["byte_start"],
-        from_ginc["related"][0]["range"]["byte_start"]
-    );
     let facts: Vec<String> = from_ginc["args"]
         .as_array()
         .unwrap()

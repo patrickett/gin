@@ -13,12 +13,12 @@ pub(crate) fn verify_stack_storage(module: &Module<'_>) -> Result<(), Diagnostic
             && !is_fixed_entry_slot(operation)
         {
             failure = Some(
-                // codegen-invalid-stack-storage
+                // stack-too-large
                 Diagnostic::new(
                     CodegenCode::InvalidStackStorage,
                     format!("fixed-size stack storage must be reserved in the function entry prologue at {}", operation.location()),
-                )
-                .with_help("an internal compiler error occurred"),
+                    diagnostic::Support::Fix(crate::emit::INTERNAL.to_owned()),
+                ),
             );
             WalkResult::Interrupt
         } else {

@@ -1,6 +1,9 @@
 //! `or` lists: `.Name` declares a case of the union or function it is written in; a type in
 //! scope is a member, a union flattening in with its cases kept; a union widens into one that
 //! holds all its cases. Each with a negative control.
+#[path = "support/said.rs"]
+mod said;
+use said::words;
 use typecheck::{
     CheckedSourceFile, Limits, SourceCheckError, SourceCheckFailure, check_file_diagnostic,
 };
@@ -17,7 +20,7 @@ fn accepts(text: &str) -> CheckedSourceFile {
 fn refuses(text: &str, error: SourceCheckError) -> String {
     let failure = run(text).expect_err(text);
     assert_eq!(failure.error, error, "{text}: {failure:?}");
-    failure.detail.unwrap_or_default()
+    words(&failure)
 }
 
 const FAILURE: &str = "\

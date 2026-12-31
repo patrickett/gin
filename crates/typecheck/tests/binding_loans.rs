@@ -1,6 +1,9 @@
 //! A binding that holds a loan is bound as its loan says: `h ref T := x` is never rebound and
 //! nothing changes through it, `h mut T: x` is written through to `x`. A place is lent `mut` only
 //! where `::` could assign it: its root is a `:` local or a `mut` parameter.
+#[path = "support/said.rs"]
+mod said;
+use said::{said, words};
 use typecheck::{Limits, SourceCheckError, SourceCheckFailure, check_file_diagnostic};
 
 fn run(text: &str) -> Result<(), SourceCheckFailure> {
@@ -16,8 +19,8 @@ fn accepted(text: &str) {
 
 fn refused(text: &str, error: SourceCheckError) -> String {
     let failure = run(text).expect_err(text);
-    assert_eq!(failure.error, error, "{text}: {:?}", failure.detail);
-    failure.detail.unwrap_or_default()
+    assert_eq!(failure.error, error, "{text}: {failure:?}");
+    words(&failure)
 }
 
 const BASE: &str = "\
@@ -277,7 +280,7 @@ fn a_value_moved_out_of_a_mut_binding_is_put_back_before_the_binding_ends() {
 fn left_empty(body: &str, name: &str) {
     let failure = emptied(body).expect_err(body);
     assert_eq!(failure.error, SourceCheckError::MoveOutOfBorrow, "{body}");
-    let message = failure.detail.unwrap_or_default();
+    let message = words(&failure);
     let expected = format!(
         "`{name}` was moved out of and is still empty here: put a value back with `{name} :: ...` before leaving"
     );
@@ -382,10 +385,7 @@ fn a_mut_binding_made_in_a_loop_pass_is_filled_before_the_pass_ends() {
         let failure = pass("h mut Cell: x.a\neat(h)\n").expect_err(bound);
         assert_eq!(failure.error, SourceCheckError::MoveOutOfBorrow, "{bound}");
         assert!(
-            failure
-                .detail
-                .unwrap_or_default()
-                .starts_with("`h` was moved out of"),
+            said(&failure).message.starts_with("`h` was moved out of"),
             "{bound}"
         );
     }
@@ -411,7 +411,7 @@ fn a_place_filled_whole_through_a_mut_binding_stays_lent_to_it() {
         ),
     ] {
         let failure = emptied(body).expect_err(body);
-        assert_eq!(failure.error, error, "{body}: {:?}", failure.detail);
+        assert_eq!(failure.error, error, "{body}: {failure:?}");
     }
 }
 

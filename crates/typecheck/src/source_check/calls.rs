@@ -128,6 +128,18 @@ pub(super) fn prepay_signature(
     Ok(())
 }
 
+/// A call of `function` as it is written.
+pub(super) struct CallSite<'a> {
+    pub expression: &'a Expression,
+    pub function: usize,
+    pub receiver: Option<&'a Expression>,
+    pub arguments: Option<&'a Spanned<Vec<Spanned<Argument>>>>,
+    /// The type arguments a bound or a written type supplies, in place of the receiver's.
+    pub types: Option<Vec<SourceType>>,
+    /// The type it is expected to yield, for the type arguments its arguments leave open.
+    pub expected: Option<SourceType>,
+}
+
 impl<'a> Checker<'a> {
     pub(super) fn publish_function(
         &mut self,
@@ -158,12 +170,12 @@ impl<'a> Checker<'a> {
         let implicit = positions
             .len()
             .checked_sub(written.len())
-            .ok_or(SourceCheckError::Malformed)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         if !positions[..implicit]
             .iter()
             .all(|position| matches!(position, Parameter::Type))
         {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         }
         let mut names = Vec::new();
         let mut annotations: Vec<(Term, &'a Spanned<Annotation>)> = Vec::new();
@@ -186,7 +198,7 @@ impl<'a> Checker<'a> {
                     parameter
                         .annotation
                         .as_ref()
-                        .ok_or(SourceCheckError::Type)?,
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?,
                 )
             };
             let subject = match position {
@@ -266,13 +278,18 @@ impl<'a> Checker<'a> {
                 "`{}` is machine code, which writes in place: what it is lent `mut` must be an array",
                 binding.name.value
             );
-            return Err(self.explain(SourceCheckError::Type, detail));
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::InvalidMachineCode,
+                detail,
+                explain::Support::Fix("lend it an array".to_owned()),
+            ));
         }
         let summary = self
             .proof
             .summary
             .take()
-            .ok_or(SourceCheckError::Malformed)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let bodiless = binding.value.is_none()
             || (!self.proof.code_part && diagnostics::code_binding(binding).is_some());
         let result_sources =
@@ -308,7 +325,14 @@ impl<'a> Checker<'a> {
             self.charge(self.proof.generics.len())?;
             if self.local_position(name)?.is_some() || self.proof.generics.contains(&name.as_str())
             {
-                return Err(SourceCheckError::Type);
+                let detail = format!("`{name}` names both a function and something in this one");
+                let support = explain::Support::Fix("give one of the two another name".to_owned());
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::AmbiguousName,
+                    detail,
+                    support,
+                ));
             }
         }
         Ok(function)
@@ -403,7 +427,10 @@ impl<'a> Checker<'a> {
             Expr::Member { .. } => {
                 let field = match self.project_place(base) {
                     Ok(field) => field,
-                    Err(SourceCheckError::UnknownName) => return Ok(None),
+                    Err(Flaw {
+                        kind: SourceCheckError::UnknownName,
+                        ..
+                    }) => return Ok(None),
                     Err(error) => return Err(error),
                 };
                 let (SourceType::Aggregate { id } | SourceType::Sum { id }) = field.ty else {
@@ -506,11 +533,19 @@ impl<'a> Checker<'a> {
     pub(super) fn apply_call(&mut self, function: usize, mut actual: Vec<Value>) -> Result<Value> {
         let interface = self.function_interface(function)?;
         if actual.len() != interface.parameters.len() {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         }
         for (value, parameter) in actual.iter_mut().zip(&interface.parameters) {
             let Parameter::Value(template) = parameter else {
-                return Err(SourceCheckError::Type);
+                let name = &interface.signature.name;
+                let message = format!("`{name}` takes a type, so an operator cannot stand for it");
+                let fix = "write the type of its operand, as in `rhs Self`";
+                return Err(self.miswritten(
+                    SourceCheckError::Type,
+                    SourceCheckCode::InvalidOperatorMethod,
+                    message,
+                    fix,
+                ));
             };
             *value = self.view_as(*value, *template)?;
         }
@@ -521,14 +556,18 @@ impl<'a> Checker<'a> {
 
     pub(super) fn call_tasks(
         &mut self,
-        expression: &'a Expression,
-        function: usize,
-        receiver: Option<&'a Expression>,
-        arguments: Option<&'a Spanned<Vec<Spanned<Argument>>>>,
+        site: CallSite<'a>,
         visited: bool,
         pending: &mut Vec<EvalTask<'a>>,
         values: &mut Vec<Value>,
     ) -> Result<()> {
+        let CallSite {
+            expression,
+            function,
+            receiver,
+            arguments,
+            ..
+        } = site;
         let interface = self.function_interface(function)?;
         if !visited {
             if self.discarded_calls.contains(&expression.span_id) {
@@ -538,28 +577,20 @@ impl<'a> Checker<'a> {
             self.note_borrowed_result(expression.span_id, interface.result_borrow)?;
         }
         let written = arguments.map_or(0, |arguments| arguments.value.len());
-        let context = self.proof.call_expected.take();
-        if let Some(omitted) = self.inference_plan(&interface, receiver, written) {
-            return self.inferred_call_tasks(
-                expression,
-                interface,
-                omitted,
-                context,
-                (receiver, arguments),
-                visited,
-                pending,
-                values,
-            );
+        if site.types.is_none()
+            && let Some(omitted) = self.inference_plan(&interface, receiver, written)
+        {
+            return self.inferred_call_tasks(site, interface, omitted, visited, pending, values);
         }
         if written + usize::from(receiver.is_some()) + interface.implicit_types
             != interface.parameters.len()
         {
-            return Err(SourceCheckError::Type);
+            return Err(self.wrong_count(function, &interface, written, receiver.is_some()));
         }
         let Arguments {
             mut types,
             expressions,
-        } = self.call_arguments(&interface, receiver, arguments)?;
+        } = self.call_arguments(&interface, site.types, receiver, arguments)?;
         self.check_type_bounds(&interface.signature.type_bounds, &types)?;
         self.check_numbers(&interface.signature.number_ranges, &types)?;
         self.call_lengths(&interface.signature.lengths, &mut types)?;
@@ -573,7 +604,7 @@ impl<'a> Checker<'a> {
             .collect();
         if visited {
             if values.len() < expressions.len() {
-                return Err(SourceCheckError::Malformed);
+                return Err(Flaw::unexplained(SourceCheckError::Malformed));
             }
             let mut actual = values.split_off(values.len() - expressions.len());
             self.still_lent(&expressions, &passing, &actual)?;
@@ -582,7 +613,11 @@ impl<'a> Checker<'a> {
                 expressions.iter().zip(&mut actual).zip(&passing)
             {
                 let expected = self.substitute(*template, &types)?;
-                *value = self.argument_as(argument, *value, expected, *passing)?;
+                *value = self
+                    .argument_as(argument, *value, expected, *passing)
+                    .map_err(|error| {
+                        self.argument_misfit(error, function, argument, &expressions)
+                    })?;
             }
             // What is lent `mut` must be writable: a `ref` handle given as the argument is not.
             for (value, passing) in actual.iter().zip(&passing) {
@@ -593,10 +628,22 @@ impl<'a> Checker<'a> {
                 if *passing == Passing::Mut && shared {
                     let detail = "a `mut` parameter is given a `ref` borrow, which cannot be \
                                   written through";
-                    return Err(self.explain(SourceCheckError::BorrowConflict, detail.to_owned()));
+                    return Err(self.explain(
+                        SourceCheckError::BorrowConflict,
+                        SourceCheckCode::NotMutable,
+                        detail.to_owned(),
+                        explain::Support::Fix(
+                            "borrow it as `mut`, or take `ref` in the function".to_owned(),
+                        ),
+                    ));
                 }
             }
-            self.constraints(&constraints, &mut actual, false)?;
+            for constraint in &constraints {
+                self.constraints(std::slice::from_ref(constraint), &mut actual, false)
+                    .map_err(|error| {
+                        self.unmet_requirement(error, function, constraint, &expressions)
+                    })?;
+            }
             let known = self.known_bound(interface.bound_query, &types);
             let result = match known {
                 Some(exact) => exact.ty,
@@ -604,7 +651,7 @@ impl<'a> Checker<'a> {
             };
             let written = types
                 .get(..interface.signature.type_parameters.len())
-                .ok_or(SourceCheckError::Malformed)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
             self.note_call(expression, written, result);
             let value = match known {
                 Some(exact) => exact,
@@ -640,7 +687,7 @@ impl<'a> Checker<'a> {
             for (member, path, expected) in transitions {
                 let place = expressions
                     .get(path.parameter as usize)
-                    .ok_or(SourceCheckError::Malformed)?
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?
                     .0;
                 let post = self.lent_value(place, &path.fields)?;
                 let claim = Constraint {
@@ -680,10 +727,12 @@ impl<'a> Checker<'a> {
             if !interface.postconditions.is_empty() {
                 let mut slots = actual.clone();
                 slots.push(value);
-                if let Err(SourceCheckError::Budget) =
-                    self.constraints(&interface.postconditions, &mut slots, true)
+                if let Err(Flaw {
+                    kind: SourceCheckError::Budget,
+                    ..
+                }) = self.constraints(&interface.postconditions, &mut slots, true)
                 {
-                    return Err(SourceCheckError::Budget);
+                    return Err(Flaw::unexplained(SourceCheckError::Budget));
                 }
             }
             values.push(self.attach_result_loans(&interface, &expressions, &actual, value)?);
@@ -749,6 +798,7 @@ impl<'a> Checker<'a> {
                 let Some((second_path, second_elements)) = self.lent_part(second)? else {
                     continue;
                 };
+                let second_written = *second;
                 let second = (second_path, second_elements);
                 if !element_loans::overlap(&(path.clone(), elements), &second) {
                     continue;
@@ -758,7 +808,7 @@ impl<'a> Checker<'a> {
                     || right == Passing::Mut
                     || left.borrows() != right.borrows()
                 {
-                    return Err(SourceCheckError::BorrowConflict);
+                    return Err(self.lent_twice(first, second_written));
                 }
             }
         }
@@ -809,6 +859,7 @@ impl<'a> Checker<'a> {
     fn call_arguments(
         &mut self,
         interface: &Function,
+        given: Option<Vec<SourceType>>,
         receiver: Option<&'a Expression>,
         arguments: Option<&'a Spanned<Vec<Spanned<Argument>>>>,
     ) -> Result<Arguments<'a>> {
@@ -829,8 +880,8 @@ impl<'a> Checker<'a> {
             })
             .collect();
         // A generic type's parameters are the receiver's own type arguments.
-        let mut types = if let Some(forced) = self.proof.forced_types.take() {
-            forced
+        let mut types = if let Some(given) = given {
+            given
         } else if interface.implicit_types > 0 {
             self.receiver_type_arguments(receiver, interface.implicit_types)?
         } else {
@@ -841,7 +892,7 @@ impl<'a> Checker<'a> {
         let mut supplied: Vec<&'a Expression> = receiver.into_iter().collect();
         for argument in list {
             let Argument::Positional(expression) = &argument.value else {
-                return Err(SourceCheckError::Type);
+                return Err(self.argument_named(SourceCheckError::Type, argument.span_id));
             };
             supplied.push(expression);
         }
@@ -865,22 +916,22 @@ impl<'a> Checker<'a> {
         receiver: Option<&'a Expression>,
         count: usize,
     ) -> Result<Vec<SourceType>> {
-        let receiver = receiver.ok_or(SourceCheckError::Type)?;
+        let receiver = receiver.ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         let ty = match &receiver.value {
             Expr::Name(name) => {
                 let position = self
                     .local_position(name)?
-                    .ok_or(SourceCheckError::UnknownName)?;
+                    .ok_or_else(|| self.unknown(name))?;
                 self.proof.names[position].1.ty
             }
             _ => self.project_place(receiver)?.ty,
         };
         let (SourceType::Aggregate { id } | SourceType::Sum { id }) = ty else {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         };
         let arguments = self.module.instances[id as usize].arguments.clone();
         if arguments.len() != count {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         }
         self.charge(count)?;
         Ok(arguments)
@@ -894,10 +945,14 @@ impl<'a> Checker<'a> {
         self.charge(1)?;
         match root {
             SourceType::Generic { index } => {
-                return types
-                    .get(index as usize)
-                    .copied()
-                    .ok_or(SourceCheckError::Type);
+                return types.get(index as usize).copied().ok_or_else(|| {
+                    self.miswritten(
+                        SourceCheckError::Type,
+                        SourceCheckCode::WrongTypeArguments,
+                        "a type argument is missing here",
+                        "write every type that the trait or function takes",
+                    )
+                });
             }
             SourceType::Integer { .. } | SourceType::Unit => return Ok(root),
             _ => {}
@@ -932,9 +987,11 @@ impl<'a> Checker<'a> {
         while let Some((ty, visited)) = pending.pop() {
             self.charge(1)?;
             match ty {
-                SourceType::Generic { index } => {
-                    values.push(*types.get(index as usize).ok_or(SourceCheckError::Type)?)
-                }
+                SourceType::Generic { index } => values.push(
+                    *types
+                        .get(index as usize)
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?,
+                ),
                 SourceType::Aggregate { id }
                 | SourceType::Sum { id }
                 | SourceType::Array { id }
@@ -945,7 +1002,7 @@ impl<'a> Checker<'a> {
                     self.charge(count + 1)?;
                     if visited {
                         if values.len() < count {
-                            return Err(SourceCheckError::Malformed);
+                            return Err(Flaw::unexplained(SourceCheckError::Malformed));
                         }
                         let arguments = values.split_off(values.len() - count);
                         values.push(self.intern_instance(head, arguments)?);
@@ -960,7 +1017,7 @@ impl<'a> Checker<'a> {
             }
         }
         if values.len() != 1 {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         }
         self.charge(self.module.substitutions.len() + types.len() + 1)?;
         self.module
@@ -975,14 +1032,22 @@ impl<'a> Checker<'a> {
         self.module.functions[index]
             .as_ref()
             .cloned()
-            .ok_or(SourceCheckError::Unsupported)
+            .ok_or_else(|| {
+                self.miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::CircularDefinition,
+                    "this needs a function that is still being checked, so it leads back to itself",
+                    "repeat with a loop instead",
+                )
+            })
     }
 
     pub(super) fn call_graph(
         &mut self,
         bindings: &[FunctionDeclaration<'a>],
     ) -> DiagnosticResult<Vec<Vec<usize>>> {
-        self.charge(bindings.len())?;
+        self.charge(bindings.len())
+            .map_err(|flaw| self.unplaced(flaw))?;
         let mut graph = Vec::new();
         self.module.weak_edges.clear();
         for (index, declaration) in bindings.iter().enumerate() {
@@ -1010,11 +1075,11 @@ impl<'a> Checker<'a> {
         let body = binding
             .value
             .as_ref()
-            .ok_or(SourceCheckError::MissingBody)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::MissingBody))?;
         self.charge(1)?;
         let parameter_count = binding.parameters.as_ref().map_or(0, |p| p.value.len());
         if parameter_count > self.parameters_max as usize {
-            return Err(SourceCheckError::Budget);
+            return Err(Flaw::unexplained(SourceCheckError::Budget));
         }
         self.charge(parameter_count)?;
         let mut scopes = Scopes::default();
@@ -1362,12 +1427,13 @@ impl<'a> Checker<'a> {
         parameters_max: u32,
     ) -> DiagnosticResult<()> {
         let count = bindings.len();
-        self.charge(count * 3)?;
+        self.charge(count * 3).map_err(|flaw| self.unplaced(flaw))?;
         let mut strong = vec![0usize; count];
         let mut weak = vec![0usize; count];
         let mut callers = vec![Vec::new(); count];
         for index in 0..count {
-            self.charge(graph[index].len() + self.module.weak_edges[index].len())?;
+            self.charge(graph[index].len() + self.module.weak_edges[index].len())
+                .map_err(|flaw| self.unplaced(flaw))?;
             for (edges, advisory) in [
                 (&graph[index], false),
                 (&self.module.weak_edges[index], true),
@@ -1390,7 +1456,8 @@ impl<'a> Checker<'a> {
         let queue_work = (usize::BITS - count.leading_zeros()) as usize + 1;
         for index in 0..count {
             if strong[index] == 0 && self.module.functions[index].is_none() {
-                self.charge(queue_work)?;
+                self.charge(queue_work)
+                    .map_err(|flaw| self.unplaced(flaw))?;
                 relaxed.insert(index);
                 if weak[index] == 0 {
                     ready.insert(index);
@@ -1403,16 +1470,18 @@ impl<'a> Checker<'a> {
             .count();
         for _ in 0..unchecked {
             let Some(index) = ready.pop_first().or_else(|| relaxed.first().copied()) else {
-                return Err(SourceCheckError::Unsupported.into());
+                return Err(self.needs_itself(bindings, graph));
             };
-            self.charge(queue_work)?;
+            self.charge(queue_work)
+                .map_err(|flaw| self.unplaced(flaw))?;
             relaxed.remove(&index);
             self.check_body(&bindings[index], index, parameters_max)?;
             for &(caller, advisory) in &callers[index] {
                 if self.module.functions[caller].is_some() {
                     continue;
                 }
-                self.charge(queue_work)?;
+                self.charge(queue_work)
+                    .map_err(|flaw| self.unplaced(flaw))?;
                 if advisory {
                     weak[caller] -= 1;
                 } else {
@@ -1664,8 +1733,12 @@ impl<'a> Checker<'a> {
                     slots.push(self.proof.owners[owner].children[field]);
                 }
             }
-            if let Err(SourceCheckError::Budget) = self.constraints(&post, &mut slots, true) {
-                return Err(SourceCheckError::Budget);
+            if let Err(Flaw {
+                kind: SourceCheckError::Budget,
+                ..
+            }) = self.constraints(&post, &mut slots, true)
+            {
+                return Err(Flaw::unexplained(SourceCheckError::Budget));
             }
         }
         Ok(())
@@ -1749,10 +1822,13 @@ impl<'a> Checker<'a> {
                     .iter()
                     .any(|(other, _)| *other == name)
                 {
-                    let detail = format!(
-                        "the payload field `{name}` has the name of a parameter; rename one"
-                    );
-                    return Err(self.explain(SourceCheckError::Duplicate, detail));
+                    let detail = format!("the payload field `{name}` has the name of a parameter");
+                    return Err(self.explain(
+                        SourceCheckError::Duplicate,
+                        SourceCheckCode::DeclaredTwice,
+                        detail,
+                        explain::Support::Fix("rename one".to_owned()),
+                    ));
                 }
                 let value = self.input_value(ty)?;
                 self.proof.names.push((name, value));

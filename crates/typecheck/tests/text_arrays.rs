@@ -1,6 +1,9 @@
 //! A text literal where an array of numbers is declared is that array: `'hi'` is `[104, 105]`.
 //! Each byte is checked as a written number is, so no byte type is known to the checker.
+#[path = "support/said.rs"]
+mod said;
 use i256::I256;
+use said::said;
 use typecheck::{
     BodyResolver, CheckedSourceBody, CheckedSourceCallee, Evaluated, Limits, SourceCheckError,
     check_file, check_file_diagnostic, check_module, evaluate_value,
@@ -37,7 +40,7 @@ fn check(tail: &str) -> Result<(), SourceCheckError> {
 fn refusal(tail: &str) -> String {
     let source = parser::parse_strict(&format!("{TYPES}{tail}")).expect("valid syntax");
     let failure = check_file_diagnostic(&source, Limits::default()).expect_err(tail);
-    failure.detail.expect("a refusal says why")
+    said(&failure).message
 }
 
 /// The numbers of the array `f` returns.
@@ -87,7 +90,7 @@ fn its_length_is_the_length_of_its_utf8() {
     assert_eq!(numbers("f() [Byte; 2]: 'é'\n"), ints(&[0xC3, 0xA9]));
     assert_eq!(
         refusal("f() [Byte; 3]: 'hi'\n"),
-        "'hi' is 2 bytes long, but an array of 3 is expected here"
+        "an array of 3 elements is expected here"
     );
 }
 
@@ -213,7 +216,7 @@ Words has
 fn refused(tail: &str) -> (SourceCheckError, String) {
     let source = parser::parse_strict(&format!("{TYPES}{VIEW}{tail}")).expect("valid syntax");
     let failure = check_file_diagnostic(&source, Limits::default()).expect_err(tail);
-    (failure.error, failure.detail.unwrap_or_default())
+    (failure.error, said(&failure).message)
 }
 
 #[test]

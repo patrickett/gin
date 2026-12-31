@@ -9,7 +9,12 @@ impl<'a> Checker<'a> {
 
     pub(super) fn array_layout(&self, ty: SourceType) -> Result<(SourceType, u32)> {
         let SourceType::Array { id } = ty else {
-            return Err(SourceCheckError::Type);
+            return Err(self.miswritten(
+                SourceCheckError::Type,
+                SourceCheckCode::NotAnArray,
+                format!("{} is not an array", self.type_phrase(ty)),
+                "use an array here, or another type",
+            ));
         };
         let instance = &self.module.instances[id as usize];
         // A slice's extent belongs to each value; as a type it is as long as can be.
@@ -24,15 +29,40 @@ impl<'a> Checker<'a> {
 
     pub(super) fn array_type_extent(&mut self, array: &'a ArrayExpression) -> Result<u32> {
         if array.elements.len() != 1 {
-            return Err(SourceCheckError::Type);
+            {
+                let detail = "an array type names the one type its elements have".to_owned();
+                let support = explain::Support::Fix("write one type before the length".to_owned());
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::InvalidArrayType,
+                    detail,
+                    support,
+                ));
+            }
         }
-        let length = array.length.as_ref().ok_or(SourceCheckError::Unsupported)?;
+        let length = array.length.as_ref().ok_or_else(|| {
+            let detail = "this array type does not say how long it is".to_owned();
+            let fix = "write the length after a `;`, as in `[Byte; 4]`".to_owned();
+            self.explain(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::InvalidArrayType,
+                detail,
+                explain::Support::Fix(fix),
+            )
+        })?;
         let number = self.constant_expression(&length.value)?;
         if number < I256::ZERO {
-            return Err(SourceCheckError::Type);
+            let detail = format!("an array cannot have {number} elements");
+            let support = explain::Support::Fix("use a length of 0 or more".to_owned());
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::InvalidArrayType,
+                detail,
+                support,
+            ));
         }
         if number > I256::from(u32::MAX) {
-            return Err(SourceCheckError::Budget);
+            return Err(Flaw::unexplained(SourceCheckError::Budget));
         }
         Ok(number.as_u32())
     }
@@ -55,8 +85,14 @@ impl<'a> Checker<'a> {
         let element = match expected {
             Some(ty) => {
                 let (element, extent) = self.array_layout(ty)?;
-                if extent as usize != array.elements.len() {
-                    return Err(SourceCheckError::Type);
+                let written = array.elements.len();
+                if extent as usize != written {
+                    let holds = explain::counted(extent as usize, "element");
+                    return Err(self.explain_type(
+                        SourceCheckCode::TypeMismatch,
+                        format!("an array of {holds} is expected here"),
+                        explain::Support::Here(format!("this has {written}")),
+                    ));
                 }
                 Some(element)
             }
@@ -64,7 +100,7 @@ impl<'a> Checker<'a> {
         };
         if visited {
             if values.len() < array.elements.len() {
-                return Err(SourceCheckError::Malformed);
+                return Err(Flaw::unexplained(SourceCheckError::Malformed));
             }
             let children = values.split_off(values.len() - array.elements.len());
             let packed = self.array_pack(children, element)?;
@@ -89,7 +125,8 @@ impl<'a> Checker<'a> {
             Some(ty) => ty,
             None => self.array_infer_element(&children)?,
         };
-        let extent = u32::try_from(children.len()).map_err(|_| SourceCheckError::Budget)?;
+        let extent = u32::try_from(children.len())
+            .map_err(|_| Flaw::unexplained(SourceCheckError::Budget))?;
         self.charge(children.len())?;
         for child in &mut children {
             *child = self.view_as(*child, element)?;
@@ -97,7 +134,9 @@ impl<'a> Checker<'a> {
         }
         let ty = self.array_type(element, extent)?;
         let value = self.fresh_value(ty)?;
-        let owner = value.owner.ok_or(SourceCheckError::Type)?;
+        let owner = value
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         self.charge(children.len())?;
         self.proof.owners[owner].slots = (0..extent).collect();
         self.proof.owners[owner].children = children;
@@ -107,7 +146,14 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn array_infer_element(&mut self, children: &[Value]) -> Result<SourceType> {
-        let first = children.first().ok_or(SourceCheckError::Type)?;
+        let first = children.first().ok_or_else(|| {
+            self.miswritten(
+                SourceCheckError::Type,
+                SourceCheckCode::CannotInferType,
+                "nothing says what an empty array would hold",
+                "put an element in it",
+            )
+        })?;
         let mut ty = array_element_view(*first);
         self.charge(children.len())?;
         for child in children {
@@ -122,7 +168,17 @@ impl<'a> Checker<'a> {
                     upper: upper.max(b),
                 };
             } else {
-                self.compatible(ty, actual)?;
+                self.compatible(ty, actual).map_err(|flaw| {
+                    let (first, other) = (self.type_phrase(ty), self.type_phrase(actual));
+                    let message = format!("an array holds one type, not both {first} and {other}");
+                    let fix = "give every element the same type";
+                    match flaw.kind {
+                        SourceCheckError::Type => {
+                            self.miswritten(flaw.kind, SourceCheckCode::MixedElements, message, fix)
+                        }
+                        _ => flaw,
+                    }
+                })?;
             }
         }
         Ok(ty)
@@ -131,7 +187,9 @@ impl<'a> Checker<'a> {
     /// Original slots are append-only in meaning, even after their ownership moved.
     pub(super) fn array_child(&mut self, value: Value, slot: u32) -> Result<Value> {
         let element = self.position_type(value.ty, slot)?;
-        let owner = value.owner.ok_or(SourceCheckError::Type)?;
+        let owner = value
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         self.charge(self.proof.owners[owner].slots.len() + 1)?;
         let child = match self.proof.owners[owner].slots.binary_search(&slot) {
             Ok(index) => self.proof.owners[owner].children[index],
@@ -157,7 +215,17 @@ impl<'a> Checker<'a> {
         index: Value,
     ) -> Result<Value> {
         if select.length.is_some() {
-            return Err(SourceCheckError::Unsupported);
+            {
+                let detail = "a part of an array is lent, not copied".to_owned();
+                let support =
+                    explain::Support::Fix("give it where `ref` or `mut` is declared".to_owned());
+                return Err(self.explain(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::MisplacedBorrow,
+                    detail,
+                    support,
+                ));
+            }
         }
         // An open domain is a number: `storage.[position]` with `position InstructionOffset`.
         let index = self.open_number(index)?;
@@ -214,14 +282,23 @@ impl<'a> Checker<'a> {
     fn position_of(&mut self, base: &Expression, value: Value, index: I256) -> Result<Value> {
         let extent = self.position_count(value.ty)?;
         if index < I256::ZERO || index >= I256::from(extent) {
-            return Err(SourceCheckError::Type);
+            return Err(self.explain_type(
+                SourceCheckCode::NoSuchSlot,
+                format!(
+                    "there is no slot {index} in an array of {}",
+                    explain::counted(extent as usize, "element")
+                ),
+                explain::Support::Here("slots are counted from 0".to_owned()),
+            ));
         }
         self.within_length(value, index)?;
         let slot = index.as_u32();
-        let owner = value.owner.ok_or(SourceCheckError::Type)?;
+        let owner = value
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         self.charge(self.proof.owners[owner].owed.moved.len() + 1)?;
         if self.proof.owners[owner].owed.is_moved(slot) {
-            return Err(SourceCheckError::UseAfterMove);
+            return Err(self.slot_moved(owner, slot));
         }
         let child = self.array_child(value, slot)?;
         // Reading a slot moves out what is there, unless that is a value free to copy.
@@ -231,12 +308,15 @@ impl<'a> Checker<'a> {
         {
             // Whoever lent the array still owes what it holds.
             if value.borrow.is_some() || self.proof.owners[owner].passing.borrows() {
-                return Err(SourceCheckError::MoveOutOfBorrow);
+                return Err(self.linear_element(value));
             }
             let name = element_writes::indexed_root(base).map_or("the array", |(name, _)| name);
             self.move_guard(value, name)?;
             self.charge_flow()?;
             self.proof.owners[owner].owed.take(slot, extent);
+            if let Some(at) = self.visiting {
+                self.slot_moves.insert((owner, slot), at);
+            }
         }
         self.scalar_facts(child)
     }
@@ -250,14 +330,33 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let Expr::Name(name) = &expression.value else {
-                return Err(SourceCheckError::Unsupported);
+                {
+                    let detail = "an element is read from an array that has a name".to_owned();
+                    let support =
+                        explain::Support::Fix("bind the array to a name first".to_owned());
+                    return Err(self.explain(
+                        SourceCheckError::Unsupported,
+                        SourceCheckCode::NotAPlace,
+                        detail,
+                        support,
+                    ));
+                }
             };
             let index = self
                 .local_position(name)?
-                .ok_or(SourceCheckError::UnknownName)?;
+                .ok_or_else(|| self.unknown(name).at(expression.span_id))?;
             let value = self.proof.names[index].1;
             if !value.available {
-                return Err(SourceCheckError::UseAfterMove);
+                return Err(self.already_moved(name));
+            }
+            if self.position_count(value.ty) == Err(Flaw::unexplained(SourceCheckError::Type)) {
+                let detail = format!("`{name}` is {}, not an array", self.type_phrase(value.ty));
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::NotAnArray,
+                    detail,
+                    self.declared_at(name),
+                ));
             }
             self.position_count(value.ty)?;
             return Ok(value);
@@ -269,10 +368,12 @@ impl<'a> Checker<'a> {
             value.ty,
             SourceType::Array { .. } | SourceType::Sequence { .. }
         ) {
-            let owner = value.owner.ok_or(SourceCheckError::Type)?;
+            let owner = value
+                .owner
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             self.charge(1)?;
-            if !self.proof.owners[owner].owed.moved.is_empty() {
-                return Err(SourceCheckError::UseAfterMove);
+            if let Some(&slot) = self.proof.owners[owner].owed.moved.first() {
+                return Err(self.slot_moved(owner, slot));
             }
         }
         Ok(())
@@ -298,7 +399,7 @@ pub(super) fn array_element_view(value: Value) -> SourceType {
 mod tests {
     use super::*;
 
-    fn check(text: &str) -> Result<CheckedSourceModule> {
+    fn check(text: &str) -> std::result::Result<CheckedSourceModule, SourceCheckError> {
         let source = parser::parse_strict(text).unwrap();
         check_module("arrays", &source, &[], crate::Limits::default())
     }
@@ -475,7 +576,13 @@ mod tests {
             checker.proof.names.push(("indices", values));
             let result = checker.expression(&root);
             if bounded {
-                assert!(matches!(result, Err(SourceCheckError::Budget)));
+                assert!(matches!(
+                    result,
+                    Err(Flaw {
+                        kind: SourceCheckError::Budget,
+                        ..
+                    })
+                ));
             } else {
                 let value = result.unwrap();
                 assert_eq!(value.lower, I256::ZERO);

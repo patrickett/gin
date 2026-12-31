@@ -49,13 +49,21 @@ impl<'a> Checker<'a> {
             };
             let mut imported = Vec::new();
             for (name, span, from) in current_imports(file, module, files) {
-                self.charge(declared.len() + name.len())?;
+                self.charge(declared.len() + name.len())
+                    .map_err(|flaw| self.unplaced(flaw))?;
                 if from == index || !declared[from].contains(&name) {
                     let detail = format!(
                         "`{} use {name}` names nothing declared in that file",
                         path(&files[from])
                     );
-                    let error = self.explain(SourceCheckError::UnknownName, detail);
+                    let error = self.explain(
+                        SourceCheckError::UnknownName,
+                        SourceCheckCode::UnknownName,
+                        detail,
+                        explain::Support::Fix(
+                            "check the name, or declare it in that file".to_owned(),
+                        ),
+                    );
                     return Err(self.failure(error, span));
                 }
                 imported.push(name);
@@ -64,7 +72,8 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let references = references(file);
-            self.charge(references.len())?;
+            self.charge(references.len())
+                .map_err(|flaw| self.unplaced(flaw))?;
             for (name, span) in references {
                 if let Some(written) = through
                     .iter()
@@ -74,7 +83,14 @@ impl<'a> Checker<'a> {
                         continue;
                     }
                     let detail = format!("`{name}` names nothing declared in that file");
-                    let error = self.explain(SourceCheckError::UnknownName, detail);
+                    let error = self.explain(
+                        SourceCheckError::UnknownName,
+                        SourceCheckCode::UnknownName,
+                        detail,
+                        explain::Support::Fix(
+                            "check the name, or declare it in that file".to_owned(),
+                        ),
+                    );
                     return Err(self.failure(error, span));
                 }
                 if declared[index].contains(&name)
@@ -83,19 +99,25 @@ impl<'a> Checker<'a> {
                 {
                     continue;
                 }
-                let detail = if let Some(other) = declaring(name) {
-                    format!(
-                        "`{name}` is declared in another file of this module; add `{} use {name}` to this file",
-                        path(&files[other])
+                let (detail, fix) = if let Some(other) = declaring(name) {
+                    (
+                        format!("`{name}` is declared in another file of this module"),
+                        format!("add `{} use {name}` to this file", path(&files[other])),
                     )
                 } else if dependency_imports.iter().any(|names| names.contains(&name)) {
-                    format!(
-                        "`{name}` is imported by another file of this module; import it explicitly in this file too"
+                    (
+                        format!("`{name}` is imported by another file of this module"),
+                        "import it explicitly in this file too".to_owned(),
                     )
                 } else {
                     continue;
                 };
-                let error = self.explain(SourceCheckError::UnknownName, detail);
+                let error = self.explain(
+                    SourceCheckError::UnknownName,
+                    SourceCheckCode::UnknownName,
+                    detail,
+                    explain::Support::Fix(fix),
+                );
                 return Err(self.failure(error, span));
             }
         }
@@ -131,13 +153,17 @@ impl Checker<'_> {
             .chain(taken)
             .chain(locals.iter().map(|local| (local.name, local.binder)))
             .collect();
-        self.charge(binders.len())?;
+        self.charge(binders.len())
+            .map_err(|flaw| self.unplaced(flaw))?;
         for (name, span) in binders {
             if roots.contains(&name) {
-                let detail = format!(
-                    "`{name}` begins paths into a package, as in `{name}.module`; choose another name"
+                let detail = format!("`{name}` begins paths into a package, as in `{name}.module`");
+                let error = self.explain(
+                    SourceCheckError::Duplicate,
+                    SourceCheckCode::DeclaredTwice,
+                    detail,
+                    explain::Support::Fix("choose another name".to_owned()),
                 );
-                let error = self.explain(SourceCheckError::Duplicate, detail);
                 return Err(self.failure(error, span));
             }
         }

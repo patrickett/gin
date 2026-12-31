@@ -1,5 +1,8 @@
 //! `=` discriminants and the always-wrap rule for `or` lists, each with negative controls.
+#[path = "support/said.rs"]
+mod said;
 use i256::I256;
+use said::said;
 use typecheck::{
     BodyResolver, CheckedSourceBody, CheckedSourceBodyKind, CheckedSourceCallee, CheckedSourceFile,
     Discriminant, Evaluated, Limits, SourceCheckError, SourceCheckFailure, check_file_diagnostic,
@@ -18,7 +21,7 @@ fn accepts(text: &str) -> CheckedSourceFile {
 fn refuses(text: &str, error: SourceCheckError) -> String {
     let failure = run(text).expect_err(text);
     assert_eq!(failure.error, error, "{text}: {failure:?}");
-    failure.detail.unwrap_or_default()
+    said(&failure).message
 }
 
 const EXIT: &str = "\
@@ -72,13 +75,13 @@ fn a_union_with_payloads_has_no_values() {
 #[test]
 fn values_are_all_or_none() {
     let detail = refuses("Partial is .A = 1 or .B\n", SourceCheckError::Type);
-    assert!(detail.contains("every variant"), "{detail}");
+    assert!(detail.contains("only some variants"), "{detail}");
 }
 
 #[test]
 fn one_literal_kind_per_union() {
     let detail = refuses("Both is .A = 1 or .B = 'b'\n", SourceCheckError::Type);
-    assert!(detail.contains("all integers or all text"), "{detail}");
+    assert!(detail.contains("both integers and texts"), "{detail}");
 }
 
 #[test]

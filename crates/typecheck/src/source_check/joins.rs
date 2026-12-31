@@ -73,8 +73,8 @@ impl<'a> Checker<'a> {
         pending: &mut Vec<EvalTask<'a>>,
         values: &mut Vec<Value>,
     ) -> Result<()> {
-        let (connective, leaves) =
-            guards::conditions(&when.condition).ok_or(SourceCheckError::Unsupported)?;
+        let (connective, leaves) = guards::conditions(&when.condition)
+            .ok_or_else(|| self.not_a_condition(&when.condition))?;
         let leaf = leaves[stage.leaf];
         let relation = leaf.relation;
         let visited = guards::GuardStage {
@@ -93,13 +93,19 @@ impl<'a> Checker<'a> {
                 .chain(when.else_branch.iter().map(|branch| &branch.block));
             for block in blocks {
                 // A branch that returns is a guard; here both must fall through.
-                if block
-                    .value
-                    .statements
-                    .iter()
-                    .any(|statement| matches!(statement.value, Statement::Return(_)))
+                let mut statements = block.value.statements.iter();
+                if let Some(leaving) =
+                    statements.find(|statement| matches!(statement.value, Statement::Return(_)))
                 {
-                    return Err(SourceCheckError::Unsupported);
+                    if statements.next().is_none() {
+                        return Err(self.misplaced_return().at(leaving.span_id));
+                    }
+                    let message = "what follows this `return` never runs";
+                    let fix = "remove it, or move the `return` to the end";
+                    let kind = SourceCheckError::Unsupported;
+                    return Err(self
+                        .miswritten(kind, SourceCheckCode::MisplacedReturn, message, fix)
+                        .at(leaving.span_id));
                 }
             }
             self.condition_syntax(&when.condition)?;
@@ -108,7 +114,7 @@ impl<'a> Checker<'a> {
             leaf.operands(self, pending);
             return Ok(());
         }
-        let compared = self.take_compared(relation, values)?;
+        let compared = self.take_compared(leaf, values)?;
         let holds = compared.possible(relation);
         let fails = compared.possible(relation.negate());
         self.skipped_arms.visit(condition, stage.leaf);
@@ -220,6 +226,10 @@ impl<'a> Checker<'a> {
             }
         }
         let else_names = self.proof.names[..count].to_vec();
+        let made = [
+            then_end.names[count..].to_vec(),
+            self.proof.names[count..].to_vec(),
+        ];
         let uneven = (0..count)
             .filter(|&index| then_end.names[index].1.available != else_names[index].1.available)
             .map(|index| frame.before.names[index])
@@ -237,14 +247,15 @@ impl<'a> Checker<'a> {
                 return Err(self.still_empty(name));
             }
             let detail = format!(
-                "`{name}` holds a value at the end of one branch of this `when` and is empty at the end of the other: both must leave it the same way"
+                "`{name}` holds a value at the end of one branch of this `when` and is empty at the end of the other"
             );
-            return Err(self.explain(SourceCheckError::Unconsumed, detail));
+            return Err(self.moved_in_one_branch(name, detail));
         }
         let next_identity = then_end.next_identity.max(self.proof.next_identity);
         let dropped =
             self.dropped_owners(&frame.before, [&then_end.names[..count], &else_names])?;
         let mut join = Join {
+            made,
             names: [then_end.names[..count].to_vec(), else_names],
             reached: [
                 vec![false; then_end.owners.len()],
@@ -281,7 +292,7 @@ impl<'a> Checker<'a> {
             } else if same_kind(a.ty, original.ty) && same_kind(b.ty, original.ty) {
                 self.join_value(&mut join, a, b, original.integer_domain, JOIN_DEPTH)?
             } else {
-                return Err(SourceCheckError::Unsupported);
+                return Err(Flaw::unexplained(SourceCheckError::Unsupported));
             };
             self.proof.names[index].1 = joined;
             join.done = index + 1;
@@ -309,16 +320,18 @@ impl<'a> Checker<'a> {
         depth: u32,
     ) -> Result<Value> {
         self.charge(1)?;
-        let depth = depth.checked_sub(1).ok_or(SourceCheckError::Unsupported)?;
+        let depth = depth
+            .checked_sub(1)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Unsupported))?;
         if a.available != b.available || !same_kind(a.ty, b.ty) {
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         }
         if !a.available {
             let made = b.owner.is_some_and(|owner| owner >= join.before);
             if same_value(a, b) && join.reusable(b) && !made {
                 return Ok(b);
             }
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         }
         if a.borrow.is_some() || b.borrow.is_some() {
             return self.join_handle(join, a, b, domain, depth);
@@ -339,7 +352,7 @@ impl<'a> Checker<'a> {
                     ..b
                 })
             }
-            _ => Err(SourceCheckError::Unsupported),
+            _ => Err(Flaw::unexplained(SourceCheckError::Unsupported)),
         }
     }
 
@@ -366,7 +379,7 @@ impl<'a> Checker<'a> {
                 })
             }
             SourceType::Unit => Ok(b),
-            _ => Err(SourceCheckError::Unsupported),
+            _ => Err(Flaw::unexplained(SourceCheckError::Unsupported)),
         }
     }
 
@@ -377,7 +390,9 @@ impl<'a> Checker<'a> {
             return Ok(b.identity);
         }
         let identity = self.proof.next_identity;
-        self.proof.next_identity = identity.checked_add(1).ok_or(SourceCheckError::Budget)?;
+        self.proof.next_identity = identity
+            .checked_add(1)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Budget))?;
         Ok(Some(identity))
     }
 
@@ -410,13 +425,24 @@ impl<'a> Checker<'a> {
             && (array || x.slots == y.slots)
             && x.stored == y.stored;
         if !same {
-            return Err(SourceCheckError::Unsupported);
+            {
+                let detail = "the branches leave a value in different states".to_owned();
+                let support =
+                    explain::Support::Fix("leave it the same in both branches".to_owned());
+                return Err(self.explain(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::BranchesDisagree,
+                    detail,
+                    support,
+                ));
+            }
         }
         let shaped = x.materialized == y.materialized
             && x.active == y.active
             && x.children.len() == y.children.len();
         let joined = if array {
-            let common = common_slots(&join.owners, owner).ok_or(SourceCheckError::Unsupported)?;
+            let common = common_slots(&join.owners, owner)
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Unsupported))?;
             Some(
                 common
                     .into_iter()
@@ -456,7 +482,7 @@ impl<'a> Checker<'a> {
             let forgettable = forgettable(&join.owners[0], owner, JOIN_DEPTH)
                 && forgettable(&join.owners[1], owner, JOIN_DEPTH);
             if !forgettable {
-                return Err(SourceCheckError::Unsupported);
+                return Err(Flaw::unexplained(SourceCheckError::Unsupported));
             }
             self.forget_contents(owner);
             self.proof.owners[owner].active = active;
@@ -490,7 +516,7 @@ impl<'a> Checker<'a> {
                 | SourceType::Sequence { .. }
         );
         if !kind {
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         }
         let [x, y] = [&join.owners[0][pair[0]], &join.owners[1][pair[1]]];
         let same = x.owed == y.owed
@@ -500,7 +526,7 @@ impl<'a> Checker<'a> {
             && x.owed.moved.is_empty()
             && x.slots == y.slots;
         if !same {
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         }
         let shaped = x.materialized
             && y.materialized
@@ -509,7 +535,7 @@ impl<'a> Checker<'a> {
         let forgettable = forgettable(&join.owners[0], pair[0], JOIN_DEPTH)
             && forgettable(&join.owners[1], pair[1], JOIN_DEPTH);
         if !shaped && !forgettable {
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         }
         let pairs: Vec<(Value, Value)> = if shaped {
             x.children
@@ -538,7 +564,9 @@ impl<'a> Checker<'a> {
             join.reached[side][owner] = true;
         }
         let fresh = self.fresh_value(ty)?;
-        let owner = fresh.owner.ok_or(SourceCheckError::Malformed)?;
+        let owner = fresh
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         self.proof.owners[owner] = template;
         join.pairs.push((pair, owner));
         let children = self.join_children(join, &pairs, depth)?;
@@ -595,7 +623,7 @@ impl<'a> Checker<'a> {
         depth: u32,
     ) -> Result<Value> {
         let (Some(then_loan), Some(else_loan)) = (a.borrow, b.borrow) else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         };
         let [t, e] = [(0, then_loan), (1, else_loan)].map(|(side, at): (usize, LoanRef)| {
             join.owners[side]
@@ -604,11 +632,11 @@ impl<'a> Checker<'a> {
                 .cloned()
         });
         let (Some(t), Some(e)) = (t, e) else {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         };
         let kept = then_loan == else_loan && join.made_before(then_loan);
         if t.emptied.is_some() || e.emptied.is_some() || t.raw != e.raw || (t.raw && !kept) {
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         }
         let same_place = t.depth == e.depth && t.path == e.path;
         let exclusive = t.exclusive || e.exclusive;
@@ -667,7 +695,7 @@ impl<'a> Checker<'a> {
                     None => self.unknown_target(join, [t.depth, e.depth], b, exclusive)?,
                 }
             }
-            _ => return Err(SourceCheckError::Unsupported),
+            _ => return Err(Flaw::unexplained(SourceCheckError::Unsupported)),
         };
         Ok(Value {
             borrow: Some(borrow),
@@ -721,7 +749,7 @@ impl<'a> Checker<'a> {
             for depth in places {
                 let owner = join.place(&self.proof.names, depth)?;
                 if !forgettable(&self.proof.owners, owner, JOIN_DEPTH) {
-                    return Err(SourceCheckError::Unsupported);
+                    return Err(Flaw::unexplained(SourceCheckError::Unsupported));
                 }
                 self.forget_contents(owner);
             }
@@ -740,7 +768,7 @@ impl<'a> Checker<'a> {
         self.charge(tied.len())?;
         for &loan in tied {
             if !join.made_before(loan) {
-                return Err(SourceCheckError::Unsupported);
+                return Err(Flaw::unexplained(SourceCheckError::Unsupported));
             }
             join.loaned[loan.owner] = true;
         }
@@ -752,7 +780,8 @@ impl<'a> Checker<'a> {
         self.proof.loaned = true;
         let lent = &mut self.proof.owners[owner].lent;
         lent.push(loan);
-        let index = u32::try_from(lent.len() - 1).map_err(|_| SourceCheckError::Budget)?;
+        let index = u32::try_from(lent.len() - 1)
+            .map_err(|_| Flaw::unexplained(SourceCheckError::Budget))?;
         Ok(LoanRef { owner, index })
     }
 
@@ -766,9 +795,12 @@ impl<'a> Checker<'a> {
             let owners = &join.owners[side];
             self.charge(owners.len())?;
             let left = (join.before..owners.len())
-                .any(|owner| owners[owner].owed.live && !join.reached[side][owner]);
-            if left {
-                return Err(SourceCheckError::Unconsumed);
+                .find(|&owner| owners[owner].owed.live && !join.reached[side][owner]);
+            if let Some(owner) = left {
+                let mut made = join.made[side].iter();
+                let name = made.find(|(_, value)| value.owner == Some(owner));
+                let (name, ty) = (name.map(|(name, _)| *name), owners[owner].active);
+                return Err(self.left_over_named(name, ty, "a branch of this `when` ends"));
             }
         }
         for owner in 0..join.before {
@@ -779,10 +811,14 @@ impl<'a> Checker<'a> {
             let reached = [join.reached[0][owner], join.reached[1][owner]];
             if reached[0] || reached[1] {
                 if (!reached[0] && x.owed.live) || (!reached[1] && y.owed.live) {
-                    return Err(SourceCheckError::Unconsumed);
+                    return Err(self.left_over_named(
+                        None,
+                        join.owners[0][owner].active,
+                        "a branch of this `when` ends",
+                    ));
                 }
                 if join.loaned[owner] {
-                    return Err(SourceCheckError::Unsupported);
+                    return Err(Flaw::unexplained(SourceCheckError::Unsupported));
                 }
                 self.proof.owners[owner].owed.live = false;
                 continue;
@@ -798,7 +834,7 @@ impl<'a> Checker<'a> {
                     self.proof.owners[owner].owed.live = false;
                     continue;
                 }
-                return Err(SourceCheckError::Unsupported);
+                return Err(Flaw::unexplained(SourceCheckError::Unsupported));
             }
             let (owed, slots, stored) = (y.owed.clone(), y.slots.clone(), y.stored);
             if changed {
@@ -851,6 +887,8 @@ impl<'a> Checker<'a> {
 struct Join<'a> {
     /// The locals declared before the `when`, at the end of the then-block and of the else-block.
     names: [Vec<(&'a str, Value)>; 2],
+    /// The locals each block declared, for a message to name one it left over.
+    made: [Vec<(&'a str, Value)>; 2],
     owners: [Vec<Owner>; 2],
     /// How many owners the branch point had, and how many loans each had.
     before: usize,
@@ -893,7 +931,7 @@ impl Join<'_> {
             .filter(|value| depth < self.done && value.available && value.borrow.is_none());
         value
             .and_then(|value| value.owner)
-            .ok_or(SourceCheckError::Unsupported)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Unsupported))
     }
 }
 

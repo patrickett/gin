@@ -17,10 +17,17 @@ impl<'a> Checker<'a> {
         self.charge(8)?;
         let (element, _) = self.array_layout(array.ty)?;
         self.array_complete(array)?;
-        let owner = array.owner.ok_or(SourceCheckError::Type)?;
+        let owner = array
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         // Only the owner can end the elements: a borrowed array cannot be drained.
         if self.proof.owners[owner].passing.borrows() {
-            return Err(SourceCheckError::MoveOutOfBorrow);
+            return Err(self.miswritten(
+                SourceCheckError::MoveOutOfBorrow,
+                SourceCheckCode::MoveOutOfBorrow,
+                "this array is only lent to this function, which cannot end its elements",
+                "take it without `ref` or `mut` to own it",
+            ));
         }
         self.obligate(owner);
         self.forget_loop_state()?;

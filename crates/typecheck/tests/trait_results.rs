@@ -1,6 +1,9 @@
 //! A provided trait gives its methods' results: `Add(IntegerResult)` makes `IntegerResult` the
 //! result of `add`. A method that leaves its result off takes it; one that writes a type writes
 //! exactly it, and one that writes a range stays within the trait's.
+#[path = "support/said.rs"]
+mod said;
+use said::said;
 use typecheck::{Limits, SourceCheckError, check_file, check_file_diagnostic};
 
 fn check(text: &str) -> Result<(), SourceCheckError> {
@@ -93,8 +96,8 @@ fn a_range_wider_than_the_traits_is_refused() {
     let failure = check_file_diagnostic(&source, Limits::default()).unwrap_err();
     assert_eq!(failure.error, SourceCheckError::Type);
     assert_eq!(
-        failure.detail.as_deref(),
-        Some("the result must be within `0 to 5`, which the provided trait names")
+        said(&failure).message,
+        "the result must be within `0 to 5`, which the provided trait names"
     );
 }
 

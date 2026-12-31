@@ -1,4 +1,7 @@
 //! A function whose callee outcomes multiply past the cap is refused by name.
+#[path = "support/said.rs"]
+mod said;
+use said::said;
 use typecheck::{Limits, SourceCheckError, check_module_files_diagnostic};
 
 const OUTCOME: &str = "\
@@ -51,7 +54,7 @@ fn outcome_combinations_under_the_cap_check() {
 fn outcome_combinations_beyond_the_cap_are_refused_with_the_function_named() {
     let failure = check(12).unwrap_err();
     assert_eq!(failure.error, SourceCheckError::WorldLimit);
-    let detail = failure.detail.expect("the refusal explains itself");
+    let detail = said(&failure).message;
     assert!(detail.contains("`run`"), "{detail}");
     assert!(
         detail.contains("more than 2048 outcome combinations"),

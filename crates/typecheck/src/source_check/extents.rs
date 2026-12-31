@@ -11,6 +11,7 @@
 //! unknown values of the (unrestricted) element type; only slices of borrowed arrays (or any
 //! `Slice` value) are indexed by a variable, so owned fixed arrays keep their exact slots.
 use super::*;
+use state::Part;
 
 /// How long an array value is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,7 +29,7 @@ impl<'a> Checker<'a> {
             let detail = format!(
                 "{written} has a backslash that starts no escape: a text has `\\n`, `\\r`, `\\t`, `\\0`, `\\\\`, `\\\"` and `\\'`"
             );
-            self.explain(SourceCheckError::Unsupported, detail)
+            self.explain(SourceCheckError::Unsupported, SourceCheckCode::InvalidEscape, detail, explain::Support::Fix("write `\\\\` for a backslash".to_owned()))
         })
     }
 
@@ -91,7 +92,7 @@ impl<'a> Checker<'a> {
             return Ok(None);
         };
         if array.elements.len() != 1 {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         }
         let element = self.resolve_type(&array.elements[0], scope)?;
         Ok(Some((self.slice_type(element)?, position as u32)))
@@ -103,7 +104,7 @@ impl<'a> Checker<'a> {
             if let Some(position) = field.length {
                 let sibling = fields
                     .get(position as usize)
-                    .ok_or(SourceCheckError::Type)?;
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
                 // A number, or a named integer domain (`len Length`): then the length is the
                 // number the domain holds.
                 let named_domain = matches!(sibling.ty, SourceType::Aggregate { id }
@@ -114,7 +115,12 @@ impl<'a> Checker<'a> {
                         "`{}` is the length of `{}` but is not a number",
                         sibling.name, field.name
                     );
-                    return Err(self.explain(SourceCheckError::Type, detail));
+                    return Err(self.explain(
+                        SourceCheckError::Type,
+                        SourceCheckCode::InvalidLength,
+                        detail,
+                        explain::Support::Fix("declare it as a number".to_owned()),
+                    ));
                 }
             }
         }
@@ -132,7 +138,7 @@ impl<'a> Checker<'a> {
             // A length held in a named domain is the number inside it.
             let length = *children
                 .get(position as usize)
-                .ok_or(SourceCheckError::Type)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             let length = self.domain_number(length)?;
             let length = self.ensure_identity(length)?;
             if let Some(owner) = child.owner {
@@ -223,12 +229,14 @@ impl<'a> Checker<'a> {
             && let Some(length) = &select.length
             && self.names_a_number(&length.value, &scope)
         {
-            let detail = self.detail.take();
             match self.length_type(&length.value, &scope) {
                 Ok(number) => return self.sized_array(element, number).map(Some),
-                Err(SourceCheckError::Budget) => return Err(SourceCheckError::Budget),
+                Err(Flaw {
+                    kind: SourceCheckError::Budget,
+                    ..
+                }) => return Err(Flaw::unexplained(SourceCheckError::Budget)),
                 // Not a sum of number parameters: what is proved of it may still do.
-                Err(_) => self.detail = detail,
+                Err(_) => {}
             }
         }
         if lower == upper {
@@ -250,7 +258,7 @@ impl<'a> Checker<'a> {
     pub(super) fn extent_of(&mut self, value: Value) -> Result<Extent> {
         self.charge(1)?;
         let SourceType::Array { id } = value.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         };
         if let Some(identity) = value
             .owner
@@ -260,7 +268,7 @@ impl<'a> Checker<'a> {
         }
         match self.module.instances[id as usize].head {
             CheckedSourceInstanceHead::Array { extent } => Ok(Extent::Const(extent)),
-            _ => Err(SourceCheckError::Unsupported),
+            _ => Err(Flaw::unexplained(SourceCheckError::Unsupported)),
         }
     }
 
@@ -269,7 +277,7 @@ impl<'a> Checker<'a> {
         self.proof
             .scalars
             .get(identity)
-            .ok_or(SourceCheckError::Type)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))
     }
 
     /// Whether `number < extent` is known.
@@ -308,7 +316,12 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         let detail = "cannot prove the index is within the array".to_owned();
-        Err(self.explain(SourceCheckError::Unproved, detail))
+        Err(self.explain(
+            SourceCheckError::Unproved,
+            SourceCheckCode::IndexMayBeOutside,
+            detail,
+            explain::Support::test_index(),
+        ))
     }
 
     /// Whether `number <= extent` is known.
@@ -371,7 +384,12 @@ impl<'a> Checker<'a> {
             let held = self.domain_number(children[position as usize])?;
             if !self.proves_equal(held, extent)? {
                 let detail = format!("`{field}` is not proved to have length `{length}`");
-                return Err(self.explain(SourceCheckError::Type, detail));
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::LengthNotShown,
+                    detail,
+                    explain::Support::Fix("give the length of that array itself".to_owned()),
+                ));
             }
         }
         Ok(())
@@ -383,25 +401,29 @@ impl<'a> Checker<'a> {
         &mut self,
         select: &'a SelectExpression,
         exclusive: bool,
-    ) -> Result<Value> {
+    ) -> Result<(Value, Part)> {
         let length = select
             .length
             .as_ref()
-            .ok_or(SourceCheckError::Unsupported)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Unsupported))?;
         let start = self.expression(&select.index)?;
         let start = self.domain_number(start)?;
         self.scalar(start)?;
         if start.lower < I256::ZERO {
             let detail = "the start of a sub-view is not shown to be at least 0".to_owned();
-            return Err(self.explain(SourceCheckError::Unproved, detail));
+            return Err(self.explain(
+                SourceCheckError::Unproved,
+                SourceCheckCode::IndexMayBeOutside,
+                detail,
+                explain::Support::Fix("test it first, as in `when start >= 0`".to_owned()),
+            ));
         }
         let zero = start.lower == I256::ZERO && start.upper == I256::ZERO;
         // `m - 1` is kept as what it is of `m`, so it can be proved to be a length written so.
-        let related = self.proof.relate_always;
-        self.proof.relate_always |= self.names_a_number(&length.value, &self.generic_scope());
-        let count = self.expression(&length.value);
-        self.proof.relate_always = related;
-        let count = self.domain_number(count?)?;
+        let relate =
+            self.proof.relate_always || self.names_a_number(&length.value, &self.generic_scope());
+        let count = self.relating(relate, |checker| checker.expression(&length.value))?;
+        let count = self.domain_number(count)?;
         self.scalar(count)?;
         let count = self.ensure_identity(count)?;
         let count = self.scalar_facts(count)?;
@@ -410,27 +432,37 @@ impl<'a> Checker<'a> {
             count
         } else {
             let start = self.ensure_identity(start)?;
-            self.proof.relate_always = true;
-            let sum = self.arithmetic(CheckedArithmetic::Add, start, count);
-            self.proof.relate_always = false;
-            self.ensure_identity(sum?)?
+            let sum = self.relating(true, |checker| {
+                checker.arithmetic(CheckedArithmetic::Add, start, count)
+            })?;
+            self.ensure_identity(sum)?
         };
-        let source = self.lend_part(&select.base, exclusive, (start, reach))?;
+        let (source, part) = self.lend_part(&select.base, exclusive, (start, reach))?;
         let Some(handle) = source.borrow else {
-            return Err(SourceCheckError::Unsupported);
+            let kind = SourceCheckError::Unsupported;
+            return Err(self.not_an_array(kind, source.ty, select.base.span_id));
         };
         let SourceType::Array { .. } = source.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(self.not_an_array(SourceCheckError::Type, source.ty, select.base.span_id));
         };
         let extent = self.extent_of(source)?;
         if count.lower < I256::ZERO || !self.proves_at_most(reach, extent)? {
             let detail = "cannot prove the slice length is within the array".to_owned();
-            return Err(self.explain(SourceCheckError::Unproved, detail));
+            return Err(self.explain(
+                SourceCheckError::Unproved,
+                SourceCheckCode::IndexMayBeOutside,
+                detail,
+                explain::Support::Fix(
+                    "test first that the start and the length together fit the array".to_owned(),
+                ),
+            ));
         }
         let (element, _) = self.array_layout(source.ty)?;
         let ty = self.slice_type(element)?;
         let mut value = self.fresh_value(ty)?;
-        let owner = value.owner.ok_or(SourceCheckError::Type)?;
+        let owner = value
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         self.proof.owners[owner].extent = count.identity;
         self.proof.owners[owner].passing = if exclusive {
             calls::Passing::Mut
@@ -438,7 +470,7 @@ impl<'a> Checker<'a> {
             calls::Passing::Ref
         };
         value.borrow = Some(handle);
-        Ok(value)
+        Ok((value, part))
     }
 
     /// Lend `base` for the elements of `part` only. Of a part of a part, the inner one counts: it
@@ -447,13 +479,13 @@ impl<'a> Checker<'a> {
         &mut self,
         base: &'a Expression,
         exclusive: bool,
-        part: (Value, Value),
-    ) -> Result<Value> {
-        self.proof.part = Some(part);
-        self.proof.lent_part = Some(part);
-        let source = self.borrow_handle(base, exclusive);
-        self.proof.part = None;
-        source
+        part: Part,
+    ) -> Result<(Value, Part)> {
+        let outer = self.proof.part.replace(part);
+        let lent = self.lend_place(base, exclusive);
+        self.proof.part = outer;
+        let (source, inner) = lent?;
+        Ok((source, inner.unwrap_or(part)))
     }
 
     /// `base.[index]` on a borrowed or sliced array: a read of one element, accepted when
@@ -465,7 +497,17 @@ impl<'a> Checker<'a> {
     ) -> Result<Value> {
         let array = self.project_place(&select.base)?;
         let SourceType::Array { id } = array.ty else {
-            return Err(SourceCheckError::Unsupported);
+            {
+                let detail = "only an array has elements to read".to_owned();
+                let support =
+                    explain::Support::Here(format!("this is {}", self.type_phrase(array.ty)));
+                return Err(self.explain(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::NotAnArray,
+                    detail,
+                    support,
+                ));
+            }
         };
         let dynamic = matches!(
             self.module.instances[id as usize].head,
@@ -477,7 +519,7 @@ impl<'a> Checker<'a> {
                 .owner
                 .is_some_and(|owner| self.proof.owners[owner].passing.borrows());
         if !dynamic {
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         }
         self.element_at(array, index)
     }
@@ -487,13 +529,18 @@ impl<'a> Checker<'a> {
         let (element, _) = self.array_layout(array.ty)?;
         if self.capability_of(element) != Capability::Unrestricted {
             // A linear element cannot be copied out of a borrowed array.
-            return Err(SourceCheckError::MoveOutOfBorrow);
+            return Err(self.linear_element(array));
         }
         let extent = self.extent_of(array)?;
         let index = self.scalar_facts(index)?;
         if index.lower < I256::ZERO || !self.proves_below(index, extent)? {
             let detail = "cannot prove the index is within the array".to_owned();
-            return Err(self.explain(SourceCheckError::Unproved, detail));
+            return Err(self.explain(
+                SourceCheckError::Unproved,
+                SourceCheckCode::IndexMayBeOutside,
+                detail,
+                explain::Support::test_index(),
+            ));
         }
         self.fresh_value(element)
     }
@@ -544,7 +591,12 @@ impl<'a> Checker<'a> {
         if !self.is_place(value)? {
             let detail =
                 "the address of a view is read from a place, so the view can borrow it".to_owned();
-            return Err(self.explain(SourceCheckError::Unsupported, detail));
+            return Err(self.explain(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::NotAPlace,
+                detail,
+                explain::Support::Fix("bind the address to a name first".to_owned()),
+            ));
         }
         let source = self.project_place(value)?;
         let origin = match source.ty {
@@ -560,10 +612,18 @@ impl<'a> Checker<'a> {
             let detail =
                 "only an address (an unrestricted domain over a number) can be viewed as an array"
                     .to_owned();
-            return Err(self.explain(SourceCheckError::Type, detail));
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::InvalidMemoryView,
+                detail,
+                explain::Support::Here("this is not an address".to_owned()),
+            ));
         }
         let element = self.cast_target(&array.elements[0])?;
-        let length = array.length.as_ref().ok_or(SourceCheckError::Malformed)?;
+        let length = array
+            .length
+            .as_ref()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let count = self.expression(&length.value)?;
         let count = self.domain_number(count)?;
         self.scalar(count)?;
@@ -571,12 +631,19 @@ impl<'a> Checker<'a> {
         let count = self.scalar_facts(count)?;
         if count.lower < I256::ZERO {
             let detail = "cannot prove the length of the view is not negative".to_owned();
-            return Err(self.explain(SourceCheckError::Unproved, detail));
+            return Err(self.explain(
+                SourceCheckError::Unproved,
+                SourceCheckCode::LengthNotShown,
+                detail,
+                explain::Support::Fix("test it first, as in `when length >= 0`".to_owned()),
+            ));
         }
         let handle = self.view_handle(value, exclusive)?;
         let ty = self.slice_type(element)?;
         let mut view = self.fresh_value(ty)?;
-        let owner = view.owner.ok_or(SourceCheckError::Type)?;
+        let owner = view
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         self.proof.owners[owner].extent = count.identity;
         self.proof.owners[owner].passing = if exclusive {
             calls::Passing::Mut
@@ -600,18 +667,21 @@ impl<'a> Checker<'a> {
     /// place `mut`, and a place reached through a `ref` loan may still hold its address.
     fn view_handle(&mut self, place: &'a Expression, exclusive: bool) -> Result<loans::LoanRef> {
         let read = self.borrow_handle(place, false)?;
-        let handle = read.borrow.ok_or(SourceCheckError::Unsupported)?;
+        let handle = read
+            .borrow
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Unsupported))?;
         let mut loan = self
             .loan_of(handle)
             .cloned()
-            .ok_or(SourceCheckError::Malformed)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         loan.exclusive = exclusive;
         self.charge(1)?;
         let lent = &mut self.proof.owners[handle.owner].lent;
         lent.push(loan);
         Ok(loans::LoanRef {
             owner: handle.owner,
-            index: u32::try_from(lent.len() - 1).map_err(|_| SourceCheckError::Budget)?,
+            index: u32::try_from(lent.len() - 1)
+                .map_err(|_| Flaw::unexplained(SourceCheckError::Budget))?,
         })
     }
 
@@ -632,19 +702,21 @@ impl<'a> Checker<'a> {
         };
         let start = self.domain_number(address)?;
         let start = self.ensure_identity(start)?;
-        let related = self.proof.relate_always;
-        self.proof.relate_always = true;
-        // One byte each: the count is the bytes, the very number the caller's facts speak of.
-        let bytes = if size.lower == I256::ONE && size.upper == I256::ONE {
-            Ok(count)
-        } else {
-            self.arithmetic(CheckedArithmetic::Multiply, count, size)
-        };
-        let end = bytes.and_then(|bytes| self.arithmetic(CheckedArithmetic::Add, start, bytes));
-        self.proof.relate_always = related;
+        let end = self.relating(true, |checker| {
+            // One byte each: the count is the bytes, the very number the caller's facts speak of.
+            let bytes = if size.lower == I256::ONE && size.upper == I256::ONE {
+                count
+            } else {
+                checker.arithmetic(CheckedArithmetic::Multiply, count, size)?
+            };
+            checker.arithmetic(CheckedArithmetic::Add, start, bytes)
+        });
         match end {
             Ok(end) => Ok(Some((start, self.ensure_identity(end)?))),
-            Err(SourceCheckError::Budget) => Err(SourceCheckError::Budget),
+            Err(Flaw {
+                kind: SourceCheckError::Budget,
+                ..
+            }) => Err(Flaw::unexplained(SourceCheckError::Budget)),
             Err(_) => Ok(None),
         }
     }
@@ -665,7 +737,8 @@ impl<'a> Checker<'a> {
             return Ok(None);
         }
         let length = self.written_text(literal)?.len();
-        let length = u32::try_from(length).map_err(|_| SourceCheckError::Budget)?;
+        let length =
+            u32::try_from(length).map_err(|_| Flaw::unexplained(SourceCheckError::Budget))?;
         self.array_type(element, length).map(Some)
     }
 
@@ -719,7 +792,6 @@ impl<'a> Checker<'a> {
         literal: &'a Expression,
         expected: SourceType,
     ) -> Result<Value> {
-        let text = self.quoted(literal);
         let contents = self.written_text(literal)?;
         self.charge(contents.len() + 1)?;
         let (element, extent) = self.array_layout(expected)?;
@@ -728,20 +800,30 @@ impl<'a> Checker<'a> {
                 "a text is an array of numbers, but the elements expected here are {}",
                 self.type_phrase(element)
             );
-            return Err(self.explain(SourceCheckError::Type, detail));
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::TypeMismatch,
+                detail,
+                explain::Support::Here("this is an array of numbers".to_owned()),
+            ));
         }
         if extent as usize != contents.len() {
-            let detail = match extent {
-                u32::MAX => format!(
-                    "{text} is {} bytes long, but an array whose length is not known here is expected",
-                    contents.len()
-                ),
+            let wanted = match extent {
+                u32::MAX => "an array whose length is not known here".to_owned(),
                 _ => format!(
-                    "{text} is {} bytes long, but an array of {extent} is expected here",
-                    contents.len()
+                    "an array of {}",
+                    explain::counted(extent as usize, "element")
                 ),
             };
-            return Err(self.explain(SourceCheckError::Type, detail));
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::TypeMismatch,
+                format!("{wanted} is expected here"),
+                explain::Support::Here(format!(
+                    "this text is {} long",
+                    explain::counted(contents.len(), "byte")
+                )),
+            ));
         }
         let bytes = contents
             .bytes()
@@ -765,7 +847,10 @@ impl<'a> Checker<'a> {
                 if let CheckedSourceInstanceHead::Array { .. } = instance.head {
                     return Ok(SourceType::Array { id });
                 }
-                *instance.arguments.first().ok_or(SourceCheckError::Type)?
+                *instance
+                    .arguments
+                    .first()
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?
             }
             _ => SourceType::Integer {
                 lower: I256::ZERO,
@@ -773,7 +858,8 @@ impl<'a> Checker<'a> {
             },
         };
         let length = self.written_text(literal)?.len();
-        let length = u32::try_from(length).map_err(|_| SourceCheckError::Budget)?;
+        let length =
+            u32::try_from(length).map_err(|_| Flaw::unexplained(SourceCheckError::Budget))?;
         self.array_type(element, length)
     }
 
@@ -801,7 +887,9 @@ impl<'a> Checker<'a> {
             .filter(|passing| passing.borrows());
         let length = self.ensure_identity(Value::integer(extent.into(), extent.into()))?;
         let mut view = self.fresh_value(expected)?;
-        let owner = view.owner.ok_or(SourceCheckError::Type)?;
+        let owner = view
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         self.proof.owners[owner].extent = length.identity;
         let exclusive = value
             .borrow

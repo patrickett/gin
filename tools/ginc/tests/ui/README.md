@@ -21,7 +21,7 @@ are blanked before compilation; ordinary Gin `-- ui:` comments require no prepro
 ```gin
 -- ui: compile-fail
 value() in 0 to 9:
-    return missing --~ ERROR source-check-unknown-name
+    return missing --~ ERROR unknown-name
 ```
 
 - `check-pass` (default): syntax and semantic checks succeed; lowering is not required.

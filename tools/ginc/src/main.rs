@@ -1,5 +1,5 @@
 use clap::Parser;
-use ginc::cli::Args;
+use ginc::cli::{Args, Cli, Command};
 use ginc::compile::GinCompiler;
 use std::process::ExitCode;
 
@@ -9,7 +9,11 @@ static ALLOCATOR: compiler_profile::TrackingAllocator<std::alloc::System> =
     compiler_profile::TrackingAllocator(std::alloc::System);
 
 fn main() -> ExitCode {
-    let mut args = Args::parse();
+    let cli = Cli::parse();
+    if let Some(Command::Explain { code }) = cli.command {
+        return explain(code.as_deref());
+    }
+    let mut args = cli.args.unwrap_or_default();
     let Some(path) = std::env::var_os("GIN_PROFILE_JSON") else {
         return compile(&mut args);
     };
@@ -22,6 +26,19 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     result
+}
+
+fn explain(code: Option<&str>) -> ExitCode {
+    match ginc::explain::explain(code) {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(text) => {
+            eprint!("{text}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn compile(args: &mut Args) -> ExitCode {

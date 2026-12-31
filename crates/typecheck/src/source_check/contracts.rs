@@ -100,7 +100,8 @@ pub(super) struct Constraint {
 
 impl<'a> Checker<'a> {
     pub(super) fn prepare_layouts(&mut self) -> diagnostics::DiagnosticResult<()> {
-        self.charge(self.module.schemas.len() + 1)?;
+        self.charge(self.module.schemas.len() + 1)
+            .map_err(|flaw| self.unplaced(flaw))?;
         let module = self.module.origin.clone();
         for index in 0..self.module.schemas.len() {
             let declaration = self.module.schemas[index];
@@ -112,10 +113,12 @@ impl<'a> Checker<'a> {
                 .schema_scope(index)
                 .map_err(|error| self.failure(error, context))?;
             let name = &self.module.schemas[index].name.value;
-            self.charge(name.len() + 1)?;
+            self.charge(name.len() + 1)
+                .map_err(|flaw| self.unplaced(flaw))?;
             let mut parameters = Vec::new();
             for (name, _) in scope {
-                self.charge(name.len() + 1)?;
+                self.charge(name.len() + 1)
+                    .map_err(|flaw| self.unplaced(flaw))?;
                 parameters.push(name.to_owned());
             }
             let name = self.module.schemas[index].name.value.clone();
@@ -191,7 +194,9 @@ impl<'a> Checker<'a> {
                 RefinementPredicate::ImplicitDomain(domain) => {
                     // `and in L to U` is `>= L` and `<= U` at the contract level.
                     let DomainBase::Range { lower, upper, .. } = &domain.base.value else {
-                        return Err(SourceCheckError::Unsupported);
+                        return Err(
+                            self.range_wanted(SourceCheckError::Unsupported, domain.span_id)
+                        );
                     };
                     Some((lower, upper))
                 }
@@ -234,7 +239,10 @@ impl<'a> Checker<'a> {
                     // Not a parameter: a number parameter of the enclosing type.
                     return match self.number_term(name) {
                         // Neither: a module constant is a number known now.
-                        Err(SourceCheckError::UnknownName) => self
+                        Err(Flaw {
+                            kind: SourceCheckError::UnknownName,
+                            ..
+                        }) => self
                             .constant_number(name, expression.span_id)
                             .map(Term::Constant),
                         other => other,
@@ -281,13 +289,23 @@ impl<'a> Checker<'a> {
             // Literals and module constants combined (`capacity - 4`) are a number known now.
             match self.constant_expression(expression) {
                 Ok(number) => return Ok(Term::Constant(number)),
-                Err(SourceCheckError::Budget) => return Err(SourceCheckError::Budget),
+                Err(Flaw {
+                    kind: SourceCheckError::Budget,
+                    ..
+                }) => return Err(Flaw::unexplained(SourceCheckError::Budget)),
                 Err(_) => {}
             }
             let value = self.expression(expression)?;
             self.scalar(value)?;
             if value.identity.is_some() || value.lower != value.upper {
-                return Err(SourceCheckError::Unsupported);
+                return Err(self
+                    .miswritten(
+                        SourceCheckError::Unsupported,
+                        SourceCheckCode::UnsupportedClaim,
+                        "this is not a number that a claim can use",
+                        "use parameters, constants and sums of them",
+                    )
+                    .at(expression.span_id));
             }
             return Ok(Term::Constant(value.lower));
         }
@@ -298,11 +316,19 @@ impl<'a> Checker<'a> {
         let value = self.evaluate(expression, None)?;
         let value = self.open_number(value)?;
         if value.lower != value.upper {
-            self.culprit = Some(expression.span_id);
             let detail = "a claim compares with a number known when it is compiled, and this \
                           function does not give one"
                 .to_owned();
-            return Err(self.explain(SourceCheckError::Unsupported, detail));
+            return Err(self
+                .explain(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::UnsupportedClaim,
+                    detail,
+                    explain::Support::Fix(
+                        "compare with a number, a parameter or a constant".to_owned(),
+                    ),
+                )
+                .at(expression.span_id));
         }
         Ok(value.lower)
     }
@@ -357,10 +383,10 @@ impl<'a> Checker<'a> {
             _ => expression,
         };
         let Expr::Member { base, name } = &member.value else {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         };
         let Expr::Name(owner) = &base.value else {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         };
         if let Some(function) = self.lookup_method(owner, &name.value)?
             && function < bindings.len()
@@ -370,7 +396,7 @@ impl<'a> Checker<'a> {
             // body checking that comes later would order them.
             for index in self.callees_first(bindings, function)? {
                 self.check_body(&bindings[index], index, parameters_max)
-                    .map_err(|failure| failure.error)?;
+                    .map_err(Flaw::reported)?;
             }
         }
         self.proof.begin_body();
@@ -402,7 +428,14 @@ impl<'a> Checker<'a> {
                         let detail = "a function a claim names calls itself, directly or \
                                       through others, so its number cannot be worked out first"
                             .to_owned();
-                        return Err(self.explain(SourceCheckError::Unsupported, detail));
+                        return Err(self.explain(
+                            SourceCheckError::Unsupported,
+                            SourceCheckCode::CircularDefinition,
+                            detail,
+                            explain::Support::Fix(
+                                "write the claim without that function".to_owned(),
+                            ),
+                        ));
                     }
                     open.push(index);
                     let (strong, _) = self.function_edges(bindings[index].binding, index)?;
@@ -440,11 +473,11 @@ impl<'a> Checker<'a> {
                 if !assume {
                     // The sums on either side are related to their operands, so a claim stated
                     // as `(a + b) + c` and one reached as `a + (b + c)` meet in the linear facts.
-                    self.proof.relate_always = true;
-                    let left = self.term_value(term, values);
-                    let right = self.term_value(&constraint.right, values);
-                    self.proof.relate_always = false;
-                    self.compare(constraint.operator, left?, right?)?;
+                    let (left, right) = self.relating(true, |checker| -> Result<_> {
+                        let left = checker.term_value(term, values)?;
+                        Ok((left, checker.term_value(&constraint.right, values)?))
+                    })?;
+                    self.compare(constraint.operator, left, right)?;
                 } else {
                     self.assume_term_claim(term, constraint, values)?;
                 }
@@ -461,10 +494,10 @@ impl<'a> Checker<'a> {
             }
             // Assuming `n = first + count`: the right side is related to its operands, so the
             // claim becomes a fact about all of them.
-            self.proof.relate_always = assume && matches!(constraint.right, Term::Arithmetic(..));
-            let right = self.term_value(&constraint.right, values);
-            self.proof.relate_always = false;
-            let right = right?;
+            let relate = assume && matches!(constraint.right, Term::Arithmetic(..));
+            let right = self.relating(relate, |checker| {
+                checker.term_value(&constraint.right, values)
+            })?;
             // A domain compares as the number it holds.
             let numeric = self.domain_number(left)?;
             let right = self.domain_number(right)?;
@@ -497,7 +530,14 @@ impl<'a> Checker<'a> {
         }
         if !self.proves_multiple(number, modulus)? {
             let detail = format!("this number is not shown to be a multiple of {modulus}");
-            return Err(self.explain(SourceCheckError::Unproved, detail));
+            return Err(self.explain(
+                SourceCheckError::Unproved,
+                SourceCheckCode::ClaimNotShown,
+                detail,
+                explain::Support::Fix(
+                    "require it with `where` of the parameter it comes from".to_owned(),
+                ),
+            ));
         }
         Ok(())
     }
@@ -522,7 +562,7 @@ impl<'a> Checker<'a> {
                     right
                         .lower
                         .checked_add(I256::ONE)
-                        .ok_or(SourceCheckError::Type)?,
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?,
                 );
             }
             BinaryOperator::Less => {
@@ -530,13 +570,18 @@ impl<'a> Checker<'a> {
                     right
                         .upper
                         .checked_sub(I256::ONE)
-                        .ok_or(SourceCheckError::Type)?,
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?,
                 );
             }
-            _ => return Err(SourceCheckError::Unsupported),
+            _ => return Err(Flaw::unexplained(SourceCheckError::Unsupported)),
         }
         if left.lower > left.upper {
-            return Err(SourceCheckError::Type);
+            return Err(self.miswritten(
+                SourceCheckError::Type,
+                SourceCheckCode::ImpossibleClaim,
+                "no number meets everything claimed here",
+                "change the range or the claim",
+            ));
         }
         left.ty = SourceType::Integer {
             lower: left.lower,
@@ -566,7 +611,14 @@ impl<'a> Checker<'a> {
             return self.projection_value(value, name);
         }
         let Expr::Name(base_name) = &expression.value else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self
+                .miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::NotAPlace,
+                    "a field is read from something with a name",
+                    "bind the value to a name first",
+                )
+                .at(expression.span_id));
         };
         self.charge_product(self.proof.names.len(), base_name.len() + 1)?;
         let value = self
@@ -575,7 +627,7 @@ impl<'a> Checker<'a> {
             .iter()
             .find(|(other, _)| *other == base_name)
             .map(|(_, value)| *value)
-            .ok_or(SourceCheckError::UnknownName)?;
+            .ok_or_else(|| self.unknown(base_name).at(expression.span_id))?;
         self.projection_value(value, name)
     }
 
@@ -596,7 +648,7 @@ impl<'a> Checker<'a> {
                         .iter()
                         .any(|field| field.name == name.value && field.private));
             if hidden {
-                return Err(SourceCheckError::Privacy);
+                return Err(self.private(schema, &name.value));
             }
             // `call(...).field`: the call's result is evaluated and the field taken out of it.
             // The other fields go with the temporary, so none may still owe an ending.
@@ -606,10 +658,12 @@ impl<'a> Checker<'a> {
                 .iter()
                 .position(|field| field.name == name.value);
             let Some(position) = position else {
-                return Err(SourceCheckError::UnknownName);
+                return Err(self.no_field(schema, &name.value));
             };
             let projected = self.projection_value(value, name)?;
-            let owner = value.owner.ok_or(SourceCheckError::Type)?;
+            let owner = value
+                .owner
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             self.materialize_children(value)?;
             self.charge(self.proof.owners[owner].children.len())?;
             let others_owe = self.proof.owners[owner]
@@ -618,13 +672,27 @@ impl<'a> Checker<'a> {
                 .enumerate()
                 .any(|(index, child)| index != position && self.holds_linear(*child));
             if others_owe {
-                let detail = "the other fields of this result still owe an ending: bind the result and take its fields apart".to_owned();
-                return Err(self.explain(SourceCheckError::Unconsumed, detail));
+                let detail = "the other fields of this result still owe an ending".to_owned();
+                return Err(self.explain(
+                    SourceCheckError::Unconsumed,
+                    SourceCheckCode::Unconsumed,
+                    detail,
+                    explain::Support::Fix("bind the result and take its fields apart".to_owned()),
+                ));
             }
             self.release(value)?;
             return Ok(projected);
         }
-        Err(SourceCheckError::Unsupported)
+        {
+            let detail = format!("`.{}` reads a field of a record", name.value);
+            let support = explain::Support::Here(format!("this is {}", self.value_phrase(value)));
+            Err(self.explain(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::NotARecord,
+                detail,
+                support,
+            ))
+        }
     }
 
     /// The field `name` of the record `value`, as the record's own child. A field of an
@@ -634,7 +702,17 @@ impl<'a> Checker<'a> {
     pub(super) fn projection_value(&mut self, value: Value, name: &Name) -> Result<Value> {
         let value = self.owner_view(value)?;
         let SourceType::Aggregate { id } = value.ty else {
-            return Err(SourceCheckError::Unsupported);
+            let detail = format!(
+                "`.{}` reads a field, but this is {}",
+                name.value,
+                self.value_phrase(value)
+            );
+            return Err(self.explain(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::NotARecord,
+                detail,
+                explain::Support::Here("this has no fields".to_owned()),
+            ));
         };
         let schema = self.module.instances[id as usize].schema();
         self.charge_product(
@@ -658,7 +736,7 @@ impl<'a> Checker<'a> {
                     .iter()
                     .find(|(type_name, method, _)| *type_name == owner && *method == name.value)
                     .map(|(_, _, field)| field.clone())
-                    .ok_or(SourceCheckError::UnknownName)?;
+                    .ok_or_else(|| self.no_field(schema, &name.value))?;
                 // An accessor that reads deeper (`return self.storage.length`): its first field,
                 // then each further member (a field or an accessor) of what that holds.
                 if let Some((head, rest)) = field.split_once('.') {
@@ -678,21 +756,25 @@ impl<'a> Checker<'a> {
                         .fields
                         .iter()
                         .position(|candidate| candidate.name == field)
-                        .ok_or(SourceCheckError::UnknownName)?,
+                        .ok_or_else(|| self.no_field(schema, &field))?,
                 )
             }
         };
         let layout = &self.module.layouts[schema].schema;
-        let index = direct.or(accessed).ok_or(SourceCheckError::UnknownName)?;
+        let index = direct
+            .or(accessed)
+            .ok_or_else(|| self.no_field(schema, &name.value))?;
         if layout.kind == AggregateKind::Domain
             || (accessed.is_none()
                 && schema >= self.module.schemas.len()
                 && layout.fields[index].private)
         {
-            return Err(SourceCheckError::Privacy);
+            return Err(self.private(schema, &name.value));
         }
         self.materialize_children(value)?;
-        let owner = value.owner.ok_or(SourceCheckError::Type)?;
+        let owner = value
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         Ok(self.proof.owners[owner].children[index])
     }
 }
@@ -708,26 +790,27 @@ impl<'a> Checker<'a> {
         constraint: &Constraint,
         values: &mut [Value],
     ) -> Result<()> {
-        self.proof.relate_always = true;
-        let attempt = (|| -> Result<()> {
-            let left = self.term_value(term, values)?;
-            let right = self.term_value(&constraint.right, values)?;
+        let attempt = self.relating(true, |checker| -> Result<()> {
+            let left = checker.term_value(term, values)?;
+            let right = checker.term_value(&constraint.right, values)?;
             // A claim over a field of a domain type speaks of the number the domain holds.
-            let left = self.domain_number(left)?;
-            let right = self.domain_number(right)?;
+            let left = checker.domain_number(left)?;
+            let right = checker.domain_number(right)?;
             if left.identity.is_none() {
                 return Ok(());
             }
             // A bound by a constant is a fact about the number too: the constant is given an
             // identity so the relation is kept (`buffer.capacity >= 19` at a loop head), where
             // narrowing a copy of the value would be lost.
-            let right = self.ensure_identity(right)?;
-            self.assume(constraint.operator, left, right)
-        })();
-        self.proof.relate_always = false;
+            let right = checker.ensure_identity(right)?;
+            checker.assume(constraint.operator, left, right)
+        });
         match attempt {
             // A claim that cannot be read as a fact is simply not assumed, as before.
-            Err(SourceCheckError::Budget) => Err(SourceCheckError::Budget),
+            Err(Flaw {
+                kind: SourceCheckError::Budget,
+                ..
+            }) => Err(Flaw::unexplained(SourceCheckError::Budget)),
             _ => Ok(()),
         }
     }
@@ -738,11 +821,13 @@ impl<'a> Checker<'a> {
     fn projection_value_unchecked(&mut self, value: Value, name: &Name) -> Result<Value> {
         let value = self.owner_view(value)?;
         let SourceType::Aggregate { id } = value.ty else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         };
         let index = self.field_index(id, &name.value)?;
         self.materialize_children(value)?;
-        let owner = value.owner.ok_or(SourceCheckError::Type)?;
+        let owner = value
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         Ok(self.proof.owners[owner].children[index])
     }
 }

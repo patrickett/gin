@@ -447,8 +447,7 @@ fn report_package_notes(
         let own = module.name.split('.').next() == Some(own_package);
         for note in &capsule.checked().notes {
             if !own && scope == crate::reporting::WarningScope::Own {
-                if diagnostic::code::Code::category(&package::note_code(note.kind))
-                    == diagnostic::Category::Warn
+                if diagnostic::code::Code::category(&note.kind.code()) == diagnostic::Category::Warn
                 {
                     reporter.hide_warning();
                 }
@@ -468,11 +467,7 @@ fn report_package_notes(
                         .paths
                         .first()
                         .map_or(std::path::Path::new("."), |p| p);
-                    reporter.emit_unlocated(
-                        root,
-                        package::note_code(note.kind).into(),
-                        &note.detail,
-                    );
+                    reporter.emit_unlocated(root, note.kind.code().into(), &note.detail);
                 }
             }
             reporter.set_dependency(false);
@@ -498,11 +493,10 @@ fn report_package_check(
             report_failure(reporter, &path, &source, failure);
         }
         None => {
-            let (code, message) = package::failure_details(failure.error);
-            let message = failure.detail.clone().unwrap_or_else(|| message.to_owned());
+            let message = package::failure_message(&failure);
             // No file to point at: say which module failed.
             let message = format!("in module `{module}`: {message}");
-            reporter.emit_unlocated(root, code.into(), &message);
+            reporter.emit_unlocated(root, failure.code.into(), &message);
         }
     }
     CompileFailure::TypecheckFailed
@@ -521,8 +515,10 @@ fn report_notes(
     source: &str,
     notes: &[SourceCheckNote],
 ) {
+    let mut notes: Vec<_> = notes.iter().collect();
+    notes.sort_by_key(|note| note.span.map(|span| (span.start(), span.end())));
     for note in notes {
-        let code = package::note_code(note.kind);
+        let code = note.kind.code();
         match note.span {
             Some(_) => {
                 reporter.emit(path, source, &[package::note_diagnostic(note)]);
@@ -542,8 +538,11 @@ fn report_failure(
     if failure.span.is_some() {
         reporter.emit(path, source, &[package::failure_diagnostic(&failure)]);
     } else {
-        let (code, _) = package::failure_details(failure.error);
-        reporter.emit_unlocated(path, code.into(), &package::failure_message(&failure));
+        reporter.emit_unlocated(
+            path,
+            failure.code.into(),
+            &package::failure_message(&failure),
+        );
     }
 }
 

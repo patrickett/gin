@@ -18,8 +18,11 @@ impl<'a> Checker<'a> {
                     .map_err(|error| self.failure(error, item.span_id))?;
             }
             // A marker marks a function of its own file: one with nothing after it is refused.
-            if let Some(marker) = pending.or(self.unchecked_pending.take()) {
-                return Err(self.failure(SourceCheckError::Malformed, marker));
+            let entry = pending.map(|marker| (marker, "#entry"));
+            let unchecked = self.unchecked_pending.take();
+            let unchecked = unchecked.map(|marker| (marker, "#unchecked"));
+            if let Some((marker, attribute)) = entry.or(unchecked) {
+                return Err(self.failure(self.marks_nothing(attribute), marker));
             }
         }
         self.require_terminals()?;
@@ -42,7 +45,14 @@ impl<'a> Checker<'a> {
                 if let FieldAttribute::Unchecked { .. } = attribute.value {
                     continue;
                 }
-                return Err(SourceCheckError::Unsupported);
+                return Err(self
+                    .miswritten(
+                        SourceCheckError::Unsupported,
+                        SourceCheckCode::MisplacedAttribute,
+                        "a method does not take this attribute",
+                        "remove it",
+                    )
+                    .at(attribute.span_id));
             };
             let spelled = written.value.as_str();
             let found = quoted(spelled).and_then(|text| {
@@ -52,16 +62,28 @@ impl<'a> Checker<'a> {
             });
             let Some(found) = found else {
                 let detail = format!(
-                    "`#infix({spelled})` is not supported on `{}`: use one of {}",
-                    method.name.value,
-                    InfixOperator::ALL
-                        .map(|op| format!("'{}'", op.symbol()))
-                        .join(", ")
+                    "`#infix({spelled})` is not supported on `{}`",
+                    method.name.value
                 );
-                return Err(self.explain(SourceCheckError::InfixOperator, detail));
+                let known = InfixOperator::ALL.map(|op| format!("'{}'", op.symbol()));
+                let support = explain::Support::Fix(format!("use one of {}", known.join(", ")));
+                return Err(self.explain(
+                    SourceCheckError::InfixOperator,
+                    SourceCheckCode::InvalidOperatorMethod,
+                    detail,
+                    support,
+                ));
             };
             if operator.replace(found).is_some() {
-                return Err(SourceCheckError::Duplicate);
+                let detail = format!("`{}` is marked for two operators", method.name.value);
+                let support =
+                    explain::Support::Fix("give each operator a method of its own".to_owned());
+                return Err(self.explain(
+                    SourceCheckError::Duplicate,
+                    SourceCheckCode::RepeatedAttribute,
+                    detail,
+                    support,
+                ));
             }
         }
         if operator.is_some() {
@@ -78,14 +100,26 @@ impl<'a> Checker<'a> {
                     "`#infix` method `{}` must take `self` first",
                     method.name.value
                 );
-                return Err(self.explain(SourceCheckError::MethodReceiver, detail));
+                return Err(self.explain(
+                    SourceCheckError::MethodReceiver,
+                    SourceCheckCode::MissingSelf,
+                    detail,
+                    explain::Support::Fix("write `self` as the first parameter".to_owned()),
+                ));
             }
             if parameters.len() != 2 {
                 let detail = format!(
                     "`#infix` method `{}` must take `self` and exactly one operand",
                     method.name.value
                 );
-                return Err(self.explain(SourceCheckError::InfixOperator, detail));
+                return Err(self.explain(
+                    SourceCheckError::InfixOperator,
+                    SourceCheckCode::InvalidOperatorMethod,
+                    detail,
+                    explain::Support::Fix(
+                        "write it with two parameters, as in `add(self, other Self)`".to_owned(),
+                    ),
+                ));
             }
         }
         Ok(operator)
@@ -152,12 +186,20 @@ impl<'a> Checker<'a> {
                     takes_self && !returns_domain
                 })
             });
-            self.charge(name.len() + 1)?;
+            self.charge(name.len() + 1)
+                .map_err(|flaw| self.unplaced(flaw))?;
             if !terminal {
                 let detail = format!(
                     "`{name}` is linear, so it needs a method that takes `self` and ends it"
                 );
-                let error = self.explain(SourceCheckError::MissingTerminal, detail);
+                let error = self.explain(
+                    SourceCheckError::MissingTerminal,
+                    SourceCheckCode::NoWayToEnd,
+                    detail,
+                    explain::Support::Fix(
+                        "add a method that takes `self`, such as `drop(self)`".to_owned(),
+                    ),
+                );
                 return Err(self.failure(error, declaration.name.span_id));
             }
         }
@@ -174,16 +216,55 @@ impl<'a> Checker<'a> {
         match &item.value {
             Item::Entry => {
                 if pending.replace(item.span_id).is_some() {
-                    return Err(SourceCheckError::Duplicate);
+                    let detail = "`#entry` is written twice for one function".to_owned();
+                    let support = explain::Support::Fix("remove one of the two".to_owned());
+                    return Err(self.explain(
+                        SourceCheckError::Duplicate,
+                        SourceCheckCode::RepeatedAttribute,
+                        detail,
+                        support,
+                    ));
                 }
             }
             Item::Unchecked => {}
-            Item::Binding(_) if pending.take().is_some() => {
+            Item::Binding(binding) if pending.take().is_some() => {
+                if bindings.last().is_none_or(|last| last.span != item.span_id) {
+                    let name = &binding.name;
+                    let message =
+                        format!("`#entry` marks a function, and `{}` is a value", name.value);
+                    let fix = "put it above the function that the program starts in";
+                    let flaw = self.miswritten(
+                        SourceCheckError::Malformed,
+                        SourceCheckCode::MisplacedAttribute,
+                        message,
+                        fix,
+                    );
+                    return Err(flaw.at(name.span_id));
+                }
                 if self.module.entry.replace(bindings.len() - 1).is_some() {
-                    return Err(SourceCheckError::Duplicate);
+                    let detail =
+                        "a program starts in one place, and two functions are marked `#entry`"
+                            .to_owned();
+                    let support = explain::Support::Fix("mark only one of them".to_owned());
+                    return Err(self.explain(
+                        SourceCheckError::Duplicate,
+                        SourceCheckCode::SecondEntry,
+                        detail,
+                        support,
+                    ));
                 }
             }
-            _ if pending.is_some() => return Err(SourceCheckError::Malformed),
+            _ if pending.is_some() => {
+                let detail = "`#entry` marks the function a program starts in".to_owned();
+                let fix = "put it on the line before a function".to_owned();
+                let support = explain::Support::Fix(fix);
+                return Err(self.explain(
+                    SourceCheckError::Malformed,
+                    SourceCheckCode::MisplacedAttribute,
+                    detail,
+                    support,
+                ));
+            }
             _ => {}
         }
         Ok(())
@@ -198,28 +279,49 @@ impl<'a> Checker<'a> {
         match &item.value {
             Item::Unchecked => {
                 if self.unchecked_pending.replace(item.span_id).is_some() {
-                    return Err(SourceCheckError::Duplicate);
+                    let detail = "`#unchecked` is written twice for one function".to_owned();
+                    let support = explain::Support::Fix("remove one of the two".to_owned());
+                    return Err(self.explain(
+                        SourceCheckError::Duplicate,
+                        SourceCheckCode::RepeatedAttribute,
+                        detail,
+                        support,
+                    ));
                 }
             }
             Item::Binding(binding) => {
                 let unchecked = self.unchecked_pending.take().is_some();
                 if diagnostics::code_binding(binding).is_some() {
                     if !unchecked {
-                        self.culprit = Some(binding.name.span_id);
                         let detail = format!(
-                            "the bytes of `{}` are run as they are, unproved: write `#unchecked` before it",
+                            "the bytes of `{}` are run as they are, unproved",
                             binding.name.value
                         );
-                        return Err(self.explain(SourceCheckError::Malformed, detail));
+                        return Err(self
+                            .explain(
+                                SourceCheckError::Malformed,
+                                SourceCheckCode::NeedsUnchecked,
+                                detail,
+                                explain::Support::Fix("write `#unchecked` before it".to_owned()),
+                            )
+                            .at(binding.name.span_id));
                     }
                 } else if unchecked {
                     if binding.parameters.is_none() {
-                        self.culprit = Some(binding.name.span_id);
                         let detail = format!(
                             "`#unchecked` marks a function, and `{}` is not one",
                             binding.name.value
                         );
-                        return Err(self.explain(SourceCheckError::Malformed, detail));
+                        return Err(self
+                            .explain(
+                                SourceCheckError::Malformed,
+                                SourceCheckCode::MisplacedAttribute,
+                                detail,
+                                explain::Support::Fix(
+                                    "remove it, or put it before a function".to_owned(),
+                                ),
+                            )
+                            .at(binding.name.span_id));
                     }
                     self.unchecked_functions.push(binding);
                 }
@@ -227,7 +329,12 @@ impl<'a> Checker<'a> {
             Item::Entry => {}
             _ if self.unchecked_pending.is_some() => {
                 let detail = "`#unchecked` marks the function written directly after it".to_owned();
-                return Err(self.explain(SourceCheckError::Malformed, detail));
+                return Err(self.explain(
+                    SourceCheckError::Malformed,
+                    SourceCheckCode::MisplacedAttribute,
+                    detail,
+                    explain::Support::Fix("put it on the line before the function".to_owned()),
+                ));
             }
             _ => {}
         }
@@ -296,7 +403,16 @@ impl<'a> Checker<'a> {
                     });
                 }
             }
-            _ => return Err(SourceCheckError::Unsupported),
+            _ => {
+                return Err(self
+                    .miswritten(
+                        SourceCheckError::Unsupported,
+                        SourceCheckCode::StatementOutsideFunction,
+                        "only declarations stand at the top of a file",
+                        "give the value a name, as in `name := value`, or move it into a function",
+                    )
+                    .at(item.span_id));
+            }
         }
         self.mark_entry(item, bindings, pending)
     }
@@ -335,7 +451,14 @@ impl<'a> Checker<'a> {
                         "`self` must be the first parameter of `{}`",
                         method.name.value
                     );
-                    return Err(self.explain(SourceCheckError::MethodReceiver, detail));
+                    return Err(self.explain(
+                        SourceCheckError::MethodReceiver,
+                        SourceCheckCode::MissingSelf,
+                        detail,
+                        explain::Support::Fix(
+                            "write `self` before the other parameters".to_owned(),
+                        ),
+                    ));
                 }
                 self.binding_spans(method)?;
                 self.infix_operator(method)?;
@@ -363,12 +486,26 @@ impl<'a> Checker<'a> {
         // A record is its own schema; a domain's `has` block belongs to the domain.
         let receiver = schema
             .or_else(|| self.paired_schema(&declaration.name.value))
-            .ok_or(SourceCheckError::UnknownName)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::UnknownName))?;
         if self.paired_schema(&declaration.name.value).is_some() {
             // A domain's or union's members are methods only: a domain's single field is
             // hidden and a union has none.
             if !self.fields_of(declaration)?.is_empty() {
-                return Err(SourceCheckError::Unsupported);
+                {
+                    let detail = format!(
+                        "`{}` is not a record, so it has methods and no fields",
+                        declaration.name.value
+                    );
+                    let support = explain::Support::Fix(
+                        "remove the field, or declare a record that holds this".to_owned(),
+                    );
+                    return Err(self.explain(
+                        SourceCheckError::Unsupported,
+                        SourceCheckCode::NotARecord,
+                        detail,
+                        support,
+                    ));
+                }
             }
         }
         // The traits are looked up once, not once per method.
@@ -402,7 +539,7 @@ impl<'a> Checker<'a> {
         for (provided, _) in provisions {
             let name = provided.name.value.as_str();
             let TypeBody::Has(trait_members) = &provided.body.value else {
-                return Err(SourceCheckError::Malformed);
+                return Err(Flaw::unexplained(SourceCheckError::Malformed));
             };
             for trait_member in trait_members {
                 let TypeMember::Binding(method) = &trait_member.value else {
@@ -428,16 +565,28 @@ impl<'a> Checker<'a> {
                     if !inherits && !same_claims(method, own_method) {
                         if !method.alternatives.is_empty() && sums::writes_no_result(own_method) {
                             let detail = format!(
-                                "`{}.{}` has `where` claims in its trait's result: write the result and its claims",
+                                "`{}.{}` has `where` claims in its trait's result",
                                 declaration.name.value, method.name.value
                             );
-                            return Err(self.explain(SourceCheckError::Type, detail));
+                            return Err(self.explain(
+                                SourceCheckError::Type,
+                                SourceCheckCode::TraitMethodMismatch,
+                                detail,
+                                explain::Support::Fix("write the result and its claims".to_owned()),
+                            ));
                         }
                         let detail = format!(
                             "`{}.{}` must promise the same `where` claims as `{}` declares",
                             declaration.name.value, method.name.value, name
                         );
-                        return Err(self.explain(SourceCheckError::Type, detail));
+                        return Err(self.explain(
+                            SourceCheckError::Type,
+                            SourceCheckCode::TraitMethodMismatch,
+                            detail,
+                            explain::Support::Fix(
+                                "copy the claims of the trait's method".to_owned(),
+                            ),
+                        ));
                     }
                     continue;
                 }
@@ -447,7 +596,14 @@ impl<'a> Checker<'a> {
                         "`{}` must write `{}`, which `{}` declares without a body",
                         declaration.name.value, method.name.value, name
                     );
-                    return Err(self.explain(SourceCheckError::MissingBody, detail));
+                    return Err(self.explain(
+                        SourceCheckError::MissingBody,
+                        SourceCheckCode::MissingMethod,
+                        detail,
+                        explain::Support::Fix(
+                            "write that method in the type, with a body".to_owned(),
+                        ),
+                    ));
                 }
                 self.register_method(
                     trait_member.span_id,
@@ -483,7 +639,12 @@ impl<'a> Checker<'a> {
                 "`self` must be the first parameter of `{}`",
                 method.name.value
             );
-            return Err(self.explain(SourceCheckError::MethodReceiver, detail));
+            return Err(self.explain(
+                SourceCheckError::MethodReceiver,
+                SourceCheckCode::MissingSelf,
+                detail,
+                explain::Support::Fix("write `self` before the other parameters".to_owned()),
+            ));
         }
         self.binding_spans(method)?;
         // Fields and methods share one member namespace.
@@ -493,7 +654,15 @@ impl<'a> Checker<'a> {
                 if !diagnostics::is_method(field) && field.name.value == method.name.value)
         });
         if clash {
-            return Err(SourceCheckError::Duplicate);
+            return Err(self.explain(
+                SourceCheckError::Duplicate,
+                SourceCheckCode::DeclaredTwice,
+                format!(
+                    "`{}` already has a field `{}`, and fields and methods share their names",
+                    declaration.name.value, method.name.value
+                ),
+                explain::Support::Fix("rename the field or the method".to_owned()),
+            ));
         }
         let (inherited, trait_results) = inherited;
         let name = format!("{}.{}", declaration.name.value, method.name.value);
@@ -509,7 +678,14 @@ impl<'a> Checker<'a> {
                 .iter()
                 .any(|other| other.receiver == Some(receiver) && other.infix == Some(operator));
             if duplicate {
-                return Err(SourceCheckError::Duplicate);
+                let detail = format!("this type already has a method for `{}`", operator.symbol());
+                let support = explain::Support::Fix("remove one of the two methods".to_owned());
+                return Err(self.explain(
+                    SourceCheckError::Duplicate,
+                    SourceCheckCode::DeclaredTwice,
+                    detail,
+                    support,
+                ));
             }
             self.module.infix_decls.push((operator, bindings.len()));
         }
@@ -533,7 +709,12 @@ impl<'a> Checker<'a> {
 
     pub(super) fn unique_symbol(&mut self, name: &str) -> Result<()> {
         if self.declared_name(name)? {
-            return Err(SourceCheckError::Duplicate);
+            return Err(self.explain(
+                SourceCheckError::Duplicate,
+                SourceCheckCode::DeclaredTwice,
+                format!("`{name}` is already declared"),
+                explain::Support::Fix("give one of them another name".to_owned()),
+            ));
         }
         Ok(())
     }

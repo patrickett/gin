@@ -101,7 +101,12 @@ impl<'a> Checker<'a> {
                 };
                 let detail =
                     format!("the result must {verb} `{named}`, which the provided trait names");
-                return Err(self.explain(SourceCheckError::Type, detail));
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::TraitMethodMismatch,
+                    detail,
+                    explain::Support::Fix("change the result, or the trait's argument".to_owned()),
+                ));
             }
         }
         Ok(Some(result))

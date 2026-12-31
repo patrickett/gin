@@ -69,7 +69,7 @@ fn check_reloads_sources_and_reports_type_errors_without_artifacts() {
     let invalid = run();
     let errors = String::from_utf8_lossy(&invalid.stderr);
     assert_eq!(invalid.status.code(), Some(1), "{errors}");
-    for expected in ["missing_one", "main.gin", "source-check-unknown-name"] {
+    for expected in ["missing_one", "main.gin", "unknown-name"] {
         assert!(errors.contains(expected), "missing {expected}: {errors}");
     }
     fs::write(&source, "value() in 0 to 9: return 2\n").unwrap();
@@ -83,7 +83,7 @@ fn check_reports_parse_and_input_failures() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("broken.gin"), "main:\n").unwrap();
     for (path, expected) in [
-        ("broken.gin", "parse"),
+        ("broken.gin", "unexpected-token"),
         ("missing.gin", "existing .gin file"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_begin"))
@@ -210,7 +210,7 @@ fn json_check_is_machine_readable_and_limits_display_without_hiding_failure() {
         assert_eq!(records.len(), limit.min(errors) + 1);
         if limit > 0 {
             let diagnostic = &records[0];
-            assert_eq!(diagnostic["code"], "source-check-unknown-name");
+            assert_eq!(diagnostic["code"], "unknown-name");
             assert_eq!(diagnostic["severity"], "flaw");
             assert_eq!(diagnostic["range"]["start"]["line"], 1);
             assert_eq!(diagnostic["range"]["start"]["column"], 8);
@@ -251,12 +251,10 @@ fn check_formats_success_input_errors_and_plain_text() {
         assert!(output.stdout.is_empty());
         let text = String::from_utf8(output.stderr).unwrap();
         assert!(!text.contains('\u{1b}'), "{text}");
-        assert!(text.contains("Check failed: 1 errors"), "{text}");
+        assert!(text.contains("flaw"), "{text}");
+        assert!(!text.contains("Check failed"), "{text}");
         if format == "short" {
-            assert!(
-                text.contains("main.gin:1:7: flaw[source-check-unknown-name]"),
-                "{text}"
-            );
+            assert!(text.contains("main.gin:1:7: flaw[unknown-name]"), "{text}");
         }
     }
 }
@@ -303,9 +301,7 @@ version: 1.0.0
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert!(
-        records
-            .iter()
-            .any(|r| r["code"] == "source-check-unknown-name"),
+        records.iter().any(|r| r["code"] == "unknown-name"),
         "{text}"
     );
     fs::write(dir.path().join("main.gin"), "main:\n").unwrap();

@@ -179,11 +179,11 @@ fn refused(main: &str, code: &str) {
 fn memory_that_is_not_given_back_is_refused() {
     refused(
         "#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, block: memory)\n    leak(lease)\n    0\n",
-        "source-check-unconsumed",
+        "unconsumed",
     );
     refused(
         "#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, memory)\n    return when carve(Token, memory) is\n        .Cut(room)\n            room is Room(slot, rest)\n            finish(lease, rest)\n        .Whole(rest) then finish(lease, rest)\n",
-        "source-check-unconsumed",
+        "unconsumed",
     );
 }
 
@@ -191,7 +191,7 @@ fn memory_that_is_not_given_back_is_refused() {
 fn memory_is_given_back_once() {
     refused(
         "#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, block: memory)\n    leak(lease)\n    first: dissolve(block)\n    second: dissolve(block)\n    0\n",
-        "source-check-use-after-move",
+        "use-after-move",
     );
 }
 
@@ -199,15 +199,15 @@ fn memory_is_given_back_once() {
 fn a_region_and_a_slot_are_not_built_from_a_number_outside_the_library() {
     refused(
         "#entry\nstart() in 0 to 255:\n    span: dissolve(Region(address: 12345, length: 8))\n    0\n",
-        "source-check-privacy",
+        "private-name",
     );
     refused(
         "put(value Token) Full(Token): fill(Token, Empty(address: 12345), value)\n",
-        "source-check-privacy",
+        "private-name",
     );
     refused(
         "put(value Token) Full(Token): fill(Token, 12345, value)\n",
-        "source-check-type",
+        "type-mismatch",
     );
 }
 
@@ -215,15 +215,15 @@ fn a_region_and_a_slot_are_not_built_from_a_number_outside_the_library() {
 fn a_slot_is_filled_when_empty_and_emptied_when_full_at_its_own_type() {
     refused(
         "bad(slot Empty(Token)) Taken(Token): take(Token, slot)\n",
-        "source-check-type",
+        "type-mismatch",
     );
     refused(
         "bad(slot Full(Token), value Token) Full(Token): fill(Token, slot, value)\n",
-        "source-check-type",
+        "type-mismatch",
     );
     refused(
         "bad(slot Empty(Token)) Full(Wide): fill(Wide, slot, 5)\n",
-        "source-check-type",
+        "type-mismatch",
     );
 }
 
@@ -231,6 +231,6 @@ fn a_slot_is_filled_when_empty_and_emptied_when_full_at_its_own_type() {
 fn two_views_of_one_address_are_not_held_together() {
     refused(
         "#unrestricted\nCell is in 0 to 9\n\n#unchecked\nshared(address Address) in 0 to 9:\n    first: address as mut [Cell; 1]\n    second: address as mut [Cell; 1]\n    first.[0] :: 1\n    second.[0] :: 7\n    deref first.[0]\n",
-        "source-check-borrow-conflict",
+        "borrow-conflict",
     );
 }

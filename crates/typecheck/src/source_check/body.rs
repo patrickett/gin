@@ -946,26 +946,98 @@ const RECORD_NODES_MAX: usize = 1 << 16;
 /// deeply nested group must not turn a fail-closed recorder into a stack overflow.
 const RECORD_DEPTH_MAX: usize = 256;
 
+/// What is known of the body being recorded, for as long as that takes.
+#[derive(Default)]
+pub(super) struct Recording<'a> {
+    /// The result type of the function, which types its returned values.
+    pub result: Option<SourceType>,
+    /// Whether the body reaches an instruction.
+    pub effects: bool,
+    /// The `mut` parameters of the function, in order.
+    pub mutated: Vec<&'a str>,
+    /// The declared type of each of `mutated`.
+    pub output_types: Vec<SourceType>,
+    /// The node each of `mutated` holds where the body first returns.
+    pub outputs: Option<Vec<u32>>,
+    /// A later exit hands back other nodes than `outputs`.
+    pub outputs_differ: bool,
+    /// Every exit of the function's block returns a `Bundle` of its result and its `mut`
+    /// outputs; set when a first recording found `outputs_differ`.
+    pub bundle: bool,
+    /// The place a method call's receiver was written as, while that call is recorded.
+    pub receiver: Option<&'a Expression>,
+    /// Recording a statement followed only by a bare `return` of a unit function: a nested
+    /// block ending in a bare `return` there finishes as the function would, with nothing.
+    pub unit_tail: bool,
+    /// The arm blocks of a `when` that is a function's returned value: a `return` ending one is
+    /// that arm's value, not an early exit.
+    pub tail_blocks: Vec<SpanId>,
+    /// The values a choice may end in where a borrow is declared: each is lent, recorded as
+    /// the address of the place it names (`record_lent`).
+    pub lent: Vec<SpanId>,
+    /// The locals declared a borrow of a local or a field path of one, by name and the node
+    /// they were bound to: each is that place, read where it is and written there.
+    pub aliases: Vec<(&'a str, u32, &'a Expression)>,
+    pub lent_places: Lent,
+    /// The first construct that could not be placed.
+    pub decline: Option<BodyDecline>,
+    /// The statement being recorded, for a decline no expression explains.
+    pub at: Option<SpanId>,
+    /// The calls folded into values.
+    pub folds: Vec<CheckedSourceCallee>,
+    /// How each choice was last recorded (`choices`).
+    pub plans: std::collections::HashMap<(SpanId, usize), ChoicePlan>,
+}
+
+/// What a body lends the place of. A recording that finds more is made again with it.
+#[derive(Default, Clone, PartialEq, Eq)]
+pub(super) struct Lent {
+    /// The locals that a field declared `mut` is lent: each is kept in memory from where it is
+    /// bound, so that the field holds its address.
+    pub cells: BTreeSet<String>,
+    /// The `mut` parameters, by position, that the body hands on the place of.
+    pub addressed: BTreeSet<u32>,
+}
+
+/// A body, with the parameters it takes the address of.
+pub(super) struct RecordedBody {
+    pub body: CheckedSourceBody,
+    pub addressed: BTreeSet<u32>,
+}
+
+/// What came of recording a body: the body, or why there is none.
+pub(super) struct Recorded {
+    pub body: Option<RecordedBody>,
+    pub decline: Option<BodyDecline>,
+    pub at: Option<SpanId>,
+    pub folds: Vec<CheckedSourceCallee>,
+}
+
 impl<'a> Checker<'a> {
-    /// Record the executable body for the real world. Returns `None` when any
-    /// construct is not yet representable, so lowering fails closed.
+    /// Record the executable body for the real world, whose result is of type `result`. It has
+    /// no body when any construct is not yet representable, so lowering fails closed.
     pub(super) fn record_body(
         &mut self,
         binding: &'a Binding,
         parameter_count: usize,
-    ) -> Option<CheckedSourceBody> {
-        self.recording_cells.clear();
-        self.recording_addressed.clear();
+        result: Option<SourceType>,
+    ) -> Recorded {
         let conversions = self.conversion_mark();
+        let mut lent = Lent::default();
         loop {
-            let placed =
-                |checker: &Self| checker.recording_cells.len() + checker.recording_addressed.len();
-            let before = placed(self);
-            let recorded = self.record_body_exits(binding, parameter_count);
-            if recorded.is_some() || placed(self) == before {
-                return recorded;
+            let body = self.record_body_exits(binding, parameter_count, result, &lent);
+            let done = std::mem::take(&mut self.recording);
+            if body.is_some() || done.lent_places == lent {
+                let addressed = done.lent_places.addressed;
+                return Recorded {
+                    body: body.map(|body| RecordedBody { body, addressed }),
+                    decline: done.decline,
+                    at: done.at,
+                    folds: done.folds,
+                };
             }
             // The place of a local is lent: it has one from where the local is bound.
+            lent = done.lent_places;
             self.rewind_conversions(conversions);
         }
     }
@@ -974,22 +1046,31 @@ impl<'a> Checker<'a> {
         &mut self,
         binding: &'a Binding,
         parameter_count: usize,
+        result: Option<SourceType>,
+        lent: &Lent,
     ) -> Option<CheckedSourceBody> {
-        self.recording_bundle = false;
-        self.recording_outputs_differ = false;
         let conversions = self.conversion_mark();
+        self.recording = Recording {
+            result,
+            lent_places: lent.clone(),
+            ..Recording::default()
+        };
         let first = self.record_body_once(binding, parameter_count);
-        if first.is_some() || !self.recording_outputs_differ {
+        if first.is_some() || !self.recording.outputs_differ {
             return first;
         }
         // Exits that hand back different `mut` values: each exit returns its own bundle.
-        let decline = self.recording_decline.take();
         self.rewind_conversions(conversions);
-        self.recording_bundle = true;
+        let before = std::mem::take(&mut self.recording);
+        self.recording = Recording {
+            result,
+            bundle: true,
+            lent_places: before.lent_places,
+            ..Recording::default()
+        };
         let second = self.record_body_once(binding, parameter_count);
-        self.recording_bundle = false;
-        if second.is_none() && self.recording_decline.is_none() {
-            self.recording_decline = decline;
+        if second.is_none() && self.recording.decline.is_none() {
+            self.recording.decline = before.decline;
         }
         second
     }
@@ -1007,16 +1088,7 @@ impl<'a> Checker<'a> {
         };
         let mut expressions = Vec::new();
         let mut scope = Scope::default();
-        self.recording_effects = false;
-        self.recording_decline = None;
-        self.recording_at = None;
-        self.recording_folds.clear();
-        self.recording_plans.clear();
-        self.recording_aliases.clear();
         let mut mutated = Vec::new();
-        self.recording_mutated.clear();
-        self.recording_output_types.clear();
-        self.recording_outputs = None;
         // A `mut` integer parameter is a local of the body that starts as the argument: the
         // caller gets back the value it holds where the body returns. The leading roles of a
         // method of a generic type are its type parameters: they are no values and have no name.
@@ -1071,7 +1143,7 @@ impl<'a> Checker<'a> {
                 ty,
                 CheckedSourceBodyKind::Parameter { index: at as u32 },
             );
-            if self.recording_addressed.contains(&(at as u32)) {
+            if self.recording.lent_places.addressed.contains(&(at as u32)) {
                 let span = binding.name.span_id;
                 expressions[node as usize].ty = self.slice_type(ty).ok()?;
                 let index = push_integer(&mut expressions, span, I256::ZERO);
@@ -1084,16 +1156,16 @@ impl<'a> Checker<'a> {
             }
             let node = self.kept_local(name, node, &mut expressions)?;
             scope.push((name, node));
-            self.recording_mutated.push(name);
+            self.recording.mutated.push(name);
             mutated.push(at as u32);
-            self.recording_output_types.push(ty);
+            self.recording.output_types.push(ty);
         }
         let block = matches!(written.value, Expr::Block(_));
-        let root = if !block && !self.recording_mutated.is_empty() {
+        let root = if !block && !self.recording.mutated.is_empty() {
             // A value written straight as the body also hands back the `mut` parameters.
             self.record_only_exit(written, parameter_count, &mut expressions, &mut scope)?
         } else {
-            let root = match self.recording_result {
+            let root = match self.recording.result {
                 Some(result)
                     if self.proof.result_borrow.is_some()
                         && !matches!(result, SourceType::Array { .. })
@@ -1104,26 +1176,26 @@ impl<'a> Checker<'a> {
                 _ => self.record_expr(written, parameter_count, 0, &mut expressions, &mut scope)?,
             };
             // A value written straight as the body is returned, so it converts like a return.
-            match self.recording_result {
+            match self.recording.result {
                 Some(result) if !block => {
                     self.record_result(written, root, result, &mut expressions, &scope)?
                 }
                 _ => root,
             }
         };
-        let outputs = match self.recording_outputs.take() {
+        let outputs = match self.recording.outputs.take() {
             Some(outputs) => outputs,
             // A body that never returns has nothing to hand back.
-            None if self.recording_mutated.is_empty() => Vec::new(),
+            None if self.recording.mutated.is_empty() => Vec::new(),
             None => return None,
         };
-        let (root, outputs) = if self.recording_bundle {
+        let (root, outputs) = if self.recording.bundle {
             self.unbundle_root(root, &mut expressions)?
         } else {
             (root, outputs)
         };
         Some(CheckedSourceBody {
-            effects: self.recording_effects,
+            effects: self.recording.effects,
             expressions,
             root,
             outputs,
@@ -1143,19 +1215,20 @@ impl<'a> Checker<'a> {
         scope: &mut Scope<'a>,
     ) -> Option<u32> {
         if let Some(at) = self
-            .recording_lent
+            .recording
+            .lent
             .iter()
             .position(|lent| *lent == expression.span_id)
         {
-            self.recording_lent.swap_remove(at);
+            self.recording.lent.swap_remove(at);
             let recorded = self.record_expr(expression, parameter_count, depth, arena, scope);
-            self.recording_lent.push(expression.span_id);
+            self.recording.lent.push(expression.span_id);
             return self.lent_address(expression, recorded?, arena, scope);
         }
         let recorded = self.record_expr_inner(expression, parameter_count, depth, arena, scope);
-        if recorded.is_none() && self.recording_decline.is_none() {
+        if recorded.is_none() && self.recording.decline.is_none() {
             let (kind, construct) = describe_construct(expression);
-            self.recording_decline = Some(self.decline_of(kind, construct, expression.span_id));
+            self.recording.decline = Some(self.decline_of(kind, construct, expression.span_id));
         }
         recorded
     }
@@ -1806,10 +1879,10 @@ impl<'a> Checker<'a> {
         if chosen.is_empty() {
             return self.record_expr(written, parameter_count, depth, arena, scope);
         }
-        let kept = self.recording_lent.len();
-        self.recording_lent.extend(chosen);
+        let kept = self.recording.lent.len();
+        self.recording.lent.extend(chosen);
         let recorded = self.record_expr(written, parameter_count, depth, arena, scope);
-        self.recording_lent.truncate(kept);
+        self.recording.lent.truncate(kept);
         let node = recorded?;
         let SourceType::Array { id } = arena[node as usize].ty else {
             return None;
@@ -2223,7 +2296,7 @@ impl<'a> Checker<'a> {
             }
             let (function, interface, receiver) =
                 self.recorded_method(base, &name.value, parameter_count, depth, arena, scope)?;
-            self.recording_receiver = receiver.map(|_| &**base);
+            self.recording.receiver = receiver.map(|_| &**base);
             let recorded = self.record_invocation(
                 expression,
                 (function, interface),
@@ -2234,7 +2307,7 @@ impl<'a> Checker<'a> {
                 arena,
                 scope,
             );
-            self.recording_receiver = None;
+            self.recording.receiver = None;
             return recorded;
         }
         if let Expr::Case { name, .. } = &callee.value {
@@ -2343,7 +2416,7 @@ impl<'a> Checker<'a> {
             // A hop that computes (`self.inner.reading`, a method of the type given) is a call.
             arena.truncate(mark);
         }
-        self.recording_receiver = receiver.map(|_| &**base);
+        self.recording.receiver = receiver.map(|_| &**base);
         let recorded = self.record_invocation(
             expression,
             (function, interface),
@@ -2354,7 +2427,7 @@ impl<'a> Checker<'a> {
             arena,
             scope,
         );
-        self.recording_receiver = None;
+        self.recording.receiver = None;
         recorded
     }
 
@@ -2579,7 +2652,7 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
     ) -> Option<u32> {
-        let receiver_place = self.recording_receiver.take();
+        let receiver_place = self.recording.receiver.take();
         // `Range(domain of Self).min()`: a function that is one bound of its type argument is the
         // number the checker knew at this call, whatever its instance would compute.
         if interface.bound_query.is_some()
@@ -2589,7 +2662,7 @@ impl<'a> Checker<'a> {
             return Some(push_integer(arena, expression.span_id, known.lower));
         }
         let effects = interface.body.as_ref().is_some_and(|body| body.effects);
-        self.recording_effects |= effects || interface.signature.code.is_some();
+        self.recording.effects |= effects || interface.signature.code.is_some();
         let values_only = interface
             .parameters
             .iter()
@@ -2606,7 +2679,7 @@ impl<'a> Checker<'a> {
         }
         if !values_only || !interface.signature.type_parameters.is_empty() {
             let shape = (receiver, arguments, parameter_count, depth);
-            self.recording_receiver = receiver_place;
+            self.recording.receiver = receiver_place;
             let recorded = self.record_generic_invocation(
                 expression,
                 (function, &interface),
@@ -2614,7 +2687,7 @@ impl<'a> Checker<'a> {
                 arena,
                 scope,
             );
-            self.recording_receiver = None;
+            self.recording.receiver = None;
             return recorded;
         }
         if arguments.len() + usize::from(receiver.is_some()) != interface.parameters.len() {
@@ -2663,7 +2736,7 @@ impl<'a> Checker<'a> {
             // Every input is known: the call is its value. The callee is remembered, since the
             // body no longer shows the dependency.
             if let Some(callee) = self.callee_ref(function) {
-                self.recording_folds.push(callee);
+                self.recording.folds.push(callee);
             }
             arena.truncate(start);
             return self.push_value(
@@ -2772,7 +2845,7 @@ impl<'a> Checker<'a> {
                 let index = u32::try_from(index).ok()?;
                 let kind = CheckedSourceBodyKind::CallOut { call, index };
                 let value = push(arena, span, ty, kind);
-                self.recording_effects = true;
+                self.recording.effects = true;
                 let kind = CheckedSourceBodyKind::Store {
                     pointer,
                     index: element,
@@ -3023,7 +3096,7 @@ impl<'a> Checker<'a> {
             },
         );
         let value = self.coerce(out, element, span, arena)?;
-        self.recording_effects = true;
+        self.recording.effects = true;
         push(
             arena,
             span,
@@ -4209,7 +4282,7 @@ impl<'a> Checker<'a> {
             }
             let value =
                 self.unpack_choice(&plan.changed, plan.lead, chosen?, scope, span, arena)?;
-            self.recording_plans.insert((span, 0), plan);
+            self.recording.plans.insert((span, 0), plan);
             return Some(value);
         }
         None
@@ -4647,7 +4720,8 @@ impl<'a> Checker<'a> {
         // is its number case.
         if ty.is_none()
             && let Some(result) = self
-                .recording_result
+                .recording
+                .result
                 .filter(|result| self.recorded_number_case(*result).is_some())
         {
             for index in 0..arms.len() {
@@ -4934,7 +5008,7 @@ impl<'a> Checker<'a> {
     /// Whether an arm has changed a `mut` parameter of the body (a call that lends it `mut`, or an
     /// assignment): the value graph selects only the arms' values, so the change would be lost.
     fn arm_changed_mut(&self, before: &Scope<'a>, after: &Scope<'a>) -> bool {
-        self.recording_mutated.iter().any(|name| {
+        self.recording.mutated.iter().any(|name| {
             let find = |scope: &Scope<'a>| {
                 scope
                     .iter()
@@ -4959,11 +5033,11 @@ impl<'a> Checker<'a> {
         // no way to say that, so such a block is not recorded. The block of an arm of the `when`
         // a function returns ends in its value: `return x` there is the arm's value.
         if depth > 0
-            && self.recording_mutated.is_empty()
+            && self.recording.mutated.is_empty()
             && let Some((last, rest)) = block.statements.split_last()
             && let Some(value) = (match &last.value {
                 Statement::Return(ret)
-                    if self.recording_tail_blocks.contains(&expression.span_id) =>
+                    if self.recording.tail_blocks.contains(&expression.span_id) =>
                 {
                     ret.value.as_ref()
                 }
@@ -5017,7 +5091,7 @@ impl<'a> Checker<'a> {
             // one ends with nothing, as the function would (`Failed(_) return`).
             let (last, rest) = block.statements.split_last()?;
             let bare = matches!(&last.value, Statement::Return(ret) if ret.value.is_none());
-            if !self.recording_unit_tail
+            if !self.recording.unit_tail
                 || !bare
                 || rest
                     .iter()
@@ -5103,7 +5177,7 @@ impl<'a> Checker<'a> {
             Some(value) if matches!(value.value, Expr::Hole) => push(
                 arena,
                 value.span_id,
-                self.recording_result?,
+                self.recording.result?,
                 CheckedSourceBodyKind::Hole,
             ),
             Some(value) => {
@@ -5112,11 +5186,11 @@ impl<'a> Checker<'a> {
                 {
                     for arm in &case.arms.value {
                         if matches!(arm.value.body.value, Expr::Block(_)) {
-                            self.recording_tail_blocks.push(arm.value.body.span_id);
+                            self.recording.tail_blocks.push(arm.value.body.span_id);
                         }
                     }
                 }
-                let node = match self.recording_result {
+                let node = match self.recording.result {
                     Some(result)
                         if self.proof.result_borrow.is_some()
                             && !matches!(result, SourceType::Array { .. }) =>
@@ -5125,7 +5199,7 @@ impl<'a> Checker<'a> {
                     }
                     _ => self.record_expr(value, parameter_count, depth + 1, arena, scope)?,
                 };
-                match self.recording_result {
+                match self.recording.result {
                     Some(result) => {
                         let node = self.record_result(value, node, result, arena, scope)?;
                         // A number the checker proved to fit the result, computed in a
@@ -5168,7 +5242,8 @@ impl<'a> Checker<'a> {
         let mut bundled = None;
         if depth == 0 {
             let outputs = self
-                .recording_mutated
+                .recording
+                .mutated
                 .iter()
                 .map(|name| {
                     scope
@@ -5178,17 +5253,17 @@ impl<'a> Checker<'a> {
                         .map(|(_, node)| reload_place(*node, span, arena))
                 })
                 .collect::<Option<Vec<_>>>()?;
-            if self.recording_bundle {
+            if self.recording.bundle {
                 // Each exit hands back its own outputs, beside its result.
                 bundled = Some(outputs.clone());
-                self.recording_outputs.get_or_insert_with(Vec::new);
+                self.recording.outputs.get_or_insert_with(Vec::new);
             } else {
-                match &self.recording_outputs {
-                    None => self.recording_outputs = Some(outputs),
+                match &self.recording.outputs {
+                    None => self.recording.outputs = Some(outputs),
                     // Another path out of the function hands back other values: the
                     // body is recorded again with an output bundle per exit.
                     Some(first) if *first != outputs => {
-                        self.recording_outputs_differ = true;
+                        self.recording.outputs_differ = true;
                         return None;
                     }
                     Some(_) => {}
@@ -5229,7 +5304,7 @@ impl<'a> Checker<'a> {
         statements: &mut Vec<u32>,
     ) -> Option<()> {
         for (index, statement) in block.iter().enumerate() {
-            self.recording_at = Some(statement.span_id);
+            self.recording.at = Some(statement.span_id);
             match &statement.value {
                 Statement::Return(_) | Statement::Expression(_)
                     if matches!(statement.value, Statement::Return(_))
@@ -5294,7 +5369,7 @@ impl<'a> Checker<'a> {
                             self.record_expr(place, parameter_count, depth + 1, arena, scope)?;
                         let name = local.name.value.as_str();
                         scope.push((name, node));
-                        self.recording_aliases.push((name, node, place));
+                        self.recording.aliases.push((name, node, place));
                         continue;
                     }
                     let mut node = if lent {
@@ -5377,12 +5452,12 @@ impl<'a> Checker<'a> {
                 Statement::Expression(value) => {
                     // Followed only by a bare `return` of a unit function: an arm may end in one.
                     let tail = depth == 0
-                        && matches!(self.recording_result, None | Some(SourceType::Unit))
+                        && matches!(self.recording.result, None | Some(SourceType::Unit))
                         && matches!(&block[index + 1..], [only] if matches!(&only.value, Statement::Return(ret) if ret.value.is_none()));
-                    let saved = std::mem::replace(&mut self.recording_unit_tail, tail);
+                    let saved = std::mem::replace(&mut self.recording.unit_tail, tail);
                     let recorded =
                         self.record_expr(value, parameter_count, depth + 1, arena, scope);
-                    self.recording_unit_tail = saved;
+                    self.recording.unit_tail = saved;
                     recorded?;
                     // What follows a loop is a part of its own: a loop that returns skips it.
                     if depth == 0 && Self::exit_state(scope).is_some() {
@@ -5434,7 +5509,7 @@ impl<'a> Checker<'a> {
                         arena.len(),
                         scope.clone(),
                         self.conversion_mark(),
-                        self.recording_folds.len(),
+                        self.recording.folds.len(),
                     );
                     if self
                         .record_join(when, parameter_count, depth, arena, scope)
@@ -5443,7 +5518,7 @@ impl<'a> Checker<'a> {
                         arena.truncate(saved.0);
                         *scope = saved.1;
                         self.rewind_conversions(saved.2);
-                        self.recording_folds.truncate(saved.3);
+                        self.recording.folds.truncate(saved.3);
                         self.record_effect_when(when, 0, parameter_count, depth, arena, scope)?;
                     }
                 }
@@ -5872,7 +5947,8 @@ impl<'a> Checker<'a> {
             .or_else(|| self.sum_of(arena, branches()))
             .or_else(|| self.sum_of_generic(arena, branches()))
             .or_else(|| {
-                self.recording_result
+                self.recording
+                    .result
                     .filter(|ty| matches!(ty, SourceType::Sum { .. }))
             })?;
         // A number in an arm of a union that holds numbers is its number case.
@@ -6142,21 +6218,21 @@ impl<'a> Checker<'a> {
     ) -> Option<u32> {
         let mut parts = Vec::with_capacity(outputs.len() + 1);
         // Every exit's bundle has one type, so a number takes the range the function declares.
-        parts.push(match (arena[value as usize].ty, self.recording_result) {
+        parts.push(match (arena[value as usize].ty, self.recording.result) {
             (SourceType::Integer { .. }, Some(result @ SourceType::Integer { .. })) => {
                 self.widened_to(value, result, span, arena)?
             }
             _ => value,
         });
         for (index, output) in outputs.iter().enumerate() {
-            let declared = *self.recording_output_types.get(index)?;
+            let declared = *self.recording.output_types.get(index)?;
             parts.push(self.widened_to(*output, declared, span, arena)?);
         }
         // An exit that returns one variant of a sum result holds the sum, so every exit's
         // bundle has one type (lowering puts the member in the sum's shape).
         let mut types: Vec<SourceType> =
             parts.iter().map(|part| arena[*part as usize].ty).collect();
-        if let Some(result @ SourceType::Sum { id }) = self.recording_result
+        if let Some(result @ SourceType::Sum { id }) = self.recording.result
             && types[0] != result
             && self.sum_variants(id).ok()?.contains(&types[0])
         {
@@ -6192,7 +6268,7 @@ impl<'a> Checker<'a> {
             return None;
         };
         let types = self.module.instances.get(id as usize)?.arguments.clone();
-        if types.len() != self.recording_mutated.len() + 1 {
+        if types.len() != self.recording.mutated.len() + 1 {
             return None;
         }
         let span = arena[root as usize].span;
@@ -6242,7 +6318,7 @@ impl<'a> Checker<'a> {
         if Self::exit_state(scope).is_some() {
             return None;
         }
-        let result = self.recording_result?;
+        let result = self.recording.result?;
         let flag = SourceType::Integer {
             lower: I256::ZERO,
             upper: I256::ONE,
@@ -6391,7 +6467,7 @@ impl<'a> Checker<'a> {
         let (done_at, ret_at) = Self::exit_state(scope)?;
         let kept = scope.len();
         let start = arena.len();
-        let saved = (self.conversion_mark(), self.recording_folds.len());
+        let saved = (self.conversion_mark(), self.recording.folds.len());
         // Which locals the arms change is known once they are recorded; the `then` bundle must
         // come before the `else` arm, so with any changed they are recorded again knowing it.
         let mut changed: Vec<usize> = Vec::new();
@@ -6438,7 +6514,7 @@ impl<'a> Checker<'a> {
                 }
                 arena.truncate(start);
                 self.rewind_conversions(saved.0);
-                self.recording_folds.truncate(saved.1);
+                self.recording.folds.truncate(saved.1);
                 changed = found;
                 continue;
             }
@@ -6665,8 +6741,8 @@ impl<'a> Checker<'a> {
         self.recorded_arm((condition, 0, Part::Else), before);
         // The two exits must hand back the same `mut` values: one value graph has one set of
         // outputs, so a body that mutates on one path only is declined, never lowered wrongly.
-        if !self.recording_bundle && self.arm_changed_mut(&then_scope, &inside) {
-            self.recording_outputs_differ = true;
+        if !self.recording.bundle && self.arm_changed_mut(&then_scope, &inside) {
+            self.recording.outputs_differ = true;
             return None;
         }
         let region = SelectRegion {
@@ -6878,7 +6954,7 @@ impl<'a> Checker<'a> {
             return Some(());
         }
         let start = arena.len();
-        let saved = (self.conversion_mark(), self.recording_folds.len());
+        let saved = (self.conversion_mark(), self.recording.folds.len());
         // As in `record_effect_when`: recorded again once what the arms change is known.
         let mut changed: Vec<usize> = Vec::new();
         for pass in 0..2 {
@@ -6915,7 +6991,7 @@ impl<'a> Checker<'a> {
                 }
                 arena.truncate(start);
                 self.rewind_conversions(saved.0);
-                self.recording_folds.truncate(saved.1);
+                self.recording.folds.truncate(saved.1);
                 changed = found;
                 continue;
             }
@@ -6959,7 +7035,7 @@ impl<'a> Checker<'a> {
         let condition = when.condition.span_id;
         let kept = scope.len();
         let start = arena.len();
-        let saved = (self.conversion_mark(), self.recording_folds.len());
+        let saved = (self.conversion_mark(), self.recording.folds.len());
         // Which locals the arms change is known once they are recorded; the `then` bundle must
         // come before the `else` arm, so with any changed they are recorded again knowing it.
         let mut changed: Vec<usize> = Vec::new();
@@ -7045,7 +7121,7 @@ impl<'a> Checker<'a> {
                 }
                 arena.truncate(start);
                 self.rewind_conversions(saved.0);
-                self.recording_folds.truncate(saved.1);
+                self.recording.folds.truncate(saved.1);
                 changed = found;
                 continue;
             }
@@ -7233,6 +7309,10 @@ impl<'a> Checker<'a> {
             CheckedSourceBodyKind::Construct { schema, .. } => Some(*schema as usize),
             _ => None,
         };
+        // A subject known to be another member never takes the guard.
+        if known.is_some_and(|member| member != schema) {
+            return self.record_branch(rest, parameter_count, depth, arena, scope);
+        }
         // The rest of the body is the other path: it sees the locals as they were before the
         // member's arm, never what the arm changed.
         let before = scope.clone();
@@ -7326,9 +7406,6 @@ impl<'a> Checker<'a> {
             scope.set_node(position, old);
         }
         let else_branch = else_branch?;
-        if known.is_some() {
-            return Some(else_branch);
-        }
         let (cases, named) = self.split_members(subject_ty, schema, Some(pattern), &members)?;
         let arms: Vec<CheckedSourceMatchArm> = cases
             .into_iter()
@@ -7348,7 +7425,8 @@ impl<'a> Checker<'a> {
             .or_else(|| self.sum_of_generic(arena, bodies()))
             // The function's own result sum (`text String(alloc) .. or ListFailure(alloc)`).
             .or_else(|| {
-                self.recording_result
+                self.recording
+                    .result
                     .filter(|ty| matches!(ty, SourceType::Sum { .. }))
             })?;
         Some(push(
@@ -7416,7 +7494,7 @@ impl<'a> Checker<'a> {
             let value =
                 self.record_expr(&assign.value, parameter_count, depth + 1, arena, scope)?;
             let value = self.coerce(value, element, assign.value.span_id, arena)?;
-            self.recording_effects = true;
+            self.recording.effects = true;
             if matches!(element, SourceType::Array { .. }) {
                 // A whole row: each of its elements in turn.
                 let span = assign.place.span_id;
@@ -7503,7 +7581,8 @@ impl<'a> Checker<'a> {
     /// The local a borrow declared of a named place stands for: the place, when `name` is one.
     fn recorded_alias(&self, name: &str, scope: &Scope<'a>) -> Option<&'a Expression> {
         let (_, node) = scope.iter().rev().find(|(local, _)| *local == name)?;
-        self.recording_aliases
+        self.recording
+            .aliases
             .iter()
             .rev()
             .find(|(alias, at, _)| *alias == name && at == node)
@@ -7518,7 +7597,7 @@ impl<'a> Checker<'a> {
         scope: &Scope<'a>,
     ) -> Option<(&'a str, Vec<&'a Name>)> {
         let (mut root, mut path) = assign::split_place(place)?;
-        for _ in 0..=self.recording_aliases.len() {
+        for _ in 0..=self.recording.aliases.len() {
             let Some(aliased) = self.recorded_alias(root, scope) else {
                 return Some((root, path));
             };
@@ -7538,10 +7617,12 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
     ) -> Option<u32> {
         let CheckedSourceBodyExpr { span, ty, .. } = arena[node as usize];
-        if !self.recording_cells.contains(name) || matches!(ty, SourceType::Array { .. }) {
+        if !self.recording.lent_places.cells.contains(name)
+            || matches!(ty, SourceType::Array { .. })
+        {
             return Some(node);
         }
-        self.recording_effects = true;
+        self.recording.effects = true;
         let head = CheckedSourceInstanceHead::Array { extent: 1 };
         let cell = self.intern_instance(head, vec![ty]).ok()?;
         let elements = vec![node];
@@ -7593,10 +7674,10 @@ impl<'a> Checker<'a> {
         let Some((kind, whole)) = address(place, arena) else {
             match self.outliving_parameter(root) {
                 Some(parameter) => {
-                    self.recording_addressed.insert(parameter);
+                    self.recording.lent_places.addressed.insert(parameter);
                 }
                 None => {
-                    self.recording_cells.insert(root.to_owned());
+                    self.recording.lent_places.cells.insert(root.to_owned());
                 }
             }
             return None;
@@ -7632,7 +7713,7 @@ impl<'a> Checker<'a> {
     /// Whether `name` is a `mut` parameter given as the address of its place.
     fn is_addressed(&self, name: &str) -> bool {
         self.outliving_parameter(name)
-            .is_some_and(|parameter| self.recording_addressed.contains(&parameter))
+            .is_some_and(|parameter| self.recording.lent_places.addressed.contains(&parameter))
     }
 
     /// The position of the `mut` parameter `name`, when its place may be held once the function
@@ -7652,7 +7733,7 @@ impl<'a> Checker<'a> {
             .map(|(at, (_, (name, value)))| (at as u32, *name, value.ty))
             .collect();
         let (at, ..) = *lent.iter().find(|(_, other, _)| *other == name)?;
-        let holders = lent.iter().map(|(.., ty)| *ty).chain(self.recording_result);
+        let holders = lent.iter().map(|(.., ty)| *ty).chain(self.recording.result);
         let result = self.proof.result_borrow.is_some();
         (result || holders.into_iter().any(|ty| self.keeps_address(ty, 0))).then_some(at)
     }
@@ -7781,7 +7862,7 @@ impl<'a> Checker<'a> {
             let current = reload_place(place, span, arena);
             self.replace_field(current, &path[passed..], value, span, arena)?
         };
-        self.recording_effects = true;
+        self.recording.effects = true;
         let kind = CheckedSourceBodyKind::Store {
             pointer,
             index,
@@ -7802,7 +7883,7 @@ impl<'a> Checker<'a> {
     ) {
         let old = scope[position].1;
         if let CheckedSourceBodyKind::ElementBorrow { pointer, index } = arena[old as usize].kind {
-            self.recording_effects = true;
+            self.recording.effects = true;
             push(
                 arena,
                 span,
@@ -8033,7 +8114,7 @@ impl<'a> Checker<'a> {
         // those standing for the value carried in.
         let outer = scope.clone();
         let mark = arena.len();
-        let saved = (self.conversion_mark(), self.recording_effects);
+        let saved = (self.conversion_mark(), self.recording.effects);
         let counter = push(
             arena,
             binder.span_id,
@@ -8057,7 +8138,7 @@ impl<'a> Checker<'a> {
         arena.truncate(mark);
         *scope = outer.clone();
         self.rewind_conversions(saved.0);
-        self.recording_effects = saved.1;
+        self.recording.effects = saved.1;
         probed?;
 
         let body_start = arena.len();
@@ -8255,13 +8336,13 @@ impl<'a> Checker<'a> {
         // standing for the value carried in.
         let outer = scope.clone();
         let mark = arena.len();
-        let saved = (self.conversion_mark(), self.recording_effects);
+        let saved = (self.conversion_mark(), self.recording.effects);
         let probed = pass(self, arena, scope);
         let changed = choices::differing(outer.len(), &outer, scope);
         arena.truncate(mark);
         *scope = outer.clone();
         self.rewind_conversions(saved.0);
-        self.recording_effects = saved.1;
+        self.recording.effects = saved.1;
         probed?;
 
         let body_start = arena.len();
@@ -8440,7 +8521,7 @@ impl<'a> Checker<'a> {
             upper: None,
         };
         let start = arena.len();
-        let saved = (self.conversion_mark(), self.recording_folds.len());
+        let saved = (self.conversion_mark(), self.recording.folds.len());
         let mut changed: Vec<usize> = Vec::new();
         for pass in 0..2 {
             let then_start = arena.len() as u32;
@@ -8456,7 +8537,7 @@ impl<'a> Checker<'a> {
                 }
                 arena.truncate(start);
                 self.rewind_conversions(saved.0);
-                self.recording_folds.truncate(saved.1);
+                self.recording.folds.truncate(saved.1);
                 changed = found;
                 continue;
             }
@@ -8618,7 +8699,7 @@ impl<'a> Checker<'a> {
         if let Some(position) = scope.position(name) {
             // A borrowed element local keeps its place, not a snapshot. Reload on every
             // read, including after calls or writes through that borrow.
-            let owned = self.recording_cells.contains(name) || self.is_addressed(name);
+            let owned = self.recording.lent_places.cells.contains(name) || self.is_addressed(name);
             let node = reload_place(scope[position].1, span, arena);
             if owned {
                 read_place(node, arena);

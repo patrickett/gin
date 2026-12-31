@@ -44,7 +44,7 @@ impl<'a> Checker<'a> {
                 None => {
                     self.interface_definition()?;
                     if layout.schema.parameters.len() > self.parameters_max as usize {
-                        return Err(SourceCheckError::Budget);
+                        return Err(Flaw::unexplained(SourceCheckError::Budget));
                     }
                     let index = self.module.layouts.len();
                     self.module.layouts.push(layout.clone());
@@ -93,7 +93,7 @@ impl<'a> Checker<'a> {
             }
             self.interface_definition()?;
             if function.parameters.len() > self.parameters_max as usize {
-                return Err(SourceCheckError::Budget);
+                return Err(Flaw::unexplained(SourceCheckError::Budget));
             }
             let mut function = function.clone();
             remap_function(&mut function, &instances, Some(&types));
@@ -115,7 +115,7 @@ impl<'a> Checker<'a> {
     fn interface_definition(&self) -> Result<()> {
         if self.module.layouts.len() + self.module.functions.len() >= self.definitions_max as usize
         {
-            return Err(SourceCheckError::Budget);
+            return Err(Flaw::unexplained(SourceCheckError::Budget));
         }
         Ok(())
     }
@@ -194,7 +194,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             self.import_qualified(dependency, &remaps[slot])
-                .map_err(SourceCheckFailure::from)?;
+                .map_err(|flaw| self.unplaced(flaw))?;
         }
         Ok(())
     }
@@ -273,7 +273,8 @@ impl<'a> Checker<'a> {
         let mut done: Vec<&str> = Vec::new();
         for written in through {
             let (path, own) = (written.path.as_str(), written.name.as_str());
-            self.charge(done.len() + path.len() + 1)?;
+            self.charge(done.len() + path.len() + 1)
+                .map_err(|flaw| self.unplaced(flaw))?;
             if done.contains(&path) {
                 continue;
             }
@@ -319,13 +320,19 @@ impl<'a> Checker<'a> {
                 self.module.type_names.len()
                     + self.module.function_names.len()
                     + self.module.aliases.len(),
-            )?;
+            )
+            .map_err(|flaw| self.unplaced(flaw))?;
             let constant = self.module.constants.name_through_file(path, own);
             let found =
                 !types.is_empty() || !functions.is_empty() || !aliases.is_empty() || constant;
             if !found {
-                let error = SourceCheckError::UnknownName;
-                return Err(self.failure(error, span));
+                let flaw = self.miswritten(
+                    SourceCheckError::UnknownName,
+                    SourceCheckCode::UnknownName,
+                    format!("`{path}` names nothing declared in that file"),
+                    "check the name, or declare it in that file",
+                );
+                return Err(self.failure(flaw, span));
             }
             self.module
                 .type_names
@@ -349,19 +356,34 @@ impl<'a> Checker<'a> {
     ) -> Result<()> {
         let (Some(path), Some(fields)) = (&import.path, import.fields) else {
             let detail = "only a module path, like `core.memory`, comes before `use`".to_owned();
-            return Err(self.explain(SourceCheckError::Unsupported, detail));
+            return Err(self.explain(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::InvalidImport,
+                detail,
+                explain::Support::Fix("write it as `core.memory use Name`".to_owned()),
+            ));
         };
         self.charge(fields.binders.value.len())?;
         if import.is_self() {
             let detail = format!(
                 "a file of this module is named by its path, `{module}.file use Name`, not by `self`"
             );
-            return Err(self.explain(SourceCheckError::Unsupported, detail));
+            return Err(self.explain(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::InvalidImport,
+                detail,
+                explain::Support::Fix(format!("write `{module}.file use Name`")),
+            ));
         }
         if import.sibling(module, own).is_some() {
             if fields.selectors.iter().any(Option::is_some) {
                 let detail = "a name of this module is not renamed".to_owned();
-                return Err(self.explain(SourceCheckError::Unsupported, detail));
+                return Err(self.explain(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::InvalidImport,
+                    detail,
+                    explain::Support::Fix("import it under its own name".to_owned()),
+                ));
             }
             return Ok(());
         }
@@ -370,7 +392,16 @@ impl<'a> Checker<'a> {
         let index = dependencies
             .iter()
             .position(|dependency| dependency.name == module)
-            .ok_or(SourceCheckError::UnknownName)?;
+            .ok_or_else(|| {
+                self.explain(
+                    SourceCheckError::UnknownName,
+                    SourceCheckCode::UnknownModule,
+                    format!("there is no module `{module}` to import from"),
+                    explain::Support::Fix(
+                        "check the name, or add the package that has it".to_owned(),
+                    ),
+                )
+            })?;
         self.import_members(
             import.span,
             fields,
@@ -410,7 +441,12 @@ impl<'a> Checker<'a> {
             if dependency.traits.iter().any(|t| t.name == field) {
                 if name != field {
                     let detail = format!("the trait `{field}` keeps its name");
-                    return Err(self.explain(SourceCheckError::Unsupported, detail));
+                    return Err(self.explain(
+                        SourceCheckError::Unsupported,
+                        SourceCheckCode::InvalidImport,
+                        detail,
+                        explain::Support::Fix("import it without another name".to_owned()),
+                    ));
                 }
                 continue;
             }

@@ -382,7 +382,11 @@ pub(crate) fn derive(checked: &Checked, name: &str) -> Json {
 
 pub fn message_flaw(message: &str) -> Flaw {
     let text: std::sync::Arc<str> = std::sync::Arc::from("");
-    let d = diagnostic::Diagnostic::new(diagnostic::code::SourceCheckCode::Malformed, message);
+    let d = diagnostic::Diagnostic::new(
+        diagnostic::code::SourceCheckCode::MalformedCode,
+        message,
+        diagnostic::Support::Missing,
+    );
     crate::flaw::from_diagnostic("parse", &d, "<submission>", &text, &[])
 }
 
@@ -463,7 +467,10 @@ fn synthesize_inner(
         Err(flaws) => flaws,
     };
     // Only a type mismatch says the result is not an integer; any other flaw is the answer.
-    if first_flaws.iter().any(|f| f.code != "source-check-type") {
+    if first_flaws
+        .iter()
+        .any(|f| f.kind != Some(typecheck::SourceCheckError::Type))
+    {
         return Err(first_flaws);
     }
     let names: Vec<String> = {

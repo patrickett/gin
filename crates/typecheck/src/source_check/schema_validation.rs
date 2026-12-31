@@ -36,7 +36,8 @@ impl<'a> Checker<'a> {
         // Repeated field validation is intentional: its errors and work are part
         // of the existing checker contract, not an optimization in this refactor.
         let schemas = self.resolve_source_schemas()?;
-        self.charge(schemas.len())?;
+        self.charge(schemas.len())
+            .map_err(|flaw| self.unplaced(flaw))?;
         let mut validated = Vec::new();
         for (index, schema) in schemas.into_iter().enumerate() {
             let entry = self
@@ -66,8 +67,9 @@ impl<'a> Checker<'a> {
         self.claim_schema = Some(index);
         let compiled = (|| -> Result<()> {
             for (slot, field) in fields.iter().enumerate() {
+                let annotation = self.field_annotation(field)?;
                 self.compile_constraints(
-                    field.annotation.as_ref().ok_or(SourceCheckError::Type)?,
+                    annotation,
                     &contracts::Term::Slot(slot),
                     &names,
                     &mut constraints,
@@ -90,7 +92,8 @@ impl<'a> Checker<'a> {
     fn resolve_source_schemas(
         &mut self,
     ) -> diagnostics::DiagnosticResult<Vec<CheckedSourceAggregate>> {
-        self.charge(self.module.schemas.len())?;
+        self.charge(self.module.schemas.len())
+            .map_err(|flaw| self.unplaced(flaw))?;
         let mut output = Vec::new();
         for schema in 0..self.module.schemas.len() {
             let entry = self
@@ -130,11 +133,9 @@ impl<'a> Checker<'a> {
             .collect();
         for field in written {
             self.validate_field(field)?;
-            let (ty, borrow, length) = self.resolve_field_annotation(
-                field.annotation.as_ref().ok_or(SourceCheckError::Type)?,
-                &scope,
-                &siblings,
-            )?;
+            let annotation = self.field_annotation(field)?;
+            let (ty, borrow, length) =
+                self.resolve_field_annotation(annotation, &scope, &siblings)?;
             self.charge(field.name.value.len() + 1)?;
             fields.push(CheckedSourceField {
                 name: field.name.value.clone(),
@@ -184,7 +185,7 @@ impl<'a> Checker<'a> {
                 TypeMember::Binding(field) => field,
                 // A provision names a trait; its members are declared as methods.
                 TypeMember::Provision(_) | TypeMember::ProvisionApplied(_) => continue,
-                TypeMember::Error => return Err(SourceCheckError::Malformed),
+                TypeMember::Error => return Err(Flaw::unexplained(SourceCheckError::Malformed)),
             };
             if diagnostics::is_method(field) {
                 continue;
@@ -193,7 +194,13 @@ impl<'a> Checker<'a> {
             let name = self.name(&field.name)?;
             self.charge_product(fields.len(), name.len() + 1)?;
             if fields.iter().any(|other| other.name.value == name) {
-                return Err(SourceCheckError::Duplicate);
+                return Err(self.declared_twice(
+                    &field.name,
+                    fields
+                        .iter()
+                        .find(|other| other.name.value == name)
+                        .map(|other| other.name.span_id),
+                ));
             }
             fields.push(field);
         }
@@ -207,10 +214,28 @@ impl<'a> Checker<'a> {
             || field.result_binder.is_some()
             || field.contract.is_some()
         {
-            return Err(SourceCheckError::Unsupported);
+            {
+                let detail = "a field is a name and a type".to_owned();
+                let support = explain::Support::Fix("remove what follows the type".to_owned());
+                return Err(self.explain(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::InvalidField,
+                    detail,
+                    support,
+                ));
+            }
         }
         if !field.attributes.is_empty() {
-            return Err(SourceCheckError::Unsupported);
+            {
+                let detail = "a field takes no attribute".to_owned();
+                let support = explain::Support::Fix("remove the attribute".to_owned());
+                return Err(self.explain(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::MisplacedAttribute,
+                    detail,
+                    support,
+                ));
+            }
         }
         Ok(())
     }

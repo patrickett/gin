@@ -35,8 +35,8 @@ fn numeric_syntax_is_not_rejected_by_backend_ranges_or_float_scratch_limits() {
 #[test]
 fn malformed_spelling_becomes_a_bounded_diagnostic_in_the_parser_adapter() {
     for (spelling, code, expected) in [
-        ("1__2", "lex-invalid-integer", LiteralKind::Integer),
-        ("1.2_", "lex-invalid-float", LiteralKind::Float),
+        ("1__2", "invalid-whole-number", LiteralKind::Integer),
+        ("1.2_", "invalid-decimal-number", LiteralKind::Float),
     ] {
         let source = format!("value := {spelling}\nnext := 2\n");
         let output = parser::parse(&source).unwrap();
@@ -68,7 +68,7 @@ fn unterminated_string_preserves_its_binding_under_a_single_diagnostic_budget() 
     let output = parser::parse_with_options(source, options)
         .expect("one malformed literal consumes one diagnostic");
     assert_eq!(output.diagnostics.len(), 1);
-    assert_eq!(output.diagnostics[0].code.slug(), "lex-unclosed-string");
+    assert_eq!(output.diagnostics[0].code.slug(), "unclosed-text");
     assert_eq!(output.diagnostics[0].span.to_range(), 5..9);
     assert_eq!(output.file.items.len(), 2);
     let Item::Binding(binding) = &output.file.items[0].value else {
@@ -94,7 +94,7 @@ fn unterminated_string_preserves_its_binding_under_a_single_diagnostic_budget() 
     assert!(output.into_result().is_err());
     let diagnostics = parser::parse_strict(source).unwrap_err();
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code.slug(), "lex-unclosed-string");
+    assert_eq!(diagnostics[0].code.slug(), "unclosed-text");
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn unknown_scalar_markers_get_rich_diagnostics_only_in_the_adapter() {
     assert_eq!(output.diagnostics.len(), 2);
     assert_eq!(output.file.items.len(), 2);
     for (diagnostic, spelling) in output.diagnostics.iter().zip(["\r", "é"]) {
-        assert_eq!(diagnostic.code.slug(), "lex-unexpected-character");
+        assert_eq!(diagnostic.code.slug(), "unexpected-character");
         assert_eq!(diagnostic.span.extract(source), spelling);
     }
 }
@@ -165,7 +165,7 @@ fn a_dedent_to_a_column_no_block_opened_at_is_reported() {
     ] {
         let output = parser::parse(source).expect("parses");
         let slugs: Vec<_> = output.diagnostics.iter().map(|d| d.code.slug()).collect();
-        assert_eq!(slugs, ["lex-misaligned-dedent"], "{source:?}");
+        assert_eq!(slugs, ["misaligned-indent"], "{source:?}");
     }
 }
 

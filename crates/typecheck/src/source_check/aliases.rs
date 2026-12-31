@@ -46,10 +46,17 @@ impl<'a> Checker<'a> {
         span: SpanId,
     ) -> Result<()> {
         let TypeBody::Is(root) = &declaration.body.value else {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         };
         if declaration.parameters.is_some() {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self
+                .miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::WrongTypeArguments,
+                    "another name for a type takes no type parameters",
+                    "remove them",
+                )
+                .at(declaration.name.span_id));
         }
         let name = declaration.name.value.as_str();
         self.unique_symbol(name)?;
@@ -80,11 +87,18 @@ impl<'a> Checker<'a> {
         }
         if self.module.aliases[position].active {
             let detail = format!("the alias `{name}` is defined in terms of itself");
-            return Err(self.explain(SourceCheckError::Type, detail));
+            return Err(self
+                .explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::CircularDefinition,
+                    detail,
+                    explain::Support::Fix("define it as another type".to_owned()),
+                )
+                .at(self.module.aliases[position].span));
         }
         let expression = self.module.aliases[position]
             .expression
-            .ok_or(SourceCheckError::Malformed)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         self.module.aliases[position].active = true;
         let resolved = self.resolve_type(expression, &[]);
         self.module.aliases[position].active = false;

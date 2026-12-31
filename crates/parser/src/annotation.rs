@@ -1,8 +1,8 @@
 //! Written header roles; no semantic types or inferred refinement subjects.
 
 use ast::{Annotation, SpanId, Spanned};
-use diagnostic::Diagnostic;
 use diagnostic::code::SyntaxCode;
+use diagnostic::{Diagnostic, Support};
 use lexer::TokenKind as Token;
 
 use crate::cursor::{Cursor, ParseResult};
@@ -71,8 +71,11 @@ impl Cursor<'_, '_> {
                 Diagnostic::new(
                     SyntaxCode::UnexpectedToken,
                     "domain header annotations use `in`, not `is in`",
+                    Support::Fix(
+                        "Write `value in Domain`; type definitions keep `Type is in Domain`."
+                            .to_owned(),
+                    ),
                 )
-                .with_help("Write `value in Domain`; type definitions keep `Type is in Domain`.")
                 .at_span(self.spans.get(is_keyword)),
             )?;
             return self.parse_domain_annotation(Some(is_keyword));

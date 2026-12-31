@@ -17,15 +17,25 @@ impl<'a> Checker<'a> {
                 ..borrowed
             }),
             SourceType::Aggregate { .. } | SourceType::Sum { .. } => {
-                let owner = borrowed.owner.ok_or(SourceCheckError::Type)?;
+                let owner = borrowed
+                    .owner
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
                 if !borrowed.available {
-                    return Err(SourceCheckError::UseAfterMove);
+                    return Err(self.used_after_move("what this borrows".to_owned(), None));
                 }
                 // A type's own `copy` is where a linear value is duplicated: it is how the type
                 // grants copying, so `deref self` there is the primitive.
                 let granting = self.proof.in_copy && Some(borrowed.ty) == self.proof.receiver;
                 if !self.proof.owners[owner].unrestricted && !granting {
-                    return Err(SourceCheckError::MoveOutOfBorrow);
+                    return Err(self.miswritten(
+                        SourceCheckError::MoveOutOfBorrow,
+                        SourceCheckCode::CopyOfLinear,
+                        format!(
+                            "{} is linear, so it cannot be copied",
+                            self.type_phrase(borrowed.ty)
+                        ),
+                        "use the borrow as it is, without `deref`",
+                    ));
                 }
                 let copy = self.clone_owner(owner)?;
                 self.proof.owners[copy].passing = calls::Passing::Owner;
@@ -36,7 +46,15 @@ impl<'a> Checker<'a> {
                     ..borrowed
                 })
             }
-            _ => Err(SourceCheckError::Type),
+            _ => Err(self.miswritten(
+                SourceCheckError::Type,
+                SourceCheckCode::CopyOfLinear,
+                format!(
+                    "{} is not copied out of a borrow",
+                    self.type_phrase(borrowed.ty)
+                ),
+                "use the borrow as it is, without `deref`",
+            )),
         }
     }
 }
@@ -77,7 +95,7 @@ impl<'a> Checker<'a> {
     /// `view.[index]` of raw memory, with `0 <= index < extent` proved as for any element.
     pub(super) fn raw_slot(&mut self, place: &'a Expression) -> Result<()> {
         let Expr::Select(select) = &place.value else {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         };
         let index = self.expression(&select.index)?;
         let index = self.domain_number(index)?;
@@ -87,7 +105,12 @@ impl<'a> Checker<'a> {
         let extent = self.extent_of(view)?;
         if index.lower < I256::ZERO || !self.proves_below(index, extent)? {
             let detail = "cannot prove the index is within the array".to_owned();
-            return Err(self.explain(SourceCheckError::Unproved, detail));
+            return Err(self.explain(
+                SourceCheckError::Unproved,
+                SourceCheckCode::IndexMayBeOutside,
+                detail,
+                explain::Support::test_index(),
+            ));
         }
         Ok(())
     }
@@ -104,7 +127,7 @@ impl<'a> Checker<'a> {
     ) -> Result<Value> {
         self.raw_slot(place)?;
         let Expr::Select(select) = &place.value else {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         };
         let view = self.project_place(&select.base)?;
         let exclusive = view
@@ -112,10 +135,15 @@ impl<'a> Checker<'a> {
             .and_then(|handle| self.loan_of(handle))
             .is_some_and(|loan| loan.exclusive);
         if !exclusive {
-            self.culprit = Some(place.span_id);
-            let detail = "moving a value out of memory empties its slot: view the address as `mut`"
-                .to_owned();
-            return Err(self.explain(SourceCheckError::Immutable, detail));
+            let detail = "moving a value out of memory empties its slot".to_owned();
+            return Err(self
+                .explain(
+                    SourceCheckError::Immutable,
+                    SourceCheckCode::NotMutable,
+                    detail,
+                    explain::Support::Fix("view the address as `mut`".to_owned()),
+                )
+                .at(place.span_id));
         }
         self.require_acceptance(span, "moving a linear value out of memory")?;
         let value = self.fresh_value(element)?;

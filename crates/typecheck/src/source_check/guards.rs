@@ -312,7 +312,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Expr::IsTest(_) => {}
-                _ => return Err(SourceCheckError::Unsupported),
+                _ => return Err(self.not_a_condition(expression)),
             }
         }
         Ok(())
@@ -321,9 +321,10 @@ impl<'a> Checker<'a> {
     /// The two operands of `relation`, just evaluated.
     pub(super) fn take_compared(
         &mut self,
-        relation: Relation,
+        leaf: Leaf<'a>,
         values: &mut Vec<Value>,
     ) -> Result<Compared> {
+        let relation = leaf.relation;
         if let [.., left, right] = values[..]
             && self.is_number_array(left)
             && self.is_number_array(right)
@@ -332,10 +333,13 @@ impl<'a> Checker<'a> {
             return Ok(Compared::Arrays);
         }
         let right = self.pop_operand(relation, values)?;
-        let left = values.pop().ok_or(SourceCheckError::Malformed)?;
+        let left = values
+            .pop()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         // An unrestricted domain compares as the number it holds.
         let left = self.condition_number(left)?;
-        self.scalar(left)?;
+        self.scalar(left)
+            .map_err(|error| error.at(leaf.left.span_id))?;
         Ok(Compared::Numbers(self.ensure_identity(left)?, right))
     }
 
@@ -402,7 +406,9 @@ impl<'a> Checker<'a> {
         values: &mut Vec<Value>,
     ) -> Result<Operand> {
         let mut take = |checker: &mut Self| -> Result<Value> {
-            let value = values.pop().ok_or(SourceCheckError::Malformed)?;
+            let value = values
+                .pop()
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
             // An unrestricted domain compares as the number it holds (`offset < count` of two
             // `Length`s). A linear one is not read: that would take it apart.
             let value = checker.condition_number(value)?;
@@ -453,17 +459,32 @@ impl<'a> Checker<'a> {
             Expr::Range { start, end, .. } => {
                 let (low, high) = (self.expression(start)?, self.expression(end)?);
                 if low.lower != low.upper || high.lower != high.upper {
-                    return Err(SourceCheckError::Unsupported);
+                    return Err(self
+                        .miswritten(
+                            SourceCheckError::Unsupported,
+                            SourceCheckCode::NotAConstant,
+                            "the ends of a range here are numbers known while compiling",
+                            "use a number or a constant for each end",
+                        )
+                        .at(domain.span_id));
                 }
                 (low.lower, high.upper)
             }
             _ => match self.resolve_type(domain, &[])? {
                 SourceType::Integer { lower, upper } => (lower, upper),
                 other if self.domain_bounds_of(other).is_some() => {
-                    let detail = "a domain is a value its range constrains, not a range: write `is in domain of` it to test against the range it holds".to_owned();
-                    return Err(self.explain(SourceCheckError::Type, detail));
+                    let detail = "a domain is a value its range constrains, not a range".to_owned();
+                    return Err(self.explain(
+                        SourceCheckError::Type,
+                        SourceCheckCode::InvalidRange,
+                        detail,
+                        explain::Support::Fix(
+                            "write `is in domain of` it to test against the range it holds"
+                                .to_owned(),
+                        ),
+                    ));
                 }
-                _ => return Err(SourceCheckError::Type),
+                _ => return Err(self.range_wanted(SourceCheckError::Type, domain.span_id)),
             },
         };
         Ok((lower, upper))
@@ -479,7 +500,7 @@ impl<'a> Checker<'a> {
     ) -> Result<()> {
         self.scalar(left)?;
         if !relation.possible(left, right) {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         }
         match (relation, right) {
             (Relation::Within, Operand::Range(low, high)) => {
@@ -515,11 +536,11 @@ impl<'a> Checker<'a> {
             if entry.0 == number && entry.0 < entry.1 {
                 entry.0 = number
                     .checked_add(I256::ONE)
-                    .ok_or(SourceCheckError::Type)?;
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             } else if entry.1 == number && entry.0 < entry.1 {
                 entry.1 = number
                     .checked_sub(I256::ONE)
-                    .ok_or(SourceCheckError::Type)?;
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             } else {
                 return Ok(());
             }
@@ -575,10 +596,10 @@ impl<'a> Checker<'a> {
         values: &mut Vec<Value>,
     ) -> Result<()> {
         if when.else_branch.is_some() || !returns(&when.then_block.value) {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self.misplaced_return());
         }
         let (connective, leaves) =
-            conditions(&when.condition).ok_or(SourceCheckError::Unsupported)?;
+            conditions(&when.condition).ok_or_else(|| self.not_a_condition(&when.condition))?;
         let leaf = leaves[stage.leaf];
         if !stage.visited {
             if stage.leaf == 0 {
@@ -594,7 +615,7 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         let relation = leaf.relation;
-        let compared = self.take_compared(relation, values)?;
+        let compared = self.take_compared(leaf, values)?;
         let holds = compared.possible(relation);
         let fails = compared.possible(relation.negate());
         let mut paths = Vec::new();

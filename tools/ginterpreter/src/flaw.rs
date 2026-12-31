@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use diagnostic::{Category, Diagnostic, Span, source_position};
+use diagnostic::{Category, Diagnostic, ReportedFile, Span, source_position};
 use serde_json::{Value, json};
 
 use typecheck::SourceFact;
@@ -53,6 +53,8 @@ pub struct Construct {
 #[derive(Debug, Clone)]
 pub struct Flaw {
     pub code: String,
+    /// The kind of error, when the source checker found it.
+    pub kind: Option<typecheck::SourceCheckError>,
     /// `flaw` (the program is wrong) or `warning`.
     pub severity: &'static str,
     /// `parse` or `check`.
@@ -111,10 +113,14 @@ impl Flaw {
         })
     }
 
-    /// The same text `ginc --check-new` prints (ariadne), on standard error.
+    /// The same text `ginc --check-new` prints, on standard error.
     pub fn print(&self) {
         if self.span.is_some() {
-            self.diagnostic.print(&self.source, &self.file);
+            let file = ReportedFile {
+                name: &self.file,
+                dependency: false,
+            };
+            self.diagnostic.print(&self.source, file);
         } else {
             eprintln!(
                 "{}: {}[{}]: {}",
@@ -164,7 +170,7 @@ pub fn fact_json(fact: &SourceFact) -> Value {
 }
 
 pub fn fact_text(fact: &SourceFact) -> String {
-    package::fact_claim(fact)
+    fact.to_string()
 }
 
 pub fn param_json(p: &ParamInfo) -> Value {
@@ -210,6 +216,7 @@ pub fn from_diagnostic(
     let located = (!d.span.is_empty()).then(|| Located::new(file, source, d.span));
     Flaw {
         code: d.code.slug().to_string(),
+        kind: None,
         severity: if d.category == Category::Flaw {
             "flaw"
         } else {

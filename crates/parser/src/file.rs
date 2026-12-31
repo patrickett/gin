@@ -4,8 +4,8 @@ use ast::{
     Binding, BindingOperator, BindingValue, Block, ElseBranch, Expr, FieldAttribute, Item,
     ReturnStatement, SpanId, Spanned, Statement, TypeMember,
 };
-use diagnostic::Diagnostic;
 use diagnostic::code::SyntaxCode;
+use diagnostic::{Diagnostic, Support};
 use lexer::TokenKind as Token;
 
 use crate::ParseFailure;
@@ -305,6 +305,9 @@ impl Cursor<'_, '_> {
                     Diagnostic::new(
                         SyntaxCode::UnknownCompilerQuery,
                         format!("unknown compiler query `{name}`"),
+                        Support::Fix(
+                            "use `#entry`, `#unchecked`, `#wrap` or `#unrestricted`".to_owned(),
+                        ),
                     )
                     .at_span(self.current_span()),
                 ));

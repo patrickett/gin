@@ -256,7 +256,7 @@ fn a_type_that_does_not_provide_the_bound_is_refused_where_it_is_given() {
         "{MEASURE}#unrestricted\nPlain is in 0 to 9\n\n#entry\nstart() in 0 to 255:\n    p Plain := 1\n    x in 0 to 100: weigh(Plain, p)\n    return x\n"
     );
     let report = fails(&source);
-    assert!(report.contains("source-check-type"), "{report}");
+    assert!(report.contains("trait-not-provided"), "{report}");
 }
 
 #[test]

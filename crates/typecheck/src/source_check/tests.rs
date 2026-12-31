@@ -1,6 +1,6 @@
 use super::*;
 
-fn run(text: &str) -> Result<CheckedSourceFile> {
+fn run(text: &str) -> std::result::Result<CheckedSourceFile, SourceCheckError> {
     let source = parser::parse_strict(text).expect("strict source syntax");
     check_file(&source, crate::Limits::default())
 }

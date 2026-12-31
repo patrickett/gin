@@ -1,6 +1,9 @@
 //! `ref` / `mut` written inside `[ ]` or `.[ ]`, where the parser cannot tell a type from a
 //! value: before a type it is a borrow type, itself a value; before a value it is refused, since
 //! the type a value is given to decides the loan.
+#[path = "support/said.rs"]
+mod said;
+use said::words;
 use typecheck::{Limits, SourceCheckError, SourceCheckFailure, check_file_diagnostic};
 
 fn run(text: &str) -> Result<(), SourceCheckFailure> {
@@ -11,7 +14,7 @@ fn run(text: &str) -> Result<(), SourceCheckFailure> {
 fn refused(text: &str, error: SourceCheckError) -> String {
     let failure = run(text).expect_err(text);
     assert_eq!(failure.error, error, "{text}");
-    failure.detail.unwrap_or_default()
+    words(&failure)
 }
 
 const BASE: &str = "\

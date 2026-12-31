@@ -4,6 +4,9 @@
 //! a loop's later passes too, and a local that owes an ending holds its loans until it is ended.
 //! What a loop forgets of a local never includes its loans, and what the loop may have written
 //! through a `mut` one is forgotten in the place it is lent from.
+#[path = "support/said.rs"]
+mod said;
+use said::said;
 use typecheck::{Limits, SourceCheckError, SourceCheckFailure, check_file_diagnostic};
 
 fn run(text: &str) -> Result<(), SourceCheckFailure> {
@@ -19,8 +22,8 @@ fn accepted(text: &str) {
 
 fn refused(text: &str, error: SourceCheckError) -> String {
     let failure = run(text).expect_err(text);
-    assert_eq!(failure.error, error, "{text}: {:?}", failure.detail);
-    failure.detail.unwrap_or_default()
+    assert_eq!(failure.error, error, "{text}: {failure:?}");
+    said(&failure).message
 }
 
 const BASE: &str = "\

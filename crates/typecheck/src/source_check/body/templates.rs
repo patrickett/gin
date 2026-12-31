@@ -183,7 +183,7 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
     ) -> Option<u32> {
-        let receiver_place = self.recording_receiver.take();
+        let receiver_place = self.recording.receiver.take();
         let mutated = &interface.signature.mutated;
         // Generic borrowing calls do not yet record the address-valued result ABI.
         if interface.result_borrow.is_some()
@@ -431,7 +431,7 @@ impl<'a> Checker<'a> {
             return None;
         }
         // Which function this reaches is unknown here, so it may run an instruction.
-        self.recording_effects = true;
+        self.recording.effects = true;
         let mut ids = Vec::new();
         if is_value {
             ids.push(match recorded {
@@ -858,7 +858,7 @@ impl<'a> Checker<'a> {
                 found.push(joined);
             }
         }
-        match (found.len(), self.recording_result) {
+        match (found.len(), self.recording.result) {
             (_, Some(result)) if found.contains(&result) => Some(result),
             (1, _) => found.first().copied(),
             _ => None,

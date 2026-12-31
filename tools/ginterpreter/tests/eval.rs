@@ -104,7 +104,7 @@ fn a_flaw_fails_the_run_but_a_later_submission_can_repair_it() {
     ]);
     assert!(!output.status.success());
     assert!(
-        stderr(&output).contains("source-check-unknown-name"),
+        stderr(&output).contains("unknown-name"),
         "{}",
         stderr(&output)
     );
@@ -126,7 +126,7 @@ fn a_rejected_declaration_fails_the_run_and_leaves_the_session_unchanged() {
     assert!(!output.status.success());
     assert!(stdout(&output).contains("rejected"), "{}", stdout(&output));
     assert!(
-        stderr(&output).contains("source-check-type"),
+        stderr(&output).contains("number-out-of-range"),
         "{}",
         stderr(&output)
     );
@@ -136,7 +136,11 @@ fn a_rejected_declaration_fails_the_run_and_leaves_the_session_unchanged() {
 fn incomplete_code_fails_the_run() {
     let output = run(&["--eval", "(40 +"]);
     assert!(!output.status.success());
-    assert!(stderr(&output).contains("parse-"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("[unexpected-token]"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]
@@ -148,7 +152,11 @@ fn a_command_is_a_submission_and_quit_ends_the_batch() {
     let output = run(&["--eval", "$nonsense"]);
     assert!(!output.status.success());
     // A `$` name that is no command is not Gin either: the lexer reports it.
-    assert!(stderr(&output).contains("lex-"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("[unexpected-character]"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]

@@ -15,7 +15,7 @@ fn template_strings_are_rejected_without_emitting_an_artifact() {
         .unwrap();
     assert!(!output.status.success(), "{output:?}");
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains("parse-unexpected-token-in-format-string"),
+        String::from_utf8_lossy(&output.stderr).contains("unexpected-token-in-text"),
         "{output:?}"
     );
     assert!(!artifact.exists());

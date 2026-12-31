@@ -107,23 +107,17 @@ fn semantic_failure_points_at_the_failing_expression_inside_its_construct() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let messages = messages(&output);
-    let failure = diagnostic(&messages, "source-check-unproved");
+    let failure = diagnostic(&messages, "claim-not-shown");
     assert_eq!(
         failure["file"],
         path.normalize_diagnostic_path().to_str().unwrap()
     );
     // The primary range is the exact expression the checker was proving (the returned `0`),
-    // which lies inside the construct; the construct itself is the related range. This is the
-    // same data the REPL and the JSONL protocol report (`crate::flaw`).
+    // which lies inside the construct.
     let start = usize::try_from(failure["range"]["byte_start"].as_u64().unwrap()).unwrap();
     let end = usize::try_from(failure["range"]["byte_end"].as_u64().unwrap()).unwrap();
     assert_eq!(&text[start..end], "0");
     assert!(construct.start() <= start && end <= construct.end());
-    assert_eq!(failure["label"], "the expression being checked");
-    let related = &failure["related"][0];
-    assert_eq!(related["label"], "enclosing source construct");
-    assert_eq!(related["range"]["byte_start"], construct.start());
-    assert_eq!(related["range"]["byte_end"], construct.end());
     assert_eq!(failure["range"]["start"]["line"], 4);
     // What the checker had proved there is reported as arguments.
     let facts: Vec<&Value> = failure["args"].as_array().unwrap().iter().collect();
@@ -151,8 +145,8 @@ fn parser_failures_keep_parser_codes_and_never_reach_the_checker() {
         .collect();
     assert!(!failures.is_empty());
     assert!(failures.iter().all(|message| {
-        message["code"].as_str().unwrap().starts_with("parse-")
-            || message["code"].as_str().unwrap().starts_with("lex-")
+        let code = message["code"].as_str().unwrap();
+        ["unexpected-token", "unexpected-character"].contains(&code)
     }));
     let at = text.find('@').unwrap();
     assert!(failures.iter().any(|message| {
@@ -173,7 +167,7 @@ fn unsupported_source_is_not_silently_checked_by_another_engine() {
     let output = command(&path).output().unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let messages = messages(&output);
-    diagnostic(&messages, "source-check-unsupported");
+    diagnostic(&messages, "unsupported-claim");
     assert_eq!(finished(&messages)["success"], false);
 }
 
@@ -326,7 +320,7 @@ fn a_package_failure_is_located_in_the_file_that_caused_it() {
     let output = command(directory.path()).output().unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let messages = messages(&output);
-    let found = diagnostic(&messages, "source-check-unknown-name");
+    let found = diagnostic(&messages, "unknown-name");
     assert!(found.to_string().contains("main.gin"), "{found}");
     assert_eq!(finished(&messages)["success"], false);
 }
@@ -363,7 +357,7 @@ fn a_redundant_terminal_is_a_located_warning_that_does_not_fail_the_check() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let messages = messages(&output);
-    let warning = diagnostic(&messages, "source-check-redundant-terminal");
+    let warning = diagnostic(&messages, "redundant-terminal");
     assert_eq!(warning["severity"], "warn", "{warning}");
     assert!(warning["message"].as_str().unwrap().contains("`finish`"));
     let span = &warning["range"];
@@ -384,7 +378,7 @@ fn a_redundant_terminal_in_a_package_module_names_its_file() {
     let output = command(directory.path()).output().unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let messages = messages(&output);
-    let warning = diagnostic(&messages, "source-check-redundant-terminal");
+    let warning = diagnostic(&messages, "redundant-terminal");
     assert!(warning.to_string().contains("byte.gin"), "{warning}");
     assert_eq!(finished(&messages)["warnings"], 1);
 }
@@ -399,7 +393,7 @@ fn a_failure_message_names_the_culprit_when_the_checker_knows_it() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let messages = messages(&output);
-    let failure = diagnostic(&messages, "source-check-unrestricted-argument");
+    let failure = diagnostic(&messages, "linear-type-argument");
     let message = failure["message"].as_str().unwrap();
     assert!(
         message.contains("`Res`") && message.contains("`Box`"),
@@ -417,7 +411,7 @@ fn unreachable_code_is_a_located_warning_that_does_not_fail_the_check() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let messages = messages(&output);
-    let warning = diagnostic(&messages, "source-check-unreachable-code");
+    let warning = diagnostic(&messages, "unreachable-code");
     assert_eq!(warning["severity"], "warn", "{warning}");
     let start = usize::try_from(warning["range"]["byte_start"].as_u64().unwrap()).unwrap();
     assert_eq!(&text[start..start + 1], "1");
@@ -434,12 +428,12 @@ fn an_unchecked_cast_is_located_at_the_operation_and_accepted_in_a_marked_functi
     let output = command(&path).output().unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let reported = messages(&output);
-    let failure = diagnostic(&reported, "source-check-missing-acceptance");
+    let failure = diagnostic(&reported, "needs-unchecked");
     let start = usize::try_from(failure["range"]["byte_start"].as_u64().unwrap()).unwrap();
     let end = usize::try_from(failure["range"]["byte_end"].as_u64().unwrap()).unwrap();
     assert_eq!(&missing[start..end], "address as ref [Byte; 1]");
     assert!(
-        failure["message"].as_str().unwrap().contains("#unchecked"),
+        failure["help"].as_str().unwrap().contains("#unchecked"),
         "{failure}"
     );
 
@@ -493,11 +487,11 @@ fn errors_of_a_dependency_are_never_hidden() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let messages = messages(&output);
     assert_eq!(
-        diagnostic(&messages, "source-check-type")["severity"],
+        diagnostic(&messages, "number-out-of-range")["severity"],
         "flaw"
     );
     assert_eq!(
-        diagnostic(&messages, "source-check-type")["dependency"],
+        diagnostic(&messages, "number-out-of-range")["dependency"],
         true
     );
     std::fs::write(lib.join("util.gin"), "bad(\n").unwrap();
@@ -512,11 +506,6 @@ fn errors_of_a_dependency_are_never_hidden() {
         .iter()
         .find(|record| record["reason"] == "diagnostic")
         .unwrap();
-    assert!(
-        parser_failure["code"]
-            .as_str()
-            .unwrap()
-            .starts_with("parse-")
-    );
+    assert_eq!(parser_failure["code"], "unexpected-token");
     assert_eq!(parser_failure["dependency"], true);
 }

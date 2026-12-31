@@ -47,7 +47,12 @@ impl<'a> Checker<'a> {
                         "`domain of` reads the range a number type declares, but this is {}",
                         self.type_phrase(other)
                     );
-                    return Err(self.explain(SourceCheckError::Type, detail));
+                    return Err(self.explain(
+                        SourceCheckError::Type,
+                        SourceCheckCode::InvalidRange,
+                        detail,
+                        explain::Support::Fix("name a type declared with `is in`".to_owned()),
+                    ));
                 };
                 Ok(SourceType::Integer { lower, upper })
             }
@@ -64,11 +69,16 @@ impl<'a> Checker<'a> {
         let (SourceType::Integer { lower, .. }, SourceType::Integer { lower: upper, .. }) =
             (self.number_argument(start)?, self.number_argument(end)?)
         else {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         };
         if lower > upper {
             let detail = format!("the range {lower} to {upper} is empty");
-            return Err(self.explain(SourceCheckError::Type, detail));
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::EmptyRange,
+                detail,
+                explain::Support::Fix("write the smaller number first".to_owned()),
+            ));
         }
         Ok(SourceType::Integer { lower, upper })
     }
@@ -77,14 +87,21 @@ impl<'a> Checker<'a> {
     /// a type (`domain of Byte`, `1 to 9`, a type parameter), so both ends are known while
     /// compiling; of a type parameter each is some value of it.
     pub(super) fn range_ends(&mut self, pattern: &'a DestructureStatement) -> Result<()> {
-        let (lower, upper) = pattern.ends().ok_or(SourceCheckError::Malformed)?;
+        let (lower, upper) = pattern
+            .ends()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         if let Expr::Name(name) = &pattern.subject().value
             && self.local_position(name)?.is_some()
         {
-            let detail = format!(
-                "`{name} is lower to upper` takes apart a range, which is a type; a value is taken apart by its case or its fields, `{name} is (left, right)`"
-            );
-            return Err(self.explain(SourceCheckError::Unsupported, detail));
+            let detail = format!("`{name} is lower to upper` takes apart a range, which is a type");
+            return Err(self.explain(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::InvalidRange,
+                detail,
+                explain::Support::Fix(format!(
+                    "a value is taken apart by its case or its fields, `{name} is (left, right)`"
+                )),
+            ));
         }
         self.charge(4)?;
         let scope = self.generic_scope();
@@ -117,7 +134,12 @@ impl<'a> Checker<'a> {
                     "`lower to upper` takes a range apart, but this is {}",
                     self.type_phrase(other)
                 );
-                return Err(self.explain(SourceCheckError::Type, detail));
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::InvalidRange,
+                    detail,
+                    explain::Support::Fix("give it a range".to_owned()),
+                ));
             }
         };
         for (name, end) in [lower, upper].into_iter().zip(ends) {
@@ -134,27 +156,24 @@ impl<'a> Checker<'a> {
         arguments: &'a Spanned<Vec<Spanned<Argument>>>,
     ) -> Result<Value> {
         let Expr::Query { name: query, .. } = &callee.value else {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         };
         self.name(query)?;
         self.charge(4)?;
         if !matches!(query.value.as_str(), "size" | "alignment") {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self.query_wanted(SourceCheckError::Unsupported, callee));
         }
         let [argument] = arguments.value.as_slice() else {
-            return Err(SourceCheckError::Type);
+            return Err(self.query_wanted(SourceCheckError::Type, callee));
         };
         let Argument::Positional(written) = &argument.value else {
-            return Err(SourceCheckError::Type);
+            return Err(self.query_wanted(SourceCheckError::Type, callee));
         };
         let scope = self.generic_scope();
         // What a query reads is a type: a value (`#size(x)`) is not one.
         let ty = self
             .resolve_type(written, &scope)
-            .map_err(|error| match error {
-                SourceCheckError::UnknownName => SourceCheckError::Unsupported,
-                other => other,
-            })?;
+            .map_err(|flaw| self.unknown_type(flaw, written))?;
         self.layout_query(ty, query.value == "alignment")
     }
 

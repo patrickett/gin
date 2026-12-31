@@ -157,31 +157,31 @@ fn a_label_is_come_to_once_with_what_it_says() {
             LEAST,
             "    arrive_one(code, label, second)\n",
             "",
-            "source-check-unconsumed",
+            "unconsumed",
         ),
         (
             LEAST,
             "    return_to_caller(code, second)",
             "    arrive_one(code, label, second)\n    return_to_caller(code, second)",
-            "source-check-use-after-move",
+            "use-after-move",
         ),
         (
             LEAST,
             "label: jump_one(",
             "label Ahead(Two): jump_one(",
-            "source-check-type",
+            "type-mismatch",
         ),
         (
             LEAST,
             "    label: jump_one(code, test, first)\n    discard(code, first)\n    arrive_one(code, label, second)",
             "    discard(code, first)",
-            "source-check-unconsumed",
+            "unconsumed",
         ),
         (
             TIMES,
             "repeat_two(code, label, test, first, total)",
             "arrive_two(code, label, first, total)",
-            "source-check-type",
+            "type-mismatch",
         ),
     ] {
         refused(steps, from, to, reason);

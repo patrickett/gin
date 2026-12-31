@@ -27,22 +27,44 @@ pub(super) fn indexed_root(place: &Expression) -> Option<(&str, Vec<String>)> {
 impl<'a> Checker<'a> {
     pub(super) fn element_write(&mut self, assign: &'a AssignStatement) -> Result<()> {
         if assign.compound.is_some() {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self
+                .miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::NotSupported,
+                    "an element is not changed in place yet",
+                    "write it out, as in `values.[0] :: values.[0] + 1`",
+                )
+                .at(assign.place.span_id));
         }
         let Expr::Select(select) = &assign.place.value else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self
+                .miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::NotSupported,
+                    "a field of an element is not assigned by itself yet",
+                    "assign the whole element",
+                )
+                .at(assign.place.span_id));
         };
         self.note_written(&assign.place)?;
         if select.length.is_some() {
             // A slice is a view, not an element.
-            return Err(SourceCheckError::Unsupported);
+            return Err(self
+                .miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::NotSupported,
+                    "several elements are not assigned at once",
+                    "assign them one by one",
+                )
+                .at(assign.place.span_id));
         }
-        let (root, fields) = indexed_root(&assign.place).ok_or(SourceCheckError::Malformed)?;
+        let (root, fields) = indexed_root(&assign.place)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let position = self.written_local(root)?;
         let held = self.proof.names[position].1;
         let exclusive = self.proof.assignable.contains(&root) || self.holds_mut_borrow(held);
         if !exclusive {
-            return Err(SourceCheckError::Immutable);
+            return Err(self.not_assignable(root));
         }
         // A linear value written into memory viewed from an address: the slot is taken to be
         // empty, so the write ends nothing. Nothing here can prove that. An array the function
@@ -73,7 +95,7 @@ impl<'a> Checker<'a> {
         if self.is_row(&assign.place)? {
             let row = self.project_place(&assign.place)?.ty;
             if !self.is_plain_array(row) {
-                return Err(SourceCheckError::OverwriteLinear);
+                return Err(self.drops_linear());
             }
             let value = self.evaluate(&assign.value, Some(row))?;
             let value = self.view_as(value, row)?;
@@ -84,12 +106,12 @@ impl<'a> Checker<'a> {
         // The read proves the index and shows what is there.
         let old = self
             .evaluate(&assign.place, None)
-            .map_err(|error| match error {
-                SourceCheckError::MoveOutOfBorrow => SourceCheckError::OverwriteLinear,
-                other => other,
+            .map_err(|flaw| match flaw.kind {
+                SourceCheckError::MoveOutOfBorrow => self.element_still_there(),
+                _ => flaw,
             })?;
         if self.holds_linear(old) {
-            return Err(SourceCheckError::OverwriteLinear);
+            return Err(self.element_still_there());
         }
         let element = arrays::array_element_view(old);
         let value = self.evaluate(&assign.value, Some(element))?;
@@ -112,7 +134,14 @@ impl<'a> Checker<'a> {
         let array = self.array_local(&select.base)?;
         let extent = self.position_count(array.ty)?;
         if index < I256::ZERO || index >= I256::from(extent) {
-            return Err(SourceCheckError::Type);
+            return Err(self.explain_type(
+                SourceCheckCode::NoSuchSlot,
+                format!(
+                    "there is no slot {index} in `{root}`, an array of {}",
+                    explain::counted(extent as usize, "element")
+                ),
+                explain::Support::Here("slots are counted from 0".to_owned()),
+            ));
         }
         self.within_length(array, index)?;
         let slot = index.as_u32();
@@ -121,12 +150,22 @@ impl<'a> Checker<'a> {
         let value = self.view_as(value, element)?;
         // Making the value may have moved the slot out, or the whole array.
         let array = self.array_local(&select.base)?;
-        let owner = array.owner.ok_or(SourceCheckError::Type)?;
+        let owner = array
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         let old = self.array_child(array, slot)?;
         let taken = self.proof.owners[owner].owed.is_moved(slot);
         // A slot still holding a linear element would be overwritten, which drops it.
         if !taken && self.holds_linear(old) && !self.is_plain_array(element) {
-            return Err(SourceCheckError::OverwriteLinear);
+            let detail = format!(
+                "slot {slot} of `{root}` still holds a linear value, which this would drop"
+            );
+            return Err(self.explain(
+                SourceCheckError::OverwriteLinear,
+                SourceCheckCode::OverwriteLinear,
+                detail,
+                explain::Support::Fix("end it or move it out first".to_owned()),
+            ));
         }
         // The array owes the value from here, as one built around it does.
         self.release(value)?;
@@ -134,7 +173,7 @@ impl<'a> Checker<'a> {
         let at = self.proof.owners[owner]
             .slots
             .binary_search(&slot)
-            .map_err(|_| SourceCheckError::Malformed)?;
+            .map_err(|_| Flaw::unexplained(SourceCheckError::Malformed))?;
         self.proof.owners[owner].children[at] = value;
         if taken {
             self.proof.owners[owner].owed.refill(slot);

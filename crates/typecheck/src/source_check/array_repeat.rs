@@ -16,9 +16,17 @@ impl<'a> Checker<'a> {
         values: &mut Vec<Value>,
     ) -> Result<()> {
         let [only] = array.elements.as_slice() else {
-            return Err(SourceCheckError::Type);
+            return Err(self.miswritten(
+                SourceCheckError::Type,
+                SourceCheckCode::InvalidArrayType,
+                "an array with a count repeats one value",
+                "write one value before the `;`",
+            ));
         };
-        let length = array.length.as_ref().ok_or(SourceCheckError::Malformed)?;
+        let length = array
+            .length
+            .as_ref()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let scope = self.generic_scope();
         if self.names_a_number(&length.value, &scope) {
             let number = self.length_type(&length.value, &scope)?;
@@ -30,17 +38,38 @@ impl<'a> Checker<'a> {
         }
         let count = self.constant_expression(&length.value)?;
         if count < I256::ZERO {
-            return Err(SourceCheckError::Type);
+            return Err(self
+                .miswritten(
+                    SourceCheckError::Type,
+                    SourceCheckCode::InvalidArrayType,
+                    format!("an array cannot hold {count} elements"),
+                    "make the count 0 or more",
+                )
+                .at(length.value.span_id));
         }
         if count > I256::from(u32::MAX) {
-            return Err(SourceCheckError::Budget);
+            return Err(Flaw::unexplained(SourceCheckError::Budget));
         }
         let extent = count.as_u32();
         let element = match expected {
             Some(ty) => {
                 let (element, written) = self.array_layout(ty)?;
                 if written != extent {
-                    return Err(SourceCheckError::Type);
+                    let detail = format!(
+                        "this repeats the value {extent} times, but {} expected",
+                        if written == 1 {
+                            "1 is".to_owned()
+                        } else {
+                            format!("{written} are")
+                        }
+                    );
+                    let support = explain::Support::Fix(format!("repeat it {written} times"));
+                    return Err(self.explain(
+                        SourceCheckError::Type,
+                        SourceCheckCode::WrongArrayLength,
+                        detail,
+                        support,
+                    ));
                 }
                 Some(element)
             }
@@ -52,7 +81,9 @@ impl<'a> Checker<'a> {
             tasks.push(aggregates::EvalTask::Expression(only, element, false));
             return Ok(());
         }
-        let mut child = values.pop().ok_or(SourceCheckError::Malformed)?;
+        let mut child = values
+            .pop()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let element = match element {
             Some(ty) => ty,
             None => self.array_infer_element(std::slice::from_ref(&child))?,
@@ -62,13 +93,22 @@ impl<'a> Checker<'a> {
         if extent > 1 && !free && !self.is_row_of_copies(element) {
             let detail =
                 "repeating a value copies it, so its type must be `#unrestricted`".to_owned();
-            return Err(self.explain(SourceCheckError::Type, detail));
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::CopyOfLinear,
+                detail,
+                explain::Support::Fix(
+                    "write each element out, or mark the type `#unrestricted`".to_owned(),
+                ),
+            ));
         }
         self.release(child)?;
         let ty = self.array_type(element, extent)?;
         self.note_array(expression, ty);
         let value = self.fresh_value(ty)?;
-        let owner = value.owner.ok_or(SourceCheckError::Type)?;
+        let owner = value
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         if extent == 0 || free || self.is_row_of_copies(element) {
             self.proof.owners[owner].owed.drained = true;
         }
@@ -108,7 +148,9 @@ impl<'a> Checker<'a> {
             tasks.push(aggregates::EvalTask::Expression(only, element, false));
             return Ok(());
         }
-        let mut child = values.pop().ok_or(SourceCheckError::Malformed)?;
+        let mut child = values
+            .pop()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let element = match element {
             Some(ty) => ty,
             None => self.array_infer_element(std::slice::from_ref(&child))?,
@@ -117,16 +159,25 @@ impl<'a> Checker<'a> {
         if self.capability_of(element) != Capability::Unrestricted {
             let detail =
                 "repeating a value copies it, so its type must be `#unrestricted`".to_owned();
-            return Err(self.explain(SourceCheckError::Type, detail));
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::CopyOfLinear,
+                detail,
+                explain::Support::Fix(
+                    "write each element out, or mark the type `#unrestricted`".to_owned(),
+                ),
+            ));
         }
         self.release(child)?;
         let ty = self.sized_array(element, number)?;
         if expected.is_some_and(|expected| expected != ty) {
-            return Err(SourceCheckError::Type);
+            return Err(self.another_type(expected.unwrap_or(ty), ty));
         }
         self.note_type(expression, ty);
         let value = self.fresh_value(ty)?;
-        let owner = value.owner.ok_or(SourceCheckError::Type)?;
+        let owner = value
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         self.bind_sized_extent(owner, ty);
         self.proof.owners[owner].owed.drained = true;
         self.obligate(owner);

@@ -41,6 +41,7 @@ impl<'a> Checker<'a> {
         operator: InfixOperator,
         left: Value,
         right: Value,
+        operand: &'a Expression,
     ) -> Result<Value> {
         let left = self.scalar_facts(left)?;
         let right = self.scalar_facts(right)?;
@@ -55,7 +56,9 @@ impl<'a> Checker<'a> {
                     && right.lower == right.upper
                 {
                     let result = self.ensure_identity(result)?;
-                    let identity = result.identity.ok_or(SourceCheckError::Malformed)?;
+                    let identity = result
+                        .identity
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                     self.proof.remainders.push(modular::Remainder {
                         result: identity,
                         number,
@@ -65,16 +68,58 @@ impl<'a> Checker<'a> {
                 }
                 Ok(result)
             }
+            Err(DomainFailure::DivisorMayBeZero) if right.lower == right.upper => Err(self
+                .miswritten(
+                    SourceCheckError::Unproved,
+                    SourceCheckCode::DivisorMayBeZero,
+                    "nothing is divided by zero",
+                    "divide by another number",
+                )),
             Err(DomainFailure::DivisorMayBeZero) => {
-                let detail = "the divisor may be zero here".to_owned();
-                Err(self.explain(SourceCheckError::Unproved, detail))
+                let (what, name) = match &operand.value {
+                    Expr::Name(name) => (format!("`{name}`"), name.as_str()),
+                    _ => ("the divisor".to_owned(), "divisor"),
+                };
+                let detail = format!("{what} may be zero here");
+                let fix = format!("test it first, as in `when {name} > 0`");
+                let support = explain::Support::Fix(fix);
+                Err(self
+                    .explain(
+                        SourceCheckError::Unproved,
+                        SourceCheckCode::DivisorMayBeZero,
+                        detail,
+                        support,
+                    )
+                    .at(operand.span_id))
             }
+            Err(DomainFailure::ShiftRange) if right.lower == right.upper => Err(self.miswritten(
+                SourceCheckError::Unproved,
+                SourceCheckCode::ShiftOutOfRange,
+                format!("a number is not shifted by {} bits", right.lower),
+                format!("shift it by 0 to {SHIFT_MAX}"),
+            )),
             Err(DomainFailure::ShiftRange) => {
                 let detail = format!("the shift must be from 0 to {SHIFT_MAX} bits here");
-                Err(self.explain(SourceCheckError::Unproved, detail))
+                let fix = "test it first, or give its type that range".to_owned();
+                let support = explain::Support::Fix(fix);
+                Err(self
+                    .explain(
+                        SourceCheckError::Unproved,
+                        SourceCheckCode::ShiftOutOfRange,
+                        detail,
+                        support,
+                    )
+                    .at(operand.span_id))
             }
-            Err(DomainFailure::Overflow) => Err(SourceCheckError::Overflow),
-            Err(DomainFailure::NotAnIntegerOperation) => Err(SourceCheckError::Unsupported),
+            Err(DomainFailure::Overflow) => Err(self.miswritten(
+                SourceCheckError::Overflow,
+                SourceCheckCode::NumberTooLarge,
+                "the result can be too large for the compiler to work with",
+                "give the numbers in it smaller ranges",
+            )),
+            Err(DomainFailure::NotAnIntegerOperation) => {
+                Err(Flaw::unexplained(SourceCheckError::Unsupported))
+            }
         }
     }
 }
@@ -171,7 +216,10 @@ fn divide(l: (I256, I256), r: (I256, I256)) -> Result<(I256, I256)> {
     let mut quotients = Vec::with_capacity(4);
     for x in [l.0, l.1] {
         for y in [r.0, r.1] {
-            quotients.push(x.checked_div(y).ok_or(SourceCheckError::Overflow)?);
+            quotients.push(
+                x.checked_div(y)
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?,
+            );
         }
     }
     Ok(hull(&quotients))
@@ -244,7 +292,8 @@ fn shift(operator: InfixOperator, l: (I256, I256), r: (I256, I256)) -> Result<(I
     let mut results = Vec::with_capacity(4);
     for x in [l.0, l.1] {
         for y in [r.0, r.1] {
-            let amount = i32::try_from(y.as_i64()).map_err(|_| SourceCheckError::Overflow)?;
+            let amount = i32::try_from(y.as_i64())
+                .map_err(|_| Flaw::unexplained(SourceCheckError::Overflow))?;
             results.push(if operator == InfixOperator::ShiftRight {
                 x >> I256::from(amount)
             } else {
@@ -252,7 +301,7 @@ fn shift(operator: InfixOperator, l: (I256, I256), r: (I256, I256)) -> Result<(I
                 for _ in 0..amount {
                     value = value
                         .checked_mul(I256::from(2))
-                        .ok_or(SourceCheckError::Overflow)?;
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
                 }
                 value
             });

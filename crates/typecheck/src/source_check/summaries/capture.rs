@@ -214,7 +214,10 @@ impl Inputs {
                 {
                     Disposition::Ended
                 }
-                SourceType::Aggregate { .. } => return Err(SourceCheckError::Unconsumed),
+                SourceType::Aggregate { .. } => {
+                    let value = self.values[index];
+                    return Err(checker.input_left_over(value));
+                }
                 SourceType::Array { .. } | SourceType::Sequence { .. }
                     if self.values[index]
                         .owner
@@ -223,7 +226,8 @@ impl Inputs {
                     Disposition::Unpacked
                 }
                 SourceType::Array { .. } | SourceType::Sequence { .. } => {
-                    return Err(SourceCheckError::Unconsumed);
+                    let value = self.values[index];
+                    return Err(checker.input_left_over(value));
                 }
                 // Only a function with no body drains a generic input: it hands it to the machine.
                 SourceType::Generic { .. }
@@ -233,8 +237,18 @@ impl Inputs {
                 {
                     Disposition::Ended
                 }
-                SourceType::Generic { .. } => return Err(SourceCheckError::Unconsumed),
-                SourceType::Sum { .. } => return Err(SourceCheckError::Type),
+                SourceType::Generic { .. } => {
+                    let value = self.values[index];
+                    return Err(checker.input_left_over(value));
+                }
+                SourceType::Sum { .. } => {
+                    return Err(checker.miswritten(
+                        SourceCheckError::Type,
+                        SourceCheckCode::Unconsumed,
+                        "a function without a body does not end the union it takes",
+                        "mark the type of the union `#unrestricted`, or give the function a body",
+                    ));
+                }
             };
             dispositions.push(disposition);
         }
@@ -290,7 +304,7 @@ impl OutputCapture {
                 .owner
                 .is_some_and(|owner| checker.proof.owners[owner].owed.drained);
             if matches!(value.ty, SourceType::Generic { .. }) && !produced {
-                return Err(SourceCheckError::Unconsumed);
+                return Err(Flaw::unexplained(SourceCheckError::Unconsumed));
             }
             if let Some(owner) = value.owner {
                 checker.charge(

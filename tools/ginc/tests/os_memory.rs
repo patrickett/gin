@@ -123,11 +123,11 @@ fn a_part_of_the_memory_is_not_given_back_in_its_place() {
 fn a_lease_is_neither_dropped_nor_made_up() {
     refused(
         "#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, memory)\n    span: dissolve(memory)\n    0\n",
-        "source-check-unconsumed",
+        "unconsumed",
     );
     refused(
         "#entry\nstart() in 0 to 255:\n    reserve(16) is Reserved(lease, memory)\n    finish(Lease(address: 4096, length: 16), memory)\n",
-        "source-check-privacy",
+        "private-name",
     );
 }
 
@@ -165,17 +165,17 @@ fn a_region_keeps_its_bytes_while_they_are_lent_and_is_given_back() {
     for (rest, code) in [
         (
             "    low mut [Byte; 1]: memory.bytes.[0; 1]\n    high mut [Byte; 1]: memory.bytes.[0; 1]\n    set(low)\n    set(high)\n    finish(lease, memory)\n",
-            "source-check-borrow-conflict",
+            "borrow-conflict",
         ),
         (
             "    low mut [Byte; 1]: memory.bytes.[0; 1]\n    kept: finish(lease, memory)\n    set(low)\n    kept\n",
-            "source-check-borrow-conflict",
+            "borrow-conflict",
         ),
         (
             "    memory.bytes.[16] :: 1\n    finish(lease, memory)\n",
-            "source-check-unproved",
+            "index-may-be-outside",
         ),
-        ("    leak(lease)\n    0\n", "source-check-unconsumed"),
+        ("    leak(lease)\n    0\n", "unconsumed"),
     ] {
         refused(&format!("{start}{rest}"), code);
     }
@@ -201,6 +201,6 @@ start() in 0 to 255: longer(16384) * 4 + longer(0) * 2 + longer(1844674407370955
 fn a_grant_is_not_made_up() {
     refused(
         "core.memory use Granted, accept\n\n#entry\nstart() in 0 to 255:\n    span: dissolve(accept(Granted(address: 4096), 16))\n    0\n",
-        "source-check-privacy",
+        "private-name",
     );
 }

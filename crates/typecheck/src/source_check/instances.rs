@@ -55,7 +55,8 @@ impl<'a> Checker<'a> {
         }
         for function in self.module.functions.iter_mut().flatten() {
             prepay_function_types(function, &mut self.remaining)?;
-            let function = Rc::get_mut(function).ok_or(SourceCheckError::Malformed)?;
+            let function = Rc::get_mut(function)
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
             remap_function(function, &types, None);
         }
         Ok(interface_count)

@@ -20,8 +20,30 @@ pub enum Emit {
     Check,
 }
 
-#[derive(Parser, Debug, Default)]
-#[command(version, about)]
+#[derive(Parser, Debug)]
+#[command(
+    version,
+    about,
+    args_conflicts_with_subcommands = true,
+    subcommand_negates_reqs = true
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Command>,
+    #[command(flatten)]
+    pub args: Option<Args>,
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum Command {
+    /// Tell what an error or a warning means, with an example and how it is put right.
+    Explain {
+        /// The code an error ends with, such as `missing-arm`; without one, every code is listed.
+        code: Option<String>,
+    },
+}
+
+#[derive(clap::Args, Debug, Default)]
 pub struct Args {
     /// A package directory, module directory, or Gin source file.
     pub input: PathBuf,
@@ -60,9 +82,23 @@ mod tests {
     use super::*;
     use crate::reporting::MessageFormat;
 
+    fn parsed<'a>(words: impl IntoIterator<Item = &'a str>) -> Result<Args, clap::Error> {
+        Cli::try_parse_from(words).map(|cli| cli.args.unwrap())
+    }
+
+    #[test]
+    fn explain_takes_a_code_and_no_package() {
+        let cli = Cli::try_parse_from(["ginc", "explain", "missing-arm"]).unwrap();
+        let Some(Command::Explain { code }) = cli.command else {
+            panic!("{cli:?}");
+        };
+        assert_eq!(code.as_deref(), Some("missing-arm"));
+        assert!(Cli::try_parse_from(["ginc"]).is_err());
+    }
+
     #[test]
     fn ordinary_commands_select_the_compiler_without_a_stack_flag() {
-        let args = Args::try_parse_from(["ginc", "package"]).unwrap();
+        let args = parsed(["ginc", "package"]).unwrap();
         assert_eq!(args.emit, Emit::Auto);
         assert_eq!(args.profile, Profile::Debug);
         assert!(args.output.is_none());
@@ -71,7 +107,7 @@ mod tests {
     #[test]
     fn all_emission_modes_accept_diagnostic_options() {
         for mode in ["auto", "exe", "obj", "mlir", "check", "interface"] {
-            let args = Args::try_parse_from([
+            let args = parsed([
                 "ginc",
                 "package",
                 "--emit",
@@ -88,7 +124,7 @@ mod tests {
 
     #[test]
     fn a_program_is_given_no_words_of_its_own() {
-        assert!(Args::try_parse_from(["ginc", "package", "--", "--size", "wide"]).is_err());
+        assert!(parsed(["ginc", "package", "--", "--size", "wide"]).is_err());
     }
 
     #[test]
@@ -98,7 +134,7 @@ mod tests {
             vec!["ginc", "package", "--emit-new", "exe"],
             vec!["ginc", "package", "--legacy"],
         ] {
-            assert!(Args::try_parse_from(arguments).is_err());
+            assert!(parsed(arguments).is_err());
         }
     }
 }

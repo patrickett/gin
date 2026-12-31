@@ -382,7 +382,7 @@ run(n in 0 to 1) in 0 to 255:
     a [Byte; 4]: [1, 2, 3, 4]
     end(a.[0; 3])
 ",
-            "outside the range 1 to 2",
+            "this parameter takes a number in 1 to 2",
         ),
         (
             r"end(k in 1 to 2, row ref [Byte; k]) Byte: row.[k - 1]
@@ -415,7 +415,7 @@ run(n in 0 to 1) in 0 to 255:
     both(a.[0; 2], a.[1; 2])
     a.[0]
 ",
-            "conflicts within one call",
+            "can be the same place as",
         ),
     ] {
         let directory = tempfile::tempdir().unwrap();

@@ -37,12 +37,12 @@ fn a_qualified_variant_of_a_generic_union_infers_or_explains() {
     // With no expected type there is nothing to read the instance from: said in words.
     let text = format!("{SLOT}make(n Scalar):\n    s: Slot.Full(n)\n    return\n");
     let failure = run(&text).unwrap_err();
-    assert!(failure.detail.is_some(), "{failure:?}");
+    assert!(failure.explanation.is_some(), "{failure:?}");
 }
 
 #[test]
 fn a_bare_variant_with_nothing_to_infer_it_from_is_explained() {
     let text = format!("{SLOT}make():\n    s: Empty\n    return\n");
     let failure = run(&text).unwrap_err();
-    assert!(failure.detail.is_some(), "{failure:?}");
+    assert!(failure.explanation.is_some(), "{failure:?}");
 }

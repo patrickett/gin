@@ -1,42 +1,18 @@
-use crate::code::traits::CodeDisplay;
-use crate::code::{Code, Prefix};
+use super::traits::codes;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
-#[error("{}", CodeDisplay(self))]
-pub enum SyntaxCode {
-    UnexpectedToken,
-    UnexpectedTokenInFormatString,
-    UnknownCompilerQuery,
-}
-
-impl Prefix for SyntaxCode {
-    fn prefix(&self) -> &'static str {
-        "parse"
-    }
-}
-
-impl Code for SyntaxCode {
-    fn name(&self) -> &'static str {
-        match self {
-            Self::UnexpectedToken => "unexpected-token",
-            Self::UnexpectedTokenInFormatString => "unexpected-token-in-format-string",
-            Self::UnknownCompilerQuery => "unknown-compiler-query",
-        }
-    }
-}
-
-impl SyntaxCode {
-    #[must_use]
-    pub fn slug(self) -> String {
-        self.to_string()
-    }
-
-    pub fn all() -> impl Iterator<Item = Self> {
-        [
-            Self::UnexpectedToken,
-            Self::UnexpectedTokenInFormatString,
-            Self::UnknownCompilerQuery,
-        ]
-        .into_iter()
+codes! {
+    SyntaxCode {
+        Flaw UnexpectedToken "unexpected-token"
+            "this is not expected here"
+            "The text up to here can only go on in certain ways, and this is not one of them. Look for a missing or extra sign just before it."
+            wrong "add(a in 0 to 9, b in 0 to 9 in 0 to 18: a + b
+" right "add(a in 0 to 9, b in 0 to 9) in 0 to 18: a + b
+";
+        Flaw UnexpectedTokenInFormatString "unexpected-token-in-text"
+            "this is not expected inside a text"
+            "Between the brackets of a text stands one expression, whose value is put there.";
+        Flaw UnknownCompilerQuery "unknown-query"
+            "the compiler has no query of this name"
+            "A name after `#` asks the compiler for something, and only the names it knows can be asked.";
     }
 }

@@ -172,7 +172,9 @@ fn invalid_context_ranges_are_never_published() {
     for context in invalid {
         let checker = Checker::new(&source, crate::Limits::default());
         assert_eq!(
-            checker.failure(SourceCheckError::Malformed, context).span,
+            checker
+                .failure(Flaw::unexplained(SourceCheckError::Malformed), context)
+                .span,
             None
         );
     }
@@ -195,7 +197,7 @@ fn caught_errors_cannot_leave_context_for_a_later_failure() {
         failure.span,
         Some(source.span_table.get(source.items[1].span_id))
     );
-    assert_eq!(SourceCheckFailure::from(SourceCheckError::Type).span, None);
+    assert_eq!(SourceCheckFailure::bare(SourceCheckError::Type).span, None);
 }
 
 #[test]
@@ -220,9 +222,12 @@ fn a_budget_failure_is_located_where_the_budget_ran_out() {
         let failure = check_file_diagnostic(&source, limits.clone()).unwrap_err();
         assert_eq!(failure.error, SourceCheckError::Budget);
         assert_eq!(check_file(&source, limits), Err(failure.error));
-        if let Some(detail) = &failure.detail {
+        if let Some(said) = &failure.explanation {
             assert!(failure.span.is_some());
-            assert!(detail.contains(&format!("{budget} budget")), "{detail}");
+            assert!(
+                said.message.contains(&format!("{budget} budget")),
+                "{said:?}"
+            );
             assert!(failure.facts.is_empty());
         }
     }
@@ -240,16 +245,22 @@ fn a_budget_failure_is_located_where_the_budget_ran_out() {
         ..crate::Limits::default()
     };
     let failure = check_file_diagnostic(&source, limits).unwrap_err();
-    assert_eq!(failure, SourceCheckError::Budget.into());
+    assert_eq!(failure, SourceCheckFailure::bare(SourceCheckError::Budget));
     for name in ["", "not a module"] {
         let failure =
             check_module_diagnostic(name, &source, &[], crate::Limits::default()).unwrap_err();
-        assert_eq!(failure, SourceCheckError::Malformed.into());
+        assert_eq!(
+            failure,
+            SourceCheckFailure::bare(SourceCheckError::Malformed)
+        );
     }
     let checker = Checker::new(&source, crate::Limits::default());
     assert_eq!(
         checker
-            .failure(SourceCheckError::Budget, source.items[0].span_id)
+            .failure(
+                Flaw::unexplained(SourceCheckError::Budget),
+                source.items[0].span_id
+            )
             .span,
         Some(source.span_table.get(source.items[0].span_id))
     );

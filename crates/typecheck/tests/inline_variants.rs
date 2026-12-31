@@ -1,4 +1,7 @@
 //! A result written as variants declares the variants as its own.
+#[path = "support/said.rs"]
+mod said;
+use said::said;
 use typecheck::{Limits, SourceCheckError, check_file_diagnostic};
 
 fn run(text: &str) -> Result<(), typecheck::SourceCheckFailure> {
@@ -15,7 +18,7 @@ fn accepts(text: &str) {
 fn refuses(text: &str, error: SourceCheckError) -> String {
     let failure = run(text).expect_err(text);
     assert_eq!(failure.error, error, "{text}\n{failure:?}");
-    failure.detail.unwrap_or_default()
+    said(&failure).message
 }
 
 const CODE: &str = "#unrestricted\nCode is in 0 to 9\n\n";

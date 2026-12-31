@@ -18,7 +18,12 @@ impl<'a> Checker<'a> {
         values: &mut Vec<Value>,
     ) -> Result<()> {
         if array.length.is_some() || array.labels.iter().any(Option::is_none) {
-            return Err(SourceCheckError::Type);
+            return Err(self.miswritten(
+                SourceCheckError::Type,
+                SourceCheckCode::MixedElements,
+                "some elements have a name and some do not",
+                "name every element, or none",
+            ));
         }
         let labels: Vec<&'a Name> = array.labels.iter().flatten().collect();
         for label in &labels {
@@ -28,7 +33,7 @@ impl<'a> Checker<'a> {
         if visited {
             let count = array.elements.len();
             if values.len() < count {
-                return Err(SourceCheckError::Malformed);
+                return Err(Flaw::unexplained(SourceCheckError::Malformed));
             }
             let children = values.split_off(values.len() - count);
             let packed = match target {
@@ -46,7 +51,7 @@ impl<'a> Checker<'a> {
                     let ty =
                         self.anonymous_record_keyed(key, "labeled".to_owned(), stable, fields)?;
                     let SourceType::Aggregate { id } = ty else {
-                        return Err(SourceCheckError::Type);
+                        return Err(Flaw::unexplained(SourceCheckError::Type));
                     };
                     let schema = self.module.instances[id as usize].schema();
                     let indices = (0..count).collect();
@@ -115,7 +120,7 @@ impl<'a> Checker<'a> {
             if self.is_anonymous_record(SourceType::Aggregate { id }) {
                 return Ok(None);
             }
-            let indices = named(self, schema)?.ok_or(SourceCheckError::Type)?;
+            let indices = named(self, schema)?.ok_or_else(|| self.labels_are_not_fields(schema))?;
             return Ok(Some((schema, expected, indices)));
         }
         let mut found = None;
@@ -134,7 +139,14 @@ impl<'a> Checker<'a> {
             if let Some(indices) = named(self, schema)? {
                 if found.is_some() {
                     let detail = "more than one record has exactly these fields".to_owned();
-                    return Err(self.explain(SourceCheckError::Duplicate, detail));
+                    return Err(self.explain(
+                        SourceCheckError::Duplicate,
+                        SourceCheckCode::CannotInferType,
+                        detail,
+                        explain::Support::Fix(
+                            "write the name of the record before the fields".to_owned(),
+                        ),
+                    ));
                 }
                 found = Some((schema, None, indices));
             }

@@ -25,7 +25,7 @@ impl<'a> Checker<'a> {
         &mut self,
         prefix: &'a PrefixedType,
         scope: &[(&'a str, SourceType)],
-    ) -> SourceCheckError {
+    ) -> Flaw {
         let word = if prefix.keyword.value == TypePrefixKind::Mut {
             "mut"
         } else {
@@ -38,15 +38,19 @@ impl<'a> Checker<'a> {
         };
         let names_type = !value && self.resolve_type(&prefix.target, scope).is_ok();
         if names_type {
-            let detail = format!(
-                "an array of loans is not supported yet: a `{word}` loan is held by a parameter, a result, a field or a binding"
+            let detail = format!("an array of loans is not supported yet");
+            return self.explain(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::NotSupported,
+                detail,
+                explain::Support::Fix(format!(
+                    "hold each `{word}` loan in a parameter, a result, a field or a binding"
+                )),
             );
-            return self.explain(SourceCheckError::Unsupported, detail);
         }
-        let detail = format!(
-            "a value is not written as a borrow: the type it is given to decides the loan, so write `{word}` in that parameter, result, field or binding type, not before the value"
-        );
-        self.explain(SourceCheckError::Type, detail)
+        let detail =
+            format!("a value is not written as a borrow: the type it is given to decides the loan");
+        self.explain(SourceCheckError::Type, SourceCheckCode::MisplacedBorrow, detail, explain::Support::Fix(format!("write `{word}` in that parameter, result, field or binding type, not before the value")))
     }
 
     /// What a union case written `.Name(type)` holds, and its borrow when written `ref T` / `mut T`.
@@ -101,18 +105,20 @@ impl<'a> Checker<'a> {
                 // An array whose length is a field's value has no size of its own, so it
                 // can only be reached through a borrow of storage somewhere else.
                 if borrow.is_none() {
-                    let detail = "an array with a dynamic length cannot be owned: write `ref` or `mut` before it".to_owned();
-                    return Err(self.explain(SourceCheckError::Type, detail));
+                    let detail = "an array with a dynamic length cannot be owned".to_owned();
+                    return Err(self.explain(
+                        SourceCheckError::Type,
+                        SourceCheckCode::InvalidArrayType,
+                        detail,
+                        explain::Support::Fix("write `ref` or `mut` before it".to_owned()),
+                    ));
                 }
                 return Ok((ty, borrow, Some(length)));
             }
             if borrow.is_some() {
                 let ty = self
                     .resolve_type(target, scope)
-                    .map_err(|error| match error {
-                        SourceCheckError::UnknownName => SourceCheckError::Unsupported,
-                        other => other,
-                    })?;
+                    .map_err(|flaw| self.unknown_type(flaw, target))?;
                 return Ok((ty, borrow, None));
             }
         }
@@ -208,7 +214,7 @@ impl<'a> Checker<'a> {
 
     /// An `#unrestricted` record may not hold an exclusive borrow: copying it would duplicate
     /// the handle.
-    pub(super) fn exclusive_field_offender(&mut self, schema: usize) -> Option<SourceCheckError> {
+    pub(super) fn exclusive_field_offender(&mut self, schema: usize) -> Option<Flaw> {
         let layout = &self.module.layouts[schema].schema;
         let field = layout
             .fields
@@ -218,6 +224,11 @@ impl<'a> Checker<'a> {
             "`{}` is `#unrestricted` but `{}` holds an exclusive borrow, which cannot be copied",
             layout.name, field.name
         );
-        Some(self.explain(SourceCheckError::UnrestrictedField, detail))
+        Some(self.explain(
+            SourceCheckError::UnrestrictedField,
+            SourceCheckCode::LinearField,
+            detail,
+            explain::Support::Fix("remove `#unrestricted`, or hold the borrow as `ref`".to_owned()),
+        ))
     }
 }

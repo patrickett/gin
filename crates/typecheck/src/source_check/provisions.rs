@@ -25,7 +25,12 @@ impl<'a> Checker<'a> {
                     "cyclic trait composition involving `{}`",
                     current.name.value
                 );
-                return Err(self.explain(SourceCheckError::Type, detail));
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::CircularDefinition,
+                    detail,
+                    explain::Support::Fix("remove one of the traits from the circle".to_owned()),
+                ));
             }
             if complete.iter().any(|other| std::ptr::eq(*other, current)) {
                 continue;
@@ -34,7 +39,7 @@ impl<'a> Checker<'a> {
             active.push(current);
             pending.push((current, true));
             let TypeBody::Has(members) = &current.body.value else {
-                return Err(SourceCheckError::Malformed);
+                return Err(Flaw::unexplained(SourceCheckError::Malformed));
             };
             self.charge(members.len())?;
             for member in members.iter().rev() {
@@ -51,7 +56,12 @@ impl<'a> Checker<'a> {
                     let detail = format!(
                         "trait composition requires a parameterless trait, but found `{name}`"
                     );
-                    return Err(self.explain(SourceCheckError::Unsupported, detail));
+                    return Err(self.explain(
+                        SourceCheckError::Unsupported,
+                        SourceCheckCode::NotSupported,
+                        detail,
+                        explain::Support::Fix("compose only traits without parameters".to_owned()),
+                    ));
                 }
                 pending.push((component, false));
             }
@@ -71,7 +81,18 @@ impl<'a> Checker<'a> {
             };
             let root = self.trait_named(name)?.0;
             if root.parameters.as_ref().map_or(0, |p| p.value.len()) != arguments.len() {
-                return Err(SourceCheckError::Type);
+                return Err(self.explain_type(
+                    SourceCheckCode::WrongTypeArguments,
+                    format!(
+                        "`{name}` takes {}, but {} are given",
+                        explain::counted(
+                            root.parameters.as_ref().map_or(0, |p| p.value.len()),
+                            "argument"
+                        ),
+                        arguments.len()
+                    ),
+                    explain::Support::Fix("give one for each parameter of the trait".to_owned()),
+                ));
             }
             for provided in self.trait_closure(root)? {
                 self.charge(provisions.len() + 1)?;
@@ -80,7 +101,12 @@ impl<'a> Checker<'a> {
                     .any(|(other, _)| std::ptr::eq(*other, provided))
                 {
                     if !arguments.is_empty() && std::ptr::eq(provided, root) {
-                        return Err(SourceCheckError::Duplicate);
+                        return Err(self.miswritten(
+                            SourceCheckError::Duplicate,
+                            SourceCheckCode::DeclaredTwice,
+                            format!("`{name}` is provided twice"),
+                            "remove one of the two",
+                        ));
                     }
                     continue;
                 }
@@ -97,12 +123,19 @@ impl<'a> Checker<'a> {
 
     pub(super) fn trait_named(&mut self, name: &str) -> Result<(&'a TypeDeclaration, SpanId)> {
         self.charge_product(self.module.traits.len(), name.len() + 1)?;
-        self.module
-            .traits
-            .iter()
-            .find(|(declaration, _)| declaration.name.value == name)
-            .copied()
-            .ok_or(SourceCheckError::UnknownName)
+        let mut traits = self.module.traits.iter();
+        let found = traits.find(|(declaration, _)| declaration.name.value == name);
+        found.copied().ok_or_else(|| {
+            let detail = format!("there is no trait `{name}` in scope");
+            self.explain(
+                SourceCheckError::UnknownName,
+                SourceCheckCode::UnknownName,
+                detail,
+                explain::Support::Fix(
+                    "declare it, or import it from the module that has it".to_owned(),
+                ),
+            )
+        })
     }
 
     /// The operator a provided trait attaches to a method the type writes itself, so an

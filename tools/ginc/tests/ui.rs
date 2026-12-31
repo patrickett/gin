@@ -31,6 +31,27 @@ struct Diagnostic {
     code: String,
     span: String,
     message: String,
+    supported: bool,
+}
+
+/// Fixtures whose error still offers neither a fix nor evidence (`diagnostic::Support`). The list
+/// only shrinks: give a new error one of the two instead of adding its fixture here.
+const UNSUPPORTED: &[&str] = &[];
+
+fn assert_supported(diagnostics: &[Diagnostic], fixture: &Path) {
+    let listed = UNSUPPORTED.iter().any(|name| fixture.ends_with(name));
+    let flaws = diagnostics.iter().filter(|one| one.severity == "flaw");
+    let bare: Vec<_> = flaws.filter(|one| !one.supported).collect();
+    assert!(
+        listed || bare.is_empty(),
+        "{}: an error needs a fix or evidence (`diagnostic::Support`): {bare:?}",
+        fixture.display()
+    );
+    assert!(
+        !listed || !bare.is_empty(),
+        "{}: supported now, so remove it from UNSUPPORTED",
+        fixture.display()
+    );
 }
 
 // TODO(ui-packages): model a manifest and support files as one case, and retain fixture-relative
@@ -190,6 +211,7 @@ fn run_case(
     };
     let output = compile(selected_fixture, directives);
     let diagnostics = parse_diagnostics(&output);
+    assert_supported(&diagnostics, fixture);
     assert_inline(
         source,
         &inline_errors(source).unwrap(),
@@ -482,6 +504,12 @@ fn parse_diagnostics(output: &Output) -> Vec<Diagnostic> {
                     code: code.to_owned(),
                     span,
                     message: message.to_owned(),
+                    supported: ["help", "label", "known"]
+                        .iter()
+                        .any(|part| value[part].is_string())
+                        || value["related"]
+                            .as_array()
+                            .is_some_and(|all| !all.is_empty()),
                 });
             }
             Some("check-finished") => {
@@ -860,11 +888,11 @@ mod tests {
 
     #[test]
     fn annotation_comments_do_not_remove_code_or_match_string_contents() {
-        let source = "value: \"--~ ERROR not-an-annotation // ui:\"\nf(): return missing --~ ERROR source-check-unknown-name\n";
+        let source = "value: \"--~ ERROR not-an-annotation // ui:\"\nf(): return missing --~ ERROR unknown-name\n";
         assert_eq!(compiler_source(source), source);
         assert_eq!(
             inline_errors(source).unwrap(),
-            vec![(2, "source-check-unknown-name".to_owned())]
+            vec![(2, "unknown-name".to_owned())]
         );
     }
 
@@ -920,6 +948,7 @@ mod tests {
                 code: code.to_owned(),
                 span: "1:1-1:2".to_owned(),
                 message: String::new(),
+                supported: true,
             })
             .collect();
         assert_inline(
@@ -994,11 +1023,8 @@ mod tests {
 
     #[test]
     fn inline_expectations_capture_the_preceding_diagnostic_line() {
-        let parsed = inline_errors("main: return missing\n--~ ERROR source-check-unknown-name\n");
-        assert_eq!(
-            parsed.unwrap(),
-            vec![(1, "source-check-unknown-name".into())]
-        );
+        let parsed = inline_errors("main: return missing\n--~ ERROR unknown-name\n");
+        assert_eq!(parsed.unwrap(), vec![(1, "unknown-name".into())]);
     }
 
     #[test]
@@ -1017,9 +1043,10 @@ mod tests {
             inline_errors("f() in 0 to 9:\n  return missing\n--~ ERROR expected-code\n").unwrap();
         let actual = vec![Diagnostic {
             severity: "flaw".into(),
-            code: "source-check-unknown-name".into(),
+            code: "unknown-name".into(),
             span: "2:10-2:17".into(),
             message: "unknown name".into(),
+            supported: true,
         }];
         assert!(
             std::panic::catch_unwind(|| {

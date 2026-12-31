@@ -1,6 +1,6 @@
 use ast::{CommentKind, FileSymbols, FileSymbolsBuilder, Span, SpanId, SpanTable, Spanned};
 use diagnostic::code::{LexCode, SyntaxCode};
-use diagnostic::{Diagnostic, DiagnosticCode};
+use diagnostic::{Diagnostic, DiagnosticCode, Evidence, Support};
 use lexer::{Lexer, Token as RawToken, TokenKind as Token};
 
 use crate::{ParseFailure, ParseLimit, ParseOptions};
@@ -131,6 +131,9 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
                 Diagnostic::new(
                     SyntaxCode::UnexpectedTokenInFormatString,
                     "a template is only the argument of a method call on a line of its own",
+                    Support::Fix(
+                        "give it to a method, as in `out.write(...)`, on its own line".to_owned(),
+                    ),
                 )
                 .at_span(template.span),
             )?;
@@ -167,20 +170,35 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
     }
 
     fn record_lexical_error(&mut self, token: RawToken) -> Result<(), ParseFailure> {
-        let (code, message) = match token.kind {
+        let digits = || Support::Fix("put `_` only between two digits".to_owned());
+        let (code, message, support) = match token.kind {
             Token::MalformedInt => (
                 LexCode::InvalidInteger,
                 "integer literal has invalid underscore placement",
+                digits(),
             ),
             Token::MalformedFloat => (
                 LexCode::InvalidFloat,
                 "float literal has invalid underscore placement",
+                digits(),
             ),
-            Token::UnterminatedString => (LexCode::UnclosedString, "unclosed string literal"),
-            Token::Unknown => (LexCode::UnexpectedCharacter, "unexpected character"),
+            Token::UnterminatedString => (
+                LexCode::UnclosedString,
+                "unclosed string literal",
+                Support::Fix("end it with the quote it starts with".to_owned()),
+            ),
+            Token::Unknown => (
+                LexCode::UnexpectedCharacter,
+                "unexpected character",
+                Support::Evidence(Evidence::Here(
+                    "nothing in the language starts with this".to_owned(),
+                )),
+            ),
             _ => return Ok(()),
         };
-        self.record(Diagnostic::new(DiagnosticCode::Lex(code), message).at_span(token.span))
+        self.record(
+            Diagnostic::new(DiagnosticCode::Lex(code), message, support).at_span(token.span),
+        )
     }
 
     fn lex_finish(mut self) -> Result<Self, ParseFailure> {
@@ -194,6 +212,7 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
                 Diagnostic::new(
                     DiagnosticCode::Lex(LexCode::MisalignedDedent),
                     "line is dedented to a column no enclosing block starts at",
+                    Support::Fix("line it up with the block it belongs to".to_owned()),
                 )
                 .at_span(span),
             )?;
@@ -218,11 +237,13 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
 
     pub fn report_unclosed(&mut self, open: SpanId) -> ParseResult<()> {
         let span = self.spans.get(open);
-        let message = match span.extract(self.source) {
-            "[" => "unclosed `[`",
-            _ => "unclosed `(`",
+        let (message, fix) = match span.extract(self.source) {
+            "[" => ("unclosed `[`", "close it with `]`"),
+            _ => ("unclosed `(`", "close it with `)`"),
         };
-        let diagnostic = Diagnostic::new(SyntaxCode::UnexpectedToken, message).at_span(span);
+        let support = Support::Fix(fix.to_owned());
+        let diagnostic =
+            Diagnostic::new(SyntaxCode::UnexpectedToken, message, support).at_span(span);
         self.record(diagnostic).map_err(ParseError::Abort)
     }
 
@@ -261,8 +282,19 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
             message
         };
         ParseError::Syntax(
-            Diagnostic::new(SyntaxCode::UnexpectedToken, message).at_span(self.current_span()),
+            Diagnostic::new(SyntaxCode::UnexpectedToken, message, self.found())
+                .at_span(self.current_span()),
         )
+    }
+
+    /// The token a syntax error stopped at, which is why it is one.
+    fn found(&self) -> Support {
+        let text = self.current_span().extract(self.source).trim();
+        Support::Evidence(Evidence::Here(match text.lines().next() {
+            Some(line) if self.current().is_some() => format!("found `{line}`"),
+            None if self.current().is_some() => "the line ends here".to_owned(),
+            _ => "the source ends here".to_owned(),
+        }))
     }
 
     pub fn checkpoint(&self) -> ParseResult<()> {
@@ -296,8 +328,8 @@ impl<'source, 'cancel> Cursor<'source, 'cancel> {
     }
 
     pub fn report(&mut self, message: &str) -> ParseResult<()> {
-        let diagnostic =
-            Diagnostic::new(SyntaxCode::UnexpectedToken, message).at_span(self.current_span());
+        let diagnostic = Diagnostic::new(SyntaxCode::UnexpectedToken, message, self.found())
+            .at_span(self.current_span());
         self.record(diagnostic).map_err(ParseError::Abort)
     }
 

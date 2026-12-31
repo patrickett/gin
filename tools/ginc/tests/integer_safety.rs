@@ -61,7 +61,7 @@ fn unsafe_integer_result_is_a_failing_cli_exit() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(!artifact.exists());
     assert!(
-        String::from_utf8_lossy(&output.stdout).contains("source-check-type"),
+        String::from_utf8_lossy(&output.stdout).contains("number-out-of-range"),
         "{output:?}"
     );
 }

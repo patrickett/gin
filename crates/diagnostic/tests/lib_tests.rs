@@ -21,17 +21,21 @@ fn normalize_diagnostic_path_makes_relative_paths_absolute() {
 
 #[test]
 fn builder_basics() {
-    let diag = Diagnostic::new(SourceCheckCode::Type, "test message")
-        .with_arg("key", "val")
-        .with_help("helpful text")
-        .at_span(Span::new(5, 10));
+    let diag = Diagnostic::new(
+        SourceCheckCode::TypeMismatch,
+        "test message",
+        diagnostic::Support::Missing,
+    )
+    .with_arg("key", "val")
+    .with_help("helpful text")
+    .at_span(Span::new(5, 10));
 
     assert_eq!(
         diag.code,
-        DiagnosticCode::SourceCheck(SourceCheckCode::Type)
+        DiagnosticCode::SourceCheck(SourceCheckCode::TypeMismatch)
     );
-    assert_eq!(diag.error_code(), "source-check-type");
-    assert_eq!(diag.code.to_string(), "source-check-type");
+    assert_eq!(diag.error_code(), "type-mismatch");
+    assert_eq!(diag.code.to_string(), "type-mismatch");
     assert_eq!(diag.message, "test message");
     assert_eq!(diag.arg("key"), Some("val"));
     assert_eq!(diag.help.as_deref(), Some("helpful text"));
@@ -40,7 +44,12 @@ fn builder_basics() {
 
 #[test]
 fn with_category_sets_category() {
-    let diag = Diagnostic::new(SourceCheckCode::Type, "y").with_category(Category::Warn);
+    let diag = Diagnostic::new(
+        SourceCheckCode::TypeMismatch,
+        "y",
+        diagnostic::Support::Missing,
+    )
+    .with_category(Category::Warn);
     assert_eq!(diag.category, Category::Warn);
 }
 
@@ -80,22 +89,38 @@ mod category_from_code {
 
     #[test]
     fn a_code_decides_its_default_category() {
-        let warn = Diagnostic::new(SourceCheckCode::RedundantTerminal, "redundant");
+        let warn = Diagnostic::new(
+            SourceCheckCode::RedundantTerminal,
+            "redundant",
+            diagnostic::Support::Missing,
+        );
         assert_eq!(warn.category, Category::Warn);
-        let flaw = Diagnostic::new(SourceCheckCode::Type, "mismatch");
+        let flaw = Diagnostic::new(
+            SourceCheckCode::TypeMismatch,
+            "mismatch",
+            diagnostic::Support::Missing,
+        );
         assert_eq!(flaw.category, Category::Flaw);
     }
 
     #[test]
     fn a_producer_may_still_override_the_category() {
-        let help = Diagnostic::new(SourceCheckCode::RedundantTerminal, "redundant")
-            .with_category(Category::Help);
+        let help = Diagnostic::new(
+            SourceCheckCode::RedundantTerminal,
+            "redundant",
+            diagnostic::Support::Missing,
+        )
+        .with_category(Category::Help);
         assert_eq!(help.category, Category::Help);
     }
 
     #[test]
     fn stages_without_a_warning_code_stay_flaws() {
-        let lex = Diagnostic::new(LexCode::all().next().unwrap(), "lex");
+        let lex = Diagnostic::new(
+            LexCode::all().next().unwrap(),
+            "lex",
+            diagnostic::Support::Missing,
+        );
         assert_eq!(lex.category, Category::Flaw);
     }
 
@@ -108,11 +133,11 @@ mod category_from_code {
         assert_eq!(
             warnings,
             [
-                "source-check-redundant-terminal",
-                "source-check-unreachable-code",
-                "source-check-hole",
-                "source-check-unused-value",
-                "source-check-redundant-return"
+                "redundant-terminal",
+                "unreachable-code",
+                "hole",
+                "unused-value",
+                "redundant-return"
             ]
         );
         let _ = SourceCheckCode::RedundantTerminal.name();

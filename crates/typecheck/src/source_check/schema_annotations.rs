@@ -25,14 +25,14 @@ impl<'a> Checker<'a> {
                 self.schema_expression_syntax(base)?;
                 self.schema_refinements_syntax(refinements)
             }
-            _ => Err(SourceCheckError::Unsupported),
+            _ => Err(self.type_wanted(SourceCheckError::Unsupported, annotation.span_id)),
         }
     }
 
     fn schema_domain_syntax(&mut self, domain: &'a Spanned<TypeDomain>) -> Result<()> {
         self.charge(domain.refinements.len() + 2)?;
         let DomainBase::Range { lower, upper, .. } = &domain.base.value else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self.range_wanted(SourceCheckError::Unsupported, domain.span_id));
         };
         self.schema_expression_syntax(lower)?;
         self.schema_expression_syntax(upper)?;
@@ -114,7 +114,9 @@ impl<'a> Checker<'a> {
                 Expr::Query { name, .. } => {
                     self.name(name)?;
                 }
-                _ => return Err(SourceCheckError::Unsupported),
+                _ => {
+                    return Err(self.type_wanted(SourceCheckError::Unsupported, expression.span_id));
+                }
             }
         }
         Ok(())
@@ -128,7 +130,7 @@ impl<'a> Checker<'a> {
         self.charge(arguments.value.len())?;
         for argument in &arguments.value {
             let Argument::Positional(expression) = &argument.value else {
-                return Err(SourceCheckError::Type);
+                return Err(self.type_argument_wanted(SourceCheckError::Type, argument.span_id));
             };
             pending.push(expression);
         }

@@ -18,10 +18,15 @@ impl<'a> Checker<'a> {
         if self.unchecked {
             return Ok(());
         }
-        self.culprit = Some(span);
-        let detail =
-            format!("{operation} stops being checked; do it in a function marked `#unchecked`");
-        Err(self.explain(SourceCheckError::MissingAcceptance, detail))
+        let detail = format!("{operation} stops being checked");
+        Err(self
+            .explain(
+                SourceCheckError::MissingAcceptance,
+                SourceCheckCode::NeedsUnchecked,
+                detail,
+                explain::Support::Fix("do it in a function marked `#unchecked`".to_owned()),
+            )
+            .at(span))
     }
 }
 
@@ -31,12 +36,21 @@ impl<'a> Checker<'a> {
     pub(super) fn number_cast(&mut self, value: Value, target: SourceType) -> Result<Value> {
         let number = match self.domain_number(value) {
             Ok(number) if matches!(number.ty, SourceType::Integer { .. }) => number,
-            Ok(_) | Err(SourceCheckError::Type) => {
+            Ok(_)
+            | Err(Flaw {
+                kind: SourceCheckError::Type,
+                ..
+            }) => {
                 let detail = format!(
                     "`as` views a number as another number type, but this is {}",
                     self.value_phrase(value)
                 );
-                return Err(self.explain(SourceCheckError::Type, detail));
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::TypeMismatch,
+                    detail,
+                    explain::Support::Here("this is not a number".to_owned()),
+                ));
             }
             Err(other) => return Err(other),
         };

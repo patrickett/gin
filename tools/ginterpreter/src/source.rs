@@ -336,8 +336,11 @@ pub fn split(source: &str) -> Result<Split, Vec<diagnostic::Diagnostic>> {
             return Ok(Split::Expression(source.trim().to_owned()));
         }
         return Err(vec![diagnostic::Diagnostic::new(
-            diagnostic::code::SourceCheckCode::Unsupported,
+            diagnostic::code::SourceCheckCode::NotSupported,
             "a submission is either declarations or one expression, not both",
+            diagnostic::Support::Fix(
+                "submit the declarations first, then the expression".to_owned(),
+            ),
         )]);
     }
     let decls = declarations(&file);

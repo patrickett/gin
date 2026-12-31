@@ -1,5 +1,8 @@
 //! An imported trait's declaration is read in its home module: the names it mentions mean what
 //! they meant where it was written, whatever the importer has in scope.
+#[path = "support/said.rs"]
+mod said;
+use said::said;
 use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_module};
 
 fn module(
@@ -154,10 +157,12 @@ Stepper has
         typecheck::check_module_diagnostic("app", &source, &[&library], Limits::default())
             .unwrap_err();
     assert_eq!(
-        failure.detail.as_deref(),
-        Some(
-            "`start` is bound with `:=`, so it cannot be lent where `mut` is declared: bind `start` with `:`"
-        ),
+        said(&failure).message,
+        "`start` is bound with `:=`, so it cannot be lent where `mut` is declared",
+    );
+    assert_eq!(
+        said(&failure).help.as_deref(),
+        Some("bind `start` with `:`")
     );
     // The trait's file is not one of the module's, so there is no place to point at.
     assert_eq!(

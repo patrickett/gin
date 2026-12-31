@@ -128,14 +128,14 @@ impl<'a> Checker<'a> {
         Rewind {
             nodes: arena.len(),
             conversions: self.conversion_mark(),
-            folds: self.recording_folds.len(),
+            folds: self.recording.folds.len(),
         }
     }
 
     pub(super) fn rewind_to(&mut self, point: &Rewind, arena: &mut Vec<CheckedSourceBodyExpr>) {
         arena.truncate(point.nodes);
         self.rewind_conversions(point.conversions);
-        self.recording_folds.truncate(point.folds);
+        self.recording.folds.truncate(point.folds);
     }
 
     /// `condition` as one comparison, each of its comparisons made only when it is reached.
@@ -444,7 +444,7 @@ impl<'a> Checker<'a> {
                 (None, None) => self.select_node(test, then, other, span, region, arena)?,
             };
             let value = self.unpack_choice(&plan.changed, plan.lead, node, scope, span, arena)?;
-            self.recording_plans.insert(key, plan);
+            self.recording.plans.insert(key, plan);
             return Some(value);
         }
         None
@@ -505,7 +505,8 @@ impl<'a> Checker<'a> {
     /// records its arms more than once: starting from it keeps nested choices from each doubling
     /// the work.
     pub(super) fn kept_plan(&self, key: (SpanId, usize), kept: usize) -> ChoicePlan {
-        self.recording_plans
+        self.recording
+            .plans
             .get(&key)
             .filter(|plan| plan.changed.iter().all(|&at| at < kept))
             .cloned()

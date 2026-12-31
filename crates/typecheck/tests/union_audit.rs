@@ -1,4 +1,7 @@
 //! Nested-pattern and union regressions with exact diagnostic-code negative controls.
+#[path = "support/said.rs"]
+mod said;
+use said::said;
 use typecheck::{
     CheckedSourceModule, Limits, SourceCheckError, check_file_diagnostic, check_module,
 };
@@ -10,7 +13,7 @@ fn run(text: &str) -> Result<(), (SourceCheckError, String)> {
         parser::parse_strict(text).map_err(|d| (SourceCheckError::Malformed, format!("{d:?}")))?;
     check_file_diagnostic(&file, Limits::default())
         .map(|_| ())
-        .map_err(|f| (f.error, f.detail.unwrap_or_default()))
+        .map_err(|f| (f.error, said(&f).message))
 }
 
 fn code(text: &str) -> SourceCheckError {

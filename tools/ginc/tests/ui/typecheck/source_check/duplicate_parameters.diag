@@ -1,1 +1,1 @@
-flaw source-check-duplicate 2:1-3:17 source checker reported a duplicate
+flaw declared-twice 2:21-2:26 `value` is declared twice

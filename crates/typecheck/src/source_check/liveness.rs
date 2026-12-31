@@ -41,6 +41,26 @@ impl<'a> Liveness<'a> {
         self.worked_out = false;
     }
 
+    /// The names read in the expression at `place` of the body.
+    pub(super) fn read_at(&self, place: SpanId) -> Option<Vec<&'a str>> {
+        let mut pending = vec![Part::Expression(self.body?)];
+        while let Some(part) = pending.pop() {
+            match part {
+                Part::Expression(expression) if expression.span_id == place => {
+                    return Some(names_in(expression));
+                }
+                Part::Expression(expression) => parts(expression, &mut pending),
+                Part::Block(block) => {
+                    for statement in &block.statements {
+                        statement_parts(&statement.value, &mut pending, &mut Vec::new());
+                    }
+                }
+                Part::Pattern(pattern) => pattern_parts(pattern, &mut pending),
+            }
+        }
+        None
+    }
+
     /// Work out what each statement of the body may read, unless that is done already. A body
     /// that takes no loan never asks.
     fn work_out(&mut self) {
@@ -158,6 +178,10 @@ impl<'a> Liveness<'a> {
             }
         }
     }
+}
+
+pub(super) fn names_in(expression: &Expression) -> Vec<&str> {
+    names(vec![Part::Expression(expression)], Vec::new())
 }
 
 /// What source is made of, one level down.
@@ -620,10 +644,12 @@ impl<'a> Checker<'a> {
         let holder = self.read_at(root, parents)?;
         let holder = self.owner_view(holder)?;
         let SourceType::Aggregate { id } = holder.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         };
         let index = self.field_index(id, last)?;
-        let owner = holder.owner.ok_or(SourceCheckError::Type)?;
+        let owner = holder
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         let declared = self.instance_fields(id)?[index];
         let domain = match declared {
             SourceType::Integer { lower, upper } => Some((lower, upper)),
@@ -646,7 +672,7 @@ impl<'a> Checker<'a> {
                     place
                 }
                 (SourceType::Aggregate { .. }, _) => self.input_value(declared)?,
-                _ => return Err(SourceCheckError::Unsupported),
+                _ => return Err(Flaw::unexplained(SourceCheckError::Unsupported)),
             },
         };
         self.proof.owners[owner].children[index] = given;

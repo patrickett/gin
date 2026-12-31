@@ -109,7 +109,12 @@ impl<'a> Checker<'a> {
         let extent = self.extent_of(array)?;
         if index.lower < I256::ZERO || !self.proves_below(index, extent)? {
             let detail = "cannot prove the index is within the array".to_owned();
-            return Err(self.explain(SourceCheckError::Unproved, detail));
+            return Err(self.explain(
+                SourceCheckError::Unproved,
+                SourceCheckCode::IndexMayBeOutside,
+                detail,
+                explain::Support::test_index(),
+            ));
         }
         let (element, _) = self.array_layout(array.ty)?;
         let value = self.fresh_value(element)?;
@@ -126,12 +131,21 @@ impl<'a> Checker<'a> {
 
     fn lend_slot(&mut self, array: Value, index: I256) -> Result<Value> {
         if index < I256::ZERO || index >= I256::from(self.position_count(array.ty)?) {
-            return Err(SourceCheckError::Type);
+            let detail = format!("there is no slot {index} in this array");
+            let support = explain::Support::Here("slots are counted from 0".to_owned());
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::NoSuchSlot,
+                detail,
+                support,
+            ));
         }
         let slot = index.as_u32();
-        let owner = array.owner.ok_or(SourceCheckError::Type)?;
+        let owner = array
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         if self.proof.owners[owner].owed.is_moved(slot) {
-            return Err(SourceCheckError::UseAfterMove);
+            return Err(self.slot_moved(owner, slot));
         }
         let element = self.array_child(array, slot)?;
         let passing = self.proof.owners[owner].passing;
@@ -150,7 +164,9 @@ impl<'a> Checker<'a> {
             return Ok(false);
         }
         let array = self.array_local(base)?;
-        let owner = array.owner.ok_or(SourceCheckError::Type)?;
+        let owner = array
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         self.charge(self.proof.owners[owner].children.len())?;
         let Some(at) = self.proof.owners[owner]
             .children
@@ -203,8 +219,16 @@ impl<'a> Checker<'a> {
             if !held.available || taken {
                 let detail =
                     format!("`{root}` is lent to this call, and a later argument uses it up");
-                self.culprit = Some(argument.span_id);
-                return Err(self.explain(SourceCheckError::UseAfterMove, detail));
+                return Err(self
+                    .explain(
+                        SourceCheckError::UseAfterMove,
+                        SourceCheckCode::UseAfterMove,
+                        detail,
+                        explain::Support::Fix(
+                            "work that argument out in a statement of its own".to_owned(),
+                        ),
+                    )
+                    .at(argument.span_id));
             }
             let Some(&since) = self.module.lending.since.get(&argument.span_id) else {
                 continue;
@@ -221,8 +245,16 @@ impl<'a> Checker<'a> {
             if written {
                 let detail =
                     format!("`{root}` is lent to this call, and a later argument changes it");
-                self.culprit = Some(argument.span_id);
-                return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+                return Err(self
+                    .explain(
+                        SourceCheckError::BorrowConflict,
+                        SourceCheckCode::BorrowConflict,
+                        detail,
+                        explain::Support::Fix(
+                            "work that argument out in a statement of its own".to_owned(),
+                        ),
+                    )
+                    .at(argument.span_id));
             }
         }
         Ok(())

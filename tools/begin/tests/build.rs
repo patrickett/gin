@@ -135,6 +135,6 @@ version: 0.1.0
         .unwrap();
     assert!(!invalid.status.success());
     let stderr = String::from_utf8_lossy(&invalid.stderr);
-    assert!(stderr.contains("parse-"), "{stderr}");
+    assert!(stderr.contains("[unexpected-token]"), "{stderr}");
     assert!(!stderr.contains("Finished"));
 }

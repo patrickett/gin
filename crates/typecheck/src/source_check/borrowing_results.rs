@@ -5,6 +5,7 @@
 //! below) and replayed at each call, so the sources stay borrowed while the result is live.
 use super::loans::LoanRef;
 use super::*;
+use state::Part;
 
 /// One argument a borrowing result keeps borrowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,17 +68,14 @@ impl<'a> Checker<'a> {
             .collect();
         if local && let Some((array, _)) = self.local_length(annotation)? {
             if array.elements.len() != 1 {
-                return Err(SourceCheckError::Type);
+                return Err(Flaw::unexplained(SourceCheckError::Type));
             }
             let element = self.resolve_type(&array.elements[0], &scope)?;
             return Ok(Some((self.slice_type(element)?, kind)));
         }
         let ty = self
             .resolve_type(&prefix.target, &scope)
-            .map_err(|error| match error {
-                SourceCheckError::UnknownName => SourceCheckError::Unsupported,
-                other => other,
-            })?;
+            .map_err(|flaw| self.unknown_type(flaw, &prefix.target))?;
         Ok(Some((ty, kind)))
     }
 
@@ -123,7 +121,12 @@ impl<'a> Checker<'a> {
                 local.name.value,
                 self.quoted(length)
             );
-            return Err(self.explain(SourceCheckError::Type, detail));
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::LengthNotShown,
+                detail,
+                self.declared_at(&local.name.value),
+            ));
         }
         Ok(())
     }
@@ -269,7 +272,12 @@ impl<'a> Checker<'a> {
                     "`{written}` is reached through `{name}`, which is lent `ref`: it cannot be lent where `mut` is declared"
                 )
             };
-            return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+            return Err(self.explain(
+                SourceCheckError::BorrowConflict,
+                SourceCheckCode::NotMutable,
+                detail,
+                self.declared_at(name),
+            ));
         }
         Ok(())
     }
@@ -320,13 +328,19 @@ impl<'a> Checker<'a> {
                 "`{written}` is part of `{name}`, and {held}, so it cannot be lent where `mut` is declared"
             )
         };
-        let detail = if index < parameters {
-            detail
+        let fix = if index < parameters {
+            format!("take `{name}` as `mut`")
         } else {
-            format!("{detail}: bind `{name}` with `:`")
+            format!("bind `{name}` with `:`")
         };
-        self.culprit = Some(place.span_id);
-        Err(self.explain(SourceCheckError::Immutable, detail))
+        Err(self
+            .explain(
+                SourceCheckError::Immutable,
+                SourceCheckCode::NotMutable,
+                detail,
+                explain::Support::Fix(fix),
+            )
+            .at(place.span_id))
     }
 
     /// Whether `value` is itself a `mut` borrow, not a value that holds one.
@@ -397,25 +411,33 @@ impl<'a> Checker<'a> {
     ) -> Result<()> {
         let value = self.quoted(given);
         let ty = written.and_then(|span| self.text_of(span));
-        let detail = match (kind, operator) {
+        let (detail, fix) = match (kind, operator) {
             (BorrowKind::Shared, BindingOperator::Colon) => {
                 let (held, loan, copy) = match &ty {
-                    Some(ty) => (
-                        format!("`{name}` is a `ref` borrow"),
-                        format!("{name} {ty} := {value}"),
-                        format!(
-                            "`{name} {}: {value}`",
-                            ty.strip_prefix("ref").unwrap_or(ty).trim_start()
-                        ),
-                    ),
+                    Some(ty) => {
+                        let held = ty.strip_prefix("ref").unwrap_or(ty).trim_start();
+                        let within = if held.starts_with("domain of ") {
+                            "in "
+                        } else {
+                            ""
+                        };
+                        (
+                            format!("`{name}` is a `ref` borrow"),
+                            format!("{name} {ty} := {value}"),
+                            format!("`{name} {within}{held}: {value}`"),
+                        )
+                    }
                     None => (
                         format!("`{name}` is given a `ref` borrow by `{value}`"),
                         format!("{name} := {value}"),
                         format!("give `{name}` its type without `ref`"),
                     ),
                 };
-                format!(
-                    "{held}, whose changes would not be given back, so a `:` binding of it is a copy of its own: write `{loan}` for the loan, or {copy} for a copy"
+                (
+                    format!(
+                        "{held}, whose changes would not be given back, so a `:` binding of it is a copy of its own"
+                    ),
+                    format!("write `{loan}` for the loan, or {copy} for a copy"),
                 )
             }
             (BorrowKind::Exclusive, BindingOperator::ColonEquals) => {
@@ -428,13 +450,21 @@ impl<'a> Checker<'a> {
                     .and_then(|ty| ty.strip_prefix("mut"))
                     .map(|target| format!(", or write `{name} ref{target} := {value}`"))
                     .unwrap_or_default();
-                format!(
-                    "{held}, given back to the place it is lent from when `{name}` ends; given back unchanged it is a `ref` that also keeps others from reading: bind it with `:`{shared}"
+                (
+                    format!(
+                        "{held}, given back to the place it is lent from when `{name}` ends; given back unchanged it is a `ref` that also keeps others from reading"
+                    ),
+                    format!("bind it with `:`{shared}"),
                 )
             }
             _ => return Ok(()),
         };
-        Err(self.explain(SourceCheckError::Type, detail))
+        Err(self.explain(
+            SourceCheckError::Type,
+            SourceCheckCode::WrongBorrowBinding,
+            detail,
+            explain::Support::Fix(fix),
+        ))
     }
 
     /// A call reached where a borrow is declared hands its result on when the result is a
@@ -454,7 +484,12 @@ impl<'a> Checker<'a> {
                     "`{}` returns a `ref` borrow, which cannot be lent where `mut` is declared",
                     self.text_of(span).unwrap_or("this call")
                 );
-                Err(self.explain(SourceCheckError::BorrowConflict, detail))
+                Err(self.explain(
+                    SourceCheckError::BorrowConflict,
+                    SourceCheckCode::NotMutable,
+                    detail,
+                    explain::Support::Fix("make it return `mut`, or take `ref` here".to_owned()),
+                ))
             }
             Some(_) => {
                 self.charge(self.proof.lent_calls.len())?;
@@ -474,11 +509,16 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         let detail = format!(
-            "`{}` is a value, not a place, so a `{}` borrow has nothing to lend: give a place, or a call whose result is a borrow",
+            "`{}` is a value, not a place, so a `{}` borrow has nothing to lend",
             self.quoted(expression),
             if exclusive { "mut" } else { "ref" }
         );
-        Err(self.explain(SourceCheckError::Type, detail))
+        Err(self.explain(
+            SourceCheckError::Type,
+            SourceCheckCode::NotAPlace,
+            detail,
+            explain::Support::Fix("give a place, or a call whose result is a borrow".to_owned()),
+        ))
     }
 
     /// `base.[index]` lent where a borrow is declared: a borrow of one element of a borrowed or
@@ -489,7 +529,7 @@ impl<'a> Checker<'a> {
         expression: &'a Expression,
         select: &'a SelectExpression,
         exclusive: bool,
-    ) -> Result<Value> {
+    ) -> Result<(Value, Option<Part>)> {
         let index = self.expression(&select.index)?;
         let index = self.domain_number(index)?;
         let index = self.scalar_facts(index)?;
@@ -500,7 +540,11 @@ impl<'a> Checker<'a> {
             self.project_place(&select.base)?
         };
         let SourceType::Array { id } = array.ty else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self.not_an_array(
+                SourceCheckError::Unsupported,
+                array.ty,
+                select.base.span_id,
+            ));
         };
         let row = matches!(self.array_layout(array.ty)?.0, SourceType::Array { .. });
         let dynamic =
@@ -513,12 +557,17 @@ impl<'a> Checker<'a> {
         let extent = self.extent_of(array)?;
         if index.lower < I256::ZERO || !self.proves_below(index, extent)? {
             let detail = "cannot prove the index is within the array".to_owned();
-            return Err(self.explain(SourceCheckError::Unproved, detail));
+            return Err(self.explain(
+                SourceCheckError::Unproved,
+                SourceCheckCode::IndexMayBeOutside,
+                detail,
+                explain::Support::test_index(),
+            ));
         }
         let (element, _) = self.array_layout(array.ty)?;
-        let source = self.borrow_handle(&select.base, exclusive)?;
+        let (source, part) = self.lend_place(&select.base, exclusive)?;
         let Some(handle) = source.borrow else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         };
         if row {
             // The recorder lends the row where it lives, not a copy of it.
@@ -532,7 +581,18 @@ impl<'a> Checker<'a> {
                 .owner
                 .is_some_and(|owner| !self.proof.owners[owner].unrestricted)
         {
-            return Err(SourceCheckError::Unsupported);
+            {
+                let detail =
+                    "an element that must be ended is not lent from an array held here".to_owned();
+                let support =
+                    explain::Support::Fix("take it out of the array and put it back".to_owned());
+                return Err(self.explain(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::NotSupported,
+                    detail,
+                    support,
+                ));
+            }
         }
         if exclusive && (row || !dynamic) {
             self.forget_array(&select.base)?;
@@ -548,7 +608,7 @@ impl<'a> Checker<'a> {
             };
         }
         value.borrow = Some(handle);
-        Ok(value)
+        Ok((value, part))
     }
 }
 
@@ -648,7 +708,7 @@ impl<'a> Checker<'a> {
                 expressions.get(source.argument),
                 actual.get(source.argument),
             ) else {
-                return Err(SourceCheckError::Malformed);
+                return Err(Flaw::unexplained(SourceCheckError::Malformed));
             };
             let inner = self.handles_in(*argument)?;
             let take = |loan: LoanRef, loans: &mut Vec<LoanRef>| {

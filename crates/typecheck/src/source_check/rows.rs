@@ -92,7 +92,12 @@ impl<'a> Checker<'a> {
         path: &[String],
     ) -> Result<Value> {
         if select.length.is_some() {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self.miswritten(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::NotAPlace,
+                "an element is not read from a slice that has no name",
+                "bind the slice to a name first",
+            ));
         }
         let index = self.expression(&select.index)?;
         let index = self.open_number(index)?;
@@ -103,16 +108,25 @@ impl<'a> Checker<'a> {
             None => self.project_place_at(&select.base, path)?,
         };
         let SourceType::Array { .. } = array.ty else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self.not_an_array(
+                SourceCheckError::Unsupported,
+                array.ty,
+                select.base.span_id,
+            ));
         };
         let (row, _) = self.array_layout(array.ty)?;
         let SourceType::Array { .. } = row else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self.not_an_array(SourceCheckError::Unsupported, row, select.base.span_id));
         };
         let extent = self.extent_of(array)?;
         if index.lower < I256::ZERO || !self.proves_below(index, extent)? {
             let detail = "cannot prove the index is within the array".to_owned();
-            return Err(self.explain(SourceCheckError::Unproved, detail));
+            return Err(self.explain(
+                SourceCheckError::Unproved,
+                SourceCheckCode::IndexMayBeOutside,
+                detail,
+                explain::Support::test_index(),
+            ));
         }
         let value = self.fresh_value(row)?;
         if let Some(owner) = value.owner {

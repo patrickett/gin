@@ -1,8 +1,8 @@
 use std::fmt;
 
 use ast::Span;
-use diagnostic::Diagnostic;
 use diagnostic::code::SyntaxCode;
+use diagnostic::{Diagnostic, Evidence, Support};
 
 /// Configurable work budgets, not Gin language limits.
 ///
@@ -106,7 +106,12 @@ impl ParseFailure {
             Self::Cancelled { span } | Self::LimitExceeded { span, .. } => *span,
             Self::InvalidLimits(_) => Span::new(0, 0),
         };
-        Diagnostic::new(SyntaxCode::UnexpectedToken, self.to_string()).at_span(span)
+        Diagnostic::new(
+            SyntaxCode::UnexpectedToken,
+            self.to_string(),
+            Support::Evidence(Evidence::Here("parsing stopped here".to_owned())),
+        )
+        .at_span(span)
     }
 }
 

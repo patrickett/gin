@@ -218,6 +218,9 @@ impl<'a> Extend<(&'a str, Value)> for Names<'a> {
     }
 }
 
+/// A run of an array's elements: the first, and the one past the last.
+pub(super) type Part = (Value, Value);
+
 /// Proof workspace used for declaration validation and each verified body world.
 /// Clearing vectors at boundaries retains the existing allocation reuse policy.
 #[derive(Default)]
@@ -234,9 +237,7 @@ pub(super) struct ProofState<'a> {
     /// live too.
     pub(super) unnamed: Vec<Value>,
     /// The elements being lent, from the first up to the one past the last.
-    pub(super) part: Option<(Value, Value)>,
-    /// The part of the root array the last field was lent, `None` for all of it.
-    pub(super) lent_part: Option<(Value, Value)>,
+    pub(super) part: Option<Part>,
     /// What the fields of the values in `unnamed` were lent through a handle.
     pub(super) reborrows: Vec<loans::Reborrow>,
     pub(super) facts: scalars::Facts,
@@ -282,11 +283,6 @@ pub(super) struct ProofState<'a> {
     /// The method being checked is a type's own `copy`, where `deref self` may duplicate a
     /// linear value.
     pub(super) in_copy: bool,
-    /// Type arguments a call through a bound supplies, in place of the receiver's.
-    pub(super) forced_types: Option<Vec<SourceType>>,
-    /// The type a call is expected to yield, for the type arguments its arguments leave open
-    /// (`inference.rs`). Set by `evaluate_call`, taken by `call_tasks`.
-    pub(super) call_expected: Option<SourceType>,
     /// What the checker decided at each call or construction, by expression span and receiver
     /// schema: default bodies share spans across providers. Kept across checks because a body
     /// checked again may not repeat its calls.
@@ -367,7 +363,6 @@ impl ProofState<'_> {
         self.loaned = false;
         self.unnamed.clear();
         self.part = None;
-        self.lent_part = None;
         self.reborrows.clear();
         self.facts.clear();
         self.definitions.clear();
@@ -469,6 +464,31 @@ impl ReplayState {
         self.choices.clear();
         self.outcome_flags.clear();
         self.choice_cursor = 0;
+    }
+}
+
+/// How `work` is checked, for as long as it runs: what was so around it is so again after,
+/// however it ends.
+impl<'a> Checker<'a> {
+    pub(super) fn relating<T>(&mut self, always: bool, work: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = std::mem::replace(&mut self.proof.relate_always, always);
+        let result = work(self);
+        self.proof.relate_always = outer;
+        result
+    }
+
+    pub(super) fn trusting<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = std::mem::replace(&mut self.proof.trusting_effects, true);
+        let result = work(self);
+        self.proof.trusting_effects = outer;
+        result
+    }
+
+    pub(super) fn dotted<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = std::mem::replace(&mut self.dotted_use, true);
+        let result = work(self);
+        self.dotted_use = outer;
+        result
     }
 }
 

@@ -59,15 +59,15 @@ pub(super) fn extend(
     let mut read: Vec<SourceFile> = Vec::new();
     while let Some(&(dependency, found)) = pulled.get(read.len()) {
         if files.len() + pulled.len() >= SpanId::FILES_MAX as usize {
-            return Err(SourceCheckError::Budget);
+            return Err(Flaw::unexplained(SourceCheckError::Budget));
         }
         // Reading costs what the tree weighs, and copying what the files it joins do.
         let slot = files.len() + read.len();
         work += found.declaration.len() + slot;
         let file = syntax_nodes::read(&found.declaration, slot as u32)
-            .ok_or(SourceCheckError::Malformed)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let Item::Type(declaration) = &file.items[0].value else {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         };
         if let TypeBody::Has(members) = &declaration.body.value {
             for member in members {

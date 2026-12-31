@@ -1,5 +1,8 @@
 //! Calls whose results borrow from their arguments (stored borrows, slice 4): the borrow is
 //! inferred from the verified body, and a result that borrows a local is rejected.
+#[path = "support/said.rs"]
+mod said;
+use said::said;
 use typecheck::{CheckedSourceFile, Limits, SourceCheckError, check_file};
 
 fn check(text: &str) -> Result<CheckedSourceFile, SourceCheckError> {
@@ -277,7 +280,7 @@ fn detail(source: &str, error: SourceCheckError) -> String {
     let file = parser::parse_strict(source).expect("strict fixture");
     let failure = typecheck::check_file_diagnostic(&file, Limits::default()).expect_err(source);
     assert_eq!(failure.error, error, "{source}");
-    failure.detail.unwrap_or_default()
+    said(&failure).message
 }
 
 const CHOICES: [&str; 6] = [

@@ -72,13 +72,28 @@ impl<'a> Checker<'a> {
         place: &Expression,
         parameter_count: usize,
     ) -> Result<PlacePath> {
-        let (root, fields) = assign::split_place(place).ok_or(SourceCheckError::Malformed)?;
+        let (root, fields) = assign::split_place(place)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let parameter = self.proof.names[..parameter_count]
             .iter()
             .rposition(|(name, _)| *name == root)
-            .ok_or(SourceCheckError::UnknownName)?;
+            .ok_or_else(|| {
+                let detail =
+                    format!("`{root}` is not a parameter, so `where` cannot say it changes");
+                self.explain(
+                    SourceCheckError::UnknownName,
+                    SourceCheckCode::UnsupportedClaim,
+                    detail,
+                    explain::Support::Fix("name a `mut` parameter".to_owned()),
+                )
+            })?;
         if self.value_passing(parameter) != Some(calls::Passing::Mut) {
-            return Err(SourceCheckError::Immutable);
+            return Err(self.explain(
+                SourceCheckError::Immutable,
+                SourceCheckCode::NotMutable,
+                format!("`{root}` is not a `mut` parameter, so `where` cannot say how it changes"),
+                explain::Support::Fix(format!("take `{root}` as `mut`")),
+            ));
         }
         let fields = self.unfold_accessors(parameter, &fields)?;
         Ok(PlacePath {
@@ -99,7 +114,12 @@ impl<'a> Checker<'a> {
         while let Some(mut written) = queue.pop_front() {
             steps += 1;
             if steps > 32 {
-                return Err(SourceCheckError::Unsupported);
+                return Err(self.miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::CircularDefinition,
+                    "what is read here leads back to itself",
+                    "read a field instead",
+                ));
             }
             self.charge(self.accessors.len() + 1)?;
             if let Some(SourceType::Aggregate { id }) = ty {
@@ -153,7 +173,7 @@ impl<'a> Checker<'a> {
                 let text = literal_spelling(expression)?;
                 let value = decode_integer_accumulator(text)?
                     .checked_neg()
-                    .ok_or(SourceCheckError::Overflow)?;
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
                 Ok(ClauseExpr::Constant(value))
             }
             Expr::Name(_) | Expr::Member { .. } => {
@@ -167,7 +187,18 @@ impl<'a> Checker<'a> {
             } => {
                 let arithmetic = InfixOperator::from_binary(operator.value)
                     .and_then(InfixOperator::arithmetic)
-                    .ok_or(SourceCheckError::Unsupported)?;
+                    .ok_or_else(|| {
+                        self.miswritten(
+                            SourceCheckError::Unsupported,
+                            SourceCheckCode::UnsupportedClaim,
+                            format!(
+                                "`{}` has no place in what a value becomes",
+                                operator.value.symbol()
+                            ),
+                            "use arithmetic, as in `count :: count + 1`",
+                        )
+                        .at(expression.span_id)
+                    })?;
                 let left = self.compile_clause(left, parameter_count)?;
                 let right = self.compile_clause(right, parameter_count)?;
                 Ok(ClauseExpr::Binary(
@@ -183,7 +214,9 @@ impl<'a> Checker<'a> {
                     right,
                 } = &case.condition.value
                 else {
-                    return Err(SourceCheckError::Unsupported);
+                    return Err(
+                        self.claim_wanted(SourceCheckError::Unsupported, case.condition.span_id)
+                    );
                 };
                 if !matches!(
                     operator.value,
@@ -193,7 +226,9 @@ impl<'a> Checker<'a> {
                         | BinaryOperator::Greater
                         | BinaryOperator::GreaterOrEqual
                 ) {
-                    return Err(SourceCheckError::Unsupported);
+                    return Err(
+                        self.claim_wanted(SourceCheckError::Unsupported, case.condition.span_id)
+                    );
                 }
                 Ok(ClauseExpr::Select {
                     comparison: operator.value,
@@ -203,17 +238,32 @@ impl<'a> Checker<'a> {
                     else_branch: Box::new(self.compile_clause(&case.else_branch, parameter_count)?),
                 })
             }
-            _ => Err(SourceCheckError::Unsupported),
+            _ => Err(self
+                .miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::UnsupportedClaim,
+                    "what a value becomes is written with names, numbers and arithmetic",
+                    "write it as in `count :: count + 1`",
+                )
+                .at(expression.span_id)),
         }
     }
 
     /// A read of any parameter, not only a `mut` one.
     fn clause_read(&mut self, place: &Expression, parameter_count: usize) -> Result<PlacePath> {
-        let (root, fields) = assign::split_place(place).ok_or(SourceCheckError::Unsupported)?;
+        let (root, fields) = assign::split_place(place).ok_or_else(|| {
+            self.miswritten(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::UnsupportedClaim,
+                "this is not a parameter or a field of one",
+                "use a parameter by its name",
+            )
+            .at(place.span_id)
+        })?;
         let parameter = self.proof.names[..parameter_count]
             .iter()
             .rposition(|(name, _)| *name == root)
-            .ok_or(SourceCheckError::UnknownName)?;
+            .ok_or_else(|| self.unknown(root).at(place.span_id))?;
         let fields = self.unfold_accessors(parameter, &fields)?;
         Ok(PlacePath {
             parameter: parameter as u32,
@@ -276,7 +326,16 @@ impl<'a> Checker<'a> {
             };
             let path = self.clause_place(&clause.place, parameter_count)?;
             if clauses.iter().any(|known: &Clause<'a>| known.path == path) {
-                return Err(SourceCheckError::Malformed);
+                {
+                    let detail = "two claims say how this changes".to_owned();
+                    let support = explain::Support::Fix("keep one of the two".to_owned());
+                    return Err(self.explain(
+                        SourceCheckError::Malformed,
+                        SourceCheckCode::UnsupportedClaim,
+                        detail,
+                        support,
+                    ));
+                }
             }
             let expr = self.compile_clause(&clause.value, parameter_count)?;
             // The value at entry is read from the parameters by path, not by evaluating the
@@ -288,7 +347,14 @@ impl<'a> Checker<'a> {
                 .collect();
             let expected = self.clause_value(&expr, &entry)?;
             if !matches!(expected.ty, SourceType::Integer { .. }) {
-                return Err(SourceCheckError::Unsupported);
+                let detail = "a claim about a change is about a number".to_owned();
+                let support = explain::Support::Fix("name a field that holds a number".to_owned());
+                return Err(self.explain(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::UnsupportedClaim,
+                    detail,
+                    support,
+                ));
             }
             clauses.push(Clause {
                 place: &clause.place,
@@ -344,7 +410,10 @@ impl<'a> Checker<'a> {
                 _ => {
                     let before = output.len();
                     match self.relation_constraint(part, names, output) {
-                        Err(SourceCheckError::Budget) => return Err(SourceCheckError::Budget),
+                        Err(Flaw {
+                            kind: SourceCheckError::Budget,
+                            ..
+                        }) => return Err(Flaw::unexplained(SourceCheckError::Budget)),
                         Ok(()) => {}
                         Err(_) => output.truncate(before),
                     }
@@ -407,7 +476,7 @@ impl<'a> Checker<'a> {
                             .filter_map(|alt| alt.value.contract.as_ref()),
                     );
                     if claims.count() > 0 {
-                        return Err(SourceCheckError::Unsupported);
+                        return Err(Flaw::unexplained(SourceCheckError::Unsupported));
                     }
                     None
                 }
@@ -428,9 +497,11 @@ impl<'a> Checker<'a> {
             if !fields.is_empty() {
                 let view = self.owner_view(value)?;
                 self.materialize_children(view)?;
-                let owner = view.owner.ok_or(SourceCheckError::Type)?;
+                let owner = view
+                    .owner
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
                 let SourceType::Aggregate { id } = view.ty else {
-                    return Err(SourceCheckError::Type);
+                    return Err(Flaw::unexplained(SourceCheckError::Type));
                 };
                 let schema = self.module.instances[id as usize].schema();
                 let written = self
@@ -448,10 +519,14 @@ impl<'a> Checker<'a> {
                         .iter()
                         .any(|(other, _)| *other == name)
                     {
-                        let detail = format!(
-                            "the payload field `{name}` has the name of a parameter; rename one"
-                        );
-                        return Err(self.explain(SourceCheckError::Duplicate, detail));
+                        let detail =
+                            format!("the payload field `{name}` has the name of a parameter");
+                        return Err(self.explain(
+                            SourceCheckError::Duplicate,
+                            SourceCheckCode::DeclaredTwice,
+                            detail,
+                            explain::Support::Fix("rename one".to_owned()),
+                        ));
                     }
                     let child = self.proof.owners[owner].children[index];
                     self.proof.names.push((name, child));
@@ -478,16 +553,24 @@ impl<'a> Checker<'a> {
             };
             match claim {
                 RefinementPredicate::Expression(proposition) => {
-                    self.prove(proposition)?;
+                    self.prove(proposition, Some(binding))?;
                 }
                 RefinementPredicate::ImplicitComparison { operator, right } => {
                     self.comparison(operator)?;
-                    let result = returned.ok_or(SourceCheckError::Unsupported)?;
-                    let right = self.expression(right)?;
-                    self.compare(operator.value, result, right)?;
+                    let result = returned.ok_or_else(|| {
+                        self.miswritten(
+                            SourceCheckError::Unsupported,
+                            SourceCheckCode::UnsupportedClaim,
+                            "this claims something of a result, and there is none",
+                            "give the function a result, or remove the claim",
+                        )
+                    })?;
+                    let limit = self.expression(right)?;
+                    self.compare(operator.value, result, limit)
+                        .map_err(|error| self.unproved_limit(error, operator, right, result))?;
                 }
                 RefinementPredicate::ImplicitDomain(_) => {
-                    return Err(SourceCheckError::Unsupported);
+                    return Err(Flaw::unexplained(SourceCheckError::Unsupported));
                 }
             }
         }
@@ -512,7 +595,7 @@ impl<'a> Checker<'a> {
             let at = self
                 .proof
                 .exit_variant
-                .ok_or(SourceCheckError::Unsupported)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Unsupported))?;
             clauses.extend(
                 self.proof
                     .variant_clauses
@@ -545,7 +628,18 @@ impl<'a> Checker<'a> {
                 equal = self.linear_entails(BinaryOperator::Equal, left, right)?;
             }
             if !equal {
-                return Err(SourceCheckError::Unproved);
+                let detail = format!(
+                    "`{}` is not shown to have the value the function promises for it",
+                    self.quoted(clause.place)
+                );
+                return Err(self.explain(
+                    SourceCheckError::Unproved,
+                    SourceCheckCode::ClaimNotShown,
+                    detail,
+                    explain::Support::Fix(
+                        "set it before returning, or promise what it is".to_owned(),
+                    ),
+                ));
             }
         }
         Ok(())
@@ -645,34 +739,47 @@ impl<'a> Checker<'a> {
             if *passing != calls::Passing::Mut || select.length.is_some() {
                 continue;
             }
-            let (root, fields) =
-                element_writes::indexed_root(argument).ok_or(SourceCheckError::Malformed)?;
+            let (root, fields) = element_writes::indexed_root(argument)
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
             let index = self
                 .local_position(root)?
-                .ok_or(SourceCheckError::UnknownName)?;
+                .ok_or_else(|| self.unknown(root))?;
             let held = self.proof.names[index].1;
             let lent = held.owner.map(|owner| self.proof.owners[owner].passing);
             if lent == Some(calls::Passing::Ref) {
                 let detail =
                     format!("`{root}` is lent `ref`, so no element of it can be lent `mut`");
-                return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+                return Err(self.explain(
+                    SourceCheckError::BorrowConflict,
+                    SourceCheckCode::NotMutable,
+                    detail,
+                    explain::Support::Fix(format!("take `{root}` as `mut`")),
+                ));
             }
             if !self.proof.assignable.contains(&root) && lent != Some(calls::Passing::Mut) {
-                let detail = format!(
-                    "`{root}` is fixed once bound, so no element of it can be lent `mut`; bind it with `:`"
-                );
-                return Err(self.explain(SourceCheckError::Immutable, detail));
+                let detail =
+                    format!("`{root}` is fixed once bound, so no element of it can be lent `mut`");
+                return Err(self.explain(
+                    SourceCheckError::Immutable,
+                    SourceCheckCode::NotMutable,
+                    detail,
+                    explain::Support::Fix("bind it with `:`".to_owned()),
+                ));
             }
-            let lent = *actual.get(position).ok_or(SourceCheckError::Malformed)?;
+            let lent = *actual
+                .get(position)
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
             if self.holds_linear(lent)
                 && matches!(lent.ty, SourceType::Array { .. })
                 && !self.is_plain_array(lent.ty)
             {
-                let detail =
-                    "a row of values that must be ended is not lent `mut`; take it out of \
-                              the array and put it back"
-                        .to_owned();
-                return Err(self.explain(SourceCheckError::Unsupported, detail));
+                let detail = "a row of values that must be ended is not lent `mut`".to_owned();
+                return Err(self.explain(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::NotSupported,
+                    detail,
+                    explain::Support::Fix("take it out of the array and put it back".to_owned()),
+                ));
             }
             let kept = effects.is_some_and(|effects| {
                 effects.iter().all(|effect| {
@@ -715,7 +822,7 @@ impl<'a> Checker<'a> {
             let (Effect::Set(path, _) | Effect::Forgotten(path)) = effect;
             let place = arguments
                 .get(path.parameter as usize)
-                .ok_or(SourceCheckError::Malformed)?
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?
                 .0;
             if self.is_place(place)? {
                 kept.push(effect.clone());
@@ -735,28 +842,25 @@ impl<'a> Checker<'a> {
                 sets.push((path, value));
             }
         }
-        self.proof.trusting_effects = true;
-        let applied = (|| -> Result<()> {
+        self.trusting(|checker| -> Result<()> {
             for effect in effects {
                 if let Effect::Forgotten(path) = effect {
                     let place = arguments
                         .get(path.parameter as usize)
-                        .ok_or(SourceCheckError::Malformed)?
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?
                         .0;
-                    self.havoc_at(place, &path.fields)?;
+                    checker.havoc_at(place, &path.fields)?;
                 }
             }
             for (path, value) in &sets {
                 let place = arguments
                     .get(path.parameter as usize)
-                    .ok_or(SourceCheckError::Malformed)?
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?
                     .0;
-                self.store_at(place, &path.fields, *value)?;
+                checker.store_at(place, &path.fields, *value)?;
             }
             Ok(())
-        })();
-        self.proof.trusting_effects = false;
-        applied?;
+        })?;
         // The records that held the changed places keep their claims: assumed of the new state.
         for effect in effects {
             let path = match effect {
@@ -764,7 +868,7 @@ impl<'a> Checker<'a> {
             };
             let place = arguments
                 .get(path.parameter as usize)
-                .ok_or(SourceCheckError::Malformed)?
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?
                 .0;
             self.assume_claims_at(place, &path.fields)?;
         }
@@ -778,7 +882,7 @@ impl<'a> Checker<'a> {
             ClauseExpr::Place(path) => {
                 let argument = *actual
                     .get(path.parameter as usize)
-                    .ok_or(SourceCheckError::Malformed)?;
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                 // A place of an open domain holds the number it is.
                 let read = self.read_at(argument, &path.fields)?;
                 self.open_number(read)
@@ -805,7 +909,7 @@ impl<'a> Checker<'a> {
                     BinaryOperator::LessOrEqual => Some(BinaryOperator::Greater),
                     BinaryOperator::Greater => Some(BinaryOperator::LessOrEqual),
                     BinaryOperator::GreaterOrEqual => Some(BinaryOperator::Less),
-                    _ => return Err(SourceCheckError::Unsupported),
+                    _ => return Err(Flaw::unexplained(SourceCheckError::Unsupported)),
                 };
                 let then_possible = Self::comparison_possible(*comparison, left, right);
                 let else_possible = match negated {

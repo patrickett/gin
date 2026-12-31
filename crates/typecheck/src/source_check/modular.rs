@@ -35,7 +35,7 @@ impl<'a> Checker<'a> {
                 }
                 RefinementPredicate::ImplicitDomain(inner) => {
                     let DomainBase::Range { lower, upper, .. } = &inner.base.value else {
-                        return Err(SourceCheckError::Unsupported);
+                        return Err(self.range_wanted(SourceCheckError::Unsupported, inner.span_id));
                     };
                     claims.push(DomainClaim::Compare(
                         BinaryOperator::GreaterOrEqual,
@@ -61,7 +61,7 @@ impl<'a> Checker<'a> {
             right,
         } = &expression.value
         else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self.self_claim_wanted(SourceCheckError::Unsupported, expression.span_id));
         };
         let is_self = |expression: &Expression| matches!(&expression.value, Expr::Name(name) if name == "self");
         if is_self(left)
@@ -95,7 +95,7 @@ impl<'a> Checker<'a> {
                 return Ok(DomainClaim::Multiple(modulus));
             }
         }
-        Err(SourceCheckError::Unsupported)
+        Err(self.self_claim_wanted(SourceCheckError::Unsupported, expression.span_id))
     }
 
     /// The claims of a domain type; none for any other type.
@@ -158,7 +158,7 @@ impl<'a> Checker<'a> {
                     BinaryOperator::LessOrEqual => value.upper <= number,
                     BinaryOperator::Greater => value.lower > number,
                     BinaryOperator::GreaterOrEqual => value.lower >= number,
-                    _ => return Err(SourceCheckError::Unsupported),
+                    _ => return Err(Flaw::unexplained(SourceCheckError::Unsupported)),
                 },
                 DomainClaim::Multiple(modulus) => {
                     let holds = self.proves_multiple(value, modulus)?;
@@ -170,20 +170,37 @@ impl<'a> Checker<'a> {
                 }
             };
             if !holds {
-                let detail = match claim {
+                let (claimed, all) = match claim {
                     DomainClaim::Compare(operator, number) => {
-                        format!(
-                            "this number is not shown to be `self {} {number}`, which the domain declares",
-                            operator.symbol()
-                        )
+                        let limit = format!("`{} {number}`", operator.symbol());
+                        (limit.clone(), format!("numbers {limit}"))
                     }
-                    DomainClaim::Multiple(modulus) => {
-                        format!(
-                            "this number is not shown to be a multiple of {modulus}, which the domain declares"
-                        )
-                    }
+                    DomainClaim::Multiple(modulus) => (
+                        format!("a multiple of {modulus}"),
+                        format!("multiples of {modulus}"),
+                    ),
                 };
-                return Err(self.explain(SourceCheckError::Unproved, detail));
+                let domain = self.type_phrase(expected);
+                let mut explanation = if value.lower == value.upper {
+                    explain::Explanation::new(
+                        SourceCheckCode::ClaimNotShown,
+                        format!("{domain} holds only {all}"),
+                        explain::Support::Here(format!("this is {}", self.type_phrase(value.ty))),
+                    )
+                } else {
+                    explain::Explanation::new(
+                        SourceCheckCode::ClaimNotShown,
+                        format!("this is not shown to be {claimed}, as {domain} asks"),
+                        explain::Support::Fix(
+                            "test it first, or take a number that already has this claim"
+                                .to_owned(),
+                        ),
+                    )
+                };
+                explanation
+                    .related
+                    .extend(self.domain_declaration(expected));
+                return Err(self.explain_with(SourceCheckError::Unproved, explanation));
             }
         }
         Ok(value)

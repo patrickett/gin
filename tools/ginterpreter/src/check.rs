@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use diagnostic::Diagnostic;
+use diagnostic::code::Code;
+use diagnostic::{Diagnostic, Support};
 use package::{FlawKind, LoadedModule, ModuleFlaw, PackageGraph, PackageReport, Removal};
 use serde_json::{Value, json};
 use typecheck::{
@@ -92,13 +93,13 @@ pub fn check_failure_flaw(
     // The diagnostic itself is the one `ginc` prints. The JSON keeps the
     // enclosing construct as `span` and the exact expression as `culprit`.
     let shared = package::failure_diagnostic(failure);
-    let (_, general) = package::failure_details(failure.error);
-    let mut by_construct = Diagnostic::new(shared.code, shared.message.as_str());
+    let mut by_construct = Diagnostic::new(shared.code, shared.message.as_str(), Support::Missing);
     if let Some(span) = failure.span {
         by_construct = by_construct.at_span(span);
     }
     let mut flaw = from_diagnostic("check", &by_construct, file, source, decls);
-    flaw.claim = Some(general.to_owned());
+    flaw.kind = Some(failure.error);
+    flaw.claim = Some(shared.code.entry().summary.to_owned());
     flaw.culprit = failure
         .culprit
         .map(|culprit| Located::new(file, source, culprit));
@@ -233,8 +234,9 @@ fn checked_of(name: &str, flaws: Vec<Flaw>, warnings: Vec<Flaw>, holes: Vec<Hole
 fn unlocated(name: &str, code: &str, message: String) -> Flaw {
     let empty: Arc<str> = Arc::from("");
     let diagnostic = Diagnostic::new(
-        diagnostic::code::SourceCheckCode::Malformed,
+        diagnostic::code::SourceCheckCode::MalformedCode,
         message.as_str(),
+        Support::Missing,
     );
     let mut flaw = from_diagnostic("check", &diagnostic, name, &empty, &[]);
     flaw.code = code.to_owned();

@@ -4,8 +4,8 @@ use ast::{
     BinaryOperator, DomainBase, Expr, Expression, Refinement, RefinementPredicate, SpanId, Spanned,
     TypeBody, TypeDomain,
 };
-use diagnostic::Diagnostic;
 use diagnostic::code::SyntaxCode;
+use diagnostic::{Diagnostic, Support};
 use lexer::TokenKind as Token;
 
 use crate::cursor::{Cursor, ParseError, ParseResult};
@@ -114,6 +114,7 @@ impl Cursor<'_, '_> {
                     Diagnostic::new(
                         SyntaxCode::UnexpectedToken,
                         "type prefixes are not supported in numeric domain bounds",
+                        Support::Fix("write the bound without `ref` or `mut`".to_owned()),
                     )
                     .at_span(self.spans.get(token.span_id)),
                 ));
@@ -290,14 +291,24 @@ impl Cursor<'_, '_> {
         if let Expr::Binary { operator, .. } = &right.value
             && precedence(operator.value) <= precedence(comparison)
         {
-            let message = if is_comparison(operator.value) {
-                "comparison chains require explicit grouping"
+            let (message, fix) = if is_comparison(operator.value) {
+                (
+                    "comparison chains require explicit grouping",
+                    "put one of the comparisons in parentheses",
+                )
             } else {
-                "abbreviated comparisons require grouping or an explicit subject"
+                (
+                    "abbreviated comparisons require grouping or an explicit subject",
+                    "put the right side in parentheses, or name what is compared",
+                )
             };
             return Err(ParseError::Syntax(
-                Diagnostic::new(SyntaxCode::UnexpectedToken, message)
-                    .at_span(self.spans.get(operator.span_id)),
+                Diagnostic::new(
+                    SyntaxCode::UnexpectedToken,
+                    message,
+                    Support::Fix(fix.to_owned()),
+                )
+                .at_span(self.spans.get(operator.span_id)),
             ));
         }
         Ok(right)

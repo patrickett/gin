@@ -302,7 +302,7 @@ fn adapter_diagnostics_preserve_raw_crlf_offsets() {
     let errors = parser::parse_strict(source).expect_err("adapter reports raw unknown CR markers");
     assert_eq!(errors.len(), 2);
     for error in errors {
-        assert_eq!(error.code.slug(), "lex-unexpected-character");
+        assert_eq!(error.code.slug(), "unexpected-character");
         assert_eq!(error.span.extract(source), "\r");
     }
 }

@@ -8,52 +8,61 @@ mod source_check;
 pub use source_check::SourceCheckCode;
 
 mod traits;
-use traits::CodeDisplay;
-pub use traits::{Code, Prefix};
+pub use traits::{Code, Entry, Example};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
-#[error("{}", CodeDisplay(self))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DiagnosticCode {
-    Codegen(#[from] CodegenCode),
-    Lex(#[from] LexCode),
-    Parse(#[from] SyntaxCode),
-    SourceCheck(#[from] SourceCheckCode),
+    Codegen(CodegenCode),
+    Lex(LexCode),
+    Parse(SyntaxCode),
+    SourceCheck(SourceCheckCode),
 }
 
-impl Prefix for DiagnosticCode {
-    fn prefix(&self) -> &'static str {
-        match self {
-            Self::Codegen(code) => code.prefix(),
-            Self::Lex(code) => code.prefix(),
-            Self::Parse(code) => code.prefix(),
-            Self::SourceCheck(code) => code.prefix(),
-        }
+impl From<CodegenCode> for DiagnosticCode {
+    fn from(code: CodegenCode) -> Self {
+        Self::Codegen(code)
+    }
+}
+
+impl From<LexCode> for DiagnosticCode {
+    fn from(code: LexCode) -> Self {
+        Self::Lex(code)
+    }
+}
+
+impl From<SyntaxCode> for DiagnosticCode {
+    fn from(code: SyntaxCode) -> Self {
+        Self::Parse(code)
+    }
+}
+
+impl From<SourceCheckCode> for DiagnosticCode {
+    fn from(code: SourceCheckCode) -> Self {
+        Self::SourceCheck(code)
     }
 }
 
 impl Code for DiagnosticCode {
-    /// A warning only where the code's own stage says so.
-    fn category(&self) -> crate::Category {
+    fn entry(&self) -> &'static Entry {
         match self {
-            Self::SourceCheck(code) => code.category(),
-            _ => crate::Category::Flaw,
+            Self::Codegen(code) => code.entry(),
+            Self::Lex(code) => code.entry(),
+            Self::Parse(code) => code.entry(),
+            Self::SourceCheck(code) => code.entry(),
         }
     }
+}
 
-    fn name(&self) -> &'static str {
-        match self {
-            Self::Codegen(code) => code.name(),
-            Self::Lex(code) => code.name(),
-            Self::Parse(code) => code.name(),
-            Self::SourceCheck(code) => code.name(),
-        }
+impl std::fmt::Display for DiagnosticCode {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.name())
     }
 }
 
 impl DiagnosticCode {
     #[must_use]
     pub fn slug(self) -> String {
-        self.to_string()
+        self.name().to_owned()
     }
 
     pub fn all() -> impl Iterator<Item = Self> {
@@ -62,5 +71,10 @@ impl DiagnosticCode {
             .chain(LexCode::all().map(Self::Lex))
             .chain(SyntaxCode::all().map(Self::Parse))
             .chain(SourceCheckCode::all().map(Self::SourceCheck))
+    }
+
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Self::all().find(|code| code.name() == name)
     }
 }

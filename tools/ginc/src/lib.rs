@@ -2,6 +2,7 @@ mod build_new;
 mod build_output;
 pub mod cli;
 pub mod compile;
+pub mod explain;
 mod pipeline;
 pub mod reporting;
 

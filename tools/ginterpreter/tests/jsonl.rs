@@ -151,7 +151,7 @@ fn a_flaw_has_a_code_an_exact_span_its_construct_and_the_claim() {
     assert_eq!(reply["data"]["complete"], false);
     assert_eq!(reply["data"]["flaw_count"], 1);
     let flaw = &reply["diagnostics"][0];
-    assert_eq!(flaw["code"], "source-check-type");
+    assert_eq!(flaw["code"], "number-out-of-range");
     assert_eq!(flaw["severity"], "flaw");
     assert_eq!(flaw["stage"], "check");
     // The checker locates the enclosing construct: here the whole function, bytes 0 to 38.
@@ -175,7 +175,10 @@ fn a_flaw_has_a_code_an_exact_span_its_construct_and_the_claim() {
     assert_eq!(span["file"], "<source>");
     assert_eq!(flaw["construct"]["kind"], "function");
     assert_eq!(flaw["construct"]["name"], "f");
-    assert_eq!(flaw["claim"], "source type check failed");
+    assert_eq!(
+        flaw["claim"],
+        "this number is not shown to be in the range expected here"
+    );
     // The exact expression being checked, inside that construct.
     let culprit = &flaw["culprit"];
     assert_eq!(
@@ -257,7 +260,7 @@ fn a_package_path_is_checked_with_the_file_of_the_flaw() {
     let reply = one(json!({"id":1,"op":"$check","path":dir.path().to_str().unwrap()}));
     assert_eq!(reply["data"]["complete"], false);
     let flaw = &reply["diagnostics"][0];
-    assert_eq!(flaw["code"], "source-check-type");
+    assert_eq!(flaw["code"], "number-out-of-range");
     assert!(
         flaw["span"]["file"].as_str().unwrap().ends_with("main.gin"),
         "{flaw}"
@@ -319,7 +322,7 @@ fn a_hole_is_rechecked_after_each_edit() {
     ]);
     // A hole is a warning: the declaration is accepted.
     assert_eq!(replies[0]["data"]["accepted"], true);
-    assert_eq!(codes(&replies[0]), ["source-check-hole"]);
+    assert_eq!(codes(&replies[0]), ["hole"]);
     assert_eq!(replies[0]["diagnostics"][0]["severity"], "warning");
     assert_eq!(replies[1]["data"]["holes"].as_array().unwrap().len(), 1);
     // Filling it replaces the definition and the hole is gone.
@@ -431,10 +434,10 @@ fn a_flawed_expression_or_program_runs_nothing_and_reports_the_flaw() {
     let unknown_name = one(json!({"id":1,"op":"$eval","expression":"missing(1)"}));
     assert_eq!(unknown_name["data"]["known"], false);
     assert_eq!(unknown_name["data"]["reason"]["kind"], "flawed");
-    assert_eq!(codes(&unknown_name), ["source-check-unknown-name"]);
+    assert_eq!(codes(&unknown_name), ["unknown-name"]);
     let program = one(json!({"id":2,"op":"$eval","source":BAD,"call":"f","args":[4]}));
     assert_eq!(program["data"]["reason"]["kind"], "flawed");
-    assert_eq!(codes(&program), ["source-check-type"]);
+    assert_eq!(codes(&program), ["number-out-of-range"]);
 }
 
 #[test]
@@ -465,7 +468,7 @@ fn a_flawed_declaration_is_rejected_and_leaves_the_session_unchanged() {
         json!({"id":4,"op":"$eval","expression":"five()"}),
     ]);
     assert_eq!(replies[1]["data"]["accepted"], false);
-    assert_eq!(codes(&replies[1]), ["source-check-type"]);
+    assert_eq!(codes(&replies[1]), ["number-out-of-range"]);
     let names: Vec<&str> = replies[2]["data"]["entries"]
         .as_array()
         .unwrap()
@@ -498,7 +501,7 @@ fn replace_remove_reset_and_load() {
     assert_eq!(replies[3]["data"]["added"], json!(["fn two/0"]));
     assert_eq!(replies[4]["data"]["value"]["value"], 9);
     assert_eq!(replies[5]["data"]["removed"], json!(["fn two/0"]));
-    assert_eq!(codes(&replies[6]), ["source-check-unknown-name"]);
+    assert_eq!(codes(&replies[6]), ["unknown-name"]);
     assert_eq!(replies[8]["data"]["entries"], json!([]));
     assert_eq!(replies[9]["status"], "error");
 }
@@ -523,7 +526,7 @@ fn a_hole_reached_by_a_relation_lists_it() {
 fn a_hole_warning_carries_its_facts_too_and_an_unlocated_flaw_has_none() {
     let reply = one(json!({"id":1,"op":"$check","source":HOLE}));
     let warning = &reply["diagnostics"][0];
-    assert_eq!(warning["code"], "source-check-hole");
+    assert_eq!(warning["code"], "hole");
     assert!(
         warning["facts"]["proved"]
             .as_array()

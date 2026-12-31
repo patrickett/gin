@@ -22,7 +22,9 @@ impl<'a> Checker<'a> {
             let span = declaration.binding.name.span_id;
             let name = declaration.binding.name.value.as_str();
             let function = self.module.functions[index].clone();
-            let function = function.ok_or(SourceCheckError::Malformed)?;
+            let function = function
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))
+                .map_err(|flaw| self.unplaced(flaw))?;
             let unit = self.code_unit(function.signature.result).unwrap_or(0);
             let code = self
                 .fold_code(function.body.as_deref(), unit, name, dependencies)
@@ -70,10 +72,12 @@ impl<'a> Checker<'a> {
         index: usize,
     ) -> Result<calls::Function> {
         let SourceType::Function { id } = value.signature.result else {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         };
         let mut parameters = self.module.instances[id as usize].arguments.clone();
-        let result = parameters.pop().ok_or(SourceCheckError::Malformed)?;
+        let result = parameters
+            .pop()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         self.charge(parameters.len() * 3 + 1)?;
         self.proof.begin_body();
         for ty in &parameters {
@@ -89,7 +93,7 @@ impl<'a> Checker<'a> {
             .proof
             .summary
             .take()
-            .ok_or(SourceCheckError::Malformed)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let positions = std::mem::take(&mut self.proof.parameter_roles);
         let passing = std::mem::take(&mut self.proof.parameter_passing);
         self.module.made_codes.push((index, value.body.clone()));
@@ -122,7 +126,12 @@ impl<'a> Checker<'a> {
                 "only the bytes of an object file are given a function type, but this is {}",
                 self.type_phrase(code.ty)
             );
-            return Err(self.explain(SourceCheckError::Type, detail));
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::InvalidMachineCode,
+                detail,
+                explain::Support::Fix("give it the bytes of an object file".to_owned()),
+            ));
         }
         let ty = self.cast_target(target)?;
         self.release(code)?;
@@ -141,13 +150,23 @@ impl<'a> Checker<'a> {
         let mut types = Vec::new();
         for parameter in &parameters.value {
             let parameter = &parameter.value;
-            let annotation = parameter
-                .annotation
-                .as_ref()
-                .ok_or(SourceCheckError::Type)?;
+            let annotation = parameter.annotation.as_ref().ok_or_else(|| {
+                self.miswritten(
+                    SourceCheckError::Type,
+                    SourceCheckCode::InvalidFunctionType,
+                    "a parameter of a function type needs a type",
+                    "write it as `name Type`",
+                )
+                .at(parameter.name.span_id)
+            })?;
             if parameter.convention.is_some() || parameter.default.is_some() {
                 let detail = "a function type here takes each parameter by value".to_owned();
-                return Err(self.explain(SourceCheckError::Unsupported, detail));
+                return Err(self.explain(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::InvalidFunctionType,
+                    detail,
+                    explain::Support::Fix("take the parameter without `ref` or `mut`".to_owned()),
+                ));
             }
             types.push(self.function_type_part(annotation, scope)?);
         }
@@ -168,7 +187,12 @@ impl<'a> Checker<'a> {
             Annotation::Expression(_) | Annotation::Domain { .. }
         ) {
             let detail = "a function type here makes no claims".to_owned();
-            return Err(self.explain(SourceCheckError::Unsupported, detail));
+            return Err(self.explain(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::InvalidFunctionType,
+                detail,
+                explain::Support::Fix("remove its `where`".to_owned()),
+            ));
         }
         self.resolve_annotation(annotation, scope)
     }
@@ -186,14 +210,17 @@ impl<'a> Checker<'a> {
             let reason = reason.unwrap_or_else(|| {
                 "it is worked out from numbers and the functions of this module and of the modules it imports".to_owned()
             });
-            let detail = format!("the code of `{name}` is not known while compiling: {reason}");
-            checker.explain(SourceCheckError::Unsupported, detail)
+            let detail = format!("the code of `{name}` is not known while compiling");
+            checker.explain(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::InvalidMachineCode,
+                detail,
+                explain::Support::Here(reason.to_string()),
+            )
         };
         let not_code = |checker: &mut Self| {
-            let detail = format!(
-                "the code of `{name}` is not an object file: an array of whole numbers, each held in at most 8 bytes, whose memory image is the file"
-            );
-            checker.explain(SourceCheckError::Type, detail)
+            let detail = format!("the code of `{name}` is not an object file");
+            checker.explain(SourceCheckError::Type, SourceCheckCode::InvalidMachineCode, detail, explain::Support::Fix("give an array of whole numbers, each held in at most 8 bytes, whose memory image is the file".to_owned()))
         };
         if unit == 0 {
             return Err(not_code(self));

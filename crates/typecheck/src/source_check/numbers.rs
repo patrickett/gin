@@ -96,16 +96,22 @@ impl<'a> Checker<'a> {
             Annotation::Domain { domain, .. } => Ok(Some(self.domain_bounds(domain)?)),
             Annotation::Expression(expression) => {
                 let Expr::Name(name) = &expression.value else {
-                    return Err(SourceCheckError::Unsupported);
+                    return Err(self.number_parameter_wanted(
+                        SourceCheckError::Unsupported,
+                        annotation.span_id,
+                    ));
                 };
-                let schema = self
-                    .lookup_symbol(name, false)?
-                    .ok_or(SourceCheckError::Unsupported)?;
+                let schema = self.lookup_symbol(name, false)?.ok_or_else(|| {
+                    self.number_parameter_wanted(SourceCheckError::Unsupported, annotation.span_id)
+                })?;
                 if schema < self.module.schemas.len() {
                     if let TypeBody::Domain(written) = &self.module.schemas[schema].body.value {
                         return Ok(Some(self.domain_bounds(written)?));
                     }
-                    return Err(SourceCheckError::Unsupported);
+                    return Err(self.number_parameter_wanted(
+                        SourceCheckError::Unsupported,
+                        annotation.span_id,
+                    ));
                 }
                 let layout = &self.module.layouts[schema].schema;
                 match layout.fields.first().map(|field| field.ty) {
@@ -114,10 +120,15 @@ impl<'a> Checker<'a> {
                     {
                         Ok(Some((lower, upper)))
                     }
-                    _ => Err(SourceCheckError::Unsupported),
+                    _ => Err(self.number_parameter_wanted(
+                        SourceCheckError::Unsupported,
+                        annotation.span_id,
+                    )),
                 }
             }
-            _ => Err(SourceCheckError::Unsupported),
+            _ => {
+                Err(self.number_parameter_wanted(SourceCheckError::Unsupported, annotation.span_id))
+            }
         }
     }
 
@@ -215,7 +226,7 @@ impl<'a> Checker<'a> {
             return Ok(None);
         }
         if array.elements.len() != 1 {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         }
         self.length_type(&length.value, scope).map(Some)
     }
@@ -285,8 +296,12 @@ impl<'a> Checker<'a> {
                         tasks.push((left, false));
                         continue;
                     }
-                    let right = values.pop().ok_or(SourceCheckError::Malformed)?;
-                    let left = values.pop().ok_or(SourceCheckError::Malformed)?;
+                    let right = values
+                        .pop()
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
+                    let left = values
+                        .pop()
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                     let combined = match operator.value {
                         BinaryOperator::Add => add_lengths(&left, &right, I256::ONE),
                         BinaryOperator::Subtract => add_lengths(&left, &right, -I256::ONE),
@@ -296,7 +311,14 @@ impl<'a> Checker<'a> {
                                 (_, true) => scale_length(&left, right.constant),
                                 _ => {
                                     let detail = "a length is a sum of number parameters, each times a constant: two of them multiplied are not".to_owned();
-                                    return Err(self.explain(SourceCheckError::Unsupported, detail));
+                                    return Err(self.explain(
+                                        SourceCheckError::Unsupported,
+                                        SourceCheckCode::InvalidLength,
+                                        detail,
+                                        explain::Support::Fix(
+                                            "multiply only by a constant".to_owned(),
+                                        ),
+                                    ));
                                 }
                             }
                         }
@@ -313,11 +335,32 @@ impl<'a> Checker<'a> {
                         }
                         BinaryOperator::Divide | BinaryOperator::Remainder => {
                             let detail = "a length is a sum of number parameters, each times a constant: dividing one gives no exact length".to_owned();
-                            return Err(self.explain(SourceCheckError::Unsupported, detail));
+                            return Err(self.explain(
+                                SourceCheckError::Unsupported,
+                                SourceCheckCode::InvalidLength,
+                                detail,
+                                explain::Support::Fix(
+                                    "write the length with sums and constant multiples".to_owned(),
+                                ),
+                            ));
                         }
-                        _ => return Err(SourceCheckError::Unsupported),
+                        _ => {
+                            return Err(self
+                                .miswritten(
+                                    SourceCheckError::Unsupported,
+                                    SourceCheckCode::InvalidLength,
+                                    format!(
+                                        "`{}` has no place in a length",
+                                        operator.value.symbol()
+                                    ),
+                                    "write the length with sums and constant multiples",
+                                )
+                                .at(expression.span_id));
+                        }
                     };
-                    values.push(combined.ok_or(SourceCheckError::Overflow)?);
+                    values.push(
+                        combined.ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?,
+                    );
                 }
                 Expr::Unary { operator, operand } => {
                     if !visited {
@@ -326,9 +369,13 @@ impl<'a> Checker<'a> {
                         tasks.push((operand, false));
                         continue;
                     }
-                    let value = values.pop().ok_or(SourceCheckError::Malformed)?;
+                    let value = values
+                        .pop()
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                     let negated = scale_length(&value, -I256::ONE);
-                    values.push(negated.ok_or(SourceCheckError::Overflow)?);
+                    values.push(
+                        negated.ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?,
+                    );
                 }
                 Expr::Literal(LiteralKind::Integer, _) => {
                     let text = literal_spelling(expression)?;
@@ -345,10 +392,20 @@ impl<'a> Checker<'a> {
                         values.push(constant(value));
                     }
                 }
-                _ => return Err(SourceCheckError::Unsupported),
+                _ => {
+                    return Err(self
+                        .miswritten(
+                            SourceCheckError::Unsupported,
+                            SourceCheckCode::InvalidLength,
+                            "a length is made of numbers and number parameters",
+                            "use a number parameter, a constant, or a sum of them",
+                        )
+                        .at(expression.span_id));
+                }
             }
         }
-        let [length] = <[Length; 1]>::try_from(values).map_err(|_| SourceCheckError::Malformed)?;
+        let [length] = <[Length; 1]>::try_from(values)
+            .map_err(|_| Flaw::unexplained(SourceCheckError::Malformed))?;
         Ok(length)
     }
 
@@ -373,7 +430,12 @@ impl<'a> Checker<'a> {
         }
         if !self.proof.lengths_open {
             let detail = "a parameter's array is as long as a number or one number parameter: a call works out other lengths from those, not the parameters from a length".to_owned();
-            return Err(self.explain(SourceCheckError::Unsupported, detail));
+            return Err(self.explain(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::InvalidLength,
+                detail,
+                explain::Support::Fix("declare the length as one number parameter".to_owned()),
+            ));
         }
         let written = self.proof.generics.len();
         self.charge(self.proof.lengths.len() + 1)?;
@@ -408,37 +470,50 @@ impl<'a> Checker<'a> {
         for (index, coefficient) in &length.terms {
             let number = self
                 .is_number_generic(SourceType::Generic { index: *index })
-                .ok_or(SourceCheckError::Type)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             let low = number.lower.checked_mul(*coefficient);
             let high = number.upper.checked_mul(*coefficient);
             let (Some(low), Some(high)) = (low, high) else {
-                return Err(SourceCheckError::Overflow);
+                return Err(Flaw::unexplained(SourceCheckError::Overflow));
             };
             let (low, high) = (low.min(high), low.max(high));
-            lower = lower.checked_add(low).ok_or(SourceCheckError::Overflow)?;
-            upper = upper.checked_add(high).ok_or(SourceCheckError::Overflow)?;
+            lower = lower
+                .checked_add(low)
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
+            upper = upper
+                .checked_add(high)
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
             let identity = number
                 .value
                 .and_then(|value| value.identity)
-                .ok_or(SourceCheckError::Unsupported)?;
-            let coefficient = coefficient.to_i128().ok_or(SourceCheckError::Overflow)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Unsupported))?;
+            let coefficient = coefficient
+                .to_i128()
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
             terms.push((identity, coefficient));
         }
         if lower < I256::ZERO {
             let detail = format!(
                 "this length is {lower} for some of its parameters' numbers: an array is never shorter than empty"
             );
-            return Err(self.explain(SourceCheckError::Type, detail));
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::InvalidLength,
+                detail,
+                explain::Support::Fix("raise the lowest number the parameters may be".to_owned()),
+            ));
         }
         if upper > I256::from(u32::MAX) {
-            return Err(SourceCheckError::Budget);
+            return Err(Flaw::unexplained(SourceCheckError::Budget));
         }
         let constant = length
             .constant
             .to_i128()
-            .ok_or(SourceCheckError::Overflow)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
         let value = self.fresh_value(SourceType::Integer { lower, upper })?;
-        let identity = value.identity.ok_or(SourceCheckError::Type)?;
+        let identity = value
+            .identity
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         self.define_sum(identity, constant, terms)?;
         self.proof.numbers.push(NumberParam {
             index,
@@ -484,14 +559,14 @@ impl<'a> Checker<'a> {
                 .module
                 .instances
                 .get(id as usize)
-                .ok_or(SourceCheckError::Malformed)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
             pending.extend(instance.arguments.iter().copied());
         }
         self.proof
             .lengths
             .get(..count)
             .map(<[Length]>::to_vec)
-            .ok_or(SourceCheckError::Malformed)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))
     }
 
     /// A call's type arguments, followed by the number each length parameter of the callee is
@@ -522,12 +597,18 @@ impl<'a> Checker<'a> {
                     },
                     _ => {
                         let detail = "a length is worked out from the numbers a call gives its number parameters".to_owned();
-                        return Err(self.explain(SourceCheckError::Type, detail));
+                        return Err(self.explain(
+                            SourceCheckError::Type,
+                            SourceCheckCode::InvalidLength,
+                            detail,
+                            explain::Support::Fix("give the numbers in the call".to_owned()),
+                        ));
                     }
                 };
-                let scaled = scale_length(&part, *coefficient).ok_or(SourceCheckError::Overflow)?;
-                value =
-                    add_lengths(&value, &scaled, I256::ONE).ok_or(SourceCheckError::Overflow)?;
+                let scaled = scale_length(&part, *coefficient)
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
+                value = add_lengths(&value, &scaled, I256::ONE)
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
             }
             given.push(self.length_number(value)?);
         }
@@ -550,14 +631,23 @@ impl<'a> Checker<'a> {
                     .lengths
                     .get(position as usize)
                     .cloned()
-                    .ok_or(SourceCheckError::Type)?,
+                    .ok_or_else(|| {
+                        self.miswritten(
+                            SourceCheckError::Type,
+                            SourceCheckCode::LengthNotShown,
+                            "this length does not follow from the numbers of the type",
+                            "write it with sums and constant multiples",
+                        )
+                    })?,
                 None => Length {
                     constant: I256::ZERO,
                     terms: vec![(*index, I256::ONE)],
                 },
             };
-            let scaled = scale_length(&part, *coefficient).ok_or(SourceCheckError::Overflow)?;
-            output = add_lengths(&output, &scaled, I256::ONE).ok_or(SourceCheckError::Overflow)?;
+            let scaled = scale_length(&part, *coefficient)
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
+            output = add_lengths(&output, &scaled, I256::ONE)
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
         }
         Ok(output)
     }
@@ -575,12 +665,12 @@ impl<'a> Checker<'a> {
         match arguments[1] {
             SourceType::Integer { lower, upper } if lower == upper => {
                 if lower < I256::ZERO || lower > I256::from(u32::MAX) {
-                    return Err(SourceCheckError::Type);
+                    return Err(Flaw::unexplained(SourceCheckError::Type));
                 }
                 Ok(Some(self.array_type(arguments[0], lower.as_u32())?))
             }
             SourceType::Generic { .. } => Ok(None),
-            _ => Err(SourceCheckError::Type),
+            _ => Err(Flaw::unexplained(SourceCheckError::Type)),
         }
     }
 
@@ -642,7 +732,12 @@ impl<'a> Checker<'a> {
             }
             _ => {
                 self.constant_expression(expression)?;
-                return Err(SourceCheckError::Unsupported);
+                let message = "this is not one number known while compiling";
+                let fix = "use a number or a constant";
+                let kind = SourceCheckError::Unsupported;
+                return Err(self
+                    .miswritten(kind, SourceCheckCode::NotAConstant, message, fix)
+                    .at(expression.span_id));
             }
         };
         Ok(SourceType::Integer {
@@ -679,13 +774,19 @@ impl<'a> Checker<'a> {
                 (Some((lower, upper)), SourceType::Integer { lower: a, upper: b }) => {
                     if a != b {
                         let detail = "a number parameter takes one known number".to_owned();
-                        return Err(self.explain(SourceCheckError::Type, detail));
+                        return Err(self.explain(
+                            SourceCheckError::Type,
+                            SourceCheckCode::NotAConstant,
+                            detail,
+                            explain::Support::Fix("give a number or a constant".to_owned()),
+                        ));
                     }
                     if a < lower || a > upper {
-                        let detail = format!(
-                            "{a} is outside the range {lower} to {upper} this parameter accepts"
-                        );
-                        return Err(self.explain(SourceCheckError::Type, detail));
+                        return Err(self.explain_type(
+                            SourceCheckCode::NumberOutOfRange,
+                            format!("this parameter takes a number in {lower} to {upper}"),
+                            explain::Support::Here(format!("this is {a}")),
+                        ));
                     }
                 }
                 (Some((lower, upper)), generic @ SourceType::Generic { .. }) => {
@@ -694,18 +795,35 @@ impl<'a> Checker<'a> {
                         .is_some_and(|number| number.lower >= lower && number.upper <= upper);
                     if !inside {
                         let detail = "this is not a number within the parameter's range".to_owned();
-                        return Err(self.explain(SourceCheckError::Type, detail));
+                        return Err(self.explain(
+                            SourceCheckError::Type,
+                            SourceCheckCode::NumberOutOfRange,
+                            detail,
+                            explain::Support::Fix(
+                                "give a number in the range it declares".to_owned(),
+                            ),
+                        ));
                     }
                 }
                 (Some(_), _) => {
                     let detail = "this parameter takes a number, not a type".to_owned();
-                    return Err(self.explain(SourceCheckError::Type, detail));
+                    return Err(self.explain(
+                        SourceCheckError::Type,
+                        SourceCheckCode::WrongTypeArguments,
+                        detail,
+                        explain::Support::Fix("give a number".to_owned()),
+                    ));
                 }
                 (None, SourceType::Integer { lower, upper })
                     if !ranges.is_empty() && lower == upper =>
                 {
                     let detail = "this parameter takes a type, not a number".to_owned();
-                    return Err(self.explain(SourceCheckError::Type, detail));
+                    return Err(self.explain(
+                        SourceCheckError::Type,
+                        SourceCheckCode::WrongTypeArguments,
+                        detail,
+                        explain::Support::Fix("give a type".to_owned()),
+                    ));
                 }
                 (None, _) => {}
             }
@@ -740,12 +858,17 @@ impl<'a> Checker<'a> {
             .generics
             .iter()
             .position(|other| *other == name)
-            .ok_or(SourceCheckError::UnknownName)? as u32;
+            .ok_or_else(|| self.unknown(name))? as u32;
         if self
             .is_number_generic(SourceType::Generic { index })
             .is_none()
         {
-            return Err(SourceCheckError::UnknownName);
+            return Err(self.miswritten(
+                SourceCheckError::UnknownName,
+                SourceCheckCode::NotAConstant,
+                format!("`{name}` is a type, not a number"),
+                "use a number here",
+            ));
         }
         Ok(Term::Number(index))
     }
@@ -791,12 +914,17 @@ impl<'a> Checker<'a> {
                     .and_then(|number| number.value)
                     .and_then(|value| value.identity)
                     .map(Term::Identity)
-                    .ok_or(SourceCheckError::Unsupported),
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Unsupported)),
                 _ => {
                     let detail =
                         "a claim over a number parameter needs the number the call supplies"
                             .to_owned();
-                    Err(self.explain(SourceCheckError::Unsupported, detail))
+                    Err(self.explain(
+                        SourceCheckError::Unsupported,
+                        SourceCheckCode::UnsupportedClaim,
+                        detail,
+                        explain::Support::Here("the number is not known here".to_owned()),
+                    ))
                 }
             },
             other => self.substitute_term(other, types),
@@ -883,7 +1011,7 @@ impl<'a> Checker<'a> {
             right,
         } = &relation.value
         else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self.claim_wanted(SourceCheckError::Unsupported, relation.span_id));
         };
         self.comparison(operator)?;
         // `address % 4096 = 0`: the parameter is a multiple of the modulus.
@@ -933,7 +1061,7 @@ impl<'a> Checker<'a> {
                 deeper,
             } = self.path_term(base, field, names)?
             else {
-                return Err(SourceCheckError::Malformed);
+                return Err(Flaw::unexplained(SourceCheckError::Malformed));
             };
             // A deeper path on the left (`self.storage.length < cap`) is a term, not a field.
             if !deeper.is_empty() {
@@ -965,7 +1093,14 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         let Expr::Name(name) = &left.value else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self
+                .miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::UnsupportedClaim,
+                    "a claim starts with the number it is about",
+                    "write it as in `count > 0`",
+                )
+                .at(left.span_id));
         };
         let slot = names.iter().position(|other| *other == name);
         // Not a value the call is given: a number parameter.
@@ -1006,7 +1141,7 @@ impl<'a> Checker<'a> {
                 mut deeper,
             } = self.path_term(inner, inner_field, names)?
             else {
-                return Err(SourceCheckError::Malformed);
+                return Err(Flaw::unexplained(SourceCheckError::Malformed));
             };
             let ty = self.path_type(slot, first, &deeper)?;
             let more = self.resolve_member_path(ty, &field.value)?;
@@ -1018,11 +1153,17 @@ impl<'a> Checker<'a> {
             });
         }
         let Expr::Name(root) = &base.value else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self
+                .miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::UnsupportedClaim,
+                    "a claim reads a field of something with a name",
+                    "start with a parameter, as in `buffer.length`",
+                )
+                .at(base.span_id));
         };
         let Some(slot) = names.iter().position(|other| *other == root) else {
-            self.culprit = Some(base.span_id);
-            return Err(SourceCheckError::UnknownName);
+            return Err(self.unknown(root).at(base.span_id));
         };
         // The parameters being declared are the first `names.len()` of `proof.names`.
         let known = self
@@ -1035,10 +1176,21 @@ impl<'a> Checker<'a> {
             if self.claim_schema.is_some() {
                 return self.schema_path_term(slot, field);
             }
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         };
         let SourceType::Aggregate { id } = value.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(self
+                .miswritten(
+                    SourceCheckError::Type,
+                    SourceCheckCode::NotARecord,
+                    format!(
+                        "`{root}` is {}, so it has no field `{}`",
+                        self.type_phrase(value.ty),
+                        field.value
+                    ),
+                    format!("use `{root}` itself"),
+                )
+                .at(field.span_id));
         };
         let schema = self.module.instances[id as usize].schema();
         self.charge(self.module.layouts[schema].schema.fields.len())?;
@@ -1059,7 +1211,7 @@ impl<'a> Checker<'a> {
                 .iter()
                 .find(|(type_name, method, _)| *type_name == owner && *method == field.value)
                 .map(|(_, _, returned)| returned.clone());
-            written = unfolded.ok_or(SourceCheckError::UnknownName)?;
+            written = unfolded.ok_or_else(|| self.no_field(schema, &field.value))?;
             // An accessor that reads deeper (`return self.storage.length`): the whole path.
             if let Some((head, rest)) = written.split_once('.') {
                 let head = head.to_owned();
@@ -1069,7 +1221,7 @@ impl<'a> Checker<'a> {
                     .fields
                     .iter()
                     .position(|candidate| candidate.name == head)
-                    .ok_or(SourceCheckError::UnknownName)?;
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::UnknownName))?;
                 let ty = self.instance_fields(id)?[first];
                 let mut deeper = Vec::new();
                 let mut ty = ty;
@@ -1092,12 +1244,12 @@ impl<'a> Checker<'a> {
             .fields
             .iter()
             .position(|candidate| candidate.name == written)
-            .ok_or(SourceCheckError::UnknownName)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::UnknownName))?;
         if layout.kind == AggregateKind::Domain {
-            return Err(SourceCheckError::Privacy);
+            return Err(self.private(schema, &written));
         }
         if direct.is_some() && layout.fields[position].private && !own_module {
-            return Err(SourceCheckError::Privacy);
+            return Err(self.private(schema, &written));
         }
         Ok(Term::Path {
             slot,
@@ -1113,22 +1265,24 @@ impl<'a> Checker<'a> {
             .iter()
             .find(|number| number.index == index)
             .and_then(|number| number.value)
-            .ok_or(SourceCheckError::Unsupported)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Unsupported))
     }
 
     /// The field at `position` of the record `value`, as its own child.
     pub(super) fn field_child(&mut self, value: Value, position: u32) -> Result<Value> {
         let value = self.owner_view(value)?;
         if !matches!(value.ty, SourceType::Aggregate { .. }) {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         }
         self.materialize_children(value)?;
-        let owner = value.owner.ok_or(SourceCheckError::Type)?;
+        let owner = value
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         self.proof.owners[owner]
             .children
             .get(position as usize)
             .copied()
-            .ok_or(SourceCheckError::Type)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))
     }
 
     /// A linear domain value as the number it holds; any other value unchanged.
@@ -1149,7 +1303,7 @@ impl<'a> Checker<'a> {
             .iter()
             .filter_map(|number| number.value)
             .find(|value| value.identity == Some(identity))
-            .ok_or(SourceCheckError::Unsupported)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Unsupported))?;
         self.scalar_facts(value)
     }
 }
@@ -1201,23 +1355,32 @@ impl<'a> Checker<'a> {
         let binding = *self
             .claim_fields
             .get(slot)
-            .ok_or(SourceCheckError::Unsupported)?;
-        let annotation = binding.annotation.as_ref().ok_or(SourceCheckError::Type)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Unsupported))?;
+        let annotation = binding
+            .annotation
+            .as_ref()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         let base = match &annotation.value {
             Annotation::Expression(expression) => expression,
             Annotation::Refined {
                 base: Some(expression),
                 ..
             } => expression,
-            _ => return Err(SourceCheckError::Unsupported),
+            _ => {
+                return Err(self.record_wanted(member.span_id));
+            }
         };
         let head = match &base.value {
             Expr::Name(name) => name,
             Expr::Call { callee, .. } => match &callee.value {
                 Expr::Name(name) => name,
-                _ => return Err(SourceCheckError::Unsupported),
+                _ => {
+                    return Err(self.record_wanted(member.span_id));
+                }
             },
-            _ => return Err(SourceCheckError::Unsupported),
+            _ => {
+                return Err(self.record_wanted(member.span_id));
+            }
         };
         self.charge(self.module.schemas.len())?;
         // (name, private) of each field of the type, local or imported.
@@ -1238,10 +1401,10 @@ impl<'a> Checker<'a> {
                     .type_names
                     .iter()
                     .find(|(name, _)| name == head)
-                    .ok_or(SourceCheckError::Unsupported)?;
+                    .ok_or_else(|| self.record_wanted(member.span_id))?;
                 let layout = &self.module.layouts[*index].schema;
                 if layout.kind != AggregateKind::Record {
-                    return Err(SourceCheckError::Unsupported);
+                    return Err(self.record_wanted(member.span_id));
                 }
                 layout
                     .fields
@@ -1258,15 +1421,26 @@ impl<'a> Checker<'a> {
                 .iter()
                 .find(|(owner, method, _)| owner == head && *method == member.value)
                 .map(|(_, _, field)| field.clone())
-                .ok_or(SourceCheckError::Unsupported)?,
+                .ok_or_else(|| {
+                    let names = fields.iter().map(|(name, _)| format!("`{name}`"));
+                    let names = names.collect::<Vec<_>>().join(", ");
+                    let detail = format!("`{head}` has no field `{}`", member.value);
+                    let fix = format!("its fields are {names}");
+                    self.explain(
+                        SourceCheckError::Unsupported,
+                        SourceCheckCode::UnknownField,
+                        detail,
+                        explain::Support::Fix(fix),
+                    )
+                })?,
         };
         let position = fields
             .iter()
             .position(|(name, _)| *name == written)
-            .ok_or(SourceCheckError::UnknownName)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::UnknownName))?;
         let own = local.is_some() && local == self.claim_schema;
         if direct.is_some() && fields[position].1 && !own {
-            return Err(SourceCheckError::Privacy);
+            return Err(self.private_field(head, &written));
         }
         Ok(Term::Path {
             slot,
@@ -1277,13 +1451,30 @@ impl<'a> Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
+    fn record_wanted(&self, at: SpanId) -> Flaw {
+        let message = "a claim reads into a field only when its type is a record";
+        let fix = "claim something of the field itself";
+        self.miswritten(
+            SourceCheckError::Unsupported,
+            SourceCheckCode::UnsupportedClaim,
+            message,
+            fix,
+        )
+        .at(at)
+    }
+
     /// The type at `slot`'s `first` field and then `deeper` fields.
     fn path_type(&mut self, slot: usize, first: u32, deeper: &[u32]) -> Result<SourceType> {
-        let (_, value) = *self
-            .proof
-            .names
-            .get(slot)
-            .ok_or(SourceCheckError::Unsupported)?;
+        let (_, value) = *self.proof.names.get(slot).ok_or_else(|| {
+            let message = "this claim reads into a type that is not worked out yet";
+            let fix = "claim something of the field itself";
+            self.miswritten(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::UnsupportedClaim,
+                message,
+                fix,
+            )
+        })?;
         let mut ty = self.step_type(value.ty, first)?;
         for next in deeper {
             ty = self.step_type(ty, *next)?;
@@ -1294,12 +1485,12 @@ impl<'a> Checker<'a> {
     /// The type of field `index` of the record type `ty`.
     fn step_type(&mut self, ty: SourceType, index: u32) -> Result<SourceType> {
         let SourceType::Aggregate { id } = ty else {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         };
         self.instance_fields(id)?
             .get(index as usize)
             .copied()
-            .ok_or(SourceCheckError::Type)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))
     }
 
     /// `member` of a value of type `ty`, as field positions: a field the claim may read (one that
@@ -1313,19 +1504,29 @@ impl<'a> Checker<'a> {
         while let Some(member) = pending.pop() {
             steps += 1;
             if steps > 16 {
-                return Err(SourceCheckError::Unsupported);
+                return Err(self.miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::CircularDefinition,
+                    format!("`{member}` leads back to itself"),
+                    "read a field instead",
+                ));
             }
             let SourceType::Aggregate { id } = ty else {
-                return Err(SourceCheckError::Type);
+                return Err(self.miswritten(
+                    SourceCheckError::Type,
+                    SourceCheckCode::UnknownField,
+                    format!("{} has no field `{member}`", self.type_phrase(ty)),
+                    format!("leave `.{member}` out"),
+                ));
             };
             let schema = self.module.instances[id as usize].schema();
             let layout = &self.module.layouts[schema].schema;
             if layout.kind == AggregateKind::Domain {
-                return Err(SourceCheckError::Privacy);
+                return Err(self.private(schema, &member));
             }
             if let Some(position) = layout.fields.iter().position(|field| field.name == member) {
                 if layout.fields[position].private && schema >= self.module.schemas.len() {
-                    return Err(SourceCheckError::Privacy);
+                    return Err(self.private(schema, &member));
                 }
                 path.push(position as u32);
                 ty = self.step_type(ty, position as u32)?;
@@ -1338,7 +1539,7 @@ impl<'a> Checker<'a> {
                 .iter()
                 .find(|(type_name, method, _)| *type_name == owner && *method == member)
                 .map(|(_, _, field)| field.clone())
-                .ok_or(SourceCheckError::UnknownName)?;
+                .ok_or_else(|| self.no_field(schema, &member))?;
             // Through the accessor the private field is the type's own reading of it.
             let mut segments: Vec<&str> = target.split('.').collect();
             let first = segments.remove(0);
@@ -1347,7 +1548,7 @@ impl<'a> Checker<'a> {
                 .fields
                 .iter()
                 .position(|field| field.name == first)
-                .ok_or(SourceCheckError::UnknownName)?;
+                .ok_or_else(|| self.no_field(schema, first))?;
             path.push(position as u32);
             ty = self.step_type(ty, position as u32)?;
             for segment in segments.into_iter().rev() {

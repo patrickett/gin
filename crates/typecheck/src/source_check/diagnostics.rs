@@ -1,5 +1,6 @@
 //! Coarse first-failure contexts, attached only at semantic phase boundaries.
 use super::*;
+use diagnostic::{Evidence, RelatedSpan};
 
 pub(super) type DiagnosticResult<T> = std::result::Result<T, SourceCheckFailure>;
 
@@ -15,16 +16,18 @@ pub(super) type DiagnosticResult<T> = std::result::Result<T, SourceCheckFailure>
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceCheckFailure {
     pub error: SourceCheckError,
+    /// The mistake, told more exactly than `error`, which is what the checker recovers by.
+    pub code: SourceCheckCode,
     pub span: Option<Span>,
     /// Index into the checked file list; present exactly when `span` is.
     pub file: Option<usize>,
-    /// What the error was about, naming the culprit, when the checker knows it.
-    pub detail: Option<String>,
     /// The exact expression being checked when the error arose, when it lies inside `span`.
     /// Unlike `span` this is not a declaration but the innermost expression last visited.
     pub culprit: Option<Span>,
     /// What the checker had proved about the names in scope at the failure.
     pub facts: Vec<SourceFact>,
+    /// What the checker says of it, when it says more than the kind of error does.
+    pub explanation: Option<diagnostic::Explanation>,
 }
 
 /// One proved fact about a name in scope, as the checker held it at a failure or a hole.
@@ -54,15 +57,85 @@ pub enum SourceFact {
     },
 }
 
-impl From<SourceCheckError> for SourceCheckFailure {
-    fn from(error: SourceCheckError) -> Self {
+impl SourceFact {
+    fn names(&self) -> (&str, Option<&str>) {
+        match self {
+            Self::Interval { name, .. }
+            | Self::Known { name, .. }
+            | Self::Multiple { name, .. } => (name, None),
+            Self::Offset { name, base, .. } => (name, Some(base)),
+            Self::Relation { left, right, .. } => (left, Some(right)),
+        }
+    }
+
+    /// Those of `facts` about a name `read` or one of `names`, or about a name that another of
+    /// them ties to one. All of them when what is read is not known.
+    fn about<'f>(facts: &'f [Self], read: Option<Vec<&str>>, names: &[String]) -> Vec<&'f Self> {
+        let Some(read) = read else {
+            return facts.iter().collect();
+        };
+        let mut names: Vec<&str> = read
+            .into_iter()
+            .chain(names.iter().map(String::as_str))
+            .collect();
+        let mut at = 0;
+        while let Some(name) = names.get(at).copied() {
+            at += 1;
+            for fact in facts {
+                let tied = match fact.names() {
+                    (one, Some(other)) if one == name => other,
+                    (other, Some(one)) if one == name => other,
+                    _ => continue,
+                };
+                if !names.contains(&tied) {
+                    names.push(tied);
+                }
+            }
+        }
+        let told = |fact: &&Self| names.contains(&fact.names().0);
+        facts.iter().filter(told).collect()
+    }
+
+    /// Whether it says more of a value than that it is in `lower` to `upper`. Of a value that is
+    /// one number, there is no more to say.
+    fn adds_to(&self, (lower, upper): (I256, I256)) -> bool {
+        let same =
+            matches!(self, Self::Interval { lower: a, upper: b, .. } if (*a, *b) == (lower, upper));
+        lower != upper && !same
+    }
+}
+
+/// The fact as the claim it makes: `0 <= n <= 9`, `k = 7`, `n < m`.
+impl std::fmt::Display for SourceFact {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Interval { name, lower, upper } => write!(out, "{lower} <= {name} <= {upper}"),
+            Self::Known { name, value } => write!(out, "{name} = {value}"),
+            Self::Multiple { name, modulus } => write!(out, "{name} % {modulus} = 0"),
+            Self::Offset { name, base, offset } if *offset == I256::ZERO => {
+                write!(out, "{name} = {base}")
+            }
+            Self::Offset { name, base, offset } => write!(out, "{name} = {base} + {offset}"),
+            Self::Relation {
+                left,
+                operator,
+                right,
+            } => write!(out, "{left} {operator} {right}"),
+        }
+    }
+}
+
+impl SourceCheckFailure {
+    /// A failure that belongs to no place in the source.
+    pub(super) fn bare(error: SourceCheckError) -> Self {
         Self {
             error,
+            code: error.code(),
             span: None,
             file: None,
-            detail: None,
             culprit: None,
             facts: Vec::new(),
+            explanation: None,
         }
     }
 }
@@ -80,6 +153,19 @@ pub enum SourceCheckNoteKind {
     UnusedValue,
     /// A function's last line is `return value`: the value alone is what the function returns.
     RedundantReturn,
+}
+
+impl SourceCheckNoteKind {
+    /// The code a note is reported under; that it is a warning comes from the code.
+    pub fn code(self) -> SourceCheckCode {
+        match self {
+            Self::RedundantTerminal => SourceCheckCode::RedundantTerminal,
+            Self::UnreachableCode => SourceCheckCode::UnreachableCode,
+            Self::Hole => SourceCheckCode::Hole,
+            Self::UnusedValue => SourceCheckCode::UnusedValue,
+            Self::RedundantReturn => SourceCheckCode::RedundantReturn,
+        }
+    }
 }
 
 /// A non-fatal finding, located the same coarse way a failure is.
@@ -179,10 +265,15 @@ pub(super) fn self_is_misplaced(binding: &Binding) -> bool {
 }
 
 impl Checker<'_> {
-    /// Name the culprit of `error` before returning it: `return Err(self.explain(..))`.
-    pub(super) fn explain(&mut self, error: SourceCheckError, detail: String) -> SourceCheckError {
-        self.detail = Some((error, detail));
-        error
+    /// A flaw about the expression being visited, or about another once told `at` which.
+    pub(super) fn explain(
+        &self,
+        kind: SourceCheckError,
+        code: SourceCheckCode,
+        detail: String,
+        support: explain::Support,
+    ) -> Flaw {
+        self.explain_with(kind, explain::Explanation::new(code, detail, support))
     }
 
     /// Record a non-fatal finding at `context`.
@@ -244,38 +335,103 @@ impl Checker<'_> {
 impl Checker<'_> {
     /// Called only while propagating a failed phase operation, never while visiting
     /// tokens or updating proof state. Caught inner errors cannot leave stale context.
-    pub(super) fn failure(&self, error: SourceCheckError, context: SpanId) -> SourceCheckFailure {
-        let mut failure = SourceCheckFailure::from(error);
-        // Only a detail written for this very error belongs to it; one left by an error
-        // that was caught and recovered from must not describe a later failure.
-        failure.detail = self
-            .detail
-            .as_ref()
-            .filter(|(kind, _)| *kind == error)
-            .map(|(_, text)| text.clone());
-        let span = self.span_of(context);
+    pub(super) fn failure(&self, flaw: Flaw, context: SpanId) -> SourceCheckFailure {
+        let flaw = match flaw.into_reported() {
+            Ok(failure) => return failure,
+            Err(flaw) => flaw,
+        };
+        let error = flaw.kind;
+        let mut failure = SourceCheckFailure::bare(error);
+        let mut said = self.said(&flaw);
         if self.is_located(context) {
+            let span = self.span_of(context);
             failure.span = Some(span);
             failure.file = Some(context.file() as usize);
             // The last expression visited, if it is inside the construct reported.
-            failure.culprit = self.culprit.map(|id| self.span_of(id)).filter(|inner| {
+            let place = flaw.place().or(self.visiting);
+            failure.culprit = place.map(|id| self.span_of(id)).filter(|inner| {
                 !inner.is_empty() && span.start() <= inner.start() && inner.end() <= span.end()
             });
             if error == SourceCheckError::Budget {
-                // Where the budget ran out, which every declaration of the file spent from.
-                let budget = if self.flow_exhausted {
-                    "ownership-flow"
-                } else {
-                    "work"
-                };
-                failure.detail = Some(format!(
-                    "the checker's {budget} budget for this file ran out while checking this; the budget is shared by the whole file, so what came before spent part of it"
-                ));
+                said = Some(self.budget_spent());
             } else {
                 failure.facts = self.fact_snapshot();
             }
         }
+        failure.explanation = said.map(|said| {
+            failure.code = said.code;
+            let marked = failure.culprit.and(flaw.place().or(self.visiting));
+            let read = marked.and_then(|at| self.liveness.read_at(at));
+            let facts = match &said.numbers {
+                explain::Numbers::Known { names, told } if error.is_about_numbers() => {
+                    let facts = SourceFact::about(&failure.facts, read, names).into_iter();
+                    let new = |fact: &&SourceFact| told.is_none_or(|range| fact.adds_to(range));
+                    facts.filter(new).collect()
+                }
+                _ => Vec::new(),
+            };
+            self.written_out(said, &facts, context)
+        });
         failure
+    }
+
+    /// `said` as it is reported about something in the file of `context`: the places in other
+    /// files are left out, since a report shows one file.
+    fn written_out(
+        &self,
+        said: explain::Explanation,
+        facts: &[&SourceFact],
+        context: SpanId,
+    ) -> diagnostic::Explanation {
+        let places = said.related.into_iter();
+        let mut there = places
+            .filter(|(at, _)| at.file() == context.file() && self.is_located(*at))
+            .map(|(at, label)| {
+                let span = self.span_of(at);
+                Evidence::There(RelatedSpan { span, label })
+            })
+            .peekable();
+        let (mut message, mut label) = (said.message, said.label);
+        if let Some(found) = said.found {
+            if there.peek().is_some() {
+                message = format!("{message}, but this is {found}");
+            } else {
+                label = Some(format!("this is {found}"));
+            }
+        }
+        let here = label.map(Evidence::Here);
+        let evidence = here.into_iter().chain(there).chain(Evidence::known(facts));
+        diagnostic::Explanation::new(message, said.help, evidence.collect())
+    }
+
+    /// The budget ran out here, which every declaration of the file spent from.
+    fn budget_spent(&self) -> explain::Explanation {
+        let budget = if self.flow_exhausted {
+            "ownership-flow"
+        } else {
+            "work"
+        };
+        let message = format!(
+            "the checker's {budget} budget for this file ran out while checking this; the budget is shared by the whole file, so what came before spent part of it"
+        );
+        let fix = "split this into smaller functions".to_owned();
+        explain::Explanation::new(
+            SourceCheckCode::CheckerBudgetSpent,
+            message,
+            explain::Support::Fix(fix),
+        )
+    }
+
+    /// The failure of a stage that says no more than `flaw` does about where it is.
+    pub(super) fn unplaced(&self, flaw: Flaw) -> SourceCheckFailure {
+        match flaw.place() {
+            Some(at) => self.failure(flaw, at),
+            None => {
+                let kind = flaw.kind;
+                let reported = flaw.into_reported();
+                reported.unwrap_or_else(|_| SourceCheckFailure::bare(kind))
+            }
+        }
     }
 
     /// What the checker has proved about the named integers in scope right now: the interval of

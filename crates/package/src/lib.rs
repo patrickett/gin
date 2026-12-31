@@ -21,9 +21,7 @@ use diagnostic::Diagnostic;
 use flask::{DependencyKind, FlaskConfig, MANIFEST_NAME};
 
 pub use check::{CheckedPackage, FlawKind, ModuleFlaw, PackageError, PackageReport};
-pub use diagnose::{
-    fact_claim, failure_details, failure_diagnostic, failure_message, note_code, note_diagnostic,
-};
+pub use diagnose::{failure_diagnostic, failure_message, note_diagnostic};
 pub use graph::{GraphError, GraphLimits, PackageGraph};
 pub use limits::{file_limits, package_limits};
 pub use recover::{

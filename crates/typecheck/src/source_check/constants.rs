@@ -227,7 +227,16 @@ impl<'a> Checker<'a> {
             .iter()
             .find(|(other, _)| other == field)
             .map(|(_, value)| *value)
-            .ok_or(SourceCheckError::UnknownName)?;
+            .ok_or_else(|| {
+                let detail = format!("`{field}` is not a constant of that module");
+                let fix = "check the name, or declare it there".to_owned();
+                self.explain(
+                    SourceCheckError::UnknownName,
+                    SourceCheckCode::UnknownName,
+                    detail,
+                    explain::Support::Fix(fix),
+                )
+            })?;
         self.reserve_name(name)?;
         self.module
             .constants
@@ -322,21 +331,28 @@ impl<'a> Checker<'a> {
             State::Done(value) => return Ok(value),
             State::Active => {
                 let detail = format!("constant `{}` depends on itself", binding.name.value);
-                return Err(self.explain(SourceCheckError::Malformed, detail));
+                return Err(self.explain(
+                    SourceCheckError::Malformed,
+                    SourceCheckCode::CircularDefinition,
+                    detail,
+                    explain::Support::Fix(
+                        "give one of the constants it goes through a number of its own".to_owned(),
+                    ),
+                ));
             }
             State::Pending => {}
         }
         if self.module.constants.depth >= DEPTH_MAX {
-            return Err(SourceCheckError::Budget);
+            return Err(Flaw::unexplained(SourceCheckError::Budget));
         }
         self.module.constants.local[index].state = State::Active;
         self.module.constants.depth += 1;
         let body = binding
             .value
             .as_ref()
-            .ok_or(SourceCheckError::MissingBody)?;
+            .ok_or_else(|| self.without_value(binding))?;
         if body.operator.value != BindingOperator::ColonEquals {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         }
         let value = self.constant_expression(&body.expression);
         self.module.constants.depth -= 1;
@@ -371,8 +387,14 @@ impl<'a> Checker<'a> {
                         let text = literal_spelling(operand)?;
                         values.push(self.integer(text, true)?);
                     } else if visited {
-                        let value = values.pop().ok_or(SourceCheckError::Malformed)?;
-                        values.push(value.checked_neg().ok_or(SourceCheckError::Overflow)?);
+                        let value = values
+                            .pop()
+                            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
+                        values.push(
+                            value
+                                .checked_neg()
+                                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?,
+                        );
                     } else {
                         self.charge(2)?;
                         tasks.push((expression, true));
@@ -385,8 +407,12 @@ impl<'a> Checker<'a> {
                     right,
                 } => {
                     if visited {
-                        let right = values.pop().ok_or(SourceCheckError::Malformed)?;
-                        let left = values.pop().ok_or(SourceCheckError::Malformed)?;
+                        let right = values
+                            .pop()
+                            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
+                        let left = values
+                            .pop()
+                            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                         values.push(self.constant_binary(operator.value, left, right)?);
                     } else {
                         self.charge(3)?;
@@ -395,24 +421,44 @@ impl<'a> Checker<'a> {
                         tasks.push((left, false));
                     }
                 }
-                _ => return Err(SourceCheckError::Unsupported),
+                _ => {
+                    return Err(self
+                        .miswritten(
+                            SourceCheckError::Unsupported,
+                            SourceCheckCode::NotAConstant,
+                            "this is not a number known while compiling",
+                            "use numbers, constants and arithmetic on them",
+                        )
+                        .at(expression.span_id));
+                }
             }
         }
-        let value = values.pop().ok_or(SourceCheckError::Malformed)?;
+        let value = values
+            .pop()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         if !values.is_empty() {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         }
         Ok(value)
     }
 
     /// Why `name`, written at `span`, gives no number in a type or a claim: it is unknown, it is
     /// no constant or no number, or what it is was not worked out.
-    pub(super) fn not_a_number(&mut self, name: &str, span: SpanId) -> SourceCheckError {
-        self.culprit = Some(span);
+    pub(super) fn not_a_number(&mut self, name: &str, span: SpanId) -> Flaw {
+        self.no_number(name).at(span)
+    }
+
+    fn no_number(&mut self, name: &str) -> Flaw {
         let not_constant = |checker: &mut Self| {
-            let detail =
-                format!("`{name}` is not a constant: a number here must be known while compiling");
-            checker.explain(SourceCheckError::Unsupported, detail)
+            let detail = format!("`{name}` is not a constant");
+            checker.explain(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::NotAConstant,
+                detail,
+                explain::Support::Fix(
+                    "use a number or a constant: it must be known while compiling".to_owned(),
+                ),
+            )
         };
         if let Ok(Some(_)) = self.local_position(name) {
             return not_constant(self);
@@ -423,7 +469,7 @@ impl<'a> Checker<'a> {
             .iter()
             .find_map(|(other, index)| (other == name).then_some(*index))
         else {
-            return SourceCheckError::UnknownName;
+            return self.unknown(name);
         };
         let own = self
             .files
@@ -440,7 +486,12 @@ impl<'a> Checker<'a> {
         };
         if takes > 0 {
             let detail = format!("`{name}` is a function, not a number");
-            return self.explain(SourceCheckError::Type, detail);
+            return self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::NotAConstant,
+                detail,
+                explain::Support::Fix("use a number or a constant".to_owned()),
+            );
         }
         if own.is_some_and(|binding| !is_constant(binding)) {
             return not_constant(self);
@@ -450,14 +501,26 @@ impl<'a> Checker<'a> {
         {
             let given = self.type_phrase(function.signature.result);
             let detail = format!("`{name}` is {given}, not a number");
-            return self.explain(SourceCheckError::Type, detail);
+            return self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::NotAConstant,
+                detail,
+                explain::Support::Fix("use a number or a constant".to_owned()),
+            );
         }
         if own.is_some() {
             let detail = format!(
                 "`{name}` is worked out after its own module is checked, so any number it gives is \
                  only for modules that import it"
             );
-            return self.explain(SourceCheckError::Unsupported, detail);
+            return self.explain(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::NotAConstant,
+                detail,
+                explain::Support::Fix(
+                    "write the number here, or use it from another module".to_owned(),
+                ),
+            );
         }
         let mut fuel = body::FOLD_FUEL;
         let ran = function
@@ -485,8 +548,13 @@ impl<'a> Checker<'a> {
         let reason = reason
             .as_deref()
             .unwrap_or("its own module could not work it out");
-        let detail = format!("`{name}` has no number while compiling: {reason}");
-        self.explain(SourceCheckError::Unsupported, detail)
+        let detail = format!("`{name}` has no number while compiling");
+        self.explain(
+            SourceCheckError::Unsupported,
+            SourceCheckCode::NotAConstant,
+            detail,
+            explain::Support::Here(reason.to_string()),
+        )
     }
 
     pub(super) fn constant_binary(
@@ -510,16 +578,33 @@ impl<'a> Checker<'a> {
             eval::Exact::Value(value) => Ok(value),
             eval::Exact::ShiftAmount(amount) => {
                 let detail = format!("a shift by {amount} has no exact value");
-                Err(self.explain(overflow, detail))
+                Err(self.explain(
+                    overflow,
+                    SourceCheckCode::NoExactValue,
+                    detail,
+                    explain::Support::Here("the result is too large to work out".to_owned()),
+                ))
             }
             eval::Exact::Overflow => {
                 let detail = format!(
                     "`{left} {} {right}` has no exact value here",
                     operator.symbol()
                 );
-                Err(self.explain(overflow, detail))
+                Err(self.explain(
+                    overflow,
+                    SourceCheckCode::NoExactValue,
+                    detail,
+                    explain::Support::Here(
+                        "the result is too large, or is not a whole number".to_owned(),
+                    ),
+                ))
             }
-            eval::Exact::NotArithmetic => Err(SourceCheckError::Unsupported),
+            eval::Exact::NotArithmetic => Err(self.miswritten(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::NotAConstant,
+                format!("`{}` does not give a number", operator.symbol()),
+                "use it as a condition, as in `when a < b`",
+            )),
         }
     }
 }

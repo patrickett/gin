@@ -15,7 +15,7 @@ use lsp_types::{
 use crate::position::LineIndex;
 
 const FIX_ALL_KIND: &str = "source.fixAll.gin";
-pub const REDUNDANT_RETURN: &str = "source-check-redundant-return";
+pub const REDUNDANT_RETURN: &str = "redundant-return";
 const OMIT_RETURN_TITLE: &str = "Omit redundant `return`";
 
 /// One edit of the file, with the title of the action it belongs to.

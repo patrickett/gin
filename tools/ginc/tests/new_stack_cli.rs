@@ -59,7 +59,7 @@ fn emit_check_checks_without_producing_anything() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     assert!(
-        stderr(&output).contains("Check passed: 0 errors"),
+        stderr(&output).contains("Check passed"),
         "{}",
         stderr(&output)
     );
@@ -74,7 +74,7 @@ fn emit_check_checks_without_producing_anything() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(
-        stderr(&output).contains("Check failed: 1 errors"),
+        stderr(&output).starts_with("flaw: ") && !stderr(&output).contains("Check failed"),
         "{}",
         stderr(&output)
     );
@@ -138,22 +138,11 @@ fn located(format: &str, output: &Output) -> (String, u64, u64) {
             (code.to_owned(), row, column)
         }
         "human" => {
-            // flaw: [code] ...  then  ╭─[ path:line:column ]
+            // flaw: message  then  --> path:line:column [code]
             let text = stderr(output);
-            let code = text
-                .split("flaw: [")
-                .nth(1)
-                .unwrap()
-                .split(']')
-                .next()
-                .unwrap();
-            let place = text
-                .split("╭─[ ")
-                .nth(1)
-                .unwrap()
-                .split(" ]")
-                .next()
-                .unwrap();
+            let line = text.split("--> ").nth(1).unwrap().lines().next().unwrap();
+            let (place, code) = line.split_once(" [").unwrap();
+            let code = code.strip_suffix(']').unwrap();
             let mut parts = place.rsplit(':');
             let column: u64 = parts.next().unwrap().parse().unwrap();
             let row: u64 = parts.next().unwrap().parse().unwrap();
@@ -164,12 +153,12 @@ fn located(format: &str, output: &Output) -> (String, u64, u64) {
 }
 
 const NEGATIVES: &[(&str, &str, &str)] = &[
-    ("proof obligation", INVALID, "source-check-unproved"),
-    ("unsupported", "main: 1 = 2\n", "source-check-unsupported"),
+    ("proof obligation", INVALID, "claim-not-shown"),
+    ("unsupported", "main: 1 = 2\n", "unsupported-claim"),
     (
         "unknown name",
         "f(x in 0 to 3) in 0 to 3: return y\n",
-        "source-check-unknown-name",
+        "unknown-name",
     ),
 ];
 
@@ -216,7 +205,7 @@ fn the_same_codes_come_out_of_a_package_in_every_format() {
     }
     assert_eq!(seen[0], seen[2]);
     assert_eq!(seen[1], seen[2]);
-    assert_eq!(seen[2].0, "source-check-unproved");
+    assert_eq!(seen[2].0, "claim-not-shown");
 }
 
 #[test]
@@ -264,7 +253,7 @@ fn max_errors_applies_to_a_built_package() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(
-        stderr(&output).contains("(1 errors omitted)"),
+        stderr(&output).contains("1 more flaw not shown"),
         "{}",
         stderr(&output)
     );

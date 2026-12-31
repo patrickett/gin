@@ -147,7 +147,7 @@ fn a_library_with_an_empty_root_checks_all_its_modules() {
 /// D1: with no emission asked for, a library is checked and nothing is written.
 #[test]
 fn the_default_action_of_a_library_is_to_check_it() {
-    let directory = package(&[("a/a.gin", "one() in 0 to 1: return 1\n")]);
+    let directory = package(&[("a/a.gin", "one() in 0 to 1: 1\n")]);
     let output = ginc().arg(directory.path()).output().unwrap();
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(

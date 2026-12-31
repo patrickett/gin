@@ -18,7 +18,7 @@ impl<'s> InputBindings<'s> {
     }
 
     fn original(&self, index: usize) -> Result<Value> {
-        self.values[index].ok_or(SourceCheckError::Type)
+        self.values[index].ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))
     }
 
     pub(super) fn apply(
@@ -59,14 +59,16 @@ impl<'s> InputBindings<'s> {
                     value.ty,
                     SourceType::Array { .. } | SourceType::Sequence { .. }
                 ) {
-                    let owner = value.owner.ok_or(SourceCheckError::Type)?;
+                    let owner = value
+                        .owner
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
                     checker.proof.owners[owner].owed.drained = true;
                 } else {
                     checker.materialize_children(value)?;
                 }
             }
             if !node.children.is_empty() && !bindings.bind_children(checker, value, node)? {
-                return Err(SourceCheckError::Type);
+                return Err(Flaw::unexplained(SourceCheckError::Type));
             }
         }
         checker.charge(summary.integer_guards.len())?;
@@ -175,7 +177,10 @@ impl<'s> InputBindings<'s> {
             );
             match checker.compatible(ty, value.ty) {
                 Ok(()) => {}
-                Err(SourceCheckError::Type) if numbers => {
+                Err(Flaw {
+                    kind: SourceCheckError::Type,
+                    ..
+                }) if numbers => {
                     let SourceType::Integer { lower, upper } = ty else {
                         unreachable!("both are numbers");
                     };
@@ -184,7 +189,10 @@ impl<'s> InputBindings<'s> {
                         return Ok(false);
                     }
                 }
-                Err(SourceCheckError::Type) => return Ok(false),
+                Err(Flaw {
+                    kind: SourceCheckError::Type,
+                    ..
+                }) => return Ok(false),
                 Err(error) => return Err(error),
             }
         }
@@ -218,7 +226,9 @@ impl<'s> InputBindings<'s> {
         } else {
             assert!(input.slots.is_empty());
             checker.materialize_children(value)?;
-            let owner = value.owner.ok_or(SourceCheckError::Type)?;
+            let owner = value
+                .owner
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             if checker.proof.owners[owner].children.len() != input.children.len() {
                 return Ok(false);
             }
@@ -285,7 +295,7 @@ impl<'s> OutputAttachment<'s> {
                 // Nothing invents a value of an unknown type, except a read out of memory that
                 // an `#unchecked(...)` vouched for.
                 if matches!(ty, SourceType::Generic { .. }) && !output.produced {
-                    return Err(SourceCheckError::Type);
+                    return Err(Flaw::unexplained(SourceCheckError::Type));
                 }
                 let mut value = checker.fresh_value(ty)?;
                 // Still made by the machine for anyone this result is returned to.
@@ -320,7 +330,7 @@ impl<'s> OutputAttachment<'s> {
         value.sum = match output.sum {
             Some(id) => match checker.substitute(SourceType::Sum { id }, types)? {
                 SourceType::Sum { id } => Some(id),
-                _ => return Err(SourceCheckError::Type),
+                _ => return Err(Flaw::unexplained(SourceCheckError::Type)),
             },
             None if opaque_input => value.sum,
             None => None,
@@ -365,10 +375,12 @@ impl<'s> OutputAttachment<'s> {
             }
             if let (SourceType::Aggregate { id }, Some(owner)) = (value.ty, value.owner) {
                 let mut children = checker.proof.owners[owner].children.clone();
-                if let Err(SourceCheckError::Budget) =
-                    checker.field_requirements(id, &mut children, true)
+                if let Err(Flaw {
+                    kind: SourceCheckError::Budget,
+                    ..
+                }) = checker.field_requirements(id, &mut children, true)
                 {
-                    return Err(SourceCheckError::Budget);
+                    return Err(Flaw::unexplained(SourceCheckError::Budget));
                 }
                 // A dependent array the callee built (`data ref [element; len]`) is as long as
                 // the length it was built with, as for an array handed in.

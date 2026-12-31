@@ -127,3 +127,30 @@ fn a_branch_no_longer_known_still_runs() {
     let body = "    a [Byte; 3]: [1, 2, 3]\n    when n = 3\n        a.[1] :: 200\n    letter in domain of Byte: a.[1]\n    when letter > 150\n        a.[0] :: 9\n    a.[0]\n";
     expect(body, [1, 9, 1]);
 }
+
+#[test]
+fn a_guard_on_a_case_the_value_is_known_not_to_be() {
+    let types = "#unrestricted\nCode is in 0 to 99\n#unrestricted\nOutcome is .Done or .Failure(Code)\n\nattempt(n in 0 to 9) Outcome:\n    when n < 5 return .Done\n    return .Failure(n as Code)\n\n";
+    for (given, taken) in [
+        ("0", "return code + 1"),
+        ("0", "return 40 as Code"),
+        ("7", "return code"),
+    ] {
+        let source = format!(
+            "{types}pick(n in 0 to 9) in 0 to 255:\n    when attempt({given}) is .Failure(code)\n        {taken}\n    return n\n\n#entry\nstart(n in 0 to 9) in 0 to 255: pick(n)\n"
+        );
+        let directory = tempfile::tempdir().unwrap();
+        let package = directory.path().join("app");
+        support::write_program(&package, "app", &source);
+        let program = directory.path().join("program");
+        let built = Command::new(env!("CARGO_BIN_EXE_ginc"))
+            .args(["--emit", "exe", "--output"])
+            .arg(&program)
+            .arg(&package)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{source}\n{built:?}");
+        let expected = if given == "0" { 3 } else { 7 };
+        assert_eq!(support::status(&program, 3), Some(expected), "{source}");
+    }
+}

@@ -1,6 +1,9 @@
 //! A range is a value: `domain of T` and `a to b` are accepted where a type argument goes, and
 //! `r is lower to upper` takes it apart at check time. The compiler has no `.min` or `.max` of
 //! its own for a library type: `Range(r)` is ordinary library code built on that pattern.
+#[path = "support/said.rs"]
+mod said;
+use said::said;
 use typecheck::{Limits, SourceCheckError, check_file};
 
 fn check(text: &str) -> Result<(), SourceCheckError> {
@@ -155,8 +158,8 @@ fn a_range_is_taken_apart_only_by_its_ends() {
         let file = parser::parse_strict(&text).expect("strict source syntax");
         let failure = typecheck::check_file_diagnostic(&file, Limits::default()).unwrap_err();
         assert_eq!(failure.error, SourceCheckError::Unsupported, "{body}");
-        let detail = failure.detail.unwrap_or_default();
-        assert!(detail.contains("`lower to upper`"), "{body}: {detail}");
+        let fix = said(&failure).help.unwrap();
+        assert!(fix.contains("`lower to upper`"), "{body}: {fix}");
     }
     check(&with("f() Byte:\n    domain of Byte is lo to _hi\n    lo")).unwrap();
 }

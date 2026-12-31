@@ -1,6 +1,9 @@
 //! `exit: code as (status Word)`: a function whose code is given. Its callers are checked
 //! against the function type; its code is an array folded while compiling, whose memory image
 //! is an object file that defines it. What is in the file is the linker's to judge.
+#[path = "support/said.rs"]
+mod said;
+use said::said;
 use typecheck::{
     CheckedSourceFile, CheckedSourceModule, Limits, MachineCode, SourceCheckError,
     SourceCheckFailure, check_file_diagnostic, check_module,
@@ -126,10 +129,10 @@ fn code_is_unproved_and_must_say_so() {
     let failure = run(&text).expect_err("not marked unchecked");
     assert_eq!(failure.error, SourceCheckError::Malformed);
     assert!(
-        failure
-            .detail
+        said(&failure)
+            .help
             .as_deref()
-            .is_some_and(|detail| detail.contains("#unchecked")),
+            .is_some_and(|help| help.contains("#unchecked")),
         "{failure:?}"
     );
 }
@@ -152,10 +155,7 @@ exit: {value} as (status Word)
         let failure = run(&text).expect_err("not an object file");
         assert_eq!(failure.error, SourceCheckError::Type, "{value}");
         assert!(
-            failure
-                .detail
-                .as_deref()
-                .is_some_and(|detail| detail.contains("not an object file")),
+            said(&failure).message.contains("not an object file"),
             "{failure:?}"
         );
     }

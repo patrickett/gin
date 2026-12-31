@@ -117,7 +117,6 @@ fn a_failed_build_never_reports_finished_and_quiet_keeps_errors() {
         let text = stderr(&output);
         assert_eq!(output.status.code(), Some(1), "{text}");
         assert!(text.contains("flaw: ") || text.contains("error:"), "{text}");
-        assert!(text.contains("Check failed"), "{text}");
         assert!(!text.contains("Finished"), "{text}");
         assert_eq!(text.contains("Failed after"), !quiet, "{text}");
     }

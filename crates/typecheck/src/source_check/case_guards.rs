@@ -27,7 +27,7 @@ impl<'a> Checker<'a> {
         values: &mut Vec<Value>,
     ) -> Result<()> {
         let MatchPattern::Variant(pattern) = &when.pattern.value else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         };
         let place = assign::split_place(&when.subject).is_some();
         if !visited {
@@ -41,7 +41,9 @@ impl<'a> Checker<'a> {
         let subject = if place {
             self.project_place(&when.subject)?
         } else {
-            values.pop().ok_or(SourceCheckError::Malformed)?
+            values
+                .pop()
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?
         };
         let subject = self.inspect_value(subject)?;
         let variants = match subject.sum {
@@ -49,7 +51,9 @@ impl<'a> Checker<'a> {
             None => vec![subject.ty],
         };
         let SourceType::Aggregate { id } = subject.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(self
+                .no_cases(SourceCheckError::Type, subject)
+                .at(when.subject.span_id));
         };
         let schema = self.module.instances[id as usize].schema();
         let case = self.pattern_case(pattern, &variants, subject.sum)?;
@@ -98,7 +102,7 @@ impl<'a> Checker<'a> {
             Expr::Name(name) if narrowing && !returns => {
                 let index = self
                     .local_position(name)?
-                    .ok_or(SourceCheckError::Malformed)?;
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                 Some((name.as_str(), self.proof.names[index].1))
             }
             _ => None,
@@ -129,7 +133,7 @@ impl<'a> Checker<'a> {
             && linear
             && let Some(index) = self.local_position(name)?
         {
-            self.proof.names[index].1.available = false;
+            self.mark_moved(index, None);
         }
         if let Some((name, before)) = unnarrow {
             pending.push(EvalTask::Unnarrow(name, before));

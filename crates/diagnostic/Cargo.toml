@@ -9,5 +9,8 @@ workspace = true
 [dependencies]
 memchr = "2"
 span = { workspace = true }
-ariadne = { version = "0.5.1", features = ["auto-color"] }
+unicode-width = "0.2"
 thiserror = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["system", "termios"] }

@@ -159,7 +159,7 @@ impl<'a> Checker<'a> {
             return fields
                 .get(slot as usize)
                 .copied()
-                .ok_or(SourceCheckError::Type);
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type));
         }
         self.position_type(ty, slot)
     }
@@ -171,15 +171,16 @@ impl<'a> Checker<'a> {
                 let instance = &self.module.instances[id as usize];
                 assert_eq!(instance.head, CheckedSourceInstanceHead::Sequence);
                 assert!(!instance.arguments.is_empty());
-                u32::try_from(instance.arguments.len()).map_err(|_| SourceCheckError::Budget)
+                u32::try_from(instance.arguments.len())
+                    .map_err(|_| Flaw::unexplained(SourceCheckError::Budget))
             }
-            _ => Err(SourceCheckError::Type),
+            _ => Err(Flaw::unexplained(SourceCheckError::Type)),
         }
     }
 
     pub(super) fn position_type(&self, ty: SourceType, slot: u32) -> Result<SourceType> {
         if slot >= self.position_count(ty)? {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         }
         match ty {
             SourceType::Array { .. } => Ok(self.array_layout(ty)?.0),
@@ -195,7 +196,7 @@ impl<'a> Checker<'a> {
         select: &'a NumericSelectExpression,
     ) -> Result<I256> {
         if !matches!(select.index.value, Expr::Literal(LiteralKind::Integer, _)) {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         }
         let text = literal_spelling(&select.index)?;
         self.integer(text, false)
@@ -215,7 +216,11 @@ impl<'a> Checker<'a> {
             Some(SourceType::Aggregate { id })
                 if self.is_anonymous_record(SourceType::Aggregate { id })
                     && self.instance_fields(id)?.len() == elements.len() => {}
-            Some(_) => return Err(SourceCheckError::Type),
+            Some(wanted) => {
+                let count = explain::counted(elements.len(), "value");
+                let explanation = self.misfit(wanted, format!("a sequence of {count}"), None);
+                return Err(self.explain_with(SourceCheckError::Type, explanation));
+            }
             None => {}
         }
         pending.push(EvalTask::Sequence(elements.len(), expected));
@@ -239,14 +244,16 @@ impl<'a> Checker<'a> {
         {
             let typed = self.instance_fields(id)?;
             if typed.len() != children.len() {
-                return Err(SourceCheckError::Type);
+                return Err(Flaw::unexplained(SourceCheckError::Type));
             }
             for (child, field) in children.iter_mut().zip(&typed) {
                 *child = self.view_as(*child, *field)?;
                 self.release(*child)?;
             }
             let value = self.fresh_value(ty)?;
-            let owner = value.owner.ok_or(SourceCheckError::Type)?;
+            let owner = value
+                .owner
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             self.proof.owners[owner].children = children;
             self.proof.owners[owner].materialized = true;
             self.obligate(owner);
@@ -256,7 +263,8 @@ impl<'a> Checker<'a> {
             assert!(expected.is_none() || expected == Some(SourceType::Unit));
             return Ok(Value::unit());
         }
-        let count = u32::try_from(children.len()).map_err(|_| SourceCheckError::Budget)?;
+        let count = u32::try_from(children.len())
+            .map_err(|_| Flaw::unexplained(SourceCheckError::Budget))?;
         self.charge(children.len() * 2)?;
         let mut elements = Vec::new();
         for (slot, child) in children.iter_mut().enumerate() {
@@ -318,19 +326,19 @@ mod tests {
         assert_eq!(checker.position_type(sequence, 1).unwrap(), integer);
         assert_eq!(
             checker.position_type(sequence, 2),
-            Err(SourceCheckError::Type)
+            Err(Flaw::unexplained(SourceCheckError::Type))
         );
         let narrower = checker
             .sequence_type(vec![generic, Value::integer(I256::ONE, I256::ONE).ty])
             .unwrap();
         assert!(checker.compatible(sequence, narrower).is_ok());
         assert_eq!(
-            checker.compatible(narrower, sequence),
-            Err(SourceCheckError::Type)
+            checker.compatible(narrower, sequence).unwrap_err(),
+            SourceCheckError::Type
         );
         assert_eq!(
-            checker.compatible(array, sequence),
-            Err(SourceCheckError::Type)
+            checker.compatible(array, sequence).unwrap_err(),
+            SourceCheckError::Type
         );
     }
 
@@ -415,10 +423,16 @@ mod tests {
         assert_eq!(first.identity, repeated.identity);
         assert_eq!(first.integer_domain, repeated.integer_domain);
         assert!(returned[2].is_ok());
-        assert!(matches!(returned[3], Err(SourceCheckError::UseAfterMove)));
+        assert!(matches!(
+            returned[3],
+            Err(Flaw {
+                kind: SourceCheckError::UseAfterMove,
+                ..
+            })
+        ));
         assert_eq!(
-            checker.array_complete(root),
-            Err(SourceCheckError::UseAfterMove)
+            checker.array_complete(root).unwrap_err(),
+            SourceCheckError::UseAfterMove
         );
         let owner = root.owner.unwrap();
         assert_eq!(checker.proof.owners[owner].owed.moved, [1]);

@@ -205,7 +205,10 @@ fn packets_install_and_feed_layout_consumers_without_source() {
         consumer.sum_variants(id).unwrap(),
         [SourceType::Aggregate { id: 0 }, pair],
     );
-    assert_eq!(consumer.schema_access(0), Err(SourceCheckError::Privacy));
+    assert_eq!(
+        consumer.schema_access(0).unwrap_err().kind,
+        SourceCheckError::Privacy
+    );
     assert_eq!(consumer.schema_access(2), Ok(()));
 }
 

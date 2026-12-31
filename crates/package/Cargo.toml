@@ -9,6 +9,7 @@ description = "Loads folder modules from disk for the source-AST pipeline"
 workspace = true
 
 [dependencies]
+i256 = { workspace = true }
 diagnostic = { workspace = true }
 flask = { workspace = true }
 ast = { workspace = true }

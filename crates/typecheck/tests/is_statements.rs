@@ -1,5 +1,8 @@
 //! `value is Pattern` as a statement takes the value apart on any line of a block; a pattern that
 //! may not hold, or that leaves fields behind, is refused with what to write instead.
+#[path = "support/said.rs"]
+mod said;
+use said::words;
 use typecheck::{Limits, SourceCheckError, check_file_diagnostic};
 
 const BASE: &str = "\
@@ -17,7 +20,7 @@ fn check(body: &str) -> Result<(), (SourceCheckError, String)> {
     let file = parser::parse_strict(&text).unwrap_or_else(|error| panic!("{body}: {error:?}"));
     check_file_diagnostic(&file, Limits::default())
         .map(|_| ())
-        .map_err(|failure| (failure.error, failure.detail.unwrap_or_default()))
+        .map_err(|failure| (failure.error, words(&failure)))
 }
 
 #[test]

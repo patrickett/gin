@@ -10,6 +10,7 @@ workspace = true
 [dependencies]
 interface-codec = { workspace = true }
 ast = { workspace = true }
+diagnostic = { workspace = true }
 i256 = { workspace = true }
 num-traits = { workspace = true }
 rustc-hash = { workspace = true }

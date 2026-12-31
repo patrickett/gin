@@ -25,10 +25,13 @@ pub enum Profile {
     Release,
 }
 
+pub(crate) const INTERNAL: &str =
+    "an internal compiler error occurred: the fault is in ginc, so please report it";
+
 pub(crate) fn codegen_internal(message: impl Into<String>) -> Diagnostic {
-    // codegen-internal
-    Diagnostic::new(CodegenCode::Internal, message.into())
-        .with_help("an internal compiler error occurred")
+    // compiler-bug
+    let support = diagnostic::Support::Fix(INTERNAL.to_owned());
+    Diagnostic::new(CodegenCode::Internal, message.into(), support)
         .at_span(diagnostic::Span::new(0, 0))
 }
 

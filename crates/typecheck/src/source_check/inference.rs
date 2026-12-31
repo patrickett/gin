@@ -13,7 +13,7 @@
 //!
 //! The result is the same list of type arguments an explicit call has, so bounds, number
 //! ranges, claims and the recording of the call see no difference.
-use super::calls::{Function, Parameter, Passing};
+use super::calls::{CallSite, Function, Parameter, Passing};
 use super::*;
 use aggregates::EvalTask;
 
@@ -26,9 +26,6 @@ impl<'a> Checker<'a> {
         receiver: Option<&'a Expression>,
         written: usize,
     ) -> Option<usize> {
-        if self.proof.forced_types.is_some() {
-            return None;
-        }
         let explicit = interface
             .parameters
             .len()
@@ -66,14 +63,19 @@ impl<'a> Checker<'a> {
         let scope = self.generic_scope();
         let ty = self.resolve_type(base, &scope)?;
         let (SourceType::Aggregate { id } | SourceType::Sum { id }) = ty else {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         };
         self.name(name)?;
         let schema = self.module.instances[id as usize].schema();
         let owner = self.module.layouts[schema].schema.name.clone();
         let Some(function) = self.layout_method(schema, name)? else {
             let detail = format!("`{owner}` has no function `{}`", name.value);
-            return Err(self.explain(SourceCheckError::Type, detail));
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::UnknownMethod,
+                detail,
+                explain::Support::Fix("use one the type declares, or add it there".to_owned()),
+            ));
         };
         Ok(Some((
             function,
@@ -135,18 +137,21 @@ impl<'a> Checker<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn inferred_call_tasks(
         &mut self,
-        expression: &'a Expression,
+        site: CallSite<'a>,
         interface: Rc<Function>,
         omitted: usize,
-        context: Option<SourceType>,
-        (receiver, arguments): (
-            Option<&'a Expression>,
-            Option<&'a Spanned<Vec<Spanned<Argument>>>>,
-        ),
         visited: bool,
         pending: &mut Vec<EvalTask<'a>>,
         values: &mut Vec<Value>,
     ) -> Result<()> {
+        let CallSite {
+            expression,
+            function,
+            receiver,
+            arguments,
+            expected: context,
+            ..
+        } = site;
         let list: &[Spanned<Argument>] = arguments.map_or(&[], |arguments| &arguments.value);
         self.charge(self.proof.generics.len() + list.len() * 2)?;
         let scope = self.generic_scope();
@@ -165,7 +170,7 @@ impl<'a> Checker<'a> {
         let mut supplied: Vec<&'a Expression> = receiver.into_iter().collect();
         for argument in list {
             let Argument::Positional(value) = &argument.value else {
-                return Err(SourceCheckError::Type);
+                return Err(self.argument_named(SourceCheckError::Type, argument.span_id));
             };
             supplied.push(value);
         }
@@ -180,18 +185,22 @@ impl<'a> Checker<'a> {
                     slot += 1;
                 }
                 Parameter::Type => {
-                    let written = supplied.next().ok_or(SourceCheckError::Type)?;
+                    let written = supplied.next().ok_or_else(|| {
+                        self.wrong_count(function, &interface, list.len(), receiver.is_some())
+                    })?;
                     slots[slot] = Some(self.resolve_type(written, &scope)?);
                     slot += 1;
                 }
                 Parameter::Value(template) => {
-                    let written = supplied.next().ok_or(SourceCheckError::Type)?;
+                    let written = supplied.next().ok_or_else(|| {
+                        self.wrong_count(function, &interface, list.len(), receiver.is_some())
+                    })?;
                     expressions.push((written, *template));
                 }
             }
         }
         if skip > 0 || supplied.next().is_some() {
-            return Err(SourceCheckError::Type);
+            return Err(self.wrong_count(function, &interface, list.len(), receiver.is_some()));
         }
         let passing: Vec<Passing> = interface
             .parameters
@@ -230,7 +239,7 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         if values.len() < expressions.len() {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         }
         let mut actual = values.split_off(values.len() - expressions.len());
         self.still_lent(&expressions, &passing, &actual)?;
@@ -262,7 +271,14 @@ impl<'a> Checker<'a> {
                         position + 1,
                         interface.signature.name,
                     );
-                    return Err(self.explain(SourceCheckError::Type, detail));
+                    return Err(self.explain(
+                        SourceCheckError::Type,
+                        SourceCheckCode::LengthNotShown,
+                        detail,
+                        explain::Support::Fix(
+                            "give an array whose length is known while compiling".to_owned(),
+                        ),
+                    ));
                 };
                 ty = array;
                 measured = true;
@@ -274,7 +290,14 @@ impl<'a> Checker<'a> {
                     interface.signature.name,
                     self.type_label(ty),
                 );
-                return Err(self.explain(SourceCheckError::Type, detail));
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::TypeMismatch,
+                    detail,
+                    explain::Support::Fix(
+                        "give arguments that agree, or write the type arguments".to_owned(),
+                    ),
+                ));
             }
         }
         // Then the type the call is expected to yield.
@@ -294,10 +317,15 @@ impl<'a> Checker<'a> {
             let Some(ty) = slot else {
                 let name = Self::parameter_label(&interface, index);
                 let detail = format!(
-                    "cannot infer `{name}` for `{}`: no argument and no expected type determines it, so write it",
+                    "cannot infer `{name}` for `{}`: no argument and no expected type determines it",
                     interface.signature.name,
                 );
-                return Err(self.explain(SourceCheckError::Type, detail));
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::CannotInferType,
+                    detail,
+                    explain::Support::Fix("write it in the call".to_owned()),
+                ));
             };
             types.push(*ty);
         }
@@ -310,13 +338,20 @@ impl<'a> Checker<'a> {
             expressions.iter().zip(&mut actual).zip(&passing)
         {
             let expected = self.substitute(*template, &types)?;
-            *value = self.argument_as(argument, *value, expected, *passing)?;
+            *value = self
+                .argument_as(argument, *value, expected, *passing)
+                .map_err(|error| self.argument_misfit(error, function, argument, &expressions))?;
         }
-        self.constraints(&constraints, &mut actual, false)?;
+        for constraint in &constraints {
+            self.constraints(std::slice::from_ref(constraint), &mut actual, false)
+                .map_err(|error| {
+                    self.unmet_requirement(error, function, constraint, &expressions)
+                })?;
+        }
         let result = self.substitute(interface.signature.result, &types)?;
         let written = types
             .get(..interface.signature.type_parameters.len())
-            .ok_or(SourceCheckError::Malformed)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         self.note_call(expression, written, result);
         // A view may be another length on another path, but one call calls one instance.
         if measured && self.settled_differently(expression) {
@@ -324,7 +359,12 @@ impl<'a> Checker<'a> {
                 "`{}` is given a view whose length differs from path to path, so no one number says how long it is",
                 interface.signature.name,
             );
-            return Err(self.explain(SourceCheckError::Type, detail));
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::LengthNotShown,
+                detail,
+                explain::Support::Fix("make every path give a view of the same length".to_owned()),
+            ));
         }
         let value =
             self.apply_call_outcomes(expression.span_id, &interface.summaries, &actual, &types)?;
@@ -365,7 +405,8 @@ impl<'a> Checker<'a> {
         if !mentioned.is_empty() {
             return Ok(None);
         }
-        let extent = u32::try_from(array.elements.len()).map_err(|_| SourceCheckError::Budget)?;
+        let extent = u32::try_from(array.elements.len())
+            .map_err(|_| Flaw::unexplained(SourceCheckError::Budget))?;
         self.array_type(row, extent).map(Some)
     }
 

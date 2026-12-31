@@ -8,7 +8,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use diagnostic::{Diagnostic, DiagnosticPathExt};
+use diagnostic::{Diagnostic, DiagnosticPathExt, ReportedFile};
 
 use crate::{FormatError, Options};
 
@@ -107,7 +107,11 @@ fn report(label: &str, source: &str, error: &FormatError, stderr: &mut dyn Write
                 ))
             });
             for diagnostic in sorted {
-                diagnostic.print(source, label);
+                let file = ReportedFile {
+                    name: label,
+                    dependency: false,
+                };
+                diagnostic.print(source, file);
             }
             let _ = writeln!(
                 stderr,

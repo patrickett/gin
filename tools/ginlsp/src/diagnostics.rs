@@ -22,7 +22,7 @@ use crate::analysis::Analysis;
 use crate::position::LineIndex;
 
 pub const SOURCE: &str = "ginlsp";
-pub const HOLE_CODE: &str = "source-check-hole";
+pub const HOLE_CODE: &str = "hole";
 
 pub type UriOf<'a> = &'a dyn Fn(&Path) -> Option<Url>;
 
@@ -94,7 +94,13 @@ fn diagnostic_indexed(
         Some(hole) => hole_message(hole),
         None => flaw.message.clone(),
     };
-    if hole.is_none() && !claims.is_empty() {
+    if let Some(label) = &flaw.diagnostic.help_on_span {
+        message.push_str(&format!("\n{label}"));
+    }
+    if let Some(help) = &flaw.diagnostic.help {
+        message.push_str(&format!("\nhelp: {help}"));
+    }
+    if hole.is_none() && !claims.is_empty() && flaw.diagnostic.known.is_some() {
         message.push_str(&format!("\nknown here: {}", claims.join("; ")));
     }
     if !flaw.knock_on_of.is_empty() {
@@ -138,25 +144,40 @@ fn diagnostic_related_information(
     uri_of: UriOf<'_>,
     index: &LineIndex,
 ) -> Option<Vec<DiagnosticRelatedInformation>> {
-    match (&flaw.culprit, &flaw.span) {
-        (Some(culprit), Some(span))
-            if (culprit.byte_start, culprit.byte_end) != (span.byte_start, span.byte_end) =>
-        {
-            uri_of(Path::new(&flaw.file)).map(|uri| {
-                vec![DiagnosticRelatedInformation {
-                    location: Location {
-                        uri,
-                        range: index.range(&flaw.source, span.byte_start, span.byte_end),
-                    },
-                    message: match &flaw.construct {
-                        Some(c) => format!("enclosing source construct: {} `{}`", c.kind, c.name),
-                        None => "enclosing source construct".to_owned(),
-                    },
-                }]
-            })
-        }
-        _ => None,
+    let mut places: Vec<(usize, usize, String)> = flaw
+        .diagnostic
+        .related()
+        .iter()
+        .map(|related| {
+            (
+                related.span.start(),
+                related.span.end(),
+                related.label.clone(),
+            )
+        })
+        .collect();
+    if let (Some(culprit), Some(span)) = (&flaw.culprit, &flaw.span)
+        && (culprit.byte_start, culprit.byte_end) != (span.byte_start, span.byte_end)
+        && let Some(construct) = &flaw.construct
+    {
+        let label = format!("in {} `{}`", construct.kind, construct.name);
+        places.push((span.byte_start, span.byte_end, label));
     }
+    if places.is_empty() {
+        return None;
+    }
+    let uri = uri_of(Path::new(&flaw.file))?;
+    let information =
+        places
+            .into_iter()
+            .map(|(start, end, message)| DiagnosticRelatedInformation {
+                location: Location {
+                    uri: uri.clone(),
+                    range: index.range(&flaw.source, start, end),
+                },
+                message,
+            });
+    Some(information.collect())
 }
 
 fn hole_message(hole: &HoleInfo) -> String {

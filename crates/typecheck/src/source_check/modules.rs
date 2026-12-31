@@ -85,7 +85,7 @@ pub fn check_module(
     source: &SourceFile,
     dependencies: &[&CheckedSourceModule],
     limits: crate::Limits,
-) -> Result<CheckedSourceModule> {
+) -> std::result::Result<CheckedSourceModule, SourceCheckError> {
     check_module_diagnostic(name, source, dependencies, limits).map_err(|failure| failure.error)
 }
 
@@ -100,7 +100,7 @@ pub fn check_module_files(
     files: &[SourceFile],
     dependencies: &[&CheckedSourceModule],
     limits: crate::Limits,
-) -> Result<CheckedSourceModule> {
+) -> std::result::Result<CheckedSourceModule, SourceCheckError> {
     check_module_files_diagnostic(name, files, dependencies, &[], limits)
         .map_err(|failure| failure.error)
 }
@@ -116,7 +116,7 @@ pub fn check_module_files_diagnostic(
     limits: crate::Limits,
 ) -> DiagnosticResult<CheckedSourceModule> {
     if name.is_empty() {
-        return Err(SourceCheckError::Malformed.into());
+        return Err(SourceCheckFailure::bare(SourceCheckError::Malformed));
     }
     check(name, files, dependencies, roots, limits)
 }
@@ -133,7 +133,7 @@ pub fn check_module_diagnostic(
     limits: crate::Limits,
 ) -> DiagnosticResult<CheckedSourceModule> {
     if name.is_empty() {
-        return Err(SourceCheckError::Malformed.into());
+        return Err(SourceCheckFailure::bare(SourceCheckError::Malformed));
     }
     check(
         name,
@@ -179,10 +179,10 @@ fn check_files(
     limits: crate::Limits,
 ) -> DiagnosticResult<CheckedSourceModule> {
     if files.is_empty() || files.len() >= ast::SpanId::FILES_MAX as usize {
-        return Err(SourceCheckError::Malformed.into());
+        return Err(SourceCheckFailure::bare(SourceCheckError::Malformed));
     }
     if !files_name_themselves(files) {
-        return Err(SourceCheckError::Malformed.into());
+        return Err(SourceCheckFailure::bare(SourceCheckError::Malformed));
     }
     // Only calls are checked, so templates are written out first. A written one is spelled
     // with `\(`; a tree built directly may hold one anyway.
@@ -194,21 +194,30 @@ fn check_files(
     });
     let files: &[SourceFile] = lowered.as_deref().unwrap_or(files);
     if files.iter().any(|file| file.span_table.overflowed()) {
-        return Err(SourceCheckError::Malformed.into());
+        return Err(SourceCheckFailure::bare(SourceCheckError::Malformed));
     }
     let modules: Vec<&str> = dependencies.iter().map(|d| d.name.as_str()).collect();
     let qualified = module_imports::qualify(files, name, &modules);
     let files: &[SourceFile] = qualified.files.as_deref().unwrap_or(files);
-    let (extended, trait_work, imported) = imported_traits::extend(files, dependencies)?;
+    let (extended, trait_work, imported) = imported_traits::extend(files, dependencies)
+        .map_err(|flaw| SourceCheckFailure::bare(flaw.kind))?;
     let all: &[SourceFile] = extended.as_deref().unwrap_or(files);
     let mut checker = Checker::new_module(all, limits.clone());
-    checker.charge(trait_work)?;
-    checker.intern_files()?;
-    checker.module_names(name, dependencies)?;
+    checker
+        .charge(trait_work)
+        .map_err(|flaw| checker.unplaced(flaw))?;
+    checker
+        .intern_files()
+        .map_err(|flaw| checker.unplaced(flaw))?;
+    checker
+        .module_names(name, dependencies)
+        .map_err(|flaw| checker.unplaced(flaw))?;
     let item_count = checker.item_count();
-    checker.charge(item_count)?;
+    checker
+        .charge(item_count)
+        .map_err(|flaw| checker.unplaced(flaw))?;
     if item_count > limits.definitions_max as usize {
-        return Err(SourceCheckError::Budget.into());
+        return Err(SourceCheckFailure::bare(SourceCheckError::Budget));
     }
     let roots: std::collections::HashSet<&str> = roots.iter().copied().collect();
     checker.file_visibility(name, files.len(), &qualified.through_files, &roots)?;
@@ -218,13 +227,21 @@ fn check_files(
     let mut remaps = Vec::new();
     let mut imported_functions = std::collections::HashMap::new();
     for (slot, dependency) in dependencies.iter().enumerate() {
-        remaps.push(checker.import_interface(slot, dependency, &mut imported_functions)?);
+        remaps.push(
+            checker
+                .import_interface(slot, dependency, &mut imported_functions)
+                .map_err(|flaw| checker.unplaced(flaw))?,
+        );
     }
     checker.import_names(name, files.len(), dependencies, &remaps, &qualified.used)?;
     checker.name_through_files(&qualified.through_files)?;
     checker.import_trait_names(dependencies, &remaps)?;
-    checker.sort_symbols()?;
-    checker.index_symbols()?;
+    checker
+        .sort_symbols()
+        .map_err(|flaw| checker.unplaced(flaw))?;
+    checker
+        .index_symbols()
+        .map_err(|flaw| checker.unplaced(flaw))?;
     checker.evaluate_constants()?;
     checker.declare_union_variants()?;
     let schemas = checker.validate_source_schemas()?;
@@ -238,10 +255,16 @@ fn check_files(
     checker.resolve_aliases()?;
     let graph = checker.call_graph(&bindings)?;
     checker.check_bodies(&bindings, &graph, limits.parameters_max)?;
-    checker.fold_constants(&bindings, dependencies)?;
+    checker
+        .fold_constants(&bindings, dependencies)
+        .map_err(|flaw| checker.unplaced(flaw))?;
     checker.fold_codes(&bindings, dependencies)?;
-    let traits = checker.exported_traits(files.len(), name)?;
-    let mut module = checker.finish_module(name, bindings.len(), dependencies)?;
+    let traits = checker
+        .exported_traits(files.len(), name)
+        .map_err(|flaw| checker.unplaced(flaw))?;
+    let mut module = checker
+        .finish_module(name, bindings.len(), dependencies)
+        .map_err(|flaw| SourceCheckFailure::bare(flaw.kind))?;
     module.traits = traits;
     module.homes = homes::Homes::of(&module, name, dependencies);
     // An imported trait's extra file is the importer's own copy: it is neither re-exported nor
@@ -291,7 +314,7 @@ impl<'a> Checker<'a> {
             for (name, _) in symbols.iter() {
                 let work = comparisons
                     .checked_mul(name.len() + 1)
-                    .ok_or(SourceCheckError::Budget)?;
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Budget))?;
                 prepay(&mut self.remaining, work)?;
             }
             symbols.sort_by(|left, right| left.0.cmp(&right.0));
@@ -356,17 +379,17 @@ impl<'a> Checker<'a> {
     fn module_names(&mut self, name: &str, dependencies: &[&CheckedSourceModule]) -> Result<()> {
         self.charge(name.len() + dependencies.len())?;
         if !name.is_empty() && !name.split('.').all(identifier) {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         }
         for (index, dependency) in dependencies.iter().enumerate() {
             self.charge(dependency.name.len() + 1)?;
             if dependency.name == name {
-                return Err(SourceCheckError::Duplicate);
+                return Err(Flaw::unexplained(SourceCheckError::Duplicate));
             }
             for previous in &dependencies[..index] {
                 self.charge(dependency.name.len() + 1)?;
                 if previous.name == dependency.name {
-                    return Err(SourceCheckError::Duplicate);
+                    return Err(Flaw::unexplained(SourceCheckError::Duplicate));
                 }
             }
         }
@@ -406,8 +429,9 @@ impl<'a> Checker<'a> {
             self.charge(1)?;
             let function = self.module.functions[index]
                 .take()
-                .ok_or(SourceCheckError::MissingBody)?;
-            let mut function = Rc::try_unwrap(function).map_err(|_| SourceCheckError::Malformed)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::MissingBody))?;
+            let mut function = Rc::try_unwrap(function)
+                .map_err(|_| Flaw::unexplained(SourceCheckError::Malformed))?;
             if let Some(at) = codes.iter().position(|(target, _)| *target == index) {
                 function.signature.code = Some(codes.swap_remove(at).1);
             }

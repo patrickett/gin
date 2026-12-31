@@ -39,12 +39,19 @@ impl<'a> Checker<'a> {
                     (left.lower, left.upper),
                     (right.lower, right.upper),
                 )
-                .ok_or(SourceCheckError::Overflow)?;
+                .ok_or_else(|| {
+                    self.miswritten(
+                        SourceCheckError::Overflow,
+                        SourceCheckCode::NumberTooLarge,
+                        "the result can be too large for the compiler to work with",
+                        "give the numbers in it smaller ranges",
+                    )
+                })?;
                 let result = Value::integer(lower, upper);
                 self.relate_arithmetic(*operator, left, right, result)?
             }
             Term::Layout { alignment, ty } => self.layout_query(*ty, *alignment)?,
-            Term::Later(_) => return Err(SourceCheckError::Malformed),
+            Term::Later(_) => return Err(Flaw::unexplained(SourceCheckError::Malformed)),
         })
     }
 
@@ -109,10 +116,10 @@ impl<'a> Checker<'a> {
                     return Ok(None);
                 };
                 let [argument] = arguments.value.as_slice() else {
-                    return Err(SourceCheckError::Type);
+                    return Err(self.query_wanted(SourceCheckError::Type, callee));
                 };
                 let Argument::Positional(written) = &argument.value else {
-                    return Err(SourceCheckError::Type);
+                    return Err(self.query_wanted(SourceCheckError::Type, callee));
                 };
                 let scope = self.generic_scope();
                 let ty = self.resolve_type(written, &scope)?;

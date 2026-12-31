@@ -1,5 +1,8 @@
 //! Folder modules: several source files checked as one module with exact file attribution.
+#[path = "support/said.rs"]
+mod said;
 use ast::SourceFile;
+use said::said;
 use typecheck::{Limits, SourceCheckError, check_module_files, check_module_files_diagnostic};
 
 const CALLEE: &str = "five() in 0 to 16: return 5\n";
@@ -127,7 +130,9 @@ fn a_type_from_a_sibling_file_must_be_imported_by_name() {
     assert_eq!(failure.error, SourceCheckError::UnknownName);
     assert_eq!(failure.file, Some(1));
     assert!(failure.span.is_some());
-    let detail = failure.detail.expect("the failure says what to import");
+    let detail = said(&failure)
+        .help
+        .expect("the failure says what to import");
     assert!(detail.contains("app.failure use Failure"), "{detail}");
 }
 
@@ -168,7 +173,9 @@ fn a_function_from_a_sibling_file_must_be_imported_by_name() {
     .expect_err("five is declared in another file and never imported");
     assert_eq!(failure.error, SourceCheckError::UnknownName);
     assert_eq!(failure.file, Some(1));
-    let detail = failure.detail.expect("the failure says what to import");
+    let detail = said(&failure)
+        .help
+        .expect("the failure says what to import");
     assert!(detail.contains("app.callee use five"), "{detail}");
 }
 

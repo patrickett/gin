@@ -4,7 +4,7 @@ fn main() {
     let file = parser::parse_strict(&text).unwrap();
     match check_module_diagnostic("main", &file, &[], Limits::default()) {
         Err(f) => {
-            println!("ERR {:?} detail {:?}", f.error, f.detail);
+            println!("ERR {:?} explanation {:?}", f.error, f.explanation);
             println!("span {:?} culprit {:?}", f.span, f.culprit);
             if let (Some(s), Some(c)) = (f.span, f.culprit) {
                 println!("culprit text: {:?}", &text[c.start()..c.end()]);

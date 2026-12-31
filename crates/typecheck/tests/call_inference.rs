@@ -1,5 +1,8 @@
 //! A call leaves out the type and number arguments its arguments or its expected type
 //! determine; what neither determines must be written.
+#[path = "support/said.rs"]
+mod said;
+use said::said;
 use typecheck::{Limits, SourceCheckError, check_file, check_file_diagnostic};
 
 fn check(text: &str) -> Result<(), SourceCheckError> {
@@ -10,7 +13,7 @@ fn check(text: &str) -> Result<(), SourceCheckError> {
 fn detail(text: &str) -> String {
     let source = parser::parse_strict(text).expect("strict source syntax");
     let failure = check_file_diagnostic(&source, Limits::default()).expect_err(text);
-    failure.detail.unwrap_or_default()
+    said(&failure).message
 }
 
 const METER: &str = "\

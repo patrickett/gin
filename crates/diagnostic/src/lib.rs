@@ -4,13 +4,13 @@
 //! flaw/help/info types produced by the compiler, with support for:
 //! - Source spans (using 0..0 for diagnostics without a location)
 //! - Severity levels (Flaw, Hint, Info)
-//! - Error codes (`{stage}-{name}` format, e.g. `lex-unexpected-character`)
+//! - Error codes (`{stage}-{name}` format, e.g. `unexpected-character`)
 //!
 //! Diagnostics are constructed via the builder pattern, e.g.:
 //! ```ignore
-//! Diagnostic::new(SourceCheckCode::Type, "unknown symbol `Foo`")
+//! let fix = Support::Fix("add an import for `Foo`".to_owned());
+//! Diagnostic::new(SourceCheckCode::Type, "unknown symbol `Foo`", fix)
 //!     .with_arg("name", "Foo")
-//!     .with_help("add an import for `Foo`")
 //!     .at_span_id(span_id, &span_table)
 //! ```
 
@@ -18,12 +18,17 @@
 extern crate self as diagnostic;
 
 pub use span::{Span, SpanId, SpanTable, Spanned};
+mod card;
 mod category;
 pub mod code;
-use crate::code::LexCode;
+mod output;
+mod render;
+mod support;
 pub use category::Category;
 pub use code::DiagnosticCode;
+pub use output::{CARD_WIDTH, Output, ReportedFile};
 use std::path::{Component, Path, PathBuf};
+pub use support::{Evidence, Explanation, Support};
 
 /// Extension trait providing diagnostic path utilities on [`Path`].
 pub trait DiagnosticPathExt {
@@ -151,10 +156,12 @@ pub struct DiagnosticDetails {
 pub struct Diagnostic {
     pub code: DiagnosticCode,
     pub message: String,
-    /// Shown on the source underline in terminal reports. When set with [`Self::help`], the
-    /// latter is rendered as a separate `help: …` line (LSP and ariadne).
+    /// What is wrong with the span, in a few words: shown beside it in terminal reports.
     pub help_on_span: Option<String>,
+    /// What to change.
     pub help: Option<String>,
+    /// What the compiler had proved where it failed.
+    pub known: Option<String>,
     /// Byte range in the source file this diagnostic applies to.
     pub span: Span,
     pub category: Category,
@@ -162,21 +169,56 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    /// Create a new diagnostic with the given code and human-readable message.
+    /// Create a new diagnostic with the given code, human-readable message, and the fix or
+    /// evidence that supports it.
     ///
     /// The message should be a self-contained description. Use [`with_arg`](Self::with_arg)
     /// to attach structured data for IDE quickfix extraction.
-    pub fn new(code: impl Into<DiagnosticCode>, message: impl Into<String>) -> Self {
+    pub fn new(
+        code: impl Into<DiagnosticCode>,
+        message: impl Into<String>,
+        support: Support,
+    ) -> Self {
         let code = code.into();
-        Self {
+        let diagnostic = Self {
             category: code::Code::category(&code),
             code,
             message: message.into(),
             help_on_span: None,
             help: None,
+            known: None,
             span: Span::new(0, 0),
             details: None,
+        };
+        match support {
+            Support::Fix(fix) => diagnostic.with_help(fix),
+            Support::Evidence(evidence) => diagnostic.with_evidence(evidence),
+            Support::Missing => diagnostic,
         }
+    }
+
+    #[must_use]
+    pub fn explained(code: impl Into<DiagnosticCode>, explanation: Explanation) -> Self {
+        let diagnostic = Self::new(code, explanation.message, explanation.support);
+        let evidence = explanation.evidence.into_iter();
+        evidence.fold(diagnostic, Self::with_evidence)
+    }
+
+    #[must_use]
+    pub fn with_evidence(mut self, evidence: Evidence) -> Self {
+        match evidence {
+            Evidence::Here(label) => self.help_on_span = Some(label),
+            Evidence::There(place) => self.related_mut().push(place),
+            Evidence::Known(facts) => self.known = Some(facts),
+        }
+        self
+    }
+
+    /// Whether it offers a fix or shows evidence.
+    #[must_use]
+    pub fn is_supported(&self) -> bool {
+        let texts = [&self.help, &self.help_on_span, &self.known];
+        !self.related().is_empty() || texts.into_iter().flatten().any(|text| !text.is_empty())
     }
 
     fn details_mut(&mut self) -> &mut DiagnosticDetails {
@@ -208,7 +250,7 @@ impl Diagnostic {
 
     /// Attach a structured key-value pair for IDE quickfix extraction.
     ///
-    /// Example: `Diagnostic::new(SourceCheckCode::Type, …).with_arg("name", "Foo")`
+    /// Example: `Diagnostic::new(SourceCheckCode::Type, …, …).with_arg("name", "Foo")`
     /// allows the LSP handler to do `diag.arg("name") → Some("Foo")` in O(1).
     pub fn with_arg(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.details_mut().args.push((key.into(), value.into()));
@@ -217,11 +259,6 @@ impl Diagnostic {
 
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.help = Some(help.into());
-        self
-    }
-
-    pub fn with_help_on_span(mut self, text: impl Into<String>) -> Self {
-        self.help_on_span = Some(text.into());
         self
     }
 
@@ -254,163 +291,8 @@ impl Diagnostic {
     pub fn error_code(&self) -> String {
         self.code.slug()
     }
-
-    /// Pretty-print this diagnostic using ariadne with source context.
-    pub fn print(&self, source: &str, filename: &str) {
-        use ariadne::{Label, Report, ReportKind, Source};
-        use std::io::IsTerminal;
-        use std::ops::Range;
-
-        let start = self.span.start();
-        let end = self.span.end();
-
-        // Clamp span to source bounds
-        let len = source.len();
-        let start = start.min(len);
-        let end = end.max(start).min(len);
-
-        let kind = ReportKind::Custom(self.category.as_str(), self.category.color());
-
-        let span: Range<usize> = start..end;
-
-        let msg = format!("[{}] {}", self.error_code(), self.message);
-        let mut builder = Report::build(kind, (filename, span.clone()))
-            .with_config(
-                ariadne::Config::default()
-                    .with_color(std::io::stderr().is_terminal())
-                    .with_index_type(ariadne::IndexType::Byte),
-            )
-            .with_message(msg);
-
-        // Let custom rendering handle this if needed (e.g. unclosed strings).
-        if self.render_custom(source, filename) {
-            return;
-        }
-
-        let color = self.category.color();
-
-        let underline = self
-            .help_on_span
-            .as_deref()
-            .or(self.help.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-
-        if start < end {
-            let mut primary = Label::new((filename, span.clone())).with_color(color);
-            if let Some(m) = underline {
-                primary = primary.with_message(m);
-            }
-            builder = builder.with_label(primary);
-        } else if start > 0 {
-            let back = (start - 1)..start;
-            let mut label = Label::new((filename, back))
-                .with_color(color)
-                .with_message("here");
-            if let Some(m) = underline {
-                label = label.with_message(m);
-            }
-            builder = builder.with_label(label);
-        } else if let Some(help) = self
-            .help
-            .as_ref()
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-        {
-            builder = builder.with_note(help);
-        }
-
-        if (start < end || start > 0)
-            && self.help_on_span.is_some()
-            && let Some(h) = self
-                .help
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        {
-            let point = start..start;
-            let secondary = Label::new((filename, point))
-                .with_color(color)
-                .with_message(format!("help: {h}"))
-                .with_order(1);
-            builder = builder.with_label(secondary);
-        }
-
-        // Render related spans as secondary labels.
-        for related in self.related() {
-            let rstart = related.span.start();
-            let rend = related.span.end();
-            let rstart = rstart.min(len);
-            let rend = rend.max(rstart).min(len);
-            if rstart < rend {
-                let label =
-                    Label::new((filename, rstart..rend)).with_message(related.label.as_str());
-                builder = builder.with_label(label);
-            }
-        }
-
-        let report = builder.finish();
-        report
-            .eprint((filename, Source::from(source)))
-            .unwrap_or_else(|e| eprintln!("Failed to print diagnostic: {e}"));
-    }
-
-    /// Render this diagnostic with custom ariadne output.
-    /// Returns `true` if the diagnostic was fully handled (the caller should skip
-    /// default rendering).
-    pub fn render_custom(&self, source: &str, filename: &str) -> bool {
-        match self.code {
-            DiagnosticCode::Lex(LexCode::UnclosedString) => {
-                self.render_unclosed_string(source, filename)
-            }
-            _ => false,
-        }
-    }
-
-    /// Custom ariadne rendering for unclosed string literals: inserts a closing quote
-    /// suggestion into the displayed source.
-    fn render_unclosed_string(&self, source: &str, filename: &str) -> bool {
-        use ariadne::{Label, Report, ReportKind, Source};
-        use std::io::IsTerminal;
-        use std::ops::Range;
-
-        let len = source.len();
-        let start = self.span.start();
-        let end = self.span.end();
-        let start = start.min(len);
-        let end = end.max(start).min(len);
-
-        if start >= end {
-            return false;
-        }
-
-        let mut display_source = source.to_string();
-        display_source.insert(end, '\'');
-
-        let quote_span = end..end + 1;
-        let kind = ReportKind::Custom(Category::Flaw.as_str(), Category::Flaw.color());
-        let span_range: Range<usize> = start..end;
-        let msg = format!("[{}] {}", self.error_code(), self.message);
-        let builder = Report::build(kind, (filename, span_range))
-            .with_config(
-                ariadne::Config::default()
-                    .with_color(std::io::stderr().is_terminal())
-                    .with_index_type(ariadne::IndexType::Byte),
-            )
-            .with_message(&msg)
-            .with_label(
-                Label::new((filename, quote_span))
-                    .with_color(Category::Flaw.color())
-                    .with_message("add single quote here"),
-            );
-
-        let report = builder.finish();
-        report
-            .eprint((filename, Source::from(display_source)))
-            .unwrap_or_else(|e| eprintln!("Failed to print diagnostic: {e}"));
-        true
-    }
 }
+
 #[cfg(test)]
 #[path = "../tests/lib_tests.rs"]
 mod tests;

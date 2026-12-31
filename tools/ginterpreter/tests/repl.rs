@@ -66,14 +66,14 @@ fn declarations_expressions_flaws_holes_and_commands() {
     // Nothing after $quit runs.
     assert!(!out.contains("5 : "), "{out}");
     // Flaws are rendered the way `ginc --check-new` renders them, on standard error.
-    assert!(err.contains("source-check-type"), "{err}");
-    assert!(err.contains("source-check-unknown-name"), "{err}");
+    assert!(err.contains("number-out-of-range"), "{err}");
+    assert!(err.contains("unknown-name"), "{err}");
     assert!(err.contains("in `missing()`"), "{err}");
     assert!(
         !err.contains("__gin_eval"),
         "the wrapper is not shown: {err}"
     );
-    assert!(err.contains("source-check-hole"), "{err}");
+    assert!(err.contains("hole"), "{err}");
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn directives_in_expressions_stay_the_languages_and_commands_are_by_name() {
     );
     assert!(out.contains("0 flaw(s), 0 warning(s)"), "{out}");
     // The `:` spelling is gone: it is not Gin, so it is a syntax error, not a command.
-    assert!(err.contains("parse-"), "{err}");
+    assert!(err.contains("[unexpected-token]"), "{err}");
     assert!(!out.contains("\"type_kind\""), "{out}");
 }
 

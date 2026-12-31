@@ -23,7 +23,7 @@ impl<'a> Checker<'a> {
         values: &mut Vec<Value>,
     ) -> Result<()> {
         let MatchPattern::Variant(pattern) = &test.pattern.value else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         };
         if negated
             && pattern
@@ -32,7 +32,14 @@ impl<'a> Checker<'a> {
                 .is_some_and(|f| !f.binders.value.is_empty())
         {
             // Nothing binds where the pattern did not match.
-            return Err(SourceCheckError::Unsupported);
+            return Err(self
+                .miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::UnsupportedPattern,
+                    "what did not match has nothing to bind",
+                    "remove the names from the pattern",
+                )
+                .at(test.pattern.span_id));
         }
         let place = assign::split_place(&test.subject).is_some();
         if !visited {
@@ -47,7 +54,9 @@ impl<'a> Checker<'a> {
         let subject = if place {
             self.project_place(&test.subject)?
         } else {
-            values.pop().ok_or(SourceCheckError::Malformed)?
+            values
+                .pop()
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?
         };
         let subject = self.inspect_value(subject)?;
         let variants = match subject.sum {
@@ -55,7 +64,9 @@ impl<'a> Checker<'a> {
             None => vec![subject.ty],
         };
         let SourceType::Aggregate { id } = subject.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(self
+                .no_cases(SourceCheckError::Type, subject)
+                .at(test.subject.span_id));
         };
         let schema = self.module.instances[id as usize].schema();
         let named = self.pattern_case(pattern, &variants, subject.sum)?;
@@ -98,7 +109,7 @@ impl<'a> Checker<'a> {
                     && linear
                     && let Some(index) = self.local_position(name)?
                 {
-                    self.proof.names[index].1.available = false;
+                    self.mark_moved(index, None);
                 }
                 pending.push(EvalTask::Scope(saved, hidden));
             }

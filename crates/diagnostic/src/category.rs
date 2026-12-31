@@ -1,5 +1,3 @@
-use ariadne::Color;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Category {
     Flaw,
@@ -8,11 +6,21 @@ pub enum Category {
 }
 
 impl Category {
-    pub fn color(&self) -> Color {
+    /// The terminal code of its color.
+    pub fn color(&self) -> &'static str {
         match self {
-            Self::Flaw => Color::Red,
-            Self::Warn => Color::Yellow,
-            Self::Help => Color::Blue,
+            Self::Flaw => "1;31",
+            Self::Warn => "1;33",
+            Self::Help => "1;34",
+        }
+    }
+
+    /// The terminal code of source text it marks.
+    pub fn highlight(&self) -> &'static str {
+        match self {
+            Self::Flaw => "1;97;41",
+            Self::Warn => "30;43",
+            Self::Help => "30;44",
         }
     }
 

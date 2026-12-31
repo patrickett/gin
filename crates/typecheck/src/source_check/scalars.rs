@@ -88,17 +88,27 @@ impl Scalars {
         before: &mut Before,
     ) -> Result<[Option<u32>; 2]> {
         let step = if strict { I256::ONE } else { I256::ZERO };
-        let (from_lower, _) = self.get(from).ok_or(SourceCheckError::Type)?;
-        let (to_lower, to_upper) = self.get(to).ok_or(SourceCheckError::Type)?;
-        let lower = from_lower.checked_add(step).ok_or(SourceCheckError::Type)?;
-        let upper = to_upper.checked_sub(step).ok_or(SourceCheckError::Type)?;
+        let (from_lower, _) = self
+            .get(from)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
+        let (to_lower, to_upper) = self
+            .get(to)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
+        let lower = from_lower
+            .checked_add(step)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
+        let upper = to_upper
+            .checked_sub(step)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         let mut narrowed = [None, None];
         if lower > to_lower {
             before.push((to, (to_lower, to_upper)));
             self.bounds[to as usize] = Some((lower, to_upper));
             narrowed[0] = Some(to);
         }
-        let (from_lower, from_upper) = self.get(from).ok_or(SourceCheckError::Type)?;
+        let (from_lower, from_upper) = self
+            .get(from)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         if upper < from_upper {
             before.push((from, (from_lower, from_upper)));
             self.bounds[from as usize] = Some((from_lower, upper));
@@ -180,7 +190,7 @@ fn orderings((left, operator, right): Fact) -> Result<[Option<(u32, u32, bool)>;
         BinaryOperator::LessOrEqual => [Some((left, right, false)), None],
         BinaryOperator::Greater => [Some((right, left, true)), None],
         BinaryOperator::GreaterOrEqual => [Some((right, left, false)), None],
-        _ => return Err(SourceCheckError::Unsupported),
+        _ => return Err(Flaw::unexplained(SourceCheckError::Unsupported)),
     })
 }
 
@@ -194,7 +204,7 @@ impl<'a> Checker<'a> {
             .proof
             .scalars
             .get_mut(identity)
-            .ok_or(SourceCheckError::Type)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         bounds.0 = bounds.0.max(value.lower);
         bounds.1 = bounds.1.min(value.upper);
         self.settle(&[identity])
@@ -226,9 +236,18 @@ impl<'a> Checker<'a> {
             }
             let mut next = Vec::new();
             for node in round {
-                let (lower, upper) = self.proof.scalars.get(node).ok_or(SourceCheckError::Type)?;
+                let (lower, upper) = self
+                    .proof
+                    .scalars
+                    .get(node)
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
                 if lower > upper {
-                    return Err(SourceCheckError::Type);
+                    return Err(self.miswritten(
+                        SourceCheckError::Type,
+                        SourceCheckCode::ImpossibleClaim,
+                        "what is compared here can never hold",
+                        "change what is compared",
+                    ));
                 }
                 self.charge(self.proof.facts.about(node).len() + 1)?;
                 let facts = &self.proof.facts;
@@ -250,7 +269,12 @@ impl<'a> Checker<'a> {
             }
             round = next;
         }
-        Err(SourceCheckError::Type)
+        Err(self.miswritten(
+            SourceCheckError::Type,
+            SourceCheckCode::ImpossibleClaim,
+            "what is compared here can never hold",
+            "change what is compared",
+        ))
     }
 
     pub(super) fn entails(
@@ -261,7 +285,7 @@ impl<'a> Checker<'a> {
     ) -> Result<bool> {
         self.charge(2)?;
         if !self.proof.scalars.contains(left) || !self.proof.scalars.contains(right) {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         }
         match operator {
             BinaryOperator::Equal => {
@@ -271,7 +295,7 @@ impl<'a> Checker<'a> {
             BinaryOperator::LessOrEqual => self.reaches(left, right, false),
             BinaryOperator::Greater => self.reaches(right, left, true),
             BinaryOperator::GreaterOrEqual => self.reaches(right, left, false),
-            _ => Err(SourceCheckError::Unsupported),
+            _ => Err(Flaw::unexplained(SourceCheckError::Unsupported)),
         }
     }
 
@@ -295,7 +319,7 @@ impl<'a> Checker<'a> {
                     if !self.proof.scalars.contains(edge_from)
                         || !self.proof.scalars.contains(edge_to)
                     {
-                        return Err(SourceCheckError::Type);
+                        return Err(Flaw::unexplained(SourceCheckError::Type));
                     }
                     if edge_from == node {
                         pending.push((edge_to, path_strict || edge_strict));
@@ -323,8 +347,11 @@ mod tests {
                     let lower = next[from]
                         .0
                         .checked_add(step)
-                        .ok_or(SourceCheckError::Type)?;
-                    let upper = next[to].1.checked_sub(step).ok_or(SourceCheckError::Type)?;
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
+                    let upper = next[to]
+                        .1
+                        .checked_sub(step)
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
                     if lower > next[to].0 {
                         next[to].0 = lower;
                         changed = true;
@@ -336,14 +363,14 @@ mod tests {
                 }
             }
             if next.iter().any(|(lower, upper)| lower > upper) {
-                return Err(SourceCheckError::Type);
+                return Err(Flaw::unexplained(SourceCheckError::Type));
             }
             if !changed {
                 bounds.copy_from_slice(&next);
                 return Ok(());
             }
         }
-        Err(SourceCheckError::Type)
+        Err(Flaw::unexplained(SourceCheckError::Type))
     }
 
     #[test]
@@ -423,7 +450,8 @@ mod tests {
                         (Ok(()), Ok(()))
                     }
                 };
-                assert_eq!(got, want, "{facts:?}");
+                let kind = |outcome: Result<()>| outcome.map_err(|flaw| flaw.kind);
+                assert_eq!(kind(got), kind(want), "{facts:?}");
                 for (identity, bounds) in expected.iter().enumerate() {
                     assert_eq!(
                         checker.proof.scalars.get(identity as u32),

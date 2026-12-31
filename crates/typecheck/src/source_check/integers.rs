@@ -21,7 +21,14 @@ impl<'a> Checker<'a> {
             (left.lower, left.upper),
             (right.lower, right.upper),
         )
-        .ok_or(SourceCheckError::Overflow)?;
+        .ok_or_else(|| {
+            self.miswritten(
+                SourceCheckError::Overflow,
+                SourceCheckCode::NumberTooLarge,
+                "the result can be too large for the compiler to work with",
+                "give the numbers in it smaller ranges",
+            )
+        })?;
         let mut result = Value::integer(lower, upper);
         // Adding or subtracting a constant keeps the exact relation to an input.
         let constant = |value: Value| (value.lower == value.upper).then_some(value.lower);
@@ -61,16 +68,19 @@ impl<'a> Checker<'a> {
         if matches!(value.ty, SourceType::Integer { .. }) {
             self.charge(1)?;
             if let Some(identity) = value.identity {
-                let (lower, upper) = self
-                    .proof
-                    .scalars
-                    .get(identity)
-                    .ok_or(SourceCheckError::Type)?;
+                let (lower, upper) = self.proof.scalars.get(identity).ok_or_else(|| {
+                    self.miswritten(
+                        SourceCheckError::Type,
+                        SourceCheckCode::ImpossibleClaim,
+                        "the conditions here leave no number that this could be",
+                        "change one of them",
+                    )
+                })?;
                 value.lower = value.lower.max(lower);
                 value.upper = value.upper.min(upper);
             }
             if value.lower > value.upper {
-                return Err(SourceCheckError::Type);
+                return Err(Flaw::unexplained(SourceCheckError::Type));
             }
             value.ty = SourceType::Integer {
                 lower: value.lower,
@@ -86,7 +96,7 @@ impl<'a> Checker<'a> {
             Expr::Unary { operator, operand }
                 if operator.value == UnaryOperator::Negate
                     && matches!(operand.value, Expr::Literal(LiteralKind::Integer, _)) => {}
-            _ => return Err(SourceCheckError::Type),
+            _ => return Err(Flaw::unexplained(SourceCheckError::Type)),
         }
         let value = self.expression(pattern)?;
         assert!(value.identity.is_none());
@@ -98,7 +108,7 @@ impl<'a> Checker<'a> {
         let mut value = self.scalar_facts(value)?;
         self.scalar(value)?;
         if number < value.lower || number > value.upper {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         }
         value.lower = number;
         value.upper = number;
@@ -122,15 +132,37 @@ impl<'a> Checker<'a> {
         use aggregates::EvalTask;
         self.charge_product(case.arms.value.len(), 3)?;
         let subject = self.scalar_facts(subject)?;
-        let (lower, upper) = subject.integer_domain.ok_or(SourceCheckError::Type)?;
+        let (lower, upper) = subject
+            .integer_domain
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         let mut numbers = Vec::new();
         for arm in &case.arms.value {
+            if let MatchPattern::Else { .. } = &arm.pattern.value {
+                let message = "a case over a number names every number, and takes no `else` yet";
+                let fix = "compare the number instead, as in `when n = 0 then 1 else 2`";
+                let kind = SourceCheckError::Unsupported;
+                return Err(self
+                    .miswritten(kind, SourceCheckCode::NotSupported, message, fix)
+                    .at(arm.pattern.span_id));
+            }
             let MatchPattern::Integer(pattern) = &arm.pattern.value else {
-                return Err(SourceCheckError::Type);
+                return Err(self.explain_type(
+                    SourceCheckCode::ArmDoesNotFit,
+                    format!("this case is over a number, so each arm starts with a number"),
+                    explain::Support::Fix("write the arm as `0 then ...`".to_owned()),
+                ));
             };
             let number = self.integer_pattern(pattern)?;
             if number < lower || number > upper {
-                return Err(SourceCheckError::Type);
+                let detail =
+                    format!("this arm takes {number}, but the number is in {lower} to {upper}");
+                let support = explain::Support::Fix("remove the arm".to_owned());
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::ArmNeverTaken,
+                    detail,
+                    support,
+                ));
             }
             numbers.push(number);
         }
@@ -142,6 +174,10 @@ impl<'a> Checker<'a> {
             }
         }
         let selected = feasible[self.choose(feasible.len())?];
+        let subject = aggregates::Subject {
+            value: subject,
+            local: None,
+        };
         pending.push(EvalTask::Arm(&case.arms.value[selected], subject, expected));
         self.charge_product(numbers.len(), feasible.len())?;
         for (index, arm) in case.arms.value.iter().enumerate() {
@@ -150,7 +186,7 @@ impl<'a> Checker<'a> {
             if index != selected && !feasible.contains(&index) {
                 pending.push(EvalTask::ValidateIntegerArm(
                     &arm.value,
-                    subject,
+                    subject.value,
                     numbers[index],
                     expected,
                 ));
@@ -166,15 +202,20 @@ impl<'a> Checker<'a> {
         sorted.sort_unstable();
         for pair in sorted.windows(2) {
             if pair[0] == pair[1] {
-                return Err(SourceCheckError::Duplicate);
+                return Err(self.explain(
+                    SourceCheckError::Duplicate,
+                    SourceCheckCode::DuplicateArm,
+                    format!("the number {} already has an arm", pair[0]),
+                    explain::Support::Fix("remove one of the two arms".to_owned()),
+                ));
             }
         }
         if sorted.first() != Some(&lower) || sorted.last() != Some(&upper) {
-            return Err(SourceCheckError::Type);
+            return Err(self.number_without_arm(&sorted, lower, upper));
         }
         for pair in sorted.windows(2) {
             if pair[0].checked_add(I256::ONE) != Some(pair[1]) {
-                return Err(SourceCheckError::Type);
+                return Err(self.number_without_arm(&sorted, lower, upper));
             }
         }
         Ok(())
@@ -188,7 +229,7 @@ impl<'a> Checker<'a> {
             let narrowed = (|| {
                 let mut value = self.scalar_facts(*value)?;
                 if *number < value.lower || *number > value.upper {
-                    return Err(SourceCheckError::Type);
+                    return Err(Flaw::unexplained(SourceCheckError::Type));
                 }
                 value.lower = *number;
                 value.upper = *number;
@@ -196,7 +237,10 @@ impl<'a> Checker<'a> {
             })();
             match narrowed {
                 Ok(()) => {}
-                Err(SourceCheckError::Type) => {
+                Err(Flaw {
+                    kind: SourceCheckError::Type,
+                    ..
+                }) => {
                     result = Ok(false);
                     break;
                 }
@@ -227,7 +271,7 @@ impl<'a> Checker<'a> {
                 .proof
                 .scalars
                 .get_mut(identity)
-                .ok_or(SourceCheckError::Type)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             *scalar = (number, number);
             for (_, alias) in &mut self.proof.names {
                 if alias.identity == Some(identity) {

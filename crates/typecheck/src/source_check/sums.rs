@@ -3,6 +3,7 @@
 //! Worlds are replayed only while verifying a body. Published outcomes contain flat
 //! input guards and origins, not syntax; calls select feasible verified outcomes.
 use super::*;
+use aggregates::Subject;
 use contracts::{Layout, Origin};
 
 /// How deep one pattern may nest others (`Done(Full(Inner(v)))` is two).
@@ -128,7 +129,7 @@ impl<'a> Checker<'a> {
                 return Ok(self.head_type(instance.head, id as u32));
             }
         }
-        Err(SourceCheckError::Unsupported)
+        Err(Flaw::unexplained(SourceCheckError::Unsupported))
     }
 
     /// The declared sum whose members are exactly `members`, also a generic one
@@ -180,7 +181,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        Err(SourceCheckError::Unsupported)
+        Err(Flaw::unexplained(SourceCheckError::Unsupported))
     }
 
     pub(super) fn instance_type(&self, schema: usize, id: u32) -> SourceType {
@@ -249,10 +250,15 @@ impl<'a> Checker<'a> {
                         if listed {
                             self.listed_name(name, None)
                                 .map_err(|error| self.failure(error, context))?;
-                            let detail = format!(
-                                "no type `{name}` is in scope; to declare a case, write `.{name}`"
+                            let detail = format!("no type `{name}` is in scope");
+                            let error = self.explain(
+                                SourceCheckError::UnknownName,
+                                SourceCheckCode::UnknownType,
+                                detail,
+                                explain::Support::Fix(format!(
+                                    "to declare a case, write `.{name}`"
+                                )),
                             );
-                            let error = self.explain(SourceCheckError::UnknownName, detail);
                             return Err(self.failure(error, context));
                         }
                         let created = self.module.union_variants.len();
@@ -278,10 +284,13 @@ impl<'a> Checker<'a> {
                     } if operator.value == BinaryOperator::Equal => {
                         let name = match &left.value {
                             Expr::Name(name) => {
-                                let detail = format!(
-                                    "a case with a value is declared with a dot: `.{name} = ...`"
+                                let detail = format!("a case with a value is declared with a dot");
+                                let error = self.explain(
+                                    SourceCheckError::Type,
+                                    SourceCheckCode::InvalidCase,
+                                    detail,
+                                    explain::Support::Fix(format!("write `.{name} = ...`")),
                                 );
-                                let error = self.explain(SourceCheckError::Type, detail);
                                 return Err(self.failure(error, context));
                             }
                             Expr::Case { name, .. } if spelled(name).is_some() => {
@@ -290,7 +299,12 @@ impl<'a> Checker<'a> {
                             _ => {
                                 let detail =
                                     "a discriminant is written `.Variant = literal`".to_owned();
-                                let error = self.explain(SourceCheckError::Type, detail);
+                                let error = self.explain(
+                                    SourceCheckError::Type,
+                                    SourceCheckCode::InvalidCase,
+                                    detail,
+                                    explain::Support::Fix("write it as `.Name = 1`".to_owned()),
+                                );
                                 return Err(self.failure(error, context));
                             }
                         };
@@ -299,9 +313,9 @@ impl<'a> Checker<'a> {
                             .map_err(|error| self.failure(error, right.span_id))?;
                         self.declare_variant(schema, name, true)
                             .map_err(|error| self.failure(error, context))?;
-                        let layout = self
-                            .own_variant(schema, name)
-                            .ok_or_else(|| self.failure(SourceCheckError::Malformed, context))?;
+                        let layout = self.own_variant(schema, name).ok_or_else(|| {
+                            self.failure(Flaw::unexplained(SourceCheckError::Malformed), context)
+                        })?;
                         encoded.push((layout, value, right.span_id));
                     }
                     // `Opened(Session)`: a new variant holding one value. Outside an `or` list,
@@ -316,9 +330,9 @@ impl<'a> Checker<'a> {
                             }
                             Expr::Name(name) if listed => {
                                 let detail = format!(
-                                    "`{name}(...)` in an `or` list is neither a generic type applied nor a case; to declare a case that carries a value, write `.{name}(...)`"
+                                    "`{name}(...)` in an `or` list is neither a generic type applied nor a case"
                                 );
-                                let error = self.explain(SourceCheckError::Type, detail);
+                                let error = self.explain(SourceCheckError::Type, SourceCheckCode::InvalidCase, detail, explain::Support::Fix(format!("to declare a case that carries a value, write `.{name}(...)`")));
                                 return Err(self.failure(error, context));
                             }
                             Expr::Name(name) => Some(name.as_str()),
@@ -368,9 +382,9 @@ impl<'a> Checker<'a> {
                             .map_err(|error| self.failure(error, context))?;
                         self.declare_variant(schema, name, true)
                             .map_err(|error| self.failure(error, context))?;
-                        let layout = self
-                            .own_variant(schema, name)
-                            .ok_or_else(|| self.failure(SourceCheckError::Malformed, context))?;
+                        let layout = self.own_variant(schema, name).ok_or_else(|| {
+                            self.failure(Flaw::unexplained(SourceCheckError::Malformed), context)
+                        })?;
                         encoded.push((layout, value, context));
                     }
                     _ if listed => {
@@ -397,10 +411,16 @@ impl<'a> Checker<'a> {
     /// discriminant variant (`encoded`) carries nothing, so it cannot be wrapped: rename it.
     fn listed_name(&mut self, name: &str, encoded: Option<()>) -> Result<()> {
         if !name.starts_with(|first: char| first.is_ascii_uppercase()) {
-            let detail = format!(
-                "`{name}` in an `or` list is not a variant: a variant is a capitalized name, carrying nothing or wrapping one payload (`Variant({name})`)"
-            );
-            return Err(self.explain(SourceCheckError::Type, detail));
+            let detail = format!("`{name}` in an `or` list is neither a type nor a case");
+            let first = name.chars().next().map(|first| first.to_ascii_uppercase());
+            let case: String = first.into_iter().chain(name.chars().skip(1)).collect();
+            let fix = format!("to declare a case, write `.{case}`");
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::InvalidCase,
+                detail,
+                explain::Support::Fix(fix),
+            ));
         }
         let resolves = self
             .module
@@ -410,15 +430,26 @@ impl<'a> Checker<'a> {
         if !resolves {
             return Ok(());
         }
-        let detail = match encoded {
-            None => format!(
-                "`{name}` in an `or` list declares a new variant that carries nothing, but a type `{name}` is in scope; to make the type a member, wrap it: `{name}({name})`"
+        let (detail, fix) = match encoded {
+            None => (
+                format!(
+                    "`{name}` in an `or` list declares a new variant that carries nothing, but a type `{name}` is in scope"
+                ),
+                format!("to make the type a member, wrap it: `{name}({name})`"),
             ),
-            Some(()) => format!(
-                "`{name}` in an `or` list declares a new variant, but a type `{name}` is in scope; a variant with a value carries nothing, so give it another name"
+            Some(()) => (
+                format!(
+                    "`{name}` in an `or` list declares a new variant, but a type `{name}` is in scope"
+                ),
+                "a variant with a value carries nothing, so give it another name".to_owned(),
             ),
         };
-        Err(self.explain(SourceCheckError::Type, detail))
+        Err(self.explain(
+            SourceCheckError::Type,
+            SourceCheckCode::InvalidCase,
+            detail,
+            explain::Support::Fix(fix),
+        ))
     }
 
     /// The sum a header written as variants returns when the variants are its own
@@ -534,7 +565,7 @@ impl<'a> Checker<'a> {
         if !trait_parameters.is_empty() {
             let has = self.module.schema_domain_has[schema].unwrap_or(self.module.schemas[schema]);
             let TypeBody::Has(members) = &has.body.value else {
-                return Err(SourceCheckError::Malformed);
+                return Err(Flaw::unexplained(SourceCheckError::Malformed));
             };
             let written = members
                 .iter()
@@ -549,13 +580,18 @@ impl<'a> Checker<'a> {
                     declaration.name.value,
                     trait_parameters.len()
                 );
-                return Err(self.explain(SourceCheckError::Type, detail));
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::TraitMethodMismatch,
+                    detail,
+                    explain::Support::Fix("write them after the name of the trait".to_owned()),
+                ));
             };
             let scope = self.generic_scope();
             self.charge(written.len())?;
             for argument in written {
                 let Argument::Positional(argument) = &argument.value else {
-                    return Err(SourceCheckError::Type);
+                    return Err(Flaw::unexplained(SourceCheckError::Type));
                 };
                 provision_arguments.push(self.resolve_type(argument, &scope)?);
             }
@@ -575,7 +611,12 @@ impl<'a> Checker<'a> {
         if written.len() != trait_written.len() {
             let detail =
                 "the method must write the type parameters the trait's method writes".to_owned();
-            return Err(self.explain(SourceCheckError::Type, detail));
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::TraitMethodMismatch,
+                detail,
+                explain::Support::Fix("copy the type parameters of the trait's method".to_owned()),
+            ));
         }
         let implicit = self.proof.generics.len() - written.len();
         let mut arguments = vec![receiver];
@@ -600,10 +641,15 @@ impl<'a> Checker<'a> {
             // list has claims needs them written by the provider.
             if contracted(method) {
                 let detail = format!(
-                    "`{}` has `where` claims in its trait's result: write the result and its claims",
+                    "`{}` has `where` claims in its trait's result",
                     binding.name.value
                 );
-                return Err(self.explain(SourceCheckError::Type, detail));
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::TraitMethodMismatch,
+                    detail,
+                    explain::Support::Fix("write the result and its claims".to_owned()),
+                ));
             }
         } else {
             self.check_provider_variants(binding, &members)?;
@@ -640,7 +686,12 @@ impl<'a> Checker<'a> {
                 "the result of `{}` must declare the variants its trait declares: {why}",
                 binding.name.value
             );
-            Err(checker.explain(SourceCheckError::Type, detail))
+            Err(checker.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::TraitMethodMismatch,
+                detail,
+                explain::Support::Fix("write the variants as the trait does".to_owned()),
+            ))
         };
         if written.len() != members.len() {
             return mismatch(
@@ -843,10 +894,15 @@ impl<'a> Checker<'a> {
                 } else {
                     format!(".{name}")
                 };
-                let detail = format!(
-                    "no type `{name}` is in scope; to declare a case of the result, write `{written}`"
-                );
-                return Err(self.explain(SourceCheckError::UnknownName, detail));
+                let detail = format!("no type `{name}` is in scope");
+                return Err(self.explain(
+                    SourceCheckError::UnknownName,
+                    SourceCheckCode::UnknownType,
+                    detail,
+                    explain::Support::Fix(format!(
+                        "to declare a case of the result, write `{written}`"
+                    )),
+                ));
             }
             if payload.is_none() && matches!(&expression.value, Expr::Name(_)) {
                 self.listed_name(name, None)?;
@@ -854,7 +910,12 @@ impl<'a> Checker<'a> {
         }
         for (index, (name, _, _)) in shapes.iter().enumerate() {
             if shapes[..index].iter().any(|(other, _, _)| other == name) {
-                return Err(SourceCheckError::Duplicate);
+                return Err(self.miswritten(
+                    SourceCheckError::Duplicate,
+                    SourceCheckCode::DeclaredTwice,
+                    format!("the case `{name}` is listed twice"),
+                    "remove one of the two",
+                ));
             }
         }
         let scope: Vec<(&'a str, SourceType)> = generics
@@ -935,7 +996,12 @@ impl<'a> Checker<'a> {
                     {
                         let detail =
                             format!("the variant `{name}` declares the field `{field}` twice");
-                        return Err(self.explain(SourceCheckError::Duplicate, detail));
+                        return Err(self.explain(
+                            SourceCheckError::Duplicate,
+                            SourceCheckCode::DeclaredTwice,
+                            detail,
+                            explain::Support::Fix("rename one of the fields".to_owned()),
+                        ));
                     }
                     let ty = self.resolve_type(written, &scope)?;
                     if self.capability_of(ty) != Capability::Unrestricted {
@@ -1055,8 +1121,13 @@ impl<'a> Checker<'a> {
         if dotted || !self.is_case_layout(schema) {
             return Ok(());
         }
-        let detail = format!("`{name}` is a case, not a name in scope: write `.{name}`");
-        Err(self.explain(SourceCheckError::UnknownName, detail))
+        let detail = format!("`{name}` is a case, not a name in scope");
+        Err(self.explain(
+            SourceCheckError::UnknownName,
+            SourceCheckCode::UnknownName,
+            detail,
+            explain::Support::Fix(format!("write `.{name}`")),
+        ))
     }
 
     /// Whether `layout` is a case a union or a function result declared, not a type. Uncharged.
@@ -1190,15 +1261,20 @@ impl<'a> Checker<'a> {
         let index = parameters
             .iter()
             .position(|parameter| parameter == name)
-            .ok_or(SourceCheckError::Malformed)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         if self.own_variant(union, NUMBER_CASE).is_some() {
             let detail = "a union whose type parameter is a member may not also list ranges or another parameter yet".to_owned();
-            return Err(self.explain(SourceCheckError::Unsupported, detail));
+            return Err(self.explain(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::NotSupported,
+                detail,
+                explain::Support::Fix("list the ranges in a union of their own".to_owned()),
+            ));
         }
         self.declare_number_case(union);
         let layout = self
             .own_variant(union, NUMBER_CASE)
-            .ok_or(SourceCheckError::Malformed)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         self.module.layouts[layout].schema.parameters = parameters;
         self.module.layouts[layout].schema.fields = number_schema(
             String::new(),
@@ -1238,16 +1314,30 @@ impl<'a> Checker<'a> {
                 self.discriminant_literal(start)?,
                 self.discriminant_literal(end)?,
             ) else {
-                return Err(SourceCheckError::Type);
+                return Err(self
+                    .miswritten(
+                        SourceCheckError::Type,
+                        SourceCheckCode::InvalidRange,
+                        "the ends of a range are numbers",
+                        "write them as in `in 0 to 9`",
+                    )
+                    .at(range.span_id));
             };
             if lower > upper {
-                return Err(SourceCheckError::Type);
+                return Err(self
+                    .miswritten(
+                        SourceCheckError::Type,
+                        SourceCheckCode::EmptyRange,
+                        format!("{lower} to {upper} holds no number: it ends before it starts"),
+                        format!("write it as `in {upper} to {lower}`"),
+                    )
+                    .at(range.span_id));
             }
             return Ok(SourceType::Integer { lower, upper });
         }
         let ty = self.resolve_type(range, scope)?;
         if !self.is_range(ty) {
-            return Err(SourceCheckError::Type);
+            return Err(self.range_wanted(SourceCheckError::Type, range.span_id));
         }
         Ok(ty)
     }
@@ -1263,7 +1353,7 @@ impl<'a> Checker<'a> {
                 SourceType::Integer { lower, upper } => Some((lower, upper)),
                 other => self.domain_bounds_of(other),
             };
-            bounds.push(found.ok_or(SourceCheckError::Type)?);
+            bounds.push(found.ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?);
         }
         bounds.sort();
         let mut intervals: Vec<(I256, I256)> = Vec::with_capacity(bounds.len());
@@ -1273,8 +1363,14 @@ impl<'a> Checker<'a> {
                 _ => intervals.push((low, high)),
             }
         }
-        let lower = intervals.first().ok_or(SourceCheckError::Type)?.0;
-        let upper = intervals.last().ok_or(SourceCheckError::Type)?.1;
+        let lower = intervals
+            .first()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?
+            .0;
+        let upper = intervals
+            .last()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?
+            .1;
         Ok(NumberSet {
             span: SourceType::Integer { lower, upper },
             intervals,
@@ -1314,7 +1410,7 @@ impl<'a> Checker<'a> {
     fn number_in_intervals(&mut self, case: SourceType, number: Value) -> Result<()> {
         let intervals = self
             .number_intervals_of(case)
-            .ok_or(SourceCheckError::Type)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         if intervals.len() < 2 {
             return Ok(());
         }
@@ -1335,7 +1431,12 @@ impl<'a> Checker<'a> {
             number.upper,
             written.join(", ")
         );
-        Err(self.explain(SourceCheckError::Unproved, detail))
+        Err(self.explain(
+            SourceCheckError::Unproved,
+            SourceCheckCode::NumberOutOfRange,
+            detail,
+            explain::Support::Fix("test first that it is in one of them".to_owned()),
+        ))
     }
 
     /// Uncharged: the range a number case holds, when `case` is one.
@@ -1484,19 +1585,16 @@ impl<'a> Checker<'a> {
 
     /// The refusal for an `or` member that is a type expression rather than a variant: a type
     /// applied to several arguments, a field, a prefixed type.
-    fn wrap_advice(&mut self, expression: &'a Expression) -> SourceCheckError {
+    fn wrap_advice(&mut self, expression: &'a Expression) -> Flaw {
         let written = self.quoted(expression);
-        let head = match &expression.value {
-            Expr::Call { callee, .. } => match &callee.value {
-                Expr::Name(name) => name.clone(),
-                _ => "Variant".to_owned(),
-            },
-            _ => "Variant".to_owned(),
-        };
-        let detail = format!(
-            "an `or` list declares variants, not types: `{written}` is a type; wrap it in a variant, such as `{head}({written})`"
-        );
-        self.explain(SourceCheckError::Type, detail)
+        let detail =
+            format!("an `or` list declares cases, and `{written}` is a type that cannot be one");
+        self.explain(
+            SourceCheckError::Type,
+            SourceCheckCode::InvalidCase,
+            detail,
+            explain::Support::Fix(format!("carry it in a case, as in `.Name({written})`")),
+        )
     }
 
     /// The literal of `Variant = literal`: an integer (possibly negative) or a text.
@@ -1521,7 +1619,12 @@ impl<'a> Checker<'a> {
             }
             _ => {
                 let detail = "a discriminant is a literal: an integer or a text, not an expression or a constant".to_owned();
-                Err(self.explain(SourceCheckError::Type, detail))
+                Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::InvalidCaseValue,
+                    detail,
+                    explain::Support::Fix("write the number or the text itself".to_owned()),
+                ))
             }
         }
     }
@@ -1533,24 +1636,47 @@ impl<'a> Checker<'a> {
         encoded: &[(usize, Discriminant, SpanId)],
         plain: usize,
         payloads: usize,
-    ) -> std::result::Result<(), (SourceCheckError, Option<SpanId>)> {
+    ) -> std::result::Result<(), (Flaw, Option<SpanId>)> {
         if payloads > 0 {
             let detail =
                 "a union whose variants carry payloads cannot give its variants values".to_owned();
-            return Err((self.explain(SourceCheckError::Type, detail), None));
+            return Err((
+                self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::InvalidCaseValue,
+                    detail,
+                    explain::Support::Fix("remove the values or the payloads".to_owned()),
+                ),
+                None,
+            ));
         }
         if plain > 0 {
-            let detail =
-                "every variant has a value or none does: there is no default value".to_owned();
-            return Err((self.explain(SourceCheckError::Type, detail), None));
+            let detail = "only some variants of this union have a value".to_owned();
+            return Err((
+                self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::InvalidCaseValue,
+                    detail,
+                    explain::Support::Fix("give every variant a value, or none".to_owned()),
+                ),
+                None,
+            ));
         }
         let integers = encoded
             .iter()
             .filter(|(_, value, _)| matches!(value, Discriminant::Integer(_)))
             .count();
         if integers != 0 && integers != encoded.len() {
-            let detail = "the values of one union are all integers or all text".to_owned();
-            return Err((self.explain(SourceCheckError::Type, detail), None));
+            let detail = "this union has both integers and texts as values".to_owned();
+            return Err((
+                self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::InvalidCaseValue,
+                    detail,
+                    explain::Support::Fix("write them all as integers, or all as text".to_owned()),
+                ),
+                None,
+            ));
         }
         self.charge(encoded.len() * encoded.len())
             .map_err(|error| (error, None))?;
@@ -1558,7 +1684,12 @@ impl<'a> Checker<'a> {
             if encoded[..index].iter().any(|(_, other, _)| other == value) {
                 let detail = "two variants of one union have the same value".to_owned();
                 return Err((
-                    self.explain(SourceCheckError::Duplicate, detail),
+                    self.explain(
+                        SourceCheckError::Duplicate,
+                        SourceCheckCode::InvalidCaseValue,
+                        detail,
+                        explain::Support::Fix("give each variant a value of its own".to_owned()),
+                    ),
                     Some(*span),
                 ));
             }
@@ -1581,7 +1712,12 @@ impl<'a> Checker<'a> {
         }
         let owned = self.module.union_variants.len();
         if self.own_variant(union, name).is_some() {
-            return Err(SourceCheckError::Duplicate);
+            return Err(self.explain(
+                SourceCheckError::Duplicate,
+                SourceCheckCode::DeclaredTwice,
+                format!("`{name}` is already a case of this type"),
+                explain::Support::Fix("give the case another name".to_owned()),
+            ));
         }
         self.charge(name.len() + owned + 1)?;
         let layout = self.module.layouts.len();
@@ -1627,7 +1763,8 @@ impl<'a> Checker<'a> {
                 .union_variants
                 .iter()
                 .find(|(_, _, other)| *other == layout)
-                .ok_or(SourceCheckError::Malformed)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))
+                .map_err(|flaw| self.unplaced(flaw))?;
             let names: Vec<&'a str> = self.module.schemas[union]
                 .parameters
                 .as_ref()
@@ -1649,7 +1786,12 @@ impl<'a> Checker<'a> {
                 if !field.is_empty() && payloads[..position].iter().any(|(other, _)| other == field)
                 {
                     let detail = format!("a variant declares the field `{field}` twice");
-                    let error = self.explain(SourceCheckError::Duplicate, detail);
+                    let error = self.explain(
+                        SourceCheckError::Duplicate,
+                        SourceCheckCode::DeclaredTwice,
+                        detail,
+                        explain::Support::Fix("rename one of the fields".to_owned()),
+                    );
                     return Err(self.failure(error, written.span_id));
                 }
                 let (ty, borrow) = self
@@ -1718,7 +1860,14 @@ impl<'a> Checker<'a> {
         }
         match self.variant_named(variants, name)? {
             Some(schema) => Ok(schema),
-            None => global.ok_or(SourceCheckError::UnknownName),
+            None => global.ok_or_else(|| {
+                self.explain(
+                    SourceCheckError::UnknownName,
+                    SourceCheckCode::UnknownCase,
+                    format!("no case here is named `{name}`"),
+                    explain::Support::Fix("use a case the type declares".to_owned()),
+                )
+            }),
         }
     }
 
@@ -1750,9 +1899,17 @@ impl<'a> Checker<'a> {
             return self.instance(layout, arguments);
         }
         let variants = self.module.layouts[union].schema.variants.clone();
-        let schema = self
-            .variant_named(&variants, name)?
-            .ok_or(SourceCheckError::UnknownName)?;
+        let schema = self.variant_named(&variants, name)?.ok_or_else(|| {
+            self.explain(
+                SourceCheckError::UnknownName,
+                SourceCheckCode::UnknownCase,
+                format!(
+                    "`{}` has no case `{name}`",
+                    self.module.layouts[union].schema.name
+                ),
+                explain::Support::Fix("use a case the type declares".to_owned()),
+            )
+        })?;
         self.instance(schema, Vec::new())
     }
 
@@ -1760,7 +1917,12 @@ impl<'a> Checker<'a> {
     /// made with the instance's arguments.
     pub(super) fn instance_case(&mut self, union: SourceType, name: &str) -> Result<SourceType> {
         let SourceType::Sum { id } = union else {
-            return Err(SourceCheckError::Type);
+            return Err(self.miswritten(
+                SourceCheckError::Type,
+                SourceCheckCode::NotAUnion,
+                format!("{} has no cases", self.type_phrase(union)),
+                "name a type that is written with `or`",
+            ));
         };
         let schema = self.module.instances[id as usize].schema();
         let Some(layout) = self.own_variant(schema, name) else {
@@ -1768,7 +1930,12 @@ impl<'a> Checker<'a> {
                 "`{}` declares no case `.{name}`",
                 self.module.layouts[schema].schema.name
             );
-            return Err(self.explain(SourceCheckError::UnknownName, detail));
+            return Err(self.explain(
+                SourceCheckError::UnknownName,
+                SourceCheckCode::UnknownCase,
+                detail,
+                explain::Support::Fix("use a case the type declares".to_owned()),
+            ));
         };
         let arguments = if self.module.layouts[layout].schema.parameters.is_empty() {
             Vec::new()
@@ -1870,7 +2037,7 @@ impl<'a> Checker<'a> {
                     let name = literal_spelling(expression)?;
                     let layout = self
                         .own_variant(schema, name)
-                        .ok_or(SourceCheckError::Malformed)?;
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                     variants.push(self.instance(layout, Vec::new())?);
                 }
                 Expr::Within { in_keyword, range } if listed => {
@@ -1889,7 +2056,7 @@ impl<'a> Checker<'a> {
         if !ranges.is_empty() {
             let layout = self
                 .own_variant(schema, NUMBER_CASE)
-                .ok_or(SourceCheckError::Malformed)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
             if matches!(
                 self.module.layouts[layout]
                     .schema
@@ -1901,13 +2068,18 @@ impl<'a> Checker<'a> {
                 let detail =
                     "a union whose type parameter is a member may not also list ranges yet"
                         .to_owned();
-                return Err(self.explain(SourceCheckError::Unsupported, detail));
+                return Err(self.explain(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::NotSupported,
+                    detail,
+                    explain::Support::Fix("list the ranges in a union of their own".to_owned()),
+                ));
             }
             variants.push(self.instance(layout, Vec::new())?);
             self.module.number_cases.push((layout, ranges));
         }
         if variants.is_empty() {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         }
         Ok(variants)
     }
@@ -1943,12 +2115,20 @@ impl<'a> Checker<'a> {
                     SourceType::Aggregate { id } => {
                         let head = self.module.instances[id as usize].schema();
                         if heads.contains(&head) {
-                            return Err(SourceCheckError::Duplicate);
+                            return Err(self.miswritten(
+                                SourceCheckError::Duplicate,
+                                SourceCheckCode::DeclaredTwice,
+                                format!(
+                                    "`{}` is joined to this type twice",
+                                    self.module.layouts[head].schema.name
+                                ),
+                                "leave it out of one of the types listed",
+                            ));
                         }
                         heads.push(head);
                         variants.push(variant);
                     }
-                    _ => return Err(SourceCheckError::Type),
+                    _ => return Err(self.not_joinable(SourceCheckError::Type, variant)),
                 }
             }
             // Unions that each hold numbers, flattened together, hold them as one number case.
@@ -2004,7 +2184,7 @@ impl<'a> Checker<'a> {
                 // made with the range's numbers (a range's own type is not kept in a union).
                 _ if self.is_range(case) => {
                     let SourceType::Generic { index: parameter } = template else {
-                        return Err(SourceCheckError::Malformed);
+                        return Err(Flaw::unexplained(SourceCheckError::Malformed));
                     };
                     let layout = self
                         .module
@@ -2012,10 +2192,12 @@ impl<'a> Checker<'a> {
                         .iter()
                         .find(|(union, name, _)| *union == schema && *name == NUMBER_CASE)
                         .map(|(_, _, layout)| *layout)
-                        .ok_or(SourceCheckError::Malformed)?;
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                     let (lower, upper) = match case {
                         SourceType::Integer { lower, upper } => (lower, upper),
-                        other => self.domain_bounds_of(other).ok_or(SourceCheckError::Type)?,
+                        other => self
+                            .domain_bounds_of(other)
+                            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?,
                     };
                     let mut made = arguments.clone();
                     made[parameter as usize] = SourceType::Integer { lower, upper };
@@ -2024,7 +2206,7 @@ impl<'a> Checker<'a> {
                         variants.push(number);
                     }
                 }
-                _ => return Err(SourceCheckError::Type),
+                _ => return Err(self.not_joinable(SourceCheckError::Type, case)),
             }
         }
         Ok(variants)
@@ -2044,7 +2226,12 @@ impl<'a> Checker<'a> {
         self.charge_flow()?;
         self.charge(1)?;
         if count == 0 {
-            return Err(SourceCheckError::Type);
+            return Err(self.miswritten(
+                SourceCheckError::Type,
+                SourceCheckCode::EndlessRecursion,
+                "the function called here has no way to end",
+                "make its loop change what it tests",
+            ));
         }
         let index = self.replay.choice_cursor;
         self.replay.choice_cursor += 1;
@@ -2056,10 +2243,16 @@ impl<'a> Checker<'a> {
         // The call whose outcome differs in a world past the cap is where the refusal points.
         if outcome && index == self.world_advanced && self.world_count > WORLDS_MAX {
             let name = self.world_function.unwrap_or("this function");
-            let detail = format!(
-                "function `{name}` makes more than {WORLDS_MAX} outcome combinations: split it or make the unused call's result explicit"
-            );
-            return Err(self.explain(SourceCheckError::WorldLimit, detail));
+            let detail =
+                format!("function `{name}` makes more than {WORLDS_MAX} outcome combinations");
+            return Err(self.explain(
+                SourceCheckError::WorldLimit,
+                SourceCheckCode::TooManyOutcomes,
+                detail,
+                explain::Support::Fix(
+                    "split it or make the unused call's result explicit".to_owned(),
+                ),
+            ));
         }
         let (choice, previous_count) = self.replay.choices[index];
         assert_eq!(previous_count, count);
@@ -2115,10 +2308,15 @@ impl<'a> Checker<'a> {
         for ty in &results {
             let SourceType::Integer { lower, upper } = *ty else {
                 let detail = format!(
-                    "the paths of `{}` return different types: write its result",
+                    "the paths of `{}` return different types",
                     binding.name.value
                 );
-                return Err(self.explain(SourceCheckError::Type, detail));
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::BranchesDisagree,
+                    detail,
+                    explain::Support::Fix("write its result".to_owned()),
+                ));
             };
             bounds = Some(match bounds {
                 None => (lower, upper),
@@ -2212,10 +2410,10 @@ impl<'a> Checker<'a> {
             self.recorded_decline = None;
         }
         let mut function = function.expect("at least one verified world");
-        function.body = self.body.take().map(std::sync::Arc::new);
-        if function.body.is_some() {
+        if let Some(recorded) = self.body.take() {
+            function.body = Some(std::sync::Arc::new(recorded.body));
             let signature = &mut function.signature;
-            signature.addressed = self.recording_addressed.iter().copied().collect();
+            signature.addressed = recorded.addressed.into_iter().collect();
             for &parameter in &signature.addressed {
                 signature.mutated.retain(|mutated| *mutated != parameter);
                 signature.parameters[parameter as usize] = address_type();
@@ -2299,7 +2497,9 @@ impl<'a> Checker<'a> {
         {
             self.materialize_children(value)?;
             self.release(value)?;
-            let owner = value.owner.ok_or(SourceCheckError::Type)?;
+            let owner = value
+                .owner
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             let mut inner = self.proof.owners[owner].children[0];
             inner.lower = lower;
             inner.upper = upper;
@@ -2315,18 +2515,21 @@ impl<'a> Checker<'a> {
                     value = self.wrapped_into(value, lower, upper)?;
                 } else {
                     // Overlapping but unproved, versus disjoint and plainly wrong.
-                    return Err(if value.lower <= upper && value.upper >= lower {
-                        SourceCheckError::Unproved
+                    let error = if value.lower <= upper && value.upper >= lower {
+                        Flaw::unexplained(SourceCheckError::Unproved)
                     } else {
-                        SourceCheckError::Type
-                    });
+                        Flaw::unexplained(SourceCheckError::Type)
+                    };
+                    return Err(self.outside_domain(error, value, expected, (lower, upper)));
                 }
             }
             if !self.domain_wraps(expected) {
                 value = self.prove_claims(value, expected)?;
             }
             let converted = self.fresh_value(expected)?;
-            let owner = converted.owner.ok_or(SourceCheckError::Type)?;
+            let owner = converted
+                .owner
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             self.proof.owners[owner].children = vec![value];
             self.proof.owners[owner].materialized = true;
             self.count_conversion();
@@ -2367,23 +2570,17 @@ impl<'a> Checker<'a> {
             if error != SourceCheckError::Type {
                 return Err(error);
             }
-            let detail = match self.view_length(value)? {
-                Some((lower, upper)) if lower == upper => format!(
-                    "{} is expected here, but this is a view of {lower} elements",
-                    self.type_phrase(expected),
-                ),
-                Some((lower, upper)) => format!(
-                    "{} is expected here, but this is a view whose length is only known to be \
-                     in {lower} to {upper}",
-                    self.type_phrase(expected),
-                ),
-                None => format!(
-                    "{} is expected here, but this is {}",
-                    self.type_phrase(expected),
-                    self.value_phrase(value)
-                ),
+            let found = match self.view_length(value)? {
+                Some((lower, upper)) if lower == upper => format!("a view of {lower} elements"),
+                Some((lower, upper)) => {
+                    format!("a view whose length is only known to be in {lower} to {upper}")
+                }
+                None => self.value_phrase(value),
             };
-            return Err(self.explain(error, detail));
+            let number = matches!(value.ty, SourceType::Integer { .. });
+            let range = number.then_some((value.lower, value.upper));
+            let explanation = self.misfit(expected, found, range);
+            return Err(self.explain_with(error.kind, explanation));
         }
         if let SourceType::Integer { lower, upper } = expected {
             value.integer_domain = Some((lower, upper));
@@ -2430,23 +2627,25 @@ impl<'a> Checker<'a> {
         &mut self,
         domain: &'a Expression,
         variants: &[SourceType],
-    ) -> Result<(usize, (I256, I256))> {
+    ) -> Result<(SourceType, (I256, I256))> {
         self.charge(variants.len() + 1)?;
         let found = variants.iter().find_map(|case| {
-            let SourceType::Aggregate { id } = *case else {
+            let SourceType::Aggregate { .. } = *case else {
                 return None;
             };
-            let layout = self.module.instances[id as usize].schema();
-            self.number_range_of(*case)
-                .map(|range| (layout, *case, range))
+            self.number_range_of(*case).map(|range| (*case, range))
         });
-        let Some((layout, case, (lower, upper))) = found else {
+        let Some((case, (lower, upper))) = found else {
             let detail =
                 "an `in` arm takes the numbers of a union that holds them; this one holds none"
                     .to_owned();
-            return Err(self.explain(SourceCheckError::Type, detail));
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::ArmDoesNotFit,
+                detail,
+                explain::Support::Fix("write arms for the cases of this union".to_owned()),
+            ));
         };
-        self.number_arm_case = Some(case);
         let (low, high) = self.written_domain_bounds(domain)?;
         let intervals = self
             .number_intervals_of(case)
@@ -2456,26 +2655,32 @@ impl<'a> Checker<'a> {
             .any(|&(start, end)| low <= end && high >= start)
         {
             let detail = format!("the arm takes none of the union's numbers, {lower} to {upper}");
-            return Err(self.explain(SourceCheckError::Type, detail));
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::ArmNeverTaken,
+                detail,
+                explain::Support::Fix(format!("take numbers in {lower} to {upper}")),
+            ));
         }
-        Ok((layout, (low.max(lower), high.min(upper))))
+        Ok((case, (low.max(lower), high.min(upper))))
     }
 
     /// The arms' ranges must hold every number of the union's number case, each once.
-    fn number_coverage(&mut self, schema: usize, ranges: &mut [(I256, I256)]) -> Result<()> {
+    fn number_coverage(&mut self, case: SourceType, ranges: &mut [(I256, I256)]) -> Result<()> {
         self.charge(ranges.len() * ranges.len() + 1)?;
-        let case = match self.number_arm_case.take() {
-            Some(case) => case,
-            None => self.instance(schema, Vec::new())?,
-        };
         let intervals = self
             .number_intervals_of(case)
-            .ok_or(SourceCheckError::Type)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         ranges.sort();
         for pair in ranges.windows(2) {
             if pair[1].0 <= pair[0].1 {
                 let detail = format!("two arms take the number {}", pair[1].0);
-                return Err(self.explain(SourceCheckError::Duplicate, detail));
+                return Err(self.explain(
+                    SourceCheckError::Duplicate,
+                    SourceCheckCode::DuplicateArm,
+                    detail,
+                    explain::Support::Fix("leave the number out of one of the arms".to_owned()),
+                ));
             }
         }
         // Each interval is taken whole by arms that follow one another; a gap need not be.
@@ -2502,7 +2707,12 @@ impl<'a> Checker<'a> {
                     .map_or(upper, |low| low - I256::ONE);
                 let detail =
                     format!("the arms that take the union's numbers leave out {next} to {end}");
-                return Err(self.explain(SourceCheckError::Type, detail));
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::MissingArm,
+                    detail,
+                    explain::Support::Fix(format!("add an arm for `in {next} to {end}`")),
+                ));
             }
         }
         Ok(())
@@ -2513,8 +2723,14 @@ impl<'a> Checker<'a> {
     fn narrowed_local(
         &mut self,
         arm: &'a MatchArm,
-        subject: Value,
+        Subject {
+            value: subject,
+            local,
+        }: Subject<'a>,
     ) -> Result<Option<(&'a str, Value)>> {
+        let Some(name) = local else {
+            return Ok(None);
+        };
         let MatchPattern::Variant(pattern) = &arm.pattern.value else {
             return Ok(None);
         };
@@ -2542,11 +2758,6 @@ impl<'a> Checker<'a> {
         if self.capability_of(subject.ty) != Capability::Unrestricted {
             return Ok(None);
         }
-        let key = arm as *const MatchArm as usize;
-        self.charge(self.narrow_subjects.len())?;
-        let Some(&(_, name)) = self.narrow_subjects.iter().find(|(other, _)| *other == key) else {
-            return Ok(None);
-        };
         let mut value = subject;
         value.sum = union;
         Ok(Some((name, value)))
@@ -2571,19 +2782,21 @@ impl<'a> Checker<'a> {
             }
         }
         if feasible.is_empty() {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         }
         Ok(feasible)
     }
 
     /// The number a value of a union's number case holds.
     fn number_of(&mut self, value: Value) -> Result<Value> {
-        let owner = value.owner.ok_or(SourceCheckError::Type)?;
+        let owner = value
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         self.materialize_children(value)?;
         let child = *self.proof.owners[owner]
             .children
             .first()
-            .ok_or(SourceCheckError::Type)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         Ok(child)
     }
 
@@ -2597,20 +2810,22 @@ impl<'a> Checker<'a> {
     ) -> Result<()> {
         let value = self.inspect_value(value)?;
         self.apply_claims(value)?;
-        let owner = value.owner.ok_or(SourceCheckError::Type)?;
+        let owner = value
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         self.materialize_children(value)?;
         self.release(value)?;
         let child = *self.proof.owners[owner]
             .children
             .first()
-            .ok_or(SourceCheckError::Type)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         // In this arm the number lies in the arm's range.
         let (low, high) = self.written_domain_bounds(domain)?;
         let mut narrowed = self.scalar_facts(child)?;
         narrowed.lower = narrowed.lower.max(low);
         narrowed.upper = narrowed.upper.min(high);
         if narrowed.lower > narrowed.upper {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         }
         self.narrow_scalar(narrowed)?;
         let Some(binder) = binder else {
@@ -2634,14 +2849,16 @@ impl<'a> Checker<'a> {
         };
         let case = self.pattern_case(pattern, &variants, value.sum)?;
         let SourceType::Aggregate { id } = value.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         };
         if value.ty != case {
-            let detail = format!(
-                "the value may not be `{}` here: a case that may not hold is taken apart in a `when … is` arm",
-                pattern.constructor.value
-            );
-            return Err(self.explain(SourceCheckError::Type, detail));
+            let detail = format!("the value may not be `{}` here", pattern.constructor.value);
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::CaseNotShown,
+                detail,
+                explain::Support::Fix("take it apart in a `when … is` arm".to_owned()),
+            ));
         }
         let schema = self.module.instances[id as usize].schema();
         // A bare member name on a member with fields narrows the subject, which stays itself.
@@ -2671,15 +2888,33 @@ impl<'a> Checker<'a> {
             }
             DestructurePattern::Fields(fields) => fields,
             // `lower to upper` takes a range apart (`range_ends`), never a value.
-            DestructurePattern::Ends(_) => return Err(SourceCheckError::Malformed),
+            DestructurePattern::Ends(_) => {
+                return Err(Flaw::unexplained(SourceCheckError::Malformed));
+            }
         };
         let value = self.inspect_value(value)?;
         self.apply_claims(value)?;
         let SourceType::Aggregate { id } = value.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(self.miswritten(
+                SourceCheckError::Type,
+                SourceCheckCode::ArmDoesNotFit,
+                format!(
+                    "a pattern takes a record apart, and this is {}",
+                    self.type_phrase(value.ty)
+                ),
+                "use the value by its name instead",
+            ));
         };
         if value.sum.is_some() {
-            return Err(SourceCheckError::Type);
+            return Err(self.miswritten(
+                SourceCheckError::Type,
+                SourceCheckCode::ArmDoesNotFit,
+                format!(
+                    "a pattern takes a record apart, and this is {}",
+                    self.value_phrase(value)
+                ),
+                "test which case it is first, with `when ... is`",
+            ));
         }
         self.bind_record_fields(value, id, fields)
     }
@@ -2700,10 +2935,17 @@ impl<'a> Checker<'a> {
         let names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
         let case = &pattern.constructor.value;
         let detail = format!(
-            "`{case}` has fields: name them, `{case}({})`, or drop them, `{case}(...)`",
+            "name them, `{case}({})`, or drop them, `{case}(...)`",
             names.join(", ")
         );
-        Err(self.explain(SourceCheckError::Unconsumed, detail))
+        let support = explain::Support::Fix(detail);
+        let detail = format!("`{case}` has fields");
+        Err(self.explain(
+            SourceCheckError::Unconsumed,
+            SourceCheckCode::Unconsumed,
+            detail,
+            support,
+        ))
     }
 
     /// Each binder of `fields` to the field of the record `value` it takes.
@@ -2716,13 +2958,15 @@ impl<'a> Checker<'a> {
         self.materialize_children(value)?;
         self.release(value)?;
         {
-            let owner = value.owner.ok_or(SourceCheckError::Type)?;
+            let owner = value
+                .owner
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             let count = fields.binders.value.len();
             let children = self.proof.owners[owner].children.len();
-            if count > children || (fields.rest.is_none() && count != children) {
-                return Err(SourceCheckError::Type);
-            }
             let schema = self.module.instances[id as usize].schema();
+            if count > children || (fields.rest.is_none() && count != children) {
+                return Err(self.fields_left_out(schema));
+            }
             let order = self.pattern_order(schema, fields)?;
             if fields.rest.is_some() {
                 self.charge(children)?;
@@ -2756,11 +3000,17 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         let field = &self.module.layouts[schema].schema.fields[index];
-        let detail = format!(
-            "`...` would drop `{}`, which must be consumed: name it",
-            field.name
-        );
-        Err(self.explain(SourceCheckError::Unconsumed, detail))
+        let dropped = match field.name.as_str() {
+            "" => "what this case carries".to_owned(),
+            name => format!("`{name}`"),
+        };
+        let detail = format!("`...` would drop {dropped}, which must be consumed");
+        Err(self.explain(
+            SourceCheckError::Unconsumed,
+            SourceCheckCode::Unconsumed,
+            detail,
+            explain::Support::Fix("give it a name in the pattern, and end or move it".to_owned()),
+        ))
     }
 
     /// For each binder of a pattern, the index of the field it takes (`field_order`).
@@ -2774,30 +3024,47 @@ impl<'a> Checker<'a> {
         let declared = &self.module.layouts[schema].schema;
         let names: Vec<&str> = declared.fields.iter().map(|f| f.name.as_str()).collect();
         let (listed, record) = (names.join(", "), declared.name.clone());
-        let (error, detail) = match field_order(&names, fields) {
+        let (detail, fix) = match field_order(&names, fields) {
             Ok(order) => return Ok(order),
-            Err(Misfit::Count) => return Err(SourceCheckError::Type),
-            Err(Misfit::Twice) => return Err(SourceCheckError::Duplicate),
+            Err(Misfit::Count) => return Err(self.fields_left_out(schema)),
+            Err(Misfit::Twice) => {
+                let detail = format!("a field of `{record}` is taken twice here");
+                let support = explain::Support::Fix("leave one of the two out".to_owned());
+                return Err(self.explain(
+                    SourceCheckError::Duplicate,
+                    SourceCheckCode::WrongFields,
+                    detail,
+                    support,
+                ));
+            }
             Err(Misfit::NoField(at)) => {
                 let binder = fields.binders.value[at].value.as_str();
-                let detail = match &fields.selectors[at] {
+                match &fields.selectors[at] {
                     // `left: a`: the field written where the new local goes.
-                    Some(selector) if names.contains(&binder) => format!(
-                        "the new name comes first and the field it takes second, as in a binding `a: 1`: `{}: {binder}`",
-                        selector.value
+                    Some(selector) if names.contains(&binder) => (
+                        "the new name comes first and the field it takes second, as in a binding `a: 1`"
+                            .to_owned(),
+                        format!("write `{}: {binder}`", selector.value),
                     ),
-                    Some(selector) => format!(
-                        "`{}` is no field of `{record}`, which has {listed}",
-                        selector.value
+                    Some(selector) => (
+                        format!("`{}` is no field of `{record}`", selector.value),
+                        format!("its fields are {listed}"),
                     ),
-                    None => format!(
-                        "`{binder}` is no field of `{record}`, which has {listed}: fields are taken by name, so write `{binder}: field` to rename one"
+                    None => (
+                        format!("`{binder}` is no field of `{record}`, which has {listed}"),
+                        format!(
+                            "fields are taken by name, so write `{binder}: field` to rename one"
+                        ),
                     ),
-                };
-                (SourceCheckError::Type, detail)
+                }
             }
         };
-        Err(self.explain(error, detail))
+        Err(self.explain(
+            SourceCheckError::Type,
+            SourceCheckCode::UnknownField,
+            detail,
+            explain::Support::Fix(fix),
+        ))
     }
 
     /// A pattern that names a whole union among the subject's members (`AllocError(error)`
@@ -2828,7 +3095,7 @@ impl<'a> Checker<'a> {
         let mut covered = Vec::new();
         for inner in self.sum_variants(id)? {
             let SourceType::Aggregate { id } = inner else {
-                return Err(SourceCheckError::Type);
+                return Err(Flaw::unexplained(SourceCheckError::Type));
             };
             covered.push(self.module.instances[id as usize].schema());
         }
@@ -2846,7 +3113,14 @@ impl<'a> Checker<'a> {
         let schema = self.resolve_variant(variants, name)?;
         self.dotted_case(schema, pattern.dot.is_some(), name)?;
         if !self.module.layouts[schema].schema.variants.is_empty() {
-            return Err(SourceCheckError::Type);
+            return Err(self
+                .miswritten(
+                    SourceCheckError::Type,
+                    SourceCheckCode::UnknownCase,
+                    format!("`{name}` is the whole type, not one of its cases"),
+                    "test for one of its cases",
+                )
+                .at(pattern.constructor.span_id));
         }
         // Binding fields takes the record apart, which needs access to its representation.
         // A test that binds nothing (`attempt is Vacant`) only narrows the subject to the
@@ -2864,7 +3138,12 @@ impl<'a> Checker<'a> {
                 let name = self.name(binder)?;
                 self.charge_product(names.len(), name.len() + 1)?;
                 if names.contains(&name) {
-                    return Err(SourceCheckError::Duplicate);
+                    return Err(self.explain(
+                        SourceCheckError::Duplicate,
+                        SourceCheckCode::DeclaredTwice,
+                        format!("`{name}` is bound twice in this pattern"),
+                        explain::Support::Fix("give each field a name of its own".to_owned()),
+                    ));
                 }
                 names.push(name);
             }
@@ -2878,14 +3157,7 @@ impl<'a> Checker<'a> {
         if let Some(fields) = &pattern.fields
             && (binders > count || (fields.rest.is_none() && binders != count))
         {
-            let schema = &self.module.layouts[schema].schema;
-            let fields = schema.fields.iter().map(|field| field.name.as_str());
-            let fields = fields.collect::<Vec<_>>().join(", ");
-            let detail = format!(
-                "`{}` has {fields}: a pattern names every field, or ends with `...`",
-                schema.name
-            );
-            return Err(self.explain(SourceCheckError::Type, detail));
+            return Err(self.fields_left_out(schema));
         }
         Ok(schema)
     }
@@ -2920,7 +3192,12 @@ impl<'a> Checker<'a> {
                     "`.{}` of that union is not a case of the subject",
                     pattern.constructor.value
                 );
-                return Err(self.explain(SourceCheckError::Type, detail));
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::UnknownCase,
+                    detail,
+                    explain::Support::Fix("use a case of the subject's own union".to_owned()),
+                ));
             }
             return Ok(case);
         }
@@ -2930,7 +3207,14 @@ impl<'a> Checker<'a> {
             .filter(|variant| matches!(variant, SourceType::Aggregate { id } if self.module.instances[*id as usize].schema() == schema))
             .collect();
         match candidates[..] {
-            [] => Err(SourceCheckError::Type),
+            [] => Err(self.explain_type(
+                SourceCheckCode::UnknownCase,
+                format!(
+                    "`{}` is not a case of the type expected here",
+                    self.module.layouts[schema].schema.name
+                ),
+                explain::Support::Fix("use a case of that type".to_owned()),
+            )),
             [only] => Ok(only),
             // `Maybe(Maybe(Point))` holds its own `.None` and its argument's: unqualified, the
             // name is the union's own case, made with the union's arguments.
@@ -2939,7 +3223,7 @@ impl<'a> Checker<'a> {
                 let own = candidates.iter().copied().find(|case| {
                     matches!(case, SourceType::Aggregate { id } if Some(&self.module.instances[*id as usize].arguments) == arguments.as_ref())
                 });
-                own.ok_or(SourceCheckError::Type)
+                own.ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))
             }
         }
     }
@@ -2955,7 +3239,7 @@ impl<'a> Checker<'a> {
     ) -> Result<Vec<(usize, usize, usize)>> {
         let mut path = Vec::new();
         let SourceType::Aggregate { id } = case else {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         };
         let schema = self.module.instances[id as usize].schema();
         let (mut pattern, mut schema, mut id) = (pattern, schema, id);
@@ -2974,7 +3258,11 @@ impl<'a> Checker<'a> {
             if found.next().is_some() {
                 return Err(self.explain(
                     SourceCheckError::Unsupported,
+                    SourceCheckCode::UnsupportedPattern,
                     "a pattern nests another pattern in one place only".to_owned(),
+                    explain::Support::Fix(
+                        "match the second one in a `when` inside the arm".to_owned(),
+                    ),
                 ));
             }
             let order = self.pattern_order(schema, fields)?;
@@ -2984,12 +3272,17 @@ impl<'a> Checker<'a> {
                     "`{}` holds no union to match a pattern inside",
                     pattern.constructor.value
                 );
-                return Err(self.explain(SourceCheckError::Type, detail));
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::ArmDoesNotFit,
+                    detail,
+                    explain::Support::Fix("bind it to a name instead".to_owned()),
+                ));
             };
             let inner_variants = self.sum_variants(payload)?;
             let inner_case = self.pattern_case(&inner.value, &inner_variants, Some(payload))?;
             let SourceType::Aggregate { id: inner_id } = inner_case else {
-                return Err(SourceCheckError::Type);
+                return Err(Flaw::unexplained(SourceCheckError::Type));
             };
             let inner_schema = self.module.instances[inner_id as usize].schema();
             self.charge(1)?;
@@ -2997,7 +3290,7 @@ impl<'a> Checker<'a> {
             path.push((order[position], inner_id as usize, inner_variants.len()));
             (pattern, schema, id) = (&inner.value, inner_schema, inner_id);
         }
-        Err(SourceCheckError::Budget)
+        Err(Flaw::unexplained(SourceCheckError::Budget))
     }
 
     /// Whether the nested arms of one outer variant (their paths) cover it: at each level every
@@ -3015,7 +3308,11 @@ impl<'a> Checker<'a> {
         {
             return Err(self.explain(
                 SourceCheckError::Unsupported,
+                SourceCheckCode::UnsupportedPattern,
                 "the arms of one variant nest their patterns in the same place".to_owned(),
+                explain::Support::Fix(
+                    "nest them in the same place, or match inside the arm".to_owned(),
+                ),
             ));
         }
         let mut covered = Vec::new();
@@ -3047,14 +3344,16 @@ impl<'a> Checker<'a> {
         let mut value = subject;
         for &(field, case, _) in path {
             self.materialize_children(value)?;
-            let owner = value.owner.ok_or(SourceCheckError::Type)?;
+            let owner = value
+                .owner
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             let child = *self.proof.owners[owner]
                 .children
                 .get(field)
-                .ok_or(SourceCheckError::Type)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             let child = self.inspect_value(child)?;
             let SourceType::Aggregate { id } = child.ty else {
-                return Err(SourceCheckError::Type);
+                return Err(Flaw::unexplained(SourceCheckError::Type));
             };
             if id as usize != case {
                 return Ok(false);
@@ -3072,7 +3371,9 @@ impl<'a> Checker<'a> {
         if let SourceType::Sum { id } = child.ty {
             let variants = self.sum_variants(id)?;
             let case = self.pattern_case(&inner.value, &variants, Some(id))?;
-            let owner = child.owner.ok_or(SourceCheckError::Type)?;
+            let owner = child
+                .owner
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             self.proof.owners[owner].active = Some(case);
             child.ty = case;
             child.sum = child.sum.or(Some(id));
@@ -3084,7 +3385,7 @@ impl<'a> Checker<'a> {
         &mut self,
         expression: &'a MatchExpression,
         subject: Value,
-    ) -> Result<Vec<&'a MatchArm>> {
+    ) -> Result<(Vec<&'a MatchArm>, Option<SourceType>)> {
         let variants = if let Some(id) = subject.sum {
             self.sum_variants(id)?
         } else {
@@ -3095,11 +3396,11 @@ impl<'a> Checker<'a> {
             .iter()
             .any(|variant| !matches!(variant, SourceType::Aggregate { .. }))
         {
-            return Err(SourceCheckError::Type);
+            return Err(self.no_cases(SourceCheckError::Type, subject));
         }
         let heads = variants.clone();
         let SourceType::Aggregate { .. } = subject.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(self.no_cases(SourceCheckError::Type, subject));
         };
         let active = subject.ty;
         let mut seen: Vec<SourceType> = Vec::new();
@@ -3112,8 +3413,8 @@ impl<'a> Checker<'a> {
         let mut separated: Vec<(SourceType, CasePath)> = Vec::new();
         // The ranges of the arms that take the union's numbers, which together must hold them.
         let mut number_ranges: Vec<(I256, I256)> = Vec::new();
-        let mut number_schema: Option<usize> = None;
-        self.else_arm_case = None;
+        let mut number_case: Option<SourceType> = None;
+        let mut else_case = None;
         let last = expression.arms.value.len().saturating_sub(1);
         for (position, arm) in expression.arms.value.iter().enumerate() {
             // `else value`: every case no arm before it took. It is the last arm, has no `then`,
@@ -3122,7 +3423,12 @@ impl<'a> Checker<'a> {
                 if position != last {
                     let detail = "`else` is the last arm: it takes every case not named before it"
                         .to_owned();
-                    return Err(self.explain(SourceCheckError::Type, detail));
+                    return Err(self.explain(
+                        SourceCheckError::Type,
+                        SourceCheckCode::ArmAfterElse,
+                        detail,
+                        explain::Support::Fix("move it to the end".to_owned()),
+                    ));
                 }
                 if let Some((owed_schema, owed_path)) = owed.take() {
                     separated.push((owed_schema, owed_path));
@@ -3132,9 +3438,8 @@ impl<'a> Checker<'a> {
                         seen.push(schema);
                     }
                 }
-                if let Some(schema) = number_schema.take() {
-                    let case = self.number_arm_case.ok_or(SourceCheckError::Malformed)?;
-                    self.number_coverage(schema, &mut number_ranges)?;
+                if let Some(case) = number_case.take() {
+                    self.number_coverage(case, &mut number_ranges)?;
                     seen.push(case);
                 }
                 self.charge_product(heads.len(), seen.len() + 1)?;
@@ -3146,9 +3451,14 @@ impl<'a> Checker<'a> {
                 let Some(first) = rest.first().copied() else {
                     let detail =
                         "this `else` takes nothing: the arms before it name every case".to_owned();
-                    return Err(self.explain(SourceCheckError::Duplicate, detail));
+                    return Err(self.explain(
+                        SourceCheckError::Duplicate,
+                        SourceCheckCode::ArmNeverTaken,
+                        detail,
+                        explain::Support::Fix("remove it".to_owned()),
+                    ));
                 };
-                self.else_arm_case = Some(first);
+                else_case = Some(first);
                 if rest.contains(&active) {
                     selected.push(&arm.value);
                 }
@@ -3160,23 +3470,27 @@ impl<'a> Checker<'a> {
             let guarded = arm.guard.is_some();
             // `n in 0 to 255`: the number case of a union that holds numbers.
             if let MatchPattern::Domain { domain, .. } = &arm.pattern.value {
-                let (schema, range) = self.number_arm(domain, &variants)?;
+                let (case, range) = self.number_arm(domain, &variants)?;
                 if guarded {
                     let detail =
                         "a guard on an arm that takes a union's numbers is not supported yet"
                             .to_owned();
-                    return Err(self.explain(SourceCheckError::Unsupported, detail));
+                    return Err(self.explain(
+                        SourceCheckError::Unsupported,
+                        SourceCheckCode::UnsupportedGuard,
+                        detail,
+                        explain::Support::Fix("test it in a `when` inside the arm".to_owned()),
+                    ));
                 }
                 self.charge(heads.len() + seen.len() + number_ranges.len() + 1)?;
-                let case = self.number_arm_case.ok_or(SourceCheckError::Malformed)?;
                 if !heads.contains(&case) || seen.contains(&case) {
-                    return Err(SourceCheckError::Duplicate);
+                    return Err(self.arm_again(case, &arm.value.pattern));
                 }
                 if let Some((owed_schema, owed_path)) = owed.take() {
                     separated.push((owed_schema, owed_path));
                 }
                 number_ranges.push(range);
-                number_schema = Some(schema);
+                number_case = Some(case);
                 if case == active {
                     selected.push(&arm.value);
                 }
@@ -3186,18 +3500,29 @@ impl<'a> Checker<'a> {
             if let MatchPattern::Text(literal) = &arm.pattern.value {
                 if guarded {
                     let detail = "a guard on a text arm is not supported yet".to_owned();
-                    return Err(self.explain(SourceCheckError::Unsupported, detail));
+                    return Err(self.explain(
+                        SourceCheckError::Unsupported,
+                        SourceCheckCode::UnsupportedGuard,
+                        detail,
+                        explain::Support::Fix("test it in a `when` inside the arm".to_owned()),
+                    ));
                 }
                 let expected = subject
                     .sum
                     .map(|id| SourceType::Sum { id })
                     .or(Some(active));
-                let case = self
-                    .text_case(literal, expected)?
-                    .ok_or(SourceCheckError::Type)?;
+                let case = self.text_case(literal, expected)?.ok_or_else(|| {
+                    self.miswritten(
+                        SourceCheckError::Type,
+                        SourceCheckCode::ArmDoesNotFit,
+                        "this arm is a text, and no case here is written as one",
+                        "write the arm as a case, such as `.Name then ...`",
+                    )
+                    .at(arm.pattern.span_id)
+                })?;
                 self.charge(heads.len() + seen.len() + 1)?;
                 if !heads.contains(&case) || seen.contains(&case) {
-                    return Err(SourceCheckError::Duplicate);
+                    return Err(self.arm_again(case, &arm.pattern));
                 }
                 if let Some((owed_schema, owed_path)) = owed.take() {
                     separated.push((owed_schema, owed_path));
@@ -3209,7 +3534,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let MatchPattern::Variant(pattern) = &arm.pattern.value else {
-                return Err(SourceCheckError::Type);
+                return Err(self.case_wanted(SourceCheckError::Type, subject, arm.pattern.span_id));
             };
             // `Failure then ...`: a bare union member takes every case it brought.
             if pattern.fields.is_none()
@@ -3218,7 +3543,12 @@ impl<'a> Checker<'a> {
                 if guarded {
                     let detail = "a guard on an arm that takes a whole union is not supported yet"
                         .to_owned();
-                    return Err(self.explain(SourceCheckError::Unsupported, detail));
+                    return Err(self.explain(
+                        SourceCheckError::Unsupported,
+                        SourceCheckCode::UnsupportedGuard,
+                        detail,
+                        explain::Support::Fix("test it in a `when` inside the arm".to_owned()),
+                    ));
                 }
                 self.charge(covered.len() * (heads.len() + seen.len()) + 1)?;
                 let covered: Vec<SourceType> = heads
@@ -3227,11 +3557,15 @@ impl<'a> Checker<'a> {
                     .filter(|head| matches!(head, SourceType::Aggregate { id } if covered.contains(&self.module.instances[*id as usize].schema())))
                     .collect();
                 if covered.is_empty() {
-                    return Err(SourceCheckError::Type);
+                    return Err(self.case_wanted(
+                        SourceCheckError::Type,
+                        subject,
+                        arm.pattern.span_id,
+                    ));
                 }
                 for case in &covered {
                     if seen.contains(case) {
-                        return Err(SourceCheckError::Duplicate);
+                        return Err(self.arm_again(*case, &arm.pattern));
                     }
                 }
                 if let Some((owed_schema, owed_path)) = owed.take() {
@@ -3245,20 +3579,28 @@ impl<'a> Checker<'a> {
             }
             if self.nested_union(pattern, &variants)?.is_some() {
                 // The arm that names a whole inner union (`AllocError(error)`) is withdrawn: a
-                // payload union is matched through its wrapper (`Flaw(error)`).
+                // payload union is matched through the case that carries it.
                 let name = pattern.constructor.value.clone();
                 let detail = format!(
-                    "`{name}(...)` names an inner union as a member; that arm is withdrawn: match it through the variant that wraps it (`Flaw(error)`)"
+                    "`{name}(...)` names an inner union as a member; that arm is withdrawn"
                 );
-                return Err(self.explain(SourceCheckError::Type, detail));
+                return Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::UnsupportedPattern,
+                    detail,
+                    explain::Support::Fix(
+                        "write an arm for each of its cases, or match the case that carries it"
+                            .to_owned(),
+                    ),
+                ));
             }
             let schema = self.pattern_case(pattern, &variants, subject.sum)?;
             self.charge(heads.len() + seen.len() + 1)?;
             if !heads.contains(&schema) {
-                return Err(SourceCheckError::Type);
+                return Err(Flaw::unexplained(SourceCheckError::Type));
             }
             if seen.contains(&schema) {
-                return Err(SourceCheckError::Duplicate);
+                return Err(self.arm_again(schema, &arm.value.pattern));
             }
             // `Flaw(OutOfMemory)`: the arm names a variant of the payload union too. The outer
             // variant is covered once every inner variant has an arm.
@@ -3278,7 +3620,12 @@ impl<'a> Checker<'a> {
                     .any(|(outer, paths)| *outer == schema && paths.contains(&path));
                 if closed {
                     let detail = "a guarded arm must sit directly before the unguarded arm of its variant, not after it".to_owned();
-                    return Err(self.explain(SourceCheckError::Duplicate, detail));
+                    return Err(self.explain(
+                        SourceCheckError::Duplicate,
+                        SourceCheckCode::UnsupportedGuard,
+                        detail,
+                        explain::Support::Fix("move it to directly above that arm".to_owned()),
+                    ));
                 }
                 owed = Some((schema, path.clone()));
             } else {
@@ -3305,7 +3652,7 @@ impl<'a> Checker<'a> {
                                 other[..shared] == path[..shared]
                             });
                     if overlaps {
-                        return Err(SourceCheckError::Duplicate);
+                        return Err(self.arm_again(schema, &arm.value.pattern));
                     }
                     nested[entry].1.push(path.clone());
                 }
@@ -3320,7 +3667,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             if nested.iter().any(|(outer, _)| *outer == schema) {
-                return Err(SourceCheckError::Duplicate);
+                return Err(self.arm_again(schema, &arm.value.pattern));
             }
             if !guarded {
                 seen.push(schema);
@@ -3341,7 +3688,12 @@ impl<'a> Checker<'a> {
                 let detail =
                     "a guarded arm must sit directly before the unguarded arm of its variant"
                         .to_owned();
-                return Err(self.explain(SourceCheckError::Duplicate, detail));
+                return Err(self.explain(
+                    SourceCheckError::Duplicate,
+                    SourceCheckCode::UnsupportedGuard,
+                    detail,
+                    explain::Support::Fix("move it to directly above that arm".to_owned()),
+                ));
             }
         }
         for (schema, paths) in nested.clone() {
@@ -3349,27 +3701,16 @@ impl<'a> Checker<'a> {
                 seen.push(schema);
             }
         }
-        if let Some(schema) = number_schema {
-            let case = self.number_arm_case.ok_or(SourceCheckError::Malformed)?;
-            self.number_coverage(schema, &mut number_ranges)?;
+        if let Some(case) = number_case {
+            self.number_coverage(case, &mut number_ranges)?;
             seen.push(case);
         }
         if seen.len() != heads.len() || selected.is_empty() {
-            let missing: Vec<String> = heads
-                .iter()
-                .filter(|head| !seen.contains(head))
-                .map(|head| format!("`{}`", self.type_label(*head)))
-                .collect();
-            if missing.is_empty() {
-                return Err(SourceCheckError::Type);
-            }
-            let detail = format!(
-                "no arm takes {}; name each case, or end with `else`",
-                missing.join(" or ")
-            );
-            return Err(self.explain(SourceCheckError::Type, detail));
+            let missing = heads.iter().copied().filter(|head| !seen.contains(head));
+            let missing: Vec<SourceType> = missing.collect();
+            return Err(self.cases_without_arm(&missing));
         }
-        Ok(selected)
+        Ok((selected, else_case))
     }
 
     pub(super) fn match_tasks(
@@ -3385,7 +3726,9 @@ impl<'a> Checker<'a> {
         {
             return Err(self.explain(
                 SourceCheckError::Unsupported,
+                SourceCheckCode::UnsupportedGuard,
                 "a guard on an arm of a case over numbers or an array is not supported".to_owned(),
+                explain::Support::Fix("test it in a `when` inside the arm".to_owned()),
             ));
         }
         if matches!(subject.ty, SourceType::Integer { .. }) {
@@ -3406,17 +3749,15 @@ impl<'a> Checker<'a> {
         let subject = self.inspect_value(subject)?;
         let chosen_here = self.replay.choice_cursor > cursor;
         // A subject read from a local: what a bare type-member arm narrows.
-        if let Expr::Name(local) = &case.subject.value
-            && self.local_position(local)?.is_some()
-        {
-            for arm in &case.arms.value {
-                let key = &arm.value as *const MatchArm as usize;
-                if !self.narrow_subjects.iter().any(|(other, _)| *other == key) {
-                    self.narrow_subjects.push((key, local.as_str()));
-                }
-            }
-        }
-        let mut selected = self.match_arm(case, subject)?;
+        let local = match &case.subject.value {
+            Expr::Name(name) if self.local_position(name)?.is_some() => Some(name.as_str()),
+            _ => None,
+        };
+        let read = Subject {
+            value: subject,
+            local,
+        };
+        let (mut selected, else_case) = self.match_arm(case, subject)?;
         // Several arms take the union's numbers: the one whose range the number may lie in, one
         // world each; the others are checked on their own below.
         if selected.len() > 1
@@ -3430,9 +3771,9 @@ impl<'a> Checker<'a> {
         }
         match selected[..] {
             [only] if only.guard.is_none() => {
-                pending.push(EvalTask::Arm(only, subject, expected));
+                pending.push(EvalTask::Arm(only, read, expected));
             }
-            _ => pending.push(EvalTask::Candidates(selected.clone(), subject, expected)),
+            _ => pending.push(EvalTask::Candidates(selected.clone(), read, expected)),
         }
         let variants = match subject.sum {
             Some(id) => self.sum_variants(id)?,
@@ -3449,31 +3790,13 @@ impl<'a> Checker<'a> {
                 continue;
             }
             if matches!(arm.pattern.value, MatchPattern::Else { .. }) {
-                let ty = self.else_arm_case.ok_or(SourceCheckError::Malformed)?;
-                pending.push(EvalTask::ValidateArm(
-                    &arm.value,
-                    ty,
-                    expected,
-                    subject.owner,
-                ));
+                let ty = else_case.ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
+                pending.push(EvalTask::ValidateArm(&arm.value, ty, expected, read));
                 continue;
             }
             if let MatchPattern::Domain { domain, .. } = &arm.pattern.value {
-                let (schema, _) = self.number_arm(domain, &variants)?;
-                let ty = variants
-                    .iter()
-                    .find(|ty| {
-                        matches!(ty, SourceType::Aggregate { id }
-                        if self.module.instances[*id as usize].schema() == schema)
-                    })
-                    .copied()
-                    .ok_or(SourceCheckError::Type)?;
-                pending.push(EvalTask::ValidateArm(
-                    &arm.value,
-                    ty,
-                    expected,
-                    subject.owner,
-                ));
+                let (ty, _) = self.number_arm(domain, &variants)?;
+                pending.push(EvalTask::ValidateArm(&arm.value, ty, expected, read));
                 continue;
             }
             if let MatchPattern::Text(literal) = &arm.pattern.value {
@@ -3483,21 +3806,18 @@ impl<'a> Checker<'a> {
                     .or(Some(subject.ty));
                 let ty = self
                     .text_case(literal, expected_case)?
-                    .ok_or(SourceCheckError::Type)?;
-                pending.push(EvalTask::ValidateArm(
-                    &arm.value,
-                    ty,
-                    expected,
-                    subject.owner,
-                ));
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
+                pending.push(EvalTask::ValidateArm(&arm.value, ty, expected, read));
                 continue;
             }
             let MatchPattern::Variant(pattern) = &arm.pattern.value else {
-                return Err(SourceCheckError::Type);
+                return Err(Flaw::unexplained(SourceCheckError::Type));
             };
             if let Some((_, covered)) = self.nested_union(pattern, &variants)? {
                 // Any variant the arm covers stands in for the union value.
-                let first = *covered.first().ok_or(SourceCheckError::Type)?;
+                let first = *covered
+                    .first()
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
                 let ty = variants
                     .iter()
                     .find(|ty| {
@@ -3505,13 +3825,8 @@ impl<'a> Checker<'a> {
                         if self.module.instances[*id as usize].schema() == first)
                     })
                     .copied()
-                    .ok_or(SourceCheckError::Type)?;
-                pending.push(EvalTask::ValidateArm(
-                    &arm.value,
-                    ty,
-                    expected,
-                    subject.owner,
-                ));
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
+                pending.push(EvalTask::ValidateArm(&arm.value, ty, expected, read));
                 continue;
             }
             let schema = self.resolve_variant(&variants, &pattern.constructor.value)?;
@@ -3523,13 +3838,8 @@ impl<'a> Checker<'a> {
                     if self.module.instances[*id as usize].schema() == schema)
                 })
                 .copied()
-                .ok_or(SourceCheckError::Type)?;
-            pending.push(EvalTask::ValidateArm(
-                &arm.value,
-                ty,
-                expected,
-                subject.owner,
-            ));
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
+            pending.push(EvalTask::ValidateArm(&arm.value, ty, expected, read));
         }
         Ok(())
     }
@@ -3585,14 +3895,29 @@ impl<'a> Checker<'a> {
                     let written = literal_spelling(literal)?;
                     let text = self.text_contents(written)?;
                     if seen.contains(&text) {
-                        return Err(SourceCheckError::Duplicate);
+                        let detail = format!("the text {written} already has an arm");
+                        let support =
+                            explain::Support::Fix("remove one of the two arms".to_owned());
+                        return Err(self.explain(
+                            SourceCheckError::Duplicate,
+                            SourceCheckCode::DuplicateArm,
+                            detail,
+                            support,
+                        ));
                     }
                     seen.push(text);
                 }
                 MatchPattern::Else { .. } => {
                     // The default is the last arm and the only one.
                     if position + 1 != arms.len() {
-                        return Err(SourceCheckError::Type);
+                        return Err(self
+                            .miswritten(
+                                SourceCheckError::Type,
+                                SourceCheckCode::ArmAfterElse,
+                                "`else` takes everything left, so no arm can follow it",
+                                "move it to the end",
+                            )
+                            .at(arm.pattern.span_id));
                     }
                 }
                 // `LogLevel.Debug then ...` over `'debug'`: a case is never matched from its value.
@@ -3600,16 +3925,39 @@ impl<'a> Checker<'a> {
                     let detail =
                         "a `when` over text takes text arms; a case is not found from its value"
                             .to_owned();
-                    return Err(self.explain(SourceCheckError::Type, detail));
+                    return Err(self.explain(
+                        SourceCheckError::Type,
+                        SourceCheckCode::ArmDoesNotFit,
+                        detail,
+                        explain::Support::Fix(
+                            "write the arm as a text, such as `'debug' then ...`".to_owned(),
+                        ),
+                    ));
                 }
-                _ => return Err(SourceCheckError::Type),
+                _ => {
+                    return Err(self
+                        .miswritten(
+                            SourceCheckError::Type,
+                            SourceCheckCode::ArmDoesNotFit,
+                            "a `when` over text takes text arms",
+                            "write the arm as a text, such as `'debug' then ...`",
+                        )
+                        .at(arm.pattern.span_id));
+                }
             }
         }
         if !matches!(
             arms.last().map(|arm| &arm.pattern.value),
             Some(MatchPattern::Else { .. })
         ) {
-            return Err(SourceCheckError::Type);
+            let detail = "arms cannot name every text there is".to_owned();
+            let support = explain::Support::Fix("end with an `else` arm".to_owned());
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::MissingArm,
+                detail,
+                support,
+            ));
         }
         self.charge(arms.len())?;
         // The text is known, so one arm runs. The others are still checked, as code that never
@@ -3686,9 +4034,24 @@ impl<'a> Checker<'a> {
             [ty] => Ok(Some(*ty)),
             [] => {
                 let detail = format!("{written} is not one of the texts this type holds");
-                Err(self.explain(SourceCheckError::Type, detail))
+                Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::UnknownCase,
+                    detail,
+                    explain::Support::Fix("use one of the texts the type declares".to_owned()),
+                ))
             }
-            _ => Err(SourceCheckError::Type),
+            _ => {
+                let detail = format!("{written} is a text of more than one type joined here");
+                let label = "this could be any of them".to_owned();
+                let support = explain::Support::Here(label);
+                Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::CannotInferType,
+                    detail,
+                    support,
+                ))
+            }
         }
     }
 
@@ -3700,7 +4063,7 @@ impl<'a> Checker<'a> {
         if let Some(function) = self.call_target(expression)? {
             let interface = self.function_interface(function)?;
             if !interface.parameters.is_empty() {
-                return Err(SourceCheckError::Type);
+                return Err(self.wrong_count(function, &interface, 0, false));
             }
             let value = self.apply_outcomes(&interface.summaries, &[], &[])?;
             return self.view_as(value, interface.signature.result);
@@ -3708,7 +4071,7 @@ impl<'a> Checker<'a> {
         let (schema, context) = self.constructor_type(expression, expected)?;
         self.schema_access(schema)?;
         if !self.module.layouts[schema].schema.fields.is_empty() {
-            return Err(SourceCheckError::Type);
+            return Err(self.fields_wanted(schema));
         }
         let ty = match context {
             Some(ty) => ty,
@@ -3771,7 +4134,17 @@ impl<'a> Checker<'a> {
             match &statement.value {
                 Statement::Return(ret) => {
                     if index + 1 != statements.len() {
-                        return Err(SourceCheckError::Unsupported);
+                        {
+                            let detail = "nothing after a `return` runs".to_owned();
+                            let support =
+                                explain::Support::Fix("remove what follows it".to_owned());
+                            return Err(self.explain(
+                                SourceCheckError::Unsupported,
+                                SourceCheckCode::MisplacedReturn,
+                                detail,
+                                support,
+                            ));
+                        }
                     }
                     // A `return` in a loop, or in a block inside another expression (a case arm),
                     // leaves the function; only the function's own last statement is its value.
@@ -3791,7 +4164,7 @@ impl<'a> Checker<'a> {
                     if let Some(compound) = &assign.compound
                         && InfixOperator::from_binary(compound.value).is_none()
                     {
-                        return Err(SourceCheckError::Malformed);
+                        return Err(Flaw::unexplained(SourceCheckError::Malformed));
                     }
                     pending.push(EvalTask::AssignStart(assign));
                 }
@@ -3820,7 +4193,7 @@ impl<'a> Checker<'a> {
                             && (base != 0
                                 || (index + 1 == statements.len() && self.proof.loop_depth == 0)))
                     {
-                        return Err(SourceCheckError::Unsupported);
+                        return Err(self.misplaced_return());
                     }
                     pending.push(EvalTask::CaseGuard(
                         when,
@@ -3845,7 +4218,7 @@ impl<'a> Checker<'a> {
                     // A guard that returns ends the function's path, so it can only start a
                     // function's own block, and something must follow it.
                     if base != 0 || (index + 1 == statements.len() && self.proof.loop_depth == 0) {
-                        return Err(SourceCheckError::Unsupported);
+                        return Err(self.misplaced_return());
                     }
                     let stage = guards::GuardStage {
                         leaf: 0,
@@ -3859,7 +4232,7 @@ impl<'a> Checker<'a> {
                         stage,
                     ));
                 }
-                _ => return Err(SourceCheckError::Unsupported),
+                _ => return Err(Flaw::unexplained(SourceCheckError::Unsupported)),
             }
             pending.push(EvalTask::Retire(statement));
         }
@@ -3885,17 +4258,17 @@ impl<'a> Checker<'a> {
         path: &[String],
     ) -> Result<Value> {
         let Expr::Name(name) = &expression.value else {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         };
         let index = self
             .local_position(name)?
-            .ok_or(SourceCheckError::UnknownName)?;
+            .ok_or_else(|| self.unknown(name).at(expression.span_id))?;
         let value = self.proof.names[index].1;
         self.array_complete(value)?;
         if value.owner.is_some() {
             self.charge_flow()?;
             if !value.available {
-                return Err(SourceCheckError::UseAfterMove);
+                return Err(self.already_moved(name));
             }
             self.read_guard_at(value, path)?;
         }
@@ -3925,7 +4298,16 @@ impl<'a> Checker<'a> {
             }
             Expr::Group(inner) => self.project_place_at(inner, path),
             Expr::Select(select) => self.row_place(select, path),
-            _ => Err(SourceCheckError::Unsupported),
+            _ => {
+                let detail = "this is a value, not a place".to_owned();
+                let support = explain::Support::Fix("bind it to a name first".to_owned());
+                Err(self.explain(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::NotAPlace,
+                    detail,
+                    support,
+                ))
+            }
         }
     }
 
@@ -3968,7 +4350,12 @@ impl<'a> Checker<'a> {
             // Shared access cannot be lent out as exclusive access, whole or in part.
             let held = &self.proof.owners[owner];
             if exclusive && held.passing == calls::Passing::Ref {
-                return Err(SourceCheckError::BorrowConflict);
+                return Err(self.miswritten(
+                    SourceCheckError::BorrowConflict,
+                    SourceCheckCode::NotMutable,
+                    "this is lent `ref`: it cannot be lent where `mut` is declared",
+                    "take it as `mut`",
+                ));
             }
         }
         if std::ptr::eq(root, expression) {
@@ -4012,13 +4399,15 @@ impl<'a> Checker<'a> {
             EvalTask::LoopEnd(iteration) => self.loop_end(iteration, pending, values)?,
             EvalTask::Sequence(count, expected) => {
                 if values.len() < count {
-                    return Err(SourceCheckError::Malformed);
+                    return Err(Flaw::unexplained(SourceCheckError::Malformed));
                 }
                 let children = values.split_off(values.len() - count);
                 values.push(self.sequence_pack(children, expected)?);
             }
             EvalTask::Discard(statement, expression) => {
-                let value = values.pop().ok_or(SourceCheckError::Malformed)?;
+                let value = values
+                    .pop()
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                 // A call is written for what it does; its linear result is still owed below.
                 if value.ty != SourceType::Unit && !self.called_statements.contains(&expression) {
                     let detail = format!(
@@ -4033,8 +4422,12 @@ impl<'a> Checker<'a> {
                 }
             }
             EvalTask::RangeLoop(frame) => {
-                let end = values.pop().ok_or(SourceCheckError::Malformed)?;
-                let start = values.pop().ok_or(SourceCheckError::Malformed)?;
+                let end = values
+                    .pop()
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
+                let start = values
+                    .pop()
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                 self.range_loop(&frame, start, end)?;
                 values.push(self.proof.returned_value.take().unwrap_or_else(Value::unit));
             }
@@ -4049,7 +4442,7 @@ impl<'a> Checker<'a> {
                     // The place is read first, as the left operand of `place op value`.
                     // A linear place is never overwritten, so it is not read either.
                     if self.capability_of(declared) == Capability::Linear {
-                        return Err(SourceCheckError::OverwriteLinear);
+                        return Err(self.drops_linear());
                     }
                     pending.push(EvalTask::Expression(&assign.value, None, false));
                     pending.push(EvalTask::Expression(&assign.place, None, false));
@@ -4058,13 +4451,19 @@ impl<'a> Checker<'a> {
                 }
             }
             EvalTask::Assign(assign, declared) => {
-                let mut value = values.pop().ok_or(SourceCheckError::Malformed)?;
+                let mut value = values
+                    .pop()
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                 if let Some(compound) = &assign.compound {
-                    let left = values.pop().ok_or(SourceCheckError::Malformed)?;
+                    let left = values
+                        .pop()
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                     value = self.compound_value(compound.value, left, value)?;
                 }
                 // The value must fit what the place is declared to hold.
-                let value = self.view_as(value, declared)?;
+                let value = self
+                    .view_as(value, declared)
+                    .map_err(|error| self.assigned_misfit(error, assign))?;
                 self.store_guard(&assign.place, value)?;
                 self.assign(assign, value)?;
             }
@@ -4075,13 +4474,13 @@ impl<'a> Checker<'a> {
                 }
                 match &expression.value {
                     Expr::Select(select) if select.length.is_some() => {
-                        values.push(self.slice_handle(select, exclusive)?);
+                        values.push(self.slice_handle(select, exclusive)?.0);
                     }
                     Expr::Select(select) if self.is_lent_element(expression, exclusive)? => {
                         values.push(self.lend_element(expression, select, exclusive)?);
                     }
                     Expr::Select(select) => {
-                        values.push(self.element_handle(expression, select, exclusive)?);
+                        values.push(self.element_handle(expression, select, exclusive)?.0);
                     }
                     _ => values.push(self.borrow_place(expression, exclusive)?),
                 }
@@ -4143,14 +4542,18 @@ impl<'a> Checker<'a> {
                 let value = &local
                     .value
                     .as_ref()
-                    .ok_or(SourceCheckError::MissingBody)?
+                    .ok_or_else(|| self.without_value(local))?
                     .expression;
                 pending.push(Self::lend_task(value, expected, loan));
             }
             EvalTask::Bind(local, expected) => {
-                let mut value = values.pop().ok_or(SourceCheckError::Malformed)?;
+                let mut value = values
+                    .pop()
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                 if let Some(expected) = expected {
-                    value = self.view_as(value, expected)?;
+                    value = self
+                        .view_as(value, expected)
+                        .map_err(|error| self.bound_misfit(error, local))?;
                     self.refinements(local.annotation.as_ref().unwrap(), value)?;
                     self.local_length_agrees(local, value)?;
                 }
@@ -4163,7 +4566,11 @@ impl<'a> Checker<'a> {
                 }
                 let value = self.own_copy(value)?;
                 let name = self.name(&local.name)?;
-                self.insert(name, value)?;
+                self.insert(name, value)
+                    .map_err(|flaw| flaw.at(local.name.span_id))?;
+                let written = local.annotation.as_ref().map(|written| written.span_id);
+                self.declared
+                    .insert(name, written.unwrap_or(local.name.span_id));
                 // A `:` local can be reassigned; a `:=` local is fixed once bound.
                 if local
                     .value
@@ -4174,9 +4581,13 @@ impl<'a> Checker<'a> {
                 }
             }
             EvalTask::BindView(local, expected) => {
-                let mut value = values.pop().ok_or(SourceCheckError::Malformed)?;
+                let mut value = values
+                    .pop()
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                 if let Some(expected) = expected {
-                    value = self.view_as(value, expected)?;
+                    value = self
+                        .view_as(value, expected)
+                        .map_err(|error| self.bound_misfit(error, local))?;
                     self.refinements(local.annotation.as_ref().unwrap(), value)?;
                     self.local_length_agrees(local, value)?;
                 }
@@ -4184,7 +4595,9 @@ impl<'a> Checker<'a> {
             }
             EvalTask::RangeEnds(pattern) => self.range_ends(pattern)?,
             EvalTask::Destructure(pattern, source) => {
-                let value = values.pop().ok_or(SourceCheckError::Malformed)?;
+                let value = values
+                    .pop()
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                 self.bind_destructure(&pattern.value, value)?;
                 // The parts of a value keep the mutability of the binding it was taken from:
                 // `p: Pair(…)` gives rebindable `x` and `y` in `p is Pair(x, y)`; `p := Pair(…)`,
@@ -4208,9 +4621,12 @@ impl<'a> Checker<'a> {
             }
             EvalTask::ValidateArm(arm, ty, expected, real) => {
                 let state = self.validation_state()?;
-                let subject = self.input_value(ty)?;
+                let subject = Subject {
+                    value: self.input_value(ty)?,
+                    local: real.local,
+                };
                 // In the world where this variant was returned its claims hold.
-                if let (Some(real), Some(fresh)) = (real, subject.owner) {
+                if let (Some(real), Some(fresh)) = (real.value.owner, subject.value.owner) {
                     let own: Vec<_> = self.proof.owners[real]
                         .claims
                         .iter()
@@ -4224,13 +4640,18 @@ impl<'a> Checker<'a> {
             }
             EvalTask::ValidateIntegerArm(arm, subject, number, expected) => {
                 let state = self.validation_state()?;
-                let subject = self.hypothetical_integer(subject, number)?;
+                let subject = Subject {
+                    value: self.hypothetical_integer(subject, number)?,
+                    local: None,
+                };
                 pending.push(EvalTask::ValidationEnd(state, expected, values.len()));
                 pending.push(EvalTask::Arm(arm, subject, expected));
             }
             EvalTask::ValidationEnd(state, expected, base) => {
                 assert_eq!(values.len(), base + 1);
-                let value = values.pop().ok_or(SourceCheckError::Malformed)?;
+                let value = values
+                    .pop()
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                 self.end_validation(state, value, expected)?;
             }
             EvalTask::Scope(saved, hidden) => self.end_arm_scope(saved, &hidden)?,
@@ -4266,11 +4687,12 @@ impl<'a> Checker<'a> {
     pub(super) fn arm_tasks(
         &mut self,
         arm: &'a MatchArm,
-        subject: Value,
+        read: Subject<'a>,
         expected: Option<SourceType>,
         pending: &mut Vec<aggregates::EvalTask<'a>>,
     ) -> Result<()> {
         use aggregates::EvalTask;
+        let subject = read.value;
         self.charge(self.proof.names.len())?;
         // The claims of the variant this arm takes hold in it, and nowhere else.
         // TODO: claims that contradict what is already known make this a type error. They mean
@@ -4294,7 +4716,7 @@ impl<'a> Checker<'a> {
         }
         // `Point then s.x`: a bare type member narrows the local the subject was read from, for
         // the arm only. A value that must be consumed is not narrowed: the arm would end a copy.
-        let narrowed = self.narrowed_local(arm, subject)?;
+        let narrowed = self.narrowed_local(arm, read)?;
         if let Some((name, _)) = narrowed {
             hidden.push(name);
         }
@@ -4312,7 +4734,7 @@ impl<'a> Checker<'a> {
                 if let Some((union, _)) = self.nested_union(pattern, &variants)? {
                     // The whole union value, whichever of its variants the subject is.
                     let SourceType::Sum { id } = union else {
-                        return Err(SourceCheckError::Type);
+                        return Err(Flaw::unexplained(SourceCheckError::Type));
                     };
                     let mut kept = false;
                     if let Some(fields) = &pattern.fields
@@ -4385,11 +4807,10 @@ impl<'a> Checker<'a> {
         }
         self.release(value)?;
         self.charge(self.proof.owners.len() - state.owners.len())?;
-        if self.proof.owners[state.owners.len()..]
-            .iter()
-            .any(|owner| owner.owed.live)
+        if let Some(at) = (state.owners.len()..self.proof.owners.len())
+            .find(|&owner| self.proof.owners[owner].owed.live)
         {
-            return Err(SourceCheckError::Unconsumed);
+            return Err(self.left_over(at, "this arm ends"));
         }
         self.proof.restore_validation(state);
         Ok(())
@@ -4459,7 +4880,10 @@ mod tests {
         checker.remaining = cost - 1;
         assert!(matches!(
             checker.validation_state(),
-            Err(SourceCheckError::Budget)
+            Err(Flaw {
+                kind: SourceCheckError::Budget,
+                ..
+            })
         ));
         // Original charge ordering: the outer seven entries were paid before
         // failing the first owner's three-entry nested storage prepayment.
@@ -4681,14 +5105,16 @@ impl<'a> Checker<'a> {
         };
         let held = self.inspect_value(held)?;
         let SourceType::Aggregate { id } = held.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         };
         let schema = self.module.instances[id as usize].schema();
-        let value = self.module.layouts[schema]
-            .schema
-            .discriminant
-            .clone()
-            .ok_or(SourceCheckError::Type)?;
+        let value = self.module.layouts[schema].schema.discriminant.clone();
+        let value = value.ok_or_else(|| {
+            let message = "`.value` reads the text or number a case is declared as, and not every case here is declared as one";
+            let fix = "take the cases apart with `when`";
+            self.miswritten(SourceCheckError::Type, SourceCheckCode::InvalidCaseValue, message, fix)
+                .at(name.span_id)
+        })?;
         match value {
             Discriminant::Integer(number) => Ok(Value::integer(number, number)),
             Discriminant::Text(text) => {
@@ -4697,7 +5123,8 @@ impl<'a> Checker<'a> {
                     upper: I256::from(255u32),
                 };
                 self.charge(text.len() + 1)?;
-                let length = u32::try_from(text.len()).map_err(|_| SourceCheckError::Budget)?;
+                let length = u32::try_from(text.len())
+                    .map_err(|_| Flaw::unexplained(SourceCheckError::Budget))?;
                 let ty = self.array_type(byte, length)?;
                 self.fresh_value(ty)
             }

@@ -46,7 +46,7 @@ pub(super) enum Site<'a> {
         held: Held,
         base: usize,
         rest: Vec<&'a MatchArm>,
-        subject: Value,
+        subject: aggregates::Subject<'a>,
         snapshot: Option<Box<ValidationState<'a>>>,
     },
 }
@@ -172,11 +172,11 @@ impl<'a> Checker<'a> {
         pending: &mut Vec<EvalTask<'a>>,
     ) -> Result<()> {
         let Expr::Chain(chain) = &expression.value else {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         };
         self.charge(4)?;
         if chain.arms.is_empty() {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         }
         let Some(arm) = chain.arms.get(index) else {
             pending.push(EvalTask::Expression(&chain.otherwise, expected, false));
@@ -193,12 +193,15 @@ impl<'a> Checker<'a> {
     pub(super) fn guarded_arm(
         &mut self,
         arm: &'a MatchArm,
-        subject: Value,
+        subject: aggregates::Subject<'a>,
         expected: Option<SourceType>,
         rest: Option<Vec<&'a MatchArm>>,
         pending: &mut Vec<EvalTask<'a>>,
     ) -> Result<()> {
-        let guard = arm.guard.as_ref().ok_or(SourceCheckError::Malformed)?;
+        let guard = arm
+            .guard
+            .as_ref()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let snapshot = match &rest {
             Some(_) => Some(Box::new(self.validation_state()?)),
             None => None,
@@ -207,7 +210,7 @@ impl<'a> Checker<'a> {
         let base = pending.len();
         // The arm's scope end and its body, in that order beneath the guard.
         if base < 2 || !matches!(pending[base - 2], EvalTask::Scope(..)) {
-            return Err(SourceCheckError::Malformed);
+            return Err(Flaw::unexplained(SourceCheckError::Malformed));
         }
         let site = Site::Guard {
             condition: &guard.condition,
@@ -226,13 +229,13 @@ impl<'a> Checker<'a> {
     pub(super) fn candidate_tasks(
         &mut self,
         mut candidates: Vec<&'a MatchArm>,
-        subject: Value,
+        subject: aggregates::Subject<'a>,
         expected: Option<SourceType>,
         pending: &mut Vec<EvalTask<'a>>,
     ) -> Result<()> {
         self.charge(candidates.len())?;
         if candidates.is_empty() {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         }
         let first = candidates.remove(0);
         if first.guard.is_some() {
@@ -251,10 +254,9 @@ impl<'a> Checker<'a> {
         self.condition_syntax(condition)?;
         let (connective, found) = terms(condition).ok_or_else(|| {
             self.explain(
-                SourceCheckError::Unsupported,
+                SourceCheckError::Unsupported, SourceCheckCode::NotACondition,
                 "a condition combines comparisons and `is` tests with either `and` or `or`, not both"
-                    .to_owned(),
-            )
+                    .to_owned(), explain::Support::Fix("put one of the conditions in a `when` inside the other".to_owned()))
         })?;
         self.charge(found.len())?;
         let mut hidden = Vec::new();
@@ -263,7 +265,7 @@ impl<'a> Checker<'a> {
                 continue;
             };
             let MatchPattern::Variant(pattern) = &test.pattern.value else {
-                return Err(SourceCheckError::Unsupported);
+                return Err(Flaw::unexplained(SourceCheckError::Unsupported));
             };
             let named = pattern
                 .fields
@@ -271,10 +273,9 @@ impl<'a> Checker<'a> {
                 .is_some_and(|fields| !fields.binders.value.is_empty());
             if named && (*negated || (connective == Connective::Or && found.len() > 1)) {
                 return Err(self.explain(
-                    SourceCheckError::Unsupported,
+                    SourceCheckError::Unsupported, SourceCheckCode::NotACondition,
                     "an `is` test that names binders must be required by the condition: it may be joined with `and`, not `or`, and not negated"
-                        .to_owned(),
-                ));
+                        .to_owned(), explain::Support::Fix("join it with `and`, and do not negate it".to_owned())));
             }
             if let Some(fields) = &pattern.fields {
                 for binder in &fields.binders.value {
@@ -323,8 +324,12 @@ impl<'a> Checker<'a> {
                 if detached {
                     return Err(self.explain(
                         SourceCheckError::Unsupported,
+                        SourceCheckCode::UnsupportedGuard,
                         "a guard that tests a variant is only supported on the arm that runs"
                             .to_owned(),
+                        explain::Support::Fix(
+                            "test the variant in a `when` inside the arm".to_owned(),
+                        ),
                     ));
                 }
                 let place = assign::split_place(&test.subject).is_some();
@@ -359,7 +364,7 @@ impl<'a> Checker<'a> {
         values: &mut Vec<Value>,
     ) -> Result<bool> {
         let relation = leaf.relation;
-        let compared = self.take_compared(relation, values)?;
+        let compared = self.take_compared(leaf, values)?;
         let holds = compared.possible(relation);
         let fails = compared.possible(relation.negate());
         if detached {
@@ -412,12 +417,14 @@ impl<'a> Checker<'a> {
         values: &mut Vec<Value>,
     ) -> Result<bool> {
         let MatchPattern::Variant(pattern) = &test.pattern.value else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         };
         let subject = if place {
             self.project_place(&test.subject)?
         } else {
-            values.pop().ok_or(SourceCheckError::Malformed)?
+            values
+                .pop()
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?
         };
         let subject = self.inspect_value(subject)?;
         let variants = match subject.sum {
@@ -425,7 +432,9 @@ impl<'a> Checker<'a> {
             None => vec![subject.ty],
         };
         let SourceType::Aggregate { .. } = subject.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(self
+                .no_cases(SourceCheckError::Type, subject)
+                .at(test.subject.span_id));
         };
         let case = self.pattern_case(pattern, &variants, subject.sum)?;
         let matched = case == subject.ty;
@@ -438,7 +447,7 @@ impl<'a> Checker<'a> {
                     && linear
                     && let Some(index) = self.local_position(name)?
                 {
-                    self.proof.names[index].1.available = false;
+                    self.mark_moved(index, None);
                 }
             }
         } else if !place && let Some(owner) = subject.owner {
@@ -474,7 +483,7 @@ impl<'a> Checker<'a> {
             Site::Chain { expression, index } => {
                 if truth {
                     let Expr::Chain(chain) = &expression.value else {
-                        return Err(SourceCheckError::Malformed);
+                        return Err(Flaw::unexplained(SourceCheckError::Malformed));
                     };
                     pending.push(EvalTask::Expression(
                         &chain.arms[index].value.value,
@@ -494,7 +503,8 @@ impl<'a> Checker<'a> {
                 snapshot,
             } => {
                 if !truth {
-                    let snapshot = snapshot.ok_or(SourceCheckError::Malformed)?;
+                    let snapshot =
+                        snapshot.ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                     self.still_held(
                         &held,
                         "a guard that fails leaves its value to the next arm, so it may not consume one",

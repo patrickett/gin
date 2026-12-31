@@ -1,5 +1,8 @@
 //! A copy of what a borrow refers to needs no `deref`: the type of what receives it decides.
 //! `deref` claims memory hands over what it holds, which only an `#unchecked` function may.
+#[path = "support/said.rs"]
+mod said;
+use said::words;
 use typecheck::{
     CheckedSourceModule, Limits, SourceCheckError, SourceCheckFailure, check_module,
     check_module_diagnostic,
@@ -83,7 +86,7 @@ fn deref_outside_an_unchecked_function_is_refused() {
     ] {
         let failure = diagnose(&source);
         assert_eq!(failure.error, SourceCheckError::MissingAcceptance);
-        let detail = failure.detail.unwrap_or_default();
+        let detail = words(&failure);
         assert!(
             detail.contains("a copy needs no `deref`")
                 && detail.contains("function marked `#unchecked`"),

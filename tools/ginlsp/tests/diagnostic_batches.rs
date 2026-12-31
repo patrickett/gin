@@ -10,7 +10,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 fn flaw(file: &str, source: &Arc<str>, span: Span) -> Flaw {
-    let diagnostic = Diagnostic::new(LexCode::UnclosedString, "unclosed string").at_span(span);
+    let diagnostic = Diagnostic::new(
+        LexCode::UnclosedString,
+        "unclosed string",
+        diagnostic::Support::Missing,
+    )
+    .at_span(span);
     from_diagnostic("parse", &diagnostic, file, source, &[])
 }
 

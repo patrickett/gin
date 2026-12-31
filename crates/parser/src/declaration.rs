@@ -530,7 +530,7 @@ impl Cursor<'_, '_> {
             let receiver =
                 list == ParameterList::Declaration && self.current() == Some(Token::SelfInstance);
             if !named && !receiver {
-                return Err(self.error("only named parameters are supported in this source slice"));
+                return Err(self.error("a parameter starts with its name"));
             }
             let receiver = self.current() == Some(Token::SelfInstance);
             let name = if receiver {

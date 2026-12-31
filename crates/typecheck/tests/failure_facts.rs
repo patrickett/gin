@@ -54,7 +54,7 @@ fn the_failing_expression_is_located_exactly_inside_the_construct() {
 fn a_call_argument_that_may_leave_its_domain_is_the_culprit() {
     let text = "g(a in 0 to 3) in 0 to 3: return a\nf(n in 0 to 9) in 0 to 3:\n    k in 0 to 9: n\n    return g(k)\n";
     let failure = fail(text);
-    assert_eq!(culprit_text(text, &failure), "g(k)");
+    assert_eq!(culprit_text(text, &failure), "k");
 }
 
 #[test]
@@ -132,9 +132,11 @@ fn other_notes_and_unlocated_failures_publish_no_facts() {
         parser::parse_strict("Small is in 0 to 255\nSmall has finish(self): return\n").unwrap();
     let module = check_module_diagnostic("facts", &file, &[], Limits::default()).unwrap();
     assert!(module.checked().notes.iter().all(|n| n.facts.is_empty()));
-    // A failure before any expression is visited has no culprit.
-    let failure = fail("Thing has\n    a in 0 to 3\n    a in 0 to 3\n");
-    assert!(failure.culprit.is_none(), "{failure:?}");
+    // A failure before any expression is visited points at the name it is about.
+    let text = "Thing has\n    a in 0 to 3\n    a in 0 to 3\n";
+    let failure = fail(text);
+    assert_eq!(culprit_text(text, &failure), "a");
+    assert!(failure.facts.is_empty(), "{failure:?}");
 }
 
 #[test]

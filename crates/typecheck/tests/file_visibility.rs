@@ -1,3 +1,6 @@
+#[path = "support/said.rs"]
+mod said;
+use said::said;
 use typecheck::{Limits, SourceCheckError, check_module_files_diagnostic};
 
 const SIBLING: &str = "five() in 0 to 16: 5\n";
@@ -24,7 +27,12 @@ fn missing_import(text: &str) {
     let failure = check(&[SIBLING, text]).expect_err("five needs an import");
     assert_eq!(failure.error, SourceCheckError::UnknownName);
     assert_eq!(failure.file, Some(1));
-    assert!(failure.detail.unwrap().contains("app.sibling use five"));
+    assert!(
+        said(&failure)
+            .help
+            .unwrap()
+            .contains("app.sibling use five")
+    );
     check(&[SIBLING, &format!("app.sibling use five\n{text}")]).unwrap();
 }
 
@@ -44,8 +52,8 @@ fn dotted_payload_types_still_require_imports() {
     let failure = check(&[sibling, cases]).unwrap_err();
     assert_eq!(failure.error, SourceCheckError::UnknownName);
     assert!(
-        failure
-            .detail
+        said(&failure)
+            .help
             .unwrap()
             .contains("app.sibling use Collision")
     );
@@ -155,7 +163,7 @@ fn a_name_written_through_another_file_is_refused() {
     let failure = check(&[SIBLING, "", "again() in 0 to 16: app.main.five()\n"]).unwrap_err();
     assert_eq!(failure.error, SourceCheckError::UnknownName);
     assert_eq!(failure.file, Some(2));
-    assert!(failure.detail.unwrap().contains("app.main.five"));
+    assert!(said(&failure).message.contains("app.main.five"));
 }
 
 #[test]
@@ -187,7 +195,7 @@ fn no_name_in_the_module_may_be_a_package_root() {
         let failure = check(&[text]).unwrap_err();
         assert_eq!(failure.error, SourceCheckError::Duplicate, "{text}");
         assert!(
-            failure.detail.unwrap().contains(&format!("`{root}`")),
+            said(&failure).message.contains(&format!("`{root}`")),
             "{text}"
         );
         let loose = parser::parse_strict_file(text, 0).unwrap();

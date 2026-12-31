@@ -42,7 +42,7 @@ fn a_check_flaw_is_reported_at_the_culprit_with_facts_and_clears_when_fixed() {
     let diagnostics = client.diagnostics(&uri);
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
     let d = &diagnostics[0];
-    assert_eq!(d["code"], "source-check-type");
+    assert_eq!(d["code"], "number-out-of-range");
     assert_eq!(d["severity"], 1, "error");
     assert_eq!(d["source"], "ginlsp");
     // The exact expression `n - 3`, not the whole function.
@@ -61,7 +61,9 @@ fn a_check_flaw_is_reported_at_the_culprit_with_facts_and_clears_when_fixed() {
     assert_eq!(d["data"]["facts"], json!(["0 <= n <= 9"]));
     assert_eq!(d["data"]["construct"]["name"], "bad");
     // The enclosing construct is related information: the whole function.
-    let related = &d["relatedInformation"][0];
+    let shown = d["relatedInformation"].as_array().unwrap();
+    assert_eq!(shown[0]["message"], "the result is declared here");
+    let related = shown.last().unwrap();
     assert_eq!(related["location"]["uri"], uri);
     assert_eq!(
         related["location"]["range"]["start"],
@@ -109,10 +111,7 @@ fn a_syntax_error_is_a_parse_diagnostic_and_the_outline_still_works() {
         "{diagnostics:?}"
     );
     assert!(
-        diagnostics[0]["code"]
-            .as_str()
-            .unwrap()
-            .starts_with("parse-"),
+        diagnostics[0]["code"] == "unexpected-token",
         "{diagnostics:?}"
     );
     // The recovered tree still gives the first function.
@@ -252,7 +251,7 @@ fn a_hole_is_an_information_diagnostic_with_its_expected_type_and_facts() {
     let diagnostics = client.diagnostics(&uri);
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
     let d = &diagnostics[0];
-    assert_eq!(d["code"], "source-check-hole");
+    assert_eq!(d["code"], "hole");
     assert_eq!(d["severity"], 3, "information");
     assert_eq!(
         d["range"],
@@ -484,7 +483,7 @@ fn a_flaw_in_an_imported_module_is_published_for_that_file_and_unsaved_buffers_c
     client.open(&util, broken);
     let on_util = client.diagnostics(&util);
     assert_eq!(on_util.len(), 1, "{on_util:?}");
-    assert_eq!(on_util[0]["code"], "source-check-type");
+    assert_eq!(on_util[0]["code"], "number-out-of-range");
     assert!(fs::read_to_string(dir.path().join("util/five.gin")).unwrap() == UTIL);
     // Repairing the buffer clears util; main is checked against the repaired buffer too.
     client.change(&util, 2, UTIL);
@@ -705,7 +704,7 @@ fn a_redundant_return_is_a_warning_on_the_keyword_with_quick_fixes_that_omit_it(
     let diagnostics = client.diagnostics(&uri);
     assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
     let d = &diagnostics[0];
-    assert_eq!(d["code"], "source-check-redundant-return");
+    assert_eq!(d["code"], "redundant-return");
     assert_eq!(d["severity"], 2, "warning");
     assert_eq!(
         d["range"],

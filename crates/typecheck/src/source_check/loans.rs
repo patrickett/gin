@@ -21,6 +21,7 @@
 //! and a record given a new owner, copied to be written or forgotten by a loop, stays lent with
 //! the record it was (`carry_loans`).
 use super::*;
+use state::Part;
 
 /// What a loan was taken on, which decides whether a returned handle may leave the function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,8 +112,8 @@ pub(super) struct LoanRef {
 /// The live loans on one owner, by kind.
 #[derive(Default)]
 struct Held {
-    shared: Option<String>,
-    exclusive: Option<String>,
+    shared: Option<(String, LoanRef)>,
+    exclusive: Option<(String, LoanRef)>,
 }
 
 impl<'a> Checker<'a> {
@@ -128,16 +129,15 @@ impl<'a> Checker<'a> {
     /// address that is still held must be proved to lie wholly before or after it, unless both
     /// only read. `memory` is `None` when the ends of the new view could not be worked out.
     /// Whether `left operator right` is proved. Only running out of budget is an error: any
-    /// other failure is a claim not shown, and leaves nothing behind for the message.
+    /// other failure is a claim not shown.
     fn proved(&mut self, operator: BinaryOperator, left: Value, right: Value) -> Result<bool> {
-        let culprit = self.culprit;
         match self.compare(operator, left, right) {
             Ok(()) => Ok(true),
-            Err(SourceCheckError::Budget) => Err(SourceCheckError::Budget),
-            Err(_) => {
-                self.culprit = culprit;
-                Ok(false)
-            }
+            Err(Flaw {
+                kind: SourceCheckError::Budget,
+                ..
+            }) => Err(Flaw::unexplained(SourceCheckError::Budget)),
+            Err(_) => Ok(false),
         }
     }
 
@@ -207,7 +207,14 @@ impl<'a> Checker<'a> {
                 let source = self.text_of(expression.span_id).unwrap_or_default();
                 let detail =
                     format!("`{source}` is already borrowed `mut`; a second borrow would overlap");
-                return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+                return Err(self.explain(
+                    SourceCheckError::BorrowConflict,
+                    SourceCheckCode::BorrowConflict,
+                    detail,
+                    explain::Support::Fix(
+                        "use the first borrow for the last time before this".to_owned(),
+                    ),
+                ));
             }
             self.proof.reborrows.push(reborrow);
         }
@@ -295,7 +302,12 @@ impl<'a> Checker<'a> {
                         let detail = format!(
                             "`{name}` is lent to this call while another argument holds a borrow of it"
                         );
-                        return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+                        return Err(self.explain(
+                            SourceCheckError::BorrowConflict,
+                            SourceCheckCode::BorrowConflict,
+                            detail,
+                            explain::Support::Fix("make two calls, one after the other".to_owned()),
+                        ));
                     }
                 }
             }
@@ -332,8 +344,10 @@ impl<'a> Checker<'a> {
                     _ => false,
                 };
                 if !apart {
-                    let detail = "cannot prove this view and another view that is still held are apart: one must end at or before the address the other starts at, unless both are `ref`".to_owned();
-                    return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+                    let detail =
+                        "cannot prove this view and another view that is still held are apart"
+                            .to_owned();
+                    return Err(self.explain(SourceCheckError::BorrowConflict, SourceCheckCode::BorrowConflict, detail, explain::Support::Fix("show that one ends at or before the address the other starts at, or make both `ref`".to_owned())));
                 }
             }
         }
@@ -375,9 +389,9 @@ impl<'a> Checker<'a> {
                 }
             }
             if loan.exclusive {
-                held.exclusive = Some(loan.source);
+                held.exclusive = Some((loan.source, target));
             } else {
-                held.shared = Some(loan.source);
+                held.shared = Some((loan.source, target));
             }
         }
         Ok(held)
@@ -398,9 +412,9 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         let held = self.held_at(owner, path)?;
-        if let Some(source) = held.exclusive {
+        if let Some((source, loan)) = held.exclusive {
             let detail = format!("`{source}` is read while a `mut` borrow of it is still held");
-            return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+            return Err(self.while_lent(detail, loan));
         }
         Ok(())
     }
@@ -414,9 +428,9 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         let held = self.held_at(owner, &[])?;
-        if held.exclusive.is_some() || held.shared.is_some() {
+        if let Some((_, loan)) = held.exclusive.or(held.shared) {
             let detail = format!("`{name}` cannot be moved or ended while it is borrowed");
-            return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+            return Err(self.while_lent(detail, loan));
         }
         Ok(())
     }
@@ -433,7 +447,12 @@ impl<'a> Checker<'a> {
             // A reborrow through a handle: a shared handle cannot be lent out exclusively.
             if exclusive && self.loan_of(handle).is_some_and(|loan| !loan.exclusive) {
                 let detail = format!("`{name}` is a shared borrow and cannot be lent `mut`");
-                return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+                return Err(self.explain(
+                    SourceCheckError::BorrowConflict,
+                    SourceCheckCode::NotMutable,
+                    detail,
+                    explain::Support::Fix("borrow it as `mut`".to_owned()),
+                ));
             }
             return Ok(());
         }
@@ -444,15 +463,13 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         let held = self.held_at(owner, path)?;
-        if held.exclusive.is_some() {
-            let detail =
-                format!("`{name}` is already borrowed `mut`; a second borrow would overlap");
-            return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+        if let Some((_, loan)) = held.exclusive {
+            let detail = format!("`{name}` is already borrowed `mut`");
+            return Err(self.while_lent(detail, loan));
         }
-        if exclusive && held.shared.is_some() {
-            let detail =
-                format!("`{name}` is borrowed by a live `ref`; a `mut` borrow would overlap");
-            return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+        if let Some((_, loan)) = held.shared.filter(|_| exclusive) {
+            let detail = format!("`{name}` is borrowed `ref`, so it cannot be lent `mut` yet");
+            return Err(self.while_lent(detail, loan));
         }
         Ok(())
     }
@@ -465,7 +482,12 @@ impl<'a> Checker<'a> {
         if let Some(handle) = value.borrow {
             if self.loan_of(handle).is_some_and(|loan| !loan.exclusive) {
                 let detail = format!("`{root}` is a `ref` borrow and cannot be written through");
-                return Err(self.explain(SourceCheckError::Immutable, detail));
+                return Err(self.explain(
+                    SourceCheckError::Immutable,
+                    SourceCheckCode::NotMutable,
+                    detail,
+                    explain::Support::Fix("borrow it as `mut` to change it".to_owned()),
+                ));
             }
             return Ok(());
         }
@@ -478,7 +500,12 @@ impl<'a> Checker<'a> {
         let held = self.held_at(owner, path)?;
         if held.exclusive.is_some() || held.shared.is_some() {
             let detail = format!("`{root}` is changed while a borrow of it is still held");
-            return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+            return Err(self.explain(
+                SourceCheckError::BorrowConflict,
+                SourceCheckCode::BorrowConflict,
+                detail,
+                explain::Support::Fix("change it after the last use of the borrow".to_owned()),
+            ));
         }
         Ok(())
     }
@@ -520,12 +547,22 @@ impl<'a> Checker<'a> {
             }) {
                 let detail =
                     format!("`{root}.{name}` sets the length of an array and cannot be assigned");
-                return Err(self.explain(SourceCheckError::Immutable, detail));
+                return Err(self.explain(
+                    SourceCheckError::Immutable,
+                    SourceCheckCode::NotMutable,
+                    detail,
+                    explain::Support::Fix("make a new value with the other length".to_owned()),
+                ));
             }
             if field.borrow == Some(BorrowKind::Shared) {
                 let detail =
                     format!("`{root}.{name}` is a `ref` borrow and cannot be written through");
-                return Err(self.explain(SourceCheckError::Immutable, detail));
+                return Err(self.explain(
+                    SourceCheckError::Immutable,
+                    SourceCheckCode::NotMutable,
+                    detail,
+                    explain::Support::Fix("borrow it as `mut` to change it".to_owned()),
+                ));
             }
             ty = field.ty;
         }
@@ -539,20 +576,39 @@ impl<'a> Checker<'a> {
         expression: &'a Expression,
         exclusive: bool,
     ) -> Result<Value> {
-        if let Expr::Select(select) = &expression.value
-            && select.length.is_some()
-        {
-            return self.slice_handle(select, exclusive);
+        Ok(self.lend_place(expression, exclusive)?.0)
+    }
+
+    /// `borrow_handle`, with the part of the root array that was lent, `None` for all of it.
+    pub(super) fn lend_place(
+        &mut self,
+        expression: &'a Expression,
+        exclusive: bool,
+    ) -> Result<(Value, Option<Part>)> {
+        match &expression.value {
+            Expr::Select(select) if select.length.is_some() => {
+                let (value, part) = self.slice_handle(select, exclusive)?;
+                Ok((value, Some(part)))
+            }
+            Expr::Select(select) => self.element_handle(expression, select, exclusive),
+            _ => Ok((self.named_handle(expression, exclusive)?, None)),
         }
-        if let Expr::Select(select) = &expression.value {
-            return self.element_handle(expression, select, exclusive);
-        }
+    }
+
+    fn named_handle(&mut self, expression: &'a Expression, exclusive: bool) -> Result<Value> {
         let mut root = expression;
         while let Expr::Member { base, .. } = &root.value {
             root = base;
         }
         let Expr::Name(name) = &root.value else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self
+                .miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::NotAPlace,
+                    "only something with a name is lent",
+                    "bind the value to a name first",
+                )
+                .at(expression.span_id));
         };
         let name: &str = name;
         if self.is_static(expression)? {
@@ -560,7 +616,7 @@ impl<'a> Checker<'a> {
         }
         let index = self
             .local_position(name)?
-            .ok_or(SourceCheckError::UnknownName)?;
+            .ok_or_else(|| self.unknown(name).at(expression.span_id))?;
         // Conflicts first (`borrow_place` also refuses `mut` of a shared place).
         let lent = self.borrow_place(expression, exclusive)?;
         let before = self.proof.names[index].1;
@@ -599,7 +655,9 @@ impl<'a> Checker<'a> {
             }
         }
         let root_value = self.proof.names[index].1;
-        let owner = root_value.owner.ok_or(SourceCheckError::Type)?;
+        let owner = root_value
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         let value = if std::ptr::eq(root, expression) {
             root_value
         } else {
@@ -668,7 +726,14 @@ impl<'a> Checker<'a> {
                     "the returned value borrows local `{}`, which does not outlive it",
                     loan.source
                 );
-                return Err(self.explain(SourceCheckError::BorrowEscape, detail));
+                return Err(self.explain(
+                    SourceCheckError::BorrowEscape,
+                    SourceCheckCode::BorrowEscape,
+                    detail,
+                    explain::Support::Fix(
+                        "return the value itself, or borrow from a parameter".to_owned(),
+                    ),
+                ));
             }
             // A loan on a `ref`/`mut` parameter is legal to return: callers keep the argument
             // it came from borrowed while the result is live.
@@ -689,10 +754,11 @@ impl<'a> Checker<'a> {
         if handles.is_empty() {
             return Ok(());
         }
-        let (root, _) = assign::split_place(place).ok_or(SourceCheckError::Malformed)?;
+        let (root, _) = assign::split_place(place)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let target = self
             .local_position(root)?
-            .ok_or(SourceCheckError::UnknownName)?;
+            .ok_or_else(|| self.unknown(root))?;
         let parameters = self.proof.parameter_passing.len();
         for handle in handles {
             let Some(loan) = self.loan_of(handle).cloned() else {
@@ -703,7 +769,12 @@ impl<'a> Checker<'a> {
                     "storing a borrow of `{}` in `{root}` would keep it borrowed after `{}` ends",
                     loan.source, loan.source
                 );
-                return Err(self.explain(SourceCheckError::BorrowEscape, detail));
+                return Err(self.explain(
+                    SourceCheckError::BorrowEscape,
+                    SourceCheckCode::BorrowEscape,
+                    detail,
+                    explain::Support::Fix(format!("bind `{}` before `{root}`", loan.source)),
+                ));
             }
         }
         Ok(())
@@ -717,9 +788,15 @@ impl<'a> Checker<'a> {
             ..value
         };
         match value.owner {
-            Some(owner) if !self.proof.owners[owner].unrestricted => {
-                Err(SourceCheckError::MoveOutOfBorrow)
-            }
+            Some(owner) if !self.proof.owners[owner].unrestricted => Err(self.explain(
+                SourceCheckError::MoveOutOfBorrow,
+                SourceCheckCode::MoveOutOfBorrow,
+                format!(
+                    "this is only borrowed, and {} is linear, so it cannot be moved or copied out",
+                    self.type_phrase(value.ty)
+                ),
+                explain::Support::Fix("move or end it through its owner".to_owned()),
+            )),
             _ => Ok(copy),
         }
     }
@@ -760,14 +837,26 @@ impl<'a> Checker<'a> {
         }
         let source = self.quoted(written);
         if exclusive && extents::is_text(written) {
-            let detail = "a text literal is a value, not a place, so there is nothing to lend `mut`: bind it to a name first".to_owned();
-            return Err(self.explain(SourceCheckError::Type, detail));
+            let detail =
+                "a text literal is a value, not a place, so there is nothing to lend `mut`"
+                    .to_owned();
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::NotAPlace,
+                detail,
+                explain::Support::Fix("bind it to a name first".to_owned()),
+            ));
         }
         if exclusive {
             let detail = format!(
-                "`{source}` is known while compiling and never changes, so it cannot be lent `mut`: bind it to a name with `:` first"
+                "`{source}` is known while compiling and never changes, so it cannot be lent `mut`"
             );
-            return Err(self.explain(SourceCheckError::Immutable, detail));
+            return Err(self.explain(
+                SourceCheckError::Immutable,
+                SourceCheckCode::NotMutable,
+                detail,
+                explain::Support::Fix("bind it to a name with `:` first".to_owned()),
+            ));
         }
         let array = match written.value {
             _ if extents::is_text(written) => {
@@ -776,7 +865,9 @@ impl<'a> Checker<'a> {
             }
             _ => self.bare_value(written, None)?,
         };
-        let owner = array.owner.ok_or(SourceCheckError::Type)?;
+        let owner = array
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         self.charge(1)?;
         self.proof.loaned = true;
         let index = self.proof.owners[owner].lent.len() as u32;
@@ -810,24 +901,29 @@ impl<'a> Checker<'a> {
             Expr::Name(name) => {
                 let index = self
                     .local_position(name)?
-                    .ok_or(SourceCheckError::UnknownName)?;
+                    .ok_or_else(|| self.unknown(name).at(expression.span_id))?;
                 let value = self.proof.names[index].1;
                 let Some(handle) = value.borrow else {
                     return self.field_loan(expression, exclusive);
                 };
                 if !value.available {
-                    return Err(SourceCheckError::UseAfterMove);
+                    return Err(self.already_moved(name));
                 }
                 let held = self.loan_of(handle).is_some_and(|loan| loan.exclusive);
                 if exclusive && !held {
                     let detail =
                         format!("`{name}` is a shared borrow; a {kind} field needs a `mut` one");
-                    return Err(self.explain(SourceCheckError::Type, detail));
+                    return Err(self.explain(
+                        SourceCheckError::Type,
+                        SourceCheckCode::NotMutable,
+                        detail,
+                        explain::Support::Fix("borrow it as `mut`".to_owned()),
+                    ));
                 }
                 self.reborrow_guard(expression, handle, exclusive, None)?;
                 if held {
                     // An exclusive handle moves; it is not copied.
-                    self.proof.names[index].1.available = false;
+                    self.mark_moved(index, None);
                     if !exclusive {
                         self.downgrade(handle);
                     }
@@ -837,7 +933,12 @@ impl<'a> Checker<'a> {
             Expr::Member { .. } | Expr::Select(_) => self.field_loan(expression, exclusive),
             _ => {
                 let detail = format!("a {kind} field holds a borrow, not a value");
-                Err(self.explain(SourceCheckError::Type, detail))
+                Err(self.explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::NotAPlace,
+                    detail,
+                    explain::Support::Fix("give it a place to borrow".to_owned()),
+                ))
             }
         }
     }
@@ -847,11 +948,20 @@ impl<'a> Checker<'a> {
             self.lent_writable(expression)?;
             self.lendable_mut(expression)?;
         }
-        self.proof.lent_part = None;
-        let value = self.borrow_handle(expression, exclusive)?;
-        let part = self.proof.lent_part.take();
+        let (value, part) = self.lend_place(expression, exclusive)?;
         // A bare number has no owner to lend.
-        let handle = value.borrow.ok_or(SourceCheckError::Unsupported)?;
+        let handle = value.borrow.ok_or_else(|| {
+            self.miswritten(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::NotAPlace,
+                format!(
+                    "{} has no place of its own to lend",
+                    self.type_phrase(value.ty)
+                ),
+                "take it by value, without `ref` or `mut`",
+            )
+            .at(expression.span_id)
+        })?;
         self.reborrow_guard(expression, handle, exclusive, part)?;
         Ok(value)
     }
@@ -889,16 +999,16 @@ impl<'a> Checker<'a> {
             // TODO(loans-across-loop): keep the loans an array or a union holds across a loop as a
             // record's are kept, instead of refusing them as unsupported.
             let SourceType::Aggregate { id } = next.ty else {
-                return Err(SourceCheckError::Unsupported);
+                return Err(Flaw::unexplained(SourceCheckError::Unsupported));
             };
             if record.active.is_some() || !record.owed.moved.is_empty() {
-                return Err(SourceCheckError::Unsupported);
+                return Err(Flaw::unexplained(SourceCheckError::Unsupported));
             }
             self.materialize_children(next)?;
             let declared = self.instance_fields(id)?;
             let mut children = self.proof.owners[owner].children.clone();
             if declared.len() != children.len() {
-                return Err(SourceCheckError::Unsupported);
+                return Err(Flaw::unexplained(SourceCheckError::Unsupported));
             }
             self.charge(children.len())?;
             for (child, ty) in children.iter_mut().zip(declared) {
@@ -986,10 +1096,17 @@ impl<'a> Checker<'a> {
                 });
                 if !covered {
                     let detail = format!(
-                        "a pass of this loop leaves `{name}` holding a borrow of `{}` that it did not hold when the pass began, which the code after the loop would not see: a local declared before a loop must hold the same borrows after every pass",
+                        "a pass of this loop leaves `{name}` holding a borrow of `{}` that it did not hold when the pass began, which the code after the loop would not see",
                         loan.source
                     );
-                    return Err(self.explain(SourceCheckError::BorrowConflict, detail));
+                    return Err(self.explain(
+                        SourceCheckError::BorrowConflict,
+                        SourceCheckCode::BorrowConflict,
+                        detail,
+                        explain::Support::Fix(
+                            "take the borrow in a local declared inside the loop".to_owned(),
+                        ),
+                    ));
                 }
             }
         }
@@ -1009,7 +1126,8 @@ impl<'a> Checker<'a> {
         for index in 0..count {
             let held = LoanRef {
                 owner: from,
-                index: u32::try_from(index).map_err(|_| SourceCheckError::Budget)?,
+                index: u32::try_from(index)
+                    .map_err(|_| Flaw::unexplained(SourceCheckError::Budget))?,
             };
             if !now.loan(held) {
                 continue;
@@ -1022,7 +1140,8 @@ impl<'a> Checker<'a> {
             lent.push(loan);
             let carried = LoanRef {
                 owner: to,
-                index: u32::try_from(lent.len() - 1).map_err(|_| SourceCheckError::Budget)?,
+                index: u32::try_from(lent.len() - 1)
+                    .map_err(|_| Flaw::unexplained(SourceCheckError::Budget))?,
             };
             self.proof.owners[from].lent[index].tied.push(carried);
         }

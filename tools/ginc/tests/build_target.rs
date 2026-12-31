@@ -43,8 +43,8 @@ fn core_reads_the_target_ginc_compiles_for() {
     assert!(!unknown.status.success());
     let messages = messages(&unknown);
     assert!(
-        messages
-            .contains("`register_bits` has no number while compiling: `bits()` reached a `#todo`"),
+        messages.contains("`register_bits` has no number while compiling\n")
+            && messages.contains("^ `bits()` reached a `#todo`\n"),
         "{messages}"
     );
 }

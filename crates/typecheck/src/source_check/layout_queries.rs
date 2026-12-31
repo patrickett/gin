@@ -128,7 +128,7 @@ fn placed_members<T: Types>(
 }
 
 impl Types for Checker<'_> {
-    type Stop = SourceCheckError;
+    type Stop = Flaw;
 
     fn visit(&mut self) -> Result<()> {
         self.charge(4)
@@ -304,7 +304,12 @@ impl Checker<'_> {
         }
         let Some((size, aligned)) = self.layout_of(ty)? else {
             let detail = "the layout of this kind of type is not defined yet".to_owned();
-            return Err(self.explain(SourceCheckError::Unsupported, detail));
+            return Err(self.explain(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::NotSupported,
+                detail,
+                explain::Support::Here("it has no size or alignment yet".to_owned()),
+            ));
         };
         let number = if alignment { aligned } else { size };
         Ok(Value::integer(number, number))

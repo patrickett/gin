@@ -185,9 +185,8 @@ start() in 0 to 255: seven() % 256
     assert!(!output.status.success());
     let messages = String::from_utf8_lossy(&output.stderr);
     assert!(
-        messages.contains(
-            "the code of `seven` is not known while compiling: `words('other')` reached a `#todo`"
-        ),
+        messages.contains("the code of `seven` is not known while compiling\n")
+            && messages.contains("^ `words('other')` reached a `#todo`\n"),
         "{messages}"
     );
 }
@@ -317,33 +316,30 @@ fn what_the_system_gives_is_not_forged_dropped_or_used_twice() {
     for (source, code) in [
         (
             format!("{file}forge() File: File(number: 1)\n"),
-            "source-check-privacy",
+            "private-name",
         ),
         (
             format!("{file}forge() Process: Process(count: 0, arguments: 0, environment: 0)\n"),
-            "source-check-privacy",
+            "private-name",
         ),
         (
             format!("{memory}forge() Region: Region(address: 4096, length: 8)\n"),
-            "source-check-privacy",
+            "private-name",
         ),
         (
             "core.os.darwin use _exit\nleave(): _exit(0)\n".to_owned(),
-            "source-check-unknown-name",
+            "unknown-name",
         ),
-        (
-            "core.memory use region\n".to_owned(),
-            "source-check-unknown-name",
-        ),
+        ("core.memory use region\n".to_owned(), "unknown-name"),
         (
             format!("{file}lose(file File) in 0 to 1: 0\n"),
-            "source-check-unconsumed",
+            "unconsumed",
         ),
         (
             format!(
                 "{file}again(file File) in 0 to 1:\n    first: file.close\n    second: file.close\n    0\n"
             ),
-            "source-check-use-after-move",
+            "use-after-move",
         ),
     ] {
         let directory = tempfile::tempdir().unwrap();
@@ -404,10 +400,7 @@ start(process Process):
     assert_eq!(output.stdout, b"ABCD");
 
     let number = echo(8).replace("read(input, buffer, 8)", "read(input, 4096, 8)");
-    for (main, refusal) in [
-        (echo(9), "source-check-unproved"),
-        (number, "source-check-type"),
-    ] {
+    for (main, refusal) in [(echo(9), "claim-not-shown"), (number, "type-mismatch")] {
         let directory = tempfile::tempdir().unwrap();
         let output = compile(directory.path(), &main);
         assert!(!output.status.success(), "{main}");
@@ -443,7 +436,7 @@ start(process Process):
     let output = compile(directory.path(), dropped);
     assert!(!output.status.success());
     let messages = String::from_utf8_lossy(&output.stderr);
-    assert!(messages.contains("source-check-unconsumed"), "{messages}");
+    assert!(messages.contains("unconsumed"), "{messages}");
 }
 
 /// Code takes an array of any length as its address: the length is known to the checker alone, and
@@ -482,7 +475,7 @@ start(process Process):
     let output = compile(directory.path(), &past);
     assert!(!output.status.success());
     let messages = String::from_utf8_lossy(&output.stderr);
-    assert!(messages.contains("source-check-unproved"), "{messages}");
+    assert!(messages.contains("claim-not-shown"), "{messages}");
 }
 
 /// Machine code written with each register as a linear value whose type says which one it is: the
@@ -535,14 +528,11 @@ fn registers_are_linear_values_while_code_is_worked_out() {
     assert_eq!(Command::new(&program).status().unwrap().code(), Some(9));
     let call = "quit_call(words, 2, status, number)";
     for (instead, code) in [
-        ("quit_call(words, 2, number, status)", "source-check-type"),
-        (
-            "words.[2] :: supervisor_call(0x80)",
-            "source-check-unconsumed",
-        ),
+        ("quit_call(words, 2, number, status)", "type-mismatch"),
+        ("words.[2] :: supervisor_call(0x80)", "unconsumed"),
         (
             "quit_call(words, 2, status, number)\n    quit_call(words, 2, status, number)",
-            "source-check-use-after-move",
+            "use-after-move",
         ),
     ] {
         let source = REGISTERS.replace(call, instead);
@@ -648,50 +638,46 @@ fn a_routine_never_misuses_a_register() {
     let back = "    return_to_caller(code, sum)";
     for (from, to, code) in [
         // Every register is used up, once, and the code is finished once.
-        ("    discard(code, third)\n", "", "source-check-unconsumed"),
+        ("    discard(code, third)\n", "", "unconsumed"),
         (
             "add(code, product, third)",
             "add(code, first, third)",
-            "source-check-use-after-move",
+            "use-after-move",
         ),
         (
             "add(code, product, third)",
             "add(code, product, first)",
-            "source-check-use-after-move",
+            "use-after-move",
         ),
         (
             back,
             "    done: return_to_caller(code, sum)\n    late: load(code, 1)\n    done",
-            "source-check-use-after-move",
+            "use-after-move",
         ),
-        (back, "    sum", "source-check-type"),
+        (back, "    sum", "type-mismatch"),
         // Nothing but the assembler makes a register or a routine.
         (
             back,
             "    return_to_caller(code, Held(number: 0, written: 0, words: 0))",
-            "source-check-privacy",
+            "private-name",
         ),
-        (
-            back,
-            "    Routine(words: 1, count: 1)",
-            "source-check-privacy",
-        ),
+        (back, "    Routine(words: 1, count: 1)", "private-name"),
         // The type is the routine's, and a `Key` is not its number.
-        ("Routine(Three)", "Routine(One)", "source-check-type"),
+        ("Routine(Three)", "Routine(One)", "type-mismatch"),
         (
             "_weigh(number, times, more)",
             "_weigh(number, times)",
-            "source-check-type",
+            "wrong-argument-count",
         ),
         (
             "close(weigh(key, 7, 3))",
             "_weigh(key, 7, 3)",
-            "source-check-type",
+            "type-mismatch",
         ),
         (
             "_weigh: ",
             "raw() (Word) Word: [0xD65F03C0 as Word; 1] as (Word) Word\n\n_weigh: ",
-            "source-check-missing-acceptance",
+            "needs-unchecked",
         ),
     ] {
         refused(&ROUTINE.replacen(from, to, 1), code);

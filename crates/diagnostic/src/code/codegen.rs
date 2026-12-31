@@ -1,37 +1,12 @@
-use crate::code::traits::CodeDisplay;
-use crate::code::{Code, Prefix};
+use super::traits::codes;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
-#[error("{}", CodeDisplay(self))]
-pub enum CodegenCode {
-    Internal,
-    InvalidStackStorage,
-}
-
-impl Prefix for CodegenCode {
-    fn prefix(&self) -> &'static str {
-        match self {
-            _ => "codegen",
-        }
-    }
-}
-
-impl Code for CodegenCode {
-    fn name(&self) -> &'static str {
-        match self {
-            Self::Internal => "internal",
-            Self::InvalidStackStorage => "invalid-stack-storage",
-        }
-    }
-}
-
-impl CodegenCode {
-    #[must_use]
-    pub fn slug(self) -> String {
-        self.to_string()
-    }
-
-    pub fn all() -> impl Iterator<Item = Self> {
-        [Self::Internal, Self::InvalidStackStorage].into_iter()
+codes! {
+    CodegenCode {
+        Flaw Internal "compiler-bug"
+            "the compiler failed on a program it had accepted"
+            "This is a mistake in the compiler, not in your program. Please report it with the program that shows it.";
+        Flaw InvalidStackStorage "stack-too-large"
+            "a function keeps more on the stack than it can hold"
+            "Use a smaller array, or memory asked for while the program runs.";
     }
 }

@@ -31,7 +31,7 @@ fn checking_a_hole_succeeds_with_a_warning() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(text.contains("source-check-hole"), "{text}");
+    assert!(text.contains("hole"), "{text}");
 }
 
 #[test]

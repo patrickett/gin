@@ -182,7 +182,9 @@ impl<'a> Checker<'a> {
             return Ok(result);
         }
         let mut result = self.ensure_identity(result)?;
-        let identity = result.identity.ok_or(SourceCheckError::Type)?;
+        let identity = result
+            .identity
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         self.charge(1)?;
         self.proof.definitions.push(Definition {
             result: identity,
@@ -279,7 +281,9 @@ impl<'a> Checker<'a> {
                 if let Some(lower) = lower.to_i128() {
                     rows.push(row(
                         &[(index, -1)],
-                        lower.checked_neg().ok_or(SourceCheckError::Overflow)?,
+                        lower
+                            .checked_neg()
+                            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?,
                     ));
                 }
             }
@@ -292,7 +296,9 @@ impl<'a> Checker<'a> {
                 // A product of two numbers gives elimination no row; it is remembered so the same
                 // product is the same number. A constant factor is linear: result - c * left = 0.
                 if let Operand::Constant(c) = d.right {
-                    let negated = c.checked_neg().ok_or(SourceCheckError::Overflow)?;
+                    let negated = c
+                        .checked_neg()
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
                     rows.push(row(&[(result, 1), (left, negated)], 0));
                     rows.push(row(&[(result, -1), (left, c)], 0));
                 }
@@ -311,17 +317,19 @@ impl<'a> Checker<'a> {
                     rows.push(row(&[(result, 1), (left, 1)], c));
                     rows.push(row(
                         &[(result, -1), (left, -1)],
-                        c.checked_neg().ok_or(SourceCheckError::Overflow)?,
+                        c.checked_neg()
+                            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?,
                     ));
                 }
                 Operand::Constant(c) => {
                     let c = if d.subtract { c.checked_neg() } else { Some(c) }
-                        .ok_or(SourceCheckError::Overflow)?;
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
                     // result - left = c
                     rows.push(row(&[(result, 1), (left, -1)], c));
                     rows.push(row(
                         &[(result, -1), (left, 1)],
-                        c.checked_neg().ok_or(SourceCheckError::Overflow)?,
+                        c.checked_neg()
+                            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?,
                     ));
                 }
             }
@@ -339,7 +347,7 @@ impl<'a> Checker<'a> {
                     index,
                     coefficient
                         .checked_neg()
-                        .ok_or(SourceCheckError::Overflow)?,
+                        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?,
                 ));
             }
             if entries.len() != sum.terms.len() + 1 {
@@ -350,13 +358,13 @@ impl<'a> Checker<'a> {
                 .iter()
                 .map(|(i, c)| Some((*i, c.checked_neg()?)))
                 .collect::<Option<Vec<_>>>()
-                .ok_or(SourceCheckError::Overflow)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
             rows.push(row(&entries, sum.constant));
             rows.push(row(
                 &negated,
                 sum.constant
                     .checked_neg()
-                    .ok_or(SourceCheckError::Overflow)?,
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?,
             ));
         }
         for (l, operator, r) in self.proof.facts.iter() {
@@ -412,7 +420,7 @@ impl<'a> Checker<'a> {
                 .iter()
                 .enumerate()
                 .min_by_key(|(_, variable)| cost(**variable))
-                .ok_or(SourceCheckError::Malformed)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
             let variable = remaining.swap_remove(position);
             self.charge(rows.len() + 1)?;
             let mut positive = Vec::new();
@@ -570,7 +578,7 @@ impl<'a> Checker<'a> {
         let target = variables
             .iter()
             .position(|v| *v == identity)
-            .ok_or(SourceCheckError::Type)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         Ok(match self.project(rows, target)? {
             Some((Some(lower), Some(upper))) => Some((I256::from(lower), I256::from(upper))),
             _ => None,
@@ -659,7 +667,9 @@ impl<'a> Checker<'a> {
             return self.scalar_facts(value);
         }
         let result = self.ensure_identity(result)?;
-        let identity = result.identity.ok_or(SourceCheckError::Type)?;
+        let identity = result
+            .identity
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         self.proof.definitions.push(Definition {
             result: identity,
             left: first,

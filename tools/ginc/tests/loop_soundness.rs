@@ -25,7 +25,7 @@ fn a_possibly_skipped_loop_does_not_hide_an_invalid_result() {
         let invalid = check(&source);
         assert_eq!(invalid.status.code(), Some(1), "{invalid:?}");
         assert!(
-            String::from_utf8_lossy(&invalid.stdout).contains("source-check-"),
+            String::from_utf8_lossy(&invalid.stdout).contains("number-out-of-range"),
             "{invalid:?}"
         );
         let valid = check(&source.replace("return 1", "return 0"));
@@ -46,7 +46,7 @@ fn a_possibly_skipped_loop_does_not_hide_a_linear_obligation() {
         let invalid = check(&source);
         assert_eq!(invalid.status.code(), Some(1), "{invalid:?}");
         assert!(
-            String::from_utf8_lossy(&invalid.stdout).contains("source-check-unconsumed"),
+            String::from_utf8_lossy(&invalid.stdout).contains("unconsumed"),
             "{invalid:?}"
         );
         let valid = check(&source.replace("\n    return\n", "\n    t is Token()\n    return\n"));

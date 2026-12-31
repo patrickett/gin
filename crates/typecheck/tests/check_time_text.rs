@@ -2,6 +2,9 @@
 //! loop over a text, and `#target`, the target the program is
 //! compiled for. A constant whose value they decide is a number an importer can bound a type
 //! by, and a text an importer's `when` takes one arm for.
+#[path = "support/said.rs"]
+mod said;
+use said::words;
 use typecheck::{
     CheckedSourceBodyKind, CheckedSourceModule, Limits, SourceCheckError, check_module,
     check_module_diagnostic, constant_numbers,
@@ -170,7 +173,7 @@ fn refusal<'a>(client: &'a str, dependencies: &[&CheckedSourceModule]) -> (Strin
     let failure = check_module_diagnostic("case.client", &source, dependencies, Limits::default())
         .expect_err(client);
     let at = failure.culprit.expect("a refusal points at an expression");
-    let detail = failure.detail.expect("a refusal says why");
+    let detail = words(&failure);
     (detail, &client[at.start()..at.end()])
 }
 
@@ -288,27 +291,27 @@ fn a_name_that_is_no_number_says_what_it_is() {
         (
             "double(n in 0 to 9) in 0 to 18: n * 2\nf(n in 0 to double) in 0 to 9: 1\n",
             "double",
-            "`double` is a function, not a number",
+            "`double` is a function, not a number: use a number or a constant",
         ),
         (
             "case.library use mode\nf(n in 0 to mode) in 0 to 9: 1\n",
             "mode",
-            "`mode` is an array, not a number",
+            "`mode` is an array, not a number: use a number or a constant",
         ),
         (
             "f(n in 0 to 9) in 0 to 9:\n    a: [0; n]\n    1\n",
             "n",
-            "`n` is not a constant: a number here must be known while compiling",
+            "`n` is not a constant: use a number or a constant: it must be known while compiling",
         ),
         (
             "one() in 0 to 9: 1\nf(n in 0 to one) in 0 to 9: 1\n",
             "one",
-            "`one` is not a constant: a number here must be known while compiling",
+            "`one` is not a constant: use a number or a constant: it must be known while compiling",
         ),
         (
             "case.library use four\nf(n in 0 to four) in 0 to 9: 1\n",
             "four",
-            "`four` is not a constant: a number here must be known while compiling",
+            "`four` is not a constant: use a number or a constant: it must be known while compiling",
         ),
     ] {
         assert_eq!(refusal(client, &[&library]), (detail.to_owned(), at));
@@ -327,7 +330,7 @@ fn a_type_takes_no_number_a_text_has_yet_to_choose() {
         refusal(&chosen, &[]),
         (
             "`size` is worked out after its own module is checked, so any number it gives is only \
-             for modules that import it"
+             for modules that import it: write the number here, or use it from another module"
                 .to_owned(),
             "size"
         )

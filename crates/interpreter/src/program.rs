@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use typecheck::{CheckedSourceModule, SourceCheckFailure, check_module};
+use typecheck::{CheckedSourceModule, SourceCheckFailure, check_module_diagnostic};
 
 use crate::{Tag, Value};
 
@@ -34,13 +34,13 @@ impl Program {
         let file = parser::parse_strict(text).map_err(|diagnostics| {
             LoadError::Syntax(diagnostics.iter().map(|d| d.message.clone()).collect())
         })?;
-        let module = check_module(
+        let module = check_module_diagnostic(
             "main",
             &file,
             &[],
             package::file_limits(package::host_target()),
         )
-        .map_err(|error| LoadError::Check(error.into()))?;
+        .map_err(LoadError::Check)?;
         Ok(Self {
             modules: vec![module],
         })

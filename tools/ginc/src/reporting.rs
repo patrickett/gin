@@ -1,5 +1,5 @@
 use clap::ValueEnum;
-use diagnostic::{Category, Diagnostic, DiagnosticPathExt, Span};
+use diagnostic::{Category, Diagnostic, DiagnosticPathExt, Output, ReportedFile, Span};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -84,20 +84,18 @@ impl DiagnosticReporter {
             let severity = d.category.as_str();
             match self.options.message_format {
                 MessageFormat::Human => {
-                    if dependency {
-                        eprintln!("dependency: {filename}");
-                    }
-                    d.print(source, &filename);
+                    let file = ReportedFile {
+                        name: &filename,
+                        dependency,
+                    };
+                    d.print(source, file);
                 }
                 MessageFormat::Short => {
                     let (line, column) = diagnostic::source_position(source, d.span.start());
                     let origin = if dependency { " [dependency]" } else { "" };
-                    let help = d
-                        .help
-                        .as_deref()
-                        .or(d.help_on_span.as_deref())
-                        .map(|h| format!("; help: {h}"))
-                        .unwrap_or_default();
+                    let label = d.help_on_span.as_deref().map(|label| format!(": {label}"));
+                    let help = d.help.as_deref().map(|help| format!("; help: {help}"));
+                    let help = label.unwrap_or_default() + &help.unwrap_or_default();
                     eprintln!(
                         "{}:{line}:{column}: {severity}[{}]{origin}: {}{}",
                         filename,
@@ -117,7 +115,7 @@ impl DiagnosticReporter {
                         json!({
                             "reason": "diagnostic", "severity": severity, "code": d.code.slug().as_str(),
                             "file": path, "range": range(source, d.span), "message": d.message,
-                            "help": d.help, "label": d.help_on_span, "related": related,
+                            "help": d.help, "known": d.known, "label": d.help_on_span, "related": related,
                             "args": d.args(), "dependency": dependency
                         })
                     );
@@ -179,7 +177,14 @@ impl DiagnosticReporter {
                     unlocated_json(&path, code, message, self.in_dependency)
                 );
             }
-            MessageFormat::Human | MessageFormat::Short => {
+            MessageFormat::Human => {
+                let file = ReportedFile {
+                    name: &path.diagnostic_report_path_from_cwd(),
+                    dependency: self.in_dependency,
+                };
+                eprint!("{}", Output::for_stderr().unlocated(code, message, file));
+            }
+            MessageFormat::Short => {
                 let filename = path.diagnostic_report_path_from_cwd();
                 let origin = if self.in_dependency {
                     " [dependency]"
@@ -215,6 +220,7 @@ impl DiagnosticReporter {
         }
     }
 
+    /// The reports speak for themselves: only what they leave out is said here.
     pub(crate) fn finish(&self, success: bool) {
         if self.options.message_format == MessageFormat::Json {
             println!(
@@ -222,27 +228,27 @@ impl DiagnosticReporter {
                 json!({"reason": "check-finished", "success": success, "errors": self.errors, "warnings": self.warnings, "omitted_errors": self.omitted, "hidden_warnings": self.hidden_warnings})
             );
         } else {
-            let omitted = if self.omitted == 0 {
-                String::new()
-            } else {
-                format!(" ({} errors omitted)", self.omitted)
-            };
-            let hidden = if self.hidden_warnings == 0 {
-                String::new()
-            } else {
-                format!(
-                    " ({} dependency warnings hidden; --warnings deps shows them)",
-                    self.hidden_warnings
-                )
-            };
-            eprintln!(
-                "Check {}: {} errors, {} warnings{omitted}{hidden}",
-                if success { "passed" } else { "failed" },
-                self.errors,
-                self.warnings
-            );
+            if self.omitted > 0 {
+                eprintln!("{} not shown", count(self.omitted, "more flaw"));
+            }
+            if self.hidden_warnings > 0 {
+                eprintln!(
+                    "{} in dependencies hidden (--warnings deps shows them)",
+                    count(self.hidden_warnings, "warning")
+                );
+            }
+            if success && self.warnings == 0 {
+                eprintln!("Check passed");
+            } else if !success && self.errors == 0 {
+                eprintln!("Check failed");
+            }
         }
     }
+}
+
+fn count(number: usize, noun: &str) -> String {
+    let plural = if number == 1 { "" } else { "s" };
+    format!("{number} {noun}{plural}")
 }
 
 fn single_line(text: &str) -> String {
@@ -280,8 +286,12 @@ mod tests {
             max_errors: Some(0),
             ..Default::default()
         });
-        let d = Diagnostic::new(diagnostic::code::SourceCheckCode::Type, "unknown symbol")
-            .at_span(Span::new(1, 2));
+        let d = Diagnostic::new(
+            diagnostic::code::SourceCheckCode::TypeMismatch,
+            "unknown symbol",
+            diagnostic::Support::Missing,
+        )
+        .at_span(Span::new(1, 2));
         assert!(reporter.emit(
             Path::new("/virtual/a.gin"),
             "abc",
@@ -293,8 +303,12 @@ mod tests {
             "abc",
             &[
                 d.at_span(Span::new(2, 3)),
-                Diagnostic::new(diagnostic::code::SourceCheckCode::Type, "another symbol")
-                    .at_span(Span::new(1, 2)),
+                Diagnostic::new(
+                    diagnostic::code::SourceCheckCode::TypeMismatch,
+                    "another symbol",
+                    diagnostic::Support::Missing,
+                )
+                .at_span(Span::new(1, 2)),
             ],
         );
         assert_eq!(reporter.errors, 4);
@@ -312,7 +326,7 @@ mod tests {
 
     #[test]
     fn standalone_unlocated_errors_have_no_fabricated_range() {
-        let code = diagnostic::code::SourceCheckCode::Budget.into();
+        let code = diagnostic::code::SourceCheckCode::CheckerBudgetSpent.into();
         for dependency in [false, true] {
             let value = unlocated_json(
                 Path::new("/virtual/source.gin"),
@@ -321,7 +335,7 @@ mod tests {
                 dependency,
             );
             assert_eq!(value["range"], Value::Null);
-            assert_eq!(value["code"], "source-check-budget");
+            assert_eq!(value["code"], "checker-budget-spent");
             assert_eq!(value["dependency"], dependency);
         }
     }
@@ -333,13 +347,16 @@ mod tests {
             max_errors: Some(0),
         });
         let path = Path::new("/virtual/source.gin");
-        let code = diagnostic::code::SourceCheckCode::Budget;
+        let code = diagnostic::code::SourceCheckCode::CheckerBudgetSpent;
         reporter.emit_unlocated(path, code.into(), "budget exceeded");
         reporter.emit_unlocated(path, code.into(), "budget exceeded");
         reporter.emit(
             path,
             "x",
-            &[Diagnostic::new(code, "budget exceeded").at_span(Span::new(0, 0))],
+            &[
+                Diagnostic::new(code, "budget exceeded", diagnostic::Support::Missing)
+                    .at_span(Span::new(0, 0)),
+            ],
         );
         assert_eq!(reporter.errors, 2);
         assert_eq!(reporter.omitted, 2);

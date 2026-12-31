@@ -30,14 +30,15 @@ impl<'a> Checker<'a> {
     pub(super) fn require_assignable(&mut self, place: &'a Expression) -> Result<()> {
         // An element of an array is written by `element_write`, not as a field of a local.
         if Self::place_is_indexed(place) {
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         }
-        let (root, _) = split_place(place).ok_or(SourceCheckError::Malformed)?;
+        let (root, _) =
+            split_place(place).ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         self.written_local(root)?;
         if self.proof.assignable.contains(&root) {
             Ok(())
         } else {
-            Err(SourceCheckError::Immutable)
+            Err(self.not_assignable(root).at(place.span_id))
         }
     }
 
@@ -52,12 +53,16 @@ impl<'a> Checker<'a> {
                 None => false,
             };
         if !constant {
-            return Err(SourceCheckError::UnknownName);
+            return Err(self.unknown(name));
         }
-        let detail = format!(
-            "`{name}` is known while compiling and never changes, so it cannot be written: bind it to a name with `:` first"
-        );
-        Err(self.explain(SourceCheckError::Immutable, detail))
+        let detail =
+            format!("`{name}` is known while compiling and never changes, so it cannot be written");
+        Err(self.explain(
+            SourceCheckError::Immutable,
+            SourceCheckCode::NotMutable,
+            detail,
+            explain::Support::Fix("bind it to a name with `:` first".to_owned()),
+        ))
     }
 
     /// Whether a place steps through `.[index]` anywhere.
@@ -78,7 +83,7 @@ impl<'a> Checker<'a> {
             Expr::Name(name) => {
                 let index = self
                     .local_position(name)?
-                    .ok_or(SourceCheckError::UnknownName)?;
+                    .ok_or_else(|| self.unknown(name))?;
                 let value = self.proof.names[index].1;
                 Ok(match (value.ty, value.integer_domain) {
                     (SourceType::Integer { .. }, Some((lower, upper))) => {
@@ -93,7 +98,17 @@ impl<'a> Checker<'a> {
                 let parent = self.project_place_at(base, &sums::place_fields(place))?;
                 let parent = self.owner_view(parent)?;
                 let SourceType::Aggregate { id } = parent.ty else {
-                    return Err(SourceCheckError::Type);
+                    let detail = format!("only a record has a field `{}` to change", name.value);
+                    let support = explain::Support::Here(format!(
+                        "this is in {}",
+                        self.type_phrase(parent.ty)
+                    ));
+                    return Err(self.explain(
+                        SourceCheckError::Type,
+                        SourceCheckCode::NotARecord,
+                        detail,
+                        support,
+                    ));
                 };
                 // Reading validates the name, privacy, and the hidden number of a domain.
                 self.projection_value(parent, name)?;
@@ -101,7 +116,7 @@ impl<'a> Checker<'a> {
                 Ok(self.instance_fields(id)?[index])
             }
             Expr::Group(inner) => self.place_declared_type(inner),
-            _ => Err(SourceCheckError::Unsupported),
+            _ => Err(Flaw::unexplained(SourceCheckError::Unsupported)),
         }
     }
 
@@ -116,7 +131,7 @@ impl<'a> Checker<'a> {
             .fields
             .iter()
             .position(|field| field.name == name)
-            .ok_or(SourceCheckError::UnknownName)
+            .ok_or_else(|| self.no_field(schema, name))
     }
 
     pub(super) fn holds_linear(&self, value: Value) -> bool {
@@ -143,38 +158,50 @@ impl<'a> Checker<'a> {
         left: Value,
         right: Value,
     ) -> Result<Value> {
-        let infix = InfixOperator::from_binary(operator).ok_or(SourceCheckError::Malformed)?;
+        let infix = InfixOperator::from_binary(operator)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         if matches!(left.ty, SourceType::Aggregate { .. }) {
             let function = self
                 .find_infix(left.ty, infix)?
-                .ok_or(SourceCheckError::Type)?;
+                .ok_or_else(|| self.no_operator(left.ty, infix))?;
             return self.apply_call(function, vec![left, right]);
         }
-        let arithmetic = infix.arithmetic().ok_or(SourceCheckError::Unsupported)?;
+        let arithmetic = infix.arithmetic().ok_or_else(|| {
+            self.miswritten(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::NotSupported,
+                format!("`{0}:` is not supported", operator.symbol()),
+                format!(
+                    "write it out, as in `count :: count {} 2`",
+                    operator.symbol()
+                ),
+            )
+        })?;
         self.arithmetic(arithmetic, left, right)
     }
 
     /// Store the evaluated `value` at the assignment's place.
     pub(super) fn assign(&mut self, assign: &'a AssignStatement, value: Value) -> Result<()> {
         self.note_written(&assign.place)?;
-        let (root, path) = split_place(&assign.place).ok_or(SourceCheckError::Malformed)?;
+        let (root, path) = split_place(&assign.place)
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let index = self
             .local_position(root)?
-            .ok_or(SourceCheckError::UnknownName)?;
+            .ok_or_else(|| self.unknown(root))?;
         if !self.proof.assignable.contains(&root) {
-            return Err(SourceCheckError::Immutable);
+            return Err(self.not_assignable(root));
         }
         let current = self.proof.names[index].1;
         // A place whose value was moved out is empty: storing into it whole fills it again.
         let emptied = current.owner.is_some() && !current.available;
         if emptied && !path.is_empty() {
-            return Err(SourceCheckError::UseAfterMove);
+            return Err(self.already_moved(root));
         }
         self.record_write(root, path.iter().map(|field| field.value.clone()).collect())?;
         let Some((last, parents)) = path.split_last() else {
             // The whole local is replaced.
             if !emptied && self.holds_linear(current) {
-                return Err(SourceCheckError::OverwriteLinear);
+                return Err(self.still_holds(root, current));
             }
             let mut stored = value;
             if matches!(current.ty, SourceType::Integer { .. }) {
@@ -259,9 +286,9 @@ impl<'a> Checker<'a> {
             return Ok(None);
         }
         if !value.available {
-            return Err(SourceCheckError::UseAfterMove);
+            return Err(self.already_moved(name));
         }
-        self.proof.names[index].1.available = false;
+        self.mark_moved(index, None);
         self.proof.names[loan.depth].1.available = false;
         self.proof.owners[owner].owed.live = false;
         self.proof.owners[handle.owner].lent[handle.index as usize].emptied = Some(name.to_owned());
@@ -298,10 +325,10 @@ impl<'a> Checker<'a> {
         let mut loan = self
             .loan_of(handle)
             .cloned()
-            .ok_or(SourceCheckError::Malformed)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let root = self.proof.names[loan.depth].1;
         if root.available {
-            return Err(SourceCheckError::OverwriteLinear);
+            return Err(self.drops_linear());
         }
         self.proof.owners[handle.owner].lent[handle.index as usize].emptied = None;
         loan.emptied = None;
@@ -330,7 +357,7 @@ impl<'a> Checker<'a> {
                     held = LoanRef {
                         owner: filled,
                         index: u32::try_from(lent.len() - 1)
-                            .map_err(|_| SourceCheckError::Budget)?,
+                            .map_err(|_| Flaw::unexplained(SourceCheckError::Budget))?,
                     };
                 }
             }
@@ -341,10 +368,12 @@ impl<'a> Checker<'a> {
                     holder = self.writable_child_by(holder, field)?;
                 }
                 let SourceType::Aggregate { id } = holder.ty else {
-                    return Err(SourceCheckError::Type);
+                    return Err(Flaw::unexplained(SourceCheckError::Type));
                 };
                 let at = self.field_index(id, last)?;
-                let owner = holder.owner.ok_or(SourceCheckError::Type)?;
+                let owner = holder
+                    .owner
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
                 if self.holds_linear(self.proof.owners[owner].children[at]) {
                     if let Some(filled) = stored.owner {
                         self.proof.owners[filled].owed.live = false;
@@ -369,21 +398,28 @@ impl<'a> Checker<'a> {
 
     /// A `mut` binding or parameter must hold a value whenever it ends: `name` is refused for
     /// having been moved out of and left empty where it ends.
-    pub(super) fn still_empty(&mut self, name: &str) -> SourceCheckError {
-        let detail = format!(
-            "`{name}` was moved out of and is still empty here: put a value back with `{name} :: ...` before leaving"
-        );
-        self.explain(SourceCheckError::MoveOutOfBorrow, detail)
+    pub(super) fn still_empty(&mut self, name: &str) -> Flaw {
+        let detail = format!("`{name}` was moved out of and is still empty here");
+        self.explain(
+            SourceCheckError::MoveOutOfBorrow,
+            SourceCheckCode::UseAfterMove,
+            detail,
+            explain::Support::Fix(format!(
+                "put a value back with `{name} :: ...` before leaving"
+            )),
+        )
     }
 
     /// The root local as a record whose owner may be changed without anyone else seeing it.
     fn writable_root(&mut self, index: usize) -> Result<Value> {
         let value = self.proof.names[index].1;
         let SourceType::Aggregate { .. } = value.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         };
         self.materialize_children(value)?;
-        let owner = value.owner.ok_or(SourceCheckError::Type)?;
+        let owner = value
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         if self.proof.owners[owner].unrestricted {
             let fresh = self.clone_owner(owner)?;
             self.carry_loans(owner, fresh)?;
@@ -406,16 +442,20 @@ impl<'a> Checker<'a> {
 
     fn writable_child_by(&mut self, holder: Value, field: &str) -> Result<Value> {
         let SourceType::Aggregate { id } = holder.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         };
         let index = self.field_index(id, field)?;
-        let owner = holder.owner.ok_or(SourceCheckError::Type)?;
+        let owner = holder
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         let child = self.proof.owners[owner].children[index];
         let SourceType::Aggregate { .. } = child.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         };
         self.materialize_children(child)?;
-        let child_owner = child.owner.ok_or(SourceCheckError::Type)?;
+        let child_owner = child
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         if self.proof.owners[child_owner].unrestricted {
             let fresh = self.clone_owner(child_owner)?;
             let rebound = Value {
@@ -436,12 +476,14 @@ impl<'a> Checker<'a> {
 
     fn store_field_by(&mut self, holder: Value, field: &str, value: Value) -> Result<()> {
         let SourceType::Aggregate { id } = holder.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         };
         let index = self.field_index(id, field)?;
-        let owner = holder.owner.ok_or(SourceCheckError::Type)?;
+        let owner = holder
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         if self.holds_linear(self.proof.owners[owner].children[index]) {
-            return Err(SourceCheckError::OverwriteLinear);
+            return Err(self.drops_linear());
         }
         let declared = self.instance_fields(id)?[index];
         let mut stored = value;
@@ -501,7 +543,9 @@ impl<'a> Checker<'a> {
                 self.proof.names[index].1 = fresh;
             }
             SourceType::Aggregate { .. } => {
-                let owner = value.owner.ok_or(SourceCheckError::Type)?;
+                let owner = value
+                    .owner
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
                 if self.forget_keeping_loans(value)? {
                     return Ok(());
                 }
@@ -532,12 +576,14 @@ impl<'a> Checker<'a> {
             }
             // An array the callee wrote: the same array, whose elements are no longer known.
             SourceType::Array { .. } => {
-                let owner = value.owner.ok_or(SourceCheckError::Type)?;
+                let owner = value
+                    .owner
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
                 if !self.forget_keeping_loans(value)? {
                     self.forget_contents(owner);
                 }
             }
-            _ => return Err(SourceCheckError::Unsupported),
+            _ => return Err(Flaw::unexplained(SourceCheckError::Unsupported)),
         }
         Ok(())
     }
@@ -549,10 +595,12 @@ impl<'a> Checker<'a> {
 
     fn havoc_field_by(&mut self, holder: Value, field: &str) -> Result<()> {
         let SourceType::Aggregate { id } = holder.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         };
         let index = self.field_index(id, field)?;
-        let owner = holder.owner.ok_or(SourceCheckError::Type)?;
+        let owner = holder
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         let declared = self.instance_fields(id)?[index];
         let old = self.proof.owners[owner].children[index];
         let mut fresh = match declared {
@@ -562,7 +610,9 @@ impl<'a> Checker<'a> {
                 fresh
             }
             SourceType::Aggregate { .. } => {
-                let child_owner = old.owner.ok_or(SourceCheckError::Type)?;
+                let child_owner = old
+                    .owner
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
                 if !self.proof.owners[child_owner].unrestricted {
                     // The same linear value, with its contents no longer known; the record's
                     // claims about them (`used = live.length`) are known to hold again.
@@ -579,11 +629,13 @@ impl<'a> Checker<'a> {
             }
             // An array the callee wrote: the same array, whose elements are no longer known.
             SourceType::Array { .. } => {
-                let child_owner = old.owner.ok_or(SourceCheckError::Type)?;
+                let child_owner = old
+                    .owner
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
                 self.forget_contents(child_owner);
                 return Ok(());
             }
-            _ => return Err(SourceCheckError::Unsupported),
+            _ => return Err(Flaw::unexplained(SourceCheckError::Unsupported)),
         };
         fresh.borrow = old.borrow;
         if let (None, Some(from), Some(made)) = (old.borrow, old.owner, fresh.owner) {
@@ -605,11 +657,18 @@ impl<'a> Checker<'a> {
         for name in fields {
             value = self.owner_view(value)?;
             let SourceType::Aggregate { id } = value.ty else {
-                return Err(SourceCheckError::Type);
+                return Err(self.miswritten(
+                    SourceCheckError::Type,
+                    SourceCheckCode::UnknownField,
+                    format!("{} has no field `{name}`", self.type_phrase(value.ty)),
+                    format!("leave `.{name}` out"),
+                ));
             };
             let index = self.field_index(id, name)?;
             self.materialize_children(value)?;
-            let owner = value.owner.ok_or(SourceCheckError::Type)?;
+            let owner = value
+                .owner
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             value = self.proof.owners[owner].children[index];
         }
         Ok(value)
@@ -625,10 +684,7 @@ impl<'a> Checker<'a> {
             return Ok(value);
         }
         let value = self.ensure_identity(value)?;
-        self.proof.trusting_effects = true;
-        let stored = self.store_at(place, below, value);
-        self.proof.trusting_effects = false;
-        stored?;
+        self.trusting(|checker| checker.store_at(place, below, value))?;
         Ok(value)
     }
 
@@ -638,10 +694,11 @@ impl<'a> Checker<'a> {
         place: &'a Expression,
         below: &[String],
     ) -> Result<(&'a str, usize, Vec<String>)> {
-        let (root, path) = split_place(place).ok_or(SourceCheckError::Malformed)?;
+        let (root, path) =
+            split_place(place).ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let index = self
             .local_position(root)?
-            .ok_or(SourceCheckError::UnknownName)?;
+            .ok_or_else(|| self.unknown(root))?;
         let mut names: Vec<String> = path.iter().map(|field| field.value.clone()).collect();
         names.extend(below.iter().cloned());
         Ok((root, index, names))
@@ -686,7 +743,7 @@ impl<'a> Checker<'a> {
         };
         let holder = self.writable_holder(index, parents)?;
         let SourceType::Aggregate { id } = holder.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         };
         let field = self.field_index(id, last)?;
         let declared = self.instance_fields(id)?[field];
@@ -734,9 +791,11 @@ impl<'a> Checker<'a> {
     /// declared range, linear contents keep their identity with their own contents forgotten,
     /// and the record's claims are assumed again.
     fn forget_keeping_values(&mut self, record: Value, depth: u32) -> Result<()> {
-        let owner = record.owner.ok_or(SourceCheckError::Type)?;
+        let owner = record
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         let SourceType::Aggregate { id } = record.ty else {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         };
         let declared = self.instance_fields(id)?;
         let mut children = self.proof.owners[owner].children.clone();
@@ -750,7 +809,7 @@ impl<'a> Checker<'a> {
                 SourceType::Integer { .. } => {
                     let (lower, upper) = match ty {
                         SourceType::Integer { lower, upper } => (lower, upper),
-                        _ => return Err(SourceCheckError::Type),
+                        _ => return Err(Flaw::unexplained(SourceCheckError::Type)),
                     };
                     let mut fresh = self.fresh_value(ty)?;
                     fresh.integer_domain = Some((lower, upper));
@@ -806,7 +865,9 @@ impl<'a> Checker<'a> {
             let SourceType::Aggregate { id } = holder.ty else {
                 continue;
             };
-            let owner = holder.owner.ok_or(SourceCheckError::Type)?;
+            let owner = holder
+                .owner
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             self.materialize_children(holder)?;
             let mut children = self.proof.owners[owner].children.clone();
             self.field_requirements(id, &mut children, true)?;

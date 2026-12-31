@@ -97,8 +97,14 @@ impl<'a> Checker<'a> {
         pending: &mut Vec<EvalTask<'a>>,
         values: &mut Vec<Value>,
     ) -> Result<()> {
-        if expected.is_some_and(|ty| ty != SourceType::Unit) {
-            return Err(SourceCheckError::Type);
+        if let Some(expected) = expected.filter(|ty| *ty != SourceType::Unit) {
+            let phrase = self.type_phrase(expected);
+            return Err(self.miswritten(
+                SourceCheckError::Type,
+                SourceCheckCode::LoopGivesNoValue,
+                format!("a loop gives no value, and {phrase} is expected here"),
+                "write the value on a line after the loop",
+            ));
         }
         if let LoopExpression::While { .. } = loop_expression {
             self.while_loop(loop_expression)?;
@@ -113,7 +119,7 @@ impl<'a> Checker<'a> {
             ..
         } = loop_expression
         else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         };
         if !visited {
             let exits = matches!(&iterable.value, Expr::Range { .. });
@@ -140,7 +146,9 @@ impl<'a> Checker<'a> {
             pending.push(EvalTask::Expression(iterable, None, false));
             return Ok(());
         }
-        let value = values.pop().ok_or(SourceCheckError::Malformed)?;
+        let value = values
+            .pop()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         if value.ty == SourceType::Unit {
             self.loop_empty_body(body)?;
             values.push(Value::unit());
@@ -153,12 +161,24 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         if !matches!(value.ty, SourceType::Sequence { .. }) {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self
+                .miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::CannotLoopOver,
+                    format!(
+                        "a loop goes over a range, an array or a sequence, and this is {}",
+                        self.type_phrase(value.ty)
+                    ),
+                    "write a range, as in `for i in 0 to 9 do`",
+                )
+                .at(iterable.span_id));
         }
         self.array_complete(value)?;
         let count = self.position_count(value.ty)?;
         let binder = self.name(binder)?;
-        let owner = value.owner.ok_or(SourceCheckError::Type)?;
+        let owner = value
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         self.obligate(owner);
         pending.push(EvalTask::LoopNext(Box::new(Frame {
             iterable: value,
@@ -196,10 +216,10 @@ impl<'a> Checker<'a> {
             ..
         } = loop_expression
         else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         };
         let (connective, leaves) =
-            guards::conditions(condition).ok_or(SourceCheckError::Unsupported)?;
+            guards::conditions(condition).ok_or_else(|| self.not_a_condition(condition))?;
         self.condition_syntax(condition)?;
         let names: Vec<&str> = self.proof.names.iter().map(|(name, _)| *name).collect();
         let invariant = self.invariant_relations(invariant.as_ref(), &names)?;
@@ -224,7 +244,9 @@ impl<'a> Checker<'a> {
                 if connective == guards::Connective::And || !written.is_empty() {
                     let reached = this.reach_comparisons(condition, connective, &leaves)?;
                     if connective == guards::Connective::And {
-                        let last = reached.last().ok_or(SourceCheckError::Malformed)?;
+                        let last = reached
+                            .last()
+                            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                         this.assume_relation(last.relation, last.left, last.right)?;
                     }
                 }
@@ -244,7 +266,9 @@ impl<'a> Checker<'a> {
             "the condition of a `while` runs before every pass, so it may not consume a value",
         )?;
         let all = reached.len() == leaves.len();
-        let last = reached.last().ok_or(SourceCheckError::Malformed)?;
+        let last = reached
+            .last()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         // The comparisons the body may be entered from, and those the loop may end at.
         let (enters, ends): (Vec<usize>, Vec<usize>) = {
             let any = |holds: bool| {
@@ -372,7 +396,12 @@ impl<'a> Checker<'a> {
         if moved(&before.names, &now.names)
             || before.owners.iter().zip(&now.owners).any(|(a, b)| a != b)
         {
-            return Err(self.explain(SourceCheckError::UseAfterMove, detail.to_owned()));
+            return Err(self.explain(
+                SourceCheckError::UseAfterMove,
+                SourceCheckCode::UseAfterMove,
+                detail.to_owned(),
+                explain::Support::Fix("only read it there".to_owned()),
+            ));
         }
         Ok(())
     }
@@ -391,7 +420,9 @@ impl<'a> Checker<'a> {
             // The condition always holds: the loop does not end, so nothing after it runs. The
             // path stops here as at a `return`; what it gives is never seen, so it is a value of
             // whatever the function gives.
-            let last = reached.pop().ok_or(SourceCheckError::Malformed)?;
+            let last = reached
+                .pop()
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
             self.proof.restore_validation(last.state);
             let given = match self.proof.result_expected {
                 Some(ty) if ty != SourceType::Unit => self.fresh_value(ty)?,
@@ -413,7 +444,7 @@ impl<'a> Checker<'a> {
             .names
             .iter()
             .rposition(|(other, _)| *other == name)
-            .ok_or(SourceCheckError::UnknownName)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::UnknownName))?;
         self.proof.names[position].1 = value;
         Ok(())
     }
@@ -456,12 +487,18 @@ impl<'a> Checker<'a> {
                             | BinaryOperator::GreaterOrEqual
                     ) =>
                 {
-                    return Err(SourceCheckError::Unsupported);
+                    return Err(
+                        self.claim_wanted(SourceCheckError::Unsupported, expression.span_id)
+                    );
                 }
                 Expr::Binary { .. } => {
                     self.relation_constraint(expression, names, &mut constraints)?
                 }
-                _ => return Err(SourceCheckError::Unsupported),
+                _ => {
+                    return Err(
+                        self.claim_wanted(SourceCheckError::Unsupported, expression.span_id)
+                    );
+                }
             }
         }
         Ok(constraints)
@@ -474,11 +511,16 @@ impl<'a> Checker<'a> {
         }
         let mut values: Vec<Value> = self.proof.names.iter().map(|(_, value)| *value).collect();
         self.constraints(constraints, &mut values, false)
-            .map_err(|error| match error {
-                SourceCheckError::Unproved => {
-                    self.explain(error, "the loop invariant is not shown here".to_owned())
-                }
-                other => other,
+            .map_err(|flaw| match flaw.kind {
+                SourceCheckError::Unproved => self.explain(
+                    flaw.kind,
+                    SourceCheckCode::ClaimNotShown,
+                    "the loop invariant is not shown here".to_owned(),
+                    explain::Support::Fix(
+                        "make it true before the loop and at the end of each pass".to_owned(),
+                    ),
+                ),
+                _ => flaw,
             })
     }
 
@@ -622,10 +664,9 @@ impl<'a> Checker<'a> {
         if written {
             // The next pass has the counter one higher, and the invariant must hold for it.
             let one = Value::integer(I256::ONE, I256::ONE);
-            self.proof.relate_always = true;
-            let next = self.arithmetic(CheckedArithmetic::Add, counter, one);
-            self.proof.relate_always = false;
-            let next = next?;
+            let next = self.relating(true, |checker| {
+                checker.arithmetic(CheckedArithmetic::Add, counter, one)
+            })?;
             let next = self.ensure_identity(next)?;
             self.rebind(frame.binder, next)?;
             self.prove_invariant(&leaves)?;
@@ -644,10 +685,9 @@ impl<'a> Checker<'a> {
             // most `end + 1`); the invariant holds of that counter. When that is not shown,
             // only the declared domains survive.
             let one = Value::integer(I256::ONE, I256::ONE);
-            self.proof.relate_always = true;
-            let past = self.arithmetic(CheckedArithmetic::Add, end, one);
-            self.proof.relate_always = false;
-            let past = past?;
+            let past = self.relating(true, |checker| {
+                checker.arithmetic(CheckedArithmetic::Add, end, one)
+            })?;
             let past = self.ensure_identity(past)?;
             if self
                 .compare(BinaryOperator::LessOrEqual, start, past)
@@ -694,16 +734,16 @@ impl<'a> Checker<'a> {
                 .iter()
                 .find(|(other, _)| other == name)
                 .map(|(_, value)| *value)
-                .ok_or(SourceCheckError::Malformed)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
             if before.owner.is_some() && before.available && !now.available {
-                return Err(SourceCheckError::UseAfterMove);
+                return Err(self.moved_in_loop(name));
             }
             if let Some(pair) = self.refilled_owner(*before, now) {
                 if refilled
                     .iter()
                     .any(|known| (known.0 == pair.0 || known.1 == pair.1) && *known != pair)
                 {
-                    return Err(SourceCheckError::Unconsumed);
+                    return Err(Flaw::unexplained(SourceCheckError::Unconsumed));
                 }
                 if !refilled.contains(&pair) {
                     refilled.push(pair);
@@ -715,13 +755,14 @@ impl<'a> Checker<'a> {
             if now == was {
                 Ok(())
             } else if was.live && !now.live {
-                Err(SourceCheckError::UseAfterMove)
+                Err(Flaw::unexplained(SourceCheckError::UseAfterMove))
             } else {
-                Err(SourceCheckError::Unconsumed)
+                Err(Flaw::unexplained(SourceCheckError::Unconsumed))
             }
         };
         for &(old, new) in &refilled {
-            unchanged(&entry[old], &self.proof.owners[new].owed)?;
+            unchanged(&entry[old], &self.proof.owners[new].owed)
+                .map_err(|error| self.owner_moved_in_loop(error, new))?;
         }
         for (index, was) in entry.iter().enumerate() {
             let now = &self.proof.owners[index].owed;
@@ -730,17 +771,17 @@ impl<'a> Checker<'a> {
             }
             if refilled.iter().any(|&(old, _)| old == index) {
                 if now.live {
-                    return Err(SourceCheckError::Unconsumed);
+                    return Err(self.left_over(index, "a pass of this loop ends"));
                 }
                 continue;
             }
-            unchanged(was, now)?;
+            unchanged(was, now).map_err(|error| self.owner_moved_in_loop(error, index))?;
         }
         // ...and end whatever it made itself.
-        if (owners_before..self.proof.owners.len()).any(|owner| {
+        if let Some(owner) = (owners_before..self.proof.owners.len()).find(|&owner| {
             self.proof.owners[owner].owed.live && !refilled.iter().any(|&(_, new)| new == owner)
         }) {
-            return Err(SourceCheckError::Unconsumed);
+            return Err(self.left_over(owner, "a pass of this loop ends"));
         }
         let held: Vec<_> = refilled
             .iter()
@@ -776,10 +817,10 @@ impl<'a> Checker<'a> {
             through: |_| true,
         }
         .reach(locals.filter(|value| value.available), &mut self.remaining)?;
-        if (owners_before..self.proof.owners.len())
-            .any(|owner| self.proof.owners[owner].owed.live && !held.owner(owner))
+        if let Some(owner) = (owners_before..self.proof.owners.len())
+            .find(|&owner| self.proof.owners[owner].owed.live && !held.owner(owner))
         {
-            return Err(SourceCheckError::Unconsumed);
+            return Err(self.left_over(owner, "a pass of this loop ends"));
         }
         Ok(())
     }
@@ -853,7 +894,7 @@ impl<'a> Checker<'a> {
             pass += 1;
             number = number
                 .checked_add(I256::ONE)
-                .ok_or(SourceCheckError::Overflow)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
         }
     }
 
@@ -873,7 +914,7 @@ impl<'a> Checker<'a> {
             let lower = start
                 .lower
                 .checked_add(offset)
-                .ok_or(SourceCheckError::Overflow)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
             // No count reaches this pass: the loop has certainly stopped.
             if lower > end.upper {
                 return Ok(());
@@ -881,7 +922,7 @@ impl<'a> Checker<'a> {
             let upper = start
                 .upper
                 .checked_add(offset)
-                .ok_or(SourceCheckError::Overflow)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
             // The loop may stop before this pass unless its bounds say it cannot.
             if upper > end.lower && self.choose(2)? == 1 {
                 return Ok(());
@@ -907,7 +948,7 @@ impl<'a> Checker<'a> {
             self.proof.names.truncate(names);
             offset = offset
                 .checked_add(I256::ONE)
-                .ok_or(SourceCheckError::Overflow)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
         }
     }
 
@@ -965,8 +1006,8 @@ impl<'a> Checker<'a> {
         self.skipped_arms.rewind(arms);
         (self.proof.returned, self.proof.returned_value) = (returned.0, returned.1);
         self.proof.result_sources.truncate(returned.2);
-        match result {
-            Err(
+        match result.map_err(|flaw| (flaw.kind, flaw)) {
+            Err((
                 SourceCheckError::Type
                 | SourceCheckError::Unproved
                 | SourceCheckError::Overflow
@@ -976,9 +1017,10 @@ impl<'a> Checker<'a> {
                 | SourceCheckError::MoveOutOfBorrow
                 | SourceCheckError::OverwriteLinear
                 | SourceCheckError::EndEscape,
-            )
+                _,
+            ))
             | Ok(_) => {}
-            Err(error) => return Err(error),
+            Err((_, flaw)) => return Err(flaw),
         }
         if let Some(detail) = detail
             && !self.unreached.iter().any(|(known, _)| *known == context)
@@ -1051,12 +1093,22 @@ impl<'a> Checker<'a> {
                     self.charge(block.statements.len())?;
                     for statement in &block.statements {
                         let Statement::Expression(child) = &statement.value else {
-                            return Err(SourceCheckError::Unsupported);
+                            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
                         };
                         pending.push(child);
                     }
                 }
-                _ => return Err(SourceCheckError::Unsupported),
+                _ => {
+                    let detail = "the body of a loop gives no value, and this is one".to_owned();
+                    let support =
+                        explain::Support::Fix("bind it to a name, or remove it".to_owned());
+                    return Err(self.explain(
+                        SourceCheckError::Unsupported,
+                        SourceCheckCode::LoopGivesNoValue,
+                        detail,
+                        support,
+                    ));
+                }
             }
         }
         Ok(())
@@ -1212,7 +1264,16 @@ impl<'a> Checker<'a> {
                 }
             }
             Expr::Query { .. } | Expr::Hole => {}
-            _ => return Err(SourceCheckError::Unsupported),
+            _ => {
+                return Err(self
+                    .miswritten(
+                        SourceCheckError::Unsupported,
+                        SourceCheckCode::NotSupported,
+                        "this is not supported inside a loop",
+                        "move it into a function that the loop calls",
+                    )
+                    .at(expression.span_id));
+            }
         }
         Ok(())
     }
@@ -1228,13 +1289,13 @@ impl<'a> Checker<'a> {
         for statement in &block.statements {
             match &statement.value {
                 Statement::Error | Statement::Template(_) => {
-                    return Err(SourceCheckError::Unsupported);
+                    return Err(Flaw::unexplained(SourceCheckError::Unsupported));
                 }
                 // A `return` ends the path from inside the loop. Only `while` and range loops
                 // may hold one; a loop over a sequence consumes it and cannot.
                 Statement::Return(returned) => {
                     if !exits {
-                        return Err(SourceCheckError::Unsupported);
+                        return Err(self.return_in_sequence_loop());
                     }
                     scan.ends_path = true;
                     pending.extend(&returned.value);
@@ -1246,7 +1307,7 @@ impl<'a> Checker<'a> {
                     pending.push(&when.subject);
                     for block in std::iter::once(&when.then_block).chain(otherwise) {
                         if guards::returns(&block.value) && !exits {
-                            return Err(SourceCheckError::Unsupported);
+                            return Err(self.return_in_sequence_loop());
                         }
                         self.loop_scan_block(&block.value, pending, scan, exits)?;
                     }
@@ -1256,7 +1317,7 @@ impl<'a> Checker<'a> {
                     pending.push(&when.condition);
                     for block in std::iter::once(&when.then_block).chain(otherwise) {
                         if guards::returns(&block.value) && !exits {
-                            return Err(SourceCheckError::Unsupported);
+                            return Err(self.return_in_sequence_loop());
                         }
                         self.loop_scan_block(&block.value, pending, scan, exits)?;
                     }
@@ -1288,7 +1349,10 @@ impl<'a> Checker<'a> {
     ) -> Result<()> {
         self.charge_flow()?;
         self.charge(1)?;
-        let owner = frame.iterable.owner.ok_or(SourceCheckError::Type)?;
+        let owner = frame
+            .iterable
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         assert!(frame.next <= frame.count);
         assert!(!self.proof.owners[owner].owed.drained);
         if frame.next == frame.count {
@@ -1343,7 +1407,10 @@ impl<'a> Checker<'a> {
         frame: &Frame<'a>,
         current: &holding::Held,
     ) -> Result<Vec<FramedOwner>> {
-        let root = frame.iterable.owner.ok_or(SourceCheckError::Type)?;
+        let root = frame
+            .iterable
+            .owner
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
         let mut inventory = Vec::new();
         for id in 0..self.proof.owners.len() {
             self.charge(1)?;
@@ -1367,9 +1434,11 @@ impl<'a> Checker<'a> {
     ) -> Result<()> {
         self.charge_flow()?;
         assert_eq!(values.len(), iteration.values_before + 1);
-        let value = values.pop().ok_or(SourceCheckError::Malformed)?;
+        let value = values
+            .pop()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         if value.ty != SourceType::Unit {
-            return Err(SourceCheckError::Type);
+            return Err(Flaw::unexplained(SourceCheckError::Type));
         }
         self.loop_accounted(&iteration)?;
         // A final normal exit may consume captures once. Only an actual backedge
@@ -1388,14 +1457,13 @@ impl<'a> Checker<'a> {
         self.charge(self.proof.owners.len())?;
         for owner in iteration.current.owners() {
             if self.proof.owners[owner].owed.live {
-                return Err(SourceCheckError::Unconsumed);
+                return Err(self.left_over(owner, "a pass of this loop ends"));
             }
         }
-        if self.proof.owners[iteration.owners_before..]
-            .iter()
-            .any(|owner| owner.owed.live)
+        if let Some(owner) = (iteration.owners_before..self.proof.owners.len())
+            .find(|&owner| self.proof.owners[owner].owed.live)
         {
-            return Err(SourceCheckError::Unconsumed);
+            return Err(self.left_over(owner, "a pass of this loop ends"));
         }
         self.charge_product(self.proof.names.len(), iteration.names.len() + 1)?;
         for (name, value) in &self.proof.names {
@@ -1407,7 +1475,9 @@ impl<'a> Checker<'a> {
                     .owner
                     .is_some_and(|owner| self.proof.owners[owner].owed.live)
             {
-                return Err(SourceCheckError::Unconsumed);
+                return Err(
+                    self.left_over(value.owner.unwrap_or_default(), "a pass of this loop ends")
+                );
             }
         }
         Ok(())
@@ -1425,19 +1495,22 @@ impl<'a> Checker<'a> {
                 .iter()
                 .find(|(current, _)| current == name)
                 .map(|(_, value)| value)
-                .ok_or(SourceCheckError::Malformed)?;
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
             if before.available != after.available
                 || before.owner != after.owner
                 || before.identity != after.identity
             {
-                return Err(SourceCheckError::UseAfterMove);
+                return Err(self.moved_in_loop(name));
             }
         }
         for before in &iteration.inventory {
             self.charge(before.owed.moved.len() + 1)?;
             let after = &self.proof.owners[before.id];
             if before.owed != after.owed {
-                return Err(SourceCheckError::UseAfterMove);
+                return Err(self.owner_moved_in_loop(
+                    Flaw::unexplained(SourceCheckError::UseAfterMove),
+                    before.id,
+                ));
             }
         }
         Ok(())
@@ -1448,7 +1521,7 @@ impl<'a> Checker<'a> {
 mod tests {
     use super::*;
 
-    fn check(text: &str) -> Result<CheckedSourceModule> {
+    fn check(text: &str) -> std::result::Result<CheckedSourceModule, SourceCheckError> {
         let source = parser::parse_strict(text).unwrap();
         check_module("loops", &source, &[], crate::Limits::default())
     }
@@ -1844,7 +1917,7 @@ impl<'a> Checker<'a> {
         for (index, path, head) in heads {
             let local = self.proof.names[*index].1;
             let Some(after) = self.leaf_at(local, path)? else {
-                return Err(SourceCheckError::Unproved);
+                return Err(Flaw::unexplained(SourceCheckError::Unproved));
             };
             self.compare(BinaryOperator::Equal, after, *head)?;
         }

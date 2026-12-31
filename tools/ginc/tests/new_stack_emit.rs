@@ -962,7 +962,7 @@ fn an_owned_array_is_held_in_a_stack_slot_and_passed_by_its_address() {
         .output()
         .unwrap();
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains("source-check-unproved"),
+        String::from_utf8_lossy(&output.stderr).contains("index-may-be-outside"),
         "{output:?}"
     );
 }
@@ -1021,7 +1021,7 @@ fn a_view_of_a_slotted_array_cannot_outlive_or_move_its_owner() {
         ),
         (
             "consume(b Bag):\n    b.release\n    return\n\n#entry\nmain in 0 to 255:\n    b: Bag.new\n    v := b.view\n    consume(b)\n    x: v.[2]\n    return 0\n",
-            "source-check-",
+            "borrow-conflict",
         ),
         (
             "#entry\nmain in 0 to 255:\n    b: Bag.new\n    b.release\n    q: b.get(0)\n    return 0\n",

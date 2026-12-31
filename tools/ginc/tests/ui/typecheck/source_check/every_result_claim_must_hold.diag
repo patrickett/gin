@@ -1,1 +1,1 @@
-flaw source-check-unproved 3:12-3:17 source proof obligation not proved
+flaw claim-not-shown 3:12-3:17 `out > 0` is not shown to always hold

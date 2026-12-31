@@ -389,7 +389,7 @@ run(n in 0 to 1) in 0 to 255:
     grid [[Byte; 2]; 2]: [[1, 2], [3, 4]]
     two(grid.[n], grid.[0])
 ",
-            "conflicts within one call",
+            "can be the same place as",
         ),
         (
             r"two(a mut [Byte; 2], b ref [[Byte; 2]; 2]) Byte: b.[0].[0]
@@ -397,7 +397,7 @@ run(n in 0 to 1) in 0 to 255:
     grid [[Byte; 2]; 2]: [[1, 2], [3, 4]]
     two(grid.[n], grid)
 ",
-            "conflicts within one call",
+            "can be the same place as",
         ),
         (
             r"run(n in 0 to 2) in 0 to 255:
@@ -465,7 +465,7 @@ run(n in 0 to 1) in 0 to 255:
     grid.[n] :: a
     a.[0]
 ",
-            "use after move",
+            "use-after-move",
         ),
         (
             r"Box has
@@ -474,7 +474,7 @@ run(n in 0 to 1) in 0 to 255:
     g [[Box; 1]; 2]: [[Box(v: 1)], [Box(v: 2)]]
     1
 ",
-            "unconsumed value",
+            "unconsumed",
         ),
     ] {
         let directory = tempfile::tempdir().unwrap();

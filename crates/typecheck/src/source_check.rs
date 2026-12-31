@@ -1,5 +1,6 @@
 //! Direct, fail-closed source checker. No legacy AST or declaration interpretation is used.
 use ast::*;
+use diagnostic::code::SourceCheckCode;
 use i256::I256;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -29,6 +30,7 @@ mod drain_loops;
 mod element_loans;
 mod element_writes;
 mod eval;
+mod explain;
 mod extents;
 mod guards;
 mod holding;
@@ -78,6 +80,7 @@ mod trait_results;
 mod variant_conditionals;
 mod visibility;
 
+use explain::Flaw;
 use raw_pointers::is_unchecked;
 use state::{ModuleState, ProofState, ReplayState};
 use trait_results::TraitResult;
@@ -154,6 +157,45 @@ pub enum SourceCheckError {
     MissingAcceptance,
     /// A function's callee outcomes multiply past `sums::WORLDS_MAX` combinations.
     WorldLimit,
+}
+
+impl SourceCheckError {
+    /// The code of an error of this kind that says nothing more exact.
+    pub fn code(self) -> SourceCheckCode {
+        match self {
+            Self::Budget => SourceCheckCode::CheckerBudgetSpent,
+            Self::Malformed => SourceCheckCode::MalformedCode,
+            Self::Unsupported => SourceCheckCode::NotSupported,
+            Self::Duplicate => SourceCheckCode::DeclaredTwice,
+            Self::UnknownName => SourceCheckCode::UnknownName,
+            Self::MissingBody => SourceCheckCode::MissingBody,
+            Self::Type => SourceCheckCode::TypeMismatch,
+            Self::Unproved => SourceCheckCode::ClaimNotShown,
+            Self::Overflow => SourceCheckCode::NumberTooLarge,
+            Self::UseAfterMove => SourceCheckCode::UseAfterMove,
+            Self::Unconsumed => SourceCheckCode::Unconsumed,
+            Self::Privacy => SourceCheckCode::PrivateName,
+            Self::WrapTarget | Self::UnrestrictedTarget => SourceCheckCode::MisplacedAttribute,
+            Self::UnrestrictedField => SourceCheckCode::LinearField,
+            Self::MethodReceiver => SourceCheckCode::MissingSelf,
+            Self::MissingTerminal => SourceCheckCode::NoWayToEnd,
+            Self::UnrestrictedArgument => SourceCheckCode::LinearTypeArgument,
+            Self::InfixOperator => SourceCheckCode::InvalidOperatorMethod,
+            Self::MoveOutOfBorrow => SourceCheckCode::MoveOutOfBorrow,
+            Self::EndEscape => SourceCheckCode::EndEscape,
+            Self::BorrowConflict => SourceCheckCode::BorrowConflict,
+            Self::Immutable => SourceCheckCode::NotMutable,
+            Self::OverwriteLinear => SourceCheckCode::OverwriteLinear,
+            Self::BorrowEscape => SourceCheckCode::BorrowEscape,
+            Self::MissingAcceptance => SourceCheckCode::NeedsUnchecked,
+            Self::WorldLimit => SourceCheckCode::TooManyOutcomes,
+        }
+    }
+
+    /// Whether what is known about the numbers in scope can explain it.
+    pub fn is_about_numbers(self) -> bool {
+        matches!(self, Self::Type | Self::Unproved | Self::Overflow)
+    }
 }
 
 impl Capability {
@@ -610,16 +652,10 @@ struct Checker<'a> {
     files: &'a [SourceFile],
     /// The names of this check, interned. See `symbols.rs`.
     symbols: symbols::Interner,
-    /// By arm: the local a `when` read its subject from, which a bare type-member arm narrows.
-    narrow_subjects: Vec<(usize, &'a str)>,
     /// While a case written with its dot is resolved: a bare case name is refused.
     dotted_use: bool,
-    /// The number case the last `in` arm of a `when` named, for the arms' coverage.
-    number_arm_case: Option<SourceType>,
-    /// A case the `else` arm of the `when` last checked by `match_arm` takes.
-    else_arm_case: Option<SourceType>,
     /// The body recorded for the function being checked; `None` until recorded.
-    body: Option<CheckedSourceBody>,
+    body: Option<body::RecordedBody>,
     /// A domain conversion happened in the body being checked; its recording would not
     /// show it, so no body is recorded.
     conversions_checked: u32,
@@ -639,54 +675,27 @@ struct Checker<'a> {
     /// run: only what no world ran is reported as never running.
     reached: Vec<SpanId>,
     unreached: Vec<(SpanId, String)>,
-    unmatched_recording: Option<(CheckedSourceBody, u32, skipped_arms::Recorded)>,
+    unmatched_recording: Option<(body::RecordedBody, u32, skipped_arms::Recorded)>,
     /// The branches proved never to run, whose conversions only the recording holds.
     skipped_arms: skipped_arms::SkippedArms,
     /// What every world of the function settled at each call and construction; nothing where two
     /// settled it differently.
     function_info: FunctionInfo,
-    /// The result type of the function being recorded, which types its returned values.
-    recording_result: Option<SourceType>,
-    /// Whether the body being recorded reaches an instruction.
-    recording_effects: bool,
-    /// The `mut` parameters of the function being recorded, in order, and the node each
-    /// holds where the body first returns.
-    recording_mutated: Vec<&'a str>,
-    /// The place a method call's receiver was written as, while that call is recorded.
-    recording_receiver: Option<&'a Expression>,
-    recording_outputs: Option<Vec<u32>>,
-    /// Every exit of the function's block returns a `Bundle` of its result and its `mut`
-    /// outputs; set when a first recording found exits that
-    /// hand back different outputs (`recording_outputs_differ`).
-    recording_bundle: bool,
-    /// Recording a statement followed only by a bare `return` of a unit function: a nested
-    /// block ending in a bare `return` there finishes as the function would, with nothing.
-    recording_unit_tail: bool,
-    /// The arm blocks of a `when` that is a function's returned value: a `return` ending one is
-    /// that arm's value, not an early exit.
-    recording_tail_blocks: Vec<SpanId>,
-    /// The values a choice may end in where a borrow is declared: each is lent, recorded as
-    /// the address of the place it names (`record_lent`).
-    recording_lent: Vec<SpanId>,
-    /// The locals declared a borrow of a local or a field path of one, by name and the node
-    /// they were bound to: each is that place, read where it is and written there.
-    recording_aliases: Vec<(&'a str, u32, &'a Expression)>,
-    /// The locals of the body being recorded that a field declared `mut` is lent: each is kept in
-    /// memory from where it is bound, so that the field holds its address.
-    recording_cells: BTreeSet<String>,
-    /// The `mut` parameters, by position, that the body hands on the place of.
-    recording_addressed: BTreeSet<u32>,
-    recording_outputs_differ: bool,
-    /// The declared type of each `mut` parameter, in `recording_mutated` order.
-    recording_output_types: Vec<SourceType>,
+    /// The recording of a body under way. Each starts empty and hands back what it found
+    /// (`body::Recorded`), so nothing of one is seen by the next.
+    recording: body::Recording<'a>,
     /// What `#target` reports.
     target: String,
     remaining: u32,
     flow_remaining: u32,
     /// The budget that ran out was the ownership-flow one, not the work one.
     flow_exhausted: bool,
-    /// The culprit of the most recent explained error, kept with the error it describes.
-    detail: Option<(SourceCheckError, String)>,
+    /// Where each local of the function being checked was last moved.
+    moves: std::collections::HashMap<&'a str, SpanId>,
+    /// Where each local of the function being checked says what it holds.
+    declared: std::collections::HashMap<&'a str, SpanId>,
+    /// Where each slot of each array was last moved, by the array's owner.
+    slot_moves: std::collections::HashMap<(usize, u32), SpanId>,
     /// The function whose worlds are being enumerated, for naming it in `WorldLimit`.
     world_function: Option<&'a str>,
     /// The result each world of that function inferred, when it writes none.
@@ -700,12 +709,10 @@ struct Checker<'a> {
     /// from them, so a length has one number in every world, and the recording, which holds
     /// what every world checked, means the same length by it wherever it is used.
     function_lengths: Vec<Length>,
-    /// The expression most recently visited, for locating a failure exactly (`failure.culprit`).
-    culprit: Option<SpanId>,
-    /// The first construct the recorder could not place in the body being recorded.
-    recording_decline: Option<BodyDecline>,
-    /// The statement being recorded, for a decline no expression explains.
-    recording_at: Option<SpanId>,
+    /// The expression most recently visited: where a conversion or a move happens, and where a
+    /// failure that does not say is. Only what visits expressions sets it; a failure about
+    /// another place says so itself (`Flaw::at`).
+    visiting: Option<SpanId>,
     /// The decline and the folded calls of the function being checked, kept until it is published.
     recorded_decline: Option<BodyDecline>,
     recorded_folds: Vec<CheckedSourceCallee>,
@@ -713,9 +720,6 @@ struct Checker<'a> {
     discarded_calls: std::collections::HashSet<SpanId>,
     /// The statements among those that call a function.
     called_statements: std::collections::HashSet<SpanId>,
-    recording_folds: Vec<CheckedSourceCallee>,
-    /// How each choice of the body being recorded was last recorded (`body::choices`).
-    recording_plans: std::collections::HashMap<(SpanId, usize), body::ChoicePlan>,
     /// Compile-time queries (`#size(T)`, `#alignment(T)`) the checker
     /// settled to one number, by the expression's span, for the recorder to emit as constants.
     query_values: Vec<(SpanId, I256)>,
@@ -743,7 +747,7 @@ struct Checker<'a> {
     liveness: liveness::Liveness<'a>,
 }
 
-type Result<T> = std::result::Result<T, SourceCheckError>;
+type Result<T> = std::result::Result<T, Flaw>;
 
 fn unary_symbol(operator: UnaryOperator) -> &'static str {
     match operator {
@@ -757,7 +761,7 @@ fn unary_symbol(operator: UnaryOperator) -> &'static str {
 fn literal_spelling(expression: &Expression) -> Result<&str> {
     match &expression.value {
         Expr::Literal(_, spelling) => Ok(spelling),
-        _ => Err(SourceCheckError::Malformed),
+        _ => Err(Flaw::unexplained(SourceCheckError::Malformed)),
     }
 }
 
@@ -773,29 +777,32 @@ fn decode_integer_accumulator(text: &str) -> Result<I256> {
     for byte in digits.bytes() {
         if byte == b'_' {
             if !previous_digit {
-                return Err(SourceCheckError::Malformed);
+                return Err(Flaw::unexplained(SourceCheckError::Malformed));
             }
             previous_digit = false;
             continue;
         }
         let digit = (byte as char)
             .to_digit(radix)
-            .ok_or(SourceCheckError::Malformed)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         value = value
             .checked_mul(I256::from(radix))
             .and_then(|v| v.checked_sub(I256::from(digit)))
-            .ok_or(SourceCheckError::Overflow)?;
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
         previous_digit = true;
     }
     if !previous_digit {
-        return Err(SourceCheckError::Malformed);
+        return Err(Flaw::unexplained(SourceCheckError::Malformed));
     }
     Ok(value)
 }
 
 /// Check one standalone snapshot using the same engine as [`check_module`].
 /// The returned inspection data is not a trusted dependency interface.
-pub fn check_file(source: &SourceFile, limits: crate::Limits) -> Result<CheckedSourceFile> {
+pub fn check_file(
+    source: &SourceFile,
+    limits: crate::Limits,
+) -> std::result::Result<CheckedSourceFile, SourceCheckError> {
     check_file_diagnostic(source, limits).map_err(|failure| failure.error)
 }
 
@@ -809,10 +816,7 @@ impl<'a> Checker<'a> {
         Self {
             files,
             symbols: symbols::Interner::default(),
-            narrow_subjects: Vec::new(),
             dotted_use: false,
-            number_arm_case: None,
-            else_arm_case: None,
             body: None,
             conversions_checked: 0,
             conversions_recorded: 0,
@@ -824,28 +828,17 @@ impl<'a> Checker<'a> {
             unmatched_recording: None,
             skipped_arms: skipped_arms::SkippedArms::default(),
             function_info: FunctionInfo::new(),
-            recording_result: None,
-            recording_effects: false,
-            recording_mutated: Vec::new(),
-            recording_receiver: None,
-            recording_outputs: None,
-            recording_bundle: false,
-            recording_unit_tail: false,
-            recording_tail_blocks: Vec::new(),
-            recording_lent: Vec::new(),
-            recording_aliases: Vec::new(),
-            recording_cells: BTreeSet::new(),
-            recording_addressed: BTreeSet::new(),
-            recording_outputs_differ: false,
-            recording_output_types: Vec::new(),
-            detail: None,
+            recording: body::Recording::default(),
+            moves: std::collections::HashMap::new(),
+            declared: std::collections::HashMap::new(),
+            slot_moves: std::collections::HashMap::new(),
             world_function: None,
             inferred_results: Vec::new(),
             inferred_override: None,
             world_count: 0,
             world_advanced: usize::MAX,
             function_lengths: Vec::new(),
-            culprit: None,
+            visiting: None,
             unchecked: false,
             unchecked_functions: Vec::new(),
             unchecked_pending: None,
@@ -854,14 +847,10 @@ impl<'a> Checker<'a> {
             plain_accessors: Vec::new(),
             claim_schema: None,
             later_terms: Vec::new(),
-            recording_decline: None,
-            recording_at: None,
             recorded_decline: None,
             recorded_folds: Vec::new(),
             discarded_calls: std::collections::HashSet::new(),
             called_statements: std::collections::HashSet::new(),
-            recording_folds: Vec::new(),
-            recording_plans: std::collections::HashMap::new(),
             query_values: Vec::new(),
             target: limits.target.clone(),
             remaining: limits.work_max,
@@ -890,13 +879,17 @@ impl<'a> Checker<'a> {
     }
 
     fn charge_product(&mut self, count: usize, width: usize) -> Result<()> {
-        self.charge(count.checked_mul(width).ok_or(SourceCheckError::Budget)?)
+        self.charge(
+            count
+                .checked_mul(width)
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Budget))?,
+        )
     }
 
     fn charge_flow(&mut self) -> Result<()> {
         let Some(remaining) = self.flow_remaining.checked_sub(1) else {
             self.flow_exhausted = true;
-            return Err(SourceCheckError::Budget);
+            return Err(Flaw::unexplained(SourceCheckError::Budget));
         };
         self.flow_remaining = remaining;
         Ok(())
@@ -967,12 +960,15 @@ impl<'a> Checker<'a> {
         if operator.value == expected {
             return Ok(());
         }
-        let detail = format!(
-            "`{}` is expected here, not `{}`",
-            unary_symbol(expected),
-            unary_symbol(operator.value)
-        );
-        Err(self.explain(SourceCheckError::Malformed, detail))
+        let detail = format!("`{}` is expected here", unary_symbol(expected));
+        let found = format!("this is `{}`", unary_symbol(operator.value));
+        let here = explain::Support::Here(found);
+        Err(self.explain(
+            SourceCheckError::Malformed,
+            SourceCheckCode::UnsupportedClaim,
+            detail,
+            here,
+        ))
     }
 
     fn comparison(&mut self, operator: &Spanned<BinaryOperator>) -> Result<()> {
@@ -983,7 +979,17 @@ impl<'a> Checker<'a> {
             | BinaryOperator::Greater
             | BinaryOperator::GreaterOrEqual
             | BinaryOperator::And => Ok(()),
-            _ => Err(SourceCheckError::Unsupported),
+            _ => Err(self
+                .miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::UnsupportedClaim,
+                    format!(
+                        "a claim compares two numbers, and `{}` does not",
+                        operator.value.symbol()
+                    ),
+                    "use one of `=`, `<`, `<=`, `>` and `>=`",
+                )
+                .at(operator.span_id)),
         }
     }
 
@@ -1005,13 +1011,23 @@ impl<'a> Checker<'a> {
                             | FieldAttribute::Unchecked { .. }
                     )
                 }));
-        if !attributes_ok
-            || binding.convention.is_some()
-            || (binding.result_binder.is_some() && !result_binder)
-        {
-            return Err(SourceCheckError::Unsupported);
-        }
-        Ok(())
+        let extra = if !attributes_ok {
+            "an attribute, which only a method takes"
+        } else if binding.convention.is_some() {
+            "`ref`, `mut` or `end`, which only a parameter takes"
+        } else if binding.result_binder.is_some() && !result_binder {
+            "a name for its result, which only a function has"
+        } else {
+            return Ok(());
+        };
+        let message = format!("`{}` has {extra}", binding.name.value);
+        let flaw = self.miswritten(
+            SourceCheckError::Unsupported,
+            SourceCheckCode::ExtraInDeclaration,
+            message,
+            "remove it",
+        );
+        Err(flaw.at(binding.name.span_id))
     }
 
     /// A function's body is where unchecked operations are accepted, and only when the
@@ -1078,7 +1094,14 @@ impl<'a> Checker<'a> {
             self.proof.variants = members;
         } else if !binding.alternatives.is_empty() {
             // A result written as variants is the declared sum of exactly those members.
-            let mut members = vec![result.ok_or(SourceCheckError::Unsupported)?];
+            let mut members = vec![result.ok_or_else(|| {
+                self.miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::InvalidResultList,
+                    "a list of results starts with a type",
+                    "write a type before the first `or`",
+                )
+            })?];
             for alternative in &binding.alternatives {
                 members.push(self.annotation_type(&alternative.value.annotation)?);
             }
@@ -1087,18 +1110,22 @@ impl<'a> Checker<'a> {
         }
         if !binding.extra_results.is_empty() {
             // Several named results are the fields of one record.
-            let first = binding
-                .result_binder
-                .as_ref()
-                .ok_or(SourceCheckError::Unsupported)?;
+            let first = binding.result_binder.as_ref().ok_or_else(|| {
+                self.miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::InvalidResultList,
+                    "several results each need a name",
+                    "name each one, as in `first Type, second Type`",
+                )
+            })?;
             let mut fields = vec![(
                 self.name(first)?.to_owned(),
-                result.ok_or(SourceCheckError::Unsupported)?,
+                result.ok_or_else(|| Flaw::unexplained(SourceCheckError::Unsupported))?,
             )];
             for extra in &binding.extra_results {
                 let name = self.name(&extra.value.name)?.to_owned();
                 if fields.iter().any(|(other, _)| *other == name) {
-                    return Err(SourceCheckError::Duplicate);
+                    return Err(self.declared_twice(&extra.value.name, None));
                 }
                 fields.push((name, self.annotation_type(&extra.value.annotation)?));
             }
@@ -1126,17 +1153,29 @@ impl<'a> Checker<'a> {
             return self
                 .declared_interface(checked_parameters, Some(result.unwrap_or(SourceType::Unit)));
         }
-        let body = binding
-            .value
-            .as_ref()
-            .ok_or(SourceCheckError::MissingBody)?;
+        let body = binding.value.as_ref().ok_or_else(|| {
+            self.explain(
+                SourceCheckError::MissingBody,
+                SourceCheckCode::MissingBody,
+                format!("`{}` needs a body", binding.name.value),
+                explain::Support::Fix("write what it does after `:`".to_owned()),
+            )
+        })?;
         self.contract_entry(binding, parameter_count)?;
         self.proof.result_expected = result;
         let expression = match code {
             Some((code, _, _)) if self.proof.code_part => code,
             _ => &body.expression,
         };
-        let returned = self.body(expression, result)?;
+        let outer = std::mem::take(&mut self.moves);
+        let parameters = diagnostics::declared_parameters(binding).into_iter();
+        let parameters = parameters.flat_map(|parameters| &parameters.value);
+        let parameters = parameters.map(|one| (one.value.name.value.as_str(), one.span_id));
+        let outer_declared = std::mem::replace(&mut self.declared, parameters.collect());
+        let outer_slots = std::mem::take(&mut self.slot_moves);
+        let returned = self
+            .body(expression, result)
+            .map_err(|error| self.declared_result(error, binding, expression, result))?;
         self.proof.returned = false;
         if let Some(value) = returned {
             self.return_guard(value)?;
@@ -1187,25 +1226,28 @@ impl<'a> Checker<'a> {
         if let Some(name) = emptied {
             return Err(self.still_empty(&name));
         }
-        if self.proof.owners.iter().any(|owner| owner.owed.live) {
-            return Err(SourceCheckError::Unconsumed);
+        if let Some(owner) = self.proof.owners.iter().position(|owner| owner.owed.live) {
+            return Err(self.never_ended(owner, binding));
         }
+        self.moves = outer;
+        self.declared = outer_declared;
+        self.slot_moves = outer_slots;
         self.proof.names.truncate(parameter_count);
         self.conversions_recorded = 0;
         self.skipped_arms.begin_recording();
-        self.recording_result = if infer {
+        let typed = if infer {
             returned.map(|actual| actual.ty).or(result)
         } else {
             result
         };
-        let recorded = self.record_body(binding, parameter_count);
+        let recorded = self.record_body(binding, parameter_count, typed);
         let converted = self.conversions_recorded == self.conversions_checked
             || self.skipped_arms.in_world().is_some_and(|passed_over| {
                 self.conversions_recorded == self.conversions_checked + passed_over
             });
         // A recorder that declined names its own construct; a count mismatch is only the
         // cause when a body was recorded.
-        let declined = recorded.is_none();
+        let declined = recorded.body.is_none();
         // A world explores one path: a conversion in a branch it does not take is not counted
         // there, though the recording holds every branch. A world whose count matches is the
         // recording; one that does not leaves what an earlier world recorded.
@@ -1216,8 +1258,8 @@ impl<'a> Checker<'a> {
             distinct.len() as u32
         };
         if converted {
-            self.body = recorded;
-        } else if let Some(body) = recorded {
+            self.body = recorded.body;
+        } else if let Some(body) = recorded.body {
             self.unmatched_recording = Some((
                 body,
                 self.conversions_recorded,
@@ -1226,18 +1268,18 @@ impl<'a> Checker<'a> {
         }
         // Provenance for whoever consumes the file: why there is no body, and which calls the
         // recorder folded into values. Kept for the last world, as the body is.
-        self.recorded_folds = std::mem::take(&mut self.recording_folds);
+        self.recorded_folds = recorded.folds;
         self.recorded_decline = if self.body.is_some() {
             None
-        } else if !converted && !(declined && self.recording_decline.is_some()) {
+        } else if !converted && !(declined && recorded.decline.is_some()) {
             Some(self.decline_of(
                 DeclineKind::Conversion,
                 "a domain conversion the recorder does not reproduce",
                 binding.name.span_id,
             ))
         } else {
-            self.recording_decline.take().or_else(|| {
-                Some(match self.recording_at {
+            recorded.decline.or_else(|| {
+                Some(match recorded.at {
                     Some(at) => self.decline_of(
                         DeclineKind::Statement,
                         "a statement the recorder does not place",
@@ -1277,7 +1319,7 @@ impl<'a> Checker<'a> {
             }
             (None, None) => {}
             (Some(SourceType::Unit), None) => {}
-            _ => return Err(SourceCheckError::Type),
+            _ => return Err(self.result_presence(result, returned, binding)),
         }
         // Original parameter owners retain their child origins after consumption.
         // Capture now so the interface contains only paths actually inspected by
@@ -1299,7 +1341,7 @@ impl<'a> Checker<'a> {
         parameters: Vec<SourceType>,
         result: Option<SourceType>,
     ) -> Result<(Vec<SourceType>, SourceType)> {
-        let result = result.ok_or(SourceCheckError::Malformed)?;
+        let result = result.ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let inputs: Vec<Value> = self.proof.names.iter().map(|(_, value)| *value).collect();
         self.charge(inputs.len())?;
         for value in inputs {
@@ -1341,7 +1383,7 @@ impl<'a> Checker<'a> {
             .proof
             .summary
             .as_ref()
-            .ok_or(SourceCheckError::Malformed)?
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?
             .dispositions
             .clone();
         self.charge(dispositions.len())?;
@@ -1356,7 +1398,12 @@ impl<'a> Checker<'a> {
             passing == calls::Passing::End && *disposition == summaries::Disposition::Returned
         });
         if escaped {
-            return Err(SourceCheckError::EndEscape);
+            return Err(self.miswritten(
+                SourceCheckError::EndEscape,
+                SourceCheckCode::EndEscape,
+                "a parameter marked `end` is ended here, and this gives it back",
+                "end it here, or take it without `end`",
+            ));
         }
         Ok(())
     }
@@ -1375,14 +1422,22 @@ impl<'a> Checker<'a> {
         };
         self.charge(parameters.value.len())?;
         if parameters.value.len() > parameters_max as usize {
-            return Err(SourceCheckError::Budget);
+            return Err(Flaw::unexplained(SourceCheckError::Budget));
         }
         let mut checked_parameters = Vec::new();
         for parameter in &parameters.value {
             let written = &parameter.convention;
             let parameter = &parameter.value;
             if parameter.default.is_some() {
-                return Err(SourceCheckError::Unsupported);
+                let detail = "a parameter has no default value".to_owned();
+                let support =
+                    explain::Support::Fix("remove it, and give the value in each call".to_owned());
+                return Err(self.explain(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::InvalidParameter,
+                    detail,
+                    support,
+                ));
             }
             let passing = self.parameter_passing(written)?;
             let unnamed = parameter.name.value.is_empty();
@@ -1401,7 +1456,8 @@ impl<'a> Checker<'a> {
                     value = self.requirements(annotation, name, value)?;
                 }
                 self.set_passing(value, passing);
-                self.insert(name, value)?;
+                self.insert(name, value)
+                    .map_err(|error| self.parameter_again(error, binding, parameter))?;
                 if passing == calls::Passing::Mut {
                     self.mark_assignable(name);
                 }
@@ -1422,11 +1478,11 @@ impl<'a> Checker<'a> {
                 && numbers::names_array_length(binding, name)
             {
                 if self.proof.generics.contains(&name) || self.proof.names.contains(name) {
-                    return Err(SourceCheckError::Duplicate);
+                    return Err(self.declared_twice(&parameter.name, None));
                 }
                 let (lower, upper) = self
                     .annotation_range(written)?
-                    .ok_or(SourceCheckError::Unsupported)?;
+                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Unsupported))?;
                 let index = self.proof.generics.len() as u32;
                 self.proof.generics.push(name);
                 let value = self.fresh_value(SourceType::Integer { lower, upper })?;
@@ -1454,7 +1510,9 @@ impl<'a> Checker<'a> {
             };
             if bare
                 || bound.is_some()
-                || self.metatype(annotation.ok_or(SourceCheckError::Type)?)?
+                || self.metatype(
+                    annotation.ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?,
+                )?
             {
                 // A method may add a bound to a parameter of its type: `copy(self ref, element has
                 // Copy)`. It is no new parameter, and a call checks it against the receiver's type.
@@ -1474,10 +1532,18 @@ impl<'a> Checker<'a> {
                         .push((self.proof.generics.len() as u32, bound));
                 }
                 if self.proof.generics.contains(&name) || self.proof.names.contains(name) {
-                    return Err(SourceCheckError::Duplicate);
+                    return Err(self.declared_twice(&parameter.name, None));
                 }
                 if passing != calls::Passing::Owner {
-                    return Err(SourceCheckError::Unsupported);
+                    let detail = "a type parameter is a type, so it is not lent".to_owned();
+                    let support =
+                        explain::Support::Fix("write it without `ref` or `mut`".to_owned());
+                    return Err(self.explain(
+                        SourceCheckError::Unsupported,
+                        SourceCheckCode::MisplacedBorrow,
+                        detail,
+                        support,
+                    ));
                 }
                 self.proof.generics.push(name);
                 self.charge(1)?;
@@ -1485,7 +1551,7 @@ impl<'a> Checker<'a> {
                 self.proof.parameter_passing.push(passing);
                 continue;
             }
-            let annotation = annotation.ok_or(SourceCheckError::Type)?;
+            let annotation = annotation.ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             let ty = self.annotation_type(annotation)?;
             let mut value = self.input_value(ty)?;
             value = self.requirements(annotation, name, value)?;
@@ -1496,7 +1562,8 @@ impl<'a> Checker<'a> {
             if unnamed {
                 self.proof.names.push((name, value));
             } else {
-                self.insert(name, value)?;
+                self.insert(name, value)
+                    .map_err(|error| self.parameter_again(error, binding, parameter))?;
             }
             if passing == calls::Passing::Mut {
                 self.mark_assignable(name);
@@ -1527,7 +1594,14 @@ impl<'a> Checker<'a> {
         };
         let keyword = &convention.value.keyword;
         if convention.value.group.is_some() {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self
+                .miswritten(
+                    SourceCheckError::Unsupported,
+                    SourceCheckCode::NotSupported,
+                    "naming where a borrow comes from is not supported",
+                    "write only `ref` or `mut`",
+                )
+                .at(convention.span_id));
         }
         Ok(match keyword.value {
             Convention::Ref => calls::Passing::Ref,
@@ -1553,10 +1627,10 @@ impl<'a> Checker<'a> {
         self.proof.assignable.remove(name);
         self.charge(name.len() + 2)?;
         if self.proof.names.contains(name) {
-            return Err(SourceCheckError::Duplicate);
+            return Err(self.name_taken(name));
         }
         if self.proof.generics.contains(&name) {
-            return Err(SourceCheckError::Duplicate);
+            return Err(self.name_taken(name));
         }
         // A computed interval needs one identity at binding time, shared by all
         // subsequent aliases. Literal singletons keep their existing identity policy.
@@ -1603,7 +1677,8 @@ impl<'a> Checker<'a> {
         let compiled = self.compile_constraints(annotation, &term, &names, &mut constraints);
         self.proof.names.pop();
         compiled?;
-        self.constraints(&constraints, &mut values, true)?;
+        self.constraints(&constraints, &mut values, true)
+            .map_err(|error| self.impossible(error, annotation, subject, value))?;
         Ok(values[slot])
     }
 
@@ -1629,7 +1704,7 @@ impl<'a> Checker<'a> {
             domain,
         } = &annotation.value
         else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         };
         let (lower, upper) = self.domain_bounds(domain)?;
         Ok(Value {
@@ -1659,14 +1734,21 @@ impl<'a> Checker<'a> {
             return match self.resolve_type(expression, &scope)? {
                 SourceType::Integer { lower, upper } => Ok((lower, upper)),
                 other if self.domain_bounds_of(other).is_some() => {
-                    let detail = "a domain is a value its range constrains, not a range: write `in domain of` it for the range it holds".to_owned();
-                    Err(self.explain(SourceCheckError::Type, detail))
+                    let detail = "a domain is a value its range constrains, not a range".to_owned();
+                    Err(self.explain(
+                        SourceCheckError::Type,
+                        SourceCheckCode::InvalidRange,
+                        detail,
+                        explain::Support::Fix(
+                            "write `in domain of` it for the range it holds".to_owned(),
+                        ),
+                    ))
                 }
-                _ => Err(SourceCheckError::Type),
+                _ => Err(self.range_wanted(SourceCheckError::Type, expression.span_id)),
             };
         }
         let DomainBase::Range { lower, upper, .. } = &domain.base.value else {
-            return Err(SourceCheckError::Unsupported);
+            return Err(self.range_wanted(SourceCheckError::Unsupported, domain.span_id));
         };
         let lower = self.expression(lower)?;
         let upper = self.expression(upper)?;
@@ -1677,10 +1759,29 @@ impl<'a> Checker<'a> {
             || lower.lower != lower.upper
             || upper.lower != upper.upper
         {
-            return Err(SourceCheckError::Unsupported);
+            let detail = "the ends of a range are numbers known while compiling".to_owned();
+            let support =
+                explain::Support::Fix("use a number or a constant for each end".to_owned());
+            return Err(self.explain(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::NotAConstant,
+                detail,
+                support,
+            ));
         }
         if lower.lower > upper.upper {
-            return Err(SourceCheckError::Type);
+            let detail = format!(
+                "no number is in {} to {}: the lower end is above the upper end",
+                lower.lower, upper.upper
+            );
+            return Err(self
+                .explain(
+                    SourceCheckError::Type,
+                    SourceCheckCode::EmptyRange,
+                    detail,
+                    explain::Support::Fix("write the smaller number first".to_owned()),
+                )
+                .at(domain.base.span_id));
         }
         Ok((lower.lower, upper.upper))
     }
@@ -1700,19 +1801,23 @@ impl<'a> Checker<'a> {
             match &refinement.predicate.value {
                 RefinementPredicate::ImplicitComparison { operator, right } => {
                     self.comparison(operator)?;
-                    let right = self.expression(right)?;
-                    self.compare(operator.value, value, right)?;
+                    let limit = self.expression(right)?;
+                    self.compare(operator.value, value, limit)
+                        .map_err(|error| self.unproved_limit(error, operator, right, value))?;
                 }
-                RefinementPredicate::Expression(expression) => self.prove(expression)?,
+                RefinementPredicate::Expression(expression) => self.prove(expression, None)?,
                 RefinementPredicate::ImplicitDomain(domain) => {
                     // `and in L to U` is `>= L` and `<= U` on the annotated value.
                     let DomainBase::Range { lower, upper, .. } = &domain.base.value else {
-                        return Err(SourceCheckError::Unsupported);
+                        return Err(
+                            self.range_wanted(SourceCheckError::Unsupported, domain.span_id)
+                        );
                     };
                     let lower = self.expression(lower)?;
                     let upper = self.expression(upper)?;
-                    self.compare(BinaryOperator::GreaterOrEqual, value, lower)?;
-                    self.compare(BinaryOperator::LessOrEqual, value, upper)?;
+                    self.compare(BinaryOperator::GreaterOrEqual, value, lower)
+                        .and_then(|()| self.compare(BinaryOperator::LessOrEqual, value, upper))
+                        .map_err(|error| self.not_within(error, value, lower, upper))?;
                 }
             }
         }
@@ -1742,10 +1847,34 @@ impl<'a> Checker<'a> {
     ) -> Result<(Option<SourceType>, Option<BorrowKind>)> {
         self.plain(local)?;
         if local.parameters.is_some() || local.contract.is_some() {
-            return Err(SourceCheckError::Unsupported);
+            let function = local.parameters.is_some();
+            let detail = if function {
+                "a function cannot be declared inside another"
+            } else {
+                "a local makes no claims of its own"
+            };
+            let fix = if function {
+                "declare it outside this function"
+            } else {
+                "remove its `where`"
+            };
+            let support = explain::Support::Fix(fix.to_owned());
+            return Err(self.explain(
+                SourceCheckError::Unsupported,
+                if function {
+                    SourceCheckCode::NestedFunction
+                } else {
+                    SourceCheckCode::UnsupportedClaim
+                },
+                detail.to_owned(),
+                support,
+            ));
         }
         self.name(&local.name)?;
-        let body = local.value.as_ref().ok_or(SourceCheckError::MissingBody)?;
+        let body = local
+            .value
+            .as_ref()
+            .ok_or_else(|| self.without_value(local))?;
         let Some(annotation) = &local.annotation else {
             return Ok((None, None));
         };
@@ -1792,16 +1921,18 @@ impl<'a> Checker<'a> {
                         tasks.push((expression, true));
                         tasks.push((operand, false));
                     } else {
-                        let value = values.pop().ok_or(SourceCheckError::Malformed)?;
+                        let value = values
+                            .pop()
+                            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                         self.scalar(value)?;
                         let lower = value
                             .upper
                             .checked_neg()
-                            .ok_or(SourceCheckError::Overflow)?;
+                            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
                         let upper = value
                             .lower
                             .checked_neg()
-                            .ok_or(SourceCheckError::Overflow)?;
+                            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Overflow))?;
                         values.push(Value::integer(lower, upper));
                     }
                 }
@@ -1815,12 +1946,16 @@ impl<'a> Checker<'a> {
                     right,
                 } if CheckedArithmetic::from_operator(operator.value).is_some() => {
                     if visited {
-                        let right = values.pop().ok_or(SourceCheckError::Malformed)?;
-                        let left = values.pop().ok_or(SourceCheckError::Malformed)?;
+                        let right = values
+                            .pop()
+                            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
+                        let left = values
+                            .pop()
+                            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                         let left = self.open_number(left)?;
                         let right = self.open_number(right)?;
                         let arithmetic = CheckedArithmetic::from_operator(operator.value)
-                            .ok_or(SourceCheckError::Malformed)?;
+                            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                         values.push(self.arithmetic(arithmetic, left, right)?);
                     } else {
                         self.charge(3)?;
@@ -1831,7 +1966,9 @@ impl<'a> Checker<'a> {
                 }
                 Expr::Select(select) => {
                     if visited {
-                        let index = values.pop().ok_or(SourceCheckError::Malformed)?;
+                        let index = values
+                            .pop()
+                            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
                         values.push(self.array_select(select, index)?);
                     } else {
                         self.charge(2)?;
@@ -1843,10 +1980,24 @@ impl<'a> Checker<'a> {
                     let index = self.numeric_select_index(select)?;
                     values.push(self.position_select(&select.base, index)?);
                 }
-                _ => return Err(SourceCheckError::Unsupported),
+                _ => {
+                    let detail =
+                        "this is not something a claim or a range can be written with".to_owned();
+                    let support = explain::Support::Fix(
+                        "use names, fields, numbers and `+`, `-`, `*`".to_owned(),
+                    );
+                    return Err(self.explain(
+                        SourceCheckError::Unsupported,
+                        SourceCheckCode::UnsupportedClaim,
+                        detail,
+                        support,
+                    ));
+                }
             }
         }
-        values.pop().ok_or(SourceCheckError::Malformed)
+        values
+            .pop()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))
     }
 
     fn local(&mut self, name: &str, span: SpanId) -> Result<Value> {
@@ -1884,14 +2035,14 @@ impl<'a> Checker<'a> {
             if self.proof.owners[owner].passing == calls::Passing::Ref
                 && !self.proof.owners[owner].unrestricted
             {
-                return Err(SourceCheckError::MoveOutOfBorrow);
+                return Err(self.only_lent(name));
             }
             // Reading an unrestricted value copies it; the binding stays available.
             if !self.proof.owners[owner].unrestricted {
                 if !value.available {
-                    return Err(SourceCheckError::UseAfterMove);
+                    return Err(self.already_moved(name));
                 }
-                self.proof.names[index].1.available = false;
+                self.mark_moved(index, Some(span));
                 self.proof.owners[owner].owed.live = false;
                 // What leaves an exclusive borrow is owned by whoever took it: the borrowed
                 // place keeps its own record, empty, and the value gets a fresh obligation.
@@ -1918,15 +2069,39 @@ impl<'a> Checker<'a> {
 
     fn integer(&mut self, text: &str, negative: bool) -> Result<I256> {
         self.charge(text.len())?;
-        let value = decode_integer_accumulator(text)?;
+        let value = decode_integer_accumulator(text).map_err(|error| {
+            let (code, detail, fix) = match error.kind {
+                SourceCheckError::Overflow => (
+                    SourceCheckCode::NumberTooLarge,
+                    "this number is too large for the compiler to work with",
+                    "use a smaller number",
+                ),
+                _ => (
+                    SourceCheckCode::MalformedNumber,
+                    "this number is not written as the language has it",
+                    "put each `_` between two digits, as in `1_000`",
+                ),
+            };
+            let support = explain::Support::Fix(fix.to_owned());
+            self.explain(error.kind, code, detail.to_owned(), support)
+        })?;
         if negative {
             Ok(value)
         } else {
-            value.checked_neg().ok_or(SourceCheckError::Overflow)
+            value.checked_neg().ok_or_else(|| {
+                let detail = "this number is too large for the compiler to work with".to_owned();
+                let support = explain::Support::Fix("use a smaller number".to_owned());
+                self.explain(
+                    SourceCheckError::Overflow,
+                    SourceCheckCode::NumberTooLarge,
+                    detail,
+                    support,
+                )
+            })
         }
     }
 
-    fn prove(&mut self, root: &'a Expression) -> Result<()> {
+    fn prove(&mut self, root: &'a Expression, binding: Option<&'a Binding>) -> Result<()> {
         self.charge(1)?;
         let mut pending = vec![root];
         while let Some(expression) = pending.pop() {
@@ -1946,12 +2121,18 @@ impl<'a> Checker<'a> {
                         pending.push(right);
                         pending.push(left);
                     } else {
-                        let left = self.expression(left)?;
-                        let right = self.expression(right)?;
-                        self.compare(operator.value, left, right)?;
+                        let known = (self.expression(left)?, self.expression(right)?);
+                        self.compare(operator.value, known.0, known.1)
+                            .map_err(|error| {
+                                self.unproved_claim(error, expression, known, binding)
+                            })?;
                     }
                 }
-                _ => return Err(SourceCheckError::Unsupported),
+                _ => {
+                    return Err(
+                        self.claim_wanted(SourceCheckError::Unsupported, expression.span_id)
+                    );
+                }
             }
         }
         Ok(())
@@ -1998,12 +2179,12 @@ impl<'a> Checker<'a> {
             BinaryOperator::LessOrEqual => identical || left.upper <= right.lower,
             BinaryOperator::Greater => left.lower > right.upper,
             BinaryOperator::GreaterOrEqual => identical || left.lower >= right.upper,
-            _ => return Err(SourceCheckError::Unsupported),
+            _ => return Err(Flaw::unexplained(SourceCheckError::Unsupported)),
         };
         if valid {
             Ok(())
         } else {
-            Err(SourceCheckError::Unproved)
+            Err(Flaw::unexplained(SourceCheckError::Unproved))
         }
     }
 }
@@ -2014,7 +2195,7 @@ impl Checker<'_> {
     /// conversion there, whatever outcome a callee gave to get them there.
     pub(super) fn count_conversion(&mut self) {
         self.conversions_checked += 1;
-        let site = self.culprit;
+        let site = self.visiting;
         let nth = match self.world_sites.iter_mut().find(|(at, _)| *at == site) {
             Some((_, count)) => {
                 *count += 1;
@@ -2030,9 +2211,9 @@ impl Checker<'_> {
 }
 
 fn prepay(remaining: &mut u32, amount: usize) -> Result<()> {
-    let amount = u32::try_from(amount).map_err(|_| SourceCheckError::Budget)?;
+    let amount = u32::try_from(amount).map_err(|_| Flaw::unexplained(SourceCheckError::Budget))?;
     *remaining = remaining
         .checked_sub(amount)
-        .ok_or(SourceCheckError::Budget)?;
+        .ok_or_else(|| Flaw::unexplained(SourceCheckError::Budget))?;
     Ok(())
 }

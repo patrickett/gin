@@ -1,5 +1,8 @@
 //! A place held exclusively may be emptied for a moment: its value is moved out and a new one
 //! is owed before the function leaves or uses the place again.
+#[path = "support/said.rs"]
+mod said;
+use said::words;
 use typecheck::{Limits, SourceCheckError, check_file, check_file_diagnostic};
 
 const PRELUDE: &str = "\
@@ -280,7 +283,7 @@ fn refusal(body: &str) -> (SourceCheckError, String) {
     let text = format!("{PRELUDE}{body}");
     let file = parser::parse_strict(&text).expect("strict fixture");
     let failure = check_file_diagnostic(&file, Limits::default()).expect_err(body);
-    (failure.error, failure.detail.unwrap_or_default())
+    (failure.error, words(&failure))
 }
 
 #[test]
@@ -343,7 +346,7 @@ fn a_local_full_after_one_branch_only_is_refused() {
         assert_eq!(error, SourceCheckError::Unconsumed, "{body}");
         assert_eq!(
             detail,
-            "`t` holds a value at the end of one branch of this `when` and is empty at the end of the other: both must leave it the same way",
+            "`t` holds a value at the end of one branch of this `when` and is empty at the end of the other: move or end it in both branches, or in neither",
             "{body}"
         );
     }
@@ -396,7 +399,7 @@ fn locals_that_exchange_values_in_a_branch_are_full_after_it() {
     assert_eq!(error, SourceCheckError::Unconsumed);
     assert_eq!(
         detail,
-        "`s` holds a value at the end of one branch of this `when` and is empty at the end of the other: both must leave it the same way"
+        "`s` holds a value at the end of one branch of this `when` and is empty at the end of the other: move or end it in both branches, or in neither"
     );
 }
 
