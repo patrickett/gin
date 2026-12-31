@@ -1,5 +1,5 @@
 //! D4: an unclosed `(` or `[` is a flaw, reported at the opener, and it does not swallow the
-//! line after it. See `docs/dev/line-breaks.md`.
+//! line after it.
 
 use ast::{Expr, Item, SourceFile};
 

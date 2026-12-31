@@ -41,7 +41,6 @@ pub fn parses(text: &str) -> bool {
 pub fn files() -> Vec<Input> {
     let root = repository();
     let mut paths = Vec::new();
-    gin_files(&root.join("docs/dev/examples"), &mut paths);
     gin_files(&root.join("crates/typecheck/examples"), &mut paths);
     paths
         .into_iter()

@@ -2,7 +2,7 @@
 
 > **⚠️ Experimental** — Gin is in active development. Everything is subject to change. Not yet ready for production use.
 
-Gin is a systems programming language where every type is a user-defined algebraic data type — there are no built-in primitives. It features structural traits, inferred compile-time evaluation (no explicit `const`/`comptime` keywords), and indentation-sensitive syntax. See the [development roadmap](docs/dev/ROADMAP.md) for planned milestones.
+Gin is a systems programming language where every type is a user-defined algebraic data type — there are no built-in primitives. It features structural traits, inferred compile-time evaluation (no explicit `const`/`comptime` keywords), and indentation-sensitive syntax.
 
 ## Principles
 
@@ -29,34 +29,46 @@ If a change makes `ginc` aware of something defined in `core`, gives a built-in 
 ## Example
 
 ```gin
-core use Int
-core.default use Default
+core.int use Int
 
---- A tagged union with literal variants
-LogLevel is 'debug'
-         or 'info'
-         or 'warn'
-         or 'error'
+--- A tagged union: each case is written with a dot, and may hold a value
+#unrestricted
+Progress is .Waiting or .Running(done Percent) or .Finished
 
---- A record type providing Default
-Task has Default
-    name     String
+--- A number type is the range of values it may hold
+#unrestricted
+Percent is in 0 to 100
+
+--- A record that is copied and dropped freely
+#unrestricted
+Task has
     priority Int
-    level    LogLevel
+    progress Progress
 
-    Default.default: (name: 'unnamed', priority: 0, level: 'info')
+    is_urgent(self) Int: when self.priority > 7 then 1 else 0
 
---- Compile-time-inferred function via `:=` (constant binding)
-log_prefix(level LogLevel) String := when level is
-    'debug' then '[DBG]'
-    'info'  then '[INF]'
-    'warn'  then '[WRN]'
-    'error' then '[ERR]'
+done(task Task) Percent:
+    when task.progress is
+        .Waiting then 0
+        .Running(done) then done
+        .Finished then 100
 
---- Function with control flow
-main:
-    task := Task.default
-    prefix := log_prefix(task.level)
-    log := prefix + ' ' + task.name
-    return 0
+--- `where` is proved while compiling, so a bad call is refused
+remaining(done Percent, goal Percent where goal >= done) Percent: goal - done
+
+--- Without `#unrestricted` a value is linear: it must be ended exactly once
+Ticket has
+    seat Int
+
+    close(self end):
+        self is Ticket(...)
+        return
+
+seat_of(ticket Ticket) Int:
+    seat: ticket.seat
+    ticket.close
+    seat
+
+--- Worked out while compiling, because its inputs are known
+left := remaining(done(Task(priority: 9, progress: Progress.Running(40))), 100)
 ```

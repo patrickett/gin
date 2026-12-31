@@ -10,8 +10,6 @@
 //! it is the body; after a `has` or `use` line it is a member unless it begins with or follows a
 //! token that only joins expressions; otherwise it reads as if the two lines were one. A line at
 //! the same indentation or shallower is never a continuation.
-//!
-//! The decisions (D1 to D4) are recorded in `docs/dev/line-breaks.md`.
 
 use ast::{BinaryOperator, Expr, Item, SourceFile, UnaryOperator};
 

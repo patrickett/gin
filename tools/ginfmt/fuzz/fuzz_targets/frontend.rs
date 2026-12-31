@@ -1,3 +1,4 @@
+//! `cargo +nightly fuzz run frontend -- -max_len=4096 -timeout=10` in `tools/ginfmt/fuzz`.
 #![no_main]
 
 use lexer::Lexer;

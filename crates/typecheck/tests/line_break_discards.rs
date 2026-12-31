@@ -1,6 +1,6 @@
 //! A line break ends a statement, so a value split across two lines leaves the second line as a
 //! statement of its own. Which of those the checker reports decides whether the split is silent.
-//! See `parser/tests/line_breaks.rs` and `docs/dev/line-breaks.md`.
+//! See `parser/tests/line_breaks.rs`.
 use typecheck::{Limits, SourceCheckError, SourceCheckNoteKind, check_file};
 
 fn check(text: &str) -> Result<(), SourceCheckError> {
