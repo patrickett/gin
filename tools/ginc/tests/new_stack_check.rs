@@ -346,10 +346,10 @@ fn package_syntax_errors_name_their_file_and_cycles_are_reported() {
     );
 }
 
-const REDUNDANT: &str = "#unrestricted\nByte is in 0 to 255\nByte has\n    finish(self): return\n";
+const REDUNDANT: &str = "#unrestricted\nByte is in 0 to 255\nfive() Byte: return 5\n";
 
 #[test]
-fn a_redundant_terminal_is_a_located_warning_that_does_not_fail_the_check() {
+fn a_redundant_return_is_a_located_warning_that_does_not_fail_the_check() {
     let (directory, path) = fixture(REDUNDANT);
     let output = command(&path)
         .current_dir(directory.path())
@@ -357,12 +357,12 @@ fn a_redundant_terminal_is_a_located_warning_that_does_not_fail_the_check() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let messages = messages(&output);
-    let warning = diagnostic(&messages, "redundant-terminal");
+    let warning = diagnostic(&messages, "redundant-return");
     assert_eq!(warning["severity"], "warn", "{warning}");
-    assert!(warning["message"].as_str().unwrap().contains("`finish`"));
+    assert!(warning["message"].as_str().unwrap().contains("`five`"));
     let span = &warning["range"];
     let start = usize::try_from(span["byte_start"].as_u64().unwrap()).unwrap();
-    assert_eq!(&REDUNDANT[start..start + 4], "fini");
+    assert_eq!(&REDUNDANT[start..start + 6], "return");
     let summary = finished(&messages);
     assert_eq!(summary["success"], true);
     assert_eq!(summary["warnings"], 1);
@@ -370,7 +370,7 @@ fn a_redundant_terminal_is_a_located_warning_that_does_not_fail_the_check() {
 }
 
 #[test]
-fn a_redundant_terminal_in_a_package_module_names_its_file() {
+fn a_redundant_return_in_a_package_module_names_its_file() {
     let directory = package(&[
         ("main.gin", "app.util use Byte\n"),
         ("util/byte.gin", REDUNDANT),
@@ -378,7 +378,7 @@ fn a_redundant_terminal_in_a_package_module_names_its_file() {
     let output = command(directory.path()).output().unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let messages = messages(&output);
-    let warning = diagnostic(&messages, "redundant-terminal");
+    let warning = diagnostic(&messages, "redundant-return");
     assert!(warning.to_string().contains("byte.gin"), "{warning}");
     assert_eq!(finished(&messages)["warnings"], 1);
 }

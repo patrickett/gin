@@ -467,7 +467,11 @@ fn report_package_notes(
                         .paths
                         .first()
                         .map_or(std::path::Path::new("."), |p| p);
-                    reporter.emit_unlocated(root, note.kind.code().into(), &note.detail);
+                    reporter.emit_unlocated(
+                        root,
+                        note.kind.code().into(),
+                        &note.explanation.message,
+                    );
                 }
             }
             reporter.set_dependency(false);
@@ -523,7 +527,7 @@ fn report_notes(
             Some(_) => {
                 reporter.emit(path, source, &[package::note_diagnostic(note)]);
             }
-            None => reporter.emit_unlocated(path, code.into(), &note.detail),
+            None => reporter.emit_unlocated(path, code.into(), &note.explanation.message),
         }
     }
 }

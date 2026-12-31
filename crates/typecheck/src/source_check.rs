@@ -683,7 +683,7 @@ struct Checker<'a> {
     /// Code some world of the function being checked ran, and code a world found it could not
     /// run: only what no world ran is reported as never running.
     reached: Vec<SpanId>,
-    unreached: Vec<(SpanId, String)>,
+    unreached: Vec<(SpanId, diagnostic::Explanation)>,
     unmatched_recording: Option<(body::RecordedBody, u32, skipped_arms::Recorded)>,
     /// The branches proved never to run, whose conversions only the recording holds.
     skipped_arms: skipped_arms::SkippedArms,

@@ -3,8 +3,7 @@
 mod said;
 use said::said;
 use typecheck::{
-    CheckedSourceFile, Limits, SourceCheckError, SourceCheckFailure, SourceCheckNoteKind,
-    check_file_diagnostic,
+    CheckedSourceFile, Limits, SourceCheckError, SourceCheckFailure, check_file_diagnostic,
 };
 
 fn run(text: &str) -> Result<CheckedSourceFile, SourceCheckFailure> {
@@ -79,38 +78,9 @@ fn a_name_a_lookup_recovered_from_does_not_describe_a_later_failure() {
 }
 
 #[test]
-fn a_do_nothing_terminal_on_an_unrestricted_type_is_a_located_note() {
+fn a_method_that_does_nothing_is_no_mistake() {
     let source = "#unrestricted\nByte is in 0 to 255\nByte has\n    finish(self): return\n";
-    let checked = run(source).unwrap();
-    let [note] = &checked.notes[..] else {
-        panic!("one note, got {:?}", checked.notes)
-    };
-    assert_eq!(note.kind, SourceCheckNoteKind::RedundantTerminal);
-    assert!(note.detail.contains("`finish`") && note.detail.contains("`Byte`"));
-    let span = note.span.expect("located");
-    assert_eq!(span.extract(source), "finish(self): return");
-    assert_eq!(note.file, Some(0));
-}
-
-#[test]
-fn only_a_do_nothing_terminal_on_an_unrestricted_type_is_noted() {
-    for source in [
-        // Linear: the terminal is required, so it is not redundant.
-        "FileId is in 0 to 255\nFileId has\n    close(self): return\n",
-        // Unrestricted but the method does something.
-        "#unrestricted\nByte is in 0 to 255\nByte has\n    value(self) in 0 to 255: self\n",
-        // Unrestricted with extra parameters.
-        "#unrestricted\nP has\n    x in 0 to 1\n    m(self, k in 0 to 1): return\n",
-    ] {
-        let checked = run(source).unwrap();
-        assert!(checked.notes.is_empty(), "{source}: {:?}", checked.notes);
-    }
-}
-
-#[test]
-fn a_record_with_a_do_nothing_terminal_is_also_noted() {
-    let checked = run("#unrestricted\nP has\n    x in 0 to 1\n    drop(self): return\n").unwrap();
-    assert_eq!(checked.notes.len(), 1);
+    assert_eq!(run(source).unwrap().notes, []);
 }
 
 #[test]

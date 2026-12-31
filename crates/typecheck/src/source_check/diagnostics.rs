@@ -143,8 +143,6 @@ impl SourceCheckFailure {
 /// A condition worth telling the author about that does not stop the check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceCheckNoteKind {
-    /// A method that only drops its receiver, on a type that may simply be discarded.
-    RedundantTerminal,
     /// A loop body or a branch of a conditional that can never run, given what is known.
     UnreachableCode,
     /// A statement's value is dropped: it is not the function's last line, and not `()`.
@@ -157,7 +155,6 @@ impl SourceCheckNoteKind {
     /// The code a note is reported under; that it is a warning comes from the code.
     pub fn code(self) -> SourceCheckCode {
         match self {
-            Self::RedundantTerminal => SourceCheckCode::RedundantTerminal,
             Self::UnreachableCode => SourceCheckCode::UnreachableCode,
             Self::UnusedValue => SourceCheckCode::UnusedValue,
             Self::RedundantReturn => SourceCheckCode::RedundantReturn,
@@ -172,7 +169,7 @@ pub struct SourceCheckNote {
     pub span: Option<Span>,
     /// Index into the checked file list; present exactly when `span` is.
     pub file: Option<usize>,
-    pub detail: String,
+    pub explanation: diagnostic::Explanation,
 }
 
 /// Check a standalone source snapshot with optional first-failure context.
@@ -272,13 +269,18 @@ impl Checker<'_> {
     }
 
     /// Record a non-fatal finding at `context`.
-    pub(super) fn note(&mut self, kind: SourceCheckNoteKind, context: SpanId, detail: String) {
+    pub(super) fn note(
+        &mut self,
+        kind: SourceCheckNoteKind,
+        context: SpanId,
+        explanation: diagnostic::Explanation,
+    ) {
         let span = self.span_of(context);
         let located = self.is_located(context);
         self.note_located(
             kind,
             located.then(|| (span, context.file() as usize)),
-            detail,
+            explanation,
         );
     }
 
@@ -287,7 +289,7 @@ impl Checker<'_> {
         &mut self,
         kind: SourceCheckNoteKind,
         at: Option<(Span, usize)>,
-        detail: String,
+        explanation: diagnostic::Explanation,
     ) {
         let located = at.is_some();
         let span = at.map_or(Span::new(0, 0), |(span, _)| span);
@@ -305,7 +307,7 @@ impl Checker<'_> {
             kind,
             span: located.then_some(span),
             file: at.map(|(_, file)| file),
-            detail,
+            explanation,
         });
     }
 
@@ -314,7 +316,7 @@ impl Checker<'_> {
     }
 }
 
-impl Checker<'_> {
+impl<'a> Checker<'a> {
     /// Called only while propagating a failed phase operation, never while visiting
     /// tokens or updating proof state. Caught inner errors cannot leave stale context.
     pub(super) fn failure(&self, flaw: Flaw, context: SpanId) -> SourceCheckFailure {
@@ -384,6 +386,24 @@ impl Checker<'_> {
         let here = label.map(Evidence::Here);
         let evidence = here.into_iter().chain(there).chain(Evidence::known(facts));
         diagnostic::Explanation::new(message, said.help, evidence.collect())
+    }
+
+    /// `what` never runs because of `cause`, about which `label` says why, with what is known of
+    /// the names in it.
+    pub(super) fn never_runs(
+        &self,
+        what: &str,
+        cause: &'a Expression,
+        label: &str,
+    ) -> diagnostic::Explanation {
+        let said = explain::Explanation::new(
+            SourceCheckCode::UnreachableCode,
+            format!("{what} never runs"),
+            explain::Support::There(cause.span_id, label.to_owned()),
+        );
+        let facts = self.fact_snapshot();
+        let about = SourceFact::about(&facts, Some(liveness::names_in(cause)), &[]);
+        self.written_out(said, &about, cause.span_id)
     }
 
     /// The budget ran out here, which every declaration of the file spent from.

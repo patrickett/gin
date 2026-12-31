@@ -1,7 +1,7 @@
 //! How a checker failure or note becomes a diagnostic: the one definition every tool uses.
 
 use diagnostic::code::Code;
-use diagnostic::{Diagnostic, Evidence, Explanation, Support};
+use diagnostic::{Diagnostic, Evidence, Explanation};
 use typecheck::{SourceCheckFailure, SourceCheckNote, SourceFact};
 
 fn with_facts(diagnostic: Diagnostic, facts: &[SourceFact]) -> Diagnostic {
@@ -36,7 +36,7 @@ pub fn failure_diagnostic(failure: &SourceCheckFailure) -> Diagnostic {
 
 /// The diagnostic for a note (a warning).
 pub fn note_diagnostic(note: &SourceCheckNote) -> Diagnostic {
-    let mut diagnostic = Diagnostic::new(note.kind.code(), note.detail.as_str(), Support::Missing);
+    let mut diagnostic = Diagnostic::explained(note.kind.code(), note.explanation.clone());
     if let Some(span) = note.span {
         diagnostic = diagnostic.at_span(span);
     }

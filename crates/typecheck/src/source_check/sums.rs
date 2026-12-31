@@ -4450,7 +4450,9 @@ impl<'a> Checker<'a> {
                         "`{}` is not used",
                         self.text_of(statement).unwrap_or("this value")
                     );
-                    self.note(SourceCheckNoteKind::UnusedValue, statement, detail);
+                    let fix = "give it a name and use it, or remove it".to_owned();
+                    let said = diagnostic::Explanation::new(detail, Some(fix), Vec::new());
+                    self.note(SourceCheckNoteKind::UnusedValue, statement, said);
                 }
                 if let Some(owner) = value.owner {
                     self.charge_flow()?;

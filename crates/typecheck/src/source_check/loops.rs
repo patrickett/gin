@@ -8,6 +8,8 @@ use skipped_arms::Part;
 /// A finite-range loop whose bounds are being evaluated.
 pub(super) struct RangeFrame<'a> {
     binder: &'a str,
+    /// `start to end`.
+    range: &'a Expression,
     body: &'a Expression,
     /// The body can branch (a conditional, a case, or an inner loop).
     branches: bool,
@@ -133,6 +135,7 @@ impl<'a> Checker<'a> {
                 self.proof.relate_always = invariant.is_some();
                 pending.push(EvalTask::RangeLoop(Box::new(RangeFrame {
                     binder,
+                    range: iterable,
                     body,
                     branches,
                     invariant: invariant.as_ref(),
@@ -559,15 +562,12 @@ impl<'a> Checker<'a> {
                 lower: end.upper,
                 upper: start.lower,
             };
-            return self.check_unreachable(
-                frame.body.span_id,
-                "this loop never runs: its range is empty",
-                |this| {
-                    let counter = this.fresh_value(counter)?;
-                    this.insert(frame.binder, counter)?;
-                    this.evaluate(frame.body, None)
-                },
-            );
+            let said = self.never_runs("this loop", frame.range, "this range is empty");
+            return self.check_unreachable(frame.body.span_id, said, |this| {
+                let counter = this.fresh_value(counter)?;
+                this.insert(frame.binder, counter)?;
+                this.evaluate(frame.body, None)
+            });
         }
         self.reach(frame.body.span_id);
         // With both bounds known the count is known: run the passes one after another, so
@@ -960,18 +960,18 @@ impl<'a> Checker<'a> {
     pub(super) fn check_unreachable(
         &mut self,
         context: SpanId,
-        detail: &str,
+        said: diagnostic::Explanation,
         check: impl FnOnce(&mut Self) -> Result<Value>,
     ) -> Result<()> {
-        self.check_arm_unreached(context, Some(detail), check)
+        self.check_arm_unreached(context, Some(said), check)
     }
 
-    /// Check code that cannot run, and say so when `detail` is given. An arm written for
+    /// Check code that cannot run, and say so when `said` is given. An arm written for
     /// another target is expected to be unreachable on this one, so it is checked silently.
     pub(super) fn check_arm_unreached(
         &mut self,
         context: SpanId,
-        detail: Option<&str>,
+        said: Option<diagnostic::Explanation>,
         check: impl FnOnce(&mut Self) -> Result<Value>,
     ) -> Result<()> {
         let names = self.proof.names.clone();
@@ -1023,10 +1023,14 @@ impl<'a> Checker<'a> {
             | Ok(_) => {}
             Err((_, flaw)) => return Err(flaw),
         }
-        if let Some(detail) = detail
-            && !self.unreached.iter().any(|(known, _)| *known == context)
-        {
-            self.unreached.push((context, detail.to_owned()));
+        if let Some(said) = said {
+            let mut unreached = self.unreached.iter_mut();
+            match unreached.find(|(known, _)| *known == context) {
+                // Another world knows other numbers: neither are what always holds.
+                Some((_, known)) if *known != said => known.evidence.clear(),
+                Some(_) => {}
+                None => self.unreached.push((context, said)),
+            }
         }
         Ok(())
     }
@@ -1041,9 +1045,9 @@ impl<'a> Checker<'a> {
     /// Report the code no world of the function ran.
     pub(super) fn report_unreached(&mut self) {
         let reached = std::mem::take(&mut self.reached);
-        for (context, detail) in std::mem::take(&mut self.unreached) {
+        for (context, said) in std::mem::take(&mut self.unreached) {
             if !reached.contains(&context) {
-                self.note(SourceCheckNoteKind::UnreachableCode, context, detail);
+                self.note(SourceCheckNoteKind::UnreachableCode, context, said);
             }
         }
     }

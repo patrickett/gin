@@ -381,11 +381,10 @@ impl<'a> Checker<'a> {
             && let Expr::Chain(chain) = &expression.value
         {
             let arm = &chain.arms[*index];
-            self.check_unreachable(
-                arm.value.value.span_id,
-                "this branch never runs: the condition is never true",
-                |this| this.evaluate(&arm.value.value, frame.expected),
-            )?;
+            let said = self.never_runs("this branch", &arm.value.condition, "this is never true");
+            self.check_unreachable(arm.value.value.span_id, said, |this| {
+                this.evaluate(&arm.value.value, frame.expected)
+            })?;
         }
         let mut sides = Vec::new();
         if holds {

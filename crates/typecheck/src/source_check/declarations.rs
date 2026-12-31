@@ -689,9 +689,6 @@ impl<'a> Checker<'a> {
             }
             self.module.infix_decls.push((operator, bindings.len()));
         }
-        if !provided && self.module.schema_capability[receiver] == Capability::Unrestricted {
-            self.note_redundant_terminal(declaration, method, member_span);
-        }
         self.module.function_names.push((name, bindings.len()));
         self.module.functions.push(None);
         bindings.push(FunctionDeclaration {
@@ -717,36 +714,6 @@ impl<'a> Checker<'a> {
             ));
         }
         Ok(())
-    }
-
-    /// A method that takes only `self` and does nothing but `return` ends a value that an
-    /// `#unrestricted` type may simply discard, so it is redundant.
-    fn note_redundant_terminal(
-        &mut self,
-        declaration: &'a TypeDeclaration,
-        method: &'a Binding,
-        member_span: SpanId,
-    ) {
-        let takes_only_self = method
-            .parameters
-            .as_ref()
-            .is_some_and(|parameters| parameters.value.len() == 1)
-            && diagnostics::is_method(method)
-            && !diagnostics::self_is_misplaced(method);
-        let empty = method.annotation.is_none()
-            && matches!(
-                method.value.as_ref().map(|value| &value.expression.value),
-                Some(Expr::Block(block))
-                    if matches!(&block.statements[..], [statement]
-                        if matches!(&statement.value, Statement::Return(ret) if ret.value.is_none()))
-            );
-        if takes_only_self && empty {
-            let detail = format!(
-                "`{}` does nothing: `{}` is `#unrestricted`, so its values may be discarded without it",
-                method.name.value, declaration.name.value
-            );
-            self.note(SourceCheckNoteKind::RedundantTerminal, member_span, detail);
-        }
     }
 
     /// A function whose last line is `return value` returns the value without the keyword.
@@ -781,7 +748,7 @@ impl<'a> Checker<'a> {
         self.note_located(
             SourceCheckNoteKind::RedundantReturn,
             Some((keyword, last.span_id.file() as usize)),
-            detail,
+            diagnostic::Explanation::new(detail, Some("remove `return`".to_owned()), Vec::new()),
         );
     }
 }

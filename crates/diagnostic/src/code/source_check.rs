@@ -987,17 +987,6 @@ f() in 0 to 99: #size(Digit)
         Flaw TooManyOutcomes "too-many-outcomes"
             "a function makes too many outcome combinations of its calls; split it or make the unused call's result explicit"
             "The checker follows each outcome of each call, and they multiply. Split the function.";
-        Warn RedundantTerminal "redundant-terminal"
-            "a method ends a value that needs no ending"
-            "The type is `#unrestricted`, so its values may simply be dropped. Remove the method."
-            wrong "#unrestricted
-Ticket is in 0 to 9
-Ticket has
-    close(self): return
-
-" right "#unrestricted
-Ticket is in 0 to 9
-";
         Warn UnreachableCode "unreachable-code"
             "this never runs"
             "What is known here rules it out. Remove it, or loosen the condition."

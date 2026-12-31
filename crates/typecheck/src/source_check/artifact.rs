@@ -260,7 +260,7 @@ stable_enum!(enc_decline, dec_decline, DeclineKind {
     DeclineKind::Conversion = 4, DeclineKind::Unplaced = 5,
 });
 stable_enum!(enc_note, dec_note, SourceCheckNoteKind {
-    SourceCheckNoteKind::RedundantTerminal = 1, SourceCheckNoteKind::UnreachableCode = 2,
+    SourceCheckNoteKind::UnreachableCode = 2,
     SourceCheckNoteKind::UnusedValue = 4, SourceCheckNoteKind::RedundantReturn = 5,
 });
 
@@ -1548,9 +1548,13 @@ fn artifact_nodes(
     Ok((header, signature, instantiation))
 }
 
-/// A note without its position: positions are not in an artifact.
+/// What a note says, without its position or what supports it, which points at positions: they
+/// are not in an artifact.
 fn note_node(note: &SourceCheckNote) -> Node {
-    Node::record(NOTE, vec![enc_note(note.kind), Node::text(&note.detail)])
+    Node::record(
+        NOTE,
+        vec![enc_note(note.kind), Node::text(&note.explanation.message)],
+    )
 }
 
 fn sort_key(key: &ItemKey) -> Vec<u8> {
@@ -2840,7 +2844,7 @@ fn decode_note(node: &Node) -> Result<SourceCheckNote, ArtifactError> {
         kind: dec_note(&parts[0])?,
         span: None,
         file: None,
-        detail: string(&parts[1])?,
+        explanation: diagnostic::Explanation::new(string(&parts[1])?, None, Vec::new()),
     })
 }
 

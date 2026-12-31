@@ -1802,20 +1802,13 @@ impl<'a> Checker<'a> {
         let then_possible = relation.possible(left, right);
         let else_possible = relation.negate().possible(left, right);
         // A branch the condition rules out never runs, but is still checked and reported.
-        for (possible, branch, detail) in [
-            (
-                then_possible,
-                &case.then_branch,
-                "this branch never runs: the condition is never true",
-            ),
-            (
-                else_possible,
-                &case.else_branch,
-                "this branch never runs: the condition is always true",
-            ),
+        for (possible, branch, label) in [
+            (then_possible, &case.then_branch, "this is never true"),
+            (else_possible, &case.else_branch, "this is always true"),
         ] {
             if !possible {
-                self.check_unreachable(branch.span_id, detail, |this| {
+                let said = self.never_runs("this branch", &case.condition, label);
+                self.check_unreachable(branch.span_id, said, |this| {
                     this.evaluate(branch, expected)
                 })?;
             }

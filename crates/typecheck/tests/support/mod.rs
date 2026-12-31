@@ -19,7 +19,7 @@ fn without_wording(
     mut checked: Result<CheckedSourceFile, SourceCheckError>,
 ) -> Result<CheckedSourceFile, SourceCheckError> {
     for note in checked.iter_mut().flat_map(|file| &mut file.notes) {
-        note.detail.clear();
+        note.explanation = diagnostic::Explanation::new(String::new(), None, Vec::new());
     }
     checked
 }

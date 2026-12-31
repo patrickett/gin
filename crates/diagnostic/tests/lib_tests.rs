@@ -90,7 +90,7 @@ mod category_from_code {
     #[test]
     fn a_code_decides_its_default_category() {
         let warn = Diagnostic::new(
-            SourceCheckCode::RedundantTerminal,
+            SourceCheckCode::RedundantReturn,
             "redundant",
             diagnostic::Support::Missing,
         );
@@ -106,7 +106,7 @@ mod category_from_code {
     #[test]
     fn a_producer_may_still_override_the_category() {
         let help = Diagnostic::new(
-            SourceCheckCode::RedundantTerminal,
+            SourceCheckCode::RedundantReturn,
             "redundant",
             diagnostic::Support::Missing,
         )
@@ -132,13 +132,8 @@ mod category_from_code {
             .collect();
         assert_eq!(
             warnings,
-            [
-                "redundant-terminal",
-                "unreachable-code",
-                "unused-value",
-                "redundant-return"
-            ]
+            ["unreachable-code", "unused-value", "redundant-return"]
         );
-        let _ = SourceCheckCode::RedundantTerminal.name();
+        let _ = SourceCheckCode::RedundantReturn.name();
     }
 }
