@@ -56,16 +56,6 @@ pub enum Error {
         node: u32,
         what: String,
     },
-    /// A `#todo` hole was reached. `stack` is the call chain, outermost first, ending in the
-    /// function that holds the hole; `arguments` are what that function was given, as a program
-    /// writes them.
-    #[error("reached a `#todo` hole in `{function}` (called from {})", .stack.join(" -> "))]
-    HoleReached {
-        function: String,
-        arguments: Vec<String>,
-        node: u32,
-        stack: Vec<String>,
-    },
     #[error("ran out of fuel after {0} steps (an infinite loop?)")]
     OutOfFuel(u64),
     #[error("call depth limit of {0} exceeded")]
@@ -79,14 +69,6 @@ impl Error {
     /// is why. A function run without a name is the one the sentence is about.
     pub fn reason(&self) -> Option<String> {
         Some(match self {
-            Self::HoleReached {
-                function,
-                arguments,
-                ..
-            } => match function.as_str() {
-                "" => "it reached a `#todo`".to_owned(),
-                _ => format!("`{function}({})` reached a `#todo`", arguments.join(", ")),
-            },
             Self::Declined {
                 function,
                 construct,

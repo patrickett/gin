@@ -593,6 +593,7 @@ impl<'a> Checker<'a> {
         if !written && end.upper - start.lower < I256::from(guarded) {
             return self.guarded_loop(frame, start, end);
         }
+        self.loops_checked_once.push(frame.body.span_id);
         let start = self.ensure_identity(start)?;
         let end = self.ensure_identity(end)?;
         let mut leaves = Vec::new();
@@ -1263,7 +1264,7 @@ impl<'a> Checker<'a> {
                     pending.push(&value.expression);
                 }
             }
-            Expr::Query { .. } | Expr::Hole => {}
+            Expr::Query { .. } => {}
             _ => {
                 return Err(self
                     .miswritten(

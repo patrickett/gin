@@ -228,9 +228,11 @@ impl Context<'_> {
                             Some(self.out_of_register(&name, &expr.ty, &format!("tn{id}"), ops));
                         continue;
                     }
-                    if operands.iter().all(|ty| fits_wide(ty))
-                        && fits_wide(&expr.ty)
-                        && (is_wide(&expr.ty) || operands.iter().any(|ty| is_wide(ty)))
+                    // No one reading of a 64-bit register holds every number here, though each may
+                    // fit one by itself (a `U64` and a number that may be negative).
+                    let together = [operands[0], operands[1], &expr.ty];
+                    if together.iter().all(|ty| fits_wide(ty))
+                        && !together.iter().all(|ty| fits_i64(ty))
                     {
                         let operation = match operator {
                             CheckedArithmetic::Add => "arith.addi",
@@ -307,7 +309,6 @@ impl Context<'_> {
                     // Worked in a width that holds both operands and the result: as they are
                     // held when only the low bits matter, else read as signed. A shift by as
                     // much as that width or more is worked in the whole register.
-                    let together = [operands[0], operands[1], &expr.ty];
                     let mut width = match modular_operation(*operator) {
                         Some(_) => together
                             .iter()
@@ -1318,8 +1319,6 @@ impl Context<'_> {
                     ));
                     Some(format!("%taddr{id}"))
                 }
-                // Refused up front in `lower_function`; never lowered to anything.
-                CheckedSourceBodyKind::Hole => return None,
                 // Resolved to a call of the concrete provider before lowering; none remains here.
                 CheckedSourceBodyKind::BoundCall { .. } => return None,
             };
@@ -1487,12 +1486,13 @@ pub(crate) fn comparison_predicate(
 
 /// Whether the array made at `id` may still be held in a later pass of a loop around it: one of
 /// the loop's carried values is more than numbers. A slot is made once for the function, so the
-/// later pass would write over an array still in use.
+/// later pass would write over an array still in use. An array carried by itself is the one the
+/// loop was entered with (`same_place` in the checker), never one made in a pass.
 fn outlives_pass(body: &CheckedSourceBody, id: usize) -> bool {
-    let numbers = |node: u32| {
+    let holds_no_new_array = |node: u32| {
         matches!(
             body.expressions[node as usize].ty,
-            SourceType::Integer { .. } | SourceType::Unit
+            SourceType::Integer { .. } | SourceType::Unit | SourceType::Array { .. }
         )
     };
     body.expressions
@@ -1510,9 +1510,9 @@ fn outlives_pass(body: &CheckedSourceBody, id: usize) -> bool {
                 ..
             } => {
                 (*body_start as usize..at).contains(&id)
-                    && !carried
-                        .iter()
-                        .all(|carry| numbers(carry.placeholder) && numbers(carry.next))
+                    && !carried.iter().all(|carry| {
+                        holds_no_new_array(carry.placeholder) && holds_no_new_array(carry.next)
+                    })
             }
             _ => false,
         })

@@ -30,4 +30,5 @@ parser = { workspace = true }
 typecheck = { path = "../../crates/typecheck" }
 
 [dev-dependencies]
+ast-build = { workspace = true }
 tempfile = "3"

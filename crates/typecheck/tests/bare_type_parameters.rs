@@ -1,36 +1,67 @@
 //! An unannotated parameter is a type parameter: `identity(element, value element) element`.
-use typecheck::{Limits, SourceCheckError, check_file};
+mod support;
 
-fn check(text: &str) -> Result<(), SourceCheckError> {
-    let source = parser::parse_strict(text).expect("strict source syntax");
-    check_file(&source, Limits::default()).map(|_| ())
+use ast_build::{E, Function, Source, function, name, record, source, take};
+use support::check;
+use typecheck::SourceCheckError;
+
+fn with_pair(function: Function) -> Source {
+    source()
+        .with(
+            record("Pair")
+                .over("element")
+                .field("left", "element")
+                .field("right", "element"),
+        )
+        .with(function)
 }
 
-const PAIR: &str = "Pair(element) has left element, right element\n\n";
+fn pair_of_element() -> E {
+    name("Pair").call([name("element")])
+}
+
+fn pair(left: &str, right: &str) -> E {
+    name("Pair").call_named([("left", name(left)), ("right", name(right))])
+}
 
 #[test]
 fn a_bare_name_declares_a_type_parameter() {
-    check(&format!(
-        "{PAIR}make(element, a element, b element) Pair(element): Pair(left: a, right: b)\n"
+    check(&with_pair(
+        function("make")
+            .bare("element")
+            .param("a", "element")
+            .param("b", "element")
+            .gives(pair_of_element())
+            .value(pair("a", "b")),
     ))
     .unwrap();
 }
 
 #[test]
 fn it_means_the_same_as_the_explicit_kind() {
-    let bare = format!(
-        "{PAIR}swap(element, p Pair(element)) Pair(element):\n    p is Pair(left, right)\n    Pair(left: right, right: left)\n"
-    );
-    let explicit = bare.replace("swap(element,", "swap(element Type,");
-    check(&bare).unwrap();
-    check(&explicit).unwrap();
+    let swap = |start: Function| {
+        with_pair(
+            start
+                .param("p", pair_of_element())
+                .gives(pair_of_element())
+                .body([
+                    take("p", "Pair", ["left", "right"]),
+                    pair("right", "left").into(),
+                ]),
+        )
+    };
+    check(&swap(function("swap").bare("element"))).unwrap();
+    check(&swap(function("swap").param("element", "Type"))).unwrap();
 }
 
 #[test]
 fn a_type_parameter_is_still_linear_so_it_cannot_be_dropped() {
     assert_eq!(
-        check(&format!(
-            "{PAIR}drop(element, p Pair(element)):\n    p is Pair(left, right)\n    left\n"
+        check(&with_pair(
+            function("drop")
+                .bare("element")
+                .param("p", pair_of_element())
+                .body([take("p", "Pair", ["left", "right"]), name("left").into()]),
         )),
         Err(SourceCheckError::Unconsumed)
     );

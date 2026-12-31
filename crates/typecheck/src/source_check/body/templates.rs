@@ -94,6 +94,11 @@ impl<'a> Checker<'a> {
         matches!(self.function_info.get(&key), Some(None))
     }
 
+    /// Whether the checker read `Type(...)` as a value of a generic type, not as the type.
+    pub(super) fn built_a_value(&self, expression: &Expression) -> bool {
+        self.info_of(expression.span_id).is_some() || self.settled_differently(expression)
+    }
+
     /// What the checker settled at `span`: in this world, else in the others, which reach the
     /// paths this one does not. Worlds that settled it differently say nothing.
     pub(super) fn info_of(&self, span: SpanId) -> Option<&CallInfo> {

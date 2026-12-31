@@ -24,15 +24,14 @@ fn repl(input: &str) -> (String, String) {
 }
 
 #[test]
-fn declarations_expressions_flaws_holes_and_commands() {
+fn declarations_expressions_flaws_and_commands() {
     let (out, err) = repl(concat!(
         "five() in 0 to 9: 5\n",
         "five() + 1\n",
         "$type five() + 1\n",
         "bad(n in 0 to 9) in 0 to 9: return n - 3\n",
         "$check\n",
-        "h(n in 0 to 9) in 0 to 9:\n    when n < 5 return 1\n    return #todo\n\n",
-        "$holes\n",
+        "h(n in 0 to 9) in 0 to 9:\n    when n < 5 return 1\n    n\n\n",
         "$scope\n",
         "missing()\n",
         "#bogus\n\n",
@@ -49,13 +48,6 @@ fn declarations_expressions_flaws_holes_and_commands() {
         "{out}"
     );
     assert!(out.contains("ok: added fn h/1"), "{out}");
-    // Positions are in the accumulated session source (`five` and the rejected text precede it).
-    assert!(
-        out.lines()
-            .any(|l| l.starts_with("hole in h at ") && l.ends_with(":12: expected 0 to 9")),
-        "{out}"
-    );
-    assert!(out.contains("known: 5 <= n <= 9"), "{out}");
     assert!(
         out.contains("function five(") && out.contains("function h("),
         "{out}"
@@ -73,7 +65,6 @@ fn declarations_expressions_flaws_holes_and_commands() {
         !err.contains("__gin_eval"),
         "the wrapper is not shown: {err}"
     );
-    assert!(err.contains("hole"), "{err}");
 }
 
 #[test]

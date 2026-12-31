@@ -251,7 +251,6 @@ impl Facts<'_> {
                 | CheckedSourceBodyKind::LoopCarried
                 | CheckedSourceBodyKind::Parameter { .. }
                 | CheckedSourceBodyKind::Integer(_)
-                | CheckedSourceBodyKind::Hole
                 | CheckedSourceBodyKind::Unit => {}
             }
         }

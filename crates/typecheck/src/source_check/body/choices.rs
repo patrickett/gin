@@ -63,6 +63,12 @@ pub(in crate::source_check) struct ChoicePlan {
     pub(super) changed: Vec<usize>,
     /// With any changed, the type of the value beside them; `None` when it is nothing.
     pub(super) lead: Option<SourceType>,
+    /// The arms of a case give numbers and domain values: each domain value is read as its number
+    /// in its own arm, as the checker reads it.
+    pub(super) reads: bool,
+    /// The arms of a case give a union and other cases of this wider one: each union is widened to
+    /// it in its own arm.
+    pub(super) widens: Option<SourceType>,
     /// With none changed, what each arm is converted to and what the choice then gives.
     converted: Option<(Option<SourceType>, Option<SourceType>, SourceType)>,
 }
@@ -530,8 +536,48 @@ impl<'a> Checker<'a> {
         Some(ChoicePlan {
             changed: found,
             lead,
+            reads: false,
+            widens: None,
             converted: None,
         })
+    }
+
+    /// Whether arms giving `values` give a number in one and a domain value in another.
+    pub(super) fn mixes_numbers(&self, values: &[u32], arena: &[CheckedSourceBodyExpr]) -> bool {
+        let mut types = values.iter().map(|node| arena[*node as usize].ty);
+        types
+            .clone()
+            .any(|ty| matches!(ty, SourceType::Integer { .. }))
+            && types.any(|ty| self.domain_bounds_of(ty).is_some())
+    }
+
+    /// The function's result, when arms giving `values` give a union in one and another type in
+    /// another, all of them cases of that result.
+    pub(super) fn widens_to(
+        &mut self,
+        values: &[u32],
+        arena: &[CheckedSourceBodyExpr],
+    ) -> Option<SourceType> {
+        let result @ SourceType::Sum { id } = self.recording.result? else {
+            return None;
+        };
+        let types = || values.iter().map(|node| arena[*node as usize].ty);
+        let first = types().next()?;
+        if types().all(|ty| ty == first) || !types().any(|ty| matches!(ty, SourceType::Sum { .. }))
+        {
+            return None;
+        }
+        let wider = self.sum_variants(id).ok()?;
+        for value in values {
+            let cases = match arena[*value as usize].ty {
+                SourceType::Sum { id } => self.sum_variants(id).ok()?,
+                ty => vec![ty],
+            };
+            if !cases.iter().all(|case| self.case_fits(*case, &wider)) {
+                return None;
+            }
+        }
+        Some(result)
     }
 
     /// The one type `values` have beside the locals that change: a number and a domain value are
@@ -568,7 +614,18 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
     ) -> Option<u32> {
         if plan.changed.is_empty() {
-            return Some(value);
+            if let Some(result) = plan.widens
+                && matches!(arena[value as usize].ty, SourceType::Sum { .. })
+                && arena[value as usize].ty != result
+            {
+                return self.widened_sum(value, result, span, arena);
+            }
+            let domain = self.domain_bounds_of(arena[value as usize].ty).is_some();
+            return if plan.reads && domain {
+                self.read_number(value, span, arena)
+            } else {
+                Some(value)
+            };
         }
         let lead = match plan.lead {
             Some(ty @ SourceType::Integer { .. }) => {

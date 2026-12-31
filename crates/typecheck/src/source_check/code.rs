@@ -4,8 +4,9 @@
 use super::*;
 use diagnostics::{DiagnosticResult, FunctionDeclaration};
 
-/// How much evaluation the code of one machine-code function may take.
-const CODE_FUEL: u64 = 1 << 24;
+/// How much evaluation the code of one machine-code function may take, and a constant that is a
+/// case of a union.
+pub(super) const CODE_FUEL: u64 = 1 << 24;
 
 impl<'a> Checker<'a> {
     /// The machine code of each `write: code as ...` of this module, worked out from the code's
@@ -13,7 +14,6 @@ impl<'a> Checker<'a> {
     pub(super) fn fold_codes(
         &mut self,
         bindings: &[FunctionDeclaration<'a>],
-        dependencies: &[&CheckedSourceModule],
     ) -> DiagnosticResult<()> {
         for (index, declaration) in bindings.iter().enumerate() {
             if !declaration.code_part {
@@ -27,14 +27,14 @@ impl<'a> Checker<'a> {
                 .map_err(|flaw| self.unplaced(flaw))?;
             let unit = self.code_unit(function.signature.result).unwrap_or(0);
             let code = self
-                .fold_code(function.body.as_deref(), unit, name, dependencies)
+                .fold_code(function.body.as_deref(), unit, name)
                 .map_err(|error| self.failure(error, span))?;
             self.module.codes.push((index - 1, code));
         }
         for (index, body) in std::mem::take(&mut self.module.made_codes) {
             let binding = bindings[index].binding;
             let code = self
-                .fold_code(body.as_deref(), 1, &binding.name.value, dependencies)
+                .fold_code(body.as_deref(), 1, &binding.name.value)
                 .map_err(|error| self.failure(error, binding.name.span_id))?;
             self.module.codes.push((index, code));
         }
@@ -78,6 +78,27 @@ impl<'a> Checker<'a> {
         let result = parameters
             .pop()
             .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
+        self.module.made_codes.push((index, value.body.clone()));
+        let made = self.known_function(value, parameters, result)?;
+        Ok(calls::Function {
+            signature: CheckedSourceFunction {
+                code: Some(MachineCode {
+                    unit: 1,
+                    units: Vec::new(),
+                }),
+                ..made.signature
+            },
+            ..made
+        })
+    }
+
+    /// `value`, known to callers as a function that takes `parameters` and gives `result`.
+    pub(super) fn known_function(
+        &mut self,
+        value: calls::Function,
+        parameters: Vec<SourceType>,
+        result: SourceType,
+    ) -> Result<calls::Function> {
         self.charge(parameters.len() * 3 + 1)?;
         self.proof.begin_body();
         for ty in &parameters {
@@ -96,15 +117,10 @@ impl<'a> Checker<'a> {
             .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let positions = std::mem::take(&mut self.proof.parameter_roles);
         let passing = std::mem::take(&mut self.proof.parameter_passing);
-        self.module.made_codes.push((index, value.body.clone()));
         Ok(calls::Function {
             signature: CheckedSourceFunction {
                 parameters,
                 result,
-                code: Some(MachineCode {
-                    unit: 1,
-                    units: Vec::new(),
-                }),
                 ..value.signature
             },
             result_sources: self.published_result_sources(true, result, &positions, &passing),
@@ -204,7 +220,6 @@ impl<'a> Checker<'a> {
         body: Option<&CheckedSourceBody>,
         unit: u8,
         name: &str,
-        dependencies: &[&CheckedSourceModule],
     ) -> Result<MachineCode> {
         let unknown = |checker: &mut Self, reason: Option<String>| {
             let reason = reason.unwrap_or_else(|| {
@@ -225,25 +240,9 @@ impl<'a> Checker<'a> {
         if unit == 0 {
             return Err(not_code(self));
         }
-        let Some(body) = body else {
-            return Err(unknown(self, None));
-        };
-        let resolver = self.module_bodies(dependencies);
-        let mut fuel = CODE_FUEL;
-        let value = eval::evaluate_value(body, &[], &resolver, &mut fuel);
-        let mut spent = CODE_FUEL - fuel;
-        let reason = match value {
-            Some(_) => None,
-            None => {
-                let mut fuel = CODE_FUEL;
-                let stopped = eval::what_stops(body, &resolver, &mut fuel);
-                spent += CODE_FUEL - fuel;
-                stopped.and_then(|stopped| stopped.reason())
-            }
-        };
-        self.charge(spent as usize)?;
-        let Some(value) = value else {
-            return Err(unknown(self, reason));
+        let value = match self.worked_out(body, CODE_FUEL)? {
+            Ok(value) => value,
+            Err(reason) => return Err(unknown(self, reason)),
         };
         machine_code(&value, unit).ok_or_else(|| not_code(self))
     }
@@ -330,15 +329,12 @@ impl Within {
 
 impl<'a> Checker<'a> {
     /// The bodies of this module's functions and of those it imports, as a run follows them.
-    pub(super) fn module_bodies<'m>(
-        &'m self,
-        dependencies: &'m [&'m CheckedSourceModule],
-    ) -> CodeBodies<'m> {
+    pub(super) fn module_bodies<'m>(&'m self) -> CodeBodies<'m> {
         CodeBodies {
             functions: &self.module.functions,
             imported: &self.module.imported,
             remaps: &self.module.function_remaps,
-            dependencies,
+            dependencies: self.dependencies,
         }
     }
 }

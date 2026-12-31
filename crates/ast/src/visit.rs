@@ -3,11 +3,16 @@
 use std::fmt;
 
 use crate::{
-    Annotation, Argument, Binding, Block, ClauseItem, Contract, DestructurePattern, DomainBase,
-    Expr, Expression, FieldAttribute, Item, LoopExpression, MatchArm, MatchPattern, Name,
-    Parameter, PatternFields, Refinement, RefinementPredicate, SourceFile, Span, SpanId, SpanTable,
-    Spanned, Statement, TemplatePart, TypeBody, TypeDeclaration, TypeDomain, TypeMember,
-    VariantPattern,
+    Annotation, Argument, ArrayExpression, ArrayLength, AssignStatement, Binding, BindingValue,
+    Block, ChainArm, ChainExpression, ClauseItem, ConditionalExpression, Contract,
+    DestructurePattern, DestructureStatement, DomainBase, ElseBranch, Expr, Expression,
+    ExtraResult, FieldAttribute, GroupPath, Guard, IsTest, Item, LoopExpression, LoopInvariant,
+    MatchArm, MatchExpression, MatchPattern, Name, NumericSelectExpression, Parameter,
+    ParameterConvention, PatternFields, PrefixedType, Refinement, RefinementPredicate,
+    RepeatExpression, ResultAlternative, ReturnStatement, SelectExpression, SequenceExpression,
+    SourceFile, Span, SpanId, SpanTable, Spanned, Statement, TemplatePart, TemplateStatement,
+    Transition, TypeBody, TypeDeclaration, TypeDomain, TypeMember, VariantPattern, WhenIsStatement,
+    WhenStatement,
 };
 
 /// A borrowed syntax node and its resolved range in the file.
@@ -48,83 +53,117 @@ impl fmt::Debug for SyntaxNodeKind<'_> {
     }
 }
 
+// Every struct and struct variant is taken apart without `..`, so that a field added to the
+// tree does not compile until the walk says what becomes of it.
 macro_rules! walk {
     ($($m:tt)?) => {
         fn file(&mut self, items: &'a $($m)? [Spanned<Item>]) {
-            for item in items {
-                match &$($m)? item.value {
-                    Item::Destructure(destructure) => {
-                        self.destructure(&$($m)? destructure.pattern.value);
-                        self.expression(&$($m)? destructure.value);
-                    }
-                    Item::Binding(binding) => self.binding(binding, item.span_id),
-                    Item::Type(declaration) => {
-                        let outer = self.enter_type(declaration, item.span_id);
-                        self.leaf_name(&$($m)? declaration.name);
-                        self.parameters(&$($m)? declaration.parameters);
-                        match &$($m)? declaration.body.value {
-                            TypeBody::Is(root) => self.expression(root),
-                            TypeBody::Domain(domain) => self.domain(&$($m)? domain.value),
-                            TypeBody::Has(members) => {
-                                for member in members {
-                                    match &$($m)? member.value {
-                                        TypeMember::Binding(binding) => {
-                                            self.binding(binding, member.span_id);
-                                        }
-                                        TypeMember::ProvisionApplied(applied) => {
-                                            self.expression(applied);
-                                        }
-                                        TypeMember::Provision(name) => self.leaf_name(name),
-                                        TypeMember::Error => {}
-                                    }
-                                }
-                            }
-                        }
-                        self.leave(outer);
-                    }
+            for Spanned { value, span_id } in items {
+                match value {
+                    Item::Destructure(destructure) => self.destructure_statement(destructure),
+                    Item::Binding(binding) => self.binding(binding, *span_id),
+                    Item::Type(declaration) => self.type_declaration(declaration, *span_id),
                     Item::Expression(root) => self.expression(root),
-                    Item::Entry => self.leaf_marker("entry", item.span_id),
-                    Item::Unchecked => self.leaf_marker("unchecked", item.span_id),
-                    Item::Wrap => self.leaf_marker("wrap", item.span_id),
-                    Item::Unrestricted => self.leaf_marker("unrestricted", item.span_id),
+                    Item::Entry => self.leaf_marker("entry", *span_id),
+                    Item::Unchecked => self.leaf_marker("unchecked", *span_id),
+                    Item::Wrap => self.leaf_marker("wrap", *span_id),
+                    Item::Unrestricted => self.leaf_marker("unrestricted", *span_id),
                     Item::Error => {}
                 }
             }
         }
 
+        fn type_declaration(&mut self, declaration: &'a $($m)? TypeDeclaration, span: SpanId) {
+            let outer = self.enter_type(declaration, span);
+            let TypeDeclaration {
+                name,
+                parameters,
+                body,
+            } = declaration;
+            self.leaf_name(name);
+            self.parameters(parameters);
+            match &$($m)? body.value {
+                TypeBody::Is(root) => self.expression(root),
+                TypeBody::Domain(domain) => self.domain(&$($m)? domain.value),
+                TypeBody::Has(members) => {
+                    for Spanned { value, span_id } in members {
+                        match value {
+                            TypeMember::Binding(binding) => self.binding(binding, *span_id),
+                            TypeMember::ProvisionApplied(applied) => self.expression(applied),
+                            TypeMember::Provision(name) => self.leaf_name(name),
+                            TypeMember::Error => {}
+                        }
+                    }
+                }
+            }
+            self.leave(outer);
+        }
+
         fn binding(&mut self, binding: &'a $($m)? Binding, span: SpanId) {
             let outer = self.enter_binding(binding, span);
-            for attribute in &$($m)? binding.attributes {
+            let Binding {
+                attributes,
+                name,
+                parameters,
+                convention: _,
+                result_binder,
+                annotation,
+                contract,
+                alternatives,
+                extra_results,
+                value,
+            } = binding;
+            for attribute in attributes {
                 let word = match attribute.value {
-                    FieldAttribute::Infix { .. } => "infix",
-                    FieldAttribute::Inline { .. } => "inline",
-                    FieldAttribute::Unchecked { .. } => "unchecked",
+                    FieldAttribute::Infix {
+                        hash: _,
+                        keyword: _,
+                        open: _,
+                        operator: _,
+                        close: _,
+                    } => "infix",
+                    FieldAttribute::Inline { hash: _, keyword: _ } => "inline",
+                    FieldAttribute::Unchecked { hash: _, keyword: _ } => "unchecked",
                 };
                 self.leaf_marker(word, attribute.span_id);
             }
-            self.leaf_name(&$($m)? binding.name);
-            if let Some(name) = &$($m)? binding.result_binder {
+            self.leaf_name(name);
+            if let Some(name) = result_binder {
                 self.leaf_name(name);
             }
-            self.parameters(&$($m)? binding.parameters);
-            if let Some(annotation) = &$($m)? binding.annotation {
+            self.parameters(parameters);
+            if let Some(annotation) = annotation {
                 self.annotation(&$($m)? annotation.value);
             }
-            if let Some(contract) = &$($m)? binding.contract {
+            if let Some(contract) = contract {
                 self.contract(&$($m)? contract.value);
             }
-            for alternative in &$($m)? binding.alternatives {
-                self.annotation(&$($m)? alternative.value.annotation.value);
-                if let Some(contract) = &$($m)? alternative.value.contract {
+            for alternative in alternatives {
+                let ResultAlternative {
+                    or_keyword: _,
+                    annotation,
+                    contract,
+                } = &$($m)? alternative.value;
+                self.annotation(&$($m)? annotation.value);
+                if let Some(contract) = contract {
                     self.contract(&$($m)? contract.value);
                 }
             }
-            for extra in &$($m)? binding.extra_results {
-                self.leaf_name(&$($m)? extra.value.name);
-                self.annotation(&$($m)? extra.value.annotation.value);
+            for extra in extra_results {
+                let ExtraResult {
+                    comma: _,
+                    name,
+                    annotation,
+                } = &$($m)? extra.value;
+                self.leaf_name(name);
+                self.annotation(&$($m)? annotation.value);
             }
-            if let Some(value) = &$($m)? binding.value {
-                self.expression(&$($m)? value.expression);
+            if let Some(BindingValue {
+                operator: _,
+                expression,
+            }) = value
+            {
+                self.expression(expression);
             }
             self.leave(outer);
         }
@@ -137,19 +176,35 @@ macro_rules! walk {
 
         fn parameter_list(&mut self, parameters: &'a $($m)? [Spanned<Parameter>]) {
             for parameter in parameters {
-                self.leaf_name(&$($m)? parameter.value.name);
-                if let Some(convention) = &$($m)? parameter.value.convention {
-                    if let Some(group) = &$($m)? convention.value.group {
-                        for component in &$($m)? group.value.components {
-                            self.leaf_name(component);
-                        }
-                    }
+                let Parameter {
+                    name,
+                    convention,
+                    annotation,
+                    default,
+                } = &$($m)? parameter.value;
+                self.leaf_name(name);
+                if let Some(convention) = convention {
+                    let ParameterConvention { keyword: _, group } = &$($m)? convention.value;
+                    self.group(group);
                 }
-                if let Some(annotation) = &$($m)? parameter.value.annotation {
+                if let Some(annotation) = annotation {
                     self.annotation(&$($m)? annotation.value);
                 }
-                if let Some(default) = &$($m)? parameter.value.default {
+                if let Some(default) = default {
                     self.expression(default);
+                }
+            }
+        }
+
+        fn group(&mut self, group: &'a $($m)? Option<Spanned<GroupPath>>) {
+            if let Some(group) = group {
+                let GroupPath {
+                    open: _,
+                    components,
+                    close: _,
+                } = &$($m)? group.value;
+                for component in components {
+                    self.leaf_name(component);
                 }
             }
         }
@@ -157,18 +212,24 @@ macro_rules! walk {
         fn annotation(&mut self, annotation: &'a $($m)? Annotation) {
             match annotation {
                 Annotation::Expression(root) => self.expression(root),
-                Annotation::Domain { domain, .. } => self.domain(&$($m)? domain.value),
+                Annotation::Domain {
+                    is_keyword: _,
+                    domain,
+                } => self.domain(&$($m)? domain.value),
                 Annotation::Refined { base, refinements } => {
                     if let Some(base) = base {
                         self.expression(base);
                     }
                     self.refinements(refinements);
                 }
-                Annotation::Bound { bound, .. } => self.expression(bound),
+                Annotation::Bound {
+                    has_keyword: _,
+                    bound,
+                } => self.expression(bound),
                 Annotation::Predicate {
+                    is_keyword: _,
                     predicate,
                     refinements,
-                    ..
                 } => {
                     self.predicate(&$($m)? predicate.value);
                     self.refinements(refinements);
@@ -177,36 +238,62 @@ macro_rules! walk {
         }
 
         fn domain(&mut self, domain: &'a $($m)? TypeDomain) {
-            match &$($m)? domain.base.value {
+            let TypeDomain {
+                in_keyword: _,
+                base,
+                refinements,
+            } = domain;
+            match &$($m)? base.value {
                 DomainBase::Expression(root) => self.expression(root),
-                DomainBase::Range { lower, upper, .. } => {
+                DomainBase::Range {
+                    lower,
+                    to_keyword: _,
+                    upper,
+                } => {
                     self.expression(lower);
                     self.expression(upper);
                 }
             }
-            self.refinements(&$($m)? domain.refinements);
+            self.refinements(refinements);
         }
 
         fn refinements(&mut self, refinements: &'a $($m)? [Spanned<Refinement>]) {
             for refinement in refinements {
-                self.predicate(&$($m)? refinement.value.predicate.value);
+                let Refinement {
+                    joiner: _,
+                    predicate,
+                } = &$($m)? refinement.value;
+                self.predicate(&$($m)? predicate.value);
             }
         }
 
         fn predicate(&mut self, predicate: &'a $($m)? RefinementPredicate) {
             match predicate {
                 RefinementPredicate::Expression(root) => self.expression(root),
-                RefinementPredicate::ImplicitComparison { right, .. } => self.expression(right),
+                RefinementPredicate::ImplicitComparison { operator: _, right } => {
+                    self.expression(right);
+                }
                 RefinementPredicate::ImplicitDomain(domain) => self.domain(&$($m)? domain.value),
             }
         }
 
         fn contract(&mut self, contract: &'a $($m)? Contract) {
-            for item in &$($m)? contract.items {
+            let Contract {
+                where_keyword: _,
+                open: _,
+                items,
+                joiners: _,
+                close: _,
+            } = contract;
+            for item in items {
                 match &$($m)? item.value {
-                    ClauseItem::Transition(transition) => {
-                        self.expression(&$($m)? transition.place);
-                        self.expression(&$($m)? transition.value);
+                    ClauseItem::Transition(Transition {
+                        place,
+                        operator: _,
+                        value,
+                    }) => {
+                        self.expression(place);
+                        self.expression(value);
                     }
                     ClauseItem::Claim(claim) => self.predicate(claim),
                 }
@@ -215,95 +302,143 @@ macro_rules! walk {
 
         fn block(&mut self, block: &'a $($m)? Block) {
             self.enter_block(block);
-            for statement in &$($m)? block.statements {
+            let Block { statements } = block;
+            for statement in statements {
                 let outer = self.enter_statement(statement);
-                let span = statement.span_id;
-                match &$($m)? statement.value {
-                    Statement::Binding(binding) => self.binding(binding, span),
-                    Statement::Assign(assign) => {
-                        self.expression(&$($m)? assign.place);
-                        self.expression(&$($m)? assign.value);
-                    }
-                    Statement::Destructure(destructure) => {
-                        self.destructure(&$($m)? destructure.pattern.value);
-                        self.expression(&$($m)? destructure.value);
-                    }
-                    Statement::Expression(root) => self.expression(root),
-                    Statement::Return(statement) => {
-                        if let Some(value) = &$($m)? statement.value {
-                            self.expression(value);
-                        }
-                    }
-                    Statement::When(when) => {
-                        self.leaf_when(when.when_keyword);
-                        self.expression(&$($m)? when.condition);
-                        self.block(&$($m)? when.then_block.value);
-                        if let Some(branch) = &$($m)? when.else_branch {
-                            self.block(&$($m)? branch.block.value);
-                        }
-                    }
-                    Statement::WhenIs(when) => {
-                        self.leaf_when(when.when_keyword);
-                        self.expression(&$($m)? when.subject);
-                        self.match_pattern(&$($m)? when.pattern.value);
-                        self.block(&$($m)? when.then_block.value);
-                        if let Some(branch) = &$($m)? when.else_branch {
-                            self.block(&$($m)? branch.block.value);
-                        }
-                    }
-                    // The call's argument is the parts, so they are walked in its place.
-                    Statement::Template(template) => {
-                        let call = self.enter_expression(&$($m)? template.call);
-                        if let Expr::Call { callee, .. } = &$($m)? template.call.value {
-                            self.expression(callee);
-                        }
-                        for part in &$($m)? template.parts {
-                            let (TemplatePart::Text(value) | TemplatePart::Hole(value)) = part;
-                            self.expression(value);
-                        }
-                        self.leave(call);
-                    }
-                    Statement::Error => {}
-                }
+                self.statement(statement);
                 self.leave(outer);
             }
         }
 
-        fn destructure(&mut self, pattern: &'a $($m)? DestructurePattern) {
-            match pattern {
+        fn statement(&mut self, statement: &'a $($m)? Spanned<Statement>) {
+            let Spanned { value, span_id } = statement;
+            match value {
+                Statement::Binding(binding) => self.binding(binding, *span_id),
+                Statement::Assign(AssignStatement {
+                    place,
+                    compound: _,
+                    operator: _,
+                    value,
+                }) => {
+                    self.expression(place);
+                    self.expression(value);
+                }
+                Statement::Destructure(destructure) => self.destructure_statement(destructure),
+                Statement::Expression(root) => self.expression(root),
+                Statement::Return(ReturnStatement { value }) => {
+                    if let Some(value) = value {
+                        self.expression(value);
+                    }
+                }
+                Statement::When(when) => {
+                    let WhenStatement {
+                        when_keyword,
+                        condition,
+                        then_block,
+                        else_branch,
+                    } = &$($m)? **when;
+                    self.leaf_when(*when_keyword);
+                    self.expression(condition);
+                    self.block(&$($m)? then_block.value);
+                    self.else_branch(else_branch);
+                }
+                Statement::WhenIs(when) => {
+                    let WhenIsStatement {
+                        when_keyword,
+                        subject,
+                        is_keyword: _,
+                        pattern,
+                        then_block,
+                        else_branch,
+                    } = &$($m)? **when;
+                    self.leaf_when(*when_keyword);
+                    self.expression(subject);
+                    self.match_pattern(&$($m)? pattern.value);
+                    self.block(&$($m)? then_block.value);
+                    self.else_branch(else_branch);
+                }
+                // The call's argument is the parts, so they are walked in its place.
+                Statement::Template(template) => {
+                    let TemplateStatement { call, parts } = &$($m)? **template;
+                    let outer = self.enter_expression(call);
+                    if let Expr::Call {
+                        callee,
+                        arguments: _,
+                    } = &$($m)? call.value
+                    {
+                        self.expression(callee);
+                    }
+                    for part in parts {
+                        let (TemplatePart::Text(value) | TemplatePart::Hole(value)) = part;
+                        self.expression(value);
+                    }
+                    self.leave(outer);
+                }
+                Statement::Error => {}
+            }
+        }
+
+        fn else_branch(&mut self, branch: &'a $($m)? Option<ElseBranch>) {
+            if let Some(ElseBranch {
+                else_keyword: _,
+                block,
+            }) = branch
+            {
+                self.block(&$($m)? block.value);
+            }
+        }
+
+        fn destructure_statement(&mut self, statement: &'a $($m)? DestructureStatement) {
+            let DestructureStatement {
+                value,
+                keyword: _,
+                pattern,
+            } = statement;
+            match &$($m)? pattern.value {
                 DestructurePattern::Case(variant) => self.variant_pattern(variant),
                 DestructurePattern::Fields(fields) | DestructurePattern::Ends(fields) => {
                     self.pattern_fields(fields);
                 }
             }
+            self.expression(value);
         }
 
         fn variant_pattern(&mut self, pattern: &'a $($m)? VariantPattern) {
-            self.leaf_name(&$($m)? pattern.constructor);
-            if let Some(qualifier) = &$($m)? pattern.qualifier {
+            let VariantPattern {
+                qualifier,
+                dot: _,
+                constructor,
+                fields,
+            } = pattern;
+            self.leaf_name(constructor);
+            if let Some(qualifier) = qualifier {
                 self.expression(qualifier);
             }
-            if let Some(fields) = &$($m)? pattern.fields {
+            if let Some(fields) = fields {
                 self.pattern_fields(fields);
             }
         }
 
         fn pattern_fields(&mut self, fields: &'a $($m)? PatternFields) {
+            let PatternFields {
+                open: _,
+                binders,
+                selectors,
+                nested,
+                rest: _,
+                close: _,
+            } = fields;
             // A pattern written in place of a binder is a pattern of its own.
-            for (at, binder) in (&$($m)? fields.binders.value).into_iter().enumerate() {
-                if fields.nested.get(at).is_none_or(Option::is_none) {
+            for (at, binder) in (&$($m)? binders.value).into_iter().enumerate() {
+                if nested.get(at).is_none_or(Option::is_none) {
                     self.leaf_name(binder);
                 }
             }
-            for selector in &$($m)? fields.selectors {
-                if let Some(selector) = selector {
-                    self.leaf_name(selector);
-                }
+            for selector in selectors.into_iter().flatten() {
+                self.leaf_name(selector);
             }
-            for nested in &$($m)? fields.nested {
-                if let Some(inner) = nested {
-                    self.variant_pattern(&$($m)? inner.value);
-                }
+            for inner in nested.into_iter().flatten() {
+                self.variant_pattern(&$($m)? inner.value);
             }
         }
 
@@ -311,170 +446,282 @@ macro_rules! walk {
             match pattern {
                 MatchPattern::Variant(variant) => self.variant_pattern(variant),
                 MatchPattern::Integer(root) | MatchPattern::Text(root) => self.expression(root),
-                MatchPattern::Domain { binder, domain, .. } => {
+                MatchPattern::Domain {
+                    binder,
+                    in_keyword: _,
+                    domain,
+                } => {
                     if let Some(binder) = binder {
                         self.leaf_name(binder);
                     }
                     self.expression(domain);
                 }
-                MatchPattern::Else { .. } => {}
+                MatchPattern::Else { else_keyword: _ } => {}
             }
         }
 
         fn expression(&mut self, root: &'a $($m)? Expression) {
             let outer = self.enter_expression(root);
-            let span = root.span_id;
-            match &$($m)? root.value {
-        Expr::Literal(..) | Expr::Hole | Expr::Missing => {}
-        Expr::Name(name) => self.leaf_text(name, span),
-        Expr::Query { name, .. } => self.leaf_name(name),
-        Expr::PrefixedType(prefixed) => {
-            if let Some(group) = &$($m)? prefixed.group {
-                for component in &$($m)? group.value.components {
-                    self.leaf_name(component);
+            let Spanned { value, span_id } = root;
+            match value {
+                Expr::Name(name) => self.leaf_text(name, *span_id),
+                Expr::Literal(_, _) | Expr::Missing => {}
+                Expr::Query { hash: _, name } => self.leaf_name(name),
+                Expr::PrefixedType(PrefixedType {
+                    keyword: _,
+                    group,
+                    target,
+                }) => {
+                    self.group(group);
+                    self.expression(target);
                 }
-            }
-            self.expression(&$($m)? prefixed.target);
-        }
-        Expr::Member { base, name } => {
-            self.expression(base);
-            self.leaf_name(name);
-        }
-        Expr::IncompleteMember { base } => self.expression(base),
-        Expr::Call { callee, arguments } => {
-            self.expression(callee);
-            for argument in &$($m)? arguments.value {
-                match &$($m)? argument.value {
-                    Argument::Positional(value) => self.expression(value),
-                    Argument::Named { name, value } => {
-                        self.leaf_name(name);
+                Expr::Member { base, name } => {
+                    self.expression(base);
+                    self.leaf_name(name);
+                }
+                Expr::IncompleteMember { base } => self.expression(base),
+                Expr::Call { callee, arguments } => {
+                    self.expression(callee);
+                    for argument in &$($m)? arguments.value {
+                        match &$($m)? argument.value {
+                            Argument::Positional(value) => self.expression(value),
+                            Argument::Named { name, value } => {
+                                self.leaf_name(name);
+                                self.expression(value);
+                            }
+                            Argument::Typed { name, annotation } => {
+                                self.leaf_name(name);
+                                self.expression(annotation);
+                            }
+                        }
+                    }
+                }
+                Expr::Unary {
+                    operator: _,
+                    operand,
+                } => self.expression(operand),
+                Expr::Binary {
+                    left,
+                    operator: _,
+                    right,
+                } => {
+                    self.expression(left);
+                    self.expression(right);
+                }
+                Expr::Case { dot: _, name } => self.expression(name),
+                Expr::Within {
+                    in_keyword: _,
+                    range,
+                } => self.expression(range),
+                Expr::IsTest(test) => {
+                    let IsTest {
+                        subject,
+                        is_keyword: _,
+                        pattern,
+                    } = &$($m)? **test;
+                    self.expression(subject);
+                    self.match_pattern(&$($m)? pattern.value);
+                }
+                Expr::Bind(binding) => self.binding(binding, *span_id),
+                Expr::Cast {
+                    value,
+                    as_keyword: _,
+                    target,
+                } => {
+                    self.expression(value);
+                    self.expression(target);
+                }
+                Expr::FunctionType { parameters, result } => {
+                    self.parameter_list(&$($m)? parameters.value);
+                    if let Some(result) = result {
+                        self.annotation(&$($m)? result.value);
+                    }
+                }
+                Expr::Group(inner) => self.expression(inner),
+                Expr::Block(inner) => self.block(inner),
+                Expr::Array(array) => {
+                    let ArrayExpression {
+                        open: _,
+                        elements,
+                        labels,
+                        separators: _,
+                        length,
+                        close: _,
+                    } = &$($m)? **array;
+                    for label in labels.into_iter().flatten() {
+                        self.leaf_name(label);
+                    }
+                    for element in elements {
+                        self.expression(element);
+                    }
+                    self.array_length(length);
+                }
+                Expr::Sequence(sequence) => {
+                    let SequenceExpression {
+                        delimiters: _,
+                        elements,
+                        separators: _,
+                    } = &$($m)? **sequence;
+                    for element in elements {
+                        self.expression(element);
+                    }
+                }
+                Expr::Repeat(repeat) => {
+                    let RepeatExpression {
+                        open: _,
+                        value,
+                        separator: _,
+                        length,
+                        close: _,
+                    } = &$($m)? **repeat;
+                    self.expression(value);
+                    self.expression(length);
+                }
+                Expr::Select(select) => {
+                    let SelectExpression {
+                        base,
+                        dot: _,
+                        open: _,
+                        index,
+                        length,
+                        close: _,
+                    } = &$($m)? **select;
+                    self.expression(base);
+                    self.expression(index);
+                    self.array_length(length);
+                }
+                Expr::NumericSelect(select) => {
+                    let NumericSelectExpression {
+                        base,
+                        dot: _,
+                        index,
+                    } = &$($m)? **select;
+                    self.expression(base);
+                    self.expression(index);
+                }
+                Expr::Range {
+                    start,
+                    to_keyword: _,
+                    end,
+                } => {
+                    self.expression(start);
+                    self.expression(end);
+                }
+                Expr::Loop(looped) => match &$($m)? **looped {
+                    LoopExpression::For {
+                        for_keyword: _,
+                        binder,
+                        in_keyword: _,
+                        iterable,
+                        invariant,
+                        do_keyword: _,
+                        body,
+                    } => {
+                        self.leaf_name(binder);
+                        self.expression(iterable);
+                        self.invariant(invariant);
+                        self.expression(body);
+                    }
+                    LoopExpression::While {
+                        while_keyword: _,
+                        condition,
+                        invariant,
+                        do_keyword: _,
+                        body,
+                    } => {
+                        self.expression(condition);
+                        self.invariant(invariant);
+                        self.expression(body);
+                    }
+                },
+                Expr::Match(case) => {
+                    let MatchExpression {
+                        when_keyword,
+                        subject,
+                        is_keyword: _,
+                        arms,
+                    } = &$($m)? **case;
+                    self.leaf_when(*when_keyword);
+                    self.expression(subject);
+                    for arm in &$($m)? arms.value {
+                        self.match_arm(arm);
+                    }
+                }
+                Expr::Conditional(case) => {
+                    let ConditionalExpression {
+                        when_keyword,
+                        condition,
+                        then_keyword: _,
+                        then_branch,
+                        else_keyword: _,
+                        else_branch,
+                    } = &$($m)? **case;
+                    self.leaf_when(*when_keyword);
+                    self.expression(condition);
+                    self.expression(then_branch);
+                    self.expression(else_branch);
+                }
+                Expr::Chain(chain) => {
+                    let ChainExpression {
+                        when_keyword,
+                        arms,
+                        else_keyword: _,
+                        otherwise,
+                    } = &$($m)? **chain;
+                    self.leaf_when(*when_keyword);
+                    for arm in arms {
+                        let ChainArm {
+                            condition,
+                            then_keyword: _,
+                            value,
+                        } = &$($m)? arm.value;
+                        self.expression(condition);
                         self.expression(value);
                     }
-                    Argument::Typed { name, annotation } => {
-                        self.leaf_name(name);
-                        self.expression(annotation);
-                    }
+                    self.expression(otherwise);
                 }
             }
-        }
-        Expr::Unary { operand, .. } => self.expression(operand),
-        Expr::Binary { left, right, .. } => {
-            self.expression(left);
-            self.expression(right);
-        }
-        Expr::Case { name, .. } => self.expression(name),
-        Expr::Within { range, .. } => self.expression(range),
-        Expr::IsTest(test) => {
-            self.expression(&$($m)? test.subject);
-            self.match_pattern(&$($m)? test.pattern.value);
-        }
-        Expr::Bind(binding) => self.binding(binding, span),
-        Expr::Cast { value, target, .. } => {
-            self.expression(value);
-            self.expression(target);
-        }
-        Expr::FunctionType { parameters, result } => {
-            self.parameter_list(&$($m)? parameters.value);
-            if let Some(result) = result {
-                self.annotation(&$($m)? result.value);
-            }
-        }
-        Expr::Group(inner) => self.expression(inner),
-        Expr::Block(inner) => self.block(inner),
-        Expr::Array(array) => {
-            for label in &$($m)? array.labels {
-                if let Some(label) = label {
-                    self.leaf_name(label);
-                }
-            }
-            for element in &$($m)? array.elements {
-                self.expression(element);
-            }
-            if let Some(length) = &$($m)? array.length {
-                self.expression(&$($m)? length.value);
-            }
-        }
-        Expr::Sequence(sequence) => {
-            for element in &$($m)? sequence.elements {
-                self.expression(element);
-            }
-        }
-        Expr::Repeat(repeat) => {
-            self.expression(&$($m)? repeat.value);
-            self.expression(&$($m)? repeat.length);
-        }
-        Expr::Select(select) => {
-            self.expression(&$($m)? select.base);
-            self.expression(&$($m)? select.index);
-            if let Some(length) = &$($m)? select.length {
-                self.expression(&$($m)? length.value);
-            }
-        }
-        Expr::NumericSelect(select) => {
-            self.expression(&$($m)? select.base);
-            self.expression(&$($m)? select.index);
-        }
-        Expr::Range { start, end, .. } => {
-            self.expression(start);
-            self.expression(end);
-        }
-        Expr::Loop(looped) => match &$($m)? **looped {
-            LoopExpression::For {
-                binder,
-                iterable,
-                invariant,
-                body,
-                ..
-            } => {
-                self.leaf_name(binder);
-                self.expression(iterable);
-                if let Some(invariant) = invariant {
-                    self.expression(&$($m)? invariant.condition);
-                }
-                self.expression(body);
-            }
-            LoopExpression::While {
-                condition,
-                invariant,
-                body,
-                ..
-            } => {
-                self.expression(condition);
-                if let Some(invariant) = invariant {
-                    self.expression(&$($m)? invariant.condition);
-                }
-                self.expression(body);
-            }
-        },
-        Expr::Match(case) => {
-            self.leaf_when(case.when_keyword);
-            self.expression(&$($m)? case.subject);
-            for arm in &$($m)? case.arms.value {
-                    let outer = self.enter_arm(arm);
-                    self.match_pattern(&$($m)? arm.value.pattern.value);
-                    if let Some(guard) = &$($m)? arm.value.guard {
-                        self.expression(&$($m)? guard.condition);
-                    }
-                    self.expression(&$($m)? arm.value.body);
-                    self.leave(outer);
-                }
-            }
-            Expr::Conditional(case) => {
-            self.leaf_when(case.when_keyword);
-            self.expression(&$($m)? case.condition);
-            self.expression(&$($m)? case.then_branch);
-            self.expression(&$($m)? case.else_branch);
-        }
-        Expr::Chain(chain) => {
-            self.leaf_when(chain.when_keyword);
-            for arm in &$($m)? chain.arms {
-                self.expression(&$($m)? arm.value.condition);
-                self.expression(&$($m)? arm.value.value);
-            }
-            self.expression(&$($m)? chain.otherwise);
-        }
-    }
             self.leave(outer);
+        }
+
+        fn match_arm(&mut self, arm: &'a $($m)? Spanned<MatchArm>) {
+            let outer = self.enter_arm(arm);
+            let MatchArm {
+                pattern,
+                guard,
+                then_keyword: _,
+                body,
+            } = &$($m)? arm.value;
+            self.match_pattern(&$($m)? pattern.value);
+            if let Some(Guard {
+                and_keyword: _,
+                condition,
+            }) = guard
+            {
+                self.expression(condition);
+            }
+            self.expression(body);
+            self.leave(outer);
+        }
+
+        fn array_length(&mut self, length: &'a $($m)? Option<ArrayLength>) {
+            if let Some(ArrayLength {
+                separator: _,
+                value,
+            }) = length
+            {
+                self.expression(value);
+            }
+        }
+
+        fn invariant(&mut self, invariant: &'a $($m)? Option<LoopInvariant>) {
+            if let Some(LoopInvariant {
+                where_keyword: _,
+                condition,
+            }) = invariant
+            {
+                self.expression(condition);
+            }
         }
     };
 }

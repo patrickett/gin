@@ -7,7 +7,7 @@
 enum TokenType {
   NEWLINE, UNTERMINATED_STRING, ERROR_RECOVERY, INDENT, DEDENT,
   LINE_END, WHEN_ARM_END, EMPTY_HAS_END, CALL_OPEN, NEVER, SAME_LINE,
-  DIRECTIVE_START, LINE_BEGIN, TAKEN_APART, OR_LINE,
+  DIRECTIVE_START, LINE_BEGIN, TAKEN_APART, OR_LINE, MEMBER_LINE,
 };
 
 enum { INDENT_DEPTH_MAX = 128 };
@@ -296,14 +296,6 @@ bool tree_sitter_gin_external_scanner_scan(void *payload, TSLexer *lexer,
         lexer->get_column(lexer) == scanner->line_column) {
       lexer->mark_end(lexer);
       lexer->advance(lexer, false);
-      static const char todo[] = "todo";
-      unsigned length = 0;
-      while (length < sizeof(todo) - 1 && lexer->lookahead == todo[length]) {
-        lexer->advance(lexer, false);
-        length++;
-      }
-      if (length == sizeof(todo) - 1 && !is_word(lexer->lookahead))
-        return false;
       lexer->result_symbol = DIRECTIVE_START;
       return true;
     }
@@ -342,14 +334,14 @@ bool tree_sitter_gin_external_scanner_scan(void *payload, TSLexer *lexer,
 
   /* Comment lines are blank to the layout: the lexer drops comments before laying out lines. */
   bool marked = false;
-  unsigned marked_column = 0;
-  unsigned marked_indent = 0;
+  unsigned start_column = 0;
+  unsigned start_indent = 0;
   while (newline && lexer->lookahead == '-') {
     if (!marked) {
       lexer->mark_end(lexer);
       marked = true;
-      marked_column = lexer->get_column(lexer);
-      marked_indent = column;
+      start_column = lexer->get_column(lexer);
+      start_indent = column;
     }
     lexer->advance(lexer, true);
     if (lexer->lookahead != '-')
@@ -383,15 +375,30 @@ bool tree_sitter_gin_external_scanner_scan(void *payload, TSLexer *lexer,
     }
   }
 
+  if (newline && !marked) {
+    lexer->mark_end(lexer);
+    start_column = lexer->get_column(lexer);
+    start_indent = column;
+  }
+
+  /* `.field` goes on with the value above it; `.Name` may be a case of its own. */
+  if (newline && valid_symbols[MEMBER_LINE] && lexer->lookahead == '.') {
+    lexer->advance(lexer, false);
+    if (!is_upper(lexer->lookahead)) {
+      scanner->line_column = start_column;
+      scanner->line_indent = start_indent;
+      lexer->result_symbol = MEMBER_LINE;
+      return true;
+    }
+  }
+
   if (newline && valid_symbols[INDENT] &&
       column > current &&
       scanner->depth < INDENT_DEPTH_MAX && column <= UINT16_MAX &&
       !lexer->eof(lexer)) {
     scanner->indents[scanner->depth++] = column;
-    if (!marked)
-      lexer->mark_end(lexer);
-    scanner->line_column = marked ? marked_column : lexer->get_column(lexer);
-    scanner->line_indent = marked ? marked_indent : column;
+    scanner->line_column = start_column;
+    scanner->line_indent = start_indent;
     if (!marked)
       scanner->dedented = false;
     lexer->result_symbol = INDENT;
@@ -424,11 +431,9 @@ bool tree_sitter_gin_external_scanner_scan(void *payload, TSLexer *lexer,
     lexer->result_symbol = LINE_BEGIN;
     return valid_symbols[LINE_BEGIN];
   }
-  if (!marked)
-    lexer->mark_end(lexer);
   if (valid_symbols[NEWLINE]) {
-    scanner->line_column = marked ? marked_column : lexer->get_column(lexer);
-    scanner->line_indent = marked ? marked_indent : column;
+    scanner->line_column = start_column;
+    scanner->line_indent = start_indent;
     if (!marked) {
       if (scanner->dedented && column > current)
         scanner->line_indent = current;

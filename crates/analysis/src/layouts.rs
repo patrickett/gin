@@ -54,7 +54,13 @@ pub fn parameter_layout(
     index: usize,
 ) -> Option<RegisterLayout> {
     let program = mono::Program::new([module]);
-    let world = mono::World::build(&program, module, MonoLimits::default()).ok()?;
+    let world = mono::World::build(
+        &program,
+        module,
+        MonoLimits::default(),
+        0..module.checked().functions.len(),
+    )
+    .ok()?;
     let at = world
         .file
         .functions
@@ -149,8 +155,13 @@ pub fn instance_layouts(modules: &[&CheckedSourceModule]) -> Result<Vec<Instance
         return Ok(Vec::new());
     }
     let program = mono::Program::new(modules.iter().copied());
-    let world =
-        mono::World::build(&program, root, MonoLimits::default()).map_err(|e| e.to_string())?;
+    let world = mono::World::build(
+        &program,
+        root,
+        MonoLimits::default(),
+        0..root.checked().functions.len(),
+    )
+    .map_err(|e| e.to_string())?;
     let context = Facts {
         file: &world.file,
         dependencies: &[],

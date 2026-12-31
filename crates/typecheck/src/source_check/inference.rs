@@ -13,7 +13,7 @@
 //!
 //! The result is the same list of type arguments an explicit call has, so bounds, number
 //! ranges, claims and the recording of the call see no difference.
-use super::calls::{CallSite, Function, Parameter, Passing};
+use super::calls::{CallSite, Function, Parameter, Passing, Settled};
 use super::*;
 use aggregates::EvalTask;
 
@@ -21,19 +21,26 @@ impl<'a> Checker<'a> {
     /// How many explicit type parameters this call omits, when it leaves any argument to be
     /// inferred. `None`: every type argument is written or comes from the receiver.
     pub(super) fn inference_plan(
-        &self,
+        &mut self,
         interface: &Function,
         receiver: Option<&'a Expression>,
         written: usize,
-    ) -> Option<usize> {
-        let explicit = interface
-            .parameters
-            .len()
-            .checked_sub(interface.implicit_types)?;
+    ) -> Result<Option<usize>> {
+        let explicit = interface.parameters.len() - interface.implicit_types;
         let supplied = written + usize::from(receiver.is_some());
-        let omitted = explicit.checked_sub(supplied)?;
-        let open_implicit = interface.implicit_types > 0 && receiver.is_none();
-        (open_implicit || omitted > 0).then_some(omitted)
+        let Some(omitted) = explicit.checked_sub(supplied) else {
+            return Ok(None);
+        };
+        let open_implicit = interface.implicit_types > 0 && !self.is_placed(receiver)?;
+        Ok((open_implicit || omitted > 0).then_some(omitted))
+    }
+
+    /// Whether the receiver's type is known before it is evaluated: a call's result is not.
+    fn is_placed(&mut self, receiver: Option<&'a Expression>) -> Result<bool> {
+        match receiver {
+            Some(receiver) => self.is_place(receiver),
+            None => Ok(false),
+        }
     }
 
     /// `Type(arguments).function`: a function of a generic type with the type written out.
@@ -45,7 +52,11 @@ impl<'a> Checker<'a> {
         let Expr::Member { base, name } = &callee.value else {
             return Ok(None);
         };
-        let Expr::Call { callee: head, .. } = &base.value else {
+        let Expr::Call {
+            callee: head,
+            arguments,
+        } = &base.value
+        else {
             return Ok(None);
         };
         let Expr::Name(head_name) = &head.value else {
@@ -57,7 +68,7 @@ impl<'a> Checker<'a> {
         {
             return Ok(None);
         }
-        if self.lookup_symbol(head_name, false)?.is_none() {
+        if self.lookup_symbol(head_name, false)?.is_none() || self.gives_fields(&arguments.value)? {
             return Ok(None);
         }
         let scope = self.generic_scope();
@@ -81,6 +92,29 @@ impl<'a> Checker<'a> {
             function,
             self.module.instances[id as usize].arguments.clone(),
         )))
+    }
+
+    /// Whether `Type(arguments)` builds a value: an argument is a field, named (`inner: x`) or
+    /// given by the local of its name (`inner`). A type's arguments are never locals.
+    fn gives_fields(&mut self, arguments: &'a [Spanned<Argument>]) -> Result<bool> {
+        for argument in arguments {
+            self.charge(self.proof.generics.len() + 1)?;
+            let given = match &argument.value {
+                Argument::Named { .. } => true,
+                Argument::Positional(value) => match &value.value {
+                    Expr::Name(name) => {
+                        !self.proof.generics.contains(&name.as_str())
+                            && self.local_position(name)?.is_some()
+                    }
+                    _ => false,
+                },
+                Argument::Typed { .. } => false,
+            };
+            if given {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn generic_scope(&self) -> Vec<(&'a str, SourceType)> {
@@ -161,7 +195,7 @@ impl<'a> Checker<'a> {
             .filter(|parameter| matches!(parameter, Parameter::Type))
             .count();
         let mut slots: Vec<Option<SourceType>> = vec![None; count];
-        if interface.implicit_types > 0 && receiver.is_some() {
+        if interface.implicit_types > 0 && self.is_placed(receiver)? {
             let known = self.receiver_type_arguments(receiver, interface.implicit_types)?;
             for (slot, ty) in slots.iter_mut().zip(known) {
                 *slot = Some(ty);
@@ -202,13 +236,7 @@ impl<'a> Checker<'a> {
         if skip > 0 || supplied.next().is_some() {
             return Err(self.wrong_count(function, &interface, list.len(), receiver.is_some()));
         }
-        let passing: Vec<Passing> = interface
-            .parameters
-            .iter()
-            .zip(&interface.passing)
-            .filter(|(parameter, _)| matches!(parameter, Parameter::Value(_)))
-            .map(|(_, passing)| *passing)
-            .collect();
+        let passing = interface.value_passing();
         if !visited {
             self.charge(expressions.len() + 1)?;
             self.check_call_borrows(&expressions, &passing)?;
@@ -241,7 +269,7 @@ impl<'a> Checker<'a> {
         if values.len() < expressions.len() {
             return Err(Flaw::unexplained(SourceCheckError::Malformed));
         }
-        let mut actual = values.split_off(values.len() - expressions.len());
+        let actual = values.split_off(values.len() - expressions.len());
         self.still_lent(&expressions, &passing, &actual)?;
         self.give_arguments(&expressions, &passing, &actual)?;
         let mut measured = false;
@@ -330,29 +358,16 @@ impl<'a> Checker<'a> {
             types.push(*ty);
         }
         self.check_inferred_numbers(&interface, &types)?;
-        self.check_type_bounds(&interface.signature.type_bounds, &types)?;
-        self.check_numbers(&interface.signature.number_ranges, &types)?;
-        self.call_lengths(&interface.signature.lengths, &mut types)?;
-        let constraints = self.number_constraints(&interface.constraints, &types)?;
-        for (((argument, template), value), passing) in
-            expressions.iter().zip(&mut actual).zip(&passing)
-        {
-            let expected = self.substitute(*template, &types)?;
-            *value = self
-                .argument_as(argument, *value, expected, *passing)
-                .map_err(|error| self.argument_misfit(error, function, argument, &expressions))?;
-        }
-        for constraint in &constraints {
-            self.constraints(std::slice::from_ref(constraint), &mut actual, false)
-                .map_err(|error| {
-                    self.unmet_requirement(error, function, constraint, &expressions)
-                })?;
-        }
-        let result = self.substitute(interface.signature.result, &types)?;
-        let written = types
-            .get(..interface.signature.type_parameters.len())
-            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
-        self.note_call(expression, written, result);
+        let constraints = self.settle_types(&interface, &mut types)?;
+        let call = Settled {
+            function,
+            interface: &interface,
+            expressions: &expressions,
+            passing: &passing,
+            types: &types,
+            constraints: &constraints,
+        };
+        let value = self.finish_call(expression, call, actual)?;
         // A view may be another length on another path, but one call calls one instance.
         if measured && self.settled_differently(expression) {
             let detail = format!(
@@ -366,16 +381,7 @@ impl<'a> Checker<'a> {
                 explain::Support::Fix("make every path give a view of the same length".to_owned()),
             ));
         }
-        let value =
-            self.apply_call_outcomes(expression.span_id, &interface.summaries, &actual, &types)?;
-        self.apply_effects(
-            interface.effects.as_deref(),
-            &expressions,
-            &passing,
-            &actual,
-        )?;
-        let value = self.view_as(value, result)?;
-        values.push(self.attach_result_loans(&interface, &expressions, &actual, value)?);
+        values.push(value);
         Ok(())
     }
 

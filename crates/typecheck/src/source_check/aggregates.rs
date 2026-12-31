@@ -89,9 +89,20 @@ pub(super) enum EvalTask<'a> {
     /// A detached check of an arm no world selects: the arm, the variant its pattern names, the
     /// declared result, and the real subject, whose claims for that variant hold in
     /// the hypothetical world.
-    ValidateArm(&'a MatchArm, SourceType, Option<SourceType>, Subject<'a>),
-    ValidateIntegerArm(&'a MatchArm, Value, I256, Option<SourceType>),
-    ValidationEnd(super::sums::ValidationState<'a>, Option<SourceType>, usize),
+    ValidateArm(
+        &'a MatchArm,
+        SpanId,
+        SourceType,
+        Option<SourceType>,
+        Subject<'a>,
+    ),
+    ValidateIntegerArm(&'a MatchArm, SpanId, Value, I256, Option<SourceType>),
+    ValidationEnd(
+        super::sums::ValidationState<'a>,
+        SpanId,
+        Option<SourceType>,
+        usize,
+    ),
     /// `for i in start to end do body`: both bounds are evaluated; check the body once.
     RangeLoop(Box<loops::RangeFrame<'a>>),
     /// `place :: value`: work out the place's declared type, then evaluate the value to it.
@@ -1451,7 +1462,10 @@ impl<'a> Checker<'a> {
     /// since the other cases are why it is not what is expected.
     pub(super) fn value_phrase(&self, value: Value) -> String {
         let Some(id) = value.sum else {
-            return self.type_phrase(value.ty);
+            return match self.known_fields(value) {
+                Some(fields) => format!("`{}({fields})`", self.type_label(value.ty)),
+                None => self.type_phrase(value.ty),
+            };
         };
         let schema = self.module.instances[id as usize].schema();
         let cases: Vec<String> = self.module.layouts[schema]
@@ -1464,6 +1478,37 @@ impl<'a> Checker<'a> {
             "a union ({}), whose cases a `when` tells apart",
             cases.join(" or ")
         )
+    }
+
+    /// The numbers the fields of `value` are, as a program writes them, when each is known.
+    fn known_fields(&self, value: Value) -> Option<String> {
+        let SourceType::Aggregate { id } = value.ty else {
+            return None;
+        };
+        let schema = self.module.instances.get(id as usize)?.schema();
+        let layout = self.module.layouts.get(schema)?;
+        let children = &self.proof.owners.get(value.owner?)?.children;
+        let fields = &layout.schema.fields;
+        if children.is_empty() || children.len() != fields.len() {
+            return None;
+        }
+        let written = children.iter().zip(fields).map(|(child, field)| {
+            let held = match child.ty {
+                SourceType::Integer { .. } => *child,
+                ty => {
+                    self.domain_bounds_of(ty)?;
+                    *self.proof.owners.get(child.owner?)?.children.first()?
+                }
+            };
+            if held.lower != held.upper {
+                return None;
+            }
+            Some(match layout.is_case {
+                true => held.lower.to_string(),
+                false => format!("{}: {}", field.name, held.lower),
+            })
+        });
+        Some(written.collect::<Option<Vec<_>>>()?.join(", "))
     }
 
     /// A case of a union as a message names it: the number case by the numbers it holds.
@@ -1967,28 +2012,6 @@ impl<'a> Checker<'a> {
                 continue;
             }
             match &expression.value {
-                // `#todo`: a value of whatever type the context expects, about which nothing is
-                // known. Accepted with a note; running it is the consumer's error.
-                Expr::Hole => {
-                    let ty = expected.ok_or_else(|| {
-                        let detail = "nothing says what type this stands for".to_owned();
-                        let fix = "bind it to a name with a type, as in `x Name: #todo`".to_owned();
-                        self.explain(
-                            SourceCheckError::Unsupported,
-                            SourceCheckCode::CannotInferType,
-                            detail,
-                            explain::Support::Fix(fix),
-                        )
-                    })?;
-                    let facts = self.fact_snapshot();
-                    self.note_with(
-                        SourceCheckNoteKind::Hole,
-                        expression.span_id,
-                        "`#todo` stands for a value that is not written yet".to_owned(),
-                        facts,
-                    );
-                    values.push(self.fresh_value(ty)?);
-                }
                 _ if extents::is_text(expression)
                     && !matches!(
                         expected,
@@ -2576,7 +2599,9 @@ impl<'a> Checker<'a> {
                     (index, None)
                 }
             },
-            Expr::Member { base: owner, .. } if !self.names_union(owner)? => {
+            Expr::Member { base: owner, .. }
+                if !self.names_union(owner)? && self.is_place(base)? =>
+            {
                 let field = match self.project_place(base) {
                     Ok(field) => field,
                     Err(Flaw {

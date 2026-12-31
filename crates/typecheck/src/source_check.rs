@@ -54,6 +54,7 @@ mod modules;
 mod numbers;
 mod obligation;
 mod open_numbers;
+pub mod origins;
 mod postconditions;
 mod provisions;
 mod range_bounds;
@@ -650,6 +651,8 @@ type SymbolCache = std::collections::HashMap<(symbols::Sym, bool), Option<usize>
 
 struct Checker<'a> {
     files: &'a [SourceFile],
+    /// The modules this one imports from, by slot.
+    dependencies: &'a [&'a CheckedSourceModule],
     /// The names of this check, interned. See `symbols.rs`.
     symbols: symbols::Interner,
     /// While a case written with its dot is resolved: a bare case name is refused.
@@ -659,6 +662,12 @@ struct Checker<'a> {
     /// A domain conversion happened in the body being checked; its recording would not
     /// show it, so no body is recorded.
     conversions_checked: u32,
+    /// Each `when` with a case this world does not take that gives a number where a domain is
+    /// wanted. The recording converts the value of the whole `when`, once.
+    untaken_numbers: Vec<SpanId>,
+    /// The bodies of the `for` loops this world checked once, for every pass: they are recorded
+    /// once too, as each pass recorded would count its conversions again.
+    loops_checked_once: Vec<SpanId>,
     /// Domain conversions the recorder reproduced; a body is recorded only when it matches
     /// what the checker did, so a conversion at a site the recorder skips fails closed.
     conversions_recorded: u32,
@@ -698,8 +707,9 @@ struct Checker<'a> {
     slot_moves: std::collections::HashMap<(usize, u32), SpanId>,
     /// The function whose worlds are being enumerated, for naming it in `WorldLimit`.
     world_function: Option<&'a str>,
-    /// The result each world of that function inferred, when it writes none.
-    inferred_results: Vec<SourceType>,
+    /// The result each world of that function inferred, when it writes none, and the union the
+    /// result was one case of.
+    inferred_results: Vec<(SourceType, Option<u32>)>,
     /// The join of those results, checked as if written once the worlds disagree.
     inferred_override: Option<SourceType>,
     /// Worlds started for that function, and the index of the choice the latest one advanced.
@@ -815,10 +825,13 @@ impl<'a> Checker<'a> {
     fn new_module(files: &'a [SourceFile], limits: crate::Limits) -> Self {
         Self {
             files,
+            dependencies: &[],
             symbols: symbols::Interner::default(),
             dotted_use: false,
             body: None,
             conversions_checked: 0,
+            untaken_numbers: Vec::new(),
+            loops_checked_once: Vec::new(),
             conversions_recorded: 0,
             conversions_all_worlds: 0,
             conversion_events: Vec::new(),
@@ -1063,6 +1076,8 @@ impl<'a> Checker<'a> {
         self.proof.lengths.clone_from(&self.function_lengths);
         self.proof.in_copy = self.proof.receiver.is_some() && binding.name.value == "copy";
         self.conversions_checked = 0;
+        self.untaken_numbers.clear();
+        self.loops_checked_once.clear();
         self.world_sites.clear();
         self.skipped_arms.begin_world();
         self.implicit_type_parameters(binding)?;
@@ -1241,7 +1256,9 @@ impl<'a> Checker<'a> {
             result
         };
         let recorded = self.record_body(binding, parameter_count, typed);
+        let untaken = self.untaken_numbers.len() as u32;
         let converted = self.conversions_recorded == self.conversions_checked
+            || self.conversions_recorded == self.conversions_checked + untaken
             || self.skipped_arms.in_world().is_some_and(|passed_over| {
                 self.conversions_recorded == self.conversions_checked + passed_over
             });
@@ -1297,7 +1314,7 @@ impl<'a> Checker<'a> {
         if infer && let Some(actual) = returned {
             // The returned value's own type, for example the interval `a + b` ranges over.
             result = Some(actual.ty);
-            self.inferred_results.push(actual.ty);
+            self.inferred_results.push((actual.ty, actual.sum));
         }
         match (result, returned) {
             (Some(expected), Some(actual)) if infer => {

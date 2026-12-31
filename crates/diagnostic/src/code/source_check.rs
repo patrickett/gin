@@ -1004,12 +1004,6 @@ Ticket is in 0 to 9
             wrong "f(n in 0 to 9) in 0 to 1: when n > 9 then 1 else 0
 " right "f(n in 0 to 9) in 0 to 1: when n > 8 then 1 else 0
 ";
-        Warn Hole "hole"
-            "this is not written yet"
-            "`#todo` stands for code still to be written, and stops the program when it is reached. Write what belongs there."
-            wrong "f() in 0 to 9: #todo
-" right "f() in 0 to 9: 5
-";
         Warn UnusedValue "unused-value"
             "a value is worked out and not used"
             "Bind it to a name and use it, or remove it."

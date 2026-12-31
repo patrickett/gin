@@ -1,8 +1,6 @@
 //! A failure says which claim or name it is about, why, and what to change.
-#[path = "support/said.rs"]
-mod said;
 use diagnostic::RelatedSpan;
-use said::said;
+use package::failure_diagnostic as said;
 use typecheck::{Limits, SourceCheckFailure, check_module_diagnostic};
 
 fn fail(text: &str) -> SourceCheckFailure {

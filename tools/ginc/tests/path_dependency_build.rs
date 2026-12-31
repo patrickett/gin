@@ -76,12 +76,12 @@ fn each_module_of_both_packages_is_its_own_mlir_module() {
     let output = ginc(&["--emit", "mlir"], &directory.path().join("app"));
     assert!(output.status.success(), "{output:?}");
     let text = String::from_utf8_lossy(&output.stdout);
-    // The dependency's module is lowered under its qualified name...
-    assert!(text.contains("func.func @\"lib.util.five\""), "{text}");
-    // ...and the call to it, whose arguments are all known, is already its value...
-    assert!(!text.contains("func.call @\"lib.util.five\""), "{text}");
+    // A call whose arguments are all known is already its value, so its function is not lowered.
+    assert!(!text.contains("lib.util.five"), "{text}");
     assert!(text.contains("arith.constant 5"), "{text}");
-    // ...while one whose argument is known only when the program runs is a call.
+    // One whose argument is known only when the program runs is a call, of a function the
+    // dependency's module defines under its qualified name.
+    assert!(text.contains("func.func @\"lib.util.add\""), "{text}");
     assert!(text.contains("func.call @\"lib.util.add\""), "{text}");
 }
 

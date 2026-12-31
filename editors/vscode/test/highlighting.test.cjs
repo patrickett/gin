@@ -162,7 +162,6 @@ bits := #index_bits(T)
 target := #target
 arch := #target.arch
 emitted := #emit(code, [value: value])
-unfinished := #todo
 `;
   const tree = grammar.parser.parse(source);
   try {
@@ -170,8 +169,8 @@ unfinished := #todo
     const captures = grammar.query.captures(tree.rootNode);
     const tokens = semanticTokens(captures, source.split('\n'));
     const hashes = [...source.matchAll(/#/g)];
-    assert.equal(hashes.length, 9);
-    for (const name of ['unchecked', 'inline', 'size', 'alignment', 'index_bits', 'target', 'emit', 'todo']) {
+    assert.equal(hashes.length, 8);
+    for (const name of ['unchecked', 'inline', 'size', 'alignment', 'index_bits', 'target', 'emit']) {
       const matches = captures.filter(c => c.node.text === name && c.name === 'attribute');
       assert.ok(matches.length > 0, `${name} should be an attribute`);
       for (const capture of matches) {

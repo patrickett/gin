@@ -34,13 +34,11 @@ pub fn failure_diagnostic(failure: &SourceCheckFailure) -> Diagnostic {
     with_facts(diagnostic, &failure.facts)
 }
 
-/// The diagnostic for a note (a warning), with the facts the checker held at that point.
+/// The diagnostic for a note (a warning).
 pub fn note_diagnostic(note: &SourceCheckNote) -> Diagnostic {
-    let known = Evidence::known(&note.facts);
-    let support = known.map_or(Support::Missing, Support::Evidence);
-    let mut diagnostic = Diagnostic::new(note.kind.code(), note.detail.as_str(), support);
+    let mut diagnostic = Diagnostic::new(note.kind.code(), note.detail.as_str(), Support::Missing);
     if let Some(span) = note.span {
         diagnostic = diagnostic.at_span(span);
     }
-    with_facts(diagnostic, &note.facts)
+    diagnostic
 }

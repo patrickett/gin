@@ -1,4 +1,4 @@
-use ast::{FileSymbolsBuilder, Name, SourceFile, Span, SpanId, SpanTable, Spanned};
+use ast::{CommentKind, FileSymbolsBuilder, Name, SourceFile, Span, SpanId, SpanTable, Spanned};
 use std::sync::Arc;
 
 const INDENT: &str = "    ";
@@ -9,6 +9,7 @@ pub struct Writer {
     text: String,
     spans: SpanTable,
     symbols: FileSymbolsBuilder,
+    comments: Vec<Spanned<CommentKind>>,
     depth: usize,
 }
 
@@ -23,6 +24,16 @@ impl Writer {
         let span = self.token(spelling);
         self.symbols.add(span, spelling);
         Spanned::new(spelling.to_owned(), span)
+    }
+
+    /// `--- text`, a line for each of its own, above what is written next
+    pub(crate) fn documentation(&mut self, text: &str) {
+        for line in text.lines() {
+            let span = self.token(&format!("--- {line}"));
+            self.comments
+                .push(Spanned::new(CommentKind::Documentation, span));
+            self.line();
+        }
     }
 
     pub(crate) fn space(&mut self) {
@@ -75,7 +86,7 @@ impl Writer {
             text,
             span_table: self.spans,
             items,
-            comments: Vec::new(),
+            comments: self.comments,
             name: None,
         }
     }

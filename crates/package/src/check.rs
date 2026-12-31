@@ -110,7 +110,7 @@ impl Package {
 
     /// Check the package as [`Self::check`] does, but keep going past failures: each failing
     /// declaration is set aside and its module checked again, every module that can be checked
-    /// is checked, and every flaw, warning and hole is reported. A module that cannot be
+    /// is checked, and every flaw and warning is reported. A module that cannot be
     /// checked is skipped with its dependents, and its flaws say why. Only a graph that cannot
     /// be walked at all (a missing module, a cycle, a limit) is an error.
     pub fn check_collecting(

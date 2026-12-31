@@ -95,8 +95,6 @@ pub enum Expr {
     /// `when` alone on its line, then indented `condition then value` arms and a final
     /// `else value`: guarded arms tried in order.
     Chain(Box<ChainExpression>),
-    /// The explicit source hole `#todo`, not a parser-recovery placeholder.
-    Hole,
     /// A required expression absent from incomplete source; its span is zero-width.
     Missing,
     /// A written `base.` whose member name has not been supplied yet.

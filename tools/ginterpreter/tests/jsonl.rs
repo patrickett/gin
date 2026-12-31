@@ -76,8 +76,7 @@ fn describe_names_the_protocol_and_every_response_echoes_its_id() {
         .map(|o| o["name"].as_str().unwrap())
         .collect();
     for op in [
-        "$check", "$holes", "$eval", "$declare", "$reset", "$load", "$inspect", "$image", "$save",
-        "$restore",
+        "$check", "$eval", "$declare", "$reset", "$load", "$inspect", "$image", "$save", "$restore",
     ] {
         assert!(ops.contains(&op), "{ops:?}");
     }
@@ -270,78 +269,6 @@ fn a_package_path_is_checked_with_the_file_of_the_flaw() {
     assert_eq!(missing["status"], "error");
 }
 
-// ---- holes ---------------------------------------------------------------------------
-
-const HOLE: &str =
-    "h(n in 0 to 9) in 0 to 9:\n    base in 0 to 9: 2\n    when n < 5 return 1\n    return #todo\n";
-
-#[test]
-fn a_hole_is_listed_with_its_type_scope_and_facts() {
-    let reply = one(json!({"id":1,"op":"$holes","source":HOLE}));
-    assert_eq!(reply["data"]["complete"], true);
-    let holes = reply["data"]["holes"].as_array().unwrap();
-    assert_eq!(holes.len(), 1);
-    let hole = &holes[0];
-    assert_eq!(hole["construct"], "h");
-    assert_eq!(hole["expected_type"], "0 to 9");
-    assert_eq!(hole["in_scope"]["parameters"][0]["name"], "n");
-    assert_eq!(hole["in_scope"]["locals"][0]["name"], "base");
-    assert_eq!(hole["in_scope"]["functions"][0], "h(0 to 9) -> 0 to 9");
-    // The facts where the hole stands: the guard `n < 5` failed, so `n` is 5 to 9; `base` is known.
-    let facts = hole["facts"].as_array().unwrap();
-    assert!(
-        facts.contains(
-            &json!({"kind":"interval","name":"n","lower":5,"upper":9,"text":"5 <= n <= 9"})
-        ),
-        "{facts:?}"
-    );
-    assert!(
-        facts.contains(&json!({"kind":"known","name":"base","value":2,"text":"base = 2"})),
-        "{facts:?}"
-    );
-    assert!(
-        hole["fact_claims"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("5 <= n <= 9"))
-    );
-    // The span is the `#todo` token itself.
-    let start = hole["span"]["byte_start"].as_u64().unwrap() as usize;
-    let end = hole["span"]["byte_end"].as_u64().unwrap() as usize;
-    assert_eq!(&HOLE[start..end], "#todo");
-    assert_eq!(hole["span"]["start"]["line"], 4);
-}
-
-#[test]
-fn a_hole_is_rechecked_after_each_edit() {
-    let replies = session(&[
-        json!({"id":1,"op":"$declare","source":HOLE}),
-        json!({"id":2,"op":"$holes"}),
-        json!({"id":3,"op":"$declare","source":"h(n in 0 to 9) in 0 to 9:\n    when n < 5 return 1\n    return n\n"}),
-        json!({"id":4,"op":"$holes"}),
-    ]);
-    // A hole is a warning: the declaration is accepted.
-    assert_eq!(replies[0]["data"]["accepted"], true);
-    assert_eq!(codes(&replies[0]), ["hole"]);
-    assert_eq!(replies[0]["diagnostics"][0]["severity"], "warning");
-    assert_eq!(replies[1]["data"]["holes"].as_array().unwrap().len(), 1);
-    // Filling it replaces the definition and the hole is gone.
-    assert_eq!(replies[2]["data"]["replaced"], json!(["fn h/1"]));
-    assert_eq!(replies[3]["data"]["holes"], json!([]));
-    assert_eq!(replies[3]["data"]["complete"], true);
-}
-
-#[test]
-fn holes_in_a_program_with_a_flaw_are_marked_incomplete() {
-    let reply = one(json!({"id":1,"op":"$holes","source":format!("{HOLE}{BAD}")}));
-    assert_eq!(reply["data"]["complete"], false);
-    assert_eq!(
-        reply["data"]["holes"].as_array().unwrap().len(),
-        1,
-        "the hole in the part that checks is still listed"
-    );
-}
-
 // ---- eval ----------------------------------------------------------------------------
 
 #[test]
@@ -394,22 +321,6 @@ fn an_unknown_input_is_named_as_the_reason() {
     // An input outside its declared domain is not known to be a call at all.
     let outside = one(json!({"id":3,"op":"$eval","source":source,"call":"f","args":[40]}));
     assert_eq!(outside["data"]["reason"]["kind"], "argument_out_of_domain");
-}
-
-#[test]
-fn a_reached_hole_gives_its_call_chain_and_an_untaken_one_never_fires() {
-    let source = "inner(a in 0 to 9) in 0 to 9: return #todo\nouter(a in 0 to 9) in 0 to 9: when a < 5 then 4 else inner(a)\n";
-    let taken = one(json!({"id":1,"op":"$eval","source":source,"call":"outer","args":[8]}));
-    assert_eq!(taken["data"]["known"], false);
-    assert_eq!(taken["data"]["reason"]["kind"], "hole_reached");
-    assert_eq!(taken["data"]["reason"]["function"], "inner");
-    assert_eq!(
-        taken["data"]["reason"]["call_chain"],
-        json!(["outer", "inner"])
-    );
-    let untaken = one(json!({"id":2,"op":"$eval","source":source,"call":"outer","args":[3]}));
-    assert_eq!(untaken["data"]["known"], true);
-    assert_eq!(untaken["data"]["value"]["value"], 4);
 }
 
 #[test]
@@ -507,28 +418,11 @@ fn replace_remove_reset_and_load() {
 }
 
 #[test]
-fn a_hole_reached_by_a_relation_lists_it() {
-    let source = "f(n in 0 to 9, m in 0 to 9) in 0 to 9:\n    when n < m\n        return #todo\n    return 1\n";
-    let reply = one(json!({"id":1,"op":"$holes","source":source}));
-    let facts = reply["data"]["holes"][0]["facts"]
-        .as_array()
-        .unwrap()
-        .clone();
+fn a_flaw_carries_the_facts_it_was_found_with() {
+    let source = "f(n in 0 to 9) in 0 to 9:\n    when n < 5 return 1\n    n + 5\n";
+    let reply = one(json!({"id":1,"op":"$check","source":source}));
     assert!(
-        facts
-            .iter()
-            .any(|f| f["kind"] == "relation" && f["text"] == "n < m"),
-        "{facts:?}"
-    );
-}
-
-#[test]
-fn a_hole_warning_carries_its_facts_too_and_an_unlocated_flaw_has_none() {
-    let reply = one(json!({"id":1,"op":"$check","source":HOLE}));
-    let warning = &reply["diagnostics"][0];
-    assert_eq!(warning["code"], "hole");
-    assert!(
-        warning["facts"]["proved"]
+        reply["diagnostics"][0]["facts"]["proved"]
             .as_array()
             .unwrap()
             .iter()
@@ -573,7 +467,6 @@ fn every_response_kind_is_the_dollar_name_of_its_operation() {
     let replies = session(&[
         json!({"id":1,"op":"$declare","source":"five() in 0 to 9: 5\n"}),
         json!({"id":2,"op":"$check"}),
-        json!({"id":3,"op":"$holes"}),
         json!({"id":4,"op":"$eval","expression":"five()"}),
         json!({"id":5,"op":"$inspect","name":"five"}),
         json!({"id":6,"op":"$image"}),
@@ -589,8 +482,8 @@ fn every_response_kind_is_the_dollar_name_of_its_operation() {
     assert_eq!(
         kinds,
         [
-            "$declare", "$check", "$holes", "$eval", "$inspect", "$image", "$scope", "$remove",
-            "$reset", "$quit"
+            "$declare", "$check", "$eval", "$inspect", "$image", "$scope", "$remove", "$reset",
+            "$quit"
         ]
     );
 }

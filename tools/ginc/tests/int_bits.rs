@@ -20,7 +20,8 @@ const NUMBERS: [u64; 9] = [
     u64::MAX,
 ];
 
-/// How many of `calls`, each with the number it should give, a program finds right.
+/// How many of `calls`, each with the number it should give, a program finds right, built for
+/// debugging and for release.
 fn right(calls: &[(String, u64)]) -> i32 {
     let checks: String = calls
         .iter()
@@ -43,16 +44,20 @@ start(process Process):
     link_libraries(directory.path());
     std::fs::write(directory.path().join("mod.flask"), manifest("app")).unwrap();
     std::fs::write(directory.path().join("main.gin"), &source).unwrap();
-    let program = directory.path().join("program");
-    let output = Command::new(env!("CARGO_BIN_EXE_ginc"))
-        .args(["--emit", "exe", "--output"])
-        .arg(&program)
-        .arg(directory.path())
-        .output()
-        .unwrap();
-    let messages = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{source}\n{messages}");
-    Command::new(&program).status().unwrap().code().unwrap()
+    let [debug, release] = ["debug", "release"].map(|profile| {
+        let program = directory.path().join(profile);
+        let output = Command::new(env!("CARGO_BIN_EXE_ginc"))
+            .args(["--profile", profile, "--emit", "exe", "--output"])
+            .arg(&program)
+            .arg(directory.path())
+            .output()
+            .unwrap();
+        let messages = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{source}\n{messages}");
+        Command::new(&program).status().unwrap().code().unwrap()
+    });
+    assert_eq!(debug, release, "{source}");
+    debug
 }
 
 #[test]

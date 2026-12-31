@@ -1,4 +1,4 @@
-//! Diagnostics, hover, symbols, holes, packages and navigation through the real binary.
+//! Diagnostics, hover, symbols, packages and navigation through the real binary.
 mod common;
 
 use common::{Client, uri};
@@ -237,45 +237,6 @@ fn formatting_uses_open_text_and_returns_full_document_edit() {
     assert_eq!(edits[0]["range"]["end"], json!({"line": 1, "character": 0}));
     let formatted = edits[0]["newText"].as_str().unwrap();
     assert_eq!(ginfmt::format(formatted).unwrap(), formatted);
-    client.shutdown();
-}
-
-// ---- holes -------------------------------------------------------------------------------
-
-#[test]
-fn a_hole_is_an_information_diagnostic_with_its_expected_type_and_facts() {
-    let text = "h(n in 0 to 9) in 0 to 9:\n    base in 0 to 9: 2\n    when n < 5 return 1\n    return #todo\n";
-    let (_dir, uri) = temp_file("hole.gin", text);
-    let mut client = Client::initialized(&[]);
-    client.open(&uri, text);
-    let diagnostics = client.diagnostics(&uri);
-    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
-    let d = &diagnostics[0];
-    assert_eq!(d["code"], "hole");
-    assert_eq!(d["severity"], 3, "information");
-    assert_eq!(
-        d["range"],
-        json!({"start": {"line": 3, "character": 11}, "end": {"line": 3, "character": 16}})
-    );
-    let message = d["message"].as_str().unwrap();
-    assert!(
-        message.contains("expected a value of type `0 to 9`"),
-        "{message}"
-    );
-    assert!(
-        message.contains("5 <= n <= 9") && message.contains("base = 2"),
-        "{message}"
-    );
-    assert_eq!(d["data"]["hole"]["expected_type"], "0 to 9");
-    // Hovering the hole says the same.
-    let hover = hover_text(&client.hover(&uri, 3, 13));
-    assert!(
-        hover.contains("expected `0 to 9`") && hover.contains("5 <= n <= 9"),
-        "{hover}"
-    );
-    // Filling it removes the diagnostic (negative control: a hole is not a flaw).
-    client.change(&uri, 2, &text.replace("return #todo", "n"));
-    assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());
     client.shutdown();
 }
 

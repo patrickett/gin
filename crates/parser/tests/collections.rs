@@ -47,6 +47,7 @@ fn bracket_values_repeated_types_and_allocation_keep_distinct_written_shapes() {
         panic!("array")
     };
     assert_eq!(array.elements.len(), 1);
+    assert_eq!(array.labels, [None]);
     assert_eq!(spelling(&file, array.elements[0].span_id), "T");
     let length = array.length.as_ref().unwrap();
     assert_eq!(spelling(&file, length.separator), ";");
@@ -77,6 +78,12 @@ fn bracket_values_repeated_types_and_allocation_keep_distinct_written_shapes() {
     assert_eq!(spelling(&file, repeat.open), "(");
     assert_eq!(spelling(&file, repeat.close), ")");
     assert_eq!(spelling(&file, value(&file, 5).span_id), "[[1, 2], [3, 4]]");
+}
+
+#[test]
+fn a_length_has_no_label() {
+    let flaws = parser::parse_strict("bytes := [0; n: 4]\n").unwrap_err();
+    assert_eq!(flaws[0].message, "a length has no label");
 }
 
 #[test]

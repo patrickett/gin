@@ -145,13 +145,17 @@ fn texts_are_compared_for_sameness_only() {
     assert_eq!(bound(same, ""), 1);
 }
 
-const UNFINISHED: &str = "\
+const EITHER: &str = "\
 #unrestricted
 Byte is in 0 to 255
-bits_of(n in 0 to 255, name ref [Byte; n]) in 0 to 64:
+#unrestricted
+Bits is in 0 to 64
+#unrestricted
+Unknown has ()
+bits_of(n in 0 to 255, name ref [Byte; n]) Bits or Unknown:
     when name is
         'known' then 64
-        else #todo
+        else Unknown()
 bits := bits_of('unknown')
 ";
 
@@ -178,8 +182,8 @@ fn refusal<'a>(client: &'a str, dependencies: &[&CheckedSourceModule]) -> (Strin
 }
 
 #[test]
-fn a_constant_that_reaches_a_todo_has_no_number() {
-    let library = module("case.library", UNFINISHED, &[], "").expect("library checks");
+fn a_constant_that_is_another_case_is_no_number() {
+    let library = module("case.library", EITHER, &[], "").expect("library checks");
     for use_as_number in [
         "f(n in 0 to bits) in 0 to 9: 1\n",
         "f() in 0 to bits: 1\n",
@@ -197,14 +201,14 @@ fn a_constant_that_reaches_a_todo_has_no_number() {
         let client = format!("case.library use bits\n{TYPES}{use_as_number}");
         let (detail, at) = refusal(&client, &[&library]);
         assert_eq!(
-            detail, "`bits` has no number while compiling: `bits_of('unknown')` reached a `#todo`",
+            detail, "`bits` is `Unknown`, not a number: use a number or a constant",
             "{use_as_number}"
         );
         assert_eq!(at, "bits", "{use_as_number}");
     }
-    // A hole fails where it is reached, so reading the constant is still a program.
-    let read = "case.library use bits\nf() in 0 to 64: bits\n";
-    assert!(module("case.client", read, &[&library], "").is_ok());
+    // The same constant of a known name is the number it is.
+    let known = EITHER.replace("'unknown'", "'known'");
+    assert_eq!(bound(&known, ""), 64);
 }
 
 /// The reason is the one the constant's own run stopped for, or none is given.
@@ -242,10 +246,6 @@ bits := count('a')
         refused(&deep, &[]),
         "`bits` has no number while compiling: it takes more than 33 nested calls to work out"
     );
-    assert_eq!(
-        refused("bits() in 0 to 9: return #todo\n", &[]),
-        "`bits` has no number while compiling: it reached a `#todo`"
-    );
     let declined = "\
 find(m in 1 to 9) in 0 to 9:
     for k in 0 to m - 1 do
@@ -259,20 +259,11 @@ bits := find(3)
         refused(declined, &[]),
         "`bits` has no number while compiling: `find` uses a loop form, which the compiler cannot run yet"
     );
-    // The client does not see the module its library works `bits` out with, so the library
-    // says why.
-    let base = module("case.base", UNFINISHED, &[], "").expect("base checks");
-    assert_eq!(
-        refused(
-            "case.base use bits_of\nbits := bits_of('unknown')\n",
-            &[&base]
-        ),
-        "`bits` has no number while compiling: `bits_of('unknown')` reached a `#todo`"
-    );
-    // Nor does the library see the module its own dependency works it out with.
+    // The library does not see the module its own dependency works it out with.
+    let base = module("case.base", long, &[], "").expect("base checks");
     let middle = module(
         "case.middle",
-        "case.base use bits_of\nhalf(n in 0 to 9) in 0 to 99: n + bits_of('unknown')\n",
+        "case.base use count\nhalf(n in 0 to 9) in 0 to 99: n + count('a')\n",
         &[&base],
         "",
     )

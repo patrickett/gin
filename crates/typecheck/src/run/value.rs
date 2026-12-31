@@ -87,28 +87,7 @@ impl<T> Value<T> {
         };
         elements.iter().map(number).collect()
     }
-
-    /// The value as a program writes it when it is a number or the bytes of a short text, else
-    /// `…`.
-    pub(super) fn brief(&self) -> String {
-        if let Self::Integer(value) = self {
-            return value.to_string();
-        }
-        let text = || {
-            let numbers = self.numbers()?;
-            let bytes = numbers
-                .iter()
-                .map(|number| u8::try_from(number.as_i128()).ok());
-            let text = String::from_utf8(bytes.collect::<Option<Vec<u8>>>()?).ok()?;
-            let shown = text.chars().count() <= BRIEF_MAX && !text.contains(char::is_control);
-            shown.then(|| format!("'{text}'"))
-        };
-        text().unwrap_or_else(|| "…".to_owned())
-    }
 }
-
-/// The longest text a message quotes.
-const BRIEF_MAX: usize = 60;
 
 impl fmt::Display for Value {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {

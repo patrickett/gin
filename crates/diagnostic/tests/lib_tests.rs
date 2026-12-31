@@ -135,7 +135,6 @@ mod category_from_code {
             [
                 "redundant-terminal",
                 "unreachable-code",
-                "hole",
                 "unused-value",
                 "redundant-return"
             ]

@@ -112,7 +112,7 @@ fn nodes_cut_short_or_added_to_are_no_declaration() {
 fn syntax_deeper_than_a_reader_follows_is_refused() {
     let group = |depth: usize| {
         let at = SpanId::INVALID;
-        let mut value = Spanned::new(Expr::Hole, at);
+        let mut value = Spanned::new(Expr::Missing, at);
         for _ in 0..depth {
             value = Spanned::new(Expr::Group(Box::new(value)), at);
         }

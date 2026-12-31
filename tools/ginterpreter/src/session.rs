@@ -360,11 +360,6 @@ impl Session {
             Err(flaws) => Err(flaws),
         }
     }
-
-    /// The holes of the accumulated module.
-    pub fn holes(&self) -> Checked {
-        self.check()
-    }
 }
 
 /// What `inspect` derives for `name` from the checked session: the shape and layout, and for a
@@ -652,11 +647,6 @@ pub fn reason_of(error: &Error) -> Json {
         }
         Error::Unsupported { function, .. } => {
             json!({"kind": "unsupported", "function": function, "detail": detail})
-        }
-        Error::HoleReached {
-            function, stack, ..
-        } => {
-            json!({"kind": "hole_reached", "function": function, "call_chain": stack, "detail": detail})
         }
         Error::ArgumentOutOfDomain { function, .. } => {
             json!({"kind": "argument_out_of_domain", "function": function, "detail": detail})

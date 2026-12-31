@@ -54,9 +54,10 @@ module.exports = grammar({
     $.doc_comment,
     $.module_doc_comment,
     $._newline,
+    $._member_line,
   ],
 
-  externals: ($) => [$._newline, $.unterminated_string, $._error_recovery, $._indent, $._dedent, $._line_end, $._when_arm_end, $._empty_has_end, $._call_open, $._never, $._same_line, $._directive_start, $._line_begin, $._taken_apart, $._or_line],
+  externals: ($) => [$._newline, $.unterminated_string, $._error_recovery, $._indent, $._dedent, $._line_end, $._when_arm_end, $._empty_has_end, $._call_open, $._never, $._same_line, $._directive_start, $._line_begin, $._taken_apart, $._or_line, $._member_line],
 
   word: ($) => $.identifier,
 
@@ -396,8 +397,8 @@ module.exports = grammar({
     self_parameter: ($) => prec(1, "self"),
 
     // `#entry`, `#unchecked`, `#wrap` and `#unrestricted` are lines of their own, joined by commas.
-    // A `#` that begins a file's line begins these, save `#todo`: the scanner gives
-    // `_directive_start` before it.
+    // A `#` that begins a file's line begins these: the scanner gives `_directive_start`
+    // before it.
     directives: ($) => seq(
       $._directive_start,
       sep1(",", seq("#", alias(choice("entry", "unchecked", "wrap", "unrestricted"), $.identifier))),
@@ -731,7 +732,6 @@ module.exports = grammar({
     _sequence_element: ($) => choice($.type_union, $.unit_type, $.tag, $.sequence_type, alias($.identifier, $.type_variable)),
 
     compile_time_query: ($) => seq("#", choice(
-      "todo",
       seq("target", optional(seq(".", field("field", $.identifier)))),
       seq(choice("size", "alignment", "index_bits"), call_open($), $._type_hint, ")"),
       seq("emit", call_open($), field("code", $._expression), ",", field("arguments", $._expression), ")"),
@@ -757,7 +757,7 @@ module.exports = grammar({
       field("value", $._expression),
     ),
 
-    // `\(` would open a hole in the text, which the language does not have yet.
+    interpolation: ($) => seq(token.immediate("\\("), $._expression, ")"),
     escape_sequence: ($) => token.immediate(seq("\\", /[^(\n]/)),
 
     path: ($) => prec.right(sep1(".", $.identifier)),
@@ -777,7 +777,7 @@ module.exports = grammar({
 function quoted($, quote, content) {
   return seq(
     quote,
-    repeat(choice($.escape_sequence, token.immediate(prec(1, content)))),
+    repeat(choice($.escape_sequence, $.interpolation, token.immediate(prec(1, content)))),
     choice(quote, $.unterminated_string),
   );
 }

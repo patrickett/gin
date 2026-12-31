@@ -129,6 +129,8 @@ pub(crate) fn normalize(
                 && (!opens_block
                     || continues_head(token.value, tokens.get(index + 1))
                     || last.is_some_and(joins_next_line));
+            // Inside delimiters a line break ends a value, unless the next line takes a member of it.
+            joins |= !opens.is_empty() && continues_member(token.value, tokens.get(index + 1));
         }
         match token.value {
             Token::Indent | Token::Dedent => continue,
@@ -326,9 +328,14 @@ fn continues_expression(token: Token) -> bool {
 fn continues_head(token: Token, next: Option<&Spanned<Token>>) -> bool {
     match token {
         Token::ParenOpen => false,
-        Token::Dot => next.is_none_or(|next| next.value != Token::Tag),
+        Token::Dot => continues_member(token, next),
         _ => joins_next_line(token),
     }
+}
+
+/// `.field`, `.0` or `.[i]`, which only follows a value. `.Name` may be a case of its own.
+fn continues_member(token: Token, next: Option<&Spanned<Token>>) -> bool {
+    token == Token::Dot && next.is_none_or(|next| next.value != Token::Tag)
 }
 
 /// Tokens that leave a condition or pattern unfinished at the end of a line.

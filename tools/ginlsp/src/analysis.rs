@@ -1,4 +1,4 @@
-//! Checking one document (or the package it belongs to) into flaws, warnings and holes, by the
+//! Checking one document (or the package it belongs to) into flaws and warnings, by the
 //! same code `ginterpreter` and `ginc` use. Nothing here decides what is wrong.
 
 use std::collections::BTreeMap;

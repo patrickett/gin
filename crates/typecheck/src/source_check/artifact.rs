@@ -155,7 +155,6 @@ tags! {
     K_INTEGER = 102 => "integer-node",
     RETIRED_TEXT = 103 => "text-node",
     K_UNIT = 104 => "unit-node",
-    K_HOLE = 105 => "hole",
     K_BINARY = 106 => "binary",
     K_WRAP = 107 => "wrap",
     K_CONSTRUCT = 108 => "construct",
@@ -196,11 +195,6 @@ tags! {
     PAYLOAD = 148 => "payload",
     DECLINE = 149 => "decline",
     NOTE = 150 => "note",
-    FACT_INTERVAL = 151 => "fact-interval",
-    FACT_KNOWN = 152 => "fact-known",
-    FACT_MULTIPLE = 153 => "fact-multiple",
-    FACT_OFFSET = 154 => "fact-offset",
-    FACT_RELATION = 155 => "fact-relation",
     K_ELEMENT_BORROW = 156 => "element-borrow",
     K_ARRAY_LITERAL = 157 => "array-literal",
     MACHINE_CODE = 158 => "machine-code",
@@ -266,17 +260,9 @@ stable_enum!(enc_decline, dec_decline, DeclineKind {
     DeclineKind::Conversion = 4, DeclineKind::Unplaced = 5,
 });
 stable_enum!(enc_note, dec_note, SourceCheckNoteKind {
-    SourceCheckNoteKind::RedundantTerminal = 1, SourceCheckNoteKind::UnreachableCode = 2, SourceCheckNoteKind::Hole = 3,
+    SourceCheckNoteKind::RedundantTerminal = 1, SourceCheckNoteKind::UnreachableCode = 2,
     SourceCheckNoteKind::UnusedValue = 4, SourceCheckNoteKind::RedundantReturn = 5,
 });
-
-/// The relations a [`SourceFact::Relation`] names, as the static text the checker uses.
-fn relation(text: &str) -> Result<&'static str, ArtifactError> {
-    ["<", "<=", ">", ">=", "="]
-        .into_iter()
-        .find(|known| *known == text)
-        .ok_or(shape("relation"))
-}
 
 fn uint(node: &Node) -> Result<u64, ArtifactError> {
     match node {
@@ -975,7 +961,6 @@ impl<'m> Table<'m> {
                 K::Parameter { index } => Node::record(K_PARAMETER, vec![n(*index)]),
                 K::Integer(value) => Node::record(K_INTEGER, vec![Node::Int(*value)]),
                 K::Unit => Node::record(K_UNIT, Vec::new()),
-                K::Hole => Node::record(K_HOLE, Vec::new()),
                 K::Binary {
                     operator,
                     left,
@@ -1565,42 +1550,7 @@ fn artifact_nodes(
 
 /// A note without its position: positions are not in an artifact.
 fn note_node(note: &SourceCheckNote) -> Node {
-    let facts = note
-        .facts
-        .iter()
-        .map(|fact| match fact {
-            SourceFact::Interval { name, lower, upper } => Node::record(
-                FACT_INTERVAL,
-                vec![Node::text(name), Node::Int(*lower), Node::Int(*upper)],
-            ),
-            SourceFact::Known { name, value } => {
-                Node::record(FACT_KNOWN, vec![Node::text(name), Node::Int(*value)])
-            }
-            SourceFact::Multiple { name, modulus } => {
-                Node::record(FACT_MULTIPLE, vec![Node::text(name), Node::Int(*modulus)])
-            }
-            SourceFact::Offset { name, base, offset } => Node::record(
-                FACT_OFFSET,
-                vec![Node::text(name), Node::text(base), Node::Int(*offset)],
-            ),
-            SourceFact::Relation {
-                left,
-                operator,
-                right,
-            } => Node::record(
-                FACT_RELATION,
-                vec![Node::text(left), Node::text(operator), Node::text(right)],
-            ),
-        })
-        .collect();
-    Node::record(
-        NOTE,
-        vec![
-            enc_note(note.kind),
-            Node::text(&note.detail),
-            Node::List(facts),
-        ],
-    )
+    Node::record(NOTE, vec![enc_note(note.kind), Node::text(&note.detail)])
 }
 
 fn sort_key(key: &ItemKey) -> Vec<u8> {
@@ -2619,10 +2569,6 @@ impl Build<'_> {
                     arity(0)?;
                     K::Unit
                 }
-                K_HOLE => {
-                    arity(0)?;
-                    K::Hole
-                }
                 K_BINARY => {
                     arity(3)?;
                     K::Binary {
@@ -2889,39 +2835,12 @@ impl Build<'_> {
 }
 
 fn decode_note(node: &Node) -> Result<SourceCheckNote, ArtifactError> {
-    let parts = record(node, NOTE, 3)?;
-    let facts = each(&parts[2], |node| match node {
-        Node::Record(FACT_INTERVAL, f) if f.len() == 3 => Ok(SourceFact::Interval {
-            name: string(&f[0])?,
-            lower: int(&f[1])?,
-            upper: int(&f[2])?,
-        }),
-        Node::Record(FACT_KNOWN, f) if f.len() == 2 => Ok(SourceFact::Known {
-            name: string(&f[0])?,
-            value: int(&f[1])?,
-        }),
-        Node::Record(FACT_MULTIPLE, f) if f.len() == 2 => Ok(SourceFact::Multiple {
-            name: string(&f[0])?,
-            modulus: int(&f[1])?,
-        }),
-        Node::Record(FACT_OFFSET, f) if f.len() == 3 => Ok(SourceFact::Offset {
-            name: string(&f[0])?,
-            base: string(&f[1])?,
-            offset: int(&f[2])?,
-        }),
-        Node::Record(FACT_RELATION, f) if f.len() == 3 => Ok(SourceFact::Relation {
-            left: string(&f[0])?,
-            operator: relation(&string(&f[1])?)?,
-            right: string(&f[2])?,
-        }),
-        _ => Err(shape("fact")),
-    })?;
+    let parts = record(node, NOTE, 2)?;
     Ok(SourceCheckNote {
         kind: dec_note(&parts[0])?,
         span: None,
         file: None,
         detail: string(&parts[1])?,
-        facts,
     })
 }
 

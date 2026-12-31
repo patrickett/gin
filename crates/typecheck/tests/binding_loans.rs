@@ -530,7 +530,7 @@ fn a_mut_field_taken_out_by_a_pattern_is_lent_on() {
     for tail in [
         "f(o Two):\n  o is Two(a, b)\n  fill(a)\n  fill(b)\n  return\n",
         "f(o Two) Two:\n  o is Two(a, b)\n  Two(a: b, b: a)\n",
-        "f(o Bytes) Two:\n  o is Bytes(n, data)\n  when n >= 9 return Two(a: data.[0; 4], b: data.[4; 4])\n  #todo\n",
+        "#unrestricted\nShort has ()\nf(o Bytes) Two or Short:\n  o is Bytes(n, data)\n  when n >= 9 return Two(a: data.[0; 4], b: data.[4; 4])\n  Short()\n",
         "f(x mut [Byte; 9]):\n  o := Two(a: x.[0; 4], b: x.[4; 4])\n  o is Two(a, b)\n  fill(a)\n  return\n",
     ] {
         accepted(&format!("{PARTS}{tail}"));
@@ -557,7 +557,7 @@ fn a_field_that_is_not_mut_or_is_still_lent_is_not_lent_mut_from_a_pattern() {
             SourceCheckError::BorrowConflict,
         ),
         (
-            "f(o Bytes) Two:\n  o is Bytes(n, data)\n  when n >= 9 return Two(a: data.[0; 4], b: data.[3; 4])\n  #todo\n",
+            "#unrestricted\nShort has ()\nf(o Bytes) Two or Short:\n  o is Bytes(n, data)\n  when n >= 9 return Two(a: data.[0; 4], b: data.[3; 4])\n  Short()\n",
             SourceCheckError::BorrowConflict,
         ),
     ] {

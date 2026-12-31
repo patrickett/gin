@@ -199,6 +199,8 @@ PatternField          = Token::Id [ Token::Colon Token::Id ]                 (* 
    or under an arm, is likewise the block unless either side of the break joins expressions; a
    leading `(` or dot case does not join. A `then` or `else` indented deeper
    continues the `when` above it; lines starting with `or` continue a union or a result.
+   Inside ( and [ a line starting with `.` joins the line above at any indentation, unless the
+   `.` begins a dot case.
    Inside ( and [ a NewlineSep after a complete value ends it: it separates list and argument
    items, and is a flaw in a group unless ) follows. *)
 ItemSep               = Token::Comma | NewlineSep ;

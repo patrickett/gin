@@ -30,7 +30,7 @@ pub struct SourceCheckFailure {
     pub explanation: Option<diagnostic::Explanation>,
 }
 
-/// One proved fact about a name in scope, as the checker held it at a failure or a hole.
+/// One proved fact about a name in scope, as the checker held it at a failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceFact {
     /// `lower <= name <= upper`, the interval the checker proved.
@@ -147,8 +147,6 @@ pub enum SourceCheckNoteKind {
     RedundantTerminal,
     /// A loop body or a branch of a conditional that can never run, given what is known.
     UnreachableCode,
-    /// An explicit `#todo` hole: the function is accepted and runs until the hole is reached.
-    Hole,
     /// A statement's value is dropped: it is not the function's last line, and not `()`.
     UnusedValue,
     /// A function's last line is `return value`: the value alone is what the function returns.
@@ -161,7 +159,6 @@ impl SourceCheckNoteKind {
         match self {
             Self::RedundantTerminal => SourceCheckCode::RedundantTerminal,
             Self::UnreachableCode => SourceCheckCode::UnreachableCode,
-            Self::Hole => SourceCheckCode::Hole,
             Self::UnusedValue => SourceCheckCode::UnusedValue,
             Self::RedundantReturn => SourceCheckCode::RedundantReturn,
         }
@@ -176,8 +173,6 @@ pub struct SourceCheckNote {
     /// Index into the checked file list; present exactly when `span` is.
     pub file: Option<usize>,
     pub detail: String,
-    /// What the checker had proved about the names in scope here (recorded for holes).
-    pub facts: Vec<SourceFact>,
 }
 
 /// Check a standalone source snapshot with optional first-failure context.
@@ -278,23 +273,12 @@ impl Checker<'_> {
 
     /// Record a non-fatal finding at `context`.
     pub(super) fn note(&mut self, kind: SourceCheckNoteKind, context: SpanId, detail: String) {
-        self.note_with(kind, context, detail, Vec::new());
-    }
-
-    pub(super) fn note_with(
-        &mut self,
-        kind: SourceCheckNoteKind,
-        context: SpanId,
-        detail: String,
-        facts: Vec<SourceFact>,
-    ) {
         let span = self.span_of(context);
         let located = self.is_located(context);
         self.note_located(
             kind,
             located.then(|| (span, context.file() as usize)),
             detail,
-            facts,
         );
     }
 
@@ -304,7 +288,6 @@ impl Checker<'_> {
         kind: SourceCheckNoteKind,
         at: Option<(Span, usize)>,
         detail: String,
-        facts: Vec<SourceFact>,
     ) {
         let located = at.is_some();
         let span = at.map_or(Span::new(0, 0), |(span, _)| span);
@@ -323,7 +306,6 @@ impl Checker<'_> {
             span: located.then_some(span),
             file: at.map(|(_, file)| file),
             detail,
-            facts,
         });
     }
 

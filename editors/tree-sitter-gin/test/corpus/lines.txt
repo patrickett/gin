@@ -171,6 +171,53 @@ or Second
           (type_identifier))))))
 
 ==================
+a line beginning with a dot goes on with the value above it
+==================
+
+x: a
+    .b
+    -- why
+    .c
+
+y: (a
+    .b)
+
+z: f(
+    a
+        .b
+    .C
+    d
+)
+
+---
+
+(source_file
+  (bind_statement
+    (identifier)
+    (member_expression
+      (member_expression
+        (identifier)
+        (identifier))
+      (line_comment)
+      (identifier)))
+  (bind_statement
+    (identifier)
+    (parenthesized_expression
+      (member_expression
+        (identifier)
+        (identifier))))
+  (bind_statement
+    (identifier)
+    (call_expression
+      (identifier)
+      (argument_list
+        (member_expression
+          (identifier)
+          (identifier))
+        (case_name)
+        (identifier)))))
+
+==================
 a line break in a group ends its value
 :error
 ==================

@@ -1,41 +1,51 @@
 //! `()` is the unit value: an arm value or a tail expression of a function that returns nothing.
-use typecheck::{Limits, SourceCheckError, check_file_diagnostic};
+mod support;
 
-fn run(text: &str) -> Result<(), SourceCheckError> {
-    let file = parser::parse_strict(text).unwrap_or_else(|d| panic!("{text}\n{d:?}"));
-    check_file_diagnostic(&file, Limits::default())
-        .map(|_| ())
-        .map_err(|failure| failure.error)
+use ast_build::{
+    E, Function, S, Source, bind, function, name, on, ret, source, union, unit, when_is, within,
+};
+use support::check;
+use typecheck::SourceCheckError;
+
+fn with_cases(function: Function) -> Source {
+    source()
+        .with(union("T").case("A", []).case("B", []).unrestricted())
+        .with(function)
 }
 
-const T: &str = "#unrestricted\nT is .A or .B\n\n";
+fn returning(function: Function, value: E) -> Function {
+    function.body([ret(value)])
+}
+
+/// `f(t T)`, returning unit for `A` and `other` for `B`
+fn choosing(function: Function, other: E) -> Function {
+    let arms = [on("A").then(unit()), on("B").then(other)];
+    returning(function.param("t", "T"), when_is("t", arms))
+}
+
+fn digit(body: impl Into<Vec<S>>) -> Function {
+    function("f").gives(within(0, 9)).body(body)
+}
 
 #[test]
 fn unit_is_an_arm_value_and_a_tail() {
-    assert_eq!(
-        run(&format!(
-            "{T}f(t T): return when t is\n    .A then ()\n    .B then ()\n"
-        )),
-        Ok(())
-    );
-    assert_eq!(run(&format!("{T}g(): return ()\n")), Ok(()));
+    check(&with_cases(choosing(function("f"), unit()))).unwrap();
+    check(&with_cases(returning(function("g"), unit()))).unwrap();
     // Beside an empty call and the `()` result annotation, which keep their meaning.
-    assert_eq!(
-        run(&format!("{T}g() (): return ()\n\nh(): return g()\n")),
-        Ok(())
-    );
+    check(
+        &with_cases(returning(function("g").gives(unit()), unit()))
+            .with(returning(function("h"), name("g").call([]))),
+    )
+    .unwrap();
 }
 
 #[test]
 fn unit_where_a_value_is_required_is_refused() {
     // A unit arm in a function that returns a number.
-    assert_eq!(
-        run(&format!(
-            "{T}f(t T) in 0 to 9: return when t is\n    .A then ()\n    .B then 1\n"
-        )),
-        Err(SourceCheckError::Type)
-    );
-    assert!(run(&format!("{T}f() in 0 to 9: return ()\n")).is_err());
+    let mixed = choosing(function("f").gives(within(0, 9)), ast_build::int(1));
+    assert_eq!(check(&with_cases(mixed)), Err(SourceCheckError::Type));
+    assert!(check(&with_cases(digit([ret(unit())]))).is_err());
     // A unit value bound and used as a number.
-    assert!(run(&format!("{T}f() in 0 to 9:\n    u: ()\n    return u + 1\n")).is_err());
+    let bound = digit([bind("u", unit()), ret(name("u") + 1)]);
+    assert!(check(&with_cases(bound)).is_err());
 }

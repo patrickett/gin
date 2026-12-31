@@ -75,6 +75,11 @@ impl Context<'_> {
                     self.externals.contains(&(function as usize))
                 }
             };
+        if let CheckedSourceCallee::Local { function } = callee
+            && !foreign
+        {
+            self.called.borrow_mut().insert(function as usize);
+        }
         if foreign && !declarations.iter().any(|known| known.symbol == symbol) {
             declarations.push(Declaration {
                 symbol: symbol.clone(),
@@ -301,6 +306,7 @@ impl Context<'_> {
             module: module.name(),
             facts: self.dependency(dependency)?,
             externals: &defined_there,
+            called: std::cell::RefCell::new(BTreeSet::new()),
             statics: std::cell::RefCell::new(Vec::new()),
             kept: std::cell::RefCell::new(BTreeSet::new()),
             slots: std::cell::RefCell::new(Vec::new()),
@@ -330,6 +336,7 @@ impl Context<'_> {
             module: module.name(),
             facts: self.dependency(dependency)?,
             externals: self.externals,
+            called: std::cell::RefCell::new(BTreeSet::new()),
             statics: std::cell::RefCell::new(Vec::new()),
             kept: std::cell::RefCell::new(BTreeSet::new()),
             slots: std::cell::RefCell::new(Vec::new()),

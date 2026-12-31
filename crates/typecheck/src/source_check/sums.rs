@@ -2294,18 +2294,24 @@ impl<'a> Checker<'a> {
     }
 
     /// The one result every world's inferred result fits, when they differ: the hull of
-    /// integer intervals. Worlds returning unrelated types need the result written.
+    /// integer intervals, or the union they return cases of. Worlds returning unrelated types
+    /// need the result written.
     fn joined_inferred_result(&mut self, binding: &Binding) -> Result<Option<SourceType>> {
         let results = std::mem::take(&mut self.inferred_results);
         self.charge(results.len())?;
-        let Some(&first) = results.first() else {
+        let Some(&(first, union)) = results.first() else {
             return Ok(None);
         };
-        if results.iter().all(|ty| *ty == first) {
+        if results.iter().all(|(ty, _)| *ty == first) {
             return Ok(None);
         }
+        if let Some(id) = union
+            && results.iter().all(|(_, other)| *other == union)
+        {
+            return Ok(Some(SourceType::Sum { id }));
+        }
         let mut bounds = None;
-        for ty in &results {
+        for (ty, _) in &results {
             let SourceType::Integer { lower, upper } = *ty else {
                 let detail = format!(
                     "the paths of `{}` return different types",
@@ -3791,12 +3797,24 @@ impl<'a> Checker<'a> {
             }
             if matches!(arm.pattern.value, MatchPattern::Else { .. }) {
                 let ty = else_case.ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
-                pending.push(EvalTask::ValidateArm(&arm.value, ty, expected, read));
+                pending.push(EvalTask::ValidateArm(
+                    &arm.value,
+                    case.subject.span_id,
+                    ty,
+                    expected,
+                    read,
+                ));
                 continue;
             }
             if let MatchPattern::Domain { domain, .. } = &arm.pattern.value {
                 let (ty, _) = self.number_arm(domain, &variants)?;
-                pending.push(EvalTask::ValidateArm(&arm.value, ty, expected, read));
+                pending.push(EvalTask::ValidateArm(
+                    &arm.value,
+                    case.subject.span_id,
+                    ty,
+                    expected,
+                    read,
+                ));
                 continue;
             }
             if let MatchPattern::Text(literal) = &arm.pattern.value {
@@ -3807,7 +3825,13 @@ impl<'a> Checker<'a> {
                 let ty = self
                     .text_case(literal, expected_case)?
                     .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
-                pending.push(EvalTask::ValidateArm(&arm.value, ty, expected, read));
+                pending.push(EvalTask::ValidateArm(
+                    &arm.value,
+                    case.subject.span_id,
+                    ty,
+                    expected,
+                    read,
+                ));
                 continue;
             }
             let MatchPattern::Variant(pattern) = &arm.pattern.value else {
@@ -3826,7 +3850,13 @@ impl<'a> Checker<'a> {
                     })
                     .copied()
                     .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
-                pending.push(EvalTask::ValidateArm(&arm.value, ty, expected, read));
+                pending.push(EvalTask::ValidateArm(
+                    &arm.value,
+                    case.subject.span_id,
+                    ty,
+                    expected,
+                    read,
+                ));
                 continue;
             }
             let schema = self.resolve_variant(&variants, &pattern.constructor.value)?;
@@ -3839,7 +3869,13 @@ impl<'a> Checker<'a> {
                 })
                 .copied()
                 .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
-            pending.push(EvalTask::ValidateArm(&arm.value, ty, expected, read));
+            pending.push(EvalTask::ValidateArm(
+                &arm.value,
+                case.subject.span_id,
+                ty,
+                expected,
+                read,
+            ));
         }
         Ok(())
     }
@@ -4619,7 +4655,7 @@ impl<'a> Checker<'a> {
             EvalTask::Arm(arm, subject, expected) => {
                 self.arm_tasks(arm, subject, expected, pending)?;
             }
-            EvalTask::ValidateArm(arm, ty, expected, real) => {
+            EvalTask::ValidateArm(arm, case, ty, expected, real) => {
                 let state = self.validation_state()?;
                 let subject = Subject {
                     value: self.input_value(ty)?,
@@ -4635,24 +4671,24 @@ impl<'a> Checker<'a> {
                         .collect();
                     self.proof.owners[fresh].claims = own;
                 }
-                pending.push(EvalTask::ValidationEnd(state, expected, values.len()));
+                pending.push(EvalTask::ValidationEnd(state, case, expected, values.len()));
                 pending.push(EvalTask::Arm(arm, subject, expected));
             }
-            EvalTask::ValidateIntegerArm(arm, subject, number, expected) => {
+            EvalTask::ValidateIntegerArm(arm, case, subject, number, expected) => {
                 let state = self.validation_state()?;
                 let subject = Subject {
                     value: self.hypothetical_integer(subject, number)?,
                     local: None,
                 };
-                pending.push(EvalTask::ValidationEnd(state, expected, values.len()));
+                pending.push(EvalTask::ValidationEnd(state, case, expected, values.len()));
                 pending.push(EvalTask::Arm(arm, subject, expected));
             }
-            EvalTask::ValidationEnd(state, expected, base) => {
+            EvalTask::ValidationEnd(state, case, expected, base) => {
                 assert_eq!(values.len(), base + 1);
                 let value = values
                     .pop()
                     .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
-                self.end_validation(state, value, expected)?;
+                self.end_validation(state, case, value, expected)?;
             }
             EvalTask::Scope(saved, hidden) => self.end_arm_scope(saved, &hidden)?,
             EvalTask::Chain(expression, index, expected) => {
@@ -4799,11 +4835,22 @@ impl<'a> Checker<'a> {
     fn end_validation(
         &mut self,
         state: ValidationState<'a>,
+        case: SpanId,
         value: Value,
         expected: Option<SourceType>,
     ) -> Result<()> {
         if let Some(expected) = expected {
+            // This world does not take the case, so what its value becomes is no conversion of it.
+            let checked = self.conversions_checked;
+            let events = self.conversion_events.len();
+            let sites = self.world_sites.clone();
             self.view_as(value, expected)?;
+            if self.conversions_checked > checked && !self.untaken_numbers.contains(&case) {
+                self.untaken_numbers.push(case);
+            }
+            self.conversions_checked = checked;
+            self.conversion_events.truncate(events);
+            self.world_sites = sites;
         }
         self.release(value)?;
         self.charge(self.proof.owners.len() - state.owners.len())?;
@@ -4933,7 +4980,9 @@ mod tests {
         assert_eq!(checker.choose(2).unwrap(), 0);
         let before_end = (checker.remaining, checker.flow_remaining);
 
-        checker.end_validation(state, Value::unit(), None).unwrap();
+        checker
+            .end_validation(state, SpanId::INVALID, Value::unit(), None)
+            .unwrap();
 
         assert_eq!(checker.proof.names.len(), 2);
         assert_eq!(checker.proof.names[0].0, "array");

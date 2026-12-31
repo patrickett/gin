@@ -190,10 +190,18 @@ impl Cursor<'_, '_> {
         let FrameKind::Collection(mut collection) = frame.kind else {
             unreachable!()
         };
-        let length = collection.length_separator.map(|separator| ArrayLength {
-            separator,
-            value: collection.elements.pop().expect("length expression"),
-        });
+        let length = match collection.length_separator {
+            None => None,
+            Some(separator) => {
+                if collection.labels.pop().flatten().is_some() {
+                    return Err(self.error("a length has no label"));
+                }
+                Some(ArrayLength {
+                    separator,
+                    value: collection.elements.pop().expect("length expression"),
+                })
+            }
+        };
         let (depth, start) = match &collection.kind {
             CollectionKind::Select { base, .. } => (
                 collection.depth.max(base.depth) + 1,

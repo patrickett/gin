@@ -323,21 +323,6 @@ fn a_bounded_call_is_run_by_the_interpreter_and_declined_by_the_evaluator() {
     assert_eq!(value, Value::integer(5));
 }
 
-/// D6. A hole: the evaluator stops (the call stays a call, so a hole is never folded away); the
-/// interpreter reports it with the call chain. They agree that nothing is computed.
-#[test]
-fn a_hole_is_never_folded_and_is_reported_by_the_interpreter() {
-    let source = "pending(n in 0 to 9) in 0 to 9: return #todo\n";
-    assert_eq!(by_evaluator(source, "pending", &[2], FUEL), None);
-    assert!(matches!(
-        by_interpreter(source, "pending", &[2], 1_000_000),
-        Err(Error::HoleReached { .. })
-    ));
-    assert!(has_call(&format!(
-        "{source}\nstart() in 0 to 255: return pending(2)\n"
-    )));
-}
-
 /// D11. Unit: the evaluator has no unit value, so a function that returns nothing has no
 /// evaluated result; the interpreter has `Unit`. Deliberate for the fold (nothing to substitute).
 #[test]

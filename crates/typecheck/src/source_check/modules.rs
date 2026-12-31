@@ -203,6 +203,7 @@ fn check_files(
         .map_err(|flaw| SourceCheckFailure::bare(flaw.kind))?;
     let all: &[SourceFile] = extended.as_deref().unwrap_or(files);
     let mut checker = Checker::new_module(all, limits.clone());
+    checker.dependencies = dependencies;
     checker
         .charge(trait_work)
         .map_err(|flaw| checker.unplaced(flaw))?;
@@ -255,10 +256,7 @@ fn check_files(
     checker.resolve_aliases()?;
     let graph = checker.call_graph(&bindings)?;
     checker.check_bodies(&bindings, &graph, limits.parameters_max)?;
-    checker
-        .fold_constants(&bindings, dependencies)
-        .map_err(|flaw| checker.unplaced(flaw))?;
-    checker.fold_codes(&bindings, dependencies)?;
+    checker.fold_codes(&bindings)?;
     let traits = checker
         .exported_traits(files.len(), name)
         .map_err(|flaw| checker.unplaced(flaw))?;

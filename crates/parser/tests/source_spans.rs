@@ -184,7 +184,7 @@ main(limit: 4, value Box(Int)) Box(Int):
         return (x + 1)
     result := local(value.read(limit))
     return result
-done := #todo
+done := #target
 text := 'hé\\n'
 ratio := 1.00
 ";
@@ -1426,7 +1426,7 @@ fn check_expression<'a>(
             work.push(Work::Expression(span, operand));
         }
         Expr::Name(name) => assert_eq!(check_span(file, span).extract(&file.text), name),
-        Expr::Literal(..) | Expr::Hole => {}
+        Expr::Literal(..) => {}
         Expr::Missing => assert!(check_span(file, span).is_empty()),
         Expr::IncompleteMember { base } => work.push(Work::Expression(span, base)),
         Expr::Member { base, name } => {

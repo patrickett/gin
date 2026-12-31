@@ -1,19 +1,19 @@
 //! The names of the session commands. Everything that talks to the session starts with `$`;
-//! `#` belongs to the language (`#size`, `#entry`, `#todo`, ...). The language has no use for a
+//! `#` belongs to the language (`#size`, `#entry`, ...). The language has no use for a
 //! `$` outside a comment or a string literal, so a submission or
 //! an `op` that starts with `$` is never Gin, and a submission that starts with `#` is never a
 //! command. `tests/commands.rs` checks both against the real lexer and parser.
 
 /// The operations of the JSONL protocol, without the `$`.
-pub const JSONL_OPS: [&str; 14] = [
-    "describe", "check", "holes", "eval", "declare", "remove", "scope", "inspect", "image", "save",
+pub const JSONL_OPS: [&str; 13] = [
+    "describe", "check", "eval", "declare", "remove", "scope", "inspect", "image", "save",
     "restore", "load", "reset", "quit",
 ];
 
 /// The commands of the REPL, without the `$`.
-pub const REPL_COMMANDS: [&str; 14] = [
-    "check", "eval", "type", "holes", "scope", "inspect", "image", "load", "save", "restore",
-    "reset", "remove", "help", "quit",
+pub const REPL_COMMANDS: [&str; 13] = [
+    "check", "eval", "type", "scope", "inspect", "image", "load", "save", "restore", "reset",
+    "remove", "help", "quit",
 ];
 
 /// Every command name, in either mode, without the `$`.

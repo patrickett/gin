@@ -312,6 +312,52 @@ fn inside_a_list_or_argument_list_a_line_break_separates_items() {
     );
 }
 
+#[test]
+fn a_leading_dot_continues_the_value_inside_a_delimiter() {
+    for (broken, single) in [
+        ("y: (a\n    .b)\n", "y: (a.b)\n"),
+        ("y: (a\n    .b()\n    .c(1)\n)\n", "y: (a.b().c(1))\n"),
+        ("y: f(\n    a\n        .b\n    c\n)\n", "y: f(a.b, c)\n"),
+        ("y: f(\n    a\n    .b\n    c\n)\n", "y: f(a.b, c)\n"),
+        ("y: f(n: a\n    .b)\n", "y: f(n: a.b)\n"),
+        ("y: f(g(a\n    .b)\n    .c)\n", "y: f(g(a.b).c)\n"),
+        ("y: [a\n    .b, c]\n", "y: [a.b, c]\n"),
+        ("y: (a\n    .0)\n", "y: (a.0)\n"),
+        ("y: (a\n    .[i])\n", "y: (a.[i])\n"),
+        ("y: (not a\n    .b)\n", "y: (not a.b)\n"),
+        ("y: (1 + a\n    .b)\n", "y: (1 + a.b)\n"),
+        ("y: (a -- why\n\n    -- and\n    .b)\n", "y: (a.b)\n"),
+        (
+            "f():\n    y: g(a\n        .b)\n    return\n",
+            "f():\n    y: g(a.b)\n    return\n",
+        ),
+    ] {
+        assert!(!parse(single).flawed, "{single:?}");
+        same_as_one_line(broken, single);
+    }
+}
+
+#[test]
+fn a_dot_case_on_its_own_line_is_the_next_item() {
+    for source in ["y: f(a\n    .B)\n", "y: [a\n    .B]\n"] {
+        let list = elements(&value(source).1);
+        assert_eq!(list.len(), 2, "{source:?}");
+        assert!(matches!(list[1], Expr::Case { .. }), "{source:?}");
+    }
+    flawed("y: (a\n    .B)\n");
+}
+
+#[test]
+fn a_leading_dot_needs_a_value_before_it() {
+    for source in [
+        "y: (\n    .b)\n",
+        "y: f(a,\n    .b)\n",
+        "y: (a +\n    .b)\n",
+    ] {
+        flawed(source);
+    }
+}
+
 /// The Lua case. A parenthesis on the next line is never a call inside a delimiter: in a group
 /// it is a flaw, in an argument list the next argument, at the same indentation the next
 /// statement. Only an indented line outside delimiters (D1) makes it a call.

@@ -19,15 +19,16 @@ mod statement;
 mod writer;
 
 pub use declaration::{
-    Declaration, Function, Marker, Promise, Record, Source, Union, constant, function, holds,
-    leaves, numbers, record, source, union,
+    Declaration, Function, Marker, Promise, Record, Source, Union, alias, constant, function,
+    holds, leaves, numbers, record, source, union,
 };
 pub use expression::{
-    E, Ty, binary, case, domain_of, given, group, int, name, pick, providing, tuple, unit, within,
+    E, Ty, array_of, binary, borrowed, case, domain_of, given, group, inline, int, name, not, pick,
+    providing, tuple, unit, within,
 };
 pub use outline::outline;
 pub use statement::{
     Arm, Choice, Loop, Pattern, S, Taken, assign, bind, bind_as, fix, for_each, for_range, on,
-    otherwise, ret, ret_nothing, take, update, when, when_else, when_is, while_true,
+    otherwise, ret, ret_nothing, take, take_as, update, when, when_else, when_is, while_true,
 };
 use writer::Writer;

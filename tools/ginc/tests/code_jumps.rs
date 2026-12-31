@@ -29,13 +29,15 @@ fn program(steps: &str, given: &str) -> String {
         "\
 core.os.arm64 use Word
 core.os.darwin use Process
-core.os.macho use Ahead, EntryTwo, One, Routine, Two, add, arrive_one, arrive_two, assemble_two, begin_two, copy, discard, jump_one, jump_two, load, loop_one, loop_three, loop_two, repeat_one, repeat_three, repeat_two, return_to_caller, subtract, test_different, test_equal, test_less, test_not_less
+core.os.macho use Ahead, EntryTwo, Fault, One, Routine, Two, add, arrive_one, arrive_two, assemble_two, begin_two, copy, discard, jump_one, jump_two, load, loop_one, loop_three, loop_two, repeat_one, repeat_three, repeat_two, return_to_caller, subtract, test_different, test_equal, test_less, test_not_less
 
-routine() Routine(Two):
+steps() Routine(Two) or Fault:
     entry: begin_two()
     entry is EntryTwo(code, first, second){steps}
 
-f: assemble_two('app.f', routine())
+routine := steps()
+
+f: assemble_two('app.f', routine)
 
 #entry
 start(process Process): process.exit(f({given}))
@@ -55,7 +57,8 @@ fn gives(steps: &str, answers: &[(&str, i32)]) {
     }
 }
 
-/// `steps` with `from` turned to `to` is refused for `reason`.
+/// `steps` with `from` turned to `to` is refused for `reason`: an error code or, when the code is
+/// worked out, the fault it is instead of a routine.
 fn refused(steps: &str, from: &str, to: &str, reason: &str) {
     let changed = steps.replacen(from, to, 1);
     assert_ne!(changed, steps, "{from}");
@@ -65,8 +68,6 @@ fn refused(steps: &str, from: &str, to: &str, reason: &str) {
     let messages = String::from_utf8_lossy(&output.stderr);
     assert!(messages.contains(reason), "{reason}\n{changed}\n{messages}");
 }
-
-const UNASSEMBLED: &str = "reached a `#todo`";
 
 /// The lesser of two numbers.
 const LEAST: &str = "
@@ -200,16 +201,16 @@ fn a_label_is_not_come_to_with_other_registers() {
     gives(&early, &[("3, 5", 3)]);
     refused(
         &unset,
-        "    arrive_one",
-        "    extra: load(code, 9)\n    arrive_one",
-        UNASSEMBLED,
+        "    discard(code, first)",
+        "    extra: load(code, 9)\n    discard(code, first)",
+        "this is `Fault.RegisterChanged(2)`",
     );
     // Needed the next time around.
     refused(
         TIMES,
         "    test: ",
         "    one :: add(code, one, zero)\n    test: ",
-        UNASSEMBLED,
+        "this is `Fault.RegisterChanged(2)`",
     );
 }
 
@@ -227,7 +228,7 @@ fn flags_are_of_the_last_test_alone() {
     gives(two, &[("3, 5", 3)]);
     let early = "    other: test_less(code, first, second)\n    label:";
     let steps = two.replacen("    other: test_less(code, first, second)\n", "", 1);
-    refused(&steps, "    label:", early, UNASSEMBLED);
+    refused(&steps, "    label:", early, "this is `Fault.FlagsInUse`");
 }
 
 #[test]
@@ -244,7 +245,7 @@ fn a_jump_brings_each_register_once() {
         steps,
         "test, first, second)",
         "test, first, first)",
-        UNASSEMBLED,
+        "this is `Fault.RegisterBroughtTwice`",
     );
 }
 
@@ -262,12 +263,47 @@ fn a_label_of_another_routine_is_refused() {
     arrive_one(theirs, their_label, x)
     discard(code, second)
     discard(theirs, y)
-    unused: assemble_two('app.unused', return_to_caller(theirs, x))
-    return_to_caller(code, first)";
+    made: return_to_caller(theirs, x)
+    when made is Routine
+        spare: unused(made)
+    return_to_caller(code, first)
+
+unused(routine Routine(Two)) in 0 to 1:
+    other: assemble_two('app.unused', routine)
+    0";
     refused(
         steps,
         "arrive_one(code, label, first)\n    arrive_one(theirs, their_label, x)",
         "arrive_one(code, their_label, first)\n    arrive_one(theirs, label, x)",
-        UNASSEMBLED,
+        "this is `Fault.LabelOfAnotherRoutine`",
+    );
+    // Until its jump theirs is the same code, so its label is one of this routine too.
+    let same = steps
+        .replace("test_equal(theirs", "test_less(theirs")
+        .replace(
+            "made: return_to_caller(theirs, x)",
+            "made: return_to_caller(code, first)",
+        )
+        .replace(
+            "    return_to_caller(code, first)\n",
+            "    return_to_caller(theirs, x)\n",
+        );
+    refused(
+        &same,
+        "arrive_one(theirs, their_label, x)",
+        "arrive_one(code, their_label, first)",
+        "this is `Fault.JumpWithoutLabel`",
+    );
+}
+
+#[test]
+fn a_label_does_not_take_a_register_that_holds_another_number() {
+    refused(
+        LEAST,
+        "    discard(code, first)
+    arrive_one(code, label, second)",
+        "    arrive_one(code, label, second)
+    discard(code, first)",
+        "this is `Fault.RegisterTaken(0)`",
     );
 }

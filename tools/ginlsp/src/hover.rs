@@ -10,7 +10,7 @@ use ast::{
     BinaryOperator, Expr, Expression, Item, LiteralKind, SourceFile, SyntaxNodeKind, TypeBody,
     TypeMember,
 };
-use ginterpreter::check::{Checked, HoleInfo, check_text};
+use ginterpreter::check::{Checked, check_text, check_tree};
 use ginterpreter::inspect::{inspect, value_of_function};
 use ginterpreter::source::{Decl, LocalInfo, Member, ParamInfo, declarations};
 use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind};
@@ -30,7 +30,7 @@ mod cache_tests;
 
 /// Everything hover needs about one version of one document, built once.
 pub struct HoverState {
-    /// The check of the document as written (its flaws and holes).
+    /// The check of the document as written (its flaws).
     pub original: Checked,
     /// The check with flawed declarations blanked, when the document has flaws; `module` is
     /// present when that checks.
@@ -153,23 +153,31 @@ fn variant(syntax: &SourceFile, arm: &Expression) -> Option<Variant> {
 
 impl HoverState {
     pub fn new(file: &str, text: &str) -> Self {
-        let mut original = check_text(file, text);
         let syntax = parser::parse(text).ok().map(|output| output.file);
+        Self::of(file, check_text(file, text), syntax)
+    }
+
+    /// The state of a document that is already a tree.
+    pub fn of_tree(file: &str, tree: SourceFile) -> Self {
+        Self::of(file, check_tree(file, tree.clone()), Some(tree))
+    }
+
+    fn of(file: &str, mut original: Checked, syntax: Option<SourceFile>) -> Self {
         let decls = syntax.as_ref().map(declarations).unwrap_or_default();
         let unions = syntax
             .as_ref()
             .map(|s| unions(s, &decls))
             .unwrap_or_default();
-        let blanked = original.recovered.take().map(|(source, module)| Checked {
+        let blanked = original.recovered.take().map(|(tree, module)| Checked {
             file: file.to_owned(),
-            source,
+            source: tree.text.clone(),
             decls: original.decls.clone(),
             names: original.names.clone(),
             flaws: Vec::new(),
             warnings: Vec::new(),
             module: Some(module),
+            tree: Some(tree),
             recovered: None,
-            holes: Vec::new(),
         });
         let inspections = inspection_cache(blanked.as_ref().unwrap_or(&original), &decls);
         Self {
@@ -314,18 +322,6 @@ pub fn hover(state: &HoverState, text: &str, index: &LineIndex, offset: usize) -
         .is_some_and(|s| in_comment(s, offset) || in_string(s, offset))
     {
         return None;
-    }
-    // A `#todo` hole: the type it stands for and what is known there.
-    if let Some(hole) = state
-        .original
-        .holes
-        .iter()
-        .find(|h| h.span.byte_start <= offset && offset <= h.span.byte_end)
-    {
-        return Some(markup(
-            hole_markdown(hole),
-            index.range(text, hole.span.byte_start, hole.span.byte_end),
-        ));
     }
     let syntax = state.syntax.as_ref()?;
     if let Some(marker) = marker_at(syntax, offset) {
@@ -960,25 +956,6 @@ fn constant_header<'a>(syntax: &'a SourceFile, word: &str, end: usize) -> Option
         (binding.name.value == word && span.end() == end)
             .then(|| syntax.text_of(span).lines().next())?
     })
-}
-
-fn hole_markdown(hole: &HoleInfo) -> String {
-    let mut out = String::from("**`#todo` hole**");
-    match &hole.expected {
-        Some(expected) => out.push_str(&format!(" in `{}`: expected `{expected}`", hole.construct)),
-        None => out.push_str(&format!(
-            " in `{}`: {}",
-            hole.construct,
-            hole.expected_reason.unwrap_or("expected type unknown")
-        )),
-    }
-    if !hole.facts.is_empty() {
-        out.push_str("\n\nKnown here:\n");
-        for fact in &hole.facts {
-            out.push_str(&format!("- `{fact}`\n"));
-        }
-    }
-    out
 }
 
 fn str_of<'a>(value: &'a Json, key: &str) -> &'a str {

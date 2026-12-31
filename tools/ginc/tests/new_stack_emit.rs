@@ -266,10 +266,8 @@ fn a_two_module_package_emits_one_mlir_module_per_gin_module() {
     let app = stdout.find("// gin module: app\n").expect("app block");
     assert!(util < app, "dependencies are emitted first: {stdout}");
     assert_eq!(stdout.matches("```mlir").count(), 2, "{stdout}");
-    assert!(
-        stdout.contains("func.func @\"app.util.five\"() -> (i8 {llvm.zeroext}) attributes"),
-        "{stdout}"
-    );
+    // Nothing calls `five`.
+    assert!(!stdout.contains("app.util.five"), "{stdout}");
     // `id` is small and pure: the app holds a copy for LLVM to inline, not emitted itself.
     assert!(
         stdout[app..].contains(
@@ -712,8 +710,9 @@ fn package_with_os(main: &str) -> tempfile::TempDir {
 
 #[test]
 fn a_target_chosen_domain_result_calls_the_code_of_its_target() {
-    let source =
-        format!("{KERNEL_PATTERN}\n#entry\nmain() in 0 to 255:\n    got: send(1, 0, 0)\n    0\n");
+    let source = format!(
+        "{KERNEL_PATTERN}\n#entry\nmain() in 0 to 255:\n    sent: send(1, 0, 0)\n    got: receive(0, 0, 0)\n    0\n"
+    );
     let directory = package_with_os(&source);
     let output = command(directory.path()).output().unwrap();
     assert!(output.status.success(), "{output:?}");

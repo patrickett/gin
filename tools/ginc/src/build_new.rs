@@ -1,6 +1,7 @@
 //! Native executables from a checked package: one object per Gin module, joined by the
 //! system linker. Nothing here consults the legacy typed AST or its backend entry points.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use backend::{NativeCompiler, Profile};
@@ -18,60 +19,71 @@ pub(crate) struct BuildOptions {
     pub target: Option<String>,
 }
 
-/// The MLIR text of every module, `(module name, text)` in checking order. The root module is
-/// the program: all of it must lower. A library may hold functions the program never calls.
-pub(crate) fn lower_package(
-    checked: &CheckedPackage,
-) -> Result<Vec<(String, String)>, CompileFailure> {
+/// A program as MLIR.
+pub(crate) struct LoweredProgram {
+    /// The text of every module, `(module name, text)` in checking order.
+    pub(crate) texts: Vec<(String, String)>,
+    /// The link names of everything the program calls across modules, and where it starts.
+    called: BTreeSet<String>,
+}
+
+pub(crate) fn lower_package(checked: &CheckedPackage) -> Result<LoweredProgram, CompileFailure> {
     let capsules = checked.capsules.iter().collect::<Vec<_>>();
     lower_capsules(&capsules, checked.graph.root)
 }
 
+/// Lower what the program calls, from its `#entry` on. Without an `#entry` every function of the
+/// root is a start, and without a root every function of every module is.
 pub(crate) fn lower_capsules(
     capsules: &[&typecheck::CheckedSourceModule],
     root: Option<usize>,
-) -> Result<Vec<(String, String)>, CompileFailure> {
+) -> Result<LoweredProgram, CompileFailure> {
     if root.is_some_and(|index| index >= capsules.len()) {
         return Err(CompileFailure::InvalidOptions(
             "the root module is outside the capsule inventory".to_owned(),
         ));
     }
-    let program = analysis::mono::Program::new(capsules.iter().copied());
-    let mut skipped = Vec::new();
-    let mut texts = Vec::with_capacity(capsules.len());
+    let mut called = BTreeSet::new();
     for (index, module) in capsules.iter().enumerate() {
-        let lowered = if root == Some(index) {
-            lower::lower_program(&program, module)
-        } else {
-            lower::lower_library(&program, module, &mut skipped)
-        };
-        let text = lowered.map_err(|error| CompileFailure::Lowering(error.to_string()))?;
-        texts.push((module.name().to_owned(), text));
-    }
-    for left_out in &skipped {
-        let called = format!("{}(", left_out.symbol);
-        if texts.iter().any(|(_, text)| text.contains(&called)) {
-            return Err(CompileFailure::Lowering(left_out.error.clone()));
+        if root.is_some_and(|root| root != index) {
+            continue;
         }
+        let functions = &module.checked().functions;
+        let entry = module.checked().entry.filter(|_| root.is_some());
+        let starts = match entry {
+            Some(entry) => &functions[entry as usize..=entry as usize],
+            None => &functions[..],
+        };
+        let starts = starts.iter().filter(|function| lower::is_lowered(function));
+        called.extend(starts.map(|function| lower::link_name(module.name(), function)));
     }
-    Ok(texts)
+    let program = analysis::mono::Program::new(capsules.iter().copied());
+    let mut texts = Vec::with_capacity(capsules.len());
+    // A module is called only by those after it, so all its callers are lowered before it is.
+    for module in capsules.iter().rev() {
+        let lowered = lower::lower_module(&program, module, &called)
+            .map_err(|error| CompileFailure::Lowering(error.to_string()))?;
+        called.extend(lowered.calls);
+        texts.push((module.name().to_owned(), lowered.text));
+    }
+    texts.reverse();
+    Ok(LoweredProgram { texts, called })
 }
 
-/// The object file of each code binding some module of `texts` calls, as `(module.name, bytes)`:
+/// The object file of each code binding `called` names, as `(module.name, bytes)`:
 /// the memory image of the value it worked out while compiling, which the linker is given as it
 /// is.
-fn code_objects(checked: &CheckedPackage, texts: &[(String, String)]) -> Vec<(String, Vec<u8>)> {
+fn code_objects(checked: &CheckedPackage, called: &BTreeSet<String>) -> Vec<(String, Vec<u8>)> {
     let mut objects = Vec::new();
     for module in &checked.capsules {
         for function in &module.checked().functions {
             let Some(code) = &function.code else {
                 continue;
             };
-            let name = format!("{}.{}", module.name(), function.name);
-            let called = format!("@\"{name}\"(");
-            if !texts.iter().any(|(_, text)| text.contains(&called)) {
+            if !called.contains(&lower::link_name(module.name(), function)) {
                 continue;
             }
+            let name = format!("{}.{}", module.name(), function.name);
             let unit = usize::from(code.unit);
             let bytes = code
                 .units
@@ -158,8 +170,8 @@ pub(crate) fn build_executable(
             "the root module has no `#entry` function to build".to_owned(),
         ));
     };
-    let texts = timings.run("lower", || lower_package(&checked))?;
-    let codes = code_objects(&checked, &texts);
+    let LoweredProgram { texts, called } = timings.run("lower", || lower_package(&checked))?;
+    let codes = code_objects(&checked, &called);
     drop(checked);
     let scratch = tempfile::tempdir().map_err(CompileFailure::ArtifactStorage)?;
     let mut objects = compile_objects(&texts, options, timings, |index, _| {
@@ -188,8 +200,8 @@ pub(crate) fn build_objects(
     options: &BuildOptions,
     timings: &mut CompilationTimings,
 ) -> Result<(), CompileFailure> {
-    let texts = timings.run("lower", || lower_package(&checked))?;
-    let codes = code_objects(&checked, &texts);
+    let LoweredProgram { texts, called } = timings.run("lower", || lower_package(&checked))?;
+    let codes = code_objects(&checked, &called);
     drop(checked);
     std::fs::create_dir_all(directory).map_err(CompileFailure::ArtifactStorage)?;
     compile_objects(&texts, options, timings, |_, name| {

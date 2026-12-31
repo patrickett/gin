@@ -416,15 +416,6 @@ g() in 0 to 9: f(2)
 ",
     ),
     (
-        "f() in 0 to 9: x
-x: #todo
-",
-        "bind it to a name with a type, as in `x Name: #todo`",
-        "f() in 0 to 9: x
-x in 0 to 9: #todo
-",
-    ),
-    (
         "bump(n mut in 0 to 20):
   when n < 20
     return

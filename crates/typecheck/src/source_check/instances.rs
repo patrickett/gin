@@ -235,7 +235,7 @@ fn prepay_function_types(function: &calls::Function, remaining: &mut u32) -> Res
 
 /// Rewrites a function from the numbering of the module that defined it to the importer's.
 /// `instances` maps type instances. `layouts`, when the function is being imported, maps the
-/// layout numbers a body names in `Construct` and in the arms of a `Match`: a body folded in
+/// layout numbers a body names in `Construct`, `VariantField` and the arms of a `Match`: a body folded in
 /// the importer compares those with the importer's own, so an unmapped number would select
 /// whichever variant happens to carry it there.
 pub(super) fn remap_function(
@@ -272,7 +272,9 @@ pub(super) fn remap_function(
             && body.expressions.iter().any(|expr| {
                 matches!(
                     expr.kind,
-                    CheckedSourceBodyKind::Construct { .. } | CheckedSourceBodyKind::Match { .. }
+                    CheckedSourceBodyKind::Construct { .. }
+                        | CheckedSourceBodyKind::VariantField { .. }
+                        | CheckedSourceBodyKind::Match { .. }
                 )
             });
         let names_instances = body.expressions.iter().any(|expr| {
@@ -292,7 +294,8 @@ pub(super) fn remap_function(
                     continue;
                 };
                 match &mut expr.kind {
-                    CheckedSourceBodyKind::Construct { schema, .. } => {
+                    CheckedSourceBodyKind::Construct { schema, .. }
+                    | CheckedSourceBodyKind::VariantField { schema, .. } => {
                         *schema = layouts[*schema as usize] as u32;
                     }
                     CheckedSourceBodyKind::Match { arms, .. } => {

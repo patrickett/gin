@@ -228,7 +228,7 @@ pub fn evaluate_value(
 /// [`evaluate_value`] with the call depth the caller allows. The budget is the caller's: one unit
 /// (a node evaluated, or a loop pass) and one depth, supplied per use. The checker's fold passes
 /// `FOLD_FUEL` and [`FOLD_DEPTH`]. The body runs on the program's one evaluator
-/// ([`crate::run`]); anything it stops on (memory it does not hold, a hole, a bound call, a twin
+/// ([`crate::run`]); anything it stops on (memory it does not hold, a bound call, a twin
 /// case) leaves the value unknown.
 pub fn evaluate_value_with(
     body: &CheckedSourceBody,
@@ -242,6 +242,21 @@ pub fn evaluate_value_with(
     }
     let value = from_value(run(body, arguments, resolver, fuel, depth_max).ok()?)?;
     within(body_result(body), &value).then_some(value)
+}
+
+/// The value `body`, which takes no arguments, gives, or what stopped its run, if anything did.
+pub(super) fn work_out(
+    body: &CheckedSourceBody,
+    resolver: &dyn BodyResolver,
+    fuel: &mut u64,
+) -> Result<Evaluated, Option<crate::run::Error>> {
+    if body_parameters(body) > 0 {
+        return Err(None);
+    }
+    let value = run(body, &[], resolver, fuel, FOLD_DEPTH).map_err(Some)?;
+    from_value(value)
+        .filter(|value| within(body_result(body), value))
+        .ok_or(None)
 }
 
 /// What stops the run of `body`, which takes no arguments, or `None` when it gives a value.

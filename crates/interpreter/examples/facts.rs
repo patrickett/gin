@@ -16,10 +16,7 @@ fn main() {
         }
         Ok(m) => {
             for n in &m.checked().notes {
-                println!("note {:?} {:?} facts:", n.kind, n.span);
-                for x in &n.facts {
-                    println!("  {x:?}");
-                }
+                println!("note {:?} {:?}", n.kind, n.span);
             }
         }
     }

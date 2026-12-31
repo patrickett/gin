@@ -578,7 +578,7 @@ impl<'a> Checker<'a> {
         }
         let written = arguments.map_or(0, |arguments| arguments.value.len());
         if site.types.is_none()
-            && let Some(omitted) = self.inference_plan(&interface, receiver, written)
+            && let Some(omitted) = self.inference_plan(&interface, receiver, written)?
         {
             return self.inferred_call_tasks(site, interface, omitted, visited, pending, values);
         }
@@ -591,151 +591,24 @@ impl<'a> Checker<'a> {
             mut types,
             expressions,
         } = self.call_arguments(&interface, site.types, receiver, arguments)?;
-        self.check_type_bounds(&interface.signature.type_bounds, &types)?;
-        self.check_numbers(&interface.signature.number_ranges, &types)?;
-        self.call_lengths(&interface.signature.lengths, &mut types)?;
-        let constraints = self.number_constraints(&interface.constraints, &types)?;
-        let passing: Vec<Passing> = interface
-            .parameters
-            .iter()
-            .zip(&interface.passing)
-            .filter(|(parameter, _)| matches!(parameter, Parameter::Value(_)))
-            .map(|(_, passing)| *passing)
-            .collect();
+        let constraints = self.settle_types(&interface, &mut types)?;
+        let passing = interface.value_passing();
         if visited {
             if values.len() < expressions.len() {
                 return Err(Flaw::unexplained(SourceCheckError::Malformed));
             }
-            let mut actual = values.split_off(values.len() - expressions.len());
+            let actual = values.split_off(values.len() - expressions.len());
             self.still_lent(&expressions, &passing, &actual)?;
             self.give_arguments(&expressions, &passing, &actual)?;
-            for (((argument, template), value), passing) in
-                expressions.iter().zip(&mut actual).zip(&passing)
-            {
-                let expected = self.substitute(*template, &types)?;
-                *value = self
-                    .argument_as(argument, *value, expected, *passing)
-                    .map_err(|error| {
-                        self.argument_misfit(error, function, argument, &expressions)
-                    })?;
-            }
-            // What is lent `mut` must be writable: a `ref` handle given as the argument is not.
-            for (value, passing) in actual.iter().zip(&passing) {
-                let shared = value
-                    .borrow
-                    .and_then(|handle| self.loan_of(handle))
-                    .is_some_and(|loan| !loan.exclusive);
-                if *passing == Passing::Mut && shared {
-                    let detail = "a `mut` parameter is given a `ref` borrow, which cannot be \
-                                  written through";
-                    return Err(self.explain(
-                        SourceCheckError::BorrowConflict,
-                        SourceCheckCode::NotMutable,
-                        detail.to_owned(),
-                        explain::Support::Fix(
-                            "borrow it as `mut`, or take `ref` in the function".to_owned(),
-                        ),
-                    ));
-                }
-            }
-            for constraint in &constraints {
-                self.constraints(std::slice::from_ref(constraint), &mut actual, false)
-                    .map_err(|error| {
-                        self.unmet_requirement(error, function, constraint, &expressions)
-                    })?;
-            }
-            let known = self.known_bound(interface.bound_query, &types);
-            let result = match known {
-                Some(exact) => exact.ty,
-                None => self.substitute(interface.signature.result, &types)?,
+            let call = Settled {
+                function,
+                interface: &interface,
+                expressions: &expressions,
+                passing: &passing,
+                types: &types,
+                constraints: &constraints,
             };
-            let written = types
-                .get(..interface.signature.type_parameters.len())
-                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
-            self.note_call(expression, written, result);
-            let value = match known {
-                Some(exact) => exact,
-                None => self.apply_call_outcomes(
-                    expression.span_id,
-                    &interface.summaries,
-                    &actual,
-                    &types,
-                )?,
-            };
-            // A member's transitions are worked out from the values before the call.
-            let mut transitions = Vec::new();
-            for (member, sets) in &interface.variant_effects {
-                let member = self.substitute(*member, &types)?;
-                for (path, expr) in sets {
-                    let expected = self.clause_value(expr, &actual)?;
-                    let expected = self.ensure_identity(expected)?;
-                    transitions.push((member, path, expected));
-                }
-            }
-            // What a `mut` borrow lent out may have changed: what the function says, else
-            // nothing is known of it.
-            self.apply_effects(
-                interface.effects.as_deref(),
-                &expressions,
-                &passing,
-                &actual,
-            )?;
-            let value = self.view_as(value, result)?;
-            // The place a transition names holds a fresh value now; where the member is matched
-            // it equals what the transition says.
-            let mut transition_claims = Vec::new();
-            for (member, path, expected) in transitions {
-                let place = expressions
-                    .get(path.parameter as usize)
-                    .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?
-                    .0;
-                let post = self.lent_value(place, &path.fields)?;
-                let claim = Constraint {
-                    left: 0,
-                    left_field: None,
-                    left_term: None,
-                    modulus: None,
-                    operator: BinaryOperator::Equal,
-                    right: Term::Slot(1),
-                };
-                transition_claims.push((member, vec![claim], vec![post, expected]));
-            }
-            if !transition_claims.is_empty() {
-                let seen = self.owner_view(value)?;
-                if let Some(owner) = seen.owner {
-                    self.proof.owners[owner].claims.extend(transition_claims);
-                }
-            }
-            // The claims of each variant the result may be are kept with the result and assumed
-            // where that variant is in play: in the arm that matches it (or a detached check of that
-            // arm), not here, so an arm that cannot be taken is not checked under them.
-            if !interface.variant_postconditions.is_empty() {
-                let mut claims = Vec::new();
-                for (member, post) in &interface.variant_postconditions {
-                    claims.push((
-                        self.substitute(*member, &types)?,
-                        post.clone(),
-                        actual.clone(),
-                    ));
-                }
-                let seen = self.owner_view(value)?;
-                if let Some(owner) = seen.owner {
-                    self.proof.owners[owner].claims.extend(claims);
-                }
-            }
-            // What the callee proved where it returned is a fact about this result.
-            if !interface.postconditions.is_empty() {
-                let mut slots = actual.clone();
-                slots.push(value);
-                if let Err(Flaw {
-                    kind: SourceCheckError::Budget,
-                    ..
-                }) = self.constraints(&interface.postconditions, &mut slots, true)
-                {
-                    return Err(Flaw::unexplained(SourceCheckError::Budget));
-                }
-            }
-            values.push(self.attach_result_loans(&interface, &expressions, &actual, value)?);
+            values.push(self.finish_call(expression, call, actual)?);
         } else {
             self.charge(expressions.len() + 1)?;
             self.check_call_borrows(&expressions, &passing)?;
@@ -754,6 +627,150 @@ impl<'a> Checker<'a> {
             }
         }
         Ok(())
+    }
+
+    /// What a call's type arguments must meet before it is made: their bounds, ranges and lengths.
+    /// Yields the callee's constraints for them.
+    pub(super) fn settle_types(
+        &mut self,
+        interface: &Function,
+        types: &mut Vec<SourceType>,
+    ) -> Result<Vec<Constraint>> {
+        self.check_type_bounds(&interface.signature.type_bounds, types)?;
+        self.check_numbers(&interface.signature.number_ranges, types)?;
+        self.call_lengths(&interface.signature.lengths, types)?;
+        self.number_constraints(&interface.constraints, types)
+    }
+
+    /// The value a call yields once its arguments are evaluated and its type arguments are known,
+    /// whether they were written or inferred.
+    pub(super) fn finish_call(
+        &mut self,
+        expression: &'a Expression,
+        call: Settled<'_, 'a>,
+        mut actual: Vec<Value>,
+    ) -> Result<Value> {
+        let Settled {
+            function,
+            interface,
+            expressions,
+            passing,
+            types,
+            constraints,
+        } = call;
+        for (((argument, template), value), passing) in
+            expressions.iter().zip(&mut actual).zip(passing)
+        {
+            let expected = self.substitute(*template, types)?;
+            *value = self
+                .argument_as(argument, *value, expected, *passing)
+                .map_err(|error| self.argument_misfit(error, function, argument, expressions))?;
+        }
+        // What is lent `mut` must be writable: a `ref` handle given as the argument is not.
+        for (value, passing) in actual.iter().zip(passing) {
+            let shared = value
+                .borrow
+                .and_then(|handle| self.loan_of(handle))
+                .is_some_and(|loan| !loan.exclusive);
+            if *passing == Passing::Mut && shared {
+                let detail = "a `mut` parameter is given a `ref` borrow, which cannot be \
+                              written through";
+                return Err(self.miswritten(
+                    SourceCheckError::BorrowConflict,
+                    SourceCheckCode::NotMutable,
+                    detail,
+                    "borrow it as `mut`, or take `ref` in the function",
+                ));
+            }
+        }
+        for constraint in constraints {
+            self.constraints(std::slice::from_ref(constraint), &mut actual, false)
+                .map_err(|error| {
+                    self.unmet_requirement(error, function, constraint, expressions)
+                })?;
+        }
+        let known = self.known_bound(interface.bound_query, types);
+        let result = match known {
+            Some(exact) => exact.ty,
+            None => self.substitute(interface.signature.result, types)?,
+        };
+        let written = types
+            .get(..interface.signature.type_parameters.len())
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
+        self.note_call(expression, written, result);
+        let value = match known {
+            Some(exact) => exact,
+            None => {
+                self.apply_call_outcomes(expression.span_id, &interface.summaries, &actual, types)?
+            }
+        };
+        // A member's transitions are worked out from the values before the call.
+        let mut transitions = Vec::new();
+        for (member, sets) in &interface.variant_effects {
+            let member = self.substitute(*member, types)?;
+            for (path, expr) in sets {
+                let expected = self.clause_value(expr, &actual)?;
+                let expected = self.ensure_identity(expected)?;
+                transitions.push((member, path, expected));
+            }
+        }
+        // What a `mut` borrow lent out may have changed: what the function says, else
+        // nothing is known of it.
+        self.apply_effects(interface.effects.as_deref(), expressions, passing, &actual)?;
+        let value = self.view_as(value, result)?;
+        // The place a transition names holds a fresh value now; where the member is matched
+        // it equals what the transition says.
+        let mut transition_claims = Vec::new();
+        for (member, path, expected) in transitions {
+            let place = expressions
+                .get(path.parameter as usize)
+                .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?
+                .0;
+            let post = self.lent_value(place, &path.fields)?;
+            let claim = Constraint {
+                left: 0,
+                left_field: None,
+                left_term: None,
+                modulus: None,
+                operator: BinaryOperator::Equal,
+                right: Term::Slot(1),
+            };
+            transition_claims.push((member, vec![claim], vec![post, expected]));
+        }
+        if !transition_claims.is_empty() {
+            let seen = self.owner_view(value)?;
+            if let Some(owner) = seen.owner {
+                self.proof.owners[owner].claims.extend(transition_claims);
+            }
+        }
+        // The claims of each variant the result may be are kept with the result and assumed
+        // where that variant is in play: in the arm that matches it (or a detached check of that
+        // arm), not here, so an arm that cannot be taken is not checked under them.
+        if !interface.variant_postconditions.is_empty() {
+            let mut claims = Vec::new();
+            for (member, post) in &interface.variant_postconditions {
+                claims.push((
+                    self.substitute(*member, types)?,
+                    post.clone(),
+                    actual.clone(),
+                ));
+            }
+            let seen = self.owner_view(value)?;
+            if let Some(owner) = seen.owner {
+                self.proof.owners[owner].claims.extend(claims);
+            }
+        }
+        // What the callee proved where it returned is a fact about this result.
+        if !interface.postconditions.is_empty() {
+            let mut slots = actual.clone();
+            slots.push(value);
+            if let Err(flaw) = self.constraints(&interface.postconditions, &mut slots, true)
+                && flaw == SourceCheckError::Budget
+            {
+                return Err(flaw);
+            }
+        }
+        self.attach_result_loans(interface, expressions, &actual, value)
     }
 
     /// A place a borrowing parameter is lent: a local or a field path of one, a part of an
@@ -1556,9 +1573,35 @@ impl<'a> Checker<'a> {
             function = self
                 .made_code(function, index)
                 .map_err(|error| self.failure(error, binding.span))?;
+        } else if binding.receiver.is_none() && constants::is_constant(binding.binding) {
+            function = self
+                .settled_constant(function)
+                .map_err(|error| self.failure(error, binding.span))?;
         }
         self.module.functions[index] = Some(Rc::new(function));
         Ok(())
+    }
+}
+
+/// A call whose type arguments are known, and what they make of the callee.
+pub(super) struct Settled<'c, 'a> {
+    pub(super) function: usize,
+    pub(super) interface: &'c Function,
+    pub(super) expressions: &'c [(&'a Expression, SourceType)],
+    pub(super) passing: &'c [Passing],
+    pub(super) types: &'c [SourceType],
+    pub(super) constraints: &'c [Constraint],
+}
+
+impl Function {
+    /// How each value parameter is passed.
+    pub(super) fn value_passing(&self) -> Vec<Passing> {
+        self.parameters
+            .iter()
+            .zip(&self.passing)
+            .filter(|(parameter, _)| matches!(parameter, Parameter::Value(_)))
+            .map(|(_, passing)| *passing)
+            .collect()
     }
 }
 
