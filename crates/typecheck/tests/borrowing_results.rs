@@ -402,3 +402,92 @@ fn a_ref_parameter_of_a_copyable_type_is_not_lent_to_a_mut_parameter() {
         rejects(text, SourceCheckError::BorrowConflict);
     }
 }
+
+const WINDOW: &str = "\
+#unrestricted
+Byte is in 0 to 255
+#unrestricted
+Window has
+    bytes ref [Byte; 8]
+";
+
+/// The method a caller reaches through a trait is unknown there: what its result borrows has to
+/// be in the trait's header, or the caller would let it outlive the array.
+#[test]
+fn a_provider_borrows_only_what_its_trait_says() {
+    let given = |header: &str, provided: &str, result: &str, value: &str| {
+        format!(
+            "{WINDOW}{header} has\n    give(self ref, bytes ref [Byte; 8]) {result}\n#unrestricted\nGiver has {provided}\n    tag Byte\n    give(self ref, bytes ref [Byte; 8]) {value}\nmain(): return\n"
+        )
+    };
+    let view = "Window: Window(bytes: bytes)";
+    accepts(&given("Gives", "Gives", "Window", view));
+    accepts(&given(
+        "Gives(out)",
+        "Gives(Byte)",
+        "out",
+        "Byte: bytes.[0]",
+    ));
+    rejects(
+        &given("Gives(out)", "Gives(Window)", "out", view),
+        SourceCheckError::BorrowEscape,
+    );
+    let several = ".Some(Window) or .None";
+    rejects(
+        &given(
+            "Gives",
+            "Gives",
+            several,
+            &format!("{several}: .Some(Window(bytes: bytes))"),
+        ),
+        SourceCheckError::BorrowEscape,
+    );
+    rejects(
+        &format!(
+            "{WINDOW}Again has\n    again(self ref) Self\n#unrestricted\nCopied has Again\n    bytes ref [Byte; 8]\n    again(self ref) Copied: Copied(bytes: self.bytes)\nmain(): return\n"
+        ),
+        SourceCheckError::BorrowEscape,
+    );
+}
+
+/// A trait's method has no body to say what it borrows, so every argument lent stays borrowed
+/// for as long as the view it returns, and a view inside a view holds the loan as well.
+#[test]
+fn a_view_keeps_its_loan_through_a_trait_and_inside_another_view() {
+    let through = |go: &str| {
+        format!(
+            "{WINDOW}Gives has\n    give(self ref, bytes ref [Byte; 8]) Window\n{go}main(): return\n"
+        )
+    };
+    accepts(&through(
+        "go(t has Gives, given ref t, bytes ref [Byte; 8]) Window: given.give(bytes)\n",
+    ));
+    rejects(
+        &through(
+            "go(t has Gives, given ref t) Window:\n    local [Byte; 8]: [7; 8]\n    given.give(local)\n",
+        ),
+        SourceCheckError::BorrowEscape,
+    );
+    let nested = |write: &str| {
+        format!(
+            "{WINDOW}#unrestricted\nOuter has\n    window Window\nwrap(bytes ref [Byte; 8]) Outer: Outer(window: Window(bytes: bytes))\ngo() Byte:\n    local [Byte; 8]: [7; 8]\n    outer: wrap(local)\n{write}    outer.window.bytes.[0]\nmain(): return\n"
+        )
+    };
+    accepts(&nested(""));
+    rejects(
+        &nested("    local.[0] :: 4\n"),
+        SourceCheckError::BorrowConflict,
+    );
+    // A record that also owns something holds its borrow all the same.
+    let mixed = |held: &str, made: &str| {
+        format!(
+            "{WINDOW}Token has\n    tag Byte\nMixed has\n    {held}\n    token Token\nwrap(bytes ref [Byte; 8]) Mixed: Mixed({made}, token: Token(tag: 1))\ngo() Mixed:\n    local [Byte; 8]: [7; 8]\n    wrap(local)\nmain(): return\n"
+        )
+    };
+    for (held, made) in [
+        ("bytes ref [Byte; 8]", "bytes: bytes"),
+        ("window Window", "window: Window(bytes: bytes)"),
+    ] {
+        rejects(&mixed(held, made), SourceCheckError::BorrowEscape);
+    }
+}

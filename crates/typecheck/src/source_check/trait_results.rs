@@ -4,7 +4,8 @@
 //! `SignedBigInt has Add(IntegerResult)` says the result of its `add` is `IntegerResult`. A
 //! method that leaves its result off takes that type; one that writes a result must write
 //! exactly it, or a range within the trait's range, so a caller reading the trait can rely on
-//! what the method returns.
+//! what the method returns. That holds for borrows too: a method borrows from its arguments only
+//! what the trait's own method is published to.
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -110,6 +111,67 @@ impl<'a> Checker<'a> {
             }
         }
         Ok(Some(result))
+    }
+
+    /// The bodiless methods `method` of `receiver` provides, one for each trait that declares it.
+    pub(super) fn promised_methods(
+        &mut self,
+        receiver: Option<usize>,
+        method: &str,
+    ) -> Result<Vec<usize>> {
+        let Some(receiver) = receiver else {
+            return Ok(Vec::new());
+        };
+        let provides = self.module.layouts[receiver].schema.provides.clone();
+        self.charge(provides.len())?;
+        let mut promised = Vec::new();
+        for name in provides {
+            promised.extend(self.searched_symbol(&format!("{name}.{method}"), true)?);
+        }
+        Ok(promised)
+    }
+
+    /// Holds the method to what its traits publish, which is all a caller through one knows:
+    /// its result borrows nothing they do not say, and it is given an address only where
+    /// they are.
+    pub(super) fn follow_traits(&mut self, method: &str) -> Result<()> {
+        for promised in self.promised_methods(self.proof.receiver_schema, method)? {
+            let promised = self.function_interface(promised)?;
+            self.charge_product(
+                self.proof.result_sources.len() + 1,
+                promised.result_sources.len() + 1,
+            )?;
+            let unsaid = self.proof.result_sources.iter().find(|source| {
+                !promised.result_sources.iter().any(|said| {
+                    said.argument == source.argument && (said.exclusive || !source.exclusive)
+                })
+            });
+            if let Some(source) = unsaid {
+                let detail = format!(
+                    "the result borrows from `{}`, which `{}` does not say",
+                    self.proof.names[source.argument].0, promised.signature.name
+                );
+                return Err(self.explain(SourceCheckError::BorrowEscape, SourceCheckCode::BorrowEscape, detail, explain::Support::Fix("return a value that borrows nothing, or name the type that borrows as the trait's result".to_owned())));
+            }
+            if self.proof.result_borrow.is_some()
+                && self.proof.result_borrow != promised.result_borrow
+            {
+                let detail = format!(
+                    "the result is a borrow, which `{}` does not say",
+                    promised.signature.name
+                );
+                return Err(self.explain(
+                    SourceCheckError::BorrowEscape,
+                    SourceCheckCode::BorrowEscape,
+                    detail,
+                    explain::Support::Fix("return the value itself".to_owned()),
+                ));
+            }
+            self.proof
+                .addressed
+                .retain(|at| promised.signature.addressed.contains(at));
+        }
+        Ok(())
     }
 }
 

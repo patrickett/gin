@@ -59,7 +59,7 @@ impl Facts<'_> {
         ) else {
             return Purity::NONE;
         };
-        if body.effects || !signature.mutated.is_empty() {
+        if body.effects || !signature.mutated.is_empty() || !signature.addressed.is_empty() {
             return Purity::NONE;
         }
         // A call back into a function being judged: memory is decided by the others, and a

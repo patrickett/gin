@@ -53,6 +53,38 @@ late(count mut Count, n in 0 to 9):
     when n < 5 return
     set(View(count: count))
     return
+
+seen(view mut View, count mut Count) Count: count
+
+Lends has
+    lend(self ref, count mut Count) View
+
+#unrestricted
+Lender has Lends
+    tag Count
+    lend(self ref, count mut Count) View: View(count: count)
+
+through(lender has Lends, given ref lender, count mut Count) View: given.lend(count)
+
+Adds has
+    add(self mut, count mut Count)
+
+Seer has Adds
+    count mut Count
+    add(self mut, count mut Count):
+        self.count :: 5
+        count :: 6
+        return
+
+adding(adder has Adds, given adder, count mut Count) adder:
+    kept: given
+    kept.add(count)
+    kept
+
+held(lender has Lends, given ref lender, count mut Count):
+    m: given.lend(count)
+    m.count :: 60
+    return
 ";
 
 fn build(package: &Path, program: &Path, source: &str) {
@@ -207,4 +239,36 @@ fn a_lent_element_is_written_where_it_is() {
             [60, 60],
         ),
     ]);
+}
+
+#[test]
+fn a_number_lent_through_a_trait_is_written_where_it_is() {
+    let start = "    x Count: 3\n    lender: Lender(tag: 1)\n";
+    check(&[
+        (
+            &format!("{start}    set(through(Lender, lender, x))\n    x"),
+            [50, 50],
+        ),
+        (
+            &format!("{start}    held(Lender, lender, x)\n    x"),
+            [60, 60],
+        ),
+    ]);
+}
+
+#[test]
+fn a_call_that_could_keep_a_number_but_only_reads_it_reads_it_again() {
+    check(&[(
+        "    x Count: 3\n    y Count: 4\n    m: View(count: y)\n    before: seen(m, x)\n    raise(x)\n    after: seen(m, x)\n    m is View(count)\n    before + after",
+        [53, 53],
+    )]);
+}
+
+#[test]
+fn a_provider_that_holds_a_number_is_lent_another_through_its_trait() {
+    let start = "    x Count: 3\n    y Count: 1\n    seer: adding(Seer, Seer(count: y), x)\n    seer is Seer(count)\n";
+    check(&[(
+        &format!("{start}    when y = 5 and x = 6 then 56 else 0"),
+        [56, 56],
+    )]);
 }

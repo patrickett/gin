@@ -261,6 +261,8 @@ pub(super) struct ProofState<'a> {
     pub(super) parameter_roles: Vec<calls::Parameter>,
     /// Parallel to `parameter_roles`.
     pub(super) parameter_passing: Vec<calls::Passing>,
+    /// `CheckedSourceFunction::addressed`, once the result is known.
+    pub(super) addressed: Vec<u32>,
     /// Names of parameters that only add a bound to a type parameter of the receiver's type:
     /// written like parameters, but no role and no argument.
     pub(super) added_bounds: Vec<&'a str>,
@@ -358,6 +360,7 @@ impl ProofState<'_> {
         self.lengths_open = false;
         self.parameter_roles.clear();
         self.parameter_passing.clear();
+        self.addressed.clear();
         self.added_bounds.clear();
         self.owners.clear();
         self.loaned = false;

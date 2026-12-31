@@ -438,7 +438,7 @@ impl<'a> Checker<'a> {
                         ));
                     }
                     open.push(index);
-                    let (strong, _) = self.function_edges(bindings[index].binding, index)?;
+                    let (strong, _) = self.function_edges(&bindings[index], index)?;
                     stack.push((index, Some(Vec::new())));
                     for callee in strong.into_iter().rev() {
                         if callee < bindings.len() && callee != index {

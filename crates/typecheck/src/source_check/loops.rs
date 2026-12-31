@@ -1174,7 +1174,7 @@ impl<'a> Checker<'a> {
                             .functions
                             .get(*index)
                             .and_then(|function| function.as_ref())
-                            .is_some_and(|function| !function.signature.mutated.is_empty())
+                            .is_some_and(|function| function.passing.contains(&calls::Passing::Mut))
                 });
                 if lends {
                     scan.modified

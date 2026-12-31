@@ -2416,15 +2416,7 @@ impl<'a> Checker<'a> {
             self.recorded_decline = None;
         }
         let mut function = function.expect("at least one verified world");
-        if let Some(recorded) = self.body.take() {
-            function.body = Some(std::sync::Arc::new(recorded.body));
-            let signature = &mut function.signature;
-            signature.addressed = recorded.addressed.into_iter().collect();
-            for &parameter in &signature.addressed {
-                signature.mutated.retain(|mutated| *mutated != parameter);
-                signature.parameters[parameter as usize] = address_type();
-            }
-        }
+        function.body = self.body.take().map(std::sync::Arc::new);
         function.decline = self.recorded_decline.take();
         function.folds = std::mem::take(&mut self.recorded_folds);
         Ok(function)

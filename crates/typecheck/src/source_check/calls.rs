@@ -241,7 +241,7 @@ impl<'a> Checker<'a> {
                     units: Vec::new(),
                 }
             });
-        let signature = CheckedSourceFunction {
+        let mut signature = CheckedSourceFunction {
             provided_by: None,
             code,
             infix: self.proof.infix,
@@ -257,7 +257,7 @@ impl<'a> Checker<'a> {
                 .filter(|(_, (_, passing))| **passing == Passing::Mut)
                 .map(|(index, _)| index as u32)
                 .collect(),
-            addressed: Vec::new(),
+            addressed: std::mem::take(&mut self.proof.addressed),
             type_parameters: self.checked_type_parameters()?,
             type_bounds: self.checked_type_bounds(),
             lengths: self.result_lengths(result)?,
@@ -284,6 +284,10 @@ impl<'a> Checker<'a> {
                 detail,
                 explain::Support::Fix("lend it an array".to_owned()),
             ));
+        }
+        for &parameter in &signature.addressed {
+            signature.mutated.retain(|mutated| *mutated != parameter);
+            signature.parameters[parameter as usize] = address_type();
         }
         let summary = self
             .proof
@@ -1069,7 +1073,7 @@ impl<'a> Checker<'a> {
         self.module.weak_edges.clear();
         for (index, declaration) in bindings.iter().enumerate() {
             let (strong, weak) = self
-                .function_edges(declaration.binding, index)
+                .function_edges(declaration, index)
                 .map_err(|error| self.failure(error, declaration.span))?;
             graph.push(strong);
             self.module.weak_edges.push(weak);
@@ -1082,9 +1086,10 @@ impl<'a> Checker<'a> {
     /// that never blocks, since a false cycle between providers must not deadlock.
     pub(super) fn function_edges(
         &mut self,
-        binding: &'a Binding,
+        declaration: &FunctionDeclaration<'a>,
         own: usize,
     ) -> Result<(Vec<usize>, Vec<usize>)> {
+        let binding = declaration.binding;
         // A trait's bodiless method calls nothing: it is only a signature.
         if binding.value.is_none() {
             return Ok((Vec::new(), Vec::new()));
@@ -1111,7 +1116,8 @@ impl<'a> Checker<'a> {
         // type or a constructor. `x.m` on one of them is `T.m`, known exactly.
         let typed = self.typed_names(binding, &body.expression);
         let mut pending = vec![(&body.expression, scope)];
-        let mut edges = Vec::new();
+        // What a trait says of a method is settled before a type that provides it.
+        let mut edges = self.promised_methods(declaration.receiver, &binding.name.value)?;
         let mut weak = Vec::new();
         while let Some((expression, scope)) = pending.pop() {
             self.charge(1)?;

@@ -469,9 +469,9 @@ pub struct CheckedSourceFunction {
     /// holds when the function returns, after its result, in this order; a call gives
     /// each back to the place it was lent from.
     pub mutated: Vec<u32>,
-    /// The parameters declared `mut` whose place outlives the call, in what it gives back or in
-    /// another argument: each is passed as the address of the place, typed so in `parameters`,
-    /// and is not in `mutated`.
+    /// The parameters declared `mut` whose place, by the header, may outlive the call in what it
+    /// gives back: each is passed as the address of the place, typed so in `parameters`, and is
+    /// not in `mutated`.
     pub addressed: Vec<u32>,
     pub type_parameters: Vec<String>,
     /// Beside each type parameter, the trait an argument must provide; empty when none has one.
@@ -662,7 +662,7 @@ struct Checker<'a> {
     /// While a case written with its dot is resolved: a bare case name is refused.
     dotted_use: bool,
     /// The body recorded for the function being checked; `None` until recorded.
-    body: Option<body::RecordedBody>,
+    body: Option<CheckedSourceBody>,
     /// A domain conversion happened in the body being checked; its recording would not
     /// show it, so no body is recorded.
     conversions_checked: u32,
@@ -688,7 +688,7 @@ struct Checker<'a> {
     /// run: only what no world ran is reported as never running.
     reached: Vec<SpanId>,
     unreached: Vec<(SpanId, diagnostic::Explanation)>,
-    unmatched_recording: Option<(body::RecordedBody, u32, skipped_arms::Recorded)>,
+    unmatched_recording: Option<(CheckedSourceBody, u32, skipped_arms::Recorded)>,
     /// The branches proved never to run, whose conversions only the recording holds.
     skipped_arms: skipped_arms::SkippedArms,
     /// What every world of the function settled at each call and construction; nothing where two
@@ -1260,6 +1260,8 @@ impl<'a> Checker<'a> {
         } else {
             result
         };
+        self.proof.addressed = self.addressed_parameters(typed);
+        self.follow_traits(&binding.name.value)?;
         let recorded = self.record_body(binding, parameter_count, typed);
         let untaken = self.untaken_numbers.len() as u32;
         let converted = self.conversions_recorded == self.conversions_checked
@@ -1364,6 +1366,7 @@ impl<'a> Checker<'a> {
         result: Option<SourceType>,
     ) -> Result<(Vec<SourceType>, SourceType)> {
         let result = result.ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
+        self.proof.addressed = self.addressed_parameters(Some(result));
         let inputs: Vec<Value> = self.proof.names.iter().map(|(_, value)| *value).collect();
         self.charge(inputs.len())?;
         for value in inputs {

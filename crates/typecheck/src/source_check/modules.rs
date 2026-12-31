@@ -360,7 +360,7 @@ impl<'a> Checker<'a> {
     }
 
     /// `name` by binary search of the sorted table: what the index leaves undecided.
-    fn searched_symbol(&mut self, name: &str, function: bool) -> Result<Option<usize>> {
+    pub(super) fn searched_symbol(&mut self, name: &str, function: bool) -> Result<Option<usize>> {
         let count = if function {
             self.module.function_names.len()
         } else {

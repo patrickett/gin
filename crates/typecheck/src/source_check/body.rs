@@ -942,6 +942,15 @@ fn is_integer_range(annotation: &Spanned<Annotation>) -> bool {
 const RECORD_UNROLL_MAX: u32 = 64;
 const RECORD_NODES_MAX: usize = 1 << 16;
 
+/// How deep the types in a type are looked into: a layout nests no deeper.
+const PARTS_DEPTH_MAX: usize = 32;
+
+/// Something a value of a type is made of.
+enum Piece<'t> {
+    Type(SourceType),
+    Field(&'t CheckedSourceField),
+}
+
 /// Recursion bound for the recording walk. The source was already accepted, but a
 /// deeply nested group must not turn a fail-closed recorder into a stack overflow.
 const RECORD_DEPTH_MAX: usize = 256;
@@ -978,7 +987,10 @@ pub(super) struct Recording<'a> {
     /// The locals declared a borrow of a local or a field path of one, by name and the node
     /// they were bound to: each is that place, read where it is and written there.
     pub aliases: Vec<(&'a str, u32, &'a Expression)>,
-    pub lent_places: Lent,
+    /// The locals that a field declared `mut` is lent: each is kept in memory from where it is
+    /// bound, so that the field holds its address. A recording that finds more is made again
+    /// with them.
+    pub cells: BTreeSet<String>,
     /// The first construct that could not be placed.
     pub decline: Option<BodyDecline>,
     /// The statement being recorded, for a decline no expression explains.
@@ -989,25 +1001,9 @@ pub(super) struct Recording<'a> {
     pub plans: std::collections::HashMap<(SpanId, usize), ChoicePlan>,
 }
 
-/// What a body lends the place of. A recording that finds more is made again with it.
-#[derive(Default, Clone, PartialEq, Eq)]
-pub(super) struct Lent {
-    /// The locals that a field declared `mut` is lent: each is kept in memory from where it is
-    /// bound, so that the field holds its address.
-    pub cells: BTreeSet<String>,
-    /// The `mut` parameters, by position, that the body hands on the place of.
-    pub addressed: BTreeSet<u32>,
-}
-
-/// A body, with the parameters it takes the address of.
-pub(super) struct RecordedBody {
-    pub body: CheckedSourceBody,
-    pub addressed: BTreeSet<u32>,
-}
-
 /// What came of recording a body: the body, or why there is none.
 pub(super) struct Recorded {
-    pub body: Option<RecordedBody>,
+    pub body: Option<CheckedSourceBody>,
     pub decline: Option<BodyDecline>,
     pub at: Option<SpanId>,
     pub folds: Vec<CheckedSourceCallee>,
@@ -1023,21 +1019,20 @@ impl<'a> Checker<'a> {
         result: Option<SourceType>,
     ) -> Recorded {
         let conversions = self.conversion_mark();
-        let mut lent = Lent::default();
+        let mut cells = BTreeSet::new();
         loop {
-            let body = self.record_body_exits(binding, parameter_count, result, &lent);
+            let body = self.record_body_exits(binding, parameter_count, result, &cells);
             let done = std::mem::take(&mut self.recording);
-            if body.is_some() || done.lent_places == lent {
-                let addressed = done.lent_places.addressed;
+            if body.is_some() || done.cells == cells {
                 return Recorded {
-                    body: body.map(|body| RecordedBody { body, addressed }),
+                    body,
                     decline: done.decline,
                     at: done.at,
                     folds: done.folds,
                 };
             }
             // The place of a local is lent: it has one from where the local is bound.
-            lent = done.lent_places;
+            cells = done.cells;
             self.rewind_conversions(conversions);
         }
     }
@@ -1047,12 +1042,12 @@ impl<'a> Checker<'a> {
         binding: &'a Binding,
         parameter_count: usize,
         result: Option<SourceType>,
-        lent: &Lent,
+        cells: &BTreeSet<String>,
     ) -> Option<CheckedSourceBody> {
         let conversions = self.conversion_mark();
         self.recording = Recording {
             result,
-            lent_places: lent.clone(),
+            cells: cells.clone(),
             ..Recording::default()
         };
         let first = self.record_body_once(binding, parameter_count);
@@ -1065,7 +1060,7 @@ impl<'a> Checker<'a> {
         self.recording = Recording {
             result,
             bundle: true,
-            lent_places: before.lent_places,
+            cells: before.cells,
             ..Recording::default()
         };
         let second = self.record_body_once(binding, parameter_count);
@@ -1143,7 +1138,7 @@ impl<'a> Checker<'a> {
                 ty,
                 CheckedSourceBodyKind::Parameter { index: at as u32 },
             );
-            if self.recording.lent_places.addressed.contains(&(at as u32)) {
+            if self.proof.addressed.contains(&(at as u32)) {
                 let span = binding.name.span_id;
                 expressions[node as usize].ty = self.slice_type(ty).ok()?;
                 let index = push_integer(&mut expressions, span, I256::ZERO);
@@ -1927,7 +1922,9 @@ impl<'a> Checker<'a> {
         {
             let ty = arena[node as usize].ty;
             let (root, _) = self.aliased_place(place, scope)?;
-            self.outliving_parameter(root)?;
+            if !self.is_addressed(root) {
+                return None;
+            }
             return self.lent_field(written, node, ty, arena, scope);
         }
         let CheckedSourceBodyKind::ElementBorrow { pointer, index } = arena[node as usize].kind
@@ -1974,7 +1971,7 @@ impl<'a> Checker<'a> {
             _ => self.aliased_place(named_place(written)?, scope)?,
         };
         let placed = root.is_empty()
-            || self.outliving_parameter(root).is_some()
+            || self.is_addressed(root)
             || scope
                 .iter()
                 .rev()
@@ -7610,9 +7607,7 @@ impl<'a> Checker<'a> {
         arena: &mut Vec<CheckedSourceBodyExpr>,
     ) -> Option<u32> {
         let CheckedSourceBodyExpr { span, ty, .. } = arena[node as usize];
-        if !self.recording.lent_places.cells.contains(name)
-            || matches!(ty, SourceType::Array { .. })
-        {
+        if !self.recording.cells.contains(name) || matches!(ty, SourceType::Array { .. }) {
             return Some(node);
         }
         self.recording.effects = true;
@@ -7665,14 +7660,7 @@ impl<'a> Checker<'a> {
             None => (local, &path[..]),
         };
         let Some((kind, whole)) = address(place, arena) else {
-            match self.outliving_parameter(root) {
-                Some(parameter) => {
-                    self.recording.lent_places.addressed.insert(parameter);
-                }
-                None => {
-                    self.recording.lent_places.cells.insert(root.to_owned());
-                }
-            }
+            self.recording.cells.insert(root.to_owned());
             return None;
         };
         let (offset, ty) = self.field_offset(whole, path)?;
@@ -7705,38 +7693,71 @@ impl<'a> Checker<'a> {
 
     /// Whether `name` is a `mut` parameter given as the address of its place.
     fn is_addressed(&self, name: &str) -> bool {
-        self.outliving_parameter(name)
-            .is_some_and(|parameter| self.recording.lent_places.addressed.contains(&parameter))
+        self.proof
+            .names
+            .position(name)
+            .is_some_and(|at| self.proof.addressed.contains(&(at as u32)))
     }
 
-    /// The position of the `mut` parameter `name`, when its place may be held once the function
-    /// returns: by the result, or by what another `mut` parameter holds.
-    fn outliving_parameter(&self, name: &str) -> Option<u32> {
-        let passing = self
-            .proof
-            .parameter_passing
+    /// The `mut` parameters whose place the result may hold once the function returns; nothing
+    /// else outlives the call with one (`store_guard`). Read from the header alone, so a caller
+    /// knows how to pass each without the body.
+    pub(super) fn addressed_parameters(&self, result: Option<SourceType>) -> Vec<u32> {
+        let given_back = result.is_some_and(|result| {
+            let element = !matches!(result, SourceType::Array { .. });
+            (self.proof.result_borrow.is_some() && element) || self.keeps_address(result)
+        });
+        if !given_back {
+            return Vec::new();
+        }
+        self.proof
+            .parameter_roles
             .iter()
-            .zip(&self.proof.parameter_roles)
-            .filter(|(_, role)| matches!(role, calls::Parameter::Value(_)))
-            .map(|(passing, _)| *passing);
-        let lent: Vec<_> = passing
-            .zip(self.proof.names.iter())
-            .enumerate()
-            .filter(|(_, (passing, _))| *passing == calls::Passing::Mut)
-            .map(|(at, (_, (name, value)))| (at as u32, *name, value.ty))
-            .collect();
-        let (at, ..) = *lent.iter().find(|(_, other, _)| *other == name)?;
-        let holders = lent.iter().map(|(.., ty)| *ty).chain(self.recording.result);
-        let result = self.proof.result_borrow.is_some();
-        (result || holders.into_iter().any(|ty| self.keeps_address(ty, 0))).then_some(at)
+            .zip(&self.proof.parameter_passing)
+            .filter_map(|(role, passing)| match role {
+                calls::Parameter::Value(ty) => Some((*ty, *passing)),
+                calls::Parameter::Type => None,
+            })
+            .zip(0..)
+            .filter(|((ty, passing), _)| *passing == calls::Passing::Mut && !self.keeps_array(*ty))
+            .map(|(_, at)| at)
+            .collect()
     }
 
     /// Whether a value of type `ty` may hold the address of a place lent `mut` to a field.
-    fn keeps_address(&self, ty: SourceType, depth: usize) -> bool {
-        if depth > 16 {
+    fn keeps_address(&self, ty: SourceType) -> bool {
+        self.any_part(ty, 0, &|part| match part {
+            Piece::Field(field) => field.holds_address(),
+            Piece::Type(_) => false,
+        })
+    }
+
+    /// Whether a value of type `ty` may hold a borrow of any kind.
+    pub(super) fn may_borrow(&self, ty: SourceType) -> bool {
+        self.any_part(
+            ty,
+            0,
+            &|part| matches!(part, Piece::Field(field) if field.borrow.is_some()),
+        )
+    }
+
+    /// Whether a value of type `ty` has an array in it. The array is its own address, and what
+    /// has one in it has no layout in memory to be lent by.
+    fn keeps_array(&self, ty: SourceType) -> bool {
+        self.any_part(ty, 0, &|part| {
+            matches!(part, Piece::Type(SourceType::Array { .. }))
+        })
+    }
+
+    /// Whether `found` holds of `ty`, or of a field or a type anywhere in it.
+    fn any_part(&self, ty: SourceType, depth: usize, found: &impl Fn(Piece) -> bool) -> bool {
+        if depth > PARTS_DEPTH_MAX {
+            return false;
+        }
+        if found(Piece::Type(ty)) {
             return true;
         }
-        let deeper = |ty: SourceType| self.keeps_address(ty, depth + 1);
+        let deeper = |ty: SourceType| self.any_part(ty, depth + 1, found);
         let (SourceType::Aggregate { id }
         | SourceType::Sum { id }
         | SourceType::Array { id }
@@ -7744,9 +7765,7 @@ impl<'a> Checker<'a> {
         else {
             return false;
         };
-        let Some(instance) = self.module.instances.get(id as usize) else {
-            return true;
-        };
+        let instance = &self.module.instances[id as usize];
         if instance.arguments.iter().copied().any(deeper) {
             return true;
         }
@@ -7757,7 +7776,7 @@ impl<'a> Checker<'a> {
         schema
             .fields
             .iter()
-            .any(|field| field.holds_address() || deeper(field.ty))
+            .any(|field| found(Piece::Field(field)) || deeper(field.stored()))
             || schema.variants.iter().copied().any(deeper)
     }
 
@@ -8690,7 +8709,7 @@ impl<'a> Checker<'a> {
         if let Some(position) = scope.position(name) {
             // A borrowed element local keeps its place, not a snapshot. Reload on every
             // read, including after calls or writes through that borrow.
-            let owned = self.recording.lent_places.cells.contains(name) || self.is_addressed(name);
+            let owned = self.recording.cells.contains(name) || self.is_addressed(name);
             let node = reload_place(scope[position].1, span, arena);
             if owned {
                 read_place(node, arena);

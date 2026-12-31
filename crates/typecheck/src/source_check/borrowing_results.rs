@@ -748,12 +748,17 @@ impl<'a> Checker<'a> {
             return Ok(result);
         }
         self.proof.loaned = true;
-        Ok(self.give_loans(result, &loans, interface.result_borrow.is_some()))
+        self.give_loans(result, &loans, interface.result_borrow.is_some())
     }
 
     /// Hand `loans` to `result`: a borrowing result holds the first and keeps the rest tied to
     /// it; a view holds them in its borrow fields.
-    fn give_loans(&mut self, mut result: Value, loans: &[LoanRef], borrowed: bool) -> Value {
+    fn give_loans(
+        &mut self,
+        mut result: Value,
+        loans: &[LoanRef],
+        borrowed: bool,
+    ) -> Result<Value> {
         let head = loans[0];
         for loan in loans {
             if let Some(loan) = self
@@ -778,26 +783,39 @@ impl<'a> Checker<'a> {
         }
         if borrowed {
             result.borrow = Some(head);
-            return result;
+            return Ok(result);
         }
-        if let SourceType::Aggregate { id } = result.ty
-            && let Some(owner) = result.owner
-        {
+        self.lend_fields(result, head)?;
+        Ok(result)
+    }
+
+    /// Every borrow a record holds, its own or that of a record inside it, is `head`. The fields
+    /// of a result no body made (a trait's method, machine code) are first made here.
+    fn lend_fields(&mut self, record: Value, head: LoanRef) -> Result<()> {
+        let mut pending = vec![record];
+        while let Some(record) = pending.pop() {
+            let record = self.owner_view(record)?;
+            let (SourceType::Aggregate { id }, Some(owner)) = (record.ty, record.owner) else {
+                continue;
+            };
+            if !self.may_borrow(record.ty) {
+                continue;
+            }
+            self.materialize_children(record)?;
             let schema = self.module.instances[id as usize].schema();
-            let fields: Vec<Option<BorrowKind>> = self.module.layouts[schema]
-                .schema
-                .fields
-                .iter()
-                .map(|field| field.borrow)
-                .collect();
-            for (index, kind) in fields.into_iter().enumerate() {
-                if kind.is_some()
-                    && let Some(child) = self.proof.owners[owner].children.get_mut(index)
+            let count = self.proof.owners[owner].children.len();
+            self.charge(count)?;
+            for index in 0..count {
+                if self.module.layouts[schema].schema.fields[index]
+                    .borrow
+                    .is_some()
                 {
-                    child.borrow = Some(head);
+                    self.proof.owners[owner].children[index].borrow = Some(head);
+                } else {
+                    pending.push(self.proof.owners[owner].children[index]);
                 }
             }
         }
-        result
+        Ok(())
     }
 }

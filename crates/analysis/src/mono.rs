@@ -872,10 +872,28 @@ impl<'a> World<'a> {
                         });
                     };
                     let signature = &provider.0.checked().functions[provider.1 as usize];
-                    if !signature.addressed.is_empty() {
+                    let array =
+                        |ty: Option<&SourceType>| matches!(ty, Some(SourceType::Array { .. }));
+                    let addressed = |at: u32| {
+                        array(
+                            operands
+                                .get(at as usize)
+                                .map(|&operand| &rewritten.expressions[operand as usize].ty),
+                        )
+                    };
+                    assert!(
+                        signature.addressed.iter().all(|&at| addressed(at)),
+                        "a provider is given an address only where its trait's header says so"
+                    );
+                    // The trait cannot tell that its provider has an array inside.
+                    let placeless = signature
+                        .mutated
+                        .iter()
+                        .any(|&at| addressed(at) && !array(signature.parameters.get(at as usize)));
+                    if placeless {
                         return Err(MonoError::Unsupported {
                             what: format!(
-                                "calling `{}` through its trait, since it hands on the place of a number or record it is lent",
+                                "calling `{}` through its trait, since the trait lends it a place by address, and a record with an array inside has none",
                                 signature.name
                             ),
                             chain: chain(),

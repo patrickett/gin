@@ -468,8 +468,25 @@ impl<'a> Checker<'a> {
         if templates.len() != ids.len() {
             return None;
         }
-        for (id, template) in ids.iter_mut().zip(templates) {
+        let mut places: Vec<Option<&'a Expression>> = Vec::new();
+        if is_value {
+            places.push(Some(base));
+        }
+        for (position, argument) in arguments.iter().enumerate() {
+            if matches!(written.get(position + skip), Some(calls::Parameter::Type)) {
+                continue;
+            }
+            places.push(match &argument.value {
+                Argument::Positional(value) => Some(value),
+                _ => None,
+            });
+        }
+        for (at, (id, template)) in ids.iter_mut().zip(templates).enumerate() {
             let expected = self.peek_substitute(template, &info.types)?;
+            if interface.signature.addressed.contains(&(at as u32)) {
+                *id = self.lent_field(places[at]?, *id, expected, arena, scope)?;
+                continue;
+            }
             *id = self.coerce(*id, expected, expression.span_id, arena)?;
         }
         let kind = CheckedSourceBodyKind::BoundCall {
@@ -481,19 +498,6 @@ impl<'a> Checker<'a> {
         let call = push(arena, expression.span_id, info.result, kind);
         if !mutated.is_empty() {
             // The places lent `mut` now hold what the call handed back, as for any call.
-            let mut places: Vec<Option<&'a Expression>> = Vec::new();
-            if is_value {
-                places.push(Some(base));
-            }
-            for (position, argument) in arguments.iter().enumerate() {
-                if matches!(written.get(position + skip), Some(calls::Parameter::Type)) {
-                    continue;
-                }
-                places.push(match &argument.value {
-                    Argument::Positional(value) => Some(value),
-                    _ => None,
-                });
-            }
             let mut tys = Vec::new();
             for &parameter in mutated {
                 let template = *interface.signature.parameters.get(parameter as usize)?;
