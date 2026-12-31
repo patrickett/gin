@@ -782,12 +782,12 @@ pub(super) fn takes_self(method: &Binding) -> bool {
         .as_ref()
         .and_then(|parameters| parameters.value.first())
         .is_some_and(|first| {
-            first.value.name.value == "self" && receiver_annotation(&first.value.annotation)
+            first.value.name.value == "self" && receiver_annotation(first.value.annotation.as_ref())
         })
 }
 
 /// A receiver writes no type: bare `self`, or `self and claim` (refinements with no base).
-pub(super) fn receiver_annotation(annotation: &Option<Spanned<Annotation>>) -> bool {
+pub(super) fn receiver_annotation(annotation: Option<&Spanned<Annotation>>) -> bool {
     match annotation {
         None => true,
         Some(annotation) => matches!(&annotation.value, Annotation::Refined { base: None, .. }),

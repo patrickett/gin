@@ -81,7 +81,9 @@ macro_rules! walk {
                 body,
             } = declaration;
             self.leaf_name(name);
-            self.parameters(parameters);
+            if let Some(parameters) = parameters {
+                self.parameter_list(&$($m)? parameters.value);
+            }
             match &$($m)? body.value {
                 TypeBody::Is(root) => self.expression(root),
                 TypeBody::Domain(domain) => self.domain(&$($m)? domain.value),
@@ -131,7 +133,9 @@ macro_rules! walk {
             if let Some(name) = result_binder {
                 self.leaf_name(name);
             }
-            self.parameters(parameters);
+            if let Some(parameters) = parameters {
+                self.parameter_list(&$($m)? parameters.value);
+            }
             if let Some(annotation) = annotation {
                 self.annotation(&$($m)? annotation.value);
             }
@@ -166,12 +170,6 @@ macro_rules! walk {
                 self.expression(expression);
             }
             self.leave(outer);
-        }
-
-        fn parameters(&mut self, parameters: &'a $($m)? Option<Spanned<Vec<Spanned<Parameter>>>>) {
-            if let Some(parameters) = parameters {
-                self.parameter_list(&$($m)? parameters.value);
-            }
         }
 
         fn parameter_list(&mut self, parameters: &'a $($m)? [Spanned<Parameter>]) {

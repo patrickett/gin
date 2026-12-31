@@ -10,6 +10,14 @@ use std::{
     time::Duration,
 };
 
+const DIRECTIVES: &str = "\
+one of check-pass (the default), compile-fail or run-pass
+run-pass also takes exit-code=<0..255> and stdout=\"<text>\"
+snapshot=mlir           also snapshot the checked bodies and MLIR of a passing fixture
+only-target=<triple>    skip the fixture on other hosts
+revisions=<a>,<b>       run once per name; `--@[a]` starts the lines only `a` sees
+Expect an error with `--~ ERROR <code>` at the end of its line, or alone on the next line.";
+
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/ui");
 const MAX_FIXTURES: usize = 256;
 const PROCESS_OUTPUT_LIMIT: u64 = 16 * 1024 * 1024;
@@ -277,7 +285,7 @@ fn compare_snapshots(snapshots: &[(PathBuf, String)]) {
         assert_eq!(
             &saved,
             rendered,
-            "snapshot differs: {}",
+            "snapshot differs: {}; review it, then set GIN_BLESS=1",
             destination.display()
         );
     }
@@ -686,7 +694,7 @@ fn parse_directives(source: &str) -> Result<Directives, String> {
                 }
             } else {
                 return Err(format!(
-                    "line {}: unknown UI directive {token:?}",
+                    "line {}: unknown UI directive {token:?}; `-- ui:` takes\n{DIRECTIVES}",
                     index + 1
                 ));
             }
@@ -990,7 +998,19 @@ mod tests {
 
     #[test]
     fn unknown_directives_and_bad_revisions_fail_parsing() {
-        assert!(parse_directives("// ui: check-pass typo\n").is_err());
+        let error = parse_directives("// ui: check-pass typo\n").unwrap_err();
+        for directive in [
+            "check-pass",
+            "compile-fail",
+            "run-pass",
+            "exit-code=",
+            "stdout=",
+            "snapshot=mlir",
+            "only-target=",
+            "revisions=",
+        ] {
+            assert!(error.contains(directive), "{directive} is not explained");
+        }
         assert!(parse_directives("// ui: revisions=ok,bad-name!\n").is_err());
         assert!(
             validate_revision_gates(

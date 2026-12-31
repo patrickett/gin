@@ -1,0 +1,18 @@
+[package]
+name = "repository"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "What this repository promises about itself, as tests"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+ast = { workspace = true }
+ginterpreter = { path = "../../tools/ginterpreter" }
+parser = { workspace = true }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+serde_json = { workspace = true }
+syn = { version = "2", features = ["full", "visit"] }
+tempfile = "3"

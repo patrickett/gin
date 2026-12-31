@@ -399,10 +399,6 @@ fn item_key(node: &Node) -> Result<ItemKey, ArtifactError> {
     Ok((ModuleId::from_node(&fields[0])?, string(&fields[1])?))
 }
 
-// ---------------------------------------------------------------------------------------------
-// Writer
-// ---------------------------------------------------------------------------------------------
-
 /// The types of one layer: type applications are numbered in the order first met.
 struct Table<'m> {
     module: &'m CheckedSourceModule,
@@ -1579,10 +1575,6 @@ pub fn dump_artifact(bytes: &[u8]) -> Result<String, ArtifactError> {
         artifact_tag_name(tag)
     }))
 }
-
-// ---------------------------------------------------------------------------------------------
-// Reader
-// ---------------------------------------------------------------------------------------------
 
 /// Reads artifacts into capsules. Equal module identities give equal nominal origins across
 /// every capsule one reader makes, and different identities (another package, version or

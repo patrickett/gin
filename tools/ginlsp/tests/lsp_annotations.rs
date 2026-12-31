@@ -710,9 +710,8 @@ fn answer(root: &Path, own: &str, kind: Kind, observed: &Observed) -> String {
     }
 }
 
-fn gap_suffix(gap: &Option<String>) -> String {
-    gap.as_ref()
-        .map_or_else(String::new, |reason| format!(" !gap {reason}"))
+fn gap_suffix(gap: Option<&str>) -> String {
+    gap.map_or_else(String::new, |reason| format!(" !gap {reason}"))
 }
 
 fn check_source(label: &str, source: &str, bless: bool) -> Result<Run, String> {
@@ -760,7 +759,8 @@ fn check_source(label: &str, source: &str, bless: bool) -> Result<Run, String> {
             None => {
                 let actual = answer(&root, &own, a.kind, &observed);
                 if bless && a.kind.blessable() {
-                    rewritten[a.source] = format!("{}: {actual}{}", a.head, gap_suffix(&a.gap));
+                    rewritten[a.source] =
+                        format!("{}: {actual}{}", a.head, gap_suffix(a.gap.as_deref()));
                     changed = true;
                 } else {
                     failures.push(fail(&format!("unanswered; actual: {actual}")));

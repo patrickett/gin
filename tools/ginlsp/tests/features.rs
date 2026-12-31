@@ -32,8 +32,6 @@ fn hover_text(reply: &Value) -> String {
         .to_owned()
 }
 
-// ---- diagnostics -------------------------------------------------------------------------
-
 #[test]
 fn a_check_flaw_is_reported_at_the_culprit_with_facts_and_clears_when_fixed() {
     let (_dir, uri) = temp_file("bad.gin", BAD);
@@ -240,8 +238,6 @@ fn formatting_uses_open_text_and_returns_full_document_edit() {
     client.shutdown();
 }
 
-// ---- hover -------------------------------------------------------------------------------
-
 #[test]
 fn hover_on_a_type_shows_its_size_alignment_and_field_offsets() {
     let (_dir, uri) = temp_file("point.gin", POINT);
@@ -353,8 +349,6 @@ fn positions_count_utf16_units() {
     client.shutdown();
 }
 
-// ---- symbols -----------------------------------------------------------------------------
-
 #[test]
 fn document_symbols_nest_members_under_their_type() {
     let text = "#unrestricted\nCounter has\n    count in 0 to 9\n\nCounter has\n    next(c Counter) in 0 to 9: 1\n\nstart() in 0 to 9: 0\nlimit := 4\n";
@@ -392,8 +386,6 @@ fn document_symbols_nest_members_under_their_type() {
     assert!(start.get("children").is_none() || start["children"].is_null());
     client.shutdown();
 }
-
-// ---- packages ----------------------------------------------------------------------------
 
 fn package(files: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -652,8 +644,6 @@ fn a_guarded_nested_arm_needs_its_fallback_and_the_field_first_label_is_reported
     );
     client.shutdown();
 }
-
-// ---- code actions ------------------------------------------------------------------------
 
 #[test]
 fn a_redundant_return_is_a_warning_on_the_keyword_with_quick_fixes_that_omit_it() {

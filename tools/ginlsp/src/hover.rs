@@ -585,7 +585,7 @@ fn method_card(state: &HoverState, ty: &str, member: &Member) -> Card {
             let mut card = Card::new(signature(
                 short_name(member),
                 &params,
-                written_result(&member.binder, &member.result).as_deref(),
+                written_result(member.binder.as_deref(), member.result.as_deref()).as_deref(),
                 member.contract.as_deref(),
                 &member.alternatives,
             ));
@@ -602,10 +602,10 @@ fn method_card(state: &HoverState, ty: &str, member: &Member) -> Card {
     card
 }
 
-fn written_result(binder: &Option<String>, result: &Option<String>) -> Option<String> {
+fn written_result(binder: Option<&str>, result: Option<&str>) -> Option<String> {
     match (binder, result) {
         (Some(binder), Some(result)) => Some(format!("{binder} {result}")),
-        (_, result) => result.clone(),
+        (_, result) => result.map(str::to_owned),
     }
 }
 
@@ -700,7 +700,7 @@ fn written_type(source: &Written<'_>, name: &str) -> Option<String> {
             methods.push(signature(
                 short_name(method),
                 &params,
-                written_result(&method.binder, &method.result).as_deref(),
+                written_result(method.binder.as_deref(), method.result.as_deref()).as_deref(),
                 method.contract.as_deref(),
                 &method.alternatives,
             ));
@@ -932,7 +932,7 @@ fn declared(source: &Written<'_>, word: &str) -> Option<Card> {
             signature(
                 &decl.name,
                 &params,
-                written_result(&decl.binder, &decl.result).as_deref(),
+                written_result(decl.binder.as_deref(), decl.result.as_deref()).as_deref(),
                 decl.contract.as_deref(),
                 &decl.alternatives,
             )

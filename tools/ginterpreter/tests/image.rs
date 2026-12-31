@@ -351,8 +351,6 @@ fn inspect_refuses_a_session_that_does_not_check() {
     assert_eq!(r[1]["data"]["found"], false);
 }
 
-// ---- the image -------------------------------------------------------------------------
-
 const GRAPH: &str = "base() in 0 to 9: return 4\n";
 
 #[test]
@@ -467,8 +465,6 @@ fn the_revision_advances_with_each_accepted_declaration_only() {
     assert_eq!(r[1]["data"]["accepted"], false);
     assert_eq!(r[2]["data"]["image"]["revision"], 2);
 }
-
-// ---- flaws are ginc's ------------------------------------------------------------------
 
 #[test]
 fn a_flaw_is_the_one_ginc_reports() {

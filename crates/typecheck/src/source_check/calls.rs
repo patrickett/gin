@@ -184,7 +184,7 @@ impl<'a> Checker<'a> {
             // Only a method's bare receiver and an instruction's literal omit an annotation.
             let receiver = index == 0
                 && self.proof.receiver.is_some()
-                && declarations::receiver_annotation(&parameter.annotation)
+                && declarations::receiver_annotation(parameter.annotation.as_ref())
                 && parameter.name.value == "self";
             let bare_type = matches!(position, Parameter::Type) && parameter.annotation.is_none();
             // A receiver's own claims (`self and self.length < cap`) are checked at each call.

@@ -26,8 +26,6 @@ fn only_a_case_arm_nests() {
     );
 }
 
-// ---- audit additions (2026-11-05) ----
-
 fn message(source: &str) -> String {
     let error = parser::parse_strict(source).expect_err(source);
     error

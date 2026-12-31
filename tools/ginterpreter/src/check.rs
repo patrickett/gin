@@ -329,9 +329,6 @@ pub fn read_text(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
-// ---------------------------------------------------------------------------------------
-// types
-
 pub(crate) fn signature(file: &CheckedSourceFile, index: usize) -> String {
     let f = &file.functions[index];
     let params = f

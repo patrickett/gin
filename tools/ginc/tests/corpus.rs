@@ -175,7 +175,7 @@ fn arguments(variable: &str) -> Result<Vec<String>, String> {
 
 /// `GIN_CORPUS_BASELINE=/path/to/old/ginc cargo test -p ginc --test corpus -- --ignored --nocapture`
 #[test]
-#[ignore = "opt-in corpus scan; an old compiler must be supplied for differential comparison"]
+#[ignore = "opt-in: GIN_CORPUS_BASELINE=<old ginc> compares; GIN_CORPUS_PATHS, _REPORT, _COMPILER, _ARGS and _BASELINE_ARGS override the defaults"]
 fn corpus_diagnostics() {
     run_corpus().unwrap_or_else(|error| panic!("{error}"));
 }

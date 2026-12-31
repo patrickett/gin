@@ -56,8 +56,6 @@ fn codes(response: &Value) -> Vec<String> {
 const TRAP: &str =
     "#unchecked\ntrap: [0, 0, 32, 212] as ()\n\nrisky() in 0 to 9:\n    trap()\n    return 2\n\n";
 
-// ---- protocol ------------------------------------------------------------------------
-
 #[test]
 fn describe_names_the_protocol_and_every_response_echoes_its_id() {
     let replies = session(&[
@@ -139,8 +137,6 @@ fn quit_ends_the_session_and_output_is_deterministic() {
     let replies = lines(&a);
     assert_eq!(replies.len(), 3, "nothing after quit is answered");
 }
-
-// ---- check ---------------------------------------------------------------------------
 
 const BAD: &str = "f(n in 0 to 9) in 0 to 9: return n - 3\n";
 
@@ -269,8 +265,6 @@ fn a_package_path_is_checked_with_the_file_of_the_flaw() {
     assert_eq!(missing["status"], "error");
 }
 
-// ---- eval ----------------------------------------------------------------------------
-
 #[test]
 fn an_expression_with_known_inputs_is_evaluated() {
     let replies = session(&[
@@ -367,8 +361,6 @@ fn a_package_entry_is_evaluated() {
     let reply = one(json!({"id":1,"op":"$eval","entry":true,"path":dir.path().to_str().unwrap()}));
     assert_eq!(reply["data"]["value"]["value"], 42);
 }
-
-// ---- session -------------------------------------------------------------------------
 
 #[test]
 fn a_flawed_declaration_is_rejected_and_leaves_the_session_unchanged() {

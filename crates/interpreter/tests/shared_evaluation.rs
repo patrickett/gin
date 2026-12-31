@@ -93,8 +93,6 @@ fn has_call(source: &str) -> bool {
 
 const FUEL: u64 = 10_000;
 
-// ---- agreement ---------------------------------------------------------------------------
-
 const AGREE: &[(&str, &str)] = &[
     (
         "clamp",
@@ -205,7 +203,6 @@ fn records_and_sums_agree_too() {
     );
 }
 
-// ---- pinned differences ------------------------------------------------------------------
 // Each is deliberate unless the doc says otherwise: the fold may decline; it must not disagree.
 
 const WHILE: &str = "count(n in 0 to 9) in 0 to 10:\n    i in 0 to 10: 0\n    while i < n do\n        i :: i + 1\n    return i\n";

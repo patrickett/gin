@@ -313,8 +313,6 @@ fn a_function_that_divides_is_not_speculated_either() {
     run_every_input(source, "h", |n| if n == 0 { 7 } else { 9 / n });
 }
 
-// ---- negative controls: refused, not lowered ------------------------------------------------
-
 fn refused(source: &str) {
     let (_directory, path) = fixture(source);
     let output = emit(&path);
@@ -361,8 +359,6 @@ fn a_division_in_an_arm_a_chain_guards_runs_only_when_the_chain_holds() {
         |n| if (1..=7).contains(&n) { 9 / n } else { 2 },
     );
 }
-
-// ---- unsigned 64-bit operands past `i64::MAX` ----------------------------------------------
 
 /// Numbers above `i64::MAX` are held in a register as their unsigned bits; a signed division,
 /// remainder or right shift would read them as negative.

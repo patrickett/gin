@@ -1448,7 +1448,7 @@ impl<'a> Checker<'a> {
         }
         let mut checked_parameters = Vec::new();
         for parameter in &parameters.value {
-            let written = &parameter.convention;
+            let written = parameter.convention.as_ref();
             let parameter = &parameter.value;
             if parameter.default.is_some() {
                 let detail = "a parameter has no default value".to_owned();
@@ -1467,7 +1467,7 @@ impl<'a> Checker<'a> {
                 true => "",
                 false => self.name(&parameter.name)?,
             };
-            if declarations::receiver_annotation(&parameter.annotation)
+            if declarations::receiver_annotation(parameter.annotation.as_ref())
                 && name == "self"
                 && checked_parameters.is_empty()
                 && let Some(receiver) = self.proof.receiver
@@ -1609,7 +1609,7 @@ impl<'a> Checker<'a> {
     /// `end`. Group paths have no meaning here.
     fn parameter_passing(
         &mut self,
-        written: &Option<Spanned<ParameterConvention>>,
+        written: Option<&Spanned<ParameterConvention>>,
     ) -> Result<calls::Passing> {
         let Some(convention) = written else {
             return Ok(calls::Passing::Owner);
