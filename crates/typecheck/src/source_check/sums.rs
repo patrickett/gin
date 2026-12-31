@@ -2374,6 +2374,11 @@ impl<'a> Checker<'a> {
                     function.summaries.extend(outcome.summaries);
                 }
                 Self::merge_effects(&mut function.effects, outcome.effects);
+                // The result may borrow what any world returned a borrow of.
+                self.charge_product(outcome.result_sources.len(), function.result_sources.len())?;
+                for source in outcome.result_sources {
+                    source.add_to(&mut function.result_sources);
+                }
             } else {
                 function = Some(outcome);
             }

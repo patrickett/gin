@@ -491,3 +491,50 @@ fn a_view_keeps_its_loan_through_a_trait_and_inside_another_view() {
         rejects(&mixed(held, made), SourceCheckError::BorrowEscape);
     }
 }
+
+/// A function is checked once for each way through it, and its result may borrow what any of
+/// them returned a borrow of.
+#[test]
+fn a_result_borrows_what_every_way_through_the_function_does() {
+    let pick = |write: &str| {
+        format!(
+            "{WINDOW}pick(a ref [Byte; 8], b ref [Byte; 8], n Byte) Window:\n    when n > 3 then Window(bytes: a) else Window(bytes: b)\ngo(n Byte) Byte:\n    one [Byte; 8]: [7; 8]\n    two [Byte; 8]: [8; 8]\n    window: pick(one, two, n)\n{write}    window.bytes.[0]\nmain(): return\n"
+        )
+    };
+    accepts(&pick(""));
+    rejects(
+        &pick("    one.[0] :: 4\n"),
+        SourceCheckError::BorrowConflict,
+    );
+    rejects(
+        &pick("    two.[0] :: 4\n"),
+        SourceCheckError::BorrowConflict,
+    );
+}
+
+#[test]
+fn a_union_keeps_the_loan_of_the_view_it_may_be() {
+    let union = |function: &str| {
+        format!(
+            "{WINDOW}#unrestricted\nGone has\n    tag Byte\n#unrestricted\nMaybe is Window or Gone\nwrap(bytes ref [Byte; 8]) Maybe:\n    when bytes.[0] > 100 then Gone(tag: 1) else Window(bytes: bytes)\ncopied(from ref Maybe) Maybe: from\n{function}main(): return\n"
+        )
+    };
+    let read = |write: &str| {
+        union(&format!(
+            "go() Byte:\n    local [Byte; 8]: [7; 8]\n    maybe: wrap(local)\n{write}    when maybe is\n        Window then maybe.bytes.[0]\n        Gone then 0\n"
+        ))
+    };
+    accepts(&read(""));
+    rejects(
+        &read("    local.[0] :: 4\n"),
+        SourceCheckError::BorrowConflict,
+    );
+    for returned in ["wrap(local)", "copied(wrap(local))"] {
+        rejects(
+            &union(&format!(
+                "go() Maybe:\n    local [Byte; 8]: [7; 8]\n    {returned}\n"
+            )),
+            SourceCheckError::BorrowEscape,
+        );
+    }
+}

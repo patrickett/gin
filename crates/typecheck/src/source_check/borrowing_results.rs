@@ -15,6 +15,19 @@ pub(super) struct ResultSource {
     pub(super) exclusive: bool,
 }
 
+impl ResultSource {
+    /// Adds the source to `sources`, which name each argument once, `mut` if any says so.
+    pub(super) fn add_to(self, sources: &mut Vec<Self>) {
+        match sources
+            .iter_mut()
+            .find(|source| source.argument == self.argument)
+        {
+            Some(source) => source.exclusive |= self.exclusive,
+            None => sources.push(self),
+        }
+    }
+}
+
 impl<'a> Checker<'a> {
     /// A function's written result: `ref T` / `mut T` records its borrow kind in the proof
     /// state and yields `T`.
@@ -633,18 +646,11 @@ impl<'a> Checker<'a> {
         let Some(argument) = argument else {
             return Ok(());
         };
-        match self
-            .proof
-            .result_sources
-            .iter_mut()
-            .find(|source| source.argument == argument)
-        {
-            Some(source) => source.exclusive |= exclusive,
-            None => self.proof.result_sources.push(ResultSource {
-                argument,
-                exclusive,
-            }),
+        ResultSource {
+            argument,
+            exclusive,
         }
+        .add_to(&mut self.proof.result_sources);
         Ok(())
     }
 
@@ -794,13 +800,14 @@ impl<'a> Checker<'a> {
     fn lend_fields(&mut self, record: Value, head: LoanRef) -> Result<()> {
         let mut pending = vec![record];
         while let Some(record) = pending.pop() {
-            let record = self.owner_view(record)?;
-            let (SourceType::Aggregate { id }, Some(owner)) = (record.ty, record.owner) else {
-                continue;
-            };
             if !self.may_borrow(record.ty) {
                 continue;
             }
+            // A union holds its borrow in the variant it is.
+            let record = self.inspect_value(record)?;
+            let (SourceType::Aggregate { id }, Some(owner)) = (record.ty, record.owner) else {
+                continue;
+            };
             self.materialize_children(record)?;
             let schema = self.module.instances[id as usize].schema();
             let count = self.proof.owners[owner].children.len();
