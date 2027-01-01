@@ -4,7 +4,7 @@ operators bind as the source parser binds them
 
 area: width + height * depth
 scaled: base + offset as Word
-first: deref values.[0] + 1
+first: -values.[0] + 1
 masked: flags & mask | bits << 2
 check: low < high + 1 and high <= limit or done
 

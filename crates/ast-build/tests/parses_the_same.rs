@@ -1,10 +1,10 @@
 //! A built tree is the one the parser reads from the text written beside it.
 use ast::{BinaryOperator, Convention};
 use ast_build::{
-    Source, alias, array_of, assign, binary, bind, bind_as, borrowed, case, constant, domain_of,
-    fix, for_each, for_range, function, given, holds, inline, int, leaves, name, not, numbers, on,
-    otherwise, outline, pick, providing, record, ret, ret_nothing, source, take, take_as, tuple,
-    union, unit, update, when, when_else, when_is, while_true, within,
+    Source, alias, array_of, assign, binary, bind, bind_as, borrowed, borrowed_mut, case, constant,
+    domain_of, fix, fix_as, for_each, for_range, function, given, holds, inline, int, leaves, name,
+    not, numbers, on, otherwise, outline, pick, providing, record, ret, ret_nothing, source, take,
+    take_as, tuple, union, unit, update, when, when_else, when_is, while_true, within,
 };
 
 fn same(source: &Source) {
@@ -50,6 +50,7 @@ fn statements() {
     same(&source().with(function("f").param("p", "Point").body([
         bind("a", 1),
         bind_as("b", within(0, 9), 2),
+        fix_as("lent", borrowed("Byte"), "b"),
         fix(
             "c",
             name("Point").call_named([("x", int(1)), ("y", int(2))]),
@@ -287,6 +288,22 @@ fn borrows_elements_and_generic_types() {
                     ),
                 ]),
             ),
+    );
+}
+
+#[test]
+fn memory_viewed_in_a_marked_function() {
+    same(
+        &source().with(
+            function("f")
+                .param("at", "Address")
+                .gives("Byte")
+                .body([
+                    bind("place", name("at").cast(borrowed_mut(array_of("Byte", 1)))),
+                    ret(name("place").at(0)),
+                ])
+                .unchecked(),
+        ),
     );
 }
 

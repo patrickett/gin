@@ -70,12 +70,12 @@ Number has value in 0 to 16
 Address is in 0 to 18446744073709551615
 #unchecked
 load(address Address) Fresh:
-    region: address as mut [Fresh; 1]
-    return deref region.[0]
+    place: address as [Fresh; 1]
+    return place.[0]
 #unchecked
 read(address Address) Number:
-    region: address as mut [Number; 1]
-    return deref region.[0]
+    place: address as [Number; 1]
+    return place.[0]
 finish(value Marker):
     value is Marker()
     return
@@ -291,7 +291,9 @@ fn summary_inventory_costs_and_inspection_data_match_the_baseline() {
         // (2632, 35) -> (2638, 35), 2026-12-20: a task after each statement ends unread loans (see "origins").
         // (2142, 35) -> (2138, 35), 2026-12-25: a name nothing in the body binds is no local (`calls.rs`, `Scopes`).
         // (2138, 35) -> (2144, 35): patterns take fields by name (`sums.rs`, `field_order`).
-        ("fresh", FRESH_CLIENT, &fresh, (2144, 35)),
+        // (2144, 35) -> (2070, 35), 2027-01-01: the fixture moves its values out of memory it owns
+        // (`address as [T; 1]`), and no longer through a view of the address.
+        ("fresh", FRESH_CLIENT, &fresh, (2070, 35)),
         // re-pinned 2026-11-04 ((2686, 26) -> (2198, 23)): the fixtures declare unions' own variants, no `Empty`/`Full` records.
         // (2164, 23) -> (2165, 23), 2026-11-28: a summary records the ranges of a record argument's numbers.
         // (2165, 23) -> (1997, 23), 2026-12-13: intervals and facts by identity (see "origins").

@@ -334,8 +334,8 @@ fn what_the_system_gives_is_not_forged_dropped_or_used_twice() {
             "private-name",
         ),
         (
-            format!("{memory}forge() Region: Region(address: 4096, length: 8)\n"),
-            "private-name",
+            format!("{memory}forge() Region: Region(length: 8, bytes: 4096)\n"),
+            "type-mismatch",
         ),
         (
             "core.os.darwin use _exit\nleave(): _exit(0)\n".to_owned(),

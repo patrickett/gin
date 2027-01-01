@@ -155,9 +155,6 @@ pub enum UnaryOperator {
     Negate,
     /// `not condition`: it covers the comparison or test that follows it, up to `and`/`or`.
     Not,
-    /// `deref value`: the value a `ref` or `mut` borrow refers to, handed over; only an
-    /// `#unchecked` function may write it.
-    Deref,
     /// `domain of T`: the declared range of a type. Its span covers both words.
     DomainOf,
 }

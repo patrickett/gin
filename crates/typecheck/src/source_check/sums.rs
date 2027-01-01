@@ -2350,6 +2350,7 @@ impl<'a> Checker<'a> {
         self.recorded_decline = None;
         self.recorded_folds.clear();
         self.query_values.clear();
+        self.vouched = false;
         let mut function: Option<calls::Function> = None;
         loop {
             self.world_count += 1;
@@ -2405,6 +2406,7 @@ impl<'a> Checker<'a> {
         }
         self.replay.finish_function();
         self.world_function = None;
+        self.marker_needed(binding)?;
         // A conversion in a branch a world does not take is counted by the world that does: the
         // recording holds every branch, so it matches the worlds together.
         if self.body.is_none()

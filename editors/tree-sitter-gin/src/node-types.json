@@ -6819,10 +6819,6 @@
           {
             "type": "-",
             "named": false
-          },
-          {
-            "type": "deref",
-            "named": false
           }
         ]
       }
@@ -8411,10 +8407,6 @@
   },
   {
     "type": "continue",
-    "named": false
-  },
-  {
-    "type": "deref",
     "named": false
   },
   {

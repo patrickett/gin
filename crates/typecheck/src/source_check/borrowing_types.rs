@@ -102,17 +102,6 @@ impl<'a> Checker<'a> {
             if Self::names_sibling_length(target, scope, siblings)
                 && let Some((ty, length)) = self.dependent_array(target, scope, siblings)?
             {
-                // An array whose length is a field's value has no size of its own, so it
-                // can only be reached through a borrow of storage somewhere else.
-                if borrow.is_none() {
-                    let detail = "an array with a dynamic length cannot be owned".to_owned();
-                    return Err(self.explain(
-                        SourceCheckError::Type,
-                        SourceCheckCode::InvalidArrayType,
-                        detail,
-                        explain::Support::Fix("write `ref` or `mut` before it".to_owned()),
-                    ));
-                }
                 return Ok((ty, borrow, Some(length)));
             }
             if borrow.is_some() {

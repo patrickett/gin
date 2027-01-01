@@ -646,7 +646,7 @@ impl Cursor<'_, '_> {
         if self.begin_named_argument(frame, type_prefixes)? {
             return Ok(());
         }
-        if matches!(self.current(), Some(Token::Minus | Token::Deref))
+        if self.current() == Some(Token::Minus)
             || self.current() == Some(Token::Domain) && self.peek(1) == Some(Token::Of)
         {
             return self.parse_unary_prefix(frame);

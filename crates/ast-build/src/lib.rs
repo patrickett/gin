@@ -23,12 +23,12 @@ pub use declaration::{
     holds, leaves, numbers, record, source, union,
 };
 pub use expression::{
-    E, Ty, array_of, binary, borrowed, case, domain_of, given, group, inline, int, name, not, pick,
-    providing, tuple, unit, within,
+    E, Ty, array_of, binary, borrowed, borrowed_mut, case, domain_of, given, group, inline, int,
+    name, not, pick, providing, tuple, unit, within,
 };
 pub use outline::outline;
 pub use statement::{
-    Arm, Choice, Loop, Pattern, S, Taken, assign, bind, bind_as, fix, for_each, for_range, on,
-    otherwise, ret, ret_nothing, take, take_as, update, when, when_else, when_is, while_true,
+    Arm, Choice, Loop, Pattern, S, Taken, assign, bind, bind_as, fix, fix_as, for_each, for_range,
+    on, otherwise, ret, ret_nothing, take, take_as, update, when, when_else, when_is, while_true,
 };
 use writer::Writer;

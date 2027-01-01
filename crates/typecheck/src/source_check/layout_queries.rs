@@ -302,6 +302,20 @@ impl Checker<'_> {
             }
             return Ok(fresh);
         }
+        // Memory a value is put in by its size outlives any loan the checker follows: nothing
+        // there says what the value borrows, or for how long.
+        if self.may_borrow(ty) {
+            let detail = format!(
+                "{} holds a borrow, so it is not kept in memory",
+                self.type_phrase(ty)
+            );
+            return Err(self.explain(
+                SourceCheckError::BorrowEscape,
+                SourceCheckCode::BorrowEscape,
+                detail,
+                explain::Support::Fix("keep a value that borrows nothing".to_owned()),
+            ));
+        }
         let Some((size, aligned)) = self.layout_of(ty)? else {
             let detail = "the layout of this kind of type is not defined yet".to_owned();
             return Err(self.explain(

@@ -841,6 +841,7 @@ impl<'a> Checker<'a> {
         owner.owed.moved.clear();
         owner.materialized = false;
         owner.active = None;
+        owner.start = None;
     }
 }
 

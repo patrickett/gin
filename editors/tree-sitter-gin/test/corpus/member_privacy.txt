@@ -5,7 +5,7 @@ Private fields and methods
 Allocation(x) has
     _address x
     capacity Count(x)
-    _inspect(self ref) x: return deref self._address
+    _inspect(self ref) x: return self._address
 
 ---
 
@@ -32,10 +32,9 @@ Allocation(x) has
         (type_variable)
         (member_default
           (return_statement
-            (unary_expression
-              (member_expression
-                (self_expression)
-                (identifier)))))))))
+            (member_expression
+              (self_expression)
+              (identifier))))))))
 
 ==================
 #private is not an attribute

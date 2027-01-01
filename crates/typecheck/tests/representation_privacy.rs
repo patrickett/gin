@@ -46,7 +46,7 @@ const ADDRESS: &str = "#unrestricted\nAddress is in 0 to 18446744073709551615\n"
 /// `name(address Address) target`: the value of type `target` read out of memory at `address`.
 fn read(name: &str, target: &str) -> String {
     format!(
-        "#unchecked\n{name}(address Address) {target}:\n    region: address as mut [{target}; 1]\n    return deref region.[0]\n"
+        "#unchecked\n{name}(address Address) {target}:\n    place: address as [{target}; 1]\n    return place.[0]\n"
     )
 }
 
@@ -207,7 +207,7 @@ fn a_read_out_of_memory_needs_the_acceptance() {
     let library = library();
     let client = format!(
         "demo.representation use Public\n{ADDRESS}\
-         read(address Address) Public:\n    region: address as mut [Public; 1]\n    return deref region.[0]\n"
+         read(address Address) Public:\n    place: address as [Public; 1]\n    return place.[0]\n"
     );
     rejects(
         "app.unaccepted",

@@ -130,7 +130,12 @@ impl<'a> Checker<'a> {
     /// only read. `memory` is `None` when the ends of the new view could not be worked out.
     /// Whether `left operator right` is proved. Only running out of budget is an error: any
     /// other failure is a claim not shown.
-    fn proved(&mut self, operator: BinaryOperator, left: Value, right: Value) -> Result<bool> {
+    pub(super) fn proved(
+        &mut self,
+        operator: BinaryOperator,
+        left: Value,
+        right: Value,
+    ) -> Result<bool> {
         match self.compare(operator, left, right) {
             Ok(()) => Ok(true),
             Err(Flaw {

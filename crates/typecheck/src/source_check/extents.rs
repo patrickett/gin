@@ -142,7 +142,9 @@ impl<'a> Checker<'a> {
             let length = self.domain_number(length)?;
             let length = self.ensure_identity(length)?;
             if let Some(owner) = child.owner {
+                let owned = self.module.layouts[schema].schema.fields[index].owns_memory();
                 self.proof.owners[owner].extent = length.identity;
+                self.proof.owners[owner].memory = owned;
             }
         }
         Ok(())
@@ -325,7 +327,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether `number <= extent` is known.
-    fn proves_at_most(&mut self, number: Value, extent: Extent) -> Result<bool> {
+    pub(super) fn proves_at_most(&mut self, number: Value, extent: Extent) -> Result<bool> {
         let number = self.scalar_facts(number)?;
         match extent {
             Extent::Const(length) => Ok(number.upper <= I256::from(length)),
@@ -661,6 +663,35 @@ impl<'a> Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
+    /// `bytes as Address`: where a lent array starts, as a number. Nothing is trusted: a number
+    /// reaches no memory.
+    pub(super) fn array_address(
+        &mut self,
+        value: &'a Expression,
+        target: &'a Expression,
+    ) -> Result<Option<Value>> {
+        self.charge(1)?;
+        if matches!(target.value, Expr::Array(_)) || !self.is_place(value)? {
+            return Ok(None);
+        }
+        let SourceType::Array { .. } = self.project_place(value)?.ty else {
+            return Ok(None);
+        };
+        let ty = self.cast_target(target)?;
+        let whole = (I256::ZERO, I256::from(u64::MAX));
+        if self.domain_bounds_of(ty) != Some(whole) || !self.is_open_domain(ty) {
+            let detail = "an array is read as a number only where every address fits".to_owned();
+            return Err(self.explain(
+                SourceCheckError::Type,
+                SourceCheckCode::TypeMismatch,
+                detail,
+                explain::Support::Fix("read it as an `Address`".to_owned()),
+            ));
+        }
+        self.borrow_handle(value, false)?;
+        self.memory_start(value, ty).map(Some)
+    }
+
     /// The loan a view takes on the place its address is read from. The place is borrowed only
     /// to be read, as any value is, and the view's loan is a new one beside that read, of the
     /// view's own kind: what the view lends is the memory, so a `mut` view lends nothing of the

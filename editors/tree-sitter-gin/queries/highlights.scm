@@ -99,7 +99,6 @@
 "or" @keyword.operator
 "and" @keyword.operator
 "not" @keyword.operator
-"deref" @keyword.operator
 "to" @keyword.operator
 
 "return" @keyword.return

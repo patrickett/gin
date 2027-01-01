@@ -6592,17 +6592,8 @@
             "type": "FIELD",
             "name": "operator",
             "content": {
-              "type": "CHOICE",
-              "members": [
-                {
-                  "type": "STRING",
-                  "value": "-"
-                },
-                {
-                  "type": "STRING",
-                  "value": "deref"
-                }
-              ]
+              "type": "STRING",
+              "value": "-"
             }
           },
           {
@@ -7922,10 +7913,6 @@
       {
         "type": "STRING",
         "value": "mut"
-      },
-      {
-        "type": "STRING",
-        "value": "deref"
       },
       {
         "type": "STRING",

@@ -266,11 +266,11 @@ fn an_address_worked_out_from_another_is_proved_apart_through_the_arithmetic() {
 #[test]
 fn one_slot_of_a_view_is_read_more_than_once_and_what_was_written_is_not_assumed() {
     let twice = format!(
-        "{CELLS}#unchecked\ntwice(address Address) in 0 to 1:\n    view: address as mut [Cell; 1]\n    before: deref view.[0]\n    after: deref view.[0]\n    when before = after then 1 else 0\n"
+        "{CELLS}#unchecked\ntwice(address Address) in 0 to 1:\n    view: address as mut [Cell; 1]\n    before: view.[0]\n    after: view.[0]\n    when before = after then 1 else 0\n"
     );
     assert!(check(&twice).is_ok(), "{:?}", check(&twice));
     let assumed = format!(
-        "{CELLS}#unchecked\nassumed(address Address) Cell and = 1:\n    view: address as mut [Cell; 1]\n    view.[0] :: 1\n    deref view.[0]\n"
+        "{CELLS}#unchecked\nassumed(address Address) Cell and = 1:\n    view: address as mut [Cell; 1]\n    view.[0] :: 1\n    view.[0]\n"
     );
     assert_eq!(check(&assumed), Err(SourceCheckError::Unproved));
 }

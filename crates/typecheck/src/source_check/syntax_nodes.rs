@@ -359,7 +359,7 @@ enums! {
     ClauseItem { 1 Transition(transition), 2 Claim(claim) }
     Argument { 1 Positional(value), 2 Named { name, value }, 3 Typed { name, annotation } }
     LiteralKind { 1 Integer, 2 Float, 3 String }
-    UnaryOperator { 1 Negate, 2 Not, 3 Deref, 4 DomainOf }
+    UnaryOperator { 1 Negate, 2 Not, 4 DomainOf }
     BinaryOperator {
         1 Add, 2 Subtract, 3 Multiply, 4 Divide, 5 Remainder, 6 Equal, 7 Less, 8 LessOrEqual,
         9 Greater, 10 GreaterOrEqual, 11 BitAnd, 12 BitOr, 13 BitXor, 14 ShiftLeft,

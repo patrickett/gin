@@ -1271,6 +1271,21 @@ impl<'a> Checker<'a> {
             // `value as Target`: converts as the checker did (a number built into a domain, a
             // domain read as its number).
             Expr::Cast { value, target, .. } => {
+                // `(front, back) as [byte; n]`: the address `front` starts at. It is read as a
+                // number, so that nothing taken to be apart from `back` is known of it.
+                if let Expr::Sequence(pieces) = &value.value
+                    && let [front, _] = pieces.elements.as_slice()
+                    && let Some((element, _)) = owned_memory::array_target(target)
+                {
+                    let front =
+                        self.record_expr(front, parameter_count, depth + 1, arena, scope)?;
+                    let element = self.cast_target(element).ok()?;
+                    let ty = self.slice_type(element).ok()?;
+                    let kind = CheckedSourceBodyKind::Widen { operand: front };
+                    let number = push(arena, expression.span_id, address_type(), kind);
+                    let kind = CheckedSourceBodyKind::Widen { operand: number };
+                    return Some(push(arena, expression.span_id, ty, kind));
+                }
                 // `address as ref [item; n]`: the array starts at the address, which is one
                 // register; the length is the sibling field, so the node only changes its type.
                 if let Expr::PrefixedType(prefixed) = &target.value
@@ -1289,7 +1304,26 @@ impl<'a> Checker<'a> {
                     ));
                 }
                 let node = self.record_expr(value, parameter_count, depth + 1, arena, scope)?;
+                // `bytes as [item; n]`: the same address, holding another type.
+                if let Some((element, _)) = owned_memory::array_target(target) {
+                    let element = self.cast_target(element).ok()?;
+                    let ty = self.slice_type(element).ok()?;
+                    let kind = CheckedSourceBodyKind::Widen { operand: node };
+                    return Some(push(arena, expression.span_id, ty, kind));
+                }
                 let to = self.cast_target(target).ok()?;
+                // `bytes as Address`: the array is already the address it starts at.
+                if matches!(arena[node as usize].ty, SourceType::Array { .. })
+                    && self.domain_bounds_of(to).is_some()
+                {
+                    let kind = CheckedSourceBodyKind::Widen { operand: node };
+                    let number = push(arena, expression.span_id, address_type(), kind);
+                    // The checker converts no number here, so none is counted.
+                    let before = self.conversion_mark();
+                    let address = self.coerce(number, to, expression.span_id, arena);
+                    self.rewind_conversions(before);
+                    return address;
+                }
                 // `file as (word Word) Word`: the value is still the bytes of the file.
                 if matches!(to, SourceType::Function { .. }) {
                     let kind = CheckedSourceBodyKind::Widen { operand: node };
@@ -1330,21 +1364,6 @@ impl<'a> Checker<'a> {
                     return self.coerce(number, to, expression.span_id, arena);
                 }
                 self.coerce(node, to, expression.span_id, arena)
-            }
-            // `deref x`: the value a borrow refers to, copied out. A borrowed parameter is passed
-            // as the value itself (only `mut` is handed back), so the copy is a read of it. The
-            // checker already refused what would move a linear value out of a borrow
-            // (`copy_out`), so what reaches here is a copy. Keep a distinct node: a local
-            // bound to an ElementBorrow denotes a place, whereas a copied-out local owns its value.
-            Expr::Unary { operator, operand } if operator.value == UnaryOperator::Deref => {
-                let operand =
-                    self.record_expr(operand, parameter_count, depth + 1, arena, scope)?;
-                Some(push(
-                    arena,
-                    span,
-                    arena[operand as usize].ty,
-                    CheckedSourceBodyKind::Widen { operand },
-                ))
             }
             // `a.[i]` on a borrowed array (`data ref [element; len]`): the array is the address
             // of its first element, so the read is a typed load at `i`. The bound is the

@@ -16,6 +16,7 @@ impl<'a> Checker<'a> {
     pub(super) fn require_acceptance(&mut self, span: SpanId, operation: &str) -> Result<()> {
         self.charge(1)?;
         if self.unchecked {
+            self.vouched = true;
             return Ok(());
         }
         let detail = format!("{operation} stops being checked");

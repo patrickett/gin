@@ -66,22 +66,6 @@ impl<'a> Checker<'a> {
         if !exclusive {
             return Err(self.not_assignable(root));
         }
-        // A linear value written into memory viewed from an address: the slot is taken to be
-        // empty, so the write ends nothing. Nothing here can prove that. An array the function
-        // owns is no such view, and asking would read all of it, a moved slot too.
-        let owned = held.borrow.is_none() && matches!(select.base.value, Expr::Name(_));
-        if !owned && let Some(element) = self.raw_linear_element(&assign.place)? {
-            self.raw_slot(&assign.place)?;
-            self.require_acceptance(assign.place.span_id, "moving a linear value into memory")?;
-            let value = self.evaluate(&assign.value, Some(element))?;
-            let value = self.view_as(value, element)?;
-            // The value is handed to the memory, as an argument is handed to an instruction.
-            if let Some(owner) = value.owner {
-                self.proof.owners[owner].owed.drained = true;
-            }
-            self.release(value)?;
-            return self.record_write(root, fields);
-        }
         // A known index into a named array is one of its exact slots.
         if matches!(select.base.value, Expr::Name(_)) {
             let index = self.evaluate(&select.index, None)?;

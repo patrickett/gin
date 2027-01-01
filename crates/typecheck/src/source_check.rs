@@ -15,7 +15,6 @@ mod assign;
 mod body;
 mod borrowing_results;
 mod borrowing_types;
-mod borrows;
 mod calls;
 mod case_guards;
 mod chains;
@@ -57,6 +56,7 @@ mod numbers;
 mod obligation;
 mod open_numbers;
 pub mod origins;
+mod owned_memory;
 mod postconditions;
 mod provisions;
 mod range_bounds;
@@ -389,9 +389,20 @@ impl CheckedSourceField {
         self.borrow == Some(BorrowKind::Exclusive) && !matches!(self.ty, SourceType::Array { .. })
     }
 
+    /// Whether the field is memory the record owns, held by its address: `bytes [Byte; length]`.
+    pub fn owns_memory(&self) -> bool {
+        self.length.is_some() && self.borrow.is_none()
+    }
+
+    /// Whether the field is an array held by its address, whoever owns it.
+    pub fn is_array_address(&self) -> bool {
+        self.length.is_some()
+            || self.borrow.is_some() && matches!(self.ty, SourceType::Array { .. })
+    }
+
     /// The type of what a value of the record keeps for the field: `ty`, or an address.
     pub fn stored(&self) -> SourceType {
-        if self.holds_address() {
+        if self.holds_address() || self.owns_memory() {
             address_type()
         } else {
             self.ty
@@ -740,6 +751,11 @@ struct Checker<'a> {
     /// The `#unchecked` marker of the function being checked: the span of its name, and
     /// whether an unchecked operation used it.
     unchecked: bool,
+    /// Whether the function being checked did, on any path, what only a marked one may.
+    vouched: bool,
+    /// Whether the claims of every type are compiled, so that a type can be held to them when it
+    /// is named.
+    claims_known: bool,
     /// The free functions written after `#unchecked`.
     unchecked_functions: Vec<&'a Binding>,
     unchecked_pending: Option<SpanId>,
@@ -767,7 +783,6 @@ fn unary_symbol(operator: UnaryOperator) -> &'static str {
     match operator {
         UnaryOperator::Negate => "-",
         UnaryOperator::Not => "not",
-        UnaryOperator::Deref => "deref",
         UnaryOperator::DomainOf => "domain of",
     }
 }
@@ -857,6 +872,8 @@ impl<'a> Checker<'a> {
             function_lengths: Vec::new(),
             visiting: None,
             unchecked: false,
+            vouched: false,
+            claims_known: false,
             unchecked_functions: Vec::new(),
             unchecked_pending: None,
             accessors: Vec::new(),
@@ -1048,6 +1065,37 @@ impl<'a> Checker<'a> {
         Err(flaw.at(binding.name.span_id))
     }
 
+    /// Whether `#unchecked` is written before `binding`.
+    fn is_marked(&self, binding: &'a Binding) -> bool {
+        self.unchecked_functions
+            .iter()
+            .any(|other| std::ptr::eq(*other, binding))
+            || binding
+                .attributes
+                .iter()
+                .any(|attribute| matches!(attribute.value, FieldAttribute::Unchecked { .. }))
+    }
+
+    /// Refuses a marker on a function none of whose paths needed it: it would say that there is
+    /// something here to look at.
+    fn marker_needed(&mut self, binding: &'a Binding) -> Result<()> {
+        if self.vouched || !self.is_marked(binding) {
+            return Ok(());
+        }
+        let detail = format!(
+            "`{}` is marked `#unchecked`, but all it does is checked",
+            binding.name.value
+        );
+        Err(self
+            .explain(
+                SourceCheckError::Malformed,
+                SourceCheckCode::MisplacedAttribute,
+                detail,
+                explain::Support::Fix("remove the marker".to_owned()),
+            )
+            .at(binding.name.span_id))
+    }
+
     /// A function's body is where unchecked operations are accepted, and only when the
     /// function is marked `#unchecked`.
     fn function(
@@ -1055,14 +1103,7 @@ impl<'a> Checker<'a> {
         binding: &'a Binding,
         parameters_max: u32,
     ) -> Result<(Vec<SourceType>, SourceType)> {
-        let unchecked = self
-            .unchecked_functions
-            .iter()
-            .any(|other| std::ptr::eq(*other, binding))
-            || binding
-                .attributes
-                .iter()
-                .any(|attribute| matches!(attribute.value, FieldAttribute::Unchecked { .. }));
+        let unchecked = self.is_marked(binding);
         // The acceptance lasts for this body only, and not for whatever is checked after it.
         let outer = std::mem::replace(&mut self.unchecked, unchecked);
         let checked = self.function_body(binding, parameters_max);
@@ -1079,7 +1120,6 @@ impl<'a> Checker<'a> {
         self.plain_with(binding, true)?;
         self.proof.begin_body();
         self.proof.lengths.clone_from(&self.function_lengths);
-        self.proof.in_copy = self.proof.receiver.is_some() && binding.name.value == "copy";
         self.conversions_checked = 0;
         self.untaken_numbers.clear();
         self.loops_checked_once.clear();

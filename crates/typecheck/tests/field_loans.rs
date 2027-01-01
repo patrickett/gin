@@ -192,9 +192,13 @@ fn a_borrow_field_lends_a_place_as_the_field_is_declared() {
 }
 
 #[test]
-fn a_dynamic_length_array_is_only_held_behind_a_borrow() {
+fn a_dynamic_length_array_is_lent_or_owned_and_never_made_from_one_on_the_stack() {
     let owned = "Holder has\n  len in 0 to 9\n  data [Cell; len]\nCell has n in 0 to 9\n";
-    assert_eq!(check(owned), Err(SourceCheckError::Type));
+    assert!(check(owned).is_ok(), "{:?}", check(owned));
+    let made = format!(
+        "{owned}make() Holder:\n  cells [Cell; 2]: [Cell(n: 1), Cell(n: 2)]\n  Holder(len: 2, data: cells)\n"
+    );
+    assert_eq!(check(&made), Err(SourceCheckError::Type));
     for kind in ["ref", "mut"] {
         let borrowed = format!(
             "Holder has\n  len in 0 to 9\n  data {kind} [Cell; len]\nCell has n in 0 to 9\n"

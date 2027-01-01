@@ -189,7 +189,7 @@ impl Context<'_> {
                 "        %eqe{name} = llvm.getelementptr {base}[%eqj{id}] : (!llvm.ptr, i64) -> !llvm.ptr, i{bits}"
             ));
             ops.push(format!(
-                "        %eqv{name} = llvm.load %eqe{name} : !llvm.ptr -> i{bits}"
+                "        %eqv{name} = llvm.load %eqe{name} {{alignment = 1 : i64}} : !llvm.ptr -> i{bits}"
             ));
             let value = format!("%eqv{name}");
             loaded.push(convert(

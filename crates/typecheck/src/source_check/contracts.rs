@@ -98,6 +98,20 @@ pub(super) struct Constraint {
     pub right: Term,
 }
 
+impl Term {
+    /// Adds the types whose size or alignment the term takes to `types`.
+    pub(super) fn measured(&self, types: &mut Vec<SourceType>) {
+        match self {
+            Self::Layout { ty, .. } => types.push(*ty),
+            Self::Arithmetic(_, left, right) => {
+                left.measured(types);
+                right.measured(types);
+            }
+            _ => {}
+        }
+    }
+}
+
 impl<'a> Checker<'a> {
     pub(super) fn prepare_layouts(&mut self) -> diagnostics::DiagnosticResult<()> {
         self.charge(self.module.schemas.len() + 1)

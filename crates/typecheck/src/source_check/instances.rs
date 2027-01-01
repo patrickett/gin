@@ -16,6 +16,9 @@ impl<'a> Checker<'a> {
         let pending = self.body_types()?;
         self.mark_instances(pending, &mut used)?;
         interface.resize(used.len(), false);
+        // Each type was held to its claims when it was named; until the layouts are renumbered
+        // too, they speak of other types.
+        self.claims_known = false;
         // Instances are interned after their argument instances. This is an
         // iterative topological remap, not a recursive clone of a type tree.
         let mut types = vec![SourceType::Unit; self.module.instances.len()];

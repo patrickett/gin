@@ -31,7 +31,7 @@ Place has
     #unchecked
     load(self ref) Byte:
         bytes := self.start as ref [Byte; 1]
-        deref bytes.[0]
+        bytes.[0]
 
 same(seen Byte, wanted Byte) in 0 to 1: when seen = wanted then 1 else 0
 

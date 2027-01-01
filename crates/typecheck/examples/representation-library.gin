@@ -9,8 +9,8 @@ make_region(address Address) Region:
 
 #unchecked
 reconstruct_region(address Address) Region:
-    region: address as mut [Region; 1]
-    return deref region.[0]
+    place: address as [Region; 1]
+    return place.[0]
 
 Account has
     _balance in 0 to 16
@@ -20,13 +20,13 @@ make_account(balance in 0 to 16) Account:
 
 #unchecked
 reconstruct_account(address Address) Account:
-    region: address as mut [Account; 1]
-    return deref region.[0]
+    place: address as [Account; 1]
+    return place.[0]
 
 Public has
     stamp in 0 to 16
 
 #unchecked
 reconstruct_public(address Address) Public:
-    region: address as mut [Public; 1]
-    return deref region.[0]
+    place: address as [Public; 1]
+    return place.[0]

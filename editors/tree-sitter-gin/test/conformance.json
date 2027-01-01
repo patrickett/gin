@@ -166,7 +166,7 @@
   },
   {
     "name": "generic reference results",
-    "source": "copy(value ref t) t: return deref value\n",
+    "source": "copy(value ref t) t: return value\n",
     "valid": true
   },
   {

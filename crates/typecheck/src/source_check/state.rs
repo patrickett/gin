@@ -282,9 +282,6 @@ pub(super) struct ProofState<'a> {
     /// The written type parameters are all known, so a length may be given a number parameter
     /// of its own: from the result's annotation on.
     pub(super) lengths_open: bool,
-    /// The method being checked is a type's own `copy`, where `deref self` may duplicate a
-    /// linear value.
-    pub(super) in_copy: bool,
     /// What the checker decided at each call or construction, by expression span and receiver
     /// schema: default bodies share spans across providers. Kept across checks because a body
     /// checked again may not repeat its calls.

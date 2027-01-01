@@ -109,11 +109,17 @@ impl Scopes {
     }
 
     /// The attributes for a read or write at an address that node `pointer` gives: its own
-    /// scope, apart from the other parameters'. Nothing when the address is not a parameter's.
-    pub(crate) fn tags(&self, pointer: u32) -> String {
+    /// scope, apart from the other parameters', when the address is a parameter's. An array may
+    /// start at any address, so nothing is said of its alignment but that.
+    pub(crate) fn tags(&self, pointer: u32, bits: u32) -> String {
+        let anywhere = if bits > 8 { "alignment = 1 : i64" } else { "" };
         let Some(own) = self.origin.get(pointer as usize).copied().flatten() else {
-            return String::new();
+            return match anywhere {
+                "" => String::new(),
+                _ => format!(" {{{anywhere}}}"),
+            };
         };
+        let comma = if anywhere.is_empty() { "" } else { ", " };
         let others: Vec<String> = self
             .parameters
             .iter()
@@ -121,7 +127,7 @@ impl Scopes {
             .map(|other| self.scope(*other))
             .collect();
         format!(
-            " {{alias_scopes = [{}], noalias_scopes = [{}]}}",
+            " {{alias_scopes = [{}], noalias_scopes = [{}]{comma}{anywhere}}}",
             self.scope(own),
             others.join(", ")
         )

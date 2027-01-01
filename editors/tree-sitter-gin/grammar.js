@@ -64,7 +64,7 @@ module.exports = grammar({
   reserved: {
     global: ($) => [
       "continue", "return", "break", "ref", "mut",
-      "deref", "domain", "then", "do", "to", "when", "where", "else",
+      "domain", "then", "do", "to", "when", "where", "else",
       "self", "for", "while", "use", "has", "and", "as", "in", "is", "of", "not", "or",
     ],
   },
@@ -680,7 +680,7 @@ module.exports = grammar({
     ),
 
     unary_expression: ($) => prec.right(PREC.prefix, seq(
-      field("operator", choice("-", "deref")),
+      field("operator", "-"),
       field("operand", $._expression),
     )),
 

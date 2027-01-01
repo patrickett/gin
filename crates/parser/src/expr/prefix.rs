@@ -63,7 +63,6 @@ impl Cursor<'_, '_> {
         let depth = u16::try_from(frame.prefixes.len()).expect("bounded prefix depth") + 2;
         self.check_expression_depth(depth)?;
         let (which, span) = match self.current() {
-            Some(Token::Deref) => (UnaryOperator::Deref, self.advance()?.span_id),
             // `domain of` is one operator written as two words.
             Some(Token::Domain) => {
                 let domain = self.advance()?.span_id;

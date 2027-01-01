@@ -50,7 +50,6 @@ typecheck/tests/constants.rs
 typecheck/tests/consuming_for.rs
 typecheck/tests/cross_module_traits.rs
 typecheck/tests/dependent_extents.rs
-typecheck/tests/deref_borrows.rs
 typecheck/tests/derived_facts.rs
 typecheck/tests/diagnostic_details.rs
 typecheck/tests/discriminants.rs

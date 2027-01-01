@@ -98,6 +98,23 @@ impl E {
         })
     }
 
+    /// `value as target`
+    #[must_use]
+    pub fn cast(self, target: impl Into<E>) -> Self {
+        let (value, target) = (self.binding_at_least(ATOM), target.into());
+        Self::open(move |writer| {
+            let value = Box::new(value.write(writer));
+            writer.space();
+            let as_keyword = writer.token("as");
+            writer.space();
+            Expr::Cast {
+                value,
+                as_keyword,
+                target: Box::new(target.write(writer)),
+            }
+        })
+    }
+
     /// `value.[index]`
     #[must_use]
     pub fn at(self, index: impl Into<E>) -> Self {
@@ -268,11 +285,21 @@ pub fn inline(name: &str, ty: impl Into<Ty>, value: impl Into<E>) -> E {
 /// `ref type`
 #[must_use]
 pub fn borrowed(ty: impl Into<E>) -> E {
-    let ty = ty.into().binding_at_least(UNARY);
+    lent(ty.into(), "ref", TypePrefixKind::Ref)
+}
+
+/// `mut type`
+#[must_use]
+pub fn borrowed_mut(ty: impl Into<E>) -> E {
+    lent(ty.into(), "mut", TypePrefixKind::Mut)
+}
+
+fn lent(ty: E, keyword: &'static str, kind: TypePrefixKind) -> E {
+    let ty = ty.binding_at_least(UNARY);
     E::new(UNARY, move |writer| {
         let keyword = writer.node(|writer| {
-            writer.token("ref");
-            TypePrefixKind::Ref
+            writer.token(keyword);
+            kind
         });
         writer.space();
         Expr::PrefixedType(PrefixedType {

@@ -659,7 +659,7 @@ fn a_mut_call_into_another_module_declares_the_extra_result() {
 
 #[test]
 fn a_read_and_a_write_through_an_address_lower_to_typed_llvm_memory_operations() {
-    let source = "#unrestricted\nByte is in 0 to 255\n\n#unrestricted\nAddress is in 0 to 18446744073709551615\n\n#unchecked\nswap(address Address, from in 0 to 15, into in 0 to 15):\n    region: address as mut [Byte; 16]\n    value: deref region.[from]\n    region.[into] :: value\n    return\n";
+    let source = "#unrestricted\nByte is in 0 to 255\n\n#unrestricted\nAddress is in 0 to 18446744073709551615\n\n#unchecked\nswap(address Address, from in 0 to 15, into in 0 to 15):\n    region: address as mut [Byte; 16]\n    value: region.[from]\n    region.[into] :: value\n    return\n";
     let (_directory, path) = fixture(source);
     let output = command(&path).output().unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -671,7 +671,7 @@ fn a_read_and_a_write_through_an_address_lower_to_typed_llvm_memory_operations()
         "-> !llvm.ptr, i8",
         "!llvm.ptr -> i8",
         "arith.extui %arg1 : i8 to i64",
-        "llvm.store %load3, %addr6 : i8, !llvm.ptr",
+        "llvm.store %load3, %addr5 : i8, !llvm.ptr",
     ] {
         assert!(stdout.contains(expected), "{expected}\n{stdout}");
     }

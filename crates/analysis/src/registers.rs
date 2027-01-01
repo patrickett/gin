@@ -197,12 +197,11 @@ impl Facts<'_> {
                     if field.borrow.is_none() {
                         self.collect_array_slots(&field_ty, offset, found, depth + 1)?;
                     }
-                    offset +=
-                        if field.borrow.is_some() && matches!(field.ty, SourceType::Array { .. }) {
-                            1
-                        } else {
-                            self.register_width(&field_ty).unwrap_or(0)
-                        };
+                    offset += if field.is_array_address() {
+                        1
+                    } else {
+                        self.register_width(&field_ty).unwrap_or(0)
+                    };
                 }
                 Some(())
             }
@@ -426,7 +425,7 @@ impl Facts<'_> {
             SourceType::Generic { index } if field.borrow.is_none() => {
                 self.kinds_of(arguments.get(index as usize)?, depth + 1)
             }
-            SourceType::Array { .. } if field.borrow.is_some() => Some(vec![WHOLE]),
+            SourceType::Array { .. } if field.is_array_address() => Some(vec![WHOLE]),
             other => self.kinds_of(&other, depth + 1),
         }
     }
@@ -542,9 +541,7 @@ impl Facts<'_> {
         }
         let mut total = 0;
         for field in &aggregate.fields {
-            total += if (field.borrow.is_some() && matches!(field.ty, SourceType::Array { .. }))
-                || self.owned_array(&field.ty).is_some()
-            {
+            total += if field.is_array_address() || self.owned_array(&field.ty).is_some() {
                 1
             } else {
                 self.flat_width(&field.stored(), depth + 1)?
@@ -556,7 +553,7 @@ impl Facts<'_> {
     /// A field's registers. A borrowed array (`data ref [element; len]`) is the address of its
     /// first element, one register; its length is the sibling field.
     pub fn field_width(&self, field: &CheckedSourceField) -> Option<usize> {
-        if field.borrow.is_some() && matches!(field.ty, SourceType::Array { .. }) {
+        if field.is_array_address() {
             return Some(1);
         }
         self.register_width(&field.stored())

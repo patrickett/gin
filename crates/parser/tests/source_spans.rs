@@ -1405,7 +1405,6 @@ fn check_expression<'a>(
             contained(file, span, operator.span_id);
             let written = match operator.value {
                 ast::UnaryOperator::Negate => "-",
-                ast::UnaryOperator::Deref => "deref",
                 ast::UnaryOperator::Not => "not",
                 ast::UnaryOperator::DomainOf => "domain of",
             };

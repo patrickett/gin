@@ -91,6 +91,17 @@ pub fn fix(name: &str, value: impl Into<E>) -> S {
     local(name, None, BindingOperator::ColonEquals, value.into())
 }
 
+/// `name type := value`
+#[must_use]
+pub fn fix_as(name: &str, ty: impl Into<Ty>, value: impl Into<E>) -> S {
+    local(
+        name,
+        Some(ty.into()),
+        BindingOperator::ColonEquals,
+        value.into(),
+    )
+}
+
 fn local(name: &str, ty: Option<Ty>, operator: BindingOperator, value: E) -> S {
     let name = name.to_owned();
     S::new(move |writer| {

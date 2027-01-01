@@ -1,12 +1,15 @@
-core.memory.pointer use Address, Pointer
+core.memory.pointer use Address
+core.os.macho use Byte
 
---- Room for one `element` at an address, with nothing in it.
+--- Room for one `element`, with nothing in it: the bytes it takes.
 Empty(element) has
-    _address Pointer(element) where _address + #size(element) <= Address.max
+    _length Address where _length = #size(element)
+    _bytes  [Byte; _length]
 
---- An `element` stored at an address.
+--- Memory that holds an `element`.
 Full(element) has
-    _address Pointer(element) where _address + #size(element) <= Address.max
+    _count in 1 to 1
+    _place [element; _count]
 
 --- What `take` gives back: the value that was stored, and the room it left.
 Taken(element) has
@@ -14,18 +17,15 @@ Taken(element) has
     slot  Empty(element)
 
 --- Stores `value` in the room.
-#unchecked
 fill(element Type, slot Empty(element), value element) Full(element):
-    slot is Empty(address: _address)
-    base: address
-    region: base as mut [element; 1]
-    region.[0] :: value
-    Full(_address: address)
+    slot is Empty(length: _length, bytes: _bytes)
+    place: bytes as [element; 1]
+    place.[0] :: value
+    Full(_count: 1, _place: place)
 
 --- Takes the stored value out, leaving the room empty.
-#unchecked
 take(element Type, slot Full(element)) Taken(element):
-    slot is Full(address: _address)
-    base: address
-    region: base as mut [element; 1]
-    Taken(value: deref region.[0], slot: Empty(_address: address))
+    slot is Full(count: _count, place: _place)
+    value: place.[0]
+    size: #size(element)
+    Taken(value: value, slot: Empty(_length: size, _bytes: place as [Byte; size]))

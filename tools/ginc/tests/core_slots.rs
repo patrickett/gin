@@ -198,8 +198,8 @@ fn memory_is_given_back_once() {
 #[test]
 fn a_region_and_a_slot_are_not_built_from_a_number_outside_the_library() {
     refused(
-        "#entry\nstart() in 0 to 255:\n    span: dissolve(Region(address: 12345, length: 8))\n    0\n",
-        "private-name",
+        "#entry\nstart() in 0 to 255:\n    span: dissolve(Region(length: 8, bytes: 12345))\n    0\n",
+        "type-mismatch",
     );
     refused(
         "put(value Token) Full(Token): fill(Token, Empty(address: 12345), value)\n",
@@ -230,7 +230,46 @@ fn a_slot_is_filled_when_empty_and_emptied_when_full_at_its_own_type() {
 #[test]
 fn two_views_of_one_address_are_not_held_together() {
     refused(
-        "#unrestricted\nCell is in 0 to 9\n\n#unchecked\nshared(address Address) in 0 to 9:\n    first: address as mut [Cell; 1]\n    second: address as mut [Cell; 1]\n    first.[0] :: 1\n    second.[0] :: 7\n    deref first.[0]\n",
+        "#unrestricted\nCell is in 0 to 9\n\n#unchecked\nshared(address Address) in 0 to 9:\n    first: address as mut [Cell; 1]\n    second: address as mut [Cell; 1]\n    first.[0] :: 1\n    second.[0] :: 7\n    first.[0]\n",
         "borrow-conflict",
     );
+}
+
+/// What a stored value borrows is seen by nobody: it could be gone when the value is taken out.
+#[test]
+fn a_value_that_borrows_is_not_stored() {
+    for (field, value) in [
+        ("mut Wide", "Wide: 7"),
+        ("ref [Wide; 4]", "[Wide; 4]: [7; 4]"),
+    ] {
+        refused(
+            &format!(
+                "Lent has\n    at {field}\n\nhide(slot Empty(Lent)) Full(Lent):\n    local {value}\n    lent: Lent(at: local)\n    fill(Lent, slot, lent)\n"
+            ),
+            "borrow-escape",
+        );
+    }
+    for hidden in [
+        "Kept has\n    slot Full(Lent)\n",
+        "Kept(element) has\n    slot Full(element)\n\npass(kept Kept(Lent)) Kept(Lent): kept\n",
+        "Kept(element) is .Some(Full(element)) or .None\n\npass(kept Kept(Lent)) Kept(Lent): kept\n",
+        "cut(region Region) Carved(Lent): carve(Lent, region)\n",
+    ] {
+        refused(
+            &format!("Lent has\n    at mut Wide\n\n{hidden}"),
+            "borrow-escape",
+        );
+    }
+}
+
+/// A slot holds no borrow itself, so its size is a number like that of any other record: how many
+/// it holds, and where.
+#[test]
+fn a_slot_has_a_size() {
+    let (directory, output) = build(
+        "#entry\nstart() in 0 to 255:\n    size: #size(Full(Token))\n    when size <= 255 then size else 255\n",
+    );
+    assert!(output.status.success(), "{output:?}");
+    let program = directory.path().join("program");
+    assert_eq!(Command::new(&program).status().unwrap().code(), Some(16));
 }

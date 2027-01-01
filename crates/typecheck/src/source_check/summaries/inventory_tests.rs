@@ -137,8 +137,8 @@ fn opaque_forwarding_preserves_fresh_empty_and_unmaterialized_records() {
         "#unrestricted\nAddress is in 0 to 18446744073709551615\n",
         "#unchecked\n",
         "lazy(address Address) Pair:\n",
-        "    region: address as mut [Pair; 1]\n",
-        "    return deref region.[0]\n",
+        "    place: address as [Pair; 1]\n",
+        "    return place.[0]\n",
         "identity(element Type, value element) element: return value\n",
     ))
     .unwrap();

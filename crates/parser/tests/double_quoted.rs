@@ -88,13 +88,8 @@ fn call_arguments_may_be_separated_by_newlines() {
     }
 }
 
-// `deref value` hands over the value a borrow refers to. No value is written as a borrow: `ref` and
+// No value is written as a borrow: `ref` and
 // `mut` before a value are refused, and the value is read without them.
-
-fn first_value(source: &str) -> ast::Expression {
-    let file = parser::parse_strict(source).expect(source);
-    value(&file).clone()
-}
 
 #[test]
 fn ref_and_mut_are_refused_in_value_positions() {
@@ -112,38 +107,4 @@ fn ref_and_mut_are_refused_in_value_positions() {
         panic!("cast")
     };
     assert!(matches!(cast.value, Expr::Call { .. }), "{cast:?}");
-}
-
-#[test]
-fn deref_is_a_prefix_operator() {
-    for (source, operand_is_group) in [
-        ("x: deref value\n", false),
-        ("x: deref(stats)\n", true),
-        ("x: Copied(value: deref self)\n", false),
-    ] {
-        let expression = first_value(source);
-        let target = match &expression.value {
-            Expr::Call { arguments, .. } => match &arguments.value[0].value {
-                ast::Argument::Named { value, .. } => value.clone(),
-                ast::Argument::Positional(value) => value.clone(),
-                ast::Argument::Typed { annotation, .. } => annotation.clone(),
-            },
-            _ => expression,
-        };
-        let Expr::Unary { operator, operand } = &target.value else {
-            panic!("unary in {source:?}: {target:?}")
-        };
-        assert_eq!(operator.value, ast::UnaryOperator::Deref, "{source:?}");
-        assert_eq!(matches!(operand.value, Expr::Group(_)), operand_is_group);
-    }
-}
-
-/// `deref value + 1` is `(deref value) + 1`.
-#[test]
-fn deref_binds_like_unary_minus() {
-    let expression = first_value("x: deref value + 1\n");
-    let Expr::Binary { left, .. } = &expression.value else {
-        panic!("binary: {expression:?}")
-    };
-    assert!(matches!(left.value, Expr::Unary { .. }));
 }

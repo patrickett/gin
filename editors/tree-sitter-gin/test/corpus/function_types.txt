@@ -79,12 +79,12 @@ next: 1
       (number))))
 
 ==================
-a cast to a loan of a sequence, read through deref
+a cast to a loan of a sequence
 ==================
 
 first(place Address) Word:
     counts := place as ref [Word; 1]
-    deref counts.[0]
+    counts.[0]
 
 ---
 
@@ -110,11 +110,10 @@ first(place Address) Word:
                   (type_identifier))
                 (literal
                   (number)))))))
-      (unary_expression
-        (index_expression
-          (identifier)
-          (literal
-            (number)))))))
+      (index_expression
+        (identifier)
+        (literal
+          (number))))))
 
 ==================
 a parameter of a function type

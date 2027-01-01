@@ -252,6 +252,7 @@ impl<'a> Checker<'a> {
         // A view has no slots of its own to keep: each read is a copy of what is there.
         if let SourceType::Array { id } = value.ty
             && self.module.instances[id as usize].head == CheckedSourceInstanceHead::Slice
+            && !self.is_owned_memory(value)
         {
             return self.dynamic_select(select, index);
         }
@@ -313,6 +314,7 @@ impl<'a> Checker<'a> {
             let name = element_writes::indexed_root(base).map_or("the array", |(name, _)| name);
             self.move_guard(value, name)?;
             self.charge_flow()?;
+            let extent = self.slot_count(value)?.unwrap_or(extent);
             self.proof.owners[owner].owed.take(slot, extent);
             if let Some(at) = self.visiting {
                 self.slot_moves.insert((owner, slot), at);
@@ -359,6 +361,7 @@ impl<'a> Checker<'a> {
                 ));
             }
             self.position_count(value.ty)?;
+            self.memory_whole(value, name)?;
             return Ok(value);
         }
     }
@@ -372,6 +375,7 @@ impl<'a> Checker<'a> {
                 .owner
                 .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
             self.charge(1)?;
+            self.memory_whole(value, "the memory")?;
             if let Some(&slot) = self.proof.owners[owner].owed.moved.first() {
                 return Err(self.slot_moved(owner, slot));
             }

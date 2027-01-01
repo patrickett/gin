@@ -6,7 +6,7 @@ core.os.macho use import
 --- operating system.
 Lease has
     _address Address
-    _length  Address where _address + _length <= Address.max
+    _length  Address
 
 --- What `reserve` gives: the memory, and the lease that gives it back.
 Reserved has

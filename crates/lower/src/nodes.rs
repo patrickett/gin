@@ -60,15 +60,15 @@ impl Context<'_> {
                     if kinds.len() != fields.len() {
                         return None;
                     }
-                    let tags = self.scopes.borrow().tags(*pointer);
-                    let (pointer, index) =
+                    let (start, index) =
                         self.address_operands(body, (*pointer, *index), id, values, ops)?;
-                    let base = self.record_address(id, &pointer, &index, size, ops);
+                    let base = self.record_address(id, &start, &index, size, ops);
                     let mut names = Vec::with_capacity(fields.len());
                     for (k, ((offset, bits, signed), (held, _))) in
                         fields.into_iter().zip(kinds).enumerate()
                     {
                         let address = self.field_address(id, k, &base, offset, ops);
+                        let tags = self.scopes.borrow().tags(*pointer, bits);
                         if bits == held {
                             ops.push(format!(
                                 "    %load{id}_{k} = llvm.load {address}{tags} : !llvm.ptr -> i{bits}"
@@ -92,7 +92,7 @@ impl Context<'_> {
                 CheckedSourceBodyKind::Load { pointer, index }
                 | CheckedSourceBodyKind::ElementBorrow { pointer, index } => {
                     let (bits, signed) = self.memory_element(&expr.ty)?;
-                    let tags = self.scopes.borrow().tags(*pointer);
+                    let tags = self.scopes.borrow().tags(*pointer, bits);
                     let (pointer, index) =
                         self.address_operands(body, (*pointer, *index), id, values, ops)?;
                     let address = self.memory_address(id, &pointer, &index, bits, ops);
@@ -125,10 +125,9 @@ impl Context<'_> {
                 {
                     let element = &body.expressions[*value as usize].ty;
                     let (size, fields) = self.memory_record(element)?;
-                    let tags = self.scopes.borrow().tags(*pointer);
-                    let (pointer, index) =
+                    let (start, index) =
                         self.address_operands(body, (*pointer, *index), id, values, ops)?;
-                    let base = self.record_address(id, &pointer, &index, size, ops);
+                    let base = self.record_address(id, &start, &index, size, ops);
                     let stored = match values.get(*value as usize)? {
                         Some(stored) => stored.split(", ").map(str::to_owned).collect(),
                         None => Vec::new(),
@@ -141,6 +140,7 @@ impl Context<'_> {
                         fields.into_iter().zip(stored).zip(kinds).enumerate()
                     {
                         let address = self.field_address(id, k, &base, offset, ops);
+                        let tags = self.scopes.borrow().tags(*pointer, bits);
                         let stored = convert(&stored, held, bits, &format!("narrow{id}_{k}"), ops);
                         ops.push(format!(
                             "    llvm.store {stored}, {address}{tags} : i{bits}, !llvm.ptr"
@@ -155,7 +155,7 @@ impl Context<'_> {
                 } => {
                     let element = &body.expressions[*value as usize].ty;
                     let (bits, _) = self.memory_element(element)?;
-                    let tags = self.scopes.borrow().tags(*pointer);
+                    let tags = self.scopes.borrow().tags(*pointer, bits);
                     let (pointer, index) =
                         self.address_operands(body, (*pointer, *index), id, values, ops)?;
                     let address = self.memory_address(id, &pointer, &index, bits, ops);

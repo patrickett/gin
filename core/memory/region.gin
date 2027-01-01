@@ -1,43 +1,26 @@
-core.memory.pointer use Address, Pointer
+core.memory.pointer use Address
 core.memory.slot use Empty
 core.os.macho use Byte
 
 --- `length` bytes that the program owns, that nothing else uses and that hold no value.
 Region has
-    _address Address
-    length   Address where _address + length <= Address.max
-    bytes    mut [Byte; length]
-    _owned   Owned
+    length Address
+    bytes  [Byte; length]
 
     --- Where the region starts.
-    address(self ref) Address: self._address
+    address(self ref) Address: self.bytes as Address
 
     --- Where the region is, as plain numbers.
-    span(self ref) Span: Span(address: self._address, length: self.length)
+    span(self ref) Span: Span(address: self.address, length: self.length)
 
     --- Cuts the region in two: its first `at` bytes, and the rest.
     split(self, at Address where at <= self.length) halves Halves
         where halves.front.length = at and halves.back.length = self.length - at:
-        self is Region(address: _address, length, bytes, owned: _owned)
-        owned is Owned
+        self is Region(length, bytes)
         Halves(
-            front: Region(
-                _address: address
-                length: at
-                bytes: bytes.[0; at]
-                _owned: Owned
-            )
-            back: Region(
-                _address: address + at
-                length: length - at
-                bytes: bytes.[at; length - at]
-                _owned: Owned
-            )
+            front: Region(length: at, bytes: bytes.[0; at])
+            back: Region(length: length - at, bytes: bytes.[at; length - at])
         )
-
---- What makes a region something to give back: bytes alone are only borrowed, and could be
---- forgotten.
-Owned has
 
 --- What `split` gives back: the first bytes of the region, and the rest.
 Halves has
@@ -51,8 +34,7 @@ _region(
     address Address
     length Address where address + length <= Address.max
 ) Region:
-    bytes: address as mut [Byte; length]
-    Region(_address: address, length: length, bytes: bytes, _owned: Owned)
+    Region(length: length, bytes: address as [Byte; length])
 
 --- Where memory that nothing else uses starts, as whoever gives it out answers: 0 or the last
 --- address when there was none. Only code trusted to be such an answer makes one.
@@ -76,37 +58,21 @@ Room(element) has
 Carved(element) is .Cut(Room(element)) or .Whole(Region)
 
 --- Cuts room for one `element` from the front of the region.
----
---- Marked because the slots it makes are trusted not to overlap: the compiler proves the
---- arithmetic stays in range, not that it is the right arithmetic.
-#unchecked
 carve(element Type, region Region) Carved(element):
-    region is Region(address: _address, length, bytes, owned: _owned)
+    address: region.address
+    region is Region(length, bytes)
     size: #size(element)
-    when address > 0 and length >= size and address % #alignment(element) = 0
+    when address > 0 and length >= size and address + size <= Address.max and address % #alignment(element) = 0
         then Carved.Cut(Room(
-            slot: Empty(_address: address as Pointer(element))
-            rest: Region(
-                _address: address + size
-                length: length - size
-                bytes: bytes.[size; length - size]
-                _owned: owned
-            )
+            slot: Empty(_length: size, _bytes: bytes.[0; size])
+            rest: Region(length: length - size, bytes: bytes.[size; length - size])
         ))
-        else Carved.Whole(Region(
-            _address: address
-            length: length
-            bytes: bytes
-            _owned: owned
-        ))
+        else Carved.Whole(Region(length: length, bytes: bytes))
 
 --- Gives the room back as a region of the element's size.
----
---- Marked because the region it makes is trusted to be exactly the slot's room.
-#unchecked
 release(element Type, slot Empty(element)) Region:
-    slot is Empty(address: _address)
-    _region(address as Address, #size(element))
+    slot is Empty(length: _length, bytes: _bytes)
+    Region(length: length, bytes: bytes)
 
 --- Two regions that `join` could not make one: they are not next to each other.
 Apart has
@@ -120,24 +86,26 @@ Joined is .One(Region) or .Two(Apart)
 #unrestricted
 Span has
     address Address
-    length  Address where address + length <= Address.max
+    length  Address
 
 --- Gives the region up, for handing its memory back to whoever it came from.
 dissolve(region Region) Span:
-    region is Region(address: _address, length, bytes, owned: _owned)
-    owned is Owned
-    Span(address: address, length: length)
+    span: region.span
+    region is Region(length, bytes)
+    span
 
 --- Makes one region of two when the second begins where the first ends.
----
---- Marked because the region it makes is trusted to cover exactly the two it was given.
-#unchecked
 join(first Region, second Region) Joined:
-    a: dissolve(first)
-    b: dissolve(second)
-    when a.address + a.length = b.address
-        then Joined.One(_region(a.address, a.length + b.length))
-        else Joined.Two(Apart(
-            first: _region(a.address, a.length)
-            second: _region(b.address, b.length)
+    first is Region(length, bytes)
+    second is Region(more: length, rest: bytes)
+    start: bytes as Address
+    next: rest as Address
+    when start + length = next and length + more <= Address.max
+        return Joined.One(Region(
+            length: length + more
+            bytes: (bytes, rest) as [Byte; length + more]
         ))
+    Joined.Two(Apart(
+        first: Region(length: length, bytes: bytes)
+        second: Region(length: more, bytes: rest)
+    ))

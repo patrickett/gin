@@ -150,6 +150,12 @@ impl Function {
         self
     }
 
+    /// `#unchecked` on the line above
+    #[must_use]
+    pub fn unchecked(self) -> Declaration {
+        Declaration::Marked(Marker::Unchecked, Box::new(self.into()))
+    }
+
     /// `where place :: value`, and `, place :: value` for each one after the first
     #[must_use]
     pub fn leaves(mut self, place: impl Into<E>, value: impl Into<E>) -> Self {
@@ -439,6 +445,7 @@ pub enum Declaration {
 
 #[derive(Clone, Copy)]
 pub enum Marker {
+    Unchecked,
     Unrestricted,
     Wrap,
 }
@@ -636,6 +643,10 @@ impl Declaration {
     fn items(&self, writer: &mut Writer, items: &mut Vec<Spanned<Item>>) {
         if let Self::Marked(marker, declaration) = self {
             items.push(writer.node(|writer| match marker {
+                Marker::Unchecked => {
+                    writer.token("#unchecked");
+                    Item::Unchecked
+                }
                 Marker::Unrestricted => {
                     writer.token("#unrestricted");
                     Item::Unrestricted

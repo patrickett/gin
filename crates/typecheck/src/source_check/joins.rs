@@ -558,6 +558,8 @@ impl<'a> Checker<'a> {
             lent: Vec::new(),
             droppable: y.droppable,
             extent: None,
+            memory: false,
+            start: None,
             claims: Vec::new(),
         };
         for (side, owner) in pair.into_iter().enumerate() {

@@ -126,7 +126,6 @@ fn misspelled(file: &SourceFile) -> Vec<String> {
                     let symbol = match operator.value {
                         UnaryOperator::Negate => "-",
                         UnaryOperator::Not => "not",
-                        UnaryOperator::Deref => "deref",
                         UnaryOperator::DomainOf => "domain of",
                     };
                     spellings.push((symbol, place(operator.span_id)));

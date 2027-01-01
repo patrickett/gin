@@ -55,6 +55,11 @@ pub(super) struct Owner {
     pub(super) droppable: bool,
     /// For an array of run-time length: the identity of the number it is as long as.
     pub(super) extent: Option<u32>,
+    /// An array of run-time length that is memory its owner has to itself: what a field that owns
+    /// its memory holds, or what a cast or a cut made of that (`owned_memory.rs`).
+    pub(super) memory: bool,
+    /// The address such memory starts at, once it was asked for: asked again, it is the same.
+    pub(super) start: Option<Value>,
     /// The claims of the variants a call's result may be (`where` after each written variant), with
     /// the call's argument values: assumed when the variant is the one in play (`apply_claims`),
     /// not at the call, so that an arm that cannot be taken is not checked under them.
@@ -415,6 +420,12 @@ impl<'a> Checker<'a> {
             self.validate_schema_layout(schema)
                 .map_err(|error| self.failure(error, self.module.schemas[schema].body.span_id))?;
         }
+        // Types written in the declarations themselves were named before any claim was known.
+        for id in 0..self.module.instances.len() {
+            self.measures_no_borrow(id)
+                .map_err(|flaw| self.unplaced(flaw))?;
+        }
+        self.claims_known = true;
         self.proof.finish_layout_validation();
         self.replay.finish_layout_validation();
         Ok(())
@@ -1185,9 +1196,65 @@ impl<'a> Checker<'a> {
                 let id = self.module.instances.len();
                 self.module.instances.push(Instance { head, arguments });
                 self.module.instance_index.insert(index, id);
+                if self.claims_known
+                    && let Err(flaw) = self.measures_no_borrow(id)
+                {
+                    // Forgotten, so that naming the type again is refused again.
+                    self.module.instance_index.retain(|known| *known != id);
+                    return Err(flaw);
+                }
                 Ok(self.head_type(head, id as u32))
             }
         }
+    }
+
+    /// Refuses a type whose claims, or those of a type in it, take the size of one that borrows
+    /// (`Empty(Lent)`): it stands for memory where the checker cannot follow the borrow.
+    fn measures_no_borrow(&mut self, id: usize) -> Result<()> {
+        let instance = &self.module.instances[id];
+        let CheckedSourceInstanceHead::Nominal { schema } = instance.head else {
+            return Ok(());
+        };
+        let arguments = instance.arguments.clone();
+        let layout = &self.module.layouts[schema as usize];
+        let keeps_memory = layout
+            .schema
+            .fields
+            .iter()
+            .any(CheckedSourceField::owns_memory);
+        if !keeps_memory && !arguments.iter().any(|argument| self.may_borrow(*argument)) {
+            return Ok(());
+        }
+        self.charge(arguments.len() + 1)?;
+        let layout = &self.module.layouts[schema as usize];
+        let mut measured = Vec::new();
+        for constraint in &layout.constraints {
+            constraint.right.measured(&mut measured);
+            if let Some(term) = &constraint.left_term {
+                term.measured(&mut measured);
+            }
+        }
+        let inside: Vec<SourceType> = (layout.schema.fields.iter().map(|field| field.ty))
+            .chain(layout.schema.variants.iter().copied())
+            .collect();
+        let kept = layout
+            .schema
+            .fields
+            .iter()
+            .filter(|field| field.owns_memory());
+        for field in kept {
+            if let SourceType::Array { id } = field.ty {
+                measured.extend_from_slice(&self.module.instances[id as usize].arguments);
+            }
+        }
+        for ty in measured {
+            let ty = self.substitute(ty, &arguments)?;
+            self.layout_query(ty, false)?;
+        }
+        for ty in inside {
+            self.substitute(ty, &arguments)?;
+        }
+        Ok(())
     }
 
     pub(super) fn instance_fields(&mut self, id: u32) -> Result<Vec<SourceType>> {
@@ -1299,7 +1366,7 @@ impl<'a> Checker<'a> {
             self.charge_flow()?;
             let owner = self.proof.owners.len();
             let unrestricted = self.capability_of(ty) == Capability::Unrestricted;
-            let droppable = self.is_view(ty) || self.is_plain_array(ty);
+            let droppable = self.is_view(ty) || self.is_plain_array(ty) || self.is_plain_memory(ty);
             self.proof.owners.push(Owner {
                 owed: obligation::Obligation::default(),
                 unrestricted,
@@ -1312,6 +1379,8 @@ impl<'a> Checker<'a> {
                 lent: Vec::new(),
                 droppable,
                 extent: None,
+                memory: false,
+                start: None,
                 claims: Vec::new(),
             });
             self.bind_sized_extent(owner, ty);
@@ -2089,10 +2158,21 @@ impl<'a> Checker<'a> {
                         let value = values
                             .pop()
                             .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
+                        if let Some(made) = self.memory_cast(expression.span_id, value, target)? {
+                            values.push(made);
+                            continue;
+                        }
                         let target = self.cast_target(target)?;
                         values.push(self.reconstruct(value, target)?);
+                    } else if let Some(joined) = self.join_memory(value, target)? {
+                        values.push(joined);
+                    } else if let Some(emptied) = self.emptied_memory(value, target)? {
+                        pending.push(EvalTask::Expression(expression, expected, true));
+                        values.push(emptied);
                     } else if let Some(view) = self.view_cast(expression, value, target)? {
                         values.push(view);
+                    } else if let Some(address) = self.array_address(value, target)? {
+                        values.push(address);
                     } else {
                         self.charge(2)?;
                         pending.push(EvalTask::Expression(expression, expected, true));
@@ -2402,40 +2482,6 @@ impl<'a> Checker<'a> {
                     }
                     values.push(field);
                 }
-                // `deref value`, only in an `#unchecked` function: what a borrow refers to.
-                Expr::Unary { operator, operand } if operator.value == UnaryOperator::Deref => {
-                    if visited {
-                        let borrowed = values
-                            .pop()
-                            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
-                        values.push(self.copy_out(borrowed)?);
-                    } else if !self.unchecked {
-                        let detail = "a copy needs no `deref`, since the type of what receives \
-                            it decides; `deref` moves a value out of memory, which stops being \
-                            checked"
-                            .to_owned();
-                        return Err(self
-                            .explain(
-                                SourceCheckError::MissingAcceptance,
-                                SourceCheckCode::NeedsUnchecked,
-                                detail,
-                                explain::Support::Fix(
-                                    "do it in a function marked `#unchecked`".to_owned(),
-                                ),
-                            )
-                            .at(operator.span_id));
-                    } else if let Some(element) = self.raw_linear_element(operand)? {
-                        values.push(self.take_out(expression.span_id, operand, element)?);
-                    } else if self.proof.in_copy && self.is_place(operand)? {
-                        // In a type's own `copy` the receiver is read in place, not moved.
-                        let borrowed = self.project_place(operand)?;
-                        values.push(self.copy_out(borrowed)?);
-                    } else {
-                        self.charge(2)?;
-                        pending.push(EvalTask::Expression(expression, expected, true));
-                        pending.push(EvalTask::Expression(operand, None, false));
-                    }
-                }
                 // `values.[n % 4]`: an index is any number, worked out before the element is read.
                 Expr::Select(select) if select.length.is_none() => {
                     if visited {
@@ -2448,6 +2494,9 @@ impl<'a> Checker<'a> {
                         pending.push(EvalTask::Expression(expression, expected, true));
                         pending.push(EvalTask::Expression(&select.index, None, false));
                     }
+                }
+                Expr::Select(select) if let Some(part) = self.cut_memory(select)? => {
+                    values.push(part);
                 }
                 _ => values.push(self.expression(expression)?),
             }
@@ -3114,6 +3163,7 @@ impl<'a> Checker<'a> {
                 .view_as(*value, *expected)
                 .map_err(|flaw| flaw.of_field(index))?;
         }
+        self.owns_its_memory(schema, &children)?;
         self.lengths_agree(schema, &children)?;
         self.field_requirements(id, &mut children, false)?;
         for value in &children {
