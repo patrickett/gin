@@ -1,18 +1,7 @@
 //! `x is Pattern` as an ordinary condition term, combined with `and`, `or` and `not`.
+mod support;
 use ast::{BinaryOperator, Expr, Expression, Item, SourceFile, Statement};
-
-fn returned(file: &SourceFile) -> &Expression {
-    let Item::Binding(binding) = &file.items[0].value else {
-        panic!("function")
-    };
-    let Expr::Block(block) = &binding.value.as_ref().unwrap().expression.value else {
-        panic!("block body")
-    };
-    let Statement::Return(ret) = &block.statements.last().unwrap().value else {
-        panic!("return")
-    };
-    ret.value.as_ref().unwrap()
-}
+use support::returned;
 
 fn binary(expression: &Expression, operator: BinaryOperator) -> (&Expression, &Expression) {
     let Expr::Binary {

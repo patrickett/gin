@@ -1,29 +1,8 @@
-use ast::{
-    Argument, Expr, Expression, Item, LiteralKind, MatchExpression, MatchPattern, SourceFile,
-    Statement, SyntaxNodeKind, UnaryOperator,
-};
+mod support;
+use ast::{Argument, Expr, LiteralKind, MatchPattern, Statement, SyntaxNodeKind, UnaryOperator};
 use parser::{ParseFailure, ParseLimit, ParseLimits, ParseOptions};
 use std::cell::Cell;
-
-fn value(file: &SourceFile, index: usize) -> &Expression {
-    let Item::Binding(binding) = &file.items[index].value else {
-        panic!("binding")
-    };
-    &binding.value.as_ref().unwrap().expression
-}
-
-fn declares(file: &SourceFile, name: &str) -> bool {
-    file.items
-        .iter()
-        .any(|item| matches!(&item.value, Item::Binding(binding) if binding.name.value == name))
-}
-
-fn case(expression: &Expression) -> &MatchExpression {
-    let Expr::Match(case) = &expression.value else {
-        panic!("case: {expression:#?}")
-    };
-    case
-}
+use support::{case, declares, value};
 
 #[test]
 fn two_slot_selector_retains_integer_arms_without_semantic_metadata() {

@@ -45,7 +45,7 @@ pub use expr::{
     ConditionalExpression, Contract, DestructurePattern, DestructureStatement, ElseBranch, Expr,
     Expression, Guard, IsTest, LiteralKind, MatchArm, MatchExpression, MatchPattern, PatternFields,
     ReturnStatement, Statement, TemplatePart, TemplateStatement, Transition, UnaryOperator,
-    VariantPattern, WhenIsStatement, WhenStatement,
+    VariantPattern, WhenIsStatement, WhenStatement, dotted_names,
 };
 pub use item::{
     Binding, BindingConvention, BindingOperator, BindingValue, Convention, ExtraResult,

@@ -5,11 +5,11 @@
 //! `when n < 2 then return 0` followed by the rest of the body is a choice between the two
 //! values, each arm in its own branch so that only the arm taken runs; the first test pins the
 //! shape, the second runs it.
+mod common;
+use common::{emit, fixture, run_every_input_with};
 #[path = "support/call_main.rs"]
 mod call_main;
-use std::io::Write;
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 const SOURCE: &str = "\
 clamp(n in 0 to 9) in 0 to 7:
@@ -17,31 +17,6 @@ clamp(n in 0 to 9) in 0 to 7:
     when n > 8 return 7
     return n - 2
 ";
-
-fn fixture(text: &str) -> (tempfile::TempDir, std::path::PathBuf) {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("input.gin");
-    std::fs::write(&path, text).unwrap();
-    (directory, path)
-}
-
-fn emit(path: &Path) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_ginc"))
-        .arg("--emit")
-        .arg("mlir")
-        .arg(path)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    String::from_utf8(output.stdout).unwrap()
-}
-
-/// The module between the ```mlir fence of `ginc`'s output.
-fn module(output: &str) -> String {
-    let start = output.find("module {").unwrap();
-    let end = output.rfind("\n}").unwrap() + 2;
-    output[start..end].to_owned()
-}
 
 #[test]
 fn the_guards_are_compares_and_branches_with_the_first_outermost() {
@@ -72,35 +47,6 @@ fn run_every_input(source: &str, function: &str, expected: impl Fn(i32) -> i32) 
         ],
         expected,
     );
-}
-
-fn run_every_input_with(
-    source: &str,
-    function: &str,
-    pipeline: &[&str],
-    expected: impl Fn(i32) -> i32,
-) {
-    let (_directory, path) = fixture(source);
-    let lowered_module = module(&emit(&path));
-    let wrapper = call_main::with_main(&lowered_module, function);
-    let mut arguments = pipeline.to_vec();
-    if !arguments.contains(&"--reconcile-unrealized-casts") {
-        arguments.push("--reconcile-unrealized-casts");
-    }
-    let lowered = pipe("mlir-opt", &arguments, &wrapper);
-    let llvm = pipe("mlir-translate", &["--mlir-to-llvmir"], &lowered);
-    let directory = tempfile::tempdir().unwrap();
-    let file = directory.path().join("lowered.ll");
-    std::fs::write(&file, llvm).unwrap();
-    for n in 0..=9i32 {
-        let arguments = vec!["x"; n as usize];
-        let status = Command::new("lli")
-            .arg(&file)
-            .args(&arguments)
-            .status()
-            .unwrap();
-        assert_eq!(status.code(), Some(expected(n)), "{function}({n})");
-    }
 }
 
 #[test]
@@ -380,29 +326,6 @@ level(n in 0 to 9) in 0 to 9:
             9
         }
     });
-}
-
-fn pipe(program: &str, arguments: &[&str], input: &str) -> String {
-    let mut child = Command::new(program)
-        .args(arguments)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "{program}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
 }
 
 /// A `return` inside a `while`: the loop carries whether it has returned and what it returned,

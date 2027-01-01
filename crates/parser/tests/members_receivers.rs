@@ -1,12 +1,10 @@
+mod support;
 use ast::{
-    Annotation, Binding, Convention, Expr, Item, SourceFile, SpanId, Statement, TypeBody,
-    TypeMember, TypePrefixKind,
+    Annotation, Binding, Convention, Expr, Item, SourceFile, Statement, TypeBody, TypeMember,
+    TypePrefixKind,
 };
+use support::written;
 
-fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
-    let span = file.span_table.get(span);
-    (span.start(), span.extract(&file.text))
-}
 fn assert_declares(file: &SourceFile, name: &str, offset: usize) {
     assert!(
         file.items

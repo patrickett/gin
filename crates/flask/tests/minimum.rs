@@ -1,4 +1,6 @@
+mod support;
 use std::collections::BTreeMap;
+use support::policy;
 
 use flask::{MinimumRequirement, Registry, RegistryError, Release, ReleaseStatus, SecurityPolicy};
 use semver::Version;
@@ -30,14 +32,6 @@ fn add(registry: &mut Registry, name: &str, version: &str, dependencies: &[(&str
     registry
         .set_status(name, &version, ReleaseStatus::Eligible)
         .unwrap();
-}
-
-fn policy() -> SecurityPolicy {
-    SecurityPolicy {
-        now: 300_000,
-        metadata_expires_at: 400_000,
-        cooldown_seconds: 259_200,
-    }
 }
 
 #[test]

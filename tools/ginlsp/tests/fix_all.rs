@@ -1,22 +1,15 @@
 //! `source.fixAll.gin` through the real binary: offered only when the request asks for source
 //! actions, one action removing every redundant `return` in the file, and advertised in the
 //! capabilities.
+use common::temp_file;
 mod common;
 
-use common::{Client, uri};
+use common::Client;
 use serde_json::{Value, json};
-use std::fs;
 
 const TWO_RETURNS: &str =
     "a(n in 0 to 9) in 0 to 9:\n    m: n\n    return m\n\nb(n in 0 to 9) in 0 to 9: return n\n";
 const FIXED: &str = "a(n in 0 to 9) in 0 to 9:\n    m: n\n    m\n\nb(n in 0 to 9) in 0 to 9: n\n";
-
-fn temp_file(name: &str, text: &str) -> (tempfile::TempDir, String) {
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join(name), text).unwrap();
-    let uri = uri(&dir.path().canonicalize().unwrap().join(name));
-    (dir, uri)
-}
 
 fn whole_file() -> Value {
     json!({"start": {"line": 0, "character": 0}, "end": {"line": 6, "character": 0}})

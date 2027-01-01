@@ -1,15 +1,7 @@
 //! `when` alone on a line, then guarded `condition then value` arms and a final `else`.
-use ast::{ChainExpression, Expr, Expression, Item, MatchPattern, SourceFile, Statement};
-
-fn body(file: &SourceFile) -> &ast::Block {
-    let Item::Binding(binding) = &file.items[0].value else {
-        panic!("function")
-    };
-    let Expr::Block(block) = &binding.value.as_ref().unwrap().expression.value else {
-        panic!("block body")
-    };
-    block
-}
+mod support;
+use ast::{ChainExpression, Expr, Expression, MatchPattern, SourceFile, Statement};
+use support::body;
 
 fn returned(file: &SourceFile) -> &Expression {
     let Statement::Return(ret) = &body(file).statements.last().unwrap().value else {

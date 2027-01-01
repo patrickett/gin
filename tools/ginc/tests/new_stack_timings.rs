@@ -1,22 +1,13 @@
 //! Build status lines, `--quiet` and timing reports through the ordinary compiler CLI.
+mod common;
+use common::{ginc, stderr};
 #[path = "support/package.rs"]
 mod support;
 use std::path::Path;
-use std::process::{Command, Output};
 
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
 const PROGRAM: &str =
     "core.os.darwin use Process\n\n#entry\nstart(process Process):\n    process.exit(0)\n";
-
-fn ginc() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ginc"));
-    command
-        .env_remove("GIN_PROFILE_JSON")
-        .env_remove("GINC_TIMINGS")
-        .env_remove("GINC_FAST_LLVM")
-        .env("NO_COLOR", "1");
-    command
-}
 
 fn package(main: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
@@ -28,10 +19,6 @@ fn package(main: &str) -> tempfile::TempDir {
     support::link_libraries(directory.path());
     std::fs::write(directory.path().join("main.gin"), main).unwrap();
     directory
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 fn report(path: &Path) -> serde_json::Value {

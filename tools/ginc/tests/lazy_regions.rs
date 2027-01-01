@@ -5,16 +5,11 @@
 //! are lowered into a branch of an `scf.if`. The programs below put a trapping instruction in the
 //! arm that must not run: if it ran eagerly, the program would die instead of exiting with the
 //! value of the other arm.
+mod common;
+use common::write;
 #[path = "support/package.rs"]
 mod support;
-use std::path::Path;
 use std::process::Command;
-
-fn write(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
 
 /// `main` as the program of a package that has `core`.
 fn package(main: &str) -> tempfile::TempDir {

@@ -1,4 +1,5 @@
 //! Methods: `has` members whose first parameter is `self` are functions `Type.name`.
+use support::int;
 mod support;
 
 use ast::Convention;
@@ -6,7 +7,6 @@ use ast_build::{
     Declaration, E, Function, Record, Source, Ty, bind, function, name, record, ret, source, take,
     within,
 };
-use i256::I256;
 use support::check;
 use typecheck::{
     BodyResolver, CheckedSourceBody, CheckedSourceCallee, CheckedSourceFile, Evaluated,
@@ -353,10 +353,6 @@ impl BodyResolver for Bodies<'_> {
             CheckedSourceCallee::Dependency { .. } => None,
         }
     }
-}
-
-fn int(value: i64) -> Evaluated {
-    Evaluated::Integer(I256::from(value))
 }
 
 fn record_of(fields: &[i64]) -> Evaluated {

@@ -1,34 +1,6 @@
-use ast::{Expr, Item, SourceFile, SyntaxNodeKind, TypeBody, TypeMember};
-
-/// Names of the bindings and types whose source contains `span`, outermost first.
-fn owners(file: &ast::SourceFile, span: ast::Span) -> Vec<&str> {
-    file.syntax_nodes()
-        .into_iter()
-        .filter(|(node, _)| node.span.start() <= span.start() && span.end() <= node.span.end())
-        .filter_map(|(node, _)| match node.kind {
-            SyntaxNodeKind::Binding(binding) => Some(binding.name.value.as_str()),
-            SyntaxNodeKind::TypeDeclaration(declaration) => Some(declaration.name.value.as_str()),
-            _ => None,
-        })
-        .collect()
-}
-
-fn assert_written(file: &ast::SourceFile, span: ast::SpanId, text: &str, start: usize) {
-    let span = file.span_table.get(span);
-    assert_eq!(span.extract(&file.text), text);
-    assert_eq!(span.start(), start);
-}
-
-fn item_names(file: &ast::SourceFile) -> Vec<&str> {
-    file.items
-        .iter()
-        .filter_map(|item| match &item.value {
-            Item::Binding(binding) => Some(binding.name.value.as_str()),
-            Item::Type(declaration) => Some(declaration.name.value.as_str()),
-            _ => None,
-        })
-        .collect()
-}
+mod support;
+use ast::{Expr, Item, SourceFile, TypeBody, TypeMember};
+use support::{assert_written, item_names, owners};
 
 fn declaration(file: &SourceFile, index: usize) -> &ast::TypeDeclaration {
     let Item::Type(declaration) = &file.items[index].value else {

@@ -1,29 +1,16 @@
 //! Hover state through the real binary: the cached state is dropped on every edit, a burst of
 //! edits and a hover is answered in order, positions are UTF-16, and every request gets exactly
 //! one response. Each test has its negative control.
+use common::{temp_file, write};
 mod common;
 
 use common::{Client, frame, uri};
 use serde_json::{Value, json};
 use std::fs;
-use std::path::Path;
 
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
 const MAIN: &str = "app.util use five\nagain() in 0 to 16: return five()\n";
 const UTIL: &str = "five() in 0 to 16: return 5\n";
-
-fn temp_file(name: &str, text: &str) -> (tempfile::TempDir, String) {
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join(name), text).unwrap();
-    let uri = uri(&dir.path().canonicalize().unwrap().join(name));
-    (dir, uri)
-}
-
-fn write(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-}
 
 fn package(files: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();

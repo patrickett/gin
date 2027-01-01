@@ -2,14 +2,10 @@
 //! such functions of its own module is copied into a module that calls it, with the functions it
 //! calls, with `available_externally` linkage: LLVM may inline the copies, never emits them, and
 //! a call it keeps goes to the module that defines it.
+mod common;
+use common::write;
 use std::path::Path;
 use std::process::Command;
-
-fn write(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
 
 const LIBRARY: &str = "\
 #unrestricted

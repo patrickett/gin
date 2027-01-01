@@ -1,35 +1,9 @@
-use ast::{Annotation, DomainBase, Expr, Item, SourceFile, SyntaxNodeKind};
+mod support;
+use ast::{Annotation, DomainBase, Expr, Item, SourceFile};
+use support::{assert_written, original_line, owners};
 
 const CORE_BOX: &str = include_str!("fixtures/box_storage_core_box.gin");
 const MEMORY: &str = include_str!("fixtures/machine_memory_binary_copy.gin");
-
-/// Names of the bindings and types whose source contains `span`, outermost first.
-fn owners(file: &ast::SourceFile, span: ast::Span) -> Vec<&str> {
-    file.syntax_nodes()
-        .into_iter()
-        .filter(|(node, _)| node.span.start() <= span.start() && span.end() <= node.span.end())
-        .filter_map(|(node, _)| match node.kind {
-            SyntaxNodeKind::Binding(binding) => Some(binding.name.value.as_str()),
-            SyntaxNodeKind::TypeDeclaration(declaration) => Some(declaration.name.value.as_str()),
-            _ => None,
-        })
-        .collect()
-}
-
-fn assert_written(file: &ast::SourceFile, span: ast::SpanId, text: &str, start: usize) {
-    let span = file.span_table.get(span);
-    assert_eq!(span.extract(&file.text), text);
-    assert_eq!(span.start(), start);
-}
-
-fn original_line<'a>(fixture: &'a str, expected: &str) -> &'a str {
-    let line = fixture
-        .split_inclusive('\n')
-        .find(|line| line.trim_end() == expected)
-        .expect("claimed original fixture line");
-    assert_eq!(line.trim_end(), expected);
-    line
-}
 
 fn check_expression_annotations(file: &SourceFile, parameter_type: &str) {
     let Item::Binding(binding) = &file.items[0].value else {

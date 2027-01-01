@@ -1,6 +1,8 @@
 //! Records in recorded bodies: construction, destructuring, locals, and the compile-time
 //! evaluation rule applied to them. A record is data to the evaluator, like an integer.
+mod support;
 use i256::I256;
+use support::returned;
 use typecheck::{
     BodyResolver, CheckedSourceBody, CheckedSourceBodyKind, CheckedSourceCallee, Evaluated, Limits,
     SourceCheckError, check_file, evaluate_value,
@@ -24,18 +26,6 @@ fn bodies(text: &str) -> (Vec<String>, Vec<Option<CheckedSourceBody>>) {
 fn body(text: &str, name: &str) -> Option<CheckedSourceBody> {
     let (names, bodies) = bodies(text);
     bodies[names.iter().position(|n| n == name).unwrap()].clone()
-}
-
-/// The node the single `return` of the body yields.
-fn returned(body: &CheckedSourceBody) -> &CheckedSourceBodyKind {
-    let CheckedSourceBodyKind::Block { result, .. } = body.expressions[body.root as usize].kind
-    else {
-        panic!("root is a block");
-    };
-    let CheckedSourceBodyKind::Return { value } = body.expressions[result as usize].kind else {
-        panic!("block ends in a return");
-    };
-    &body.expressions[value as usize].kind
 }
 
 struct NoBodies;

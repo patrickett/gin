@@ -1,7 +1,9 @@
+mod support;
 use flask::{MinimumRequirement, Registry, RegistryError, Release, ReleaseStatus, SecurityPolicy};
 use semver::Version;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use support::policy;
 
 fn release(name: &str, version: &str) -> Release {
     Release {
@@ -11,14 +13,6 @@ fn release(name: &str, version: &str) -> Release {
         published_at: 0,
         dependencies: BTreeMap::new(),
         minimum_dependencies: None,
-    }
-}
-
-fn policy() -> SecurityPolicy {
-    SecurityPolicy {
-        now: 300_000,
-        metadata_expires_at: 400_000,
-        cooldown_seconds: 259_200,
     }
 }
 

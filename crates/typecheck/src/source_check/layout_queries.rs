@@ -216,7 +216,7 @@ fn file_aggregate(
 
 fn file_nominal(file: &CheckedSourceFile, ty: SourceType) -> Option<Nominal> {
     let (aggregate, arguments) = file_aggregate(file, ty)?;
-    let made = |ty: SourceType| substitute_in_file(file, ty, arguments);
+    let made = |ty: SourceType| file.substituted(ty, arguments);
     if aggregate.kind == AggregateKind::Domain {
         return Some(Nominal::Number(made(aggregate.fields.first()?.ty)?));
     }
@@ -373,7 +373,7 @@ fn file_sum_members(
     for variant in &file.aggregates.get(schema as usize)?.variants {
         // A sum applied to arguments has members written with its parameters: each is the
         // member made with the arguments.
-        let member = substitute_in_file(file, *variant, &instance.arguments)?;
+        let member = file.substituted(*variant, &instance.arguments)?;
         match member {
             SourceType::Sum { .. } => file_sum_members(file, member, members, depth + 1)?,
             SourceType::Aggregate { .. } if !members.contains(&member) => members.push(member),
@@ -386,41 +386,35 @@ fn file_sum_members(
     Some(())
 }
 
-/// `ty` with each type parameter replaced by its entry of `arguments`. A type applied to
-/// parameters becomes the instance of it this file holds with the arguments; `None` when the
-/// file holds none.
-fn substitute_in_file(
-    file: &CheckedSourceFile,
-    ty: SourceType,
-    arguments: &[SourceType],
-) -> Option<SourceType> {
-    let id = match ty {
-        SourceType::Generic { index } => return arguments.get(index as usize).copied(),
-        SourceType::Aggregate { id } | SourceType::Sum { id } => id,
-        other => return Some(other),
-    };
-    let instance = file.instances.get(id as usize)?;
-    if !instance
-        .arguments
-        .iter()
-        .any(|argument| matches!(argument, SourceType::Generic { .. }))
-    {
-        return Some(ty);
+impl CheckedSourceFile {
+    /// `ty` with each type parameter replaced by its entry of `arguments`. A type applied to
+    /// parameters becomes the instance of it this file holds with the arguments; `None` when
+    /// the file holds none.
+    pub fn substituted(&self, ty: SourceType, arguments: &[SourceType]) -> Option<SourceType> {
+        let id = match ty {
+            SourceType::Generic { index } => return arguments.get(index as usize).copied(),
+            SourceType::Aggregate { id } | SourceType::Sum { id } => id,
+            other => return Some(other),
+        };
+        let instance = self.instances.get(id as usize)?;
+        let made: Vec<SourceType> = instance
+            .arguments
+            .iter()
+            .map(|argument| self.substituted(*argument, arguments))
+            .collect::<Option<_>>()?;
+        if made == instance.arguments {
+            return Some(ty);
+        }
+        let found = self
+            .instances
+            .iter()
+            .position(|other| other.head == instance.head && other.arguments == made)?
+            as u32;
+        Some(match ty {
+            SourceType::Aggregate { .. } => SourceType::Aggregate { id: found },
+            _ => SourceType::Sum { id: found },
+        })
     }
-    let made: Vec<SourceType> = instance
-        .arguments
-        .iter()
-        .map(|argument| substitute_in_file(file, *argument, arguments))
-        .collect::<Option<_>>()?;
-    let found = file
-        .instances
-        .iter()
-        .position(|other| other.head == instance.head && other.arguments == made)?
-        as u32;
-    Some(match ty {
-        SourceType::Aggregate { .. } => SourceType::Aggregate { id: found },
-        _ => SourceType::Sum { id: found },
-    })
 }
 
 /// How the members of a sum are told apart in memory.

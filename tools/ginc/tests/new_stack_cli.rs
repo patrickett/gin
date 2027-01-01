@@ -1,41 +1,20 @@
 //! The command line of the new stack (`--emit check` and the `--emit` modes): reporting
 //! options apply to every mode, diagnostics agree across formats, and the streams stay apart.
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+mod common;
+use common::{files, ginc, stderr};
+use std::path::PathBuf;
+use std::process::Output;
 
 use serde_json::Value;
 
 const VALID: &str = include_str!("../../../crates/typecheck/examples/source-echo.gin");
 const INVALID: &str = include_str!("../../../crates/typecheck/examples/source-echo-invalid.gin");
 
-fn ginc() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ginc"));
-    command
-        .env_remove("GIN_PROFILE_JSON")
-        .env_remove("GINC_TIMINGS")
-        .env_remove("GINC_FAST_LLVM")
-        .env("NO_COLOR", "1");
-    command
-}
-
 fn file(text: &str) -> (tempfile::TempDir, PathBuf) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("input.gin");
     std::fs::write(&path, text).unwrap();
     (directory, path)
-}
-
-fn files(directory: &Path) -> Vec<String> {
-    let mut names: Vec<_> = std::fs::read_dir(directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    names
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 fn stdout(output: &Output) -> String {

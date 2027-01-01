@@ -1,7 +1,9 @@
 //! D4: an unclosed `(` or `[` is a flaw, reported at the opener, and it does not swallow the
 //! line after it.
 
+mod support;
 use ast::{Expr, Item, SourceFile};
+use support::outline;
 
 struct Case {
     source: &'static str,
@@ -114,17 +116,6 @@ fn body_texts(file: &SourceFile) -> Vec<String> {
         .statements
         .iter()
         .map(|s| text(file, s.span_id))
-        .collect()
-}
-
-fn outline(file: &SourceFile) -> Vec<&str> {
-    file.items
-        .iter()
-        .filter_map(|item| match &item.value {
-            Item::Binding(binding) => Some(binding.name.value.as_str()),
-            Item::Type(declaration) => Some(declaration.name.value.as_str()),
-            _ => None,
-        })
         .collect()
 }
 

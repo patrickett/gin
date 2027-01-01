@@ -2,12 +2,13 @@
 //! more in eight bits reads as negative if it is ever extended by its sign. Each function runs
 //! for every input, as an array index, a loop's bound, and in arithmetic and comparisons with
 //! numbers of other widths.
+mod common;
+use common::pipe;
 #[path = "support/call_main.rs"]
 mod call_main;
 #[path = "support/package.rs"]
 mod package;
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 fn table() -> String {
     let elements: Vec<String> = (1..250).map(|k| k.to_string()).collect();
@@ -39,29 +40,6 @@ spread(n in 0 to 9) in 0 to 255:
     a: n - 5
     x - a - 150
 ";
-
-fn pipe(program: &str, arguments: &[&str], input: &str) -> String {
-    let mut child = Command::new(program)
-        .args(arguments)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "{program}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
-}
 
 /// LLVM IR for MLIR `module`.
 fn llvm(module: &str) -> String {

@@ -1,33 +1,14 @@
+mod support;
 use ast::{
-    Argument, Binding, Expr, Item, SourceFile, SpanId, Statement, SyntaxNodeKind, TypeBody,
-    TypeMember,
+    Argument, Binding, Expr, Item, SourceFile, Statement, SyntaxNodeKind, TypeBody, TypeMember,
 };
+use support::{local, outline, written};
 
-fn outline(file: &SourceFile) -> Vec<&str> {
-    file.items
-        .iter()
-        .filter_map(|item| match &item.value {
-            Item::Binding(binding) => Some(binding.name.value.as_str()),
-            Item::Type(declaration) => Some(declaration.name.value.as_str()),
-            _ => None,
-        })
-        .collect()
-}
-fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
-    let span = file.span_table.get(span);
-    (span.start(), span.extract(&file.text))
-}
 fn body(binding: &Binding) -> &[ast::Spanned<Statement>] {
     let Expr::Block(block) = &binding.value.as_ref().unwrap().expression.value else {
         panic!("body");
     };
     &block.statements
-}
-fn local(statement: &ast::Spanned<Statement>) -> &Binding {
-    let Statement::Binding(binding) = &statement.value else {
-        panic!("local binding");
-    };
-    binding
 }
 fn item_name(file: &SourceFile, index: usize) -> (usize, &str) {
     match &file.items[index].value {

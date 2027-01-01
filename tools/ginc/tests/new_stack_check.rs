@@ -1,4 +1,6 @@
 //! Real compiler binary checks only: these tests do not emit or execute Gin code.
+mod common;
+use common::files;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -54,15 +56,6 @@ fn diagnostic<'a>(messages: &'a [Value], code: &str) -> &'a Value {
         .iter()
         .find(|message| message["reason"] == "diagnostic" && message["code"] == code)
         .unwrap_or_else(|| panic!("missing {code}: {messages:?}"))
-}
-
-fn files(directory: &Path) -> Vec<String> {
-    let mut names: Vec<_> = std::fs::read_dir(directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    names
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Whole-package loading and checking: import mapping, ordering, and negative controls.
-use std::fs;
-use std::path::Path;
+mod support;
+use support::write;
 
 use package::{GraphError, GraphLimits, LoadError, Package, PackageError};
 use typecheck::{Limits, SourceCheckError};
@@ -17,12 +17,6 @@ fn package(files: &[(&str, &str)]) -> (tempfile::TempDir, Package) {
     }
     let package = Package::open(root.path()).expect("manifest opens");
     (root, package)
-}
-
-fn write(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
 }
 
 fn check(package: &Package) -> Result<package::CheckedPackage, PackageError> {

@@ -1,9 +1,6 @@
-use ast::{FieldAttribute, Item, SourceFile, SpanId, TypeBody, TypeMember};
-
-fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
-    let span = file.span_table.get(span);
-    (span.start(), span.extract(&file.text))
-}
+mod support;
+use ast::{FieldAttribute, Item, TypeBody, TypeMember};
+use support::written;
 
 #[test]
 fn private_attribute_is_a_parse_error() {

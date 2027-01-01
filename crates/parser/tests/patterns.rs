@@ -1,4 +1,6 @@
-use ast::{Block, DestructureStatement, Expr, Item, SourceFile, SpanId, Statement};
+mod support;
+use ast::{Block, DestructureStatement, Expr, Item, SourceFile, Statement};
+use support::text;
 
 fn body(file: &SourceFile) -> &Block {
     let Item::Binding(binding) = &file.items[0].value else {
@@ -15,10 +17,6 @@ fn pattern(file: &SourceFile, index: usize) -> &DestructureStatement {
         panic!("flat consuming pattern");
     };
     pattern
-}
-
-fn text(file: &SourceFile, span: SpanId) -> &str {
-    file.span_table.get(span).extract(&file.text)
 }
 
 #[test]

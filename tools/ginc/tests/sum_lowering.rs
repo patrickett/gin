@@ -4,15 +4,10 @@
 //! same number in every module and where a sum is expected; a `when` is a chain of
 //! compares and selects. Arms are computed together, so an arm that would run an
 //! instruction is refused, never executed when not taken.
+mod common;
+use common::fixture;
 use std::path::Path;
 use std::process::Command;
-
-fn fixture(text: &str) -> (tempfile::TempDir, std::path::PathBuf) {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("input.gin");
-    std::fs::write(&path, text).unwrap();
-    (directory, path)
-}
 
 fn emit(path: &Path) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_ginc"))

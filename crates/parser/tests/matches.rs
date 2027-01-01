@@ -1,27 +1,6 @@
-use ast::{
-    Expr, Expression, Item, MatchExpression, MatchPattern, SourceFile, Statement, SyntaxNodeKind,
-    VariantPattern,
-};
-
-fn declares(file: &SourceFile, name: &str) -> bool {
-    file.items
-        .iter()
-        .any(|item| matches!(&item.value, Item::Binding(binding) if binding.name.value == name))
-}
-
-fn value(file: &SourceFile, index: usize) -> &Expression {
-    let Item::Binding(binding) = &file.items[index].value else {
-        panic!("binding")
-    };
-    &binding.value.as_ref().unwrap().expression
-}
-
-fn case(expression: &Expression) -> &MatchExpression {
-    let Expr::Match(case) = &expression.value else {
-        panic!("case: {expression:#?}")
-    };
-    case
-}
+mod support;
+use ast::{Expr, Item, MatchPattern, Statement, SyntaxNodeKind, VariantPattern};
+use support::{case, declares, value};
 
 fn variant(pattern: &MatchPattern) -> &VariantPattern {
     let MatchPattern::Variant(variant) = pattern else {

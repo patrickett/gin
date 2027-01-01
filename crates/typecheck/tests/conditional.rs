@@ -1,6 +1,7 @@
 //! `when left <op> right then A else B` over integers: each branch is checked under the
 //! comparison (or its negation), and a branch the intervals rule out is not taken.
-use i256::I256;
+mod support;
+use support::int;
 use typecheck::{
     BodyResolver, CheckedSourceBody, CheckedSourceCallee, CheckedSourceFile, Evaluated, Limits,
     SourceCheckError, check_file, evaluate_value,
@@ -129,10 +130,6 @@ impl BodyResolver for Bodies<'_> {
             CheckedSourceCallee::Dependency { .. } => None,
         }
     }
-}
-
-fn int(value: i64) -> Evaluated {
-    Evaluated::Integer(I256::from(value))
 }
 
 fn run(source: &str, function: &str, arguments: &[Evaluated]) -> Option<Evaluated> {

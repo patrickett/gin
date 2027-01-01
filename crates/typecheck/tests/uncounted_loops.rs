@@ -1,6 +1,7 @@
 //! Range loops whose pass count is not one known small number: a variable bound, a count
 //! beyond the unroll limit, or a branching body beyond its limit. The body is checked once
 //! and must be sound for every count from zero up to the largest the types allow.
+use support::f;
 mod support;
 
 use ast::Convention;
@@ -36,10 +37,6 @@ fn with_take(function: Function) -> Source {
         .with(accepting("take", 0, 9))
         .with(accepting("small", 0, 3))
         .with(function)
-}
-
-fn f(body: impl Into<Vec<S>>) -> Function {
-    function("f").body(body)
 }
 
 fn call(function: &str, argument: &str) -> S {

@@ -3,7 +3,9 @@
 #![allow(dead_code)]
 
 use std::collections::VecDeque;
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
@@ -180,4 +182,17 @@ impl Client {
 
 pub fn uri(path: &std::path::Path) -> String {
     lsp_types::Url::from_file_path(path).unwrap().to_string()
+}
+
+pub fn temp_file(name: &str, text: &str) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(name), text).unwrap();
+    let uri = uri(&dir.path().canonicalize().unwrap().join(name));
+    (dir, uri)
+}
+
+pub fn write(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
 }

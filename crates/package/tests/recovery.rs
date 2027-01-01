@@ -1,7 +1,7 @@
 //! Collecting checks: a failing declaration is set aside and its module checked again, every
 //! module that can be checked is, and every flaw is reported with its file.
-use std::fs;
-use std::path::Path;
+mod support;
+use support::write;
 
 use package::{FlawKind, GraphLimits, ModuleFlaw, Package, PackageReport, REMOVALS_MODULE_MAX};
 use typecheck::Limits;
@@ -18,12 +18,6 @@ fn package(files: &[(&str, &str)]) -> (tempfile::TempDir, Package) {
     }
     let package = Package::open(root.path()).expect("manifest opens");
     (root, package)
-}
-
-fn write(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
 }
 
 fn collect_root(package: &Package) -> PackageReport {

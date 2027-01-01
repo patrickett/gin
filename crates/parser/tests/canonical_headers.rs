@@ -1,19 +1,7 @@
+mod support;
 use ast::{Annotation, Expr, Item, SourceFile, SpanId, SyntaxNodeKind, TypeBody, TypeMember};
+use support::{outline, written};
 
-fn outline(file: &SourceFile) -> Vec<&str> {
-    file.items
-        .iter()
-        .filter_map(|item| match &item.value {
-            Item::Binding(binding) => Some(binding.name.value.as_str()),
-            Item::Type(declaration) => Some(declaration.name.value.as_str()),
-            _ => None,
-        })
-        .collect()
-}
-fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
-    let span = file.span_table.get(span);
-    (span.start(), span.extract(&file.text))
-}
 fn assert_declares(file: &SourceFile, name: &str, offset: usize) {
     assert!(
         file.items

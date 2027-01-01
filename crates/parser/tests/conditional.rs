@@ -1,15 +1,7 @@
 //! `when condition then value else other`: an inline branch on a condition.
-use ast::{BinaryOperator, Expr, Expression, Item, SourceFile, Statement};
-
-fn body(file: &SourceFile) -> &ast::Block {
-    let Item::Binding(binding) = &file.items[0].value else {
-        panic!("function")
-    };
-    let Expr::Block(block) = &binding.value.as_ref().unwrap().expression.value else {
-        panic!("block body")
-    };
-    block
-}
+mod support;
+use ast::{BinaryOperator, Expr, Expression, SourceFile, Statement};
+use support::body;
 
 fn returned(file: &SourceFile) -> &Expression {
     let Statement::Return(ret) = &body(file).statements.last().unwrap().value else {

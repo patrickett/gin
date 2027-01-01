@@ -1,16 +1,10 @@
 //! Folder modules: immediate `.gin` files, sorted, parsed with file-naming span ids.
-use std::fs;
-use std::path::Path;
+mod support;
+use support::write;
 
 use package::{LoadError, Package, PackageLimits};
 
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
-
-fn write(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-}
 
 fn package(files: &[(&str, &str)]) -> (tempfile::TempDir, Package) {
     let root = tempfile::tempdir().unwrap();

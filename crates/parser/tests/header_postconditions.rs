@@ -1,14 +1,12 @@
 //! Single-result source guarantees; no resolution, proof truth, or export inference.
 
+mod support;
 use ast::{
-    Annotation, Binding, ClauseItem, Expr, Item, RefinementPredicate, SourceFile, SpanId,
-    Statement, SyntaxNodeKind, TypeBody, TypeMember,
+    Annotation, Binding, ClauseItem, Expr, Item, RefinementPredicate, SourceFile, Statement,
+    TypeBody, TypeMember,
 };
+use support::{missing_at, written};
 
-fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
-    let span = file.span_table.get(span);
-    (span.start(), span.extract(&file.text))
-}
 fn assert_declares(file: &SourceFile, name: &str, offset: usize) {
     assert!(
         file.items
@@ -17,14 +15,6 @@ fn assert_declares(file: &SourceFile, name: &str, offset: usize) {
         if written(file, binding.name.span_id) == (offset, name)))
     );
 }
-fn missing_at(file: &SourceFile, offset: usize) -> bool {
-    file.syntax_nodes().iter().any(|(node, _)| {
-        matches!(node.kind, SyntaxNodeKind::Expression(expression)
-            if expression.value == Expr::Missing)
-            && node.span.to_range() == (offset..offset)
-    })
-}
-
 fn binding(file: &SourceFile, index: usize) -> &Binding {
     let Item::Binding(binding) = &file.items[index].value else {
         panic!("source binding");

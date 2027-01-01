@@ -1,19 +1,13 @@
 //! A run may begin at any module of a package, or at every module of a library that has
 //! nothing at its root.
-use std::fs;
-use std::path::Path;
+mod support;
+use support::write;
 
 use package::{GraphError, GraphLimits, LoadError, Package, PackageError};
 use typecheck::Limits;
 
 const MANIFEST: &str = "#settings\nmodule: \"lib\"\nversion: 0.1.0\ntarget: \"library\"\n";
 const ONE: &str = "one() in 0 to 1: return 1\n";
-
-fn write(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-}
 
 fn package(files: &[(&str, &str)]) -> (tempfile::TempDir, Package) {
     let root = tempfile::tempdir().unwrap();

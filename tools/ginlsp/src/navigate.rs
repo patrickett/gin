@@ -160,28 +160,20 @@ pub fn definition(path: &Path, text: &str, offset: usize, read: Read<'_>) -> Opt
     None
 }
 
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-    entries.sort();
-    for path in entries {
-        if out.len() >= FILES_MAX {
-            return;
-        }
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if name.starts_with('.') || name == "node_modules" {
-            continue;
-        }
-        if path.is_dir() {
-            walk(&path, out);
-        } else if path.extension().is_some_and(|e| e == "gin")
-            && std::fs::metadata(&path).is_ok_and(|m| m.len() <= FILE_BYTES_MAX)
-        {
-            out.push(path);
-        }
-    }
+fn walk(root: &Path, out: &mut Vec<PathBuf>) {
+    let entries = ignore::WalkBuilder::new(root)
+        .require_git(false)
+        .sort_by_file_name(std::ffi::OsStr::cmp)
+        .filter_entry(|entry| entry.file_name() != "node_modules")
+        .build();
+    let sources = entries
+        .flatten()
+        .map(ignore::DirEntry::into_path)
+        .filter(|path| {
+            path.extension().is_some_and(|e| e == "gin")
+                && std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= FILE_BYTES_MAX)
+        });
+    out.extend(sources.take(FILES_MAX.saturating_sub(out.len())));
 }
 
 /// Top-level declarations in the workspace roots whose name contains `query` (case-insensitive).

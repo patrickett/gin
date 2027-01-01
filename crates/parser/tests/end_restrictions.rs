@@ -1,12 +1,10 @@
+mod support;
 use ast::{
-    Annotation, Argument, Binding, BindingConvention, Convention, Expr, Item, SourceFile, SpanId,
+    Annotation, Argument, Binding, BindingConvention, Convention, Expr, Item, SourceFile,
     Statement, TypeBody, TypeMember, TypePrefixKind,
 };
+use support::{binding, written};
 
-fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
-    let span = file.span_table.get(span);
-    (span.start(), span.extract(&file.text))
-}
 fn locals(function: &Binding) -> Vec<&Binding> {
     let Expr::Block(block) = &function.value.as_ref().unwrap().expression.value else {
         panic!("body");
@@ -26,13 +24,6 @@ fn declares_later(file: &SourceFile) -> bool {
         Item::Type(declaration) => declaration.name.value == "later",
         _ => false,
     })
-}
-
-fn binding(file: &SourceFile, index: usize) -> &Binding {
-    let Item::Binding(binding) = &file.items[index].value else {
-        panic!("expected binding");
-    };
-    binding
 }
 
 #[test]

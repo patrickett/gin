@@ -38,13 +38,7 @@ impl ModuleImport<'_> {
     }
 
     pub(super) fn dotted(&self) -> Option<String> {
-        let path = self.path.as_ref()?;
-        Some(
-            path.iter()
-                .map(|name| name.value.as_str())
-                .collect::<Vec<_>>()
-                .join("."),
-        )
+        self.statement.dotted()
     }
 }
 
@@ -135,7 +129,7 @@ pub(super) struct ThroughFile {
 /// `module.file.Name`, made the one name `module.file.Name`: the name, and the index of the
 /// file it goes through.
 fn through_file(expression: &mut Expression, own: &[String]) -> Option<(usize, String)> {
-    let path = chain(expression)?;
+    let path = ast::dotted_names(expression)?;
     let (last, prefix) = path.split_last()?;
     let from = own
         .iter()
@@ -145,23 +139,13 @@ fn through_file(expression: &mut Expression, own: &[String]) -> Option<(usize, S
     Some((from, name))
 }
 
-/// The names of `a.b.c`, when the expression is a dotted path of names.
-fn chain(expression: &Expression) -> Option<Vec<&str>> {
-    match &expression.value {
-        Expr::Name(name) => Some(vec![name.as_str()]),
-        Expr::Member { base, name } => {
-            let mut path = chain(base)?;
-            path.push(&name.value);
-            Some(path)
-        }
-        _ => None,
-    }
-}
-
 /// The longest module path the chain begins with, and the name after it, made one name. The
 /// index of that module.
 fn collapse(expression: &mut Expression, modules: &[&str]) -> Option<usize> {
-    let path: Vec<String> = chain(expression)?.into_iter().map(str::to_owned).collect();
+    let path: Vec<String> = ast::dotted_names(expression)?
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     if path.len() < 2 {
         return None;
     }

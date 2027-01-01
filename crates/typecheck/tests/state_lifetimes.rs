@@ -1,4 +1,6 @@
 //! Characterization for the state-lifetime refactor, through the public source interface.
+mod support;
+use support::budget;
 use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_module};
 
 const SCALARS: &str = "\
@@ -91,20 +93,6 @@ fn minimum(text: &str, dependencies: &[&CheckedSourceModule], flow: bool) -> u32
     assert_eq!(low, high);
     assert!(low > 0);
     low
-}
-
-fn budget(flow: bool, amount: u32) -> Limits {
-    if flow {
-        Limits {
-            flow_work_max: amount,
-            ..Limits::default()
-        }
-    } else {
-        Limits {
-            work_max: amount,
-            ..Limits::default()
-        }
-    }
 }
 
 #[test]

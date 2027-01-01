@@ -2,6 +2,8 @@
 //! its calls: no Gin function unwinds; one that touches no memory is `memory(none)`; one that
 //! also cannot loop forever is `willreturn`. A function of another module is declared with the
 //! attributes it is defined with, so a call across modules is as well known as a local one.
+mod common;
+use common::write;
 use std::path::Path;
 use std::process::Command;
 
@@ -13,12 +15,6 @@ const TRAP: &str = "15, 11";
 const ALL: &str = "[\"nounwind\", \"no-builtins\", [\"memory\", \"0\"], \"willreturn\"]";
 const NO_RETURN_PROMISE: &str = "[\"nounwind\", \"no-builtins\", [\"memory\", \"0\"]]";
 const UNWINDS_NOT: &str = "[\"nounwind\", \"no-builtins\"]";
-
-fn write(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
 
 fn mlir(package: &Path) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_ginc"))

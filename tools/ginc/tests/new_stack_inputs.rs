@@ -1,20 +1,12 @@
 //! What an input names on the new stack: a package, a folder or file inside one (that
 //! package, with that module as the root), a library with an empty root, or a loose file.
+mod common;
+use common::{files, ginc, stderr};
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
 const BAD: &str = "bad() in 0 to 1: return 5\n";
-
-fn ginc() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ginc"));
-    command
-        .env_remove("GIN_PROFILE_JSON")
-        .env_remove("GINC_TIMINGS")
-        .env_remove("GINC_FAST_LLVM")
-        .env("NO_COLOR", "1");
-    command
-}
 
 fn package(files: &[(&str, &str)]) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
@@ -33,19 +25,6 @@ fn check(input: &Path) -> Output {
         .arg(input)
         .output()
         .unwrap()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-fn files(directory: &Path) -> Vec<String> {
-    let mut names: Vec<_> = std::fs::read_dir(directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    names
 }
 
 #[test]

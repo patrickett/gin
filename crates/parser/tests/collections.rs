@@ -1,31 +1,9 @@
+mod support;
 use std::cell::Cell;
+use support::{outline, spelling, value};
 
-use ast::{
-    Annotation, Expr, Expression, Item, LoopExpression, SourceFile, SpanId, Statement, TypeBody,
-};
+use ast::{Annotation, Expr, Expression, Item, LoopExpression, SpanId, Statement, TypeBody};
 use parser::{ParseFailure, ParseLimit, ParseLimits, ParseOptions, parse_with_options};
-
-fn value(file: &SourceFile, index: usize) -> &Expression {
-    let Item::Binding(binding) = &file.items[index].value else {
-        panic!("binding")
-    };
-    &binding.value.as_ref().unwrap().expression
-}
-
-fn spelling(file: &SourceFile, span: SpanId) -> &str {
-    file.span_table.get(span).extract(&file.text)
-}
-
-fn outline(file: &SourceFile) -> Vec<&str> {
-    file.items
-        .iter()
-        .filter_map(|item| match &item.value {
-            Item::Binding(binding) => Some(binding.name.value.as_str()),
-            Item::Type(declaration) => Some(declaration.name.value.as_str()),
-            _ => None,
-        })
-        .collect()
-}
 
 #[test]
 fn bracket_values_repeated_types_and_allocation_keep_distinct_written_shapes() {

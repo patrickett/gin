@@ -1,29 +1,10 @@
-use ast::{
-    DomainBase, Expr, Item, RefinementPredicate, SourceFile, SyntaxNodeKind, TypeBody, TypeDomain,
-};
+mod support;
+use ast::{DomainBase, Expr, Item, RefinementPredicate, SourceFile, TypeBody, TypeDomain};
+use support::{assert_written, owners};
 
 const INT: &str = include_str!("fixtures/int_prelude.gin");
 const BYTE: &str = include_str!("fixtures/byte_prelude.gin");
 const HEAP: &str = include_str!("fixtures/box_storage_heap_backend.gin");
-
-/// Names of the bindings and types whose source contains `span`, outermost first.
-fn owners(file: &ast::SourceFile, span: ast::Span) -> Vec<&str> {
-    file.syntax_nodes()
-        .into_iter()
-        .filter(|(node, _)| node.span.start() <= span.start() && span.end() <= node.span.end())
-        .filter_map(|(node, _)| match node.kind {
-            SyntaxNodeKind::Binding(binding) => Some(binding.name.value.as_str()),
-            SyntaxNodeKind::TypeDeclaration(declaration) => Some(declaration.name.value.as_str()),
-            _ => None,
-        })
-        .collect()
-}
-
-fn assert_written(file: &ast::SourceFile, span: ast::SpanId, text: &str, start: usize) {
-    let span = file.span_table.get(span);
-    assert_eq!(span.extract(&file.text), text);
-    assert_eq!(span.start(), start);
-}
 
 fn domain(file: &SourceFile) -> &TypeDomain {
     let Item::Type(declaration) = &file.items[0].value else {

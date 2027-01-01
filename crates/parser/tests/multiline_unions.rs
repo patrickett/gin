@@ -1,50 +1,9 @@
-use ast::{Argument, BinaryOperator, Expr, Expression, Item, SourceFile, SyntaxNodeKind, TypeBody};
+mod support;
+use ast::{Argument, BinaryOperator, Expr, Expression, Item, SourceFile, TypeBody};
 use parser::{ParseFailure, ParseLimit, ParseLimits, ParseOptions, parse_with_options};
+use support::{assert_missing_at, assert_written, item_names, owners};
 
 const SUM_TYPES: &str = include_str!("fixtures/type_sum_generic_payloads.gin");
-
-/// Names of the bindings and types whose source contains `span`, outermost first.
-fn owners(file: &ast::SourceFile, span: ast::Span) -> Vec<&str> {
-    file.syntax_nodes()
-        .into_iter()
-        .filter(|(node, _)| node.span.start() <= span.start() && span.end() <= node.span.end())
-        .filter_map(|(node, _)| match node.kind {
-            SyntaxNodeKind::Binding(binding) => Some(binding.name.value.as_str()),
-            SyntaxNodeKind::TypeDeclaration(declaration) => Some(declaration.name.value.as_str()),
-            _ => None,
-        })
-        .collect()
-}
-
-fn assert_written(file: &ast::SourceFile, span: ast::SpanId, text: &str, start: usize) {
-    let span = file.span_table.get(span);
-    assert_eq!(span.extract(&file.text), text);
-    assert_eq!(span.start(), start);
-}
-
-fn assert_missing_at(file: &ast::SourceFile, offset: usize) {
-    assert!(
-        file.syntax_nodes().iter().any(|(node, _)| matches!(
-            node.kind,
-            SyntaxNodeKind::Expression(expression) if expression.value == Expr::Missing
-                && node.span.start() == offset
-                && node.span.end() == offset
-        )),
-        "{}",
-        file.text
-    );
-}
-
-fn item_names(file: &ast::SourceFile) -> Vec<&str> {
-    file.items
-        .iter()
-        .filter_map(|item| match &item.value {
-            Item::Binding(binding) => Some(binding.name.value.as_str()),
-            Item::Type(declaration) => Some(declaration.name.value.as_str()),
-            _ => None,
-        })
-        .collect()
-}
 
 fn body(file: &SourceFile, index: usize) -> &Expression {
     let Item::Type(declaration) = &file.items[index].value else {

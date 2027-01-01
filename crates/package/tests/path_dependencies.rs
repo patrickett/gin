@@ -4,8 +4,8 @@
 //! lives in. An import whose first segment is a dependency's name loads that package's module,
 //! below its own root; the dependency is a package like any other, with its own manifest and
 //! its own dependencies. Registry dependencies are not supported and say so.
-use std::fs;
-use std::path::Path;
+mod support;
+use support::write;
 
 use package::{GraphError, GraphLimits, LoadError, Package, PackageError};
 use typecheck::Limits;
@@ -19,12 +19,6 @@ fn manifest(name: &str, dependencies: &[(&str, &str)]) -> String {
         }
     }
     text
-}
-
-fn write(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
 }
 
 /// Sibling packages under one temporary directory, so `"../lib"` means the one next door.

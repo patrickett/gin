@@ -1,4 +1,6 @@
 //! Public, source-only characterization of summary inventory capture and replay.
+mod support;
+use support::budget;
 use typecheck::{CheckedSourceModule, Limits, SourceCheckError, check_module};
 
 const LIBRARY: &str = "\
@@ -204,20 +206,6 @@ fn declared_coverage_is_preserved_separately_from_actual_output_origins() {
         &library,
         SourceCheckError::Type,
     );
-}
-
-fn budget(flow: bool, amount: u32) -> Limits {
-    if flow {
-        Limits {
-            flow_work_max: amount,
-            ..Limits::default()
-        }
-    } else {
-        Limits {
-            work_max: amount,
-            ..Limits::default()
-        }
-    }
 }
 
 fn minimum(text: &str, dependency: &CheckedSourceModule, flow: bool) -> u32 {

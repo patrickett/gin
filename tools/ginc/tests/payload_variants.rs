@@ -1,15 +1,10 @@
 //! A sum whose members carry payloads travels as its tag then the widest payload, shorter
 //! members padded with zeros, and a payload field is read from the registers after the tag.
+mod common;
+use common::write;
 #[path = "support/package.rs"]
 mod support;
-use std::path::Path;
 use std::process::Command;
-
-fn write(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
 
 fn package(main: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();

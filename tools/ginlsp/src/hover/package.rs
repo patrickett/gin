@@ -311,15 +311,10 @@ fn visible_names(
         let Item::Destructure(destructure) = &item.value else {
             continue;
         };
-        let (Some(path), Some(fields)) = (destructure.path(), destructure.pattern.value.fields())
+        let (Some(home), Some(fields)) = (destructure.dotted(), destructure.pattern.value.fields())
         else {
             continue;
         };
-        let home = path
-            .iter()
-            .map(|name| name.value.as_str())
-            .collect::<Vec<_>>()
-            .join(".");
         let own_file = home
             .strip_prefix(module_name)
             .and_then(|rest| rest.strip_prefix('.'))

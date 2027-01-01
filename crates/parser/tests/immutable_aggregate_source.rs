@@ -1,36 +1,17 @@
 //! Source representation only: none of these assertions establish checked ownership or privacy.
+mod support;
 use ast::{
-    Annotation, Argument, Binding, DomainBase, Expr, Item, RefinementPredicate, SourceFile, SpanId,
-    Statement, TypeBody, TypeMember,
+    Annotation, Argument, Binding, DomainBase, Expr, Item, RefinementPredicate, Statement,
+    TypeBody, TypeMember,
 };
+use support::{local, outline, written};
 
-fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
-    let span = file.span_table.get(span);
-    (span.start(), span.extract(&file.text))
-}
 fn body(binding: &Binding) -> &[ast::Spanned<Statement>] {
     let Expr::Block(block) = &binding.value.as_ref().unwrap().expression.value else {
         panic!("body");
     };
     &block.statements
 }
-fn local(statement: &ast::Spanned<Statement>) -> &Binding {
-    let Statement::Binding(binding) = &statement.value else {
-        panic!("local binding");
-    };
-    binding
-}
-fn outline(file: &SourceFile) -> Vec<&str> {
-    file.items
-        .iter()
-        .filter_map(|item| match &item.value {
-            Item::Binding(binding) => Some(binding.name.value.as_str()),
-            Item::Type(declaration) => Some(declaration.name.value.as_str()),
-            _ => None,
-        })
-        .collect()
-}
-
 const WINDOW: &str = concat!(
     "--- hé 🦀\n",
     "Window(element) has\n",

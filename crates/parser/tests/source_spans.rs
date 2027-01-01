@@ -1,9 +1,11 @@
+mod support;
 use ast::{
     Annotation, Argument, Binding, Convention, DestructurePattern, DestructureStatement,
     DomainBase, Expr, Expression, GroupPath, Item, Parameter, Refinement, RefinementPredicate,
     ReturnStatement, SourceFile, Span, SpanId, Spanned, Statement, TypeBody, TypeDeclaration,
     TypeDomain, TypeMember, TypePrefixKind,
 };
+use support::outline;
 
 enum Work<'a> {
     Annotation(SpanId, &'a Spanned<Annotation>),
@@ -608,17 +610,6 @@ fn borrowed_recovery_retains_missing_targets_and_written_group_components() {
             _ => panic!("group presence differs from written source: {source}"),
         }
     }
-}
-
-fn outline(file: &SourceFile) -> Vec<&str> {
-    file.items
-        .iter()
-        .filter_map(|item| match &item.value {
-            Item::Binding(binding) => Some(binding.name.value.as_str()),
-            Item::Type(declaration) => Some(declaration.name.value.as_str()),
-            _ => None,
-        })
-        .collect()
 }
 
 /// Every syntax node is a UTF-8 aligned range inside its parent's.

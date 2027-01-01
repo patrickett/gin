@@ -1,12 +1,9 @@
+mod support;
 use ast::{
-    Annotation, Convention, Expr, Item, RefinementPredicate, SourceFile, SpanId, TypeBody,
-    TypeMember, TypePrefixKind,
+    Annotation, Convention, Expr, Item, RefinementPredicate, SourceFile, TypeBody, TypeMember,
+    TypePrefixKind,
 };
-
-fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
-    let span = file.span_table.get(span);
-    (span.start(), span.extract(&file.text))
-}
+use support::{original_line, written};
 
 const STORAGE: &str =
     include_str!("../../../editors/tree-sitter-gin/test/corpus/owning_storage.txt");
@@ -16,15 +13,6 @@ const CORE_BOX: &str = include_str!("fixtures/box_storage_core_box.gin");
 const GATHER: &str = include_str!("fixtures/validated_gather_plan.gin");
 const CURRENT: &str =
     include_str!("../../../editors/tree-sitter-gin/test/corpus/current_syntax.txt");
-
-fn original_line<'a>(fixture: &'a str, expected: &str) -> &'a str {
-    let line = fixture
-        .split_inclusive('\n')
-        .find(|line| line.trim_end() == expected)
-        .expect("exact existing fixture line");
-    assert_eq!(line.trim_end(), expected);
-    line
-}
 
 fn first_member(file: &SourceFile) -> &ast::Binding {
     let Item::Type(declaration) = &file.items[0].value else {

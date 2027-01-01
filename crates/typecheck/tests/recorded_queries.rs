@@ -1,5 +1,7 @@
 //! A compile-time query whose arguments are known is recorded as the number (or text) it is, so
 //! every consumer of a body sees a constant; one that depends on a type parameter is not.
+mod support;
+use support::root_integer;
 use typecheck::{
     CheckedSourceBodyKind as Kind, CheckedSourceFile, Limits, SourceCheckError, check_file,
 };
@@ -11,21 +13,6 @@ fn check(text: &str) -> Result<CheckedSourceFile, SourceCheckError> {
         &parser::parse_strict(text).expect("parses"),
         Limits::default(),
     )
-}
-
-fn root_integer(file: &CheckedSourceFile, name: &str) -> Option<i128> {
-    let at = file.functions.iter().position(|f| f.name == name)?;
-    let body = file.bodies[at].as_ref()?;
-    let Kind::Block { result, .. } = &body.expressions[body.root as usize].kind else {
-        return None;
-    };
-    let Kind::Return { value } = body.expressions[*result as usize].kind else {
-        return None;
-    };
-    match &body.expressions[value as usize].kind {
-        Kind::Integer(n) => Some(n.as_i128()),
-        _ => None,
-    }
 }
 
 #[test]

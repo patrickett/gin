@@ -429,11 +429,9 @@ fn imported_modules(module: &LoadedModule) -> Vec<String> {
         let Item::Destructure(destructure) = &item.value else {
             continue;
         };
-        let Some(path) = destructure.path() else {
+        let Some(dotted) = destructure.dotted() else {
             continue;
         };
-        let dotted: Vec<&str> = path.iter().map(|name| name.value.as_str()).collect();
-        let dotted = dotted.join(".");
         if !names.contains(&dotted) {
             names.push(dotted);
         }
@@ -470,7 +468,7 @@ fn written_modules(module: &LoadedModule, package: &Package) -> Vec<String> {
             if inner || taken.iter().any(|value| std::ptr::eq(*value, expression)) {
                 continue;
             }
-            let Some(path) = chain(expression) else {
+            let Some(path) = ast::dotted_names(expression) else {
                 continue;
             };
             if path.len() < 2 || !rooted(path[0]) {
@@ -492,16 +490,4 @@ fn written_modules(module: &LoadedModule, package: &Package) -> Vec<String> {
         }
     }
     names
-}
-
-fn chain(expression: &Expression) -> Option<Vec<&str>> {
-    match &expression.value {
-        Expr::Name(name) => Some(vec![name.as_str()]),
-        Expr::Member { base, name } => {
-            let mut path = chain(base)?;
-            path.push(&name.value);
-            Some(path)
-        }
-        _ => None,
-    }
 }

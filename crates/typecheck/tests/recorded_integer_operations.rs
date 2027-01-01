@@ -1,6 +1,8 @@
 //! Division, remainder, the bit operations and shifts are recorded (they were checked but left a
 //! body unrecorded), with the exact arithmetic of `eval::exact_binary`, so every consumer of a
 //! body can run them. Negative controls: what the checker cannot prove defined is still refused.
+mod support;
+use support::root_integer;
 use typecheck::{
     CheckedArithmetic as Op, CheckedSourceBodyKind as Kind, CheckedSourceFile, Limits,
     SourceCheckError, SourceType, check_file,
@@ -20,21 +22,6 @@ fn binary(file: &CheckedSourceFile, name: &str) -> Option<(Op, SourceType)> {
         Kind::Binary { operator, .. } => Some((operator, e.ty)),
         _ => None,
     })
-}
-
-fn root_integer(file: &CheckedSourceFile, name: &str) -> Option<i128> {
-    let at = file.functions.iter().position(|f| f.name == name)?;
-    let body = file.bodies[at].as_ref()?;
-    let Kind::Block { result, .. } = &body.expressions[body.root as usize].kind else {
-        return None;
-    };
-    let Kind::Return { value } = body.expressions[*result as usize].kind else {
-        return None;
-    };
-    match &body.expressions[value as usize].kind {
-        Kind::Integer(n) => Some(n.as_i128()),
-        _ => None,
-    }
 }
 
 fn domain(ty: SourceType) -> (i128, i128) {

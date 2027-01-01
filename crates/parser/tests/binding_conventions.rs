@@ -1,19 +1,10 @@
+mod support;
 use ast::{
-    Annotation, Binding, BindingConvention, Expr, Expression, Item, SourceFile, SpanId, Statement,
+    Annotation, Binding, BindingConvention, Expr, Expression, Item, SourceFile, Statement,
     TypePrefixKind,
 };
+use support::{binding, written};
 
-fn binding(file: &SourceFile, index: usize) -> &Binding {
-    let Item::Binding(binding) = &file.items[index].value else {
-        panic!("expected binding");
-    };
-    binding
-}
-
-fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
-    let span = file.span_table.get(span);
-    (span.start(), span.extract(&file.text))
-}
 fn assert_declares(file: &SourceFile, name: &str, offset: usize) {
     assert!(
         file.items

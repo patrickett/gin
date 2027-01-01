@@ -946,7 +946,10 @@ impl Facts<'_> {
             let SourceType::Generic { index } = template else {
                 // A case of its own, made with the instance's arguments; after
                 // monomorphisation a union member stands where its parameter was, and flattens.
-                let case = self.substituted(*template, arguments).unwrap_or(*template);
+                let case = self
+                    .file
+                    .substituted(*template, arguments)
+                    .unwrap_or(*template);
                 let made = match case {
                     SourceType::Sum { .. } => self.sum_cases(&case)?,
                     other => vec![other],
@@ -974,40 +977,6 @@ impl Facts<'_> {
             }
         }
         Some(cases)
-    }
-
-    /// `template` with each type parameter replaced by its argument, as an instance the checker
-    /// made; `None` when it made none.
-    pub fn substituted(
-        &self,
-        template: SourceType,
-        arguments: &[SourceType],
-    ) -> Option<SourceType> {
-        let id = match template {
-            SourceType::Generic { index } => return arguments.get(index as usize).copied(),
-            SourceType::Aggregate { id } | SourceType::Sum { id } => id,
-            other => return Some(other),
-        };
-        let instance = self.file.instances.get(id as usize)?;
-        if instance.arguments.is_empty() {
-            return Some(template);
-        }
-        let mut made = Vec::with_capacity(instance.arguments.len());
-        for argument in &instance.arguments {
-            made.push(self.substituted(*argument, arguments)?);
-        }
-        if made == instance.arguments {
-            return Some(template);
-        }
-        let found = self
-            .file
-            .instances
-            .iter()
-            .position(|other| other.head == instance.head && other.arguments == made)?;
-        Some(match template {
-            SourceType::Sum { .. } => SourceType::Sum { id: found as u32 },
-            _ => SourceType::Aggregate { id: found as u32 },
-        })
     }
 
     /// The numbers of a range, as an integer type: the range itself, or a domain's own.

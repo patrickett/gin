@@ -1,22 +1,14 @@
 //! Native builds on the new stack: profiles, `--fast-llvm`, `--emit obj`, and where an
 //! artifact goes when `--output` is not given.
+mod common;
+use common::{ginc, stderr};
 #[path = "support/package.rs"]
 mod support;
-use std::process::{Command, Output};
+use std::process::Command;
 
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
 const PROGRAM: &str =
     "core.os.darwin use Process\n\n#entry\nstart(process Process):\n    process.exit(0)\n";
-
-fn ginc() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ginc"));
-    command
-        .env_remove("GIN_PROFILE_JSON")
-        .env_remove("GINC_TIMINGS")
-        .env_remove("GINC_FAST_LLVM")
-        .env("NO_COLOR", "1");
-    command
-}
 
 fn package(files: &[(&str, &str)]) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
@@ -32,10 +24,6 @@ fn package(files: &[(&str, &str)]) -> tempfile::TempDir {
         std::fs::write(path, text).unwrap();
     }
     directory
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 #[test]

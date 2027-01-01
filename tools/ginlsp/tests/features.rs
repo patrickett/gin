@@ -1,29 +1,16 @@
 //! Diagnostics, hover, symbols, packages and navigation through the real binary.
+use common::{temp_file, write};
 mod common;
 
 use common::{Client, uri};
 use serde_json::{Value, json};
 use std::fs;
-use std::path::Path;
 
 const BAD: &str = "bad(n in 0 to 9) in 0 to 9: return n - 3\n";
 const FIXED: &str = "bad(n in 0 to 9) in 0 to 9: n\n";
 const POINT: &str =
     "Point has\n    x in 0 to 9\n    y in 0 to 300\n\nbump(n in 0 to 9) in 0 to 9: n\n";
 const MANIFEST: &str = "#settings\nmodule: \"app\"\nversion: 0.1.0\ntarget: \"library\"\n";
-
-fn temp_file(name: &str, text: &str) -> (tempfile::TempDir, String) {
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join(name), text).unwrap();
-    let uri = uri(&dir.path().canonicalize().unwrap().join(name));
-    (dir, uri)
-}
-
-fn write(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-}
 
 fn hover_text(reply: &Value) -> String {
     reply["result"]["contents"]["value"]
@@ -562,7 +549,13 @@ fn go_to_definition_finds_a_sibling_file_of_the_same_module() {
 
 #[test]
 fn workspace_symbols_search_the_roots_and_overlay_open_buffers() {
-    let dir = package(&[("main.gin", MAIN), ("util/five.gin", UTIL)]);
+    // The ignored copy is build output: its declarations are not listed.
+    let dir = package(&[
+        ("main.gin", MAIN),
+        ("util/five.gin", UTIL),
+        (".gitignore", "target/\n"),
+        ("target/copy.gin", UTIL),
+    ]);
     let root = dir.path().canonicalize().unwrap();
     let mut client = Client::initialized(&[root.as_path()]);
     let reply = client.request("workspace/symbol", json!({"query": "FIV"}));

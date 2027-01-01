@@ -1,4 +1,6 @@
-use ast::{DestructurePattern, DestructureStatement, Expr, Item, SourceFile, SpanId, Statement};
+mod support;
+use ast::{DestructurePattern, DestructureStatement, Expr, Item, SourceFile, Statement};
+use support::spelling;
 
 fn imports(file: &SourceFile) -> Vec<&DestructureStatement> {
     file.items
@@ -8,10 +10,6 @@ fn imports(file: &SourceFile) -> Vec<&DestructureStatement> {
             _ => None,
         })
         .collect()
-}
-
-fn spelling(file: &SourceFile, span: SpanId) -> &str {
-    file.span_table.get(span).extract(&file.text)
 }
 
 fn path(destructure: &DestructureStatement) -> Vec<String> {

@@ -1,5 +1,6 @@
 //! `for i in lo to hi do body`: the body is checked once, against the weakest state any
 //! earlier iteration could have left, so it holds for every number of iterations.
+use support::f;
 mod support;
 
 use ast::Convention;
@@ -27,10 +28,6 @@ fn refused_as(source: &Source, error: SourceCheckError) {
 /// `take(x in 0 to upper): return`
 fn taking(upper: i32) -> Source {
     source().with(function("take").param("x", within(0, upper)))
-}
-
-fn f(body: impl Into<Vec<S>>) -> Function {
-    function("f").body(body)
 }
 
 fn call(function: &str, argument: &str) -> S {

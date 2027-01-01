@@ -2,16 +2,12 @@
 //!
 //! `app` names `lib` in its manifest (`lib: "../lib"`); its import `use lib.util five` loads
 //! the module of that package, which is lowered to its own object and linked in.
+mod common;
+use common::write;
 #[path = "support/package.rs"]
 mod support;
 use std::path::Path;
 use std::process::Command;
-
-fn write(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
 
 fn workspace() -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();

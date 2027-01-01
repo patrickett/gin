@@ -1,24 +1,7 @@
 //! Guards on case arms: `pattern and condition then value`.
-use ast::{Expr, Expression, Item, MatchExpression, MatchPattern, SourceFile, Statement};
-
-fn declares(file: &SourceFile, name: &str) -> bool {
-    file.items
-        .iter()
-        .any(|item| matches!(&item.value, Item::Binding(binding) if binding.name.value == name))
-}
-
-fn returned(file: &SourceFile) -> &Expression {
-    let Item::Binding(binding) = &file.items[0].value else {
-        panic!("function")
-    };
-    let Expr::Block(block) = &binding.value.as_ref().unwrap().expression.value else {
-        panic!("block body")
-    };
-    let Statement::Return(ret) = &block.statements.last().unwrap().value else {
-        panic!("return")
-    };
-    ret.value.as_ref().unwrap()
-}
+mod support;
+use ast::{Expr, Expression, MatchExpression, MatchPattern};
+use support::{declares, returned};
 
 fn case(expression: &Expression) -> &MatchExpression {
     let Expr::Match(case) = &expression.value else {

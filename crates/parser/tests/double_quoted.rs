@@ -1,12 +1,8 @@
 //! `"..."` and `'...'` are the same string literal; an interpolation hole (`\( ... )`) is reported, not parsed, until its grammar is
 //! decided.
+mod support;
 use ast::{Expr, Item, LiteralKind, SourceFile};
-
-fn declares(file: &SourceFile, name: &str) -> bool {
-    file.items
-        .iter()
-        .any(|item| matches!(&item.value, Item::Binding(binding) if binding.name.value == name))
-}
+use support::declares;
 
 fn value(file: &SourceFile) -> &ast::Expression {
     let Item::Binding(binding) = &file.items[0].value else {

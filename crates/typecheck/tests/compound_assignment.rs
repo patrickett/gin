@@ -1,4 +1,5 @@
 //! `place +: value` stores `place + value` back, by the same rules as `place + value`.
+use support::f;
 mod support;
 
 use ast::{
@@ -6,15 +7,11 @@ use ast::{
     Convention,
 };
 use ast_build::{
-    Function, S, Source, bind, bind_as, domain_of, for_range, function, int, name, numbers, record,
-    ret, ret_nothing, source, update, within,
+    Source, bind, bind_as, domain_of, for_range, function, int, name, numbers, record, ret,
+    ret_nothing, source, update, within,
 };
 use support::check;
 use typecheck::SourceCheckError;
-
-fn f(body: impl Into<Vec<S>>) -> Function {
-    function("f").body(body)
-}
 
 fn ok(source: &Source) {
     check(source).unwrap();

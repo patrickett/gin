@@ -1,6 +1,7 @@
 //! Reassignment and counted loops reach the recorded body as plain dataflow: a local names
 //! the node of its latest value, so what the body computes can be evaluated and lowered.
-use i256::I256;
+mod support;
+use support::int;
 use typecheck::{
     BodyResolver, CheckedSourceBody, CheckedSourceCallee, CheckedSourceFile, Evaluated, Limits,
     SourceCheckError, check_file, evaluate_value,
@@ -20,10 +21,6 @@ impl BodyResolver for Bodies<'_> {
             CheckedSourceCallee::Dependency { .. } => None,
         }
     }
-}
-
-fn int(value: i64) -> Evaluated {
-    Evaluated::Integer(I256::from(value))
 }
 
 /// Check `source`, then evaluate the recorded body of `function`; `None` if unrecorded.

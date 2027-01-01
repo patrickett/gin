@@ -1,6 +1,8 @@
 //! Sums in recorded bodies: members carry their schema, `when` records every arm for an
 //! unknown member, and a known member is its arm and nothing else.
+mod support;
 use i256::I256;
+use support::returned;
 use typecheck::{
     BodyResolver, CheckedSourceBody, CheckedSourceBodyKind, CheckedSourceCallee, CheckedSourceFile,
     Evaluated, Limits, check_file, evaluate_value,
@@ -40,17 +42,6 @@ fn schema(checked: &CheckedSourceFile, name: &str) -> u32 {
         .iter()
         .position(|a| a.name == name)
         .unwrap() as u32
-}
-
-fn returned(body: &CheckedSourceBody) -> &CheckedSourceBodyKind {
-    let CheckedSourceBodyKind::Block { result, .. } = body.expressions[body.root as usize].kind
-    else {
-        panic!("root is a block");
-    };
-    let CheckedSourceBodyKind::Return { value } = body.expressions[result as usize].kind else {
-        panic!("block ends in a return");
-    };
-    &body.expressions[value as usize].kind
 }
 
 struct Table<'a>(&'a CheckedSourceFile);

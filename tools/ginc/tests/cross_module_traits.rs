@@ -1,15 +1,11 @@
 //! A trait of another module: its default method is checked and lowered in the module whose
 //! type provides it. The exit status of `start(n)` is what the program observes.
+mod common;
+use common::write;
 #[path = "support/package.rs"]
 mod support;
 use std::path::Path;
 use std::process::{Command, Output};
-
-fn write(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
 
 fn ginc(arguments: &[&str], package: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ginc"))

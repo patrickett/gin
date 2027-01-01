@@ -1,10 +1,11 @@
 //! `or` lists with `.Name` cases, flattened unions, widening and record members compute what
 //! the source says for every input under `lli`, the input being the number of arguments so
 //! nothing is known at compile time.
+mod common;
+use common::pipe;
 #[path = "support/call_main.rs"]
 mod call_main;
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 fn mlir(text: &str) -> String {
     let directory = tempfile::tempdir().unwrap();
@@ -17,29 +18,6 @@ fn mlir(text: &str) -> String {
         .output()
         .unwrap();
     assert!(output.status.success(), "{text}\n{output:?}");
-    String::from_utf8(output.stdout).unwrap()
-}
-
-fn pipe(program: &str, arguments: &[&str], input: &str) -> String {
-    let mut child = Command::new(program)
-        .args(arguments)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "{program}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
     String::from_utf8(output.stdout).unwrap()
 }
 

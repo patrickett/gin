@@ -1,10 +1,11 @@
 //! Header `where` claims only; this does not verify or export their truth.
 //! A claim is never written on a `return`.
 
+mod support;
 use ast::{
     BinaryOperator, ClauseItem, Expr, Item, RefinementPredicate, SourceFile, SpanId, Statement,
-    SyntaxNodeKind,
 };
+use support::{missing_at, text};
 
 fn assert_declares(file: &SourceFile, name: &str, offset: usize) {
     assert!(
@@ -13,13 +14,6 @@ fn assert_declares(file: &SourceFile, name: &str, offset: usize) {
             .any(|item| matches!(&item.value, Item::Binding(binding)
         if written(file, binding.name.span_id) == (offset, name)))
     );
-}
-fn missing_at(file: &SourceFile, offset: usize) -> bool {
-    file.syntax_nodes().iter().any(|(node, _)| {
-        matches!(node.kind, SyntaxNodeKind::Expression(expression)
-            if expression.value == Expr::Missing)
-            && node.span.to_range() == (offset..offset)
-    })
 }
 fn written(file: &SourceFile, span: SpanId) -> (usize, &str) {
     (file.span_table.get(span).start(), text(file, span))
@@ -41,10 +35,6 @@ fn claims(file: &SourceFile, item: usize) -> Vec<&ast::Expression> {
             _ => None,
         })
         .collect()
-}
-
-fn text(file: &SourceFile, span: SpanId) -> &str {
-    file.span_table.get(span).extract(&file.text)
 }
 
 #[test]

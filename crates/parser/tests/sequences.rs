@@ -1,4 +1,6 @@
+mod support;
 use std::cell::Cell;
+use support::{outline, spelling};
 
 use ast::{
     Annotation, Argument, Binding, Expr, Expression, Item, LiteralKind, ReturnStatement,
@@ -16,10 +18,6 @@ fn binding(file: &SourceFile, index: usize) -> &Binding {
 
 fn value(file: &SourceFile, index: usize) -> &Expression {
     &binding(file, index).value.as_ref().unwrap().expression
-}
-
-fn spelling(file: &SourceFile, span: SpanId) -> &str {
-    file.span_table.get(span).extract(&file.text)
 }
 
 fn annotation(binding: &Binding) -> &Expression {
@@ -42,17 +40,6 @@ fn returned_at(file: &SourceFile, offset: usize) -> &ReturnStatement {
             _ => None,
         })
         .expect("return statement")
-}
-
-fn outline(file: &SourceFile) -> Vec<&str> {
-    file.items
-        .iter()
-        .filter_map(|item| match &item.value {
-            Item::Binding(binding) => Some(binding.name.value.as_str()),
-            Item::Type(declaration) => Some(declaration.name.value.as_str()),
-            _ => None,
-        })
-        .collect()
 }
 
 #[test]

@@ -1,16 +1,12 @@
 //! Generic functions and methods of generic types are lowered by monomorphization: one machine
 //! function per concrete instantiation, found from the module that uses it. The exit status of
 //! `start(n)` is what each program observes.
+mod common;
+use common::write;
 #[path = "support/package.rs"]
 mod support;
 use std::path::Path;
 use std::process::{Command, Output};
-
-fn write(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
 
 fn package(main: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();

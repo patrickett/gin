@@ -1,6 +1,7 @@
 //! Field projection `p.x`: reads copy unrestricted fields, linear fields can only be lent,
 //! and nothing is ever moved out of a record this way.
-use i256::I256;
+mod support;
+use support::int;
 use typecheck::{
     BodyResolver, CheckedSourceBody, CheckedSourceCallee, CheckedSourceFile, Evaluated, Limits,
     SourceCheckError, check_file, evaluate_value,
@@ -190,10 +191,6 @@ impl BodyResolver for Bodies<'_> {
             CheckedSourceCallee::Dependency { .. } => None,
         }
     }
-}
-
-fn int(value: i64) -> Evaluated {
-    Evaluated::Integer(I256::from(value))
 }
 
 fn point(x: i64, y: i64) -> Evaluated {

@@ -16,6 +16,7 @@ name = "ginlsp"
 path = "src/main.rs"
 
 [dependencies]
+ignore = { workspace = true }
 diagnostic = { workspace = true }
 flask = { workspace = true }
 ginterpreter = { path = "../ginterpreter" }

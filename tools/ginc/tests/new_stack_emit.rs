@@ -1,4 +1,6 @@
 //! New-stack emission: parse -> check -> lower -> MLIR text, with no legacy path.
+mod common;
+use common::files;
 #[path = "support/package.rs"]
 mod support;
 use std::path::{Path, PathBuf};
@@ -27,15 +29,6 @@ fn command(path: &Path) -> Command {
         .env_remove("GINC_TIMINGS")
         .env_remove("GINC_FAST_LLVM");
     command
-}
-
-fn files(directory: &Path) -> Vec<String> {
-    let mut names: Vec<_> = std::fs::read_dir(directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    names
 }
 
 #[test]

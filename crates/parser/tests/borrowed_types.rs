@@ -1,63 +1,8 @@
+mod support;
 use ast::{
     Annotation, BinaryOperator, Convention, Expr, Item, SyntaxNodeKind, TypeBody, TypePrefixKind,
 };
-
-/// Names of the bindings and types whose source contains `span`, outermost first.
-fn owners(file: &ast::SourceFile, span: ast::Span) -> Vec<&str> {
-    file.syntax_nodes()
-        .into_iter()
-        .filter(|(node, _)| node.span.start() <= span.start() && span.end() <= node.span.end())
-        .filter_map(|(node, _)| match node.kind {
-            SyntaxNodeKind::Binding(binding) => Some(binding.name.value.as_str()),
-            SyntaxNodeKind::TypeDeclaration(declaration) => Some(declaration.name.value.as_str()),
-            _ => None,
-        })
-        .collect()
-}
-
-fn assert_written(file: &ast::SourceFile, span: ast::SpanId, text: &str, start: usize) {
-    let span = file.span_table.get(span);
-    assert_eq!(span.extract(&file.text), text);
-    assert_eq!(span.start(), start);
-}
-
-fn assert_binding_at_first(file: &ast::SourceFile, name: &str) {
-    let start = file.text.find(name).unwrap();
-    assert!(
-        file.syntax_nodes().iter().any(|(node, _)| matches!(
-            node.kind,
-            SyntaxNodeKind::Binding(binding) if binding.name.value == name
-                && file.span_table.get(binding.name.span_id).start() == start
-                && file.span_table.get(binding.name.span_id).extract(&file.text) == name
-        )),
-        "{}",
-        file.text
-    );
-}
-
-fn assert_missing_at(file: &ast::SourceFile, offset: usize) {
-    assert!(
-        file.syntax_nodes().iter().any(|(node, _)| matches!(
-            node.kind,
-            SyntaxNodeKind::Expression(expression) if expression.value == Expr::Missing
-                && node.span.start() == offset
-                && node.span.end() == offset
-        )),
-        "{}",
-        file.text
-    );
-}
-
-fn item_names(file: &ast::SourceFile) -> Vec<&str> {
-    file.items
-        .iter()
-        .filter_map(|item| match &item.value {
-            Item::Binding(binding) => Some(binding.name.value.as_str()),
-            Item::Type(declaration) => Some(declaration.name.value.as_str()),
-            _ => None,
-        })
-        .collect()
-}
+use support::{assert_binding_at_first, assert_missing_at, assert_written, item_names, owners};
 
 #[test]
 fn borrowed_alias_is_source_syntax_without_resolution_or_lowering() {

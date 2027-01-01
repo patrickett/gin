@@ -1,26 +1,9 @@
+mod support;
 use ast::{Expr, Item, SourceFile, SyntaxNodeKind, TypeBody, TypeMember};
+use support::{assert_written, owners};
 
 const SUM_TYPES: &str = include_str!("fixtures/type_sum_generic_payloads.gin");
 const STORAGE: &str = include_str!("fixtures/box_storage_growth_copy_append.gin");
-
-/// Names of the bindings and types whose source contains `span`, outermost first.
-fn owners(file: &ast::SourceFile, span: ast::Span) -> Vec<&str> {
-    file.syntax_nodes()
-        .into_iter()
-        .filter(|(node, _)| node.span.start() <= span.start() && span.end() <= node.span.end())
-        .filter_map(|(node, _)| match node.kind {
-            SyntaxNodeKind::Binding(binding) => Some(binding.name.value.as_str()),
-            SyntaxNodeKind::TypeDeclaration(declaration) => Some(declaration.name.value.as_str()),
-            _ => None,
-        })
-        .collect()
-}
-
-fn assert_written(file: &ast::SourceFile, span: ast::SpanId, text: &str, start: usize) {
-    let span = file.span_table.get(span);
-    assert_eq!(span.extract(&file.text), text);
-    assert_eq!(span.start(), start);
-}
 
 // These fixtures also contain unsupported ranges, ownership, and control flow. Select complete
 // supported declarations from the original bytes, rather than rewriting them into lookalikes.

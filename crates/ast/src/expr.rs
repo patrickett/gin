@@ -103,6 +103,20 @@ pub enum Expr {
     },
 }
 
+/// The names of `a.b.c`, when the expression is a dotted path of names.
+#[must_use]
+pub fn dotted_names(expression: &Expression) -> Option<Vec<&str>> {
+    match &expression.value {
+        Expr::Name(name) => Some(vec![name.as_str()]),
+        Expr::Member { base, name } => {
+            let mut names = dotted_names(base)?;
+            names.push(&name.value);
+            Some(names)
+        }
+        _ => None,
+    }
+}
+
 /// The test form of `is`: the pattern is a variant (with binders) or an integer literal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IsTest {
@@ -419,6 +433,14 @@ impl DestructureStatement {
             value = inner;
         }
         value
+    }
+
+    /// [`Self::path`] spelled with its dots: `core.memory`.
+    #[must_use]
+    pub fn dotted(&self) -> Option<String> {
+        let path = self.path()?;
+        let names: Vec<&str> = path.iter().map(|name| name.value.as_str()).collect();
+        Some(names.join("."))
     }
 
     /// `domain of Byte is lower to upper`: the two ends of a range.

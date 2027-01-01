@@ -2,14 +2,10 @@
 //! file, so a value one module builds must mean the same in the other. The program learns `n`
 //! only when it runs, from the size of what its input is, so nothing is folded at compile time.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod common;
+use common::write;
 use std::path::Path;
 use std::process::{Command, Stdio};
-
-fn write(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
 
 /// Appended to each app: `run(n)` for the `n` its input's size names, one byte of the answer at
 /// a time, the low one for a size below 10.
