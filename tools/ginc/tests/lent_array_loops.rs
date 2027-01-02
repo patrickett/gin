@@ -206,7 +206,7 @@ take(c Cell) in 0 to 99:
 start(n in 0 to 9) in 0 to 99:
     t: [Cell(n: n), Cell(n: 1), Cell(n: 2), Cell(n: 3)]
     run(t, n * 11)
-    (t.[0].n + t.[1].n * 3 + t.[2].n * 7 + t.[3].n * 9) % 100
+    (take(t.[0]) + take(t.[1]) * 3 + take(t.[2]) * 7 + take(t.[3]) * 9) % 100
 ",
         |n| {
             let mut t = [n, 1, 2, 3];

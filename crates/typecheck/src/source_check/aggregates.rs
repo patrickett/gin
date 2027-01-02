@@ -2259,6 +2259,7 @@ impl<'a> Checker<'a> {
                             self.give_arguments(
                                 &[(left, SourceType::Unit), (right, SourceType::Unit)],
                                 passing,
+                                &[],
                                 &[left_value, right_value],
                             )?;
                         }
@@ -2501,6 +2502,10 @@ impl<'a> Checker<'a> {
                         values.push(self.computed_projection(base, name)?);
                         continue;
                     }
+                    if let Some(field) = self.element_field(expression)? {
+                        values.push(field);
+                        continue;
+                    }
                     self.charge(2)?;
                     pending.push(EvalTask::Expression(expression, expected, true));
                     pending.push(EvalTask::Expression(base, None, false));
@@ -2526,6 +2531,7 @@ impl<'a> Checker<'a> {
                         values.push(self.array_select(select, index)?);
                     } else {
                         self.charge(2)?;
+                        self.work_out_indexes(&select.base)?;
                         pending.push(EvalTask::Expression(expression, expected, true));
                         pending.push(EvalTask::Expression(&select.index, None, false));
                     }

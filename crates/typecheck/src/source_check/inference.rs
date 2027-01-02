@@ -241,7 +241,8 @@ impl<'a> Checker<'a> {
             self.charge(expressions.len() + 1)?;
             self.check_call_borrows(&expressions, &passing)?;
             pending.push(EvalTask::Expression(expression, context, true));
-            for ((argument, template), passing) in expressions.into_iter().zip(passing).rev() {
+            let arguments = expressions.into_iter().zip(passing).enumerate();
+            for (at, ((argument, template), passing)) in arguments.rev() {
                 // What the parameter's type does not depend on an open argument for is known.
                 let mut mentioned = Vec::new();
                 self.mentioned_generics(template, &mut mentioned)?;
@@ -257,7 +258,7 @@ impl<'a> Checker<'a> {
                 } else {
                     self.written_rows(argument, template)?
                 };
-                let place = self.is_lent_place(argument, passing)?;
+                let place = self.is_lent_place(argument, passing, interface.addressed(at))?;
                 if place {
                     pending.push(EvalTask::Borrow(argument, passing == Passing::Mut));
                 } else {
@@ -270,8 +271,13 @@ impl<'a> Checker<'a> {
             return Err(Flaw::unexplained(SourceCheckError::Malformed));
         }
         let actual = values.split_off(values.len() - expressions.len());
-        self.still_lent(&expressions, &passing, &actual)?;
-        self.give_arguments(&expressions, &passing, &actual)?;
+        self.still_lent(&expressions, &passing)?;
+        self.give_arguments(
+            &expressions,
+            &passing,
+            &interface.signature.addressed,
+            &actual,
+        )?;
         let mut measured = false;
         // Arguments first: they are what the call is given.
         for (position, ((argument, template), value)) in expressions.iter().zip(&actual).enumerate()

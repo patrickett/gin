@@ -886,10 +886,11 @@ impl<'a> World<'a> {
                         "a provider is given an address only where its trait's header says so"
                     );
                     // The trait cannot tell that its provider has an array inside.
-                    let placeless = signature
-                        .mutated
-                        .iter()
-                        .any(|&at| addressed(at) && !array(signature.parameters.get(at as usize)));
+                    let placeless = (0..).zip(&signature.parameters).any(|(at, parameter)| {
+                        addressed(at)
+                            && !array(Some(parameter))
+                            && !signature.addressed.contains(&at)
+                    });
                     if placeless {
                         return Err(MonoError::Unsupported {
                             what: format!(

@@ -231,7 +231,7 @@ fn an_element_is_lent_mut_only_from_an_array_that_may_be_written() {
     let tokens = format!(
         "{PRELUDE}bump(token mut Token):\n    return\nf(a Token, b Token):\n    held: [a, b]\n    bump(held.[0])\n    held.[0].end()\n    held.[1].end()\n"
     );
-    assert_eq!(check(&tokens), Err(SourceCheckError::Unsupported));
+    assert_eq!(check(&tokens), Ok(()));
 }
 
 #[test]

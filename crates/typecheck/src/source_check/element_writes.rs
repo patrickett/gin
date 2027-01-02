@@ -9,21 +9,6 @@
 //! only in a function marked `#unchecked`, which takes the slot to be empty.
 use super::*;
 
-/// The local an indexed place starts at, and the fields between it and the first index.
-pub(super) fn indexed_root(place: &Expression) -> Option<(&str, Vec<String>)> {
-    match &place.value {
-        Expr::Select(select) => indexed_root(&select.base),
-        Expr::Group(inner) => indexed_root(inner),
-        Expr::Name(name) => Some((name.as_str(), Vec::new())),
-        Expr::Member { base, name } => {
-            let (root, mut path) = indexed_root(base)?;
-            path.push(name.value.clone());
-            Some((root, path))
-        }
-        _ => None,
-    }
-}
-
 impl<'a> Checker<'a> {
     pub(super) fn element_write(&mut self, assign: &'a AssignStatement) -> Result<()> {
         if assign.compound.is_some() {
@@ -58,8 +43,11 @@ impl<'a> Checker<'a> {
                 )
                 .at(assign.place.span_id));
         }
-        let (root, fields) = indexed_root(&assign.place)
+        let place = Place::of(&assign.place);
+        let root = place
+            .name()
             .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
+        let fields = place.field_names();
         let position = self.written_local(root)?;
         let held = self.proof.names[position].1;
         let exclusive = self.proof.assignable.contains(&root) || self.holds_mut_borrow(held);
@@ -69,14 +57,13 @@ impl<'a> Checker<'a> {
         // A known index into a named array is one of its exact slots.
         if matches!(select.base.value, Expr::Name(_)) {
             let index = self.evaluate(&select.index, None)?;
-            let index = self.open_number(index)?;
-            let index = self.scalar_facts(index)?;
-            self.scalar(index)?;
+            let index = self.index_number(index)?;
             if index.lower == index.upper {
                 return self.exact_element_write(assign, select, index.lower, root);
             }
         }
         if self.is_row(&assign.place)? {
+            self.work_out_indexes(&assign.place)?;
             let row = self.project_place(&assign.place)?.ty;
             if !self.is_plain_array(row) {
                 return Err(self.drops_linear());

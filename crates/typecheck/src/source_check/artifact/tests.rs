@@ -886,6 +886,46 @@ fn a_forged_body_node_id_is_refused() {
 }
 
 #[test]
+fn a_parameter_passed_by_address_is_kept_and_a_forged_one_is_refused() {
+    let source =
+        "Token has n in 0 to 9\npeek(t ref Token) ref Token: t\nlook(t ref Token) in 0 to 9: t.n\n";
+    let base = module("base", source, &[]);
+    let identity = identity(base_id(), &[]);
+    let expected = expectation(&identity);
+    let bytes = write_artifact(&base, &identity).unwrap();
+    let restored = ArtifactReader::new().read(&bytes, &expected).unwrap();
+    let addressed = |module: &CheckedSourceModule| {
+        let functions = module.checked().functions.iter();
+        functions
+            .map(|function| (function.name.clone(), function.addressed.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(addressed(&restored), addressed(&base));
+    assert!(addressed(&base).contains(&("peek".to_owned(), vec![0])));
+    assert!(addressed(&base).contains(&("look".to_owned(), vec![])));
+    // `look` is given a record, and there is no second parameter.
+    fn forge(node: &mut Node, at: u64) {
+        match node {
+            Node::Record(SIGNATURE, fields) => fields[12] = Node::List(vec![Node::Uint(at)]),
+            Node::Record(_, fields) | Node::List(fields) => {
+                fields.iter_mut().for_each(|field| forge(field, at));
+            }
+            _ => {}
+        }
+    }
+    let (header, signature, instantiation) = artifact_nodes(&base, &identity).unwrap();
+    for at in [0, 1] {
+        let mut forged = signature.clone();
+        forge(&mut forged, at);
+        let bytes = interface_codec::encode_artifact(&header, &forged, &instantiation);
+        assert_eq!(
+            ArtifactReader::new().read(&bytes, &expected).err(),
+            Some(ArtifactError::Shape("addressed parameter"))
+        );
+    }
+}
+
+#[test]
 fn generic_empty_case_metadata_survives_an_artifact_roundtrip() {
     let base = module("base", "Slot(element) is .Empty or .Full(element)\n", &[]);
     let identity = identity(base_id(), &[]);

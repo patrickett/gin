@@ -855,6 +855,7 @@ fn is_borrow_annotation(annotation: &Spanned<Annotation>) -> bool {
 /// lent where it lives, so reads load it, assignments store through it, and a borrowing return
 /// hands back its address.
 fn lent_element(written: &Expression, node: u32, arena: &mut [CheckedSourceBodyExpr]) -> u32 {
+    let written = places::ungrouped(written);
     if let Expr::Select(select) = &written.value
         && select.length.is_none()
         && let CheckedSourceBodyKind::Load { pointer, index } = arena[node as usize].kind
@@ -862,6 +863,26 @@ fn lent_element(written: &Expression, node: u32, arena: &mut [CheckedSourceBodyE
         arena[node as usize].kind = CheckedSourceBodyKind::ElementBorrow { pointer, index };
     }
     node
+}
+
+/// The address of the place `node` names, when it is one in memory, and the type of what is there.
+fn element_address(
+    node: u32,
+    arena: &[CheckedSourceBodyExpr],
+) -> Option<(CheckedSourceBodyKind, SourceType)> {
+    let CheckedSourceBodyExpr {
+        kind: CheckedSourceBodyKind::ElementBorrow { pointer, index },
+        ty,
+        ..
+    } = &arena[node as usize]
+    else {
+        return None;
+    };
+    let kind = CheckedSourceBodyKind::SubArray {
+        base: *pointer,
+        start: *index,
+    };
+    Some((kind, *ty))
 }
 
 /// What a binding or a field declared `ref T` / `mut T` holds: one element where it lives, an
@@ -879,11 +900,8 @@ fn lent_place(written: &Expression, node: u32, arena: &mut [CheckedSourceBodyExp
 
 /// A local or a field path of one, as written where a borrow is declared.
 fn named_place(written: &Expression) -> Option<&Expression> {
-    match &written.value {
-        Expr::Group(inner) => named_place(inner),
-        Expr::Name(_) | Expr::Member { .. } => assign::split_place(written).map(|_| written),
-        _ => None,
-    }
+    Place::of(written).path()?;
+    Some(places::ungrouped(written))
 }
 
 /// A type written `ref [element; n]` / `mut [element; n]`: an array, lent as its address.
@@ -1114,10 +1132,18 @@ impl<'a> Checker<'a> {
                 scope.push((name, node));
                 continue;
             }
-            if *passing != calls::Passing::Mut {
+            let shared = *passing == calls::Passing::Ref;
+            if *passing != calls::Passing::Mut && !shared {
                 continue;
             }
             let (name, value) = *self.proof.names.get(at)?;
+            // One lent `ref` is read as the argument, unless its place is handed on.
+            if shared
+                && !self.proof.addressed.contains(&(at as u32))
+                && !self.recording.cells.contains(name)
+            {
+                continue;
+            }
             if at >= parameter_count {
                 return None;
             }
@@ -1151,6 +1177,9 @@ impl<'a> Checker<'a> {
             }
             let node = self.kept_local(name, node, &mut expressions)?;
             scope.push((name, node));
+            if shared {
+                continue;
+            }
             self.recording.mutated.push(name);
             mutated.push(at as u32);
             self.recording.output_types.push(ty);
@@ -1684,12 +1713,14 @@ impl<'a> Checker<'a> {
                     },
                 ))
             }
-            Expr::Member { .. } => {
+            Expr::Member { base, name } => {
+                let receiver = self.record_receiver(base, parameter_count, depth, arena, scope)?;
+                let member = (&**base, name.value.as_str(), receiver);
                 // A method called without parentheses, else a field of a record.
-                match self.record_bare_method(expression, parameter_count, depth, arena, scope) {
-                    Some(node) => Some(node),
-                    None => self.record_field(expression, parameter_count, depth, arena, scope),
-                }
+                self.record_bare_method(expression, member, parameter_count, depth, arena, scope)
+                    .or_else(|| {
+                        self.record_field(expression, member, parameter_count, depth, arena, scope)
+                    })
             }
             Expr::Loop(loop_expression) => self.record_loop(
                 expression,
@@ -2017,10 +2048,7 @@ impl<'a> Checker<'a> {
         arena: &mut [CheckedSourceBodyExpr],
         scope: &Scope<'a>,
     ) -> bool {
-        let mut inner = written;
-        while let Expr::Group(group) = &inner.value {
-            inner = group;
-        }
+        let inner = places::ungrouped(written);
         let constant = match &inner.value {
             _ if extents::is_text(inner) => true,
             Expr::Name(name) => {
@@ -2329,10 +2357,11 @@ impl<'a> Checker<'a> {
             );
         }
         if let Expr::Member { base, name } = &callee.value {
-            let shape = (&**base, name.value.as_str());
+            let receiver = self.record_receiver(base, parameter_count, depth, arena, scope)?;
+            let member = (&**base, name.value.as_str(), receiver);
             if let Some(bound) = self.record_bound_call(
                 expression,
-                shape,
+                member,
                 &arguments.value,
                 parameter_count,
                 depth,
@@ -2341,8 +2370,7 @@ impl<'a> Checker<'a> {
             ) {
                 return bound;
             }
-            let (function, interface, receiver) =
-                self.recorded_method(base, &name.value, parameter_count, depth, arena, scope)?;
+            let (function, interface) = self.recorded_method(member, arena)?;
             self.recording.receiver = receiver.map(|_| &**base);
             let recorded = self.record_invocation(
                 expression,
@@ -2402,30 +2430,28 @@ impl<'a> Checker<'a> {
     fn record_field(
         &mut self,
         expression: &'a Expression,
+        (base, name, receiver): (&'a Expression, &str, Option<u32>),
         parameter_count: usize,
         depth: usize,
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
     ) -> Option<u32> {
-        let Expr::Member { base, name } = &expression.value else {
-            return None;
+        let record = match receiver {
+            Some(node) => node,
+            None => self.record_expr(base, parameter_count, depth + 1, arena, scope)?,
         };
-        let record = self.record_expr(base, parameter_count, depth + 1, arena, scope)?;
         let SourceType::Aggregate { id } = arena[record as usize].ty else {
             return None;
         };
         let schema = self.module.instances[id as usize].schema();
         let layout = &self.module.layouts[schema].schema;
         if !layout.parameters.is_empty() && layout.kind != AggregateKind::Domain {
-            return self.record_generic_field(expression, record, &name.value, arena);
+            return self.record_generic_field(expression, record, name, arena);
         }
         if !layout.parameters.is_empty() || layout.kind == AggregateKind::Domain {
             return None;
         }
-        let index = layout
-            .fields
-            .iter()
-            .position(|field| field.name == name.value)?;
+        let index = layout.fields.iter().position(|field| field.name == name)?;
         self.record_field_at(record, schema, index, expression.span_id, arena)
     }
 
@@ -2433,27 +2459,38 @@ impl<'a> Checker<'a> {
     fn record_bare_method(
         &mut self,
         expression: &'a Expression,
+        member: (&'a Expression, &str, Option<u32>),
         parameter_count: usize,
         depth: usize,
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
     ) -> Option<u32> {
-        let Expr::Member { base, name } = &expression.value else {
-            return None;
-        };
-        let shape = (&**base, name.value.as_str());
-        if let Some(bound) =
-            self.record_bound_call(expression, shape, &[], parameter_count, depth, arena, scope)
-        {
+        if let Some(bound) = self.record_bound_call(
+            expression,
+            member,
+            &[],
+            parameter_count,
+            depth,
+            arena,
+            scope,
+        ) {
             return bound;
         }
-        let (function, interface, receiver) =
-            self.recorded_method(base, &name.value, parameter_count, depth, arena, scope)?;
+        let (base, name, receiver) = member;
+        let (function, interface) = self.recorded_method(member, arena)?;
         // A plain accessor (`origin(self ref) Address: return self.base`) read from a place is
         // the field it returns: the checker reads it that way and keeps no call, so neither does
         // the recording.
-        if let Some(node) = receiver
-            && let Some(path) = self.plain_accessor_field(arena[node as usize].ty, &name.value)
+        // One that hands back a borrow of what cannot be copied is a call there: it gives an address.
+        let result = interface.signature.result;
+        let placed = interface.result_borrow.is_some()
+            && !matches!(result, SourceType::Array { .. })
+            && self.capability_of(result) != Capability::Unrestricted
+            && interface.signature.type_parameters.is_empty()
+            && (named_place(base).is_some() || Place::of(base).element().is_some());
+        if !placed
+            && let Some(node) = receiver
+            && let Some(path) = self.plain_accessor_field(arena[node as usize].ty, name)
         {
             let mark = arena.len();
             if let Some(read) = self.record_accessor_path(expression.span_id, node, &path, arena, 0)
@@ -2463,7 +2500,7 @@ impl<'a> Checker<'a> {
             // A hop that computes (`self.inner.reading`, a method of the type given) is a call.
             arena.truncate(mark);
         }
-        self.recording.receiver = receiver.map(|_| &**base);
+        self.recording.receiver = receiver.map(|_| base);
         let recorded = self.record_invocation(
             expression,
             (function, interface),
@@ -2542,139 +2579,83 @@ impl<'a> Checker<'a> {
             .map(|(_, _, field)| field.clone())
     }
 
-    /// Resolve `base.method` to `Type.method`. A local receiver is recorded and becomes the
-    /// first argument; a type name is a path and supplies none.
-    fn recorded_method(
+    /// What `base` is before a dot, recorded once however its member is then found: a value, or
+    /// nothing for a type, or for a constant, which only a field is read from.
+    fn record_receiver(
         &mut self,
         base: &'a Expression,
-        method: &str,
         parameter_count: usize,
         depth: usize,
         arena: &mut Vec<CheckedSourceBodyExpr>,
         scope: &mut Scope<'a>,
-    ) -> Option<(usize, Rc<calls::Function>, Option<u32>)> {
-        // `Union.Variant.method`: the receiver is a variant written out, and the method is
-        // the union's.
-        if let Expr::Member {
-            base: union,
-            name: variant,
-        } = &base.value
-        {
-            if let Expr::Name(union) = &union.value
-                && let Some(schema) = self.recorded_qualified_variant(union, &variant.value)
-            {
-                let owner = self.module.layouts[schema].schema.name.clone();
-                let node = self.record_expr(base, parameter_count, depth + 1, arena, scope)?;
-                let (function, interface) = self.recorded_method_of(&owner, method)?;
-                return Some((function, interface, Some(node)));
-            }
-            // A field path of a local (`self.inner.size`): the field is the receiver.
-            let mut root = base;
-            while let Expr::Member { base: next, .. } = &root.value {
-                root = next;
-            }
-            let local = match &root.value {
-                Expr::Name(head) => {
-                    scope.contains(head.as_str())
-                        || self
-                            .proof
-                            .names
-                            .iter()
-                            .position(|(other, _)| *other == head.as_str())
-                            .is_some_and(|position| position < parameter_count)
-                }
-                // `Div(kids: 0).child.child`: a link of a chain, whose receiver is computed.
-                Expr::Call { .. } | Expr::Group(_) => true,
-                _ => false,
-            };
-            // `Symbol.Labs.flip.code`: a chain that starts at a variant written out.
-            let chained = !local && self.starts_at_variant(root);
-            if !local && !chained {
-                return None;
-            }
-            let node = self.record_expr(base, parameter_count, depth + 1, arena, scope)?;
-            let (SourceType::Aggregate { id } | SourceType::Sum { id }) = arena[node as usize].ty
-            else {
-                return None;
-            };
-            let schema = self.module.instances[id as usize].schema();
-            let owner = self.module.layouts[schema].schema.name.clone();
-            let (function, interface) = self.recorded_method_of(&owner, method)?;
-            return Some((function, interface, Some(node)));
+    ) -> Option<Option<u32>> {
+        let mut root = base;
+        while let Expr::Member { base: next, .. } = &root.value {
+            root = next;
         }
-        // `(a.child).child`: a group is its inner value, which is the receiver.
-        if matches!(base.value, Expr::Group(_)) {
-            let node = self.record_expr(base, parameter_count, depth + 1, arena, scope)?;
-            let (SourceType::Aggregate { id } | SourceType::Sum { id }) = arena[node as usize].ty
-            else {
-                return None;
-            };
-            let schema = self.module.instances[id as usize].schema();
-            let owner = self.module.layouts[schema].schema.name.clone();
-            let (function, interface) = self.recorded_method_of(&owner, method)?;
-            return Some((function, interface, Some(node)));
-        }
-        // `Type(arguments).function`: the type is written out; the checker noted its arguments.
-        if let Expr::Call {
-            callee: written, ..
-        } = &base.value
-        {
-            if let Expr::Name(written) = &written.value
-                && !self.built_a_value(base)
-                && let Some(schema) = self.recorded_generic_schema(written)
-            {
-                let owner = self.module.layouts[schema].schema.name.clone();
-                let (function, interface) = self.recorded_method_of(&owner, method)?;
-                return Some((function, interface, None));
+        let value = match &root.value {
+            Expr::Name(head) => {
+                let position = self.proof.names.position(head);
+                scope.contains(head)
+                    || position.is_some_and(|position| position < parameter_count)
+                    // `Symbol.Labs.flip.code`: a chain that starts at a variant written out.
+                    || (!std::ptr::eq(root, base) && self.names_type(head))
             }
-            // `Div(kids: 0).child`: the call yields a value, which is the receiver.
-            let node = self.record_expr(base, parameter_count, depth + 1, arena, scope)?;
-            let (SourceType::Aggregate { id } | SourceType::Sum { id }) = arena[node as usize].ty
-            else {
-                return None;
-            };
-            let schema = self.module.instances[id as usize].schema();
-            let owner = self.module.layouts[schema].schema.name.clone();
-            let (function, interface) = self.recorded_method_of(&owner, method)?;
-            return Some((function, interface, Some(node)));
+            // `Type(arguments).function`: the type is written out.
+            Expr::Call { .. } if std::ptr::eq(root, base) => self.written_type(base).is_none(),
+            _ => true,
+        };
+        if !value {
+            return Some(None);
         }
-        let Expr::Name(head) = &base.value else {
+        self.record_expr(base, parameter_count, depth + 1, arena, scope)
+            .map(Some)
+    }
+
+    /// The generic type `Type(arguments)` writes out, when it builds no value.
+    fn written_type(&self, base: &Expression) -> Option<usize> {
+        let Expr::Call { callee, .. } = &base.value else {
             return None;
         };
-        let local = scope.contains(head.as_str())
-            || self
-                .proof
-                .names
-                .iter()
-                .position(|(other, _)| *other == head.as_str())
-                .is_some_and(|position| position < parameter_count);
-        let (owner, receiver) = if local {
-            let node = self.record_expr(base, parameter_count, depth + 1, arena, scope)?;
-            let (SourceType::Aggregate { id } | SourceType::Sum { id }) = arena[node as usize].ty
-            else {
-                return None;
-            };
-            let schema = self.module.instances[id as usize].schema();
-            (self.module.layouts[schema].schema.name.clone(), Some(node))
-        } else {
-            // A generic type's function, called through the type: its arguments are inferred.
-            let schema = self
-                .recorded_record(head)
-                .or_else(|| self.recorded_generic_schema(head))?;
-            (self.module.layouts[schema].schema.name.clone(), None)
+        let Expr::Name(name) = &callee.value else {
+            return None;
         };
-        let (function, interface) = self.recorded_method_of(&owner, method)?;
-        Some((function, interface, receiver))
+        let schema = self.recorded_generic_schema(name)?;
+        (!self.built_a_value(base)).then_some(schema)
+    }
+
+    /// The function `Type.method` that `base.method` is, of the type of its receiver or of the
+    /// type `base` names.
+    fn recorded_method(
+        &self,
+        (base, method, receiver): (&Expression, &str, Option<u32>),
+        arena: &[CheckedSourceBodyExpr],
+    ) -> Option<(usize, Rc<calls::Function>)> {
+        let schema = match (receiver, &base.value) {
+            (Some(node), _) => match arena[node as usize].ty {
+                SourceType::Aggregate { id } | SourceType::Sum { id } => {
+                    self.module.instances[id as usize].schema()
+                }
+                _ => return None,
+            },
+            // A generic type's function, called through the type: its arguments are inferred.
+            (None, Expr::Name(name)) => self
+                .recorded_record(name)
+                .or_else(|| self.recorded_generic_schema(name))?,
+            (None, _) => self.written_type(base)?,
+        };
+        self.recorded_method_of(&self.module.layouts[schema].schema.name, method)
+    }
+
+    fn names_type(&self, name: &str) -> bool {
+        let names = &self.module.type_names;
+        names
+            .binary_search_by(|(other, _)| other.as_str().cmp(name))
+            .is_ok()
     }
 
     /// Uncharged: `owner.method`, or for a variant a union declared (`Union.Variant`), the
     /// method of its union.
-    /// Whether `root` names a type, so a chain of methods may start at one of its variants.
-    fn starts_at_variant(&self, root: &Expression) -> bool {
-        matches!(&root.value, Expr::Name(name)
-            if self.module.type_names.binary_search_by(|(other, _)| other.as_str().cmp(name)).is_ok())
-    }
-
     fn recorded_method_of(
         &self,
         owner: &str,
@@ -2759,13 +2740,19 @@ impl<'a> Checker<'a> {
             };
             if interface.signature.addressed.contains(&(at as u32)) {
                 let place = match at.checked_sub(usize::from(receiver.is_some())) {
-                    None => receiver_place?,
+                    None => receiver_place,
                     Some(at) => match &arguments[at].value {
-                        Argument::Positional(value) => value,
+                        Argument::Positional(value) => Some(value),
                         _ => return None,
                     },
                 };
-                *id = self.lent_field(place, *id, *expected, arena, scope)?;
+                *id = if interface.passing.get(at) == Some(&calls::Passing::Ref) {
+                    let sources = &interface.result_sources;
+                    let kept = sources.iter().any(|source| source.argument == at);
+                    self.lent_shared(place, *id, *expected, kept, arena, scope)?
+                } else {
+                    self.lent_field(place?, *id, *expected, arena, scope)?
+                };
                 continue;
             }
             *id = self.coerce(*id, *expected, expression.span_id, arena)?;
@@ -2866,7 +2853,7 @@ impl<'a> Checker<'a> {
             // A local, or a field path of one: the record is rebuilt around what came back.
             let ty = types[index];
             // A view made for the call: the callee wrote the memory, and no local names it.
-            if matches!(ty, SourceType::Array { .. }) && assign::split_place(value).is_none() {
+            if matches!(ty, SourceType::Array { .. }) && Place::of(value).path().is_none() {
                 continue;
             }
             if let Expr::Select(select) = &value.value
@@ -2876,7 +2863,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             // A borrow another call handed back: what came back goes where it is.
-            if assign::split_place(value).is_none() {
+            if Place::of(value).path().is_none() {
                 let CheckedSourceBodyKind::Call { arguments, .. } = &arena[call as usize].kind
                 else {
                     return None;
@@ -2947,10 +2934,7 @@ impl<'a> Checker<'a> {
         if depth > RECORD_DEPTH_MAX {
             return None;
         }
-        let mut inner = &select.base;
-        while let Expr::Group(group) = &inner.value {
-            inner = group;
-        }
+        let inner = places::ungrouped(&select.base);
         let outer = match &inner.value {
             Expr::Select(outer) if outer.length.is_none() => {
                 Some(self.record_element(outer, parameter_count, depth + 1, arena, scope)?)
@@ -7605,12 +7589,12 @@ impl<'a> Checker<'a> {
         place: &'a Expression,
         scope: &Scope<'a>,
     ) -> Option<(&'a str, Vec<&'a Name>)> {
-        let (mut root, mut path) = assign::split_place(place)?;
+        let (mut root, mut path) = Place::of(place).path()?;
         for _ in 0..=self.recording.aliases.len() {
             let Some(aliased) = self.recorded_alias(root, scope) else {
                 return Some((root, path));
             };
-            let (next, mut prefix) = assign::split_place(aliased)?;
+            let (next, mut prefix) = Place::of(aliased).path()?;
             prefix.extend_from_slice(&path);
             (root, path) = (next, prefix);
         }
@@ -7625,10 +7609,16 @@ impl<'a> Checker<'a> {
         node: u32,
         arena: &mut Vec<CheckedSourceBodyExpr>,
     ) -> Option<u32> {
-        let CheckedSourceBodyExpr { span, ty, .. } = arena[node as usize];
+        let ty = arena[node as usize].ty;
         if !self.recording.cells.contains(name) || matches!(ty, SourceType::Array { .. }) {
             return Some(node);
         }
+        self.memory_cell(node, arena)
+    }
+
+    /// The place of a memory cell of this body that starts as `node`.
+    fn memory_cell(&mut self, node: u32, arena: &mut Vec<CheckedSourceBodyExpr>) -> Option<u32> {
+        let CheckedSourceBodyExpr { span, ty, .. } = arena[node as usize];
         self.recording.effects = true;
         let head = CheckedSourceInstanceHead::Array { extent: 1 };
         let cell = self.intern_instance(head, vec![ty]).ok()?;
@@ -7644,6 +7634,39 @@ impl<'a> Checker<'a> {
         Some(push(arena, span, ty, kind))
     }
 
+    /// The address of an argument lent `ref`: its place when the result borrows from it (`kept`),
+    /// and otherwise a copy, which nothing holds after the call. What has no place, or is a number
+    /// of another range, is copied too, unless this function may give back a borrow of it.
+    fn lent_shared(
+        &mut self,
+        written: Option<&'a Expression>,
+        node: u32,
+        declared: SourceType,
+        kept: bool,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+        scope: &Scope<'a>,
+    ) -> Option<u32> {
+        let CheckedSourceBodyExpr { span, ty, kind, .. } = &arena[node as usize];
+        let (span, converted) = (*span, *ty != declared);
+        let placed = matches!(kind, CheckedSourceBodyKind::ElementBorrow { .. })
+            || written.is_some_and(|written| {
+                let place = Place::of(written);
+                place.element().is_some()
+                    || place.path().is_some_and(|(root, _)| {
+                        self.proof.names.contains(root)
+                            || scope.iter().any(|(local, _)| *local == root)
+                    })
+            });
+        if kept && placed && (!converted || self.proof.result_borrow.is_some()) {
+            return self.lent_field(written?, node, declared, arena, scope);
+        }
+        let node = self.coerce(node, declared, span, arena)?;
+        let cell = self.memory_cell(node, arena)?;
+        let (kind, _) = element_address(cell, arena)?;
+        let slice = self.slice_type(declared).ok()?;
+        Some(push(arena, span, slice, kind))
+    }
+
     /// The address of the place `written`, read as `node`, for a field declared `mut declared`. A
     /// local not kept in memory yet has none: the body is recorded again with it kept.
     pub(super) fn lent_field(
@@ -7657,31 +7680,60 @@ impl<'a> Checker<'a> {
         let span = written.span_id;
         let node = lent_element(written, node, arena);
         let slice = self.slice_type(declared).ok()?;
-        let address = |place: u32, arena: &mut Vec<CheckedSourceBodyExpr>| {
-            let CheckedSourceBodyKind::ElementBorrow { pointer, index } =
-                arena[place as usize].kind
+        if let Some((kind, ty)) = element_address(node, arena) {
+            return (ty == declared).then(|| push(arena, span, slice, kind));
+        }
+        // A field of an element: the element was read where it is, then the field out of it.
+        if let Some(place) = Place::of(written).element() {
+            let mut element = node;
+            for _ in &place.fields {
+                let CheckedSourceBodyKind::Field { record, .. } = arena[element as usize].kind
+                else {
+                    return None;
+                };
+                element = record;
+            }
+            let CheckedSourceBodyKind::Load { pointer, index } = arena[element as usize].kind
             else {
                 return None;
             };
+            let whole = arena[element as usize].ty;
             let kind = CheckedSourceBodyKind::SubArray {
                 base: pointer,
                 start: index,
             };
-            Some((kind, arena[place as usize].ty))
-        };
-        if let Some((kind, ty)) = address(node, arena) {
-            return (ty == declared).then(|| push(arena, span, slice, kind));
+            return self.field_address(span, (kind, whole), &place.fields, declared, arena);
         }
         let (root, path) = self.aliased_place(named_place(written)?, scope)?;
-        let (_, local) = *scope.iter().rev().find(|(local, _)| *local == root)?;
+        let Some(&(_, local)) = scope.iter().rev().find(|(local, _)| *local == root) else {
+            // A `ref` parameter read as the argument: a copy is kept while the function runs, which
+            // no borrow it gives back may be of.
+            if self.proof.result_borrow.is_none() {
+                self.recording.cells.insert(root.to_owned());
+            }
+            return None;
+        };
         let (place, path) = match self.place_through(local, &path, span, arena)? {
             Some((place, passed)) => (place, &path[passed..]),
             None => (local, &path[..]),
         };
-        let Some((kind, whole)) = address(place, arena) else {
+        let Some((kind, whole)) = element_address(place, arena) else {
             self.recording.cells.insert(root.to_owned());
             return None;
         };
+        self.field_address(span, (kind, whole), path, declared, arena)
+    }
+
+    /// The address of the field at `path` of the record of type `whole` at the address `kind`.
+    fn field_address(
+        &mut self,
+        span: SpanId,
+        (kind, whole): (CheckedSourceBodyKind, SourceType),
+        path: &[&Name],
+        declared: SourceType,
+        arena: &mut Vec<CheckedSourceBodyExpr>,
+    ) -> Option<u32> {
+        let slice = self.slice_type(declared).ok()?;
         let (offset, ty) = self.field_offset(whole, path)?;
         if ty != declared {
             return None;
@@ -7710,7 +7762,7 @@ impl<'a> Checker<'a> {
         ))
     }
 
-    /// Whether `name` is a `mut` parameter given as the address of its place.
+    /// Whether `name` is a parameter given as the address of its place.
     fn is_addressed(&self, name: &str) -> bool {
         self.proof
             .names
@@ -7718,17 +7770,16 @@ impl<'a> Checker<'a> {
             .is_some_and(|at| self.proof.addressed.contains(&(at as u32)))
     }
 
-    /// The `mut` parameters whose place the result may hold once the function returns; nothing
+    /// The lent parameters whose place the result may hold once the function returns; nothing
     /// else outlives the call with one (`store_guard`). Read from the header alone, so a caller
     /// knows how to pass each without the body.
     pub(super) fn addressed_parameters(&self, result: Option<SourceType>) -> Vec<u32> {
-        let given_back = result.is_some_and(|result| {
-            let element = !matches!(result, SourceType::Array { .. });
-            (self.proof.result_borrow.is_some() && element) || self.keeps_address(result)
-        });
-        if !given_back {
+        let Some(result) = result else {
             return Vec::new();
-        }
+        };
+        let element =
+            self.proof.result_borrow.is_some() && !matches!(result, SourceType::Array { .. });
+        let given_back = element || self.keeps_address(result);
         self.proof
             .parameter_roles
             .iter()
@@ -7738,7 +7789,20 @@ impl<'a> Checker<'a> {
                 calls::Parameter::Type => None,
             })
             .zip(0..)
-            .filter(|((ty, passing), _)| *passing == calls::Passing::Mut && !self.keeps_array(*ty))
+            .filter(|((ty, passing), _)| {
+                let outlives = match passing {
+                    calls::Passing::Mut => given_back,
+                    calls::Passing::Ref => {
+                        element
+                            && matches!(
+                                ty,
+                                SourceType::Integer { .. } | SourceType::Aggregate { .. }
+                            )
+                    }
+                    _ => false,
+                };
+                outlives && !self.keeps_array(*ty)
+            })
             .map(|(_, at)| at)
             .collect()
     }

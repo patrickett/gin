@@ -313,8 +313,65 @@ impl<'a> Checker<'a> {
         ) {
             return Ok(());
         }
+        self.prove_within(Value::integer(index, index), array)
+    }
+
+    /// Works out each index `place` steps through, from the first, and keeps what it came to.
+    /// Finding the place reads it from there, however often the place is gone through: an index
+    /// that calls something is run once, and one that a later index changes stays what it was.
+    /// Each time the place is reached, this comes first.
+    pub(super) fn work_out_indexes(&mut self, place: &'a Expression) -> Result<()> {
+        let visiting = self.visiting;
+        for select in Place::of(place).selects() {
+            self.keep_index(&select.index, self.proof.relate_always)?;
+            if let Some(length) = &select.length {
+                // `m - 1` is kept as what it is of `m`, so it can be proved to be a length written
+                // so.
+                let relate = self.proof.relate_always
+                    || self.names_a_number(&length.value, &self.generic_scope());
+                self.keep_index(&length.value, relate)?;
+            }
+        }
+        self.visiting = visiting;
+        Ok(())
+    }
+
+    fn keep_index(&mut self, index: &'a Expression, relate: bool) -> Result<()> {
+        // A name is read where it is: what it holds is not used up.
+        let value = match places::ungrouped(index).value {
+            Expr::Name(_) | Expr::Literal(..) => self.expression(index)?,
+            _ => self.relating(relate, |checker| checker.evaluate(index, None))?,
+        };
+        self.proof.indexes.insert(std::ptr::from_ref(index), value);
+        Ok(())
+    }
+
+    /// What an index, or the length of a slice, came to when its place was reached.
+    pub(super) fn index_value(&mut self, index: &'a Expression) -> Result<Value> {
+        let kept = self.proof.indexes.get(&std::ptr::from_ref(index)).copied();
+        kept.ok_or_else(|| {
+            self.miswritten(
+                SourceCheckError::Unsupported,
+                SourceCheckCode::NotSupported,
+                "this index is not worked out here",
+                "bind the element to a name first",
+            )
+            .at(index.span_id)
+        })
+    }
+
+    /// The number an index is. A linear domain keeps its number to its own methods.
+    pub(super) fn index_number(&mut self, index: Value) -> Result<Value> {
+        let index = self.open_number(index)?;
+        let index = self.scalar_facts(index)?;
+        self.scalar(index)?;
+        Ok(index)
+    }
+
+    /// Refuse `index` unless `0 <= index < length of array` is known.
+    pub(super) fn prove_within(&mut self, index: Value, array: Value) -> Result<()> {
         let extent = self.extent_of(array)?;
-        if self.proves_below(Value::integer(index, index), extent)? {
+        if index.lower >= I256::ZERO && self.proves_below(index, extent)? {
             return Ok(());
         }
         let detail = "cannot prove the index is within the array".to_owned();
@@ -408,8 +465,8 @@ impl<'a> Checker<'a> {
             .length
             .as_ref()
             .ok_or_else(|| Flaw::unexplained(SourceCheckError::Unsupported))?;
-        let start = self.expression(&select.index)?;
-        let start = self.domain_number(start)?;
+        let start = self.index_value(&select.index)?;
+        let start = self.open_number(start)?;
         self.scalar(start)?;
         if start.lower < I256::ZERO {
             let detail = "the start of a sub-view is not shown to be at least 0".to_owned();
@@ -421,11 +478,8 @@ impl<'a> Checker<'a> {
             ));
         }
         let zero = start.lower == I256::ZERO && start.upper == I256::ZERO;
-        // `m - 1` is kept as what it is of `m`, so it can be proved to be a length written so.
-        let relate =
-            self.proof.relate_always || self.names_a_number(&length.value, &self.generic_scope());
-        let count = self.relating(relate, |checker| checker.expression(&length.value))?;
-        let count = self.domain_number(count)?;
+        let count = self.index_value(&length.value)?;
+        let count = self.open_number(count)?;
         self.scalar(count)?;
         let count = self.ensure_identity(count)?;
         let count = self.scalar_facts(count)?;
@@ -533,17 +587,8 @@ impl<'a> Checker<'a> {
             // A linear element cannot be copied out of a borrowed array.
             return Err(self.linear_element(array));
         }
-        let extent = self.extent_of(array)?;
         let index = self.scalar_facts(index)?;
-        if index.lower < I256::ZERO || !self.proves_below(index, extent)? {
-            let detail = "cannot prove the index is within the array".to_owned();
-            return Err(self.explain(
-                SourceCheckError::Unproved,
-                SourceCheckCode::IndexMayBeOutside,
-                detail,
-                explain::Support::test_index(),
-            ));
-        }
+        self.prove_within(index, array)?;
         self.fresh_value(element)
     }
 }
@@ -626,8 +671,8 @@ impl<'a> Checker<'a> {
             .length
             .as_ref()
             .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
-        let count = self.expression(&length.value)?;
-        let count = self.domain_number(count)?;
+        let count = self.evaluate(&length.value, None)?;
+        let count = self.open_number(count)?;
         self.scalar(count)?;
         let count = self.ensure_identity(count)?;
         let count = self.scalar_facts(count)?;
@@ -945,9 +990,7 @@ pub(super) fn is_text(expression: &Expression) -> bool {
 }
 
 /// The text literal `expression` is, inside any parentheses.
-fn text_literal(mut expression: &Expression) -> Option<&Expression> {
-    while let Expr::Group(inner) = &expression.value {
-        expression = inner;
-    }
+fn text_literal(expression: &Expression) -> Option<&Expression> {
+    let expression = places::ungrouped(expression);
     is_text(expression).then_some(expression)
 }

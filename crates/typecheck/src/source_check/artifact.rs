@@ -804,6 +804,7 @@ impl<'m> Table<'m> {
                         })
                         .collect(),
                 ),
+                uints(&s.addressed),
             ],
         );
         let parameters = function
@@ -2333,7 +2334,7 @@ impl Build<'_> {
 
     fn function(&self, node: &Node, which: Which) -> Result<(String, Function), ArtifactError> {
         let fields = record(node, FUNCTION, 14)?;
-        let s = record(&fields[1], SIGNATURE, 12)?;
+        let s = record(&fields[1], SIGNATURE, 13)?;
         let signature = CheckedSourceFunction {
             provided_by: optional(&s[0], string)?,
             code: optional(&s[9], |node| {
@@ -2349,7 +2350,7 @@ impl Build<'_> {
             span: SpanId::INVALID,
             parameters: each(&s[4], |ty| self.ty(ty, which))?,
             mutated: each(&s[5], small)?,
-            addressed: Vec::new(),
+            addressed: each(&s[12], small)?,
             type_parameters: each(&s[6], string)?,
             type_bounds: each(&s[7], |bound| optional(bound, string))?,
             lengths: lengths(&s[10])?,
@@ -2399,17 +2400,7 @@ impl Build<'_> {
                 _ => Err(shape("effect")),
             })
         })?;
-        let mut signature = signature;
-        signature.addressed = parameters
-            .iter()
-            .zip(&passing)
-            .filter(|(parameter, _)| matches!(parameter, Parameter::Value(_)))
-            .zip(0..)
-            .filter(|((_, passing), at)| {
-                **passing == Passing::Mut && !signature.mutated.contains(at)
-            })
-            .map(|(_, at)| at)
-            .collect();
+        validation::addressed_parameters(&signature, &parameters, &passing)?;
         let function = Function {
             signature,
             parameters,

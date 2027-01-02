@@ -181,22 +181,10 @@ impl<'a> Checker<'a> {
         exclusive: bool,
         part: Option<(Value, Value)>,
     ) -> Result<()> {
-        let mut root = expression;
-        while let Expr::Group(inner) = &root.value {
-            root = inner;
-        }
-        while let Expr::Select(select) = &root.value {
-            root = &select.base;
-            while let Expr::Group(inner) = &root.value {
-                root = inner;
-            }
-        }
-        let mut place = sums::place_fields(root);
-        while let Expr::Member { base, .. } = &root.value {
-            root = base;
-        }
-        if let Expr::Name(name) = &root.value {
-            place.insert(0, name.to_string());
+        let written = Place::of(expression);
+        let mut place = written.field_names();
+        if let Some(name) = written.name() {
+            place.insert(0, name.to_owned());
         }
         let unnamed = self.held_unnamed()?;
         for reborrow in std::mem::take(&mut self.proof.reborrows) {
@@ -238,6 +226,7 @@ impl<'a> Checker<'a> {
         &mut self,
         expressions: &[(&'a Expression, SourceType)],
         passing: &[calls::Passing],
+        addressed: &[u32],
         actual: &[Value],
     ) -> Result<()> {
         if !self.proof.unnamed.is_empty() {
@@ -245,7 +234,7 @@ impl<'a> Checker<'a> {
             let kept = self.proof.unnamed.len().saturating_sub(given);
             self.proof.unnamed.truncate(kept);
         }
-        self.arguments_apart(expressions, passing, actual)
+        self.arguments_apart(expressions, passing, addressed, actual)
     }
 
     fn may_hold(value: &Value) -> bool {
@@ -258,38 +247,31 @@ impl<'a> Checker<'a> {
         &mut self,
         expressions: &[(&'a Expression, SourceType)],
         passing: &[calls::Passing],
+        addressed: &[u32],
         actual: &[Value],
     ) -> Result<()> {
         if !self.proof.loaned || expressions.len() < 2 {
             return Ok(());
         }
         let mut places = Vec::with_capacity(expressions.len());
-        for ((argument, _), &passing) in expressions.iter().zip(passing) {
-            places.push(self.is_lent_place(argument, passing)?);
+        for (at, ((argument, _), &passing)) in (0u32..).zip(expressions.iter().zip(passing)) {
+            places.push(self.is_lent_place(argument, passing, addressed.contains(&at))?);
         }
         for (index, (argument, _)) in expressions.iter().enumerate() {
             if !places[index] || !passing[index].borrows() {
                 continue;
             }
-            let mut root = *argument;
-            loop {
-                match &root.value {
-                    Expr::Member { base, .. } => root = base,
-                    Expr::Select(select) => root = &select.base,
-                    Expr::Group(inner) => root = inner,
-                    _ => break,
-                }
-            }
-            let Expr::Name(name) = &root.value else {
+            let place = Place::of(argument);
+            let Some(name) = place.name() else {
                 continue;
             };
             let Some(position) = self.local_position(name)? else {
                 continue;
             };
             let local = self.proof.names[position].1;
-            let path = match (&argument.value, local.borrow) {
-                (Expr::Name(_) | Expr::Member { .. }, None) => sums::place_fields(argument),
-                _ => Vec::new(),
+            let path = match local.borrow {
+                None => place.field_names(),
+                Some(_) => Vec::new(),
             };
             for (other, value) in actual.iter().enumerate() {
                 if other == index || places[other] {
@@ -590,6 +572,7 @@ impl<'a> Checker<'a> {
         expression: &'a Expression,
         exclusive: bool,
     ) -> Result<(Value, Option<Part>)> {
+        let expression = places::ungrouped(expression);
         match &expression.value {
             Expr::Select(select) if select.length.is_some() => {
                 let (value, part) = self.slice_handle(select, exclusive)?;
@@ -601,11 +584,7 @@ impl<'a> Checker<'a> {
     }
 
     fn named_handle(&mut self, expression: &'a Expression, exclusive: bool) -> Result<Value> {
-        let mut root = expression;
-        while let Expr::Member { base, .. } = &root.value {
-            root = base;
-        }
-        let Expr::Name(name) = &root.value else {
+        let Some((name, fields)) = Place::of(expression).path() else {
             return Err(self
                 .miswritten(
                     SourceCheckError::Unsupported,
@@ -615,7 +594,6 @@ impl<'a> Checker<'a> {
                 )
                 .at(expression.span_id));
         };
-        let name: &str = name;
         if self.is_static(expression)? {
             return self.static_handle(expression, None, exclusive);
         }
@@ -647,7 +625,7 @@ impl<'a> Checker<'a> {
             // A linear record is shared with its handle, so writes through the handle land in
             // the source. A number, or a record that is copied on write, is not: forget what
             // is known of it, since the handle may change it.
-            let place = if std::ptr::eq(root, expression) {
+            let place = if fields.is_empty() {
                 self.proof.names[index].1
             } else {
                 self.project_place(expression)?
@@ -663,7 +641,7 @@ impl<'a> Checker<'a> {
         let owner = root_value
             .owner
             .ok_or_else(|| Flaw::unexplained(SourceCheckError::Type))?;
-        let value = if std::ptr::eq(root, expression) {
+        let value = if fields.is_empty() {
             root_value
         } else {
             self.project_place(expression)?
@@ -681,7 +659,7 @@ impl<'a> Checker<'a> {
             origin,
             depth: index,
             source: name.to_owned(),
-            path: sums::place_fields(expression),
+            path: Place::of(expression).field_names(),
             tied: Vec::new(),
             raw: false,
             memory: None,
@@ -759,7 +737,8 @@ impl<'a> Checker<'a> {
         if handles.is_empty() {
             return Ok(());
         }
-        let (root, _) = assign::split_place(place)
+        let (root, _) = Place::of(place)
+            .path()
             .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let target = self
             .local_position(root)?
@@ -836,10 +815,7 @@ impl<'a> Checker<'a> {
         expected: Option<SourceType>,
         exclusive: bool,
     ) -> Result<Value> {
-        let mut written = expression;
-        while let Expr::Group(inner) = &written.value {
-            written = inner;
-        }
+        let written = places::ungrouped(expression);
         let source = self.quoted(written);
         if exclusive && extents::is_text(written) {
             let detail =

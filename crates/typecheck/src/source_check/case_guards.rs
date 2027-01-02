@@ -29,7 +29,7 @@ impl<'a> Checker<'a> {
         let MatchPattern::Variant(pattern) = &when.pattern.value else {
             return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         };
-        let place = assign::split_place(&when.subject).is_some();
+        let place = Place::of(&when.subject).path().is_some();
         if !visited {
             self.charge(4)?;
             pending.push(EvalTask::CaseGuard(when, span, expected, base, true));

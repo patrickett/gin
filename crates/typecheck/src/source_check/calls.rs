@@ -4,19 +4,6 @@ use aggregates::EvalTask;
 use contracts::{Constraint, Term};
 use diagnostics::{CODE_SUFFIX, DiagnosticResult, FunctionDeclaration};
 
-/// The names a place is reached by, root first: `a.b.c` is `[a, b, c]`.
-fn place_path(expression: &Expression) -> Option<Vec<&str>> {
-    match &expression.value {
-        Expr::Name(name) => Some(vec![name.as_str()]),
-        Expr::Member { base, name } => {
-            let mut path = place_path(base)?;
-            path.push(name.value.as_str());
-            Some(path)
-        }
-        _ => None,
-    }
-}
-
 /// The place an argument lends, and the elements of it the argument covers, from the first up
 /// to before the second, when they are written as numbers.
 pub(super) type LentPart<'a> = (Vec<&'a str>, Option<(I256, I256)>);
@@ -389,7 +376,15 @@ impl<'a> Checker<'a> {
         let Expr::Member { base, name } = &callee.value else {
             return Ok(None);
         };
+        let element = self.element_type(base)?;
         let (schema, receiver) = match &base.value {
+            // An element of an array, or a field of one.
+            _ if let Some(ty) = element => {
+                let (SourceType::Aggregate { id } | SourceType::Sum { id }) = ty else {
+                    return Ok(None);
+                };
+                (self.module.instances[id as usize].schema(), Some(&**base))
+            }
             Expr::Name(head) => {
                 let (schema, receiver) = if let Some(position) = self.local_position(head)? {
                     let (SourceType::Aggregate { id } | SourceType::Sum { id }) =
@@ -602,8 +597,13 @@ impl<'a> Checker<'a> {
                 return Err(Flaw::unexplained(SourceCheckError::Malformed));
             }
             let actual = values.split_off(values.len() - expressions.len());
-            self.still_lent(&expressions, &passing, &actual)?;
-            self.give_arguments(&expressions, &passing, &actual)?;
+            self.still_lent(&expressions, &passing)?;
+            self.give_arguments(
+                &expressions,
+                &passing,
+                &interface.signature.addressed,
+                &actual,
+            )?;
             let call = Settled {
                 function,
                 interface: &interface,
@@ -617,11 +617,13 @@ impl<'a> Checker<'a> {
             self.charge(expressions.len() + 1)?;
             self.check_call_borrows(&expressions, &passing)?;
             pending.push(EvalTask::Expression(expression, None, true));
-            for ((argument, template), passing) in expressions.into_iter().zip(passing).rev() {
+            let arguments = expressions.into_iter().zip(passing).enumerate();
+            for (at, ((argument, template), passing)) in arguments.rev() {
                 let expected = self.substitute(template, &types)?;
                 // A borrowed local, or a part of an array, is lent, not moved; anything else is
                 // evaluated as a value.
-                let place = self.is_lent_place(argument, passing)?;
+                let addressed = interface.addressed(at);
+                let place = self.is_lent_place(argument, passing, addressed)?;
                 if place {
                     pending.push(EvalTask::Borrow(argument, passing == Passing::Mut));
                 } else {
@@ -705,7 +707,26 @@ impl<'a> Checker<'a> {
         let value = match known {
             Some(exact) => exact,
             None => {
-                self.apply_call_outcomes(expression.span_id, &interface.summaries, &actual, types)?
+                let owed = |checker: &Self, value: &Value| {
+                    value
+                        .owner
+                        .filter(|owner| checker.proof.owners[*owner].owed.live)
+                };
+                let before: Vec<_> = actual.iter().map(|value| owed(self, value)).collect();
+                let value = self.apply_call_outcomes(
+                    expression.span_id,
+                    &interface.summaries,
+                    &actual,
+                    types,
+                )?;
+                // A borrow of an argument, or of a part of one, is owed only where that was.
+                if interface.result_borrow.is_some()
+                    && let Some(owner) = owed(self, &value)
+                    && !before.contains(&Some(owner))
+                {
+                    self.proof.owners[owner].owed.live = false;
+                }
+                value
             }
         };
         // A member's transitions are worked out from the values before the call.
@@ -778,11 +799,13 @@ impl<'a> Checker<'a> {
     }
 
     /// A place a borrowing parameter is lent: a local or a field path of one, a part of an
-    /// array, `table.[start; count]`, or one element of it.
+    /// array, `table.[start; count]`, or one element of it. `addressed` is whether the parameter
+    /// is given the address of the place.
     pub(super) fn is_lent_place(
         &mut self,
         argument: &'a Expression,
         passing: Passing,
+        addressed: bool,
     ) -> Result<bool> {
         if !passing.borrows() {
             return Ok(false);
@@ -793,7 +816,7 @@ impl<'a> Checker<'a> {
             return Ok(true);
         }
         Ok(self.is_place(argument)?
-            || self.is_lent_element(argument, passing == Passing::Mut)?
+            || self.is_lent_element(argument, passing == Passing::Mut, addressed)?
             || self.is_row(argument)?)
     }
 
@@ -809,13 +832,23 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         self.charge_product(expressions.len(), expressions.len())?;
+        // A field of an element given by value was read before the call.
+        let read = |argument: &Expression, passing: Passing| {
+            !passing.borrows() && Place::of(argument).is_field_of_element()
+        };
         for (index, (first, _)) in expressions.iter().enumerate() {
+            if read(first, passing[index]) {
+                continue;
+            }
             let Some((path, elements)) = self.lent_part(first)? else {
                 continue;
             };
             for (other, (second, _)) in expressions.iter().enumerate().skip(index + 1) {
                 // Two paths overlap when one is the other or lies inside it, unless both are
                 // parts of the same array that are written apart.
+                if read(second, passing[other]) {
+                    continue;
+                }
                 let Some((second_path, second_elements)) = self.lent_part(second)? else {
                     continue;
                 };
@@ -836,26 +869,19 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// The place an argument names, and for a part of an array, `table.[1]` or
-    /// `table.[2; 4]`, the elements it covers when they are written as numbers.
+    /// The place an argument names up to its first index, and the elements that index covers when
+    /// they are written as numbers: `table.[1]`, `table.[2; 4]`. What lies further in counts as
+    /// the whole element, or the whole row.
     pub(super) fn lent_part(&mut self, argument: &'a Expression) -> Result<Option<LentPart<'a>>> {
-        let Expr::Select(select) = &argument.value else {
-            return Ok(place_path(argument).map(|path| (path, None)));
-        };
-        // Of an element of a row, the row counts: `grid.[1]` of `grid.[1].[0]`.
-        let mut select = select;
-        loop {
-            let mut base = &select.base;
-            while let Expr::Group(inner) = &base.value {
-                base = inner;
-            }
-            match &base.value {
-                Expr::Select(outer) => select = outer,
-                _ => break,
-            }
-        }
-        let Some(path) = place_path(&select.base) else {
+        let place = Place::of(argument);
+        let Some(name) = place.name() else {
             return Ok(None);
+        };
+        let fields = place.fields();
+        let mut path = vec![name];
+        path.extend(fields.iter().map(|field| field.value.as_str()));
+        let Some(select) = place.first_select() else {
+            return Ok(Some((path, None)));
         };
         let start = self.written_number(&select.index)?;
         let count = match &select.length {
@@ -945,7 +971,10 @@ impl<'a> Checker<'a> {
                     .ok_or_else(|| self.unknown(name))?;
                 self.proof.names[position].1.ty
             }
-            _ => self.project_place(receiver)?.ty,
+            _ => match self.element_type(receiver)? {
+                Some(ty) => ty,
+                None => self.project_place(receiver)?.ty,
+            },
         };
         let (SourceType::Aggregate { id } | SourceType::Sum { id }) = ty else {
             return Err(Flaw::unexplained(SourceCheckError::Type));
@@ -1608,6 +1637,14 @@ impl Function {
             .filter(|(parameter, _)| matches!(parameter, Parameter::Value(_)))
             .map(|(_, passing)| *passing)
             .collect()
+    }
+
+    /// Whether the value parameter at `at` is given as the address of its place.
+    pub(super) fn addressed(&self, at: usize) -> bool {
+        self.signature
+            .addressed
+            .iter()
+            .any(|&other| other as usize == at)
     }
 }
 

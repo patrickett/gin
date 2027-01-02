@@ -102,14 +102,33 @@ fn a_borrow_handed_back_is_of_the_array() {
         "g(pair ref [Token; 2]) in 0 to 9:\n    look(peek(pair.[0]))\n",
         "g(pair ref [Token; 2]) ref Token:\n    peek(pair.[0])\n",
     ]);
-    // An owned array of a fixed length cannot be held borrowed by its elements yet.
+    // An array held here stays whole while an element of it is borrowed.
     refused(
         &[
             "g(pair [Token; 2]) in 0 to 9:\n    p ref Token := peek(pair.[0])\n    end_both(pair)\n    look(p)\n",
             "g(pair [Token; 2], i in 0 to 1) in 0 to 9:\n    p ref Token := peek(pair.[i])\n    end_both(pair)\n    look(p)\n",
         ],
-        SourceCheckError::Unsupported,
+        SourceCheckError::BorrowConflict,
     );
+}
+
+#[test]
+fn a_mut_borrow_of_an_element_held_here_changes_it_in_place() {
+    for index in ["0", "i"] {
+        let g = |then: &str| {
+            let head = "g(given [Token; 2], i in 0 to 1) in 0 to 9:\n    pair: given\n";
+            format!("{head}    p mut Token: pair.[{index}]\n    add(p, 3)\n{then}")
+        };
+        accepted(&[&g("    end_both(pair)\n    1\n")]);
+        refused(&[&g("    1\n")], SourceCheckError::Unconsumed);
+        refused(
+            &[
+                &g("    seen := look(pair.[1])\n    add(p, 3)\n    end_both(pair)\n    seen\n"),
+                &g("    end_both(pair)\n    look(p)\n"),
+            ],
+            SourceCheckError::BorrowConflict,
+        );
+    }
 }
 
 #[test]

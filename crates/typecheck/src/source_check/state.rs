@@ -236,6 +236,8 @@ pub(super) struct ProofState<'a> {
     /// Values made by the expression being checked that no name holds yet: they keep their loans
     /// live too.
     pub(super) unnamed: Vec<Value>,
+    /// What each index of a place came to when the place was last reached (`work_out_indexes`).
+    pub(super) indexes: std::collections::HashMap<*const Expression, Value>,
     /// The elements being lent, from the first up to the one past the last.
     pub(super) part: Option<Part>,
     /// What the fields of the values in `unnamed` were lent through a handle.
@@ -362,6 +364,7 @@ impl ProofState<'_> {
         self.owners.clear();
         self.loaned = false;
         self.unnamed.clear();
+        self.indexes.clear();
         self.part = None;
         self.reborrows.clear();
         self.facts.clear();

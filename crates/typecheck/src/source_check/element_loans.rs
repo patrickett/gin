@@ -1,9 +1,13 @@
 //! `look(pair.[0])`: one element of an array lent to a `ref` or `mut` parameter where it lives.
 //! Nothing is taken out of the array, so it still owes the element, and a borrowed array can lend
-//! one too. For a `ref`, an element that may be copied is given as a copy, as any read of it is.
+//! one too. For a `ref`, an element that may be copied is given as a copy, as any read of it is,
+//! unless the call is given its address: what it hands back may be a borrow of the element.
+//! `pair.[0].n` lends the element for as long as it takes to read the field, and
+//! `look(pair.[0].inner)` lends the field.
 //!
 //! A call reads what it was lent, and writes a `mut` back, once every argument is worked out. So
 //! no later argument may use it up, write it, or lend it `mut` in its turn.
+use super::places::Element;
 use super::*;
 
 /// The places lent `mut` or written so far, and how many there were when each argument
@@ -12,6 +16,8 @@ use super::*;
 pub(super) struct Lending<'a> {
     written: Vec<calls::LentPart<'a>>,
     since: std::collections::HashMap<SpanId, usize>,
+    /// The owner of the element each argument lent is, or lies in.
+    elements: std::collections::HashMap<SpanId, Option<usize>>,
 }
 
 /// Whether two places share something: one is the other or lies inside it, unless both are parts
@@ -47,50 +53,125 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether `argument` is an element lent rather than read: to a `mut` any is, to a `ref` one
-    /// that would have to be moved out to be a value.
+    /// that would have to be moved out to be a value, or whose address is given (`addressed`). So
+    /// is a field of one, to a `ref`.
     pub(super) fn is_lent_element(
         &mut self,
         argument: &'a Expression,
         exclusive: bool,
+        addressed: bool,
     ) -> Result<bool> {
-        let Expr::Select(select) = &argument.value else {
+        let Some(element) = Place::of(argument).element() else {
             return Ok(false);
         };
-        if select.length.is_some() || !self.is_place(&select.base)? {
+        // What a call leaves in an element lent `mut` is put back where the argument says.
+        if exclusive && !matches!(argument.value, Expr::Select(_)) {
             return Ok(false);
         }
+        // A linear field is of a linear element.
+        Ok(self.element_type(argument)?.is_some_and(|ty| {
+            exclusive || addressed || self.capability_of(ty) != Capability::Unrestricted
+        }))
+    }
+
+    /// The type of an element of an array held in a place, or of a field below one. Its index is
+    /// not worked out.
+    pub(super) fn element_type(&mut self, place: &'a Expression) -> Result<Option<SourceType>> {
+        let Some(Element { select, fields, .. }) = Place::of(place).element() else {
+            return Ok(None);
+        };
         let array = match &select.base.value {
             // Reading the whole array would refuse one with another slot moved out.
             Expr::Name(name) => match self.local_position(name)? {
-                Some(index) => self.proof.names[index].1,
-                None => return Ok(false),
+                Some(index) => self.proof.names[index].1.ty,
+                None => return Ok(None),
             },
-            _ => self.project_place(&select.base)?,
+            _ if self.is_place(&select.base)? => self.project_place(&select.base)?.ty,
+            // An element of a row. One of a constant is a copy.
+            _ if self.is_place(Place::of(&select.base).whole_array().0)? => {
+                match self.row_type(&select.base)? {
+                    Some(row) => row,
+                    None => return Ok(None),
+                }
+            }
+            _ => return Ok(None),
         };
-        if !matches!(array.ty, SourceType::Array { .. }) {
-            return Ok(false);
+        if !matches!(array, SourceType::Array { .. }) {
+            return Ok(None);
         }
-        let (element, _) = self.array_layout(array.ty)?;
+        let (mut ty, _) = self.array_layout(array)?;
         // A row is a place of its own (`rows.rs`).
-        if matches!(element, SourceType::Array { .. }) {
-            return Ok(false);
+        if matches!(ty, SourceType::Array { .. }) {
+            return Ok(None);
         }
-        Ok(exclusive || self.capability_of(element) != Capability::Unrestricted)
+        for field in fields {
+            let SourceType::Aggregate { id } = ty else {
+                return Ok(None);
+            };
+            ty = match self.field_index(id, &field.value) {
+                Ok(index) => self.instance_fields(id)?[index],
+                Err(flaw) if flaw == SourceCheckError::UnknownName => return Ok(None),
+                Err(error) => return Err(error),
+            };
+        }
+        Ok(Some(ty))
     }
 
+    /// `pair.[0].n` where the element would have to be moved out to be a value and the field may
+    /// be copied: the field, read where it is.
+    pub(super) fn element_field(&mut self, expression: &'a Expression) -> Result<Option<Value>> {
+        let Some(element) = Place::of(expression).element() else {
+            return Ok(None);
+        };
+        if !self.is_lent_element(element.place, false, false)? {
+            return Ok(None);
+        }
+        match self.element_type(expression)? {
+            Some(ty) if self.capability_of(ty) == Capability::Unrestricted => {
+                self.work_out_indexes(expression)?;
+                self.lend_element(expression, false).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Lend the element `expression` names, or the field of one.
     pub(super) fn lend_element(
+        &mut self,
+        expression: &'a Expression,
+        exclusive: bool,
+    ) -> Result<Value> {
+        let Element {
+            place,
+            select,
+            fields,
+        } = Place::of(expression)
+            .element()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
+        let mut value = self.lend_whole_element(place, select, exclusive)?;
+        let lending = &mut self.module.lending;
+        lending.elements.insert(expression.span_id, value.owner);
+        for field in fields {
+            self.name(field)?;
+            value = self.projection_value(value, field)?;
+            value = self.scalar_facts(value)?;
+        }
+        Ok(value)
+    }
+
+    fn lend_whole_element(
         &mut self,
         expression: &'a Expression,
         select: &'a SelectExpression,
         exclusive: bool,
     ) -> Result<Value> {
-        let index = self.evaluate(&select.index, None)?;
-        let index = self.open_number(index)?;
-        let index = self.scalar_facts(index)?;
-        self.scalar(index)?;
-        if let Some((root, path)) = element_writes::indexed_root(expression)
+        let index = self.index_value(&select.index)?;
+        let index = self.index_number(index)?;
+        let place = Place::of(expression);
+        if let Some(root) = place.name()
             && let Some(position) = self.local_position(root)?
         {
+            let path = place.field_names();
             self.lend_guard(self.proof.names[position].1, root, exclusive, &path)?;
         }
         if index.lower == index.upper && matches!(select.base.value, Expr::Name(_)) {
@@ -106,16 +187,7 @@ impl<'a> Checker<'a> {
         }
         // Which element it is is not known, so every one of them must be there.
         let array = self.project_place(&select.base)?;
-        let extent = self.extent_of(array)?;
-        if index.lower < I256::ZERO || !self.proves_below(index, extent)? {
-            let detail = "cannot prove the index is within the array".to_owned();
-            return Err(self.explain(
-                SourceCheckError::Unproved,
-                SourceCheckCode::IndexMayBeOutside,
-                detail,
-                explain::Support::test_index(),
-            ));
-        }
+        self.prove_within(index, array)?;
         let (element, _) = self.array_layout(array.ty)?;
         let value = self.fresh_value(element)?;
         if let Some(owner) = value.owner {
@@ -186,34 +258,32 @@ impl<'a> Checker<'a> {
         &mut self,
         arguments: &[(&'a Expression, SourceType)],
         passing: &[calls::Passing],
-        actual: &[Value],
     ) -> Result<()> {
         if arguments.len() < 2 {
             return Ok(());
         }
-        for (((argument, _), passing), lent) in arguments.iter().zip(passing).zip(actual) {
+        for ((argument, _), passing) in arguments.iter().zip(passing) {
             if !passing.borrows() {
                 continue;
             }
-            let Some((root, _)) = element_writes::indexed_root(argument) else {
+            let Some(root) = Place::of(argument).name() else {
                 continue;
             };
             let Some(index) = self.local_position(root)? else {
                 continue;
             };
             let held = self.proof.names[index].1;
+            let element = self.module.lending.elements.get(&argument.span_id);
+            let element = element.copied().flatten();
             let taken = held.owner.is_some_and(|owner| {
                 let record = &self.proof.owners[owner];
                 record.owed.moved.iter().any(|slot| {
                     let child = record.slots.binary_search(slot).ok();
                     let child = child.and_then(|at| record.children[at].owner);
                     // Lent one known slot, only that slot matters.
-                    let only = matches!(argument.value, Expr::Select(_))
-                        && record
-                            .children
-                            .iter()
-                            .any(|child| child.owner.is_some() && child.owner == lent.owner);
-                    !only || child == lent.owner
+                    let only = element.is_some()
+                        && record.children.iter().any(|child| child.owner == element);
+                    !only || child == element
                 })
             });
             if !held.available || taken {

@@ -219,6 +219,7 @@ impl<'a> Checker<'a> {
         pending: &mut Vec<aggregates::EvalTask<'a>>,
         values: &mut Vec<Value>,
     ) -> Result<bool> {
+        self.work_out_indexes(expression)?;
         if self.is_static(expression)? {
             values.push(self.static_handle(expression, expected, exclusive)?);
             return Ok(true);
@@ -226,7 +227,7 @@ impl<'a> Checker<'a> {
         let place = match &expression.value {
             Expr::Select(select) => {
                 let base = match &select.length {
-                    None => rows::whole_array(&select.base),
+                    None => Place::of(&select.base).whole_array().0,
                     Some(_) => &select.base,
                 };
                 self.is_place(base)? || self.is_static(base)? || self.is_row(&select.base)?
@@ -253,17 +254,9 @@ impl<'a> Checker<'a> {
     /// A place lent where `mut` is declared must be writable: not reached through a `ref`
     /// parameter or a `ref` borrow held in a local, whatever its type.
     pub(super) fn lent_writable(&mut self, place: &'a Expression) -> Result<()> {
-        let mut root = place;
-        loop {
-            self.charge(1)?;
-            match &root.value {
-                Expr::Member { base, .. } => root = base,
-                Expr::Select(select) => root = &select.base,
-                Expr::Group(inner) => root = inner,
-                _ => break,
-            }
-        }
-        let Expr::Name(name) = &root.value else {
+        let written = Place::of(place);
+        self.charge(written.length())?;
+        let Some(name) = written.name() else {
             return Ok(());
         };
         let Some(index) = self.local_position(name)? else {
@@ -278,7 +271,7 @@ impl<'a> Checker<'a> {
         };
         if shared {
             let written = self.quoted(place);
-            let detail = if written == name.as_str() {
+            let detail = if written == name {
                 format!("`{name}` is lent `ref`: it cannot be lent where `mut` is declared")
             } else {
                 format!(
@@ -299,24 +292,16 @@ impl<'a> Checker<'a> {
     /// local or a `mut` parameter (`require_assignable`). A `mut` field taken out by a pattern is
     /// lent on too: the name is fixed, but what it holds is the borrow itself.
     pub(super) fn lendable_mut(&mut self, place: &'a Expression) -> Result<()> {
-        let mut root = place;
-        loop {
-            self.charge(1)?;
-            match &root.value {
-                Expr::Member { base, .. } => root = base,
-                Expr::Select(select) => root = &select.base,
-                Expr::Group(inner) => root = inner,
-                _ => break,
-            }
-        }
-        let Expr::Name(name) = &root.value else {
+        let written = Place::of(place);
+        self.charge(written.length())?;
+        let Some(name) = written.name() else {
             return Ok(());
         };
         let Some(index) = self.local_position(name)? else {
             return Ok(());
         };
         self.charge(self.proof.assignable.len())?;
-        if self.proof.assignable.contains(&name.as_str()) {
+        if self.proof.assignable.contains(&name) {
             return Ok(());
         }
         let parameters = self
@@ -334,7 +319,7 @@ impl<'a> Checker<'a> {
             format!("`{name}` is bound with `:=`")
         };
         let written = self.quoted(place);
-        let detail = if written == name.as_str() {
+        let detail = if written == name {
             format!("{held}, so it cannot be lent where `mut` is declared")
         } else {
             format!(
@@ -396,10 +381,7 @@ impl<'a> Checker<'a> {
                 BorrowKind::Shared
             }));
         }
-        let mut given = given;
-        while let Expr::Group(inner) = &given.value {
-            given = inner;
-        }
+        let given = places::ungrouped(given);
         self.charge(self.proof.borrowed_results.len())?;
         Ok(self
             .proof
@@ -543,10 +525,8 @@ impl<'a> Checker<'a> {
         select: &'a SelectExpression,
         exclusive: bool,
     ) -> Result<(Value, Option<Part>)> {
-        let index = self.expression(&select.index)?;
-        let index = self.domain_number(index)?;
-        let index = self.scalar_facts(index)?;
-        self.scalar(index)?;
+        let index = self.index_value(&select.index)?;
+        let index = self.index_number(index)?;
         let array = if self.is_static(&select.base)? {
             self.static_handle(&select.base, None, exclusive)?
         } else {
@@ -567,16 +547,7 @@ impl<'a> Checker<'a> {
             ) || array
                 .owner
                 .is_some_and(|owner| self.proof.owners[owner].passing.borrows());
-        let extent = self.extent_of(array)?;
-        if index.lower < I256::ZERO || !self.proves_below(index, extent)? {
-            let detail = "cannot prove the index is within the array".to_owned();
-            return Err(self.explain(
-                SourceCheckError::Unproved,
-                SourceCheckCode::IndexMayBeOutside,
-                detail,
-                explain::Support::test_index(),
-            ));
-        }
+        self.prove_within(index, array)?;
         let (element, _) = self.array_layout(array.ty)?;
         let (source, part) = self.lend_place(&select.base, exclusive)?;
         let Some(handle) = source.borrow else {
@@ -587,26 +558,6 @@ impl<'a> Checker<'a> {
             self.note_array(expression, element);
         }
         let mut value = self.fresh_value(element)?;
-        // The checker follows each element of an array held here, so one that must be consumed
-        // is not lent: what is known of it would be forgotten.
-        if !dynamic
-            && value
-                .owner
-                .is_some_and(|owner| !self.proof.owners[owner].unrestricted)
-        {
-            {
-                let detail =
-                    "an element that must be ended is not lent from an array held here".to_owned();
-                let support =
-                    explain::Support::Fix("take it out of the array and put it back".to_owned());
-                return Err(self.explain(
-                    SourceCheckError::Unsupported,
-                    SourceCheckCode::NotSupported,
-                    detail,
-                    support,
-                ));
-            }
-        }
         if exclusive && (row || !dynamic) {
             self.forget_array(&select.base)?;
         }
@@ -729,7 +680,13 @@ impl<'a> Checker<'a> {
                 take(*handle, &mut loans);
             }
             // A value made for this call lives in this function: what is lent of it stays here.
+            let element = self.is_lent_element(
+                expression,
+                source.exclusive,
+                interface.addressed(source.argument),
+            )?;
             if inner.is_empty()
+                && !element
                 && !self.is_place(expression)?
                 && !matches!(expression.value, Expr::Select(_))
                 && let Some(owner) = argument.owner
@@ -741,10 +698,13 @@ impl<'a> Checker<'a> {
                 take(LoanRef { owner, index }, &mut loans);
             }
             // A shared view needs no second hold on its own slot; an exclusive one does.
-            let lent =
-                self.is_place(expression)? || self.is_lent_element(expression, source.exclusive)?;
+            let lent = element || self.is_place(expression)?;
             if (inner.is_empty() || exclusive_inner) && lent {
-                let lent = self.borrow_handle(expression, source.exclusive)?;
+                // Of a field of an element, the element is held.
+                let place = Place::of(expression)
+                    .element()
+                    .map_or(*expression, |element| element.place);
+                let lent = self.borrow_handle(place, source.exclusive)?;
                 if let Some(handle) = lent.borrow {
                     take(handle, &mut loans);
                 }

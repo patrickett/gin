@@ -217,6 +217,31 @@ pub(super) fn function(function: &Function) -> Result<(), ArtifactError> {
     Ok(())
 }
 
+/// Each is lent, is typed as the address it is given as, and gives nothing back.
+pub(super) fn addressed_parameters(
+    signature: &CheckedSourceFunction,
+    parameters: &[Parameter],
+    passing: &[Passing],
+) -> Result<(), ArtifactError> {
+    let lent: Vec<_> = parameters
+        .iter()
+        .zip(passing)
+        .filter(|(parameter, _)| matches!(parameter, Parameter::Value(_)))
+        .map(|(_, passing)| passing.borrows())
+        .collect();
+    let ordered = signature.addressed.is_sorted_by(|left, right| left < right);
+    let placed = signature.addressed.iter().all(|at| {
+        lent.get(*at as usize) == Some(&true)
+            && signature.parameters.get(*at as usize) == Some(&address_type())
+            && !signature.mutated.contains(at)
+    });
+    if ordered && placed {
+        Ok(())
+    } else {
+        Err(shape("addressed parameter"))
+    }
+}
+
 pub(super) fn body_parameters(
     body: &CheckedSourceBody,
     signature: &CheckedSourceFunction,

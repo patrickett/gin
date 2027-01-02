@@ -228,9 +228,7 @@ impl<'a> Checker<'a> {
             }
         }
         // An open domain is a number: `storage.[position]` with `position InstructionOffset`.
-        let index = self.open_number(index)?;
-        let index = self.scalar_facts(index)?;
-        self.scalar(index)?;
+        let index = self.index_number(index)?;
         if let Some(name) = self.nonlocal_name(&select.base)? {
             let array = self.bare_value(name, None)?;
             // A row of a constant is copied, as the whole constant is.
@@ -311,7 +309,7 @@ impl<'a> Checker<'a> {
             if value.borrow.is_some() || self.proof.owners[owner].passing.borrows() {
                 return Err(self.linear_element(value));
             }
-            let name = element_writes::indexed_root(base).map_or("the array", |(name, _)| name);
+            let name = Place::of(base).name().unwrap_or("the array");
             self.move_guard(value, name)?;
             self.charge_flow()?;
             let extent = self.slot_count(value)?.unwrap_or(extent);

@@ -8,20 +8,6 @@
 use super::loans::{Loan, LoanRef};
 use super::*;
 
-/// A place `a.b.c` taken apart: its root local and the fields below it.
-pub(super) fn split_place(place: &Expression) -> Option<(&str, Vec<&Name>)> {
-    match &place.value {
-        Expr::Name(name) => Some((name.as_str(), Vec::new())),
-        Expr::Member { base, name } => {
-            let (root, mut path) = split_place(base)?;
-            path.push(name);
-            Some((root, path))
-        }
-        Expr::Group(inner) => split_place(inner),
-        _ => None,
-    }
-}
-
 impl<'a> Checker<'a> {
     /// The type of what a place holds, which a value stored there must fit: a local's
     /// declared range or type, or a field's declared type.
@@ -29,11 +15,12 @@ impl<'a> Checker<'a> {
     /// the value it is given; this is the first thing to say about an assignment.
     pub(super) fn require_assignable(&mut self, place: &'a Expression) -> Result<()> {
         // An element of an array is written by `element_write`, not as a field of a local.
-        if Self::place_is_indexed(place) {
+        if Place::of(place).first_select().is_some() {
             return Err(Flaw::unexplained(SourceCheckError::Unsupported));
         }
-        let (root, _) =
-            split_place(place).ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
+        let (root, _) = Place::of(place)
+            .path()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         self.written_local(root)?;
         if self.proof.assignable.contains(&root) {
             Ok(())
@@ -65,19 +52,6 @@ impl<'a> Checker<'a> {
         ))
     }
 
-    /// Whether a place steps through `.[index]` anywhere.
-    pub(super) fn place_is_indexed(place: &Expression) -> bool {
-        let mut next = place;
-        loop {
-            match &next.value {
-                Expr::Select(_) => return true,
-                Expr::Member { base, .. } => next = base,
-                Expr::Group(inner) => next = inner,
-                _ => return false,
-            }
-        }
-    }
-
     pub(super) fn place_declared_type(&mut self, place: &'a Expression) -> Result<SourceType> {
         match &place.value {
             Expr::Name(name) => {
@@ -95,7 +69,7 @@ impl<'a> Checker<'a> {
             Expr::Member { base, name } => {
                 self.name(name)?;
                 // Only the place below the base is read, so a loan on another field is no obstacle.
-                let parent = self.project_place_at(base, &sums::place_fields(place))?;
+                let parent = self.project_place_at(base, &Place::of(place).field_names())?;
                 let parent = self.owner_view(parent)?;
                 let SourceType::Aggregate { id } = parent.ty else {
                     let detail = format!("only a record has a field `{}` to change", name.value);
@@ -183,7 +157,8 @@ impl<'a> Checker<'a> {
     /// Store the evaluated `value` at the assignment's place.
     pub(super) fn assign(&mut self, assign: &'a AssignStatement, value: Value) -> Result<()> {
         self.note_written(&assign.place)?;
-        let (root, path) = split_place(&assign.place)
+        let (root, path) = Place::of(&assign.place)
+            .path()
             .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let index = self
             .local_position(root)?
@@ -513,7 +488,7 @@ impl<'a> Checker<'a> {
     /// After a `mut` call the callee may have changed anything of the place that its type
     /// allows, so what the caller knew of it is dropped. Nothing says what changed yet.
     pub(super) fn havoc_place(&mut self, place: &'a Expression) -> Result<()> {
-        let Some((root, path)) = split_place(place) else {
+        let Some((root, path)) = Place::of(place).path() else {
             return Ok(());
         };
         let Some(index) = self.local_position(root)? else {
@@ -694,8 +669,9 @@ impl<'a> Checker<'a> {
         place: &'a Expression,
         below: &[String],
     ) -> Result<(&'a str, usize, Vec<String>)> {
-        let (root, path) =
-            split_place(place).ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
+        let (root, path) = Place::of(place)
+            .path()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let index = self
             .local_position(root)?
             .ok_or_else(|| self.unknown(root))?;

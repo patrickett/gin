@@ -338,3 +338,72 @@ start() in 0 to 255:
     let program = directory.path().join("program");
     assert_eq!(Command::new(program).status().unwrap().code(), Some(13));
 }
+
+const LENT: &str = "\
+peek(token ref Token) ref Token: token
+
+first(byte ref Byte) ref Byte: byte
+
+pick(at in 0 to 1) in 0 to 1: at
+
+";
+
+/// A value in memory is read where it is, and the memory still owes it.
+#[test]
+fn a_value_in_memory_is_read_in_place() {
+    let (directory, output) = build(&format!(
+        "{LENT}\
+inside(pair ref Pair, i in 0 to 1) in 0 to 99: pair.place.[i].n * 10 + peek(pair.place.[0]).n
+
+#entry
+start() in 0 to 255:
+    reserve(16) is Reserved(lease, memory)
+    leak(lease)
+    memory is Region(length, bytes)
+    return when length < 2 then 0 else
+        part: bytes.[0; 2]
+        place: part as [Token; 2]
+        place.[0] :: Token(n: 3)
+        place.[1] :: Token(n: 4)
+        kept ref Token := peek(place.[pick(1)])
+        seen: place.[0].n * 10 + kept.n
+        pair: Pair(count: 2, place: place)
+        sum: seen + inside(pair, 1)
+        pair is Pair(count, rest: place)
+        sum + rest.[0].end + rest.[1].end
+"
+    ));
+    assert!(output.status.success(), "{output:?}");
+    let program = directory.path().join("program");
+    assert_eq!(Command::new(program).status().unwrap().code(), Some(84));
+}
+
+/// Memory keeps what it holds, and its bytes stay bytes, while a borrow of an element is used.
+#[test]
+fn a_borrow_of_an_element_holds_the_memory() {
+    let room = "    room is Two(length, bytes)\n    byte ref Byte := first(bytes.[0])\n";
+    for after in [
+        "    place: bytes as [Token; 2]\n    byte\n",
+        "    part: bytes.[0; 1]\n    byte\n",
+        "    part: bytes.[0; 2]\n    byte\n",
+    ] {
+        refused(
+            &format!("{LENT}bad(room Two) in 0 to 255:\n{room}{after}"),
+            "borrow-conflict",
+        );
+    }
+    refused(
+        &format!(
+            "{LENT}bad(front One, back One) in 0 to 255:\n    front is One(length, bytes)\n    back is One(more: length, rest: bytes)\n    byte ref Byte := first(bytes.[0])\n    start: bytes as Address\n    next: rest as Address\n    when start + length = next\n        all: (bytes, rest) as [Byte; 2]\n        return byte\n    0\n"
+        ),
+        "borrow-conflict",
+    );
+    for read in ["place.[0].n", "place.[i].n", "peek(place.[i]).n"] {
+        refused(
+            &format!(
+                "{LENT}bad(room Two, i in 0 to 1) in 0 to 9:\n    room is Two(length, bytes)\n    place: bytes as [Token; 2]\n    {read}\n"
+            ),
+            "use-after-move",
+        );
+    }
+}

@@ -307,7 +307,7 @@ impl<'a> Checker<'a> {
     pub(super) fn record_bound_call(
         &mut self,
         expression: &'a Expression,
-        (base, method): (&'a Expression, &str),
+        (base, method, receiver): (&'a Expression, &str, Option<u32>),
         arguments: &'a [Spanned<Argument>],
         parameter_count: usize,
         depth: usize,
@@ -317,79 +317,22 @@ impl<'a> Checker<'a> {
         if self.proof.bounds.is_empty() {
             return None;
         }
-        let Expr::Name(head) = &base.value else {
-            return self.record_bound_receiver(
-                expression,
-                (base, method),
-                arguments,
-                parameter_count,
-                depth,
-                arena,
-                scope,
-            );
-        };
         // A value of the type parameter's type, else the parameter's own name.
-        let value = scope
-            .iter()
-            .rev()
-            .find(|(local, _)| *local == head.as_str())
-            .map(|(_, node)| arena[*node as usize].ty)
-            .or_else(|| {
-                let position = self
-                    .proof
-                    .names
-                    .iter()
-                    .position(|(other, _)| *other == head.as_str())
-                    .filter(|position| *position < parameter_count)?;
-                Some(self.proof.names[position].1.ty)
-            });
-        let index = match value {
-            Some(SourceType::Generic { index }) => index,
-            Some(_) => return None,
-            None => self
-                .proof
-                .generics
-                .iter()
-                .position(|name| *name == head.as_str())? as u32,
+        let index = match (receiver, &base.value) {
+            (Some(node), _) => match arena[node as usize].ty {
+                SourceType::Generic { index } => index,
+                _ => return None,
+            },
+            (None, Expr::Name(head)) => {
+                let mut generics = self.proof.generics.iter();
+                generics.position(|name| *name == head.as_str())? as u32
+            }
+            _ => return None,
         };
         let interface = self.bound_method(index, method)?;
         Some(self.record_bound(
             expression,
-            (base, head, value.is_some(), None),
-            (index, method, &interface),
-            arguments,
-            parameter_count,
-            depth,
-            arena,
-            scope,
-        ))
-    }
-
-    /// `self.inner.size`: a bound method called on a receiver that is no bare name, such as a
-    /// field whose type is the type parameter.
-    fn record_bound_receiver(
-        &mut self,
-        expression: &'a Expression,
-        (base, method): (&'a Expression, &str),
-        arguments: &'a [Spanned<Argument>],
-        parameter_count: usize,
-        depth: usize,
-        arena: &mut Vec<CheckedSourceBodyExpr>,
-        scope: &mut Scope<'a>,
-    ) -> Option<Option<u32>> {
-        let mark = arena.len();
-        let receiver = self.record_expr(base, parameter_count, depth + 1, arena, scope);
-        let bound = receiver.and_then(|node| match arena[node as usize].ty {
-            SourceType::Generic { index } => Some((node, index, self.bound_method(index, method)?)),
-            _ => None,
-        });
-        let Some((node, index, interface)) = bound else {
-            arena.truncate(mark);
-            return None;
-        };
-        Some(self.record_bound(
-            expression,
-            (base, "", true, Some(node)),
+            (base, receiver),
             (index, method, &interface),
             arguments,
             parameter_count,
@@ -422,7 +365,7 @@ impl<'a> Checker<'a> {
     fn record_bound(
         &mut self,
         expression: &'a Expression,
-        (base, head, is_value, recorded): (&'a Expression, &'a str, bool, Option<u32>),
+        (base, receiver): (&'a Expression, Option<u32>),
         (index, method, interface): (u32, &str, &Rc<calls::Function>),
         arguments: &'a [Spanned<Argument>],
         parameter_count: usize,
@@ -437,17 +380,11 @@ impl<'a> Checker<'a> {
         }
         // Which function this reaches is unknown here, so it may run an instruction.
         self.recording.effects = true;
-        let mut ids = Vec::new();
-        if is_value {
-            ids.push(match recorded {
-                Some(node) => node,
-                None => self.record_name(head, base.span_id, parameter_count, arena, scope)?,
-            });
-        }
+        let mut ids = Vec::from_iter(receiver);
         // A type written among the arguments (`allocator.reserve(element, count)`) is no value:
         // the checker settled it into `info.types`.
         let written = interface.parameters.get(interface.implicit_types..)?;
-        let skip = usize::from(is_value);
+        let skip = ids.len();
         for (position, argument) in arguments.iter().enumerate() {
             if matches!(written.get(position + skip), Some(calls::Parameter::Type)) {
                 continue;
@@ -468,10 +405,7 @@ impl<'a> Checker<'a> {
         if templates.len() != ids.len() {
             return None;
         }
-        let mut places: Vec<Option<&'a Expression>> = Vec::new();
-        if is_value {
-            places.push(Some(base));
-        }
+        let mut places: Vec<Option<&'a Expression>> = Vec::from_iter(receiver.map(|_| Some(base)));
         for (position, argument) in arguments.iter().enumerate() {
             if matches!(written.get(position + skip), Some(calls::Parameter::Type)) {
                 continue;

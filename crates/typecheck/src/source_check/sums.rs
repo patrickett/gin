@@ -4321,7 +4321,7 @@ impl<'a> Checker<'a> {
     /// A local, or a field path `a.b.c` rooted at one, as a place: the value found there,
     /// still owned by whatever owns the root. Nothing is moved or consumed.
     pub(super) fn project_place(&mut self, expression: &'a Expression) -> Result<Value> {
-        self.project_place_at(expression, &place_fields(expression))
+        self.project_place_at(expression, &Place::of(expression).field_names())
     }
 
     /// [`Self::project_place`] where `path` is the whole path being read, not just the part
@@ -4380,15 +4380,13 @@ impl<'a> Checker<'a> {
         expression: &'a Expression,
         exclusive: bool,
     ) -> Result<Value> {
-        let mut root = expression;
-        while let Expr::Member { base, .. } = &root.value {
-            root = base;
-        }
-        let path = place_fields(expression);
-        let root_value = self.local_place_at(root, &path)?;
-        if let Expr::Name(root_name) = &root.value {
-            self.lend_guard(root_value, root_name, exclusive, &path)?;
-        }
+        let place = Place::of(expression);
+        let (root, fields) = place
+            .path()
+            .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
+        let path = place.field_names();
+        let root_value = self.local_place_at(place.root, &path)?;
+        self.lend_guard(root_value, root, exclusive, &path)?;
         if let Some(owner) = root_value.owner {
             // Shared access cannot be lent out as exclusive access, whole or in part.
             let held = &self.proof.owners[owner];
@@ -4401,7 +4399,7 @@ impl<'a> Checker<'a> {
                 ));
             }
         }
-        if std::ptr::eq(root, expression) {
+        if fields.is_empty() {
             return Ok(root_value);
         }
         self.project_place(expression)
@@ -4476,7 +4474,7 @@ impl<'a> Checker<'a> {
                 self.range_loop(&frame, start, end)?;
                 values.push(self.proof.returned_value.take().unwrap_or_else(Value::unit));
             }
-            EvalTask::AssignStart(assign) if Self::place_is_indexed(&assign.place) => {
+            EvalTask::AssignStart(assign) if Place::of(&assign.place).first_select().is_some() => {
                 self.element_write(assign)?;
             }
             EvalTask::AssignStart(assign) => {
@@ -4513,6 +4511,7 @@ impl<'a> Checker<'a> {
                 self.assign(assign, value)?;
             }
             EvalTask::Borrow(expression, exclusive) => {
+                self.work_out_indexes(expression)?;
                 if exclusive {
                     self.lent_writable(expression)?;
                     self.lendable_mut(expression)?;
@@ -4521,8 +4520,10 @@ impl<'a> Checker<'a> {
                     Expr::Select(select) if select.length.is_some() => {
                         values.push(self.slice_handle(select, exclusive)?.0);
                     }
-                    Expr::Select(select) if self.is_lent_element(expression, exclusive)? => {
-                        values.push(self.lend_element(expression, select, exclusive)?);
+                    Expr::Select(_) | Expr::Member { .. } | Expr::Group(_)
+                        if self.element_type(expression)?.is_some() =>
+                    {
+                        values.push(self.lend_element(expression, exclusive)?);
                     }
                     Expr::Select(select) => {
                         values.push(self.element_handle(expression, select, exclusive)?.0);
@@ -4532,6 +4533,7 @@ impl<'a> Checker<'a> {
                 self.note_lent(expression, exclusive)?;
             }
             EvalTask::Handle(expression, expected, exclusive) => {
+                self.work_out_indexes(expression)?;
                 let handle = self.field_handle(expression, expected, exclusive)?;
                 values.push(match expected {
                     Some(expected) => self.whole_view(handle, expected)?,
@@ -4542,6 +4544,7 @@ impl<'a> Checker<'a> {
                 self.lend(expression, expected, exclusive, pending)?;
             }
             EvalTask::Look(expression) => {
+                self.work_out_indexes(expression)?;
                 let array = if matches!(expression.value, Expr::Select(_)) {
                     let row = self.project_place(expression)?;
                     self.note_array(expression, row.ty);
@@ -5019,24 +5022,6 @@ mod tests {
         assert_eq!(checker.remaining, before_end.0 - 2);
         assert_eq!(checker.flow_remaining, before_end.1);
     }
-}
-
-/// The field names of a place `a.b.c`, below its root local: `["b", "c"]`.
-pub(super) fn place_fields(expression: &Expression) -> Vec<String> {
-    let mut fields = Vec::new();
-    let mut current = expression;
-    loop {
-        match &current.value {
-            Expr::Member { base, name } => {
-                fields.push(name.value.clone());
-                current = base;
-            }
-            Expr::Group(inner) => current = inner,
-            _ => break,
-        }
-    }
-    fields.reverse();
-    fields
 }
 
 impl<'a> Checker<'a> {

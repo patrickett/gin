@@ -72,7 +72,8 @@ impl<'a> Checker<'a> {
         place: &Expression,
         parameter_count: usize,
     ) -> Result<PlacePath> {
-        let (root, fields) = assign::split_place(place)
+        let (root, fields) = Place::of(place)
+            .path()
             .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
         let parameter = self.proof.names[..parameter_count]
             .iter()
@@ -251,7 +252,7 @@ impl<'a> Checker<'a> {
 
     /// A read of any parameter, not only a `mut` one.
     fn clause_read(&mut self, place: &Expression, parameter_count: usize) -> Result<PlacePath> {
-        let (root, fields) = assign::split_place(place).ok_or_else(|| {
+        let (root, fields) = Place::of(place).path().ok_or_else(|| {
             self.miswritten(
                 SourceCheckError::Unsupported,
                 SourceCheckCode::UnsupportedClaim,
@@ -607,10 +608,7 @@ impl<'a> Checker<'a> {
         for clause in clauses {
             // The place is read by its path, so an accessor written in the clause reads the
             // field it returns.
-            let mut base = clause.place;
-            while let Expr::Member { base: inner, .. } | Expr::Group(inner) = &base.value {
-                base = inner;
-            }
+            let base = Place::of(clause.place).root;
             let root = self.local_place_at(base, &clause.path.fields)?;
             // The path was resolved through accessors already: it is read by position, as the
             // callee's own fields, whatever their visibility here.
@@ -739,8 +737,11 @@ impl<'a> Checker<'a> {
             if *passing != calls::Passing::Mut || select.length.is_some() {
                 continue;
             }
-            let (root, fields) = element_writes::indexed_root(argument)
+            let place = Place::of(argument);
+            let root = place
+                .name()
                 .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
+            let fields = place.field_names();
             let index = self
                 .local_position(root)?
                 .ok_or_else(|| self.unknown(root))?;

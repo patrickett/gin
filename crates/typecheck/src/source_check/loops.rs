@@ -1178,7 +1178,7 @@ impl<'a> Checker<'a> {
                 });
                 if lends {
                     scan.modified
-                        .extend(assign::split_place(child).map(|(root, _)| root));
+                        .extend(Place::of(child).path().map(|(root, _)| root));
                 }
             }
             Expr::Binary { left, right, .. }
@@ -1216,7 +1216,7 @@ impl<'a> Checker<'a> {
                 self.charge(arguments.value.len() + 1)?;
                 pending.push(callee);
                 scan.modified
-                    .extend(assign::split_place(callee).map(|(root, _)| root));
+                    .extend(Place::of(callee).path().map(|(root, _)| root));
                 for argument in &arguments.value {
                     let (Argument::Positional(value)
                     | Argument::Named { value, .. }
@@ -1225,7 +1225,7 @@ impl<'a> Checker<'a> {
                     }) = &argument.value;
                     pending.push(value);
                     scan.modified
-                        .extend(assign::split_place(value).map(|(root, _)| root));
+                        .extend(Place::of(value).path().map(|(root, _)| root));
                 }
             }
             Expr::Conditional(case) => {
@@ -1329,7 +1329,7 @@ impl<'a> Checker<'a> {
                 }
                 Statement::Assign(assign) => {
                     scan.modified
-                        .extend(assign::split_place(&assign.place).map(|(root, _)| root));
+                        .extend(Place::of(&assign.place).path().map(|(root, _)| root));
                     pending.extend([&assign.place, &assign.value]);
                 }
                 Statement::Expression(value) => pending.push(value),

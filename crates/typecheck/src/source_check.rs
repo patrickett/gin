@@ -57,6 +57,7 @@ mod obligation;
 mod open_numbers;
 pub mod origins;
 mod owned_memory;
+mod places;
 mod postconditions;
 mod provisions;
 mod range_bounds;
@@ -84,6 +85,7 @@ mod variant_conditionals;
 mod visibility;
 
 use explain::Flaw;
+use places::Place;
 use raw_pointers::is_unchecked;
 use state::{ModuleState, ProofState, ReplayState};
 use trait_results::TraitResult;
@@ -480,8 +482,8 @@ pub struct CheckedSourceFunction {
     /// holds when the function returns, after its result, in this order; a call gives
     /// each back to the place it was lent from.
     pub mutated: Vec<u32>,
-    /// The parameters declared `mut` whose place, by the header, may outlive the call in what it
-    /// gives back: each is passed as the address of the place, typed so in `parameters`, and is
+    /// The parameters lent to the function whose place, by the header, may outlive the call in
+    /// what it gives back: each is passed as the address of the place, typed so in `parameters`, and is
     /// not in `mutated`.
     pub addressed: Vec<u32>,
     pub type_parameters: Vec<String>,

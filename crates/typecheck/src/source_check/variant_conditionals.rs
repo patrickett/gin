@@ -41,7 +41,7 @@ impl<'a> Checker<'a> {
                 )
                 .at(test.pattern.span_id));
         }
-        let place = assign::split_place(&test.subject).is_some();
+        let place = Place::of(&test.subject).path().is_some();
         if !visited {
             self.condition_syntax(&case.condition)?;
             self.charge(3)?;
