@@ -10,7 +10,7 @@ use melior::{
     },
     pass,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 use strum::Display;
@@ -204,10 +204,10 @@ impl NativeCompiler {
         context
     }
 
-    /// Link several object files, one per source module, into an executable with the system
-    /// linker: no C compiler and no C runtime. A library the program needs is asked for by the
-    /// objects that call into it, except libSystem: `ld` refuses a program that does not load it,
-    /// even one that calls nothing there. The program starts at `entry`, a symbol as Gin names it,
+    /// Link several object files, one per source module, into an executable with mold when it is
+    /// on `PATH`, and the system's linker otherwise: no C compiler and no C runtime. A library
+    /// the program needs is asked for by the objects that call into it, except libSystem: `ld`
+    /// refuses a program that does not load it, even one that calls nothing there. The program starts at `entry`, a symbol as Gin names it,
     /// or at the linker's own default, `main`. The linker reads the architecture and platform from
     /// the objects.
     pub fn link_executables(
@@ -225,14 +225,17 @@ impl NativeCompiler {
             )));
             return (false, symptoms);
         }
-        let Some(sdk) = Self::darwin_sdk(&mut symptoms) else {
+        let Some(tools) = darwin_tools() else {
+            symptoms.push(codegen_internal(
+                "the linker and the Darwin SDK were not found: install the Xcode command line tools",
+            ));
             return (false, symptoms);
         };
         // TODO(compiler-knowledge): ld, its Darwin flags, libSystem, the SDK root and the
         // Darwin-only check are known to the compiler; link from Gin code instead, so ginc runs no
         // linker itself.
-        let mut command = Command::new("ld");
-        command.arg("-syslibroot").arg(sdk);
+        let mut command = Command::new(&tools.linker);
+        command.arg("-syslibroot").arg(&tools.sdk);
         // TODO(compiler-knowledge): `#entry` reaches ld as `-e _<module>.<entry>`; let the
         // program's startup code name its own entry so the compiler need not know it.
         if let Some(entry) = entry {
@@ -250,29 +253,70 @@ impl NativeCompiler {
                 result.status.code().unwrap_or(-1),
                 String::from_utf8_lossy(&result.stderr)
             ),
-            Err(error) => format!("Failed to run linker 'ld': {error}"),
+            Err(error) => format!("Failed to run linker '{}': {error}", tools.linker.display()),
         };
         symptoms.push(codegen_internal(failure));
         (false, symptoms)
     }
+}
 
-    /// Where the Darwin SDK is, asked of `xcrun` once: libSystem is found inside it.
-    fn darwin_sdk(symptoms: &mut Vec<Diagnostic>) -> Option<&'static str> {
-        static SDK: OnceLock<Option<String>> = OnceLock::new();
-        let sdk = SDK.get_or_init(|| {
-            let output = Command::new("xcrun").arg("--show-sdk-path").output().ok()?;
-            output
-                .status
-                .success()
-                .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-        });
-        if sdk.is_none() {
-            symptoms.push(codegen_internal(
-                "the Darwin SDK was not found: install the Xcode command line tools",
-            ));
-        }
-        sdk.as_deref()
-    }
+/// The linker and the SDK it finds libSystem in.
+struct DarwinTools {
+    linker: PathBuf,
+    sdk: PathBuf,
+}
+
+/// Found once: mold's `ld64.mold` on `PATH`, else `ld` in the selected developer directory.
+/// Asking `xcrun`, or running the `ld` of `/usr/bin`, which asks it, costs about 10 ms a time, so
+/// `xcrun` is asked only when the directory is not laid out as Xcode or the command line tools
+/// lay it out.
+fn darwin_tools() -> Option<&'static DarwinTools> {
+    static TOOLS: OnceLock<Option<DarwinTools>> = OnceLock::new();
+    TOOLS
+        .get_or_init(|| {
+            let developer = std::env::var_os("DEVELOPER_DIR")
+                .map(PathBuf::from)
+                .or_else(|| std::fs::read_link("/var/db/xcode_select_link").ok())
+                .unwrap_or_else(|| PathBuf::from("/Library/Developer/CommandLineTools"));
+            let found = |paths: [&str; 2]| {
+                paths
+                    .iter()
+                    .map(|path| developer.join(path))
+                    .find(|path| path.exists())
+            };
+            let linker = on_path("ld64.mold")
+                .or_else(|| {
+                    found([
+                        "Toolchains/XcodeDefault.xctoolchain/usr/bin/ld",
+                        "usr/bin/ld",
+                    ])
+                })
+                .or_else(|| xcrun(&["-f", "ld"]))?;
+            let sdk = std::env::var_os("SDKROOT")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    found([
+                        "Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+                        "SDKs/MacOSX.sdk",
+                    ])
+                })
+                .or_else(|| xcrun(&["--show-sdk-path"]))?;
+            Some(DarwinTools { linker, sdk })
+        })
+        .as_ref()
+}
+
+fn on_path(program: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|directory| directory.join(program))
+        .find(|path| path.is_file())
+}
+
+/// The path `xcrun` answers with.
+fn xcrun(arguments: &[&str]) -> Option<PathBuf> {
+    let output = Command::new("xcrun").args(arguments).output().ok()?;
+    let path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (output.status.success() && !path.is_empty()).then(|| PathBuf::from(path))
 }
 
 /// Make an object file of `module`, optimized first unless optimizing is off.
