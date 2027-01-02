@@ -313,9 +313,6 @@ impl Facts<'_> {
     /// inlines across crates only with `#[inline]` or link-time optimization; here the compiler
     /// has the checked body anyway.
     pub fn copyable(&self, dependency: u32, function: usize) -> bool {
-        if self.world {
-            return false;
-        }
         let purity = self.purity(CheckedSourceCallee::Dependency {
             dependency,
             function: function as u32,
