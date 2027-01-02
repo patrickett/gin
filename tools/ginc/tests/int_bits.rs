@@ -1,5 +1,4 @@
-//! `core.int.bits` is machine code that `core.os.macho` assembled: each function gives what Rust
-//! does for the same numbers.
+//! `core.int.bits`: each function gives what Rust does for the same numbers.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "support/package.rs"]
 mod package;
