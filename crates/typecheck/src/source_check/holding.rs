@@ -8,7 +8,7 @@ type Node = u64;
 /// The owners at a point of the check. A value that borrows holds its loan, and the loans tied to
 /// it, rather than the place it borrows, unless `through` says to go on into that place.
 pub(super) struct Holding<'o> {
-    pub(super) owners: &'o [aggregates::Owner],
+    pub(super) owners: &'o [aggregates::SharedOwner],
     pub(super) through: fn(&Loan) -> bool,
 }
 

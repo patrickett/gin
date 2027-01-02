@@ -230,7 +230,7 @@ pub(super) struct ProofState<'a> {
     /// name through `insert` clears any stale entry, so scope exit cannot leak mutability.
     pub(super) assignable: std::collections::HashSet<&'a str>,
     pub(super) generics: Vec<&'a str>,
-    pub(super) owners: Vec<aggregates::Owner>,
+    pub(super) owners: Vec<aggregates::SharedOwner>,
     /// Whether a handle has taken a loan in this body, so that loan checks can be skipped.
     pub(super) loaned: bool,
     /// Values made by the expression being checked that no name holds yet: they keep their loans

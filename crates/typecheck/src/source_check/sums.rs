@@ -14,7 +14,7 @@ const PATTERN_NESTING_MAX: usize = 8;
 #[derive(Clone)]
 pub(super) struct ValidationState<'a> {
     pub(super) names: state::Names<'a>,
-    pub(super) owners: Vec<aggregates::Owner>,
+    pub(super) owners: Vec<aggregates::SharedOwner>,
     pub(super) facts: scalars::Facts,
     pub(super) scalars: scalars::Scalars,
     pub(super) integer_guards: Vec<(u32, I256)>,

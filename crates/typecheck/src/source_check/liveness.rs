@@ -436,7 +436,7 @@ fn parts<'a>(expression: &'a Expression, parts: &mut Vec<Part<'a>>) {
 }
 
 /// Whether `value` owes an ending of its own: one it holds rather than borrows.
-pub(super) fn owes(owners: &[aggregates::Owner], value: Value) -> bool {
+pub(super) fn owes(owners: &[aggregates::SharedOwner], value: Value) -> bool {
     value.borrow.is_none() && value.owner.is_some_and(|owner| owners[owner].owed.live)
 }
 

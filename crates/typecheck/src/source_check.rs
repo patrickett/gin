@@ -603,7 +603,7 @@ pub enum SourceType {
     },
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Value {
     lower: I256,
     upper: I256,

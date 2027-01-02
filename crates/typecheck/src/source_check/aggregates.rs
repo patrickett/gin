@@ -66,6 +66,38 @@ pub(super) struct Owner {
     pub(super) claims: Vec<(SourceType, Vec<contracts::Constraint>, Vec<Value>)>,
 }
 
+/// An owner, shared between the worlds the checker keeps and copied when one of them writes to it:
+/// a branch or a loop pass keeps the whole list of owners, and writes few of them.
+#[derive(Clone)]
+pub(super) struct SharedOwner(std::rc::Rc<Owner>);
+
+impl SharedOwner {
+    /// Whether nothing has written to either since one was kept from the other.
+    pub(super) fn is(&self, other: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl From<Owner> for SharedOwner {
+    fn from(owner: Owner) -> Self {
+        Self(std::rc::Rc::new(owner))
+    }
+}
+
+impl std::ops::Deref for SharedOwner {
+    type Target = Owner;
+
+    fn deref(&self) -> &Owner {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for SharedOwner {
+    fn deref_mut(&mut self) -> &mut Owner {
+        std::rc::Rc::make_mut(&mut self.0)
+    }
+}
+
 /// What a `when` takes apart.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Subject<'a> {
@@ -1367,22 +1399,25 @@ impl<'a> Checker<'a> {
             let owner = self.proof.owners.len();
             let unrestricted = self.capability_of(ty) == Capability::Unrestricted;
             let droppable = self.is_view(ty) || self.is_plain_array(ty) || self.is_plain_memory(ty);
-            self.proof.owners.push(Owner {
-                owed: obligation::Obligation::default(),
-                unrestricted,
-                passing: calls::Passing::Owner,
-                children: Vec::new(),
-                slots: Vec::new(),
-                active: None,
-                materialized: false,
-                stored: false,
-                lent: Vec::new(),
-                droppable,
-                extent: None,
-                memory: false,
-                start: None,
-                claims: Vec::new(),
-            });
+            self.proof.owners.push(
+                Owner {
+                    owed: obligation::Obligation::default(),
+                    unrestricted,
+                    passing: calls::Passing::Owner,
+                    children: Vec::new(),
+                    slots: Vec::new(),
+                    active: None,
+                    materialized: false,
+                    stored: false,
+                    lent: Vec::new(),
+                    droppable,
+                    extent: None,
+                    memory: false,
+                    start: None,
+                    claims: Vec::new(),
+                }
+                .into(),
+            );
             self.bind_sized_extent(owner, ty);
             Some(owner)
         } else {

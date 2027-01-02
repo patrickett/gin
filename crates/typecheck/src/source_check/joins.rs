@@ -276,6 +276,9 @@ impl<'a> Checker<'a> {
         self.proof.next_identity = next_identity;
         self.proof.assignable = frame.assignable;
         for (index, end) in join.owners[1].iter().enumerate().take(owners) {
+            if end.lent.is_empty() {
+                continue;
+            }
             let owner = &mut self.proof.owners[index];
             for (loan, now) in owner.lent.iter_mut().zip(&end.lent) {
                 loan.emptied.clone_from(&now.emptied);
@@ -415,6 +418,18 @@ impl<'a> Checker<'a> {
         join.kept[owner] = true;
         join.reached[0][owner] = true;
         join.reached[1][owner] = true;
+        // Numbers in an owner neither branch wrote to are joined already. What it holds by
+        // another owner or a loan may have changed without it, so that is still walked.
+        if self.untouched(join, owner) {
+            let record = &self.proof.owners[owner];
+            let numbers = record
+                .children
+                .iter()
+                .all(|child| child.available && child.owner.is_none() && child.borrow.is_none());
+            if numbers {
+                return self.charge(1 + 2 * record.slots.len());
+            }
+        }
         let [x, y] = [&join.owners[0][owner], &join.owners[1][owner]];
         self.charge(1 + x.slots.len() + y.slots.len())?;
         let array = matches!(ty, SourceType::Array { .. });
@@ -463,7 +478,7 @@ impl<'a> Checker<'a> {
                 && slots.len() == x.slots.len()
                 && slots.len() == y.slots.len();
             let children = self.join_children(join, &pairs, depth)?;
-            let record = &mut self.proof.owners[owner];
+            let record = &self.proof.owners[owner];
             let changed = !record.materialized
                 || record.children.len() != children.len()
                 || record
@@ -471,10 +486,18 @@ impl<'a> Checker<'a> {
                     .iter()
                     .zip(&children)
                     .any(|(old, new)| !same_value(*old, *new));
-            record.children = children;
-            record.slots = slots;
-            record.materialized = materialized;
-            record.active = active;
+            // A join that gives back what is there writes nothing, so the owner stays shared.
+            if record.children != children
+                || record.slots != slots
+                || record.materialized != materialized
+                || record.active != active
+            {
+                let record = &mut self.proof.owners[owner];
+                record.children = children;
+                record.slots = slots;
+                record.materialized = materialized;
+                record.active = active;
+            }
             if materialized && changed {
                 self.assume_record(owner, ty)?;
             }
@@ -487,10 +510,19 @@ impl<'a> Checker<'a> {
             self.forget_contents(owner);
             self.proof.owners[owner].active = active;
         }
-        let record = &mut self.proof.owners[owner];
-        record.owed = owed;
-        record.stored = stored;
+        let record = &self.proof.owners[owner];
+        if record.owed != owed || record.stored != stored {
+            let record = &mut self.proof.owners[owner];
+            record.owed = owed;
+            record.stored = stored;
+        }
         Ok(())
+    }
+
+    /// Whether both ends of the `when` hold an owner just as the branch point had it.
+    fn untouched(&self, join: &Join<'a>, owner: usize) -> bool {
+        let now = &self.proof.owners[owner];
+        join.owners.iter().all(|end| end[owner].is(now))
     }
 
     /// Two owners that hold one value, one at each end, that are not one owner of the branch
@@ -569,7 +601,7 @@ impl<'a> Checker<'a> {
         let owner = fresh
             .owner
             .ok_or_else(|| Flaw::unexplained(SourceCheckError::Malformed))?;
-        self.proof.owners[owner] = template;
+        self.proof.owners[owner] = template.into();
         join.pairs.push((pair, owner));
         let children = self.join_children(join, &pairs, depth)?;
         self.proof.owners[owner].children = children;
@@ -809,6 +841,10 @@ impl<'a> Checker<'a> {
             if join.kept[owner] {
                 continue;
             }
+            let reached = join.reached[0][owner] || join.reached[1][owner];
+            if !reached && self.untouched(join, owner) {
+                continue;
+            }
             let [x, y] = [&join.owners[0][owner], &join.owners[1][owner]];
             let reached = [join.reached[0][owner], join.reached[1][owner]];
             if reached[0] || reached[1] {
@@ -844,10 +880,13 @@ impl<'a> Checker<'a> {
                 self.forget_contents(owner);
                 self.proof.owners[owner].active = active;
             }
-            let record = &mut self.proof.owners[owner];
-            record.owed = owed;
-            record.slots = slots;
-            record.stored = stored;
+            let record = &self.proof.owners[owner];
+            if record.owed != owed || record.slots != slots || record.stored != stored {
+                let record = &mut self.proof.owners[owner];
+                record.owed = owed;
+                record.slots = slots;
+                record.stored = stored;
+            }
         }
         Ok(())
     }
@@ -891,7 +930,7 @@ struct Join<'a> {
     names: [Vec<(&'a str, Value)>; 2],
     /// The locals each block declared, for a message to name one it left over.
     made: [Vec<(&'a str, Value)>; 2],
-    owners: [Vec<Owner>; 2],
+    owners: [Vec<aggregates::SharedOwner>; 2],
     /// How many owners the branch point had, and how many loans each had.
     before: usize,
     lent: Vec<usize>,
@@ -939,7 +978,10 @@ impl Join<'_> {
 
 /// The name of a `mut` binding a branch made and left empty: a loan taken in the branch that
 /// still holds the mark `empty_handle` set.
-fn emptied_in_branch(before: &[Owner], end: &[Owner]) -> Option<String> {
+fn emptied_in_branch(
+    before: &[aggregates::SharedOwner],
+    end: &[aggregates::SharedOwner],
+) -> Option<String> {
     end.iter().enumerate().find_map(|(index, owner)| {
         let kept = before.get(index).map_or(0, |owner| owner.lent.len());
         owner
@@ -994,7 +1036,7 @@ const JOIN_DEPTH: u32 = 16;
 
 /// Whether what an owner holds can be forgotten without losing track of a value: nothing in it
 /// was moved out, owes an ending of its own, or holds a loan that keeps a place borrowed.
-fn forgettable(owners: &[Owner], owner: usize, depth: u32) -> bool {
+fn forgettable(owners: &[aggregates::SharedOwner], owner: usize, depth: u32) -> bool {
     let Some(record) = owners.get(owner) else {
         return false;
     };
@@ -1005,7 +1047,7 @@ fn forgettable(owners: &[Owner], owner: usize, depth: u32) -> bool {
             .all(|child| forgettable_value(owners, *child, depth))
 }
 
-fn forgettable_value(owners: &[Owner], value: Value, depth: u32) -> bool {
+fn forgettable_value(owners: &[aggregates::SharedOwner], value: Value, depth: u32) -> bool {
     value.borrow.is_none()
         && value.owner.is_none_or(|inner| {
             depth > 0
@@ -1017,7 +1059,10 @@ fn forgettable_value(owners: &[Owner], value: Value, depth: u32) -> bool {
 /// The slots of an array that both ends hold, each with the two values held there. A slot only
 /// one end holds is read as any value of its type after the join, so what it holds there must be
 /// forgettable.
-fn common_slots(ends: &[Vec<Owner>; 2], owner: usize) -> Option<Vec<(u32, Value, Value)>> {
+fn common_slots(
+    ends: &[Vec<aggregates::SharedOwner>; 2],
+    owner: usize,
+) -> Option<Vec<(u32, Value, Value)>> {
     let [x, y] = [&ends[0][owner], &ends[1][owner]];
     let mut common = Vec::new();
     let (mut i, mut j) = (0, 0);
