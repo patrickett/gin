@@ -3,7 +3,7 @@ use ast::{
     Annotation, Argument, ArrayExpression, ArrayLength, BinaryOperator, BindingOperator,
     ConditionalExpression, DomainBase, Expr, Expression, IsTest, LiteralKind, MatchPattern,
     PrefixedType, Refinement, RefinementPredicate, SelectExpression, SequenceDelimiters,
-    SequenceExpression, Spanned, TypeDomain, TypePrefixKind, UnaryOperator,
+    SequenceExpression, SpanId, Spanned, TypeDomain, TypePrefixKind, UnaryOperator,
 };
 use std::ops::{Add, Div, Mul, Rem, Sub};
 use std::rc::Rc;
@@ -118,7 +118,17 @@ impl E {
     /// `value.[index]`
     #[must_use]
     pub fn at(self, index: impl Into<E>) -> Self {
-        let (base, index) = (self.binding_at_least(ATOM), index.into());
+        self.select(index.into(), None)
+    }
+
+    /// `value.[start; length]`
+    #[must_use]
+    pub fn part(self, start: impl Into<E>, length: impl Into<E>) -> Self {
+        self.select(start.into(), Some(length.into()))
+    }
+
+    fn select(self, index: E, length: Option<E>) -> Self {
+        let base = self.binding_at_least(ATOM);
         Self::new(ATOM, move |writer| {
             let base = base.write(writer);
             Expr::Select(Box::new(SelectExpression {
@@ -126,7 +136,7 @@ impl E {
                 dot: writer.token("."),
                 open: writer.token("["),
                 index: index.write(writer),
-                length: None,
+                length: length.as_ref().map(|length| array_length(writer, length)),
                 close: writer.token("]"),
             }))
         })
@@ -310,6 +320,47 @@ fn lent(ty: E, keyword: &'static str, kind: TypePrefixKind) -> E {
     })
 }
 
+fn array_length(writer: &mut Writer, length: &E) -> ArrayLength {
+    let separator = writer.token(";");
+    writer.space();
+    ArrayLength {
+        separator,
+        value: length.write(writer),
+    }
+}
+
+/// The elements, and the commas between them.
+fn listed(writer: &mut Writer, elements: &[E]) -> (Vec<Expression>, Vec<SpanId>) {
+    let mut written = Vec::with_capacity(elements.len());
+    let mut separators = Vec::with_capacity(elements.len());
+    for (index, element) in elements.iter().enumerate() {
+        if index > 0 {
+            separators.push(writer.token(","));
+            writer.space();
+        }
+        written.push(element.write(writer));
+    }
+    (written, separators)
+}
+
+/// `[element, ...]`
+#[must_use]
+pub fn array(elements: impl Into<Vec<E>>) -> E {
+    let elements = elements.into();
+    E::new(ATOM, move |writer| {
+        let open = writer.token("[");
+        let (written, separators) = listed(writer, &elements);
+        Expr::Array(Box::new(ArrayExpression {
+            open,
+            labels: vec![None; written.len()],
+            elements: written,
+            separators,
+            length: None,
+            close: writer.token("]"),
+        }))
+    })
+}
+
 /// `[element; length]`
 #[must_use]
 pub fn array_of(element: impl Into<E>, length: impl Into<E>) -> E {
@@ -317,12 +368,7 @@ pub fn array_of(element: impl Into<E>, length: impl Into<E>) -> E {
     E::new(ATOM, move |writer| {
         let open = writer.token("[");
         let elements = vec![element.write(writer)];
-        let separator = writer.token(";");
-        writer.space();
-        let length = Some(ArrayLength {
-            separator,
-            value: length.write(writer),
-        });
+        let length = Some(array_length(writer, &length));
         Expr::Array(Box::new(ArrayExpression {
             open,
             elements,
@@ -346,15 +392,7 @@ pub fn tuple(elements: impl Into<Vec<E>>) -> E {
     let elements = elements.into();
     E::new(ATOM, move |writer| {
         let open = writer.token("(");
-        let mut written = Vec::with_capacity(elements.len());
-        let mut separators = Vec::with_capacity(elements.len());
-        for (index, element) in elements.iter().enumerate() {
-            if index > 0 {
-                separators.push(writer.token(","));
-                writer.space();
-            }
-            written.push(element.write(writer));
-        }
+        let (written, mut separators) = listed(writer, &elements);
         if elements.len() == 1 {
             separators.push(writer.token(","));
         }

@@ -1,10 +1,11 @@
 //! A built tree is the one the parser reads from the text written beside it.
 use ast::{BinaryOperator, Convention};
 use ast_build::{
-    Source, alias, array_of, assign, binary, bind, bind_as, borrowed, borrowed_mut, case, constant,
-    domain_of, fix, fix_as, for_each, for_range, function, given, holds, inline, int, leaves, name,
-    not, numbers, on, otherwise, outline, pick, providing, record, ret, ret_nothing, source, take,
-    take_as, tuple, union, unit, update, when, when_else, when_is, while_true, within,
+    Source, alias, array, array_of, assign, binary, bind, bind_as, borrowed, borrowed_mut, case,
+    constant, domain_of, fix, fix_as, for_each, for_range, function, given, holds, inline, int,
+    leaves, name, not, numbers, on, otherwise, outline, pick, providing, record, ret, ret_nothing,
+    source, take, take_as, tuple, union, unit, update, when, when_else, when_is, while_true,
+    within,
 };
 
 fn same(source: &Source) {
@@ -305,6 +306,19 @@ fn memory_viewed_in_a_marked_function() {
                 .unchecked(),
         ),
     );
+}
+
+#[test]
+fn arrays_and_their_parts() {
+    same(&source().with(function("f").body([
+        bind("all", array([int(1), name("a") + 2, array([])])),
+        fix_as("one", borrowed("Item"), name("all").at(0)),
+        fix_as(
+            "some",
+            borrowed(array_of("Item", 2)),
+            name("all").part(name("a") + 1, 2),
+        ),
+    ])));
 }
 
 const OPERATORS: [BinaryOperator; 17] = [

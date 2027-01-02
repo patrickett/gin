@@ -23,8 +23,8 @@ pub use declaration::{
     holds, leaves, numbers, record, source, union,
 };
 pub use expression::{
-    E, Ty, array_of, binary, borrowed, borrowed_mut, case, domain_of, given, group, inline, int,
-    name, not, pick, providing, tuple, unit, within,
+    E, Ty, array, array_of, binary, borrowed, borrowed_mut, case, domain_of, given, group, inline,
+    int, name, not, pick, providing, tuple, unit, within,
 };
 pub use outline::outline;
 pub use statement::{
